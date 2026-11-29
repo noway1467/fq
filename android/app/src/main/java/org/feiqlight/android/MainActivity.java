@@ -1254,14 +1254,15 @@ public final class MainActivity extends Activity implements ChatService.Observer
                 percent=0;
             }
         }
-        if(outgoingUnavailable)state="文件已删除或不可用";
-        card.percent=percent;card.active=progress!=null&&!outgoingUnavailable&&taskActive(state)&&percent<100;
+        if(outgoingUnavailable&&!(progress!=null&&(TransferStage.movingBytes(state)||TransferStage.finishing(state))))state="文件已删除或不可用";
+        if(taskComplete(state))percent=100;
+        card.percent=percent;card.active=progress!=null&&taskActive(state);
         card.receivable=!message.outgoing&&!saved&&!card.active&&(state.startsWith("待接收")||state.contains("重试")||
                 state.contains("续传")||state.contains("点击接收"));
         card.ended=!card.active&&!card.receivable&&(message.outgoing?outgoingUnavailable:!saved);
-        String rate=progress!=null&&(state.equals("发送中")||
-                state.startsWith("接收中"))?" · "+size((long)progress.bytesPerSecond)+"/s":"";
-        card.label=card.active?percent+"%"+rate+" · "+state:size(file.size)+" · "+state;
+        String prefix=TransferStage.showsPercent(state,percent)?percent+"% · ":"";
+        card.label=progress!=null&&progress.bytesPerSecond>0&&TransferStage.movingBytes(state)
+                ?prefix+size((long)progress.bytesPerSecond)+"/s · "+state:prefix+state+" · "+size(file.size);
         return card;
     }
     private void addFileCard(LinearLayout bubble,LanNode.Message message,Protocol.Attachment file,
@@ -2063,11 +2064,12 @@ public final class MainActivity extends Activity implements ChatService.Observer
         return taskComplete(state)||state.contains("已拒绝")||state.contains("已取消发送")||state.equals("本机文件已删除")||state.equals(ReceivedStorage.UNAVAILABLE);
     }
     static boolean taskActive(String state) {
-        return state.contains("中")&&!state.contains("中断")&&!taskEnded(state);
+        return TransferStage.active(state)&&!taskEnded(state);
     }
     String taskLabel(ChatStore.FileTask item,String state,ChatService.FileProgress progress) {
-        String label=state;
-        if(progress!=null&&progress.bytesPerSecond>0&&taskActive(state)) {
+        int percent=taskComplete(state)?100:progress==null||state.equals("本机文件已删除")?0:progress.percent;
+        String label=TransferStage.showsPercent(state,percent)?percent+"% · "+state:state;
+        if(progress!=null&&progress.bytesPerSecond>0&&TransferStage.movingBytes(state)) {
             double seconds=item.file.size*(1-progress.percent/100.0)/progress.bytesPerSecond;
             label+=" · "+size((long)progress.bytesPerSecond)+"/s · 剩余约 "+(seconds>=60?(long)Math.ceil(seconds/60)+" 分钟":Math.max(1,
                     (long)Math.ceil(seconds))+" 秒");

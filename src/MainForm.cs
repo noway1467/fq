@@ -378,10 +378,11 @@ public sealed class MainForm : ModernWindow
         {
             Ui(() => {
                 FileTransferState file = record.Transfers == null ? null : record.Transfers.FirstOrDefault(f => f.Id == id);
-                if (file == null) return; file.Percent = percent; file.Status = status; file.BytesPerSecond = bytesPerSecond;
-                file.MarkCurrent();
+                if (file == null) return;
+                int previousPercent = file.Percent;
+                bool persistent = file.SetOutgoingProgress(percent, status, bytesPerSecond);
                 TrackTransfer(record);
-                if (status != "发送中"||percent%10==0) TrySave(record);
+                if (persistent && (status != "发送中" || percent / 10 != previousPercent / 10)) TrySave(record);
                 ChatForm chat; if (chats.TryGetValue(record.PeerId, out chat) && !chat.IsDisposed) chat.Delivery(record);
             });
         }
@@ -391,7 +392,9 @@ public sealed class MainForm : ModernWindow
         internal bool DeleteMessages(Peer peer, ChatRecord[] records)
         {
             ChatForm chat; chats.TryGetValue(peer.Id, out chat);
-            if ((chat != null && chat.HasPendingMessages(records)) || (chat==null&&records.Any(r=>(r.Outgoing&&network.HasActiveOutgoingTransfer(peer.Id,r.Packet))||(r.Transfers??new FileTransferState[0]).Any(f=>((f.DisplayStatus()??"").Contains("中")&&!((f.DisplayStatus()??"").Contains("中断"))&&f.Percent<100))))) {
+            Func<bool> busy = () => chat != null ? chat.HasPendingMessages(records) : records.Any(record =>
+                record.Outgoing && network.HasActiveOutgoingTransfer(peer.Id, record.Packet) || (record.Transfers ?? new FileTransferState[0]).Any(file => FileTransferState.ActiveStage(file.DisplayStatus())));
+            if (busy()) {
                 using(NoticeDialog notice = new NoticeDialog("请先处理文件", "选中的消息含有待接收或传输中的文件，请完成、拒绝或取消发送后再删除。")) notice.ShowDialog(this);
                 return false;
             }
@@ -400,7 +403,7 @@ public sealed class MainForm : ModernWindow
             using(ConfirmDialog confirm = new ConfirmDialog(title, detail, "删除", true))
                 if(confirm.ShowDialog(this) != DialogResult.OK) return false;
             try {
-                if((chat!=null&&chat.HasPendingMessages(records))||(chat==null&&records.Any(r=>(r.Outgoing&&network.HasActiveOutgoingTransfer(peer.Id,r.Packet))||(r.Transfers??new FileTransferState[0]).Any(f=>((f.DisplayStatus()??"").Contains("中")&&!((f.DisplayStatus()??"").Contains("中断"))&&f.Percent<100))))) {
+                if(busy()) {
                     using(NoticeDialog notice=new NoticeDialog("删除未完成","传输已开始，请等待、拒绝或取消发送后再删除。"))notice.ShowDialog(this);return false;
                 }
                 foreach(ChatRecord record in records)if(record.Outgoing)network.CancelUndeliveredOutgoing(peer.Id,record.Packet,record.State,false);
@@ -438,7 +441,7 @@ public sealed class MainForm : ModernWindow
         private bool ReceivingAttachment(ChatRecord record,FileTransferState file)
         {
             string state=file.DisplayStatus()??"";
-            return ReceivingTask(record,file.Id)||(state.Contains("中")&&!state.Contains("中断"));
+            return ReceivingTask(record,file.Id)||FileTransferState.ActiveStage(state);
         }
         internal void DeleteReceivedFiles(Peer peer,ChatRecord[] records)
         {

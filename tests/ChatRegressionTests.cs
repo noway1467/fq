@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.IO;
@@ -70,12 +71,58 @@ namespace FeiqLight.Tests
             for (int y = 0; y < actual.Height; y++) for (int x = 0; x < actual.Width; x++)
                 if (actual.GetPixel(x, y) != expected.GetPixel(x, y)) throw new Exception(reason + "：像素不同 " + x + "," + y);
         }
+        private static int RingPixels(BubbleHistory history, Rectangle preview, string snapshot)
+        {
+            using (var image = new Bitmap(history.Width, history.Height))
+            {
+                history.DrawToBitmap(image, history.ClientRectangle);
+                if (snapshot != null) image.Save(Path.Combine(output, snapshot + ".png"), ImageFormat.Png);
+                int centerX=preview.Left+preview.Width/2, centerY=preview.Top+preview.Height/2, white=0;
+                int radius=(int)Math.Ceiling(25*history.DeviceDpi/96.0);
+                for(int column=Math.Max(0,centerX-radius);column<Math.Min(image.Width,centerX+radius+1);column++)for(int row=Math.Max(0,centerY-radius);row<Math.Min(image.Height,centerY+radius+1);row++) {
+                    Color pixel=image.GetPixel(column,row);if(pixel.R>235 && pixel.G>235 && pixel.B>235)white++;
+                }
+                return white;
+            }
+        }
+        private static void MediaProgressStages()
+        {
+            string folder=Directory.CreateDirectory(Path.Combine(root,"media-progress")).FullName;
+            string source=Path.Combine(folder,"进度 English.png");
+            using(var image=new Bitmap(320,180)){using(var graphics=Graphics.FromImage(image))graphics.Clear(Color.FromArgb(55,75,95));image.Save(source,ImageFormat.Png);}
+            foreach(bool dark in new[]{false,true})using(var host=new Form {ClientSize=new Size(510,640)})using(var history=new BubbleHistory {Dock=DockStyle.Fill})
+            {
+                Theme.Change(dark,"blue");host.Controls.Add(history);host.Show();Application.DoEvents();
+                var waiting=new FileTransferState{Id=0,Name=Path.GetFileName(source),LocalPath=source,Size=455L*1048576,Status="等待对方接收"};
+                var current=new FileTransferState{Id=1,Name=waiting.Name,LocalPath=source,Size=430L*1048576,Status="发送中",Percent=42,BytesPerSecond=1572864};
+                var record=new ChatRecord{PeerId="media-progress",Packet=12,Text="",Sender="测试设备",Outgoing=true,Time=DateTime.Now,State="已送达",HasAttachments=true,Transfers=new[]{waiting,current}};
+                history.SetRecords(new[]{record});history.Refresh();var previews=(Dictionary<string,Bitmap>)Field(history,"previews");
+                var deadline=Stopwatch.StartNew();while(!previews.ContainsKey(source)&&deadline.ElapsedMilliseconds<5000){Application.DoEvents();System.Threading.Thread.Sleep(10);}
+                Check(previews.ContainsKey(source)&&previews[source]!=null,"媒体预览未就绪");history.Refresh();
+                var media=(List<Tuple<Rectangle,string>>)Field(history,"mediaHits");Check(media.Count==2,"双文件没有同时绘制");
+                Rectangle first=media[0].Item1,second=media[1].Item1;
+                Check(BubbleHistory.FileProgressLabel(waiting).StartsWith("0% · 等待对方接收") && RingPixels(history,first,null)==0,"ACK 或等待状态覆盖了实际进度");
+                Check(BubbleHistory.FileProgressLabel(current).StartsWith("42% · 1.5 MB/s") && RingPixels(history,second,null)>10,"传输中的百分比、速率或进度环消失");
+                current.SetOutgoingProgress(100,"已发送，等待校验保存",0);history.Delivery(record);history.Refresh();
+                Check(BubbleHistory.FileProgressLabel(current).StartsWith("100% · 已发送，等待校验保存") && !BubbleHistory.FileProgressLabel(current).Contains("/s") && RingPixels(history,second,"progress-"+(dark?"dark":"light"))>35,"100% 等待确认时错画播放按钮、大小或假速度");
+                current.SetOutgoingProgress(100,"对方已校验保存",0);history.Delivery(record);history.Refresh();
+                Check(BubbleHistory.FileProgressLabel(current).StartsWith("100% · 对方已校验保存") && RingPixels(history,second,null)==0,"已确认保存仍在转圈或丢失最终进度");
+                Check(!current.SetOutgoingProgress(27,"重新发送中",2048) && current.DisplayPercent==27 && current.Percent==100,"重收瞬时进度改写了原保存确认");
+                var store=new LocalStore(Path.Combine(folder,dark?"dark":"light"));store.Append(record);
+                var saved=store.History(record.PeerId,1).Single().Transfers[1];Check(saved.DisplayStatus()=="对方已校验保存"&&saved.DisplayPercent==100,"重启后出现伪造的活跃重收");
+                Check(!current.SetOutgoingProgress(27,FileTransferState.ReplayInterrupted,0) && current.DisplayStatus()=="对方已校验保存" && current.DisplayPercent==100,"重收中断覆盖了原有完成态");
+                current.SetOutgoingProgress(100,"已发送，等待校验保存",0);current.Session="previous";
+                Check(!FileTransferState.ActiveStage(current.DisplayStatus()) && BubbleHistory.FileProgressLabel(current).Contains("保存未确认"),"历史等待确认被当作活跃或已保存");
+                Check(FileTransferState.ActiveStage("正在校验") && !FileTransferState.ActiveStage("传输中断或保存确认未送达"),"校验和中断的活动状态混淆");
+            }
+        }
         [STAThread] public static int Main(string[] args)
         {
             root = Path.GetFullPath(args[0]); output = Path.GetFullPath(args[1]); Directory.CreateDirectory(root); Directory.CreateDirectory(output);
             selectedTest = args.Length > 2 ? args[2] : null;
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
             Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
+            Run("媒体传输进度：等待、续传、校验与重收不丢百分比", MediaProgressStages);
             Run("图片气泡：比例、贴边、状态标签、文件命中与异步阅读位置", () => {
                 string folder=Path.Combine(root,"media-layout");Directory.CreateDirectory(folder);
                 string portrait=Path.Combine(folder,"竖图 中文 English.png"),landscape=Path.Combine(folder,"横图.png"),small=Path.Combine(folder,"小图.png");

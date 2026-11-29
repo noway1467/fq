@@ -516,7 +516,7 @@ public final class LanNode implements AutoCloseable {
             try{saveOffers();}catch(IOException error){listener.error("文件完成快照保存失败，确认日志已保留："+error.getMessage());}
         }
     }
-    private void storeOfferCompletion(Offer offer)throws IOException {
+    private void storeOfferCompletion(Offer offer,long version)throws IOException {
         synchronized(gate) {
             if(closed||offer.canceled||offers.get(offer.packet+":"+offer.id)!=offer||!security.isTrusted(offer.deviceId,offer.fingerprint))throw new IOException("文件授权已结束，保存确认未提交");
             if(!offer.stored) {
@@ -526,7 +526,8 @@ public final class LanNode implements AutoCloseable {
                 offer.stored=true;unflushedOfferCompletions++;
                 if(unflushedOfferCompletions==1)offerFlush=timer.schedule(this::flushOfferCompletions,COMPLETED_OFFER_FLUSH_DELAY,TimeUnit.MILLISECONDS);
             }
-            progress(offer,offer.progressVersion,100,"对方已校验保存");
+            offer.percent=100;offer.state="对方已校验保存";
+            progress(offer,version,100,"对方已校验保存");
             if(unflushedOfferCompletions>=COMPLETED_OFFER_FLUSH_COUNT||offers.values().stream().allMatch(LanNode::isOfferCompleted))flushOfferCompletions();
         }
     }
@@ -1575,6 +1576,7 @@ public final class LanNode implements AutoCloseable {
             SecureIdentity.writeText(socket.getOutputStream(),"OK\n"+offer.size+"\n"+offer.sha256);
             TransferRate rate=new TransferRate(offset);long startedAt=System.nanoTime();long sent=offset;
             try(InputStream file=openOffer(offer,offset)) {
+                progress(offer,version,(int)(offset*100.0/Math.max(1,offer.size)),"发送中",0);
                 byte[] buffer=new byte[65536];
                 while(sent<offer.size){
                     int count=file.read(buffer,0,(int)Math.min(buffer.length,offer.size-sent));
@@ -1588,10 +1590,10 @@ public final class LanNode implements AutoCloseable {
                     if(rate.update(sent,(System.nanoTime()-startedAt)/1000000.0))progress(offer,version,(int)(sent*100.0/Math.max(1,offer.size)),"发送中",rate.bytesPerSecond());
                 }
             }
-            socket.getOutputStream().flush();progress(offer,version,100,"已发送，等待校验保存");
+            socket.getOutputStream().flush();progress(offer,version,100,TransferStage.AWAITING_SAVE);
             if(SecureIdentity.readText(socket.getInputStream(),128).equals("STORED\n"+offer.sha256)){
                 try{
-                    storeOfferCompletion(offer);
+                    storeOfferCompletion(offer,version);
                 }
                 catch(IOException error){
                     listener.error("文件完成状态保存失败："+error.getMessage());
@@ -1972,9 +1974,13 @@ public final class LanNode implements AutoCloseable {
     }
     private void progress(Offer offer,long version,int percent,String state,double bytesPerSecond) {
         synchronized(gate) {
-            if(version!=offer.progressVersion||isOfferCompleted(offer)&&!"对方已校验保存".equals(state))return;
-            offer.percent=percent;
-            offer.state=state;
+            if(version!=offer.progressVersion)return;
+            if(isOfferCompleted(offer)&&!"对方已校验保存".equals(state)) {
+                if("发送中".equals(state))state=TransferStage.REPLAY_SENDING;
+                else if(TransferStage.AWAITING_SAVE.equals(state))state=TransferStage.REPLAY_AWAITING_SAVE;
+                else if("传输中断或保存确认未送达".equals(state))state=TransferStage.REPLAY_INTERRUPTED;
+                else return;
+            } else { offer.percent=percent;offer.state=state; }
             if(!closed)listener.fileProgress(offer.peer,offer.packet,offer.id,percent,state,bytesPerSecond);
         }
     }

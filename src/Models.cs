@@ -292,6 +292,9 @@ namespace FeiqLight
     }
     public sealed class FileTransferState
     {
+        internal const string AwaitingSave = "已发送，等待校验保存", ReplaySending = "重新发送中", ReplayAwaitingSave = "重新发送完毕，等待校验保存", ReplayInterrupted = "重新发送中断，保留上次结果";
+        private string replayStatus;
+        private int replayPercent;
         private static readonly string currentSession = Guid.NewGuid().ToString("N");
         public FileTransferState() { Session = currentSession; }
         public string Session { get; set; }
@@ -309,8 +312,30 @@ namespace FeiqLight
         // 曾经保存过又删除本机文件；重新接收遇到邀请失效时据此恢复「本机文件已删除」，不改写成对方取消。
         public bool SavedBefore { get; set; }
         internal void MarkCurrent() { Session=currentSession; }
+        internal static bool MovingBytes(string state) { return state == "发送中" || state == ReplaySending || (state ?? "").StartsWith("接收中", StringComparison.Ordinal); }
+        internal static bool Finishing(string state) { return state == AwaitingSave || state == ReplayAwaitingSave || state == "正在校验" || state == "正在核验" || (state ?? "").StartsWith("保存中", StringComparison.Ordinal); }
+        internal static bool ActiveStage(string state) { return MovingBytes(state) || Finishing(state) || state == "排队中" || (state ?? "").StartsWith("连接中", StringComparison.Ordinal); }
+        internal static bool ShowsPercent(string state, int percent) { return percent > 0 || ActiveStage(state) || state == "等待对方接收" || (state ?? "").StartsWith("待接收", StringComparison.Ordinal) || state == "已暂停"; }
+        internal int DisplayPercent
+        {
+            get
+            {
+                if (replayStatus != null) return replayPercent;
+                if (Status == "已保存" || Status == "对方已校验保存") return 100;
+                return Status == "本机文件已删除" ? 0 : Math.Max(0, Math.Min(100, Percent));
+            }
+        }
+        internal bool SetOutgoingProgress(int percent, string state, double speed)
+        {
+            BytesPerSecond = speed;
+            if (state == ReplayInterrupted) { replayStatus = null; return false; }
+            if (state == ReplaySending || state == ReplayAwaitingSave) { replayStatus = state; replayPercent = Math.Max(0, Math.Min(100, percent)); return false; }
+            replayStatus = null; Percent = percent; Status = state; MarkCurrent(); return true;
+        }
         public string DisplayStatus() {
-            if (Session != currentSession && (Status == "等待对方接收" || (Status ?? "").Contains("中") || (Status ?? "").StartsWith("待接收"))) return "历史邀请 · 无活动传输";
+            if (replayStatus != null) return replayStatus;
+            if (Session != currentSession && Status == AwaitingSave) return "上次发送完毕，保存未确认";
+            if (Session != currentSession && (Status == "等待对方接收" || ActiveStage(Status) || (Status ?? "").StartsWith("待接收"))) return "历史邀请 · 无活动传输";
             return Status;
         }
     }

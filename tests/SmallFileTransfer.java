@@ -38,12 +38,13 @@ public final class SmallFileTransfer {
         final Set<Long> delivered=ConcurrentHashMap.newKeySet();
         final Path root,source;
         volatile Runnable completionHook;
+        volatile java.util.function.BiConsumer<Integer,String> progressHook;
         Pair(Path root)throws Exception {
             this.root=Files.createDirectories(root);source=root.resolve("source.bin");Files.write(source,new byte[]{3,5,7,11});
             LanNode.Listener sender=new LanNode.Listener() {
                 public void peersChanged(){}public void error(String text){}
                 public void message(LanNode.Peer peer,LanNode.Message message,boolean update){if(message.outgoing&&update&&"已送达".equals(message.state))delivered.add(message.number);}
-                public void fileProgress(LanNode.Peer peer,long packet,long file,int percent,String state,double rate){if("对方已校验保存".equals(state)&&completionHook!=null)completionHook.run();}
+                public void fileProgress(LanNode.Peer peer,long packet,long file,int percent,String state,double rate){if(progressHook!=null)progressHook.accept(percent,state);if("对方已校验保存".equals(state)&&completionHook!=null)completionHook.run();}
             };
             a=node(root.resolve("a"),A_ID,true,sender);
             b=node(root.resolve("b"),B_ID,true,new LanNode.Listener(){public void peersChanged(){}public void error(String text){}public void message(LanNode.Peer peer,LanNode.Message message,boolean update){if(!message.outgoing)incoming.add(message);}});
@@ -77,6 +78,7 @@ public final class SmallFileTransfer {
         Path root=Files.createDirectories(Paths.get(args[0]));
         if(args.length>1&&"crash-writer".equals(args[1])){crashWriter(root);System.exit(1);return;}
         String selected=args.length>1?args[1]:"all";
+        if("all".equals(selected)||"progress".equals(selected))run("真实续传、再次拉取都从实际断点报告到保存确认",()->progressStages(root.resolve("progress")));
         if("all".equals(selected)||"batch".equals(selected))run("独立能力、64件连接上限、逐件授权与撤信立即断连",()->batch(root.resolve("batch")));
         if("all".equals(selected)||"boundary".equals(selected))run("批量连接拒绝非F下一帧",()->boundary(root.resolve("boundary")));
         if("all".equals(selected)||"recovery".equals(selected))run("真实进程崩溃、截断确认日志恢复与损坏日志拒绝",()->recovery(root.resolve("recovery")));
@@ -93,6 +95,27 @@ public final class SmallFileTransfer {
     }
     private static byte[] capability(byte[] hello,String value) {
         byte[] suffix=(value+'\0').getBytes(StandardCharsets.US_ASCII),result=Arrays.copyOf(hello,hello.length+suffix.length);System.arraycopy(suffix,0,result,hello.length,suffix.length);return result;
+    }
+    private static void progressStages(Path root)throws Exception {
+        try(Pair pair=new Pair(root)) {
+            Item item=pair.send(1).get(0); List<String> stages=new CopyOnWriteArrayList<>();
+            pair.progressHook=(percent,state)->stages.add(percent+"% "+state);
+            for(int attempt=0;attempt<2;attempt++) {
+                File target=root.resolve("copy-"+attempt+".bin").toFile();
+                Files.write(LanNode.partialFile(pair.back,item.packet,item.file,target).toPath(),Arrays.copyOf(Files.readAllBytes(pair.source),2-attempt));
+                pair.b.receiveFile(pair.back,item.packet,item.file,target,new LanNode.Transfer(),null);
+                waitFor(()->stages.contains("100% 对方已校验保存"),"没有收到保存确认");System.out.println(String.join(" -> ",stages));
+                check(stages.get(0).equals(attempt==0?"50% 发送中":"25% 重新发送中"),"首个发送进度没有使用真实断点");
+                check(stages.contains(attempt==0?"100% 已发送，等待校验保存":"100% 重新发送完毕，等待校验保存")&&stages.get(stages.size()-1).equals("100% 对方已校验保存"),"数据发完与保存确认没有分开");
+                check(Arrays.equals(Files.readAllBytes(target.toPath()),Files.readAllBytes(pair.source)),"续传副本内容错误"); stages.clear();
+            }
+            LanNode.Transfer cancel=new LanNode.Transfer();
+            pair.progressHook=(percent,state)->{stages.add(percent+"% "+state);if(state.equals("重新发送中"))cancel.close();};
+            File target=root.resolve("canceled.bin").toFile();boolean stopped=false;
+            try{pair.b.receiveFile(pair.back,item.packet,item.file,target,cancel,null);}catch(IOException error){if(!cancel.isCancelled())throw error;stopped=true;}
+            waitFor(()->stages.stream().anyMatch(stage->stage.endsWith("重新发送中断，保留上次结果")),"重收取消没有结束瞬时进度");
+            check(stopped&&!target.exists()&&completed(pair.a)==1&&!stages.contains("100% 对方已校验保存"),"取消重收伪造了保存确认或破坏了历史完成项");
+        }
     }
     private static void batch(Path root)throws Exception {
         byte[] hello=Protocol.encode(0,"test","host",Protocol.ENTRY|Protocol.UTF8,"","",A_ID,null,"a".repeat(64));

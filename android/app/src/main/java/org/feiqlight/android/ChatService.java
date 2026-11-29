@@ -168,6 +168,7 @@ public final class ChatService extends Service {
         }
     }
     private final LinkedHashMap<String,FileProgress> fileProgress=new LinkedHashMap<>();
+    private final Map<String,FileProgress> replayProgress=new HashMap<>();
     private boolean transferNotificationQueued;
     private final Runnable notifyTransfers=()->{transferNotificationQueued=false;for(Observer observer:new ArrayList<>(observers))observer.transfersChanged();};
     static String fileKey(String peer,long packet,long file,boolean outgoing) {return peer+"/"+packet+"/"+file+"/"+outgoing;}
@@ -180,7 +181,10 @@ public final class ChatService extends Service {
         editor.apply();
     }
     static boolean wasStored(String state) {return "已保存".equals(state)||"本机文件已删除".equals(state)||state!=null&&state.startsWith("已接收");}
-    FileProgress progress(String peer,long packet,long file,boolean outgoing) {return fileProgress.get(fileKey(peer,packet,file,outgoing));}
+    FileProgress progress(String peer,long packet,long file,boolean outgoing) {
+        String key=fileKey(peer,packet,file,outgoing); FileProgress replay=replayProgress.get(key);
+        return replay!=null?replay:fileProgress.get(key);
+    }
     private void fileProgress(String peer,long packet,long file,boolean outgoing,int percent,String state,LanNode.Transfer task) {
         fileProgress(peer,packet,file,outgoing,percent,state,0,task);
     }
@@ -189,9 +193,15 @@ public final class ChatService extends Service {
         FileProgress previous=fileProgress.get(key);
         if(!outgoing&&previous!=null&&(previous.state.equals("对方已取消发送")||previous.state.equals("已拒绝"))&&!state.equals(previous.state)&&!state.equals("已保存")
             &&!state.startsWith("已接收")&&!state.equals("本机文件已删除"))return;
-        fileProgress.remove(key);fileProgress.put(key,new FileProgress(Math.max(0,Math.min(100,percent)),state,bytesPerSecond,task));
-        if(previous==null||!previous.state.equals(state)||previous.percent/10!=percent/10)queue(()->store.transfer(key,peer,packet,percent,state));
-        while(fileProgress.size()>2000)fileProgress.remove(fileProgress.keySet().iterator().next());
+        FileProgress next=new FileProgress(Math.max(0,Math.min(100,percent)),state,bytesPerSecond,task);
+        if(outgoing&&TransferStage.REPLAY_INTERRUPTED.equals(state))replayProgress.remove(key);
+        else if(outgoing&&TransferStage.replay(state))replayProgress.put(key,next);
+        else {
+            replayProgress.remove(key);
+            fileProgress.remove(key);fileProgress.put(key,next);
+            if(previous==null||!previous.state.equals(state)||previous.percent/10!=percent/10)queue(()->store.transfer(key,peer,packet,percent,state));
+            while(fileProgress.size()>2000)fileProgress.remove(fileProgress.keySet().iterator().next());
+        }
         // 限频而非反复延后：连续的大文件进度也必须在传输途中画出来。
         if(!transferNotificationQueued){transferNotificationQueued=true;main.postDelayed(notifyTransfers,60);}
     }
@@ -432,6 +442,7 @@ public final class ChatService extends Service {
                         }
                         main.post(()->{
                             if(currentConnection(epoch)){
+                                replayProgress.clear();
                                 cancelQueuedTransfers();
                                 stopGuest();
                                 closeSharing();
@@ -917,6 +928,7 @@ public final class ChatService extends Service {
         } finally {if(!sent){Files.deleteIfExists(file.toPath());Files.deleteIfExists(folder.toPath());}}
     }
     void disconnect() {
+        replayProgress.clear();
         stopGuest();
         cancelQueuedTransfers();
         closeGateways();
@@ -1248,7 +1260,7 @@ public final class ChatService extends Service {
             request.task=task;if(request.offerCanceled||request.rejected)task.close();
             long epoch=transferEpoch.get();
             java.util.function.BiConsumer<Integer,String> progress=(percent,state)->main.post(()->{
-                if(!stopped&&transferEpoch.get()==epoch&&!request.offerCanceled&&!request.rejected)fileProgress(peer.id(),packet,file.id,false,percent,state,state.contains("中")?task:null);
+                if(!stopped&&transferEpoch.get()==epoch&&!request.offerCanceled&&!request.rejected)fileProgress(peer.id(),packet,file.id,false,percent,state,TransferStage.active(state)?task:null);
             });
             int[] last={0};
             try {
@@ -1263,15 +1275,17 @@ public final class ChatService extends Service {
                 long partial=LanNode.partialFile(peer,packet,file,target).length();
                 quota(dir,file.size-(partial<=file.size?partial:0));
                 requireNode().receiveFile(peer,packet,file,target,task,new LanNode.Progress() {
+                    private boolean verifying;
                     @Override public void update(int percent) { update(percent,0); }
                     @Override public void update(int percent,double bytesPerSecond) {
                         last[0]=percent;
+                        if(verifying)return;
                         main.post(()->{
                             if(!stopped&&transferEpoch.get()==epoch&&!request.offerCanceled
                                 &&!request.rejected)fileProgress(peer.id(),packet,file.id,false,percent,"接收中 · 点击取消",bytesPerSecond,task);
                         });
                     }
-                    @Override public void stage(String value) { progress.accept(100,value); }
+                    @Override public void stage(String value) { verifying=true;last[0]=100;progress.accept(100,value); }
                 });
             }
             progress.accept(100,"保存中 · 点击取消");

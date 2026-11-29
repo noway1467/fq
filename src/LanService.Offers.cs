@@ -36,7 +36,7 @@ namespace FeiqLight
             }
         }
 
-        private void StoreOfferCompletion(Offer offer)
+        private void StoreOfferCompletion(Offer offer, long version)
         {
             lock (gate)
             {
@@ -72,7 +72,8 @@ namespace FeiqLight
                     if (offerFlushTimer == null) offerFlushTimer = new Timer(_ => FlushOfferCompletions(), null, Timeout.Infinite, Timeout.Infinite);
                     if (unflushedOfferCompletions == 1) offerFlushTimer.Change(CompletedOfferFlushDelay, Timeout.Infinite);
                 }
-                Transfer(offer, offer.ProgressVersion, 100, "对方已校验保存");
+                offer.Percent=100; offer.TransferState="对方已校验保存";
+                Transfer(offer, version, 100, "对方已校验保存");
                 if (unflushedOfferCompletions >= CompletedOfferFlushCount || offers.Values.All(IsOfferCompleted)) FlushOfferCompletions();
             }
         }
@@ -236,7 +237,13 @@ namespace FeiqLight
         private void Transfer(Offer offer, long version, int percent, string status, double bytesPerSecond = 0)
         {
             lock(gate) {
-                if(version != offer.ProgressVersion || IsOfferCompleted(offer) && status != "对方已校验保存") return; offer.Percent=percent; offer.TransferState=status;
+                if(version != offer.ProgressVersion) return;
+                if(IsOfferCompleted(offer) && status != "对方已校验保存") {
+                    if(status=="发送中") status=FileTransferState.ReplaySending;
+                    else if(status==FileTransferState.AwaitingSave) status=FileTransferState.ReplayAwaitingSave;
+                    else if(status=="传输中断或保存确认未送达") status=FileTransferState.ReplayInterrupted;
+                    else return;
+                } else { offer.Percent=percent; offer.TransferState=status; }
                 var handler = TransferChanged; if (!disposed && handler != null) handler(offer.Record, offer.FileId, percent, status, bytesPerSecond);
             }
         }
@@ -262,6 +269,7 @@ namespace FeiqLight
                 long sent=offset;TransferRate rate=new TransferRate(offset);var timing=System.Diagnostics.Stopwatch.StartNew();
                 using(FileStream file=File.OpenRead(offer.Path)) {
                     file.Position=offset;
+                    Transfer(offer,version,(int)(offset*100.0/Math.Max(1,offer.Size)),"发送中");
                     byte[] buffer=new byte[65536];
                     while(sent<offer.Size){
                         int count=file.Read(buffer,0,(int)Math.Min(buffer.Length,offer.Size-sent));
@@ -272,9 +280,9 @@ namespace FeiqLight
                         if(rate.Update(sent,timing.Elapsed.TotalMilliseconds))Transfer(offer,version,(int)(sent*100.0/Math.Max(1,offer.Size)),"发送中",rate.BytesPerSecond);
                     }
                 }
-                stream.Flush();Transfer(offer,version,100,"已发送，等待校验保存");
+                stream.Flush();Transfer(offer,version,100,FileTransferState.AwaitingSave);
                 if(SecureIdentity.ReadText(stream,128)=="STORED\n"+offer.Sha256){
-                    try{StoreOfferCompletion(offer);}
+                    try{StoreOfferCompletion(offer,version);}
                     catch(IOException error){Report("文件完成状态保存失败："+error.Message);throw;}
                     catch(UnauthorizedAccessException error){Report("文件完成状态保存失败："+error.Message);throw new IOException("文件完成确认无法落盘。",error);}
                 } else throw new IOException("文件保存确认边界无效。");

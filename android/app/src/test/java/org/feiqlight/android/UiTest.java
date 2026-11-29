@@ -375,6 +375,19 @@ public final class UiTest {
                 ((ExecutorService)field(field(activity,"media"),"worker")).submit(()->{}).get(5,TimeUnit.SECONDS);shadowOf(Looper.getMainLooper()).idle();measure(root,786,1704,true);
                 assertNotNull(((ImageView)((ViewGroup)frames.get(0)).getChildAt(0)).getDrawable());assertEquals(height,frames.get(0).getHeight());assertEquals("缩略图完成抢走阅读位置",before,scroll.getScrollY());
                 scroll.scrollTo(0,0);snapshotView(root,"android-media-polish-"+(dark?"dark":"light"));
+                Method progress=ChatService.class.getDeclaredMethod("fileProgress",String.class,long.class,long.class,boolean.class,int.class,String.class,double.class,LanNode.Transfer.class);progress.setAccessible(true);
+                FrameLayout frame=(FrameLayout)frames.get(0);MediaPreview.Picture picture=(MediaPreview.Picture)frame.getChildAt(0);
+                String[] phases={"等待对方接收","发送中","已发送，等待校验保存","对方已校验保存","重新发送中","重新发送完毕，等待校验保存","对方已校验保存"};
+                int[] percents={0,42,100,100,27,100,100},rings={-1,42,100,-1,27,100,-1};
+                for(int phase=0;phase<phases.length;phase++) {
+                    progress.invoke(service,peer.id(),rows.get(0).number,0L,true,percents[phase],phases[phase],phase==1?1572864.0:0.0,null);
+                    activity.transfersChanged();shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400));measure(root,786,1704,true);
+                    final String prefix=percents[phase]+"% · ";
+                    TextView badge=(TextView)descendants(frame).stream().filter(v->v instanceof TextView&&((TextView)v).getText().toString().startsWith(prefix)).findFirst().orElseThrow(()->new AssertionError("媒体卡没有百分比："+prefix));
+                    assertTrue(badge.getText().toString().contains(phases[phase]));assertEquals(phase==1,badge.getText().toString().contains("/s"));assertEquals(rings[phase],picture.progress());
+                    if(phase==2)snapshotView(root,"android-progress-"+(dark?"dark":"light"));
+                    if(phase==4){settle(service);ChatStore.TransferState stored=((ChatStore)field(service,"store")).transfer(ChatService.fileKey(peer.id(),rows.get(0).number,0,true));assertEquals("对方已校验保存",stored.state);assertEquals(100,stored.percent);}
+                }
                 View stamp=descendants(frames.get(0)).stream().filter(v->"消息操作：复制、转发、删除、多选".contentEquals(v.getContentDescription()==null?"":v.getContentDescription())).findFirst().get();assertTrue(stamp.performClick());android.app.Dialog menu=org.robolectric.shadows.ShadowDialog.getLatestDialog();assertTrue(menu.isShowing());menu.dismiss();
                 ((View)frames.get(1)).performLongClick();menu=org.robolectric.shadows.ShadowDialog.getLatestDialog();assertTrue(menu.isShowing());assertTrue(descendants(menu.getWindow().getDecorView()).stream().anyMatch(v->v instanceof Button&&((Button)v).getText().toString().equals("打开文件")));menu.dismiss();
             }

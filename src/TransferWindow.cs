@@ -23,18 +23,18 @@ namespace FeiqLight
             internal string State { get { return File.DisplayStatus() ?? "等待接收"; } }
             internal bool Complete { get { return State == "已保存" || State == "对方已校验保存"; } }
             internal bool Ended { get { return Complete || State.Contains("已拒绝") || State.Contains("已取消发送") || State == "本机文件已删除"; } }
-            internal bool Active { get { return State.Contains("中") && !State.Contains("中断") && !Ended; } }
+            internal bool Active { get { return FileTransferState.ActiveStage(State) && !Ended; } }
             internal string StatusText
             {
                 get
                 {
                     string state = State;
-                    if (File.BytesPerSecond > 0 && Active)
+                    if (File.BytesPerSecond > 0 && FileTransferState.MovingBytes(state))
                     {
-                        double seconds = File.Size * (1 - File.Percent / 100.0) / File.BytesPerSecond;
+                        double seconds = File.Size * (1 - File.DisplayPercent / 100.0) / File.BytesPerSecond;
                         state += " · " + Theme.SizeText((long)File.BytesPerSecond) + "/s · 剩余约 " + (seconds >= 60 ? Math.Ceiling(seconds / 60) + " 分钟" : Math.Max(1, Math.Ceiling(seconds)) + " 秒");
                     }
-                    return state;
+                    return FileTransferState.ShowsPercent(State, File.DisplayPercent) ? File.DisplayPercent + "% · " + state : state;
                 }
             }
             public override string ToString() { return File.Name + " · " + Peer + " · " + State; }
@@ -185,7 +185,7 @@ namespace FeiqLight
                 string time=FormatTime(row.Record.Time,now);
                 row.MetaSuffix=" · "+Theme.SizeText(row.File.Size)+(time.Length>0?" · "+time:"");
                 row.Meta=(row.Record.Outgoing?"发送给 ":"来自 ")+row.Peer+row.MetaSuffix;
-                row.Fingerprint = String.Join("\0", new[] { row.Key, row.File.Name, row.File.Size.ToString(), row.Peer, row.Meta, row.State, row.File.Percent.ToString(), row.StatusText, row.File.LocalPath, row.File.Error });
+                row.Fingerprint = String.Join("\0", new[] { row.Key, row.File.Name, row.File.Size.ToString(), row.Peer, row.Meta, row.State, row.StatusText, row.File.LocalPath, row.File.Error });
             }
             string next=String.Join("|",rows.Select(i=>i.Key));
             if(signature!=next) {
@@ -205,7 +205,7 @@ namespace FeiqLight
             string emptyText = query.Text.Trim().Length > 0 ? "没有匹配的文件或设备" : selectedSourceId.Length > 0 || filter != 0 ? "当前筛选下没有传输任务" : "暂无传输任务\n收到或发送的文件会显示在这里";
             if (empty.Visible != emptyVisible) empty.Visible = emptyVisible;
             if (empty.Text != emptyText) empty.Text = emptyText;
-            double total=rows.Sum(i=>(double)i.File.Size),done=rows.Sum(i=>i.File.Size*(i.Complete?1:Math.Max(0,Math.Min(100,i.File.Percent))/100.0));
+            double total=rows.Sum(i=>(double)i.File.Size),done=rows.Sum(i=>i.File.Size*(i.File.DisplayPercent/100.0));
             string summaryText = rows.Length+" 个文件 · "+rows.Count(i=>i.Complete)+" 个已完成"+(total>0?" · "+Theme.SizeText((long)done)+" / "+Theme.SizeText((long)total):"");
             if (summary.Text != summaryText) summary.Text = summaryText;
             UpdateActions();
@@ -225,7 +225,7 @@ namespace FeiqLight
             }
             int x=e.Bounds.Left+(int)(12*s),y=e.Bounds.Top+(int)(12*s),icon=(int)(42*s),left=x+icon+(int)(14*s),width=e.Bounds.Right-left-(int)(20*s);
             bool dimmed=item.Ended&&!item.Complete;
-            Theme.DrawFileBadge(g,new Rectangle(x,e.Bounds.Top+(e.Bounds.Height-icon)/2-(item.Ended?0:(int)(3*s)),icon,icon),item.File.Name,s,dimmed,item.Active,item.File.Percent);
+            Theme.DrawFileBadge(g,new Rectangle(x,e.Bounds.Top+(e.Bounds.Height-icon)/2-(item.Ended?0:(int)(3*s)),icon,icon),item.File.Name,s,dimmed,item.Active,item.File.DisplayPercent);
             var flags=TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.VerticalCenter;
             TextRenderer.DrawText(g,item.File.Name,Theme.Strong,new Rectangle(left,y,width,(int)(24*s)),selected?Theme.OnPrimaryContainer:Theme.Ink,flags);
             // 给大小和时间保留完整尾部，超长联系人名称单独省略，避免日期随整行省略消失。
@@ -243,7 +243,7 @@ namespace FeiqLight
                 float barH=Math.Max(3F,4F*s);
                 RectangleF bar=new RectangleF(left,e.Bounds.Bottom-barH-8F*s,Math.Max(4F,width),barH);
                 using(var track=Theme.RoundedF(bar,barH/2F))using(var brush=new SolidBrush(Theme.Line))g.FillPath(brush,track);
-                float fillW=(float)(bar.Width*Math.Max(0,Math.Min(100,item.File.Percent))/100.0);
+                float fillW=(float)(bar.Width*item.File.DisplayPercent/100.0);
                 if(fillW>=1F){
                     RectangleF doneBar=new RectangleF(bar.X,bar.Y,Math.Max(barH,fillW),barH);
                     using(var done=Theme.RoundedF(doneBar,barH/2F))using(var brush=new SolidBrush(Theme.Blue))g.FillPath(brush,done);

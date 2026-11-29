@@ -87,6 +87,7 @@ namespace FeiqLight.Tests
             Console.OutputEncoding=new UTF8Encoding(false);string root=Path.GetFullPath(args[0]);Directory.CreateDirectory(root);
             if(args.Length>1&&args[1]=="crash-writer") {CrashWriter(root);return 1;}
             string selected=args.Length>1?args[1]:"all";
+            if(selected=="all"||selected=="progress")Run("真实续传、再次拉取都从实际断点报告到保存确认",()=>ProgressStages(Path.Combine(root,"progress")));
             if(selected=="all"||selected=="batch")Run("独立能力、64件连接上限、逐件授权与撤信立即断连",()=>Batch(Path.Combine(root,"batch")));
             if(selected=="all"||selected=="boundary")Run("批量连接拒绝非F下一帧",()=>Boundary(Path.Combine(root,"boundary")));
             if(selected=="all"||selected=="recovery")Run("真实进程崩溃、截断确认日志恢复与损坏日志拒绝",()=>Recovery(Path.Combine(root,"recovery")));
@@ -98,6 +99,36 @@ namespace FeiqLight.Tests
                 Run("旧批量连接断开后单次操作经反向P完成",()=>StaleReverse(Path.Combine(root,"stale-reverse")));
             }
             Console.WriteLine("WINDOWS SMALL FILE: "+passed+" passed, "+failed+" failed");return failed==0?0:1;
+        }
+        private static void ProgressStages(string root)
+        {
+            using (var pair = new Pair(root))
+            {
+                var item = pair.Send(1).Single();
+                var stages = new ConcurrentQueue<string>();
+                pair.A.TransferChanged += (record, id, percent, state, rate) => { if (record.Packet == item.Item1 && id == item.Item2.Id) stages.Enqueue(percent + "% " + state); };
+                for (int attempt = 0; attempt < 2; attempt++)
+                {
+                    string target = Path.Combine(root, "copy-" + attempt + ".bin");
+                    File.WriteAllBytes(LanService.PartialPath(pair.Back, item.Item1, item.Item2, target), File.ReadAllBytes(pair.Source).Take(2 - attempt).ToArray());
+                    pair.B.ReceiveFileAsync(pair.Back, item.Item1, item.Item2, target, null, CancellationToken.None).GetAwaiter().GetResult();
+                    Wait(() => stages.Contains("100% 对方已校验保存"), "没有收到保存确认");
+                    string[] events = stages.ToArray(); Console.WriteLine(String.Join(" -> ", events));
+                    Check(events.First() == (attempt == 0 ? "50% 发送中" : "25% 重新发送中"), "首个发送进度没有使用真实断点");
+                    Check(events.Contains(attempt == 0 ? "100% 已发送，等待校验保存" : "100% 重新发送完毕，等待校验保存") && events.Last() == "100% 对方已校验保存", "数据发完与保存确认没有分开");
+                    Check(File.ReadAllBytes(target).SequenceEqual(File.ReadAllBytes(pair.Source)), "续传副本内容错误");
+                    string discarded; while (stages.TryDequeue(out discarded)) { }
+                }
+                using(var cancel=new CancellationTokenSource())
+                {
+                    pair.A.TransferChanged+=(record,id,percent,state,rate)=>{if(state=="重新发送中")cancel.Cancel();};
+                    string target=Path.Combine(root,"canceled.bin");bool stopped=false;
+                    try {pair.B.ReceiveFileAsync(pair.Back,item.Item1,item.Item2,target,null,cancel.Token).GetAwaiter().GetResult();}
+                    catch(OperationCanceledException){stopped=true;}
+                    Wait(()=>stages.Any(stage=>stage.EndsWith("重新发送中断，保留上次结果")),"重收取消没有结束瞬时进度");
+                    Check(stopped&&!File.Exists(target)&&Completed(pair.A)==1&&!stages.Contains("100% 对方已校验保存"),"取消重收伪造了保存确认或破坏了历史完成项");
+                }
+            }
         }
         private static void Batch(string root)
         {

@@ -320,7 +320,7 @@ namespace FeiqLight
         }
         public void Delivery(ChatRecord record)
         {
-            ChatRecord current = records.FirstOrDefault(r => r.Packet == record.Packet && r.Outgoing == record.Outgoing);
+            ChatRecord current = records.FirstOrDefault(r => r.PeerId == record.PeerId && r.Packet == record.Packet && r.Outgoing == record.Outgoing);
             if (current == null) return;
             current.State = record.State; current.LocalFiles = record.LocalFiles; current.Transfers = record.Transfers;
             bool bottom = AtBottom(Dp(55)); Tuple<ChatRecord,int> anchor = bottom ? null : TopAnchor();
@@ -627,8 +627,8 @@ namespace FeiqLight
             int y = origin.Y + m.TextSize.Height + (m.Solo?0:m.TextSize.Height > 0 ? Dp(6) : Dp(1));
             Color meta = outgoing ? Theme.OutgoingMeta : Theme.Muted, back = outgoing ? Theme.Outgoing : Theme.Surface;
             if(record.Transfers!=null&&record.Transfers.Length>1){
-                double total=record.Transfers.Sum(f=>(double)Math.Max(1,f.Size)),done=record.Transfers.Sum(f=>Math.Max(1,f.Size)*Math.Max(0,Math.Min(100,f.Percent))/100.0);
-                int saved=record.Transfers.Count(f=>f.Status=="已保存"||f.Status=="对方已校验保存");
+                double total=record.Transfers.Sum(f=>(double)Math.Max(1,f.Size)),done=record.Transfers.Sum(f=>(double)Math.Max(1,f.Size)*f.DisplayPercent/100.0);
+                int saved=record.Transfers.Count(f=>f.DisplayStatus()=="已保存"||f.DisplayStatus()=="对方已校验保存");
                 TextRenderer.DrawText(g,"总进度 "+(int)(done*100/total)+"% · 已保存 "+saved+" / "+record.Transfers.Length,Theme.Small,new Rectangle(origin.X,y,m.ContentWidth,Dp(20)),meta,Tight|TextFormatFlags.EndEllipsis);y+=Dp(20);
             }
             if (record.Transfers != null && record.Transfers.Length > 0)
@@ -689,19 +689,25 @@ namespace FeiqLight
             if (glyph == "error") Theme.Glyph(g, "error", icon, dangerColor);
             else Theme.Glyph(g, glyph, icon, glyph == "check"&&!onScrim ? (Theme.Dark ? Theme.Blend(Color.White, Theme.Blue, .55F) : Theme.Blue) : meta);
         }
-        private static bool Active(FileTransferState file) { string status = file.DisplayStatus() ?? ""; return status.Contains("中") && !status.Contains("中断") && file.Percent < 100; }
+        internal static string FileProgressLabel(FileTransferState file)
+        {
+            string state = file.DisplayStatus() ?? "等待接收";
+            string prefix = FileTransferState.ShowsPercent(state, file.DisplayPercent) ? file.DisplayPercent + "% · " : "";
+            if (FileTransferState.MovingBytes(state) && file.BytesPerSecond > 0) return prefix + Theme.SizeText((long)file.BytesPerSecond) + "/s · " + state;
+            return prefix + state + " · " + Theme.SizeText(file.Size);
+        }
         private static bool Receivable(ChatRecord record, FileTransferState file) { string status = file.DisplayStatus() ?? ""; return !record.Outgoing && String.IsNullOrEmpty(file.LocalPath) && (status.StartsWith("待接收") || status.Contains("重试") || status.Contains("续传") || status.Contains("点击接收")); }
         private void DrawFileCard(Graphics g, Rectangle area, ChatRecord record, FileTransferState file, Color meta, Color back)
         {
             int circle = Dp(44); Rectangle icon = new Rectangle(area.X, area.Y + (area.Height - circle) / 2, circle, circle);
-            bool active = Active(file), ended = !active && !Receivable(record, file) && String.IsNullOrEmpty(file.LocalPath) && !record.Outgoing;
+            bool active = FileTransferState.ActiveStage(file.DisplayStatus()), ended = !active && !Receivable(record, file) && String.IsNullOrEmpty(file.LocalPath) && !record.Outgoing;
             Color fill = ended ? Theme.Blend(Theme.Muted, back, .55F) : Theme.Blue;
             using (SolidBrush b = new SolidBrush(fill)) g.FillEllipse(b, icon);
             if (active)
             {
                 RectangleF ring = RectangleF.Inflate(icon, -Dp(5), -Dp(5));
                 using (Pen track = new Pen(Color.FromArgb(70, Color.White), 2.2F * DpiScale)) g.DrawEllipse(track, ring);
-                float sweep = 360F * Math.Max(2, Math.Min(100, file.Percent)) / 100F;
+                float sweep = 360F * Math.Max(2, file.DisplayPercent) / 100F;
                 using (Pen done = new Pen(Color.White, 2.2F * DpiScale) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawArc(done, ring, -90, sweep);
                 Theme.Glyph(g, record.Outgoing ? "arrow-up" : "close", Rectangle.Inflate(icon, -Dp(14), -Dp(14)), Color.White);
             }
@@ -720,15 +726,14 @@ namespace FeiqLight
                 new MessageLayout(file.Name, Theme.Section, Int32.MaxValue / 2, highlightText).Draw(g, name.Location, Theme.Section, new List<Tuple<Rectangle,string>>()); g.Restore(clip);
             }
             else TextRenderer.DrawText(g, file.Name, Theme.Section, name, Theme.Ink, TextFormatFlags.EndEllipsis | Tight | TextFormatFlags.VerticalCenter);
-            string label = active ? file.Percent + "% · " + Theme.SizeText((long)file.BytesPerSecond) + "/s" : Theme.SizeText(file.Size) + " · " + file.DisplayStatus();
+            string label = FileProgressLabel(file);
             TextRenderer.DrawText(g, label, Theme.Small, new Rectangle(left, area.Y + Dp(28), width, Dp(18)), meta, TextFormatFlags.EndEllipsis | Tight | TextFormatFlags.VerticalCenter);
         }
         private void DrawMediaCard(Graphics g, Rectangle area, ChatRecord record, FileTransferState file, Color meta,bool solo,Item item)
         {
             Rectangle preview = new Rectangle(area.X, area.Y, area.Width, area.Height-(solo?0:Caption+Dp(4)));
-            DrawPreview(g, preview, file.LocalPath, Active(file) ? file : null,solo?item:null,record.Outgoing);
-            bool active = Active(file);
-            string label = active ? file.Percent + "% · " + Theme.SizeText((long)file.BytesPerSecond) + "/s · "+file.DisplayStatus() : Theme.SizeText(file.Size) + " · " + file.DisplayStatus();
+            DrawPreview(g, preview, file.LocalPath, FileTransferState.ActiveStage(file.DisplayStatus()) ? file : null,solo?item:null,record.Outgoing);
+            string label = FileProgressLabel(file);
             Size labelSize = TextRenderer.MeasureText(label, Theme.Small, Size.Empty, Tight);
             Rectangle pill=new Rectangle(preview.X+Dp(6),preview.Y+Dp(6),Math.Min(labelSize.Width+Dp(14),preview.Width-Dp(12)),labelSize.Height+Dp(4));
             using(GraphicsPath shape=Theme.RoundedF(pill,Dp(10)))using(SolidBrush shade=new SolidBrush(Color.FromArgb(115,Color.Black)))g.FillPath(shade,shape);
@@ -762,7 +767,8 @@ namespace FeiqLight
             {
                 using (SolidBrush shade = new SolidBrush(Color.FromArgb(120, 0, 0, 0))) g.FillEllipse(shade, center);
                 RectangleF ring = RectangleF.Inflate(center, -Dp(5), -Dp(5));
-                using (Pen done = new Pen(Color.White, 2.4F * DpiScale) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawArc(done, ring, -90, 360F * Math.Max(2, Math.Min(100, progress.Percent)) / 100F);
+                using (Pen track = new Pen(Color.FromArgb(80, Color.White), 2.4F * DpiScale)) g.DrawEllipse(track, ring);
+                using (Pen done = new Pen(Color.White, 2.4F * DpiScale) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawArc(done, ring, -90, 360F * Math.Max(2, progress.DisplayPercent) / 100F);
             }
             else if (MediaPreview.Video(path) && previews.ContainsKey(path) && previews[path] != null)
             {
@@ -988,7 +994,7 @@ namespace FeiqLight
             var media=mediaHits.FirstOrDefault(h=>h.Item1.Contains(e.Location));
             if(media!=null)tip=Path.GetFileName(media.Item2)+(tip==null?"":"\n"+tip);
             var fileHit=fileHits.FirstOrDefault(h=>h.Item1.Contains(e.Location));
-            if(fileHit!=null&&media!=null){FileTransferState file=fileHit.Item2.Transfers.FirstOrDefault(f=>f.Id==fileHit.Item3);if(file!=null)tip=(tip??file.Name)+"\n"+Theme.SizeText(file.Size)+" · "+file.DisplayStatus();}
+            if(fileHit!=null&&media!=null){FileTransferState file=fileHit.Item2.Transfers.FirstOrDefault(f=>f.Id==fileHit.Item3);if(file!=null)tip=(tip??file.Name)+"\n"+FileProgressLabel(file)+(FileTransferState.MovingBytes(file.DisplayStatus())&&file.BytesPerSecond>0?" · "+Theme.SizeText(file.Size):"");}
             if (tip != tipText) { tipText = tip; tips.SetToolTip(this, tip); }
             if(e.Button==MouseButtons.Left&&dragFilePath!=null&&!fileDragStarted&&MovedPastDragThreshold(e.Location)) {
                 DataObject data=FileDragData(dragFilePath);fileDragStarted=true;pressedAction=null;Capture=false;

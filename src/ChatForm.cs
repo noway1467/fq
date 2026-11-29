@@ -282,7 +282,7 @@ namespace FeiqLight
         internal bool HasPendingMessages(ChatRecord[] records) {
             return records.Any(r => (!r.Outgoing && files.Items.Cast<ReceivedFile>().Any(f => f.Packet == r.Packet)) ||
                 (r.Outgoing&&network.HasActiveOutgoingTransfer(peer.Id,r.Packet)) ||
-                (r.Transfers ?? new FileTransferState[0]).Any(f => ((f.DisplayStatus() ?? "").Contains("中") && !(f.DisplayStatus() ?? "").Contains("中断") && f.Percent < 100)));
+                (r.Transfers ?? new FileTransferState[0]).Any(f => FileTransferState.ActiveStage(f.DisplayStatus())));
         }
         public void Delivery(ChatRecord record) { history.Delivery(record); }
         internal bool TaskReceiving(long packet, int fileId) { return receiving != null && activeFile != null && activeFile.Packet == packet && activeFile.File.Id == fileId; }
@@ -581,7 +581,7 @@ namespace FeiqLight
                 string saved = await network.ReceiveFileAsync(peer, selected.Packet, selected.File, destination, null, cancel.Token, true, new UiProgress(main, p => {
                     if (!IsDisposed && receiving == cancel && !cancel.IsCancellationRequested && activeFile == selected && !selected.OfferCanceled && !selected.Rejected && !selected.CancelRequested && selected.Status != "已保存") {
                         FileState(selected, p.Percent, p.Stage ?? "接收中 · 点击取消", null, p.BytesPerSecond);
-                        selected.Status = p.Percent + "% · " + Theme.SizeText((long)p.BytesPerSecond) + "/s";
+                        selected.Status = p.Percent + "% · " + (p.Stage ?? (p.BytesPerSecond > 0 ? Theme.SizeText((long)p.BytesPerSecond) + "/s" : "接收中"));
                         fileStatus.Text = selected.Status; files.Invalidate();
                     }
                 }), () => pauseRequested && !selected.OfferCanceled && !selected.Rejected && !selected.CancelRequested);

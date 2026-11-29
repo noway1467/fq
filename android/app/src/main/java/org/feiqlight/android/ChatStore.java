@@ -9,6 +9,7 @@ import android.database.sqlite.SQLiteOpenHelper;
 import org.feiqlight.android.core.LanNode;
 import org.feiqlight.android.core.Protocol;
 import org.feiqlight.android.core.SecureIdentity;
+import org.feiqlight.android.core.TransferStage;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
@@ -75,7 +76,8 @@ final class ChatStore extends SQLiteOpenHelper {
         }
     }
     private static TransferState restoredTransfer(String key,int percent,String state){
-        if(state.startsWith("发送中"))state="上次退出，等待对方续传";
+        if(TransferStage.AWAITING_SAVE.equals(state))state="上次发送完毕，保存未确认";
+        else if(state.startsWith("发送中"))state="上次退出，等待对方续传";
         else if(state.startsWith("接收中")||state.startsWith("连接中")||state.startsWith("保存中")||state.equals("排队中")||state.startsWith("正在校验")||state.startsWith("正在核验"))state="上次退出 · 点击续传";
         return new TransferState(key,percent,state);
     }
