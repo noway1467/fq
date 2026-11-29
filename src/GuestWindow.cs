@@ -234,7 +234,7 @@ namespace FeiqLight
         private readonly Label listTitle = Theme.Label("待分享文件", Theme.Section, Theme.Ink);
         private readonly Label fileSummary = Theme.Label("0 个文件", Theme.Small, Theme.Muted);
         private readonly Panel listHost = new BufferedCanvas();
-        private readonly ListBox files = new ModernListBox();
+        private readonly ModernListBox files = new ModernListBox();
         private readonly Panel emptyPanel = new BufferedCanvas();
         private readonly Panel inspectorPane = new BufferedCanvas();
         private readonly RoundedPanel linkBlock = new RoundedPanel { Radius = 12, Border = Color.Empty };
@@ -323,7 +323,6 @@ namespace FeiqLight
             files.DrawItem += DrawFileItem;
             files.SelectedIndexChanged += delegate { UpdateActions(); };
             files.KeyDown += (sender, e) => { if (e.KeyCode == Keys.Delete && session == null) { e.Handled = true; RemoveSelectedFile(); } };
-            Theme.ThemeScrollbars(files);
 
             emptyPanel.Cursor = Cursors.Hand;
             emptyPanel.Click += delegate { if (session == null) PickFiles(); };
@@ -331,7 +330,7 @@ namespace FeiqLight
 
             files.Dock = DockStyle.Fill;
             emptyPanel.Dock = DockStyle.Fill;
-            listHost.Controls.Add(files);
+            files.AttachTo(listHost);
             listHost.Controls.Add(emptyPanel);
             emptyPanel.BringToFront();
 

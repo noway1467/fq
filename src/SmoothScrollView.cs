@@ -5,6 +5,47 @@ using System.Windows.Forms;
 
 namespace FeiqLight
 {
+    internal sealed class ScrollbarFade : IDisposable
+    {
+        private readonly Timer timer = new Timer();
+        private readonly Action repaint;
+        private double fadeAt;
+        internal float Opacity { get; private set; }
+
+        internal ScrollbarFade(Action repaint)
+        {
+            this.repaint = repaint;
+            timer.Tick += Tick;
+        }
+        internal void Show(bool pinned)
+        {
+            timer.Stop();
+            SetOpacity(1);
+            if (pinned) return;
+            timer.Interval = 1000;
+            fadeAt = Motion.Now + timer.Interval;
+            timer.Start();
+        }
+        internal void Hide()
+        {
+            timer.Stop();
+            SetOpacity(0);
+        }
+        private void Tick(object sender, EventArgs args)
+        {
+            float next = Motion.Enabled ? (float)Math.Max(0, Math.Min(1, 1 - (Motion.Now - fadeAt) / 400)) : 0;
+            if (next == 0) timer.Stop(); else timer.Interval = 30;
+            SetOpacity(next);
+        }
+        private void SetOpacity(float value)
+        {
+            if (Opacity == value) return;
+            Opacity = value;
+            repaint();
+        }
+        public void Dispose() { timer.Dispose(); }
+    }
+
     // 自绘列表的平滑滚动与覆盖式细滚动条。
     // AutoScrollPosition 返回逻辑落点（滚动动画的终点），绘制与命中测试使用正在过渡的视觉偏移；
     // 因而“发送后到最新 / 收到消息不抢位置”等判断不受动画进度影响。
@@ -13,15 +54,16 @@ namespace FeiqLight
     {
         private Size content;
         private double offset, target, lastFrame;
-        private readonly Func<bool> scrollStep, barStep;
-        private double barActivity = -100000;
+        private readonly Func<bool> scrollStep;
+        private readonly ScrollbarFade barFade;
         private bool barHover, barDrag;
         private int dragOrigin;
         private double dragOffset;
         protected SmoothScrollView()
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
-            scrollStep = ScrollFrame; barStep = BarFrame;
+            scrollStep = ScrollFrame;
+            barFade = new ScrollbarFade(() => Invalidate(Track()));
         }
         protected float DpiScale { get { return DeviceDpi / 96F; } }
         protected int Dp(double value) { return (int)Math.Round(value * DpiScale); }
@@ -50,7 +92,7 @@ namespace FeiqLight
         protected void SmoothTo(double y)
         {
             double next = Clamp(y);
-            if (!Motion.Enabled || !IsHandleCreated || !Visible) { JumpTo(next); return; }
+            if (!Motion.Enabled || !IsHandleCreated || !Visible) { JumpTo(next); ShowScrollbar(); return; }
             target = next;
             // 远距离跳转先贴近目标再滑行，长列表不会滚动数秒。
             double far = ClientSize.Height * 1.5;
@@ -85,15 +127,7 @@ namespace FeiqLight
         }
         protected override void OnResize(EventArgs e) { base.OnResize(e); offset = Clamp(offset); target = Clamp(target); }
         // 覆盖式滚动条：滚动时出现、静止约一秒后淡出；悬停变粗，可拖动或点击轨道翻页。
-        protected void ShowScrollbar() { barActivity = Motion.Now; if (MaxScroll > 0) Motion.Run(barStep); }
-        private bool BarFrame() { if (IsDisposed) return false; Invalidate(new Rectangle(ClientSize.Width - Dp(16), 0, Dp(16), ClientSize.Height)); return barDrag || barHover || Motion.Now - barActivity < 1500; }
-        private float BarAlpha()
-        {
-            if (MaxScroll <= 0) return 0;
-            if (barDrag || barHover) return 1;
-            double idle = Motion.Now - barActivity;
-            return idle < 1000 ? 1 : idle > 1400 ? 0 : (float)(1 - (idle - 1000) / 400);
-        }
+        protected void ShowScrollbar() { if (MaxScroll > 0 && Visible && IsHandleCreated) barFade.Show(barDrag || barHover); }
         private Rectangle Track() { int margin = Dp(4); return new Rectangle(ClientSize.Width - Dp(14), margin, Dp(14), Math.Max(1, ClientSize.Height - margin * 2)); }
         private Rectangle Thumb()
         {
@@ -102,10 +136,10 @@ namespace FeiqLight
             int y = track.Top + (int)Math.Round((track.Height - height) * (MaxScroll == 0 ? 0 : offset / MaxScroll));
             return new Rectangle(track.Left, y, track.Width, height);
         }
-        protected bool InScrollbar(Point point) { return MaxScroll > 0 && point.X >= ClientSize.Width - Dp(14); }
+        protected bool InScrollbar(Point point) { return MaxScroll > 0 && ClientRectangle.Contains(point) && point.X >= ClientSize.Width - Dp(14); }
         protected void DrawScrollbar(Graphics g)
         {
-            float alpha = BarAlpha(); if (alpha <= 0) return;
+            float alpha = barFade.Opacity; if (alpha <= 0 || MaxScroll <= 0) return;
             Rectangle thumb = Thumb(); bool wide = barHover || barDrag; int width = Dp(wide ? 8 : 5);
             Rectangle bar = new Rectangle(ClientSize.Width - Dp(4) - width, thumb.Top, width, thumb.Height);
             SmoothingMode old = g.SmoothingMode; g.SmoothingMode = SmoothingMode.AntiAlias;
@@ -125,7 +159,7 @@ namespace FeiqLight
         protected bool ScrollbarMouseMove(MouseEventArgs e)
         {
             bool hover = InScrollbar(e.Location) || barDrag;
-            if (hover != barHover) { barHover = hover; ShowScrollbar(); Invalidate(); }
+            if (hover != barHover) { barHover = hover; ShowScrollbar(); Invalidate(Track()); }
             if (!barDrag) return hover;
             Rectangle track = Track(), thumb = Thumb(); double room = Math.Max(1, track.Height - thumb.Height);
             JumpTo(dragOffset + (e.Y - dragOrigin) * MaxScroll / room); ShowScrollbar(); return true;
@@ -133,9 +167,15 @@ namespace FeiqLight
         protected bool ScrollbarMouseUp(MouseEventArgs e)
         {
             if (!barDrag) return false;
-            barDrag = false; Capture = false; barHover = InScrollbar(e.Location); ShowScrollbar(); return true;
+            barDrag = false; Capture = false; barHover = InScrollbar(e.Location); ShowScrollbar(); Invalidate(Track()); return true;
         }
-        protected override void OnMouseLeave(EventArgs e) { if (barHover && !barDrag) { barHover = false; ShowScrollbar(); } base.OnMouseLeave(e); }
+        protected override void OnMouseLeave(EventArgs e) { if (barHover && !barDrag) { barHover = false; ShowScrollbar(); Invalidate(Track()); } base.OnMouseLeave(e); }
+        protected override void OnMouseCaptureChanged(EventArgs e)
+        {
+            if (barDrag && !Capture) { barDrag = barHover = false; ShowScrollbar(); Invalidate(Track()); }
+            base.OnMouseCaptureChanged(e);
+        }
+        protected override void Dispose(bool disposing) { if (disposing) barFade.Dispose(); base.Dispose(disposing); }
         protected override bool IsInputKey(Keys keyData)
         {
             Keys key = keyData & Keys.KeyCode;
@@ -152,23 +192,23 @@ namespace FeiqLight
             base.OnKeyDown(e);
         }
     }
-    // 保留 ListBox 语义与反射兼容性，同时隐藏丑陋的系统原生滚动条并绘制与聊天主界面一致的细圆角覆盖滚动条。
     public class ModernListBox : ListBox
     {
-        private bool barHover, barDrag;
-        private double barActivity = -100000;
-        private int dragOriginY, dragOriginTop;
-        private readonly Func<bool> barStep;
-        private bool suppressErase;
-
-        [System.Runtime.InteropServices.DllImport("user32.dll")]
-        private static extern bool ShowScrollBar(IntPtr hWnd, int wBar, bool bShow);
+        private readonly bool suppressErase;
+        private ScrollRail rail;
+        private int wheelRemainder;
 
         public ModernListBox() : this(false) { }
         protected ModernListBox(bool suppressItemErase)
         {
             suppressErase = suppressItemErase;
-            barStep = BarFrame;
+        }
+        internal void AttachTo(Control host)
+        {
+            rail = new ScrollRail(this);
+            host.Controls.Add(this);
+            host.Controls.Add(rail);
+            SyncRail();
         }
         protected override CreateParams CreateParams
         {
@@ -179,127 +219,152 @@ namespace FeiqLight
                 return cp;
             }
         }
-        private float DpiScale { get { return DeviceDpi / 96F; } }
-        private int Dp(double value) { return (int)Math.Round(value * DpiScale); }
+        private int Dp(int value) { return (int)Math.Round(value * DeviceDpi / 96.0); }
         private int VisibleRows { get { return Math.Max(1, ClientSize.Height / Math.Max(1, ItemHeight)); } }
         private int MaxTop { get { return Math.Max(0, Items.Count - VisibleRows); } }
-        private bool HasOverflow { get { return Items.Count > VisibleRows && ClientSize.Height > Dp(16); } }
-        private Rectangle ScrollTrack()
+        private void SyncRail()
         {
-            int margin = Dp(4);
-            return new Rectangle(ClientSize.Width - Dp(14), margin, Dp(14), Math.Max(1, ClientSize.Height - margin * 2));
+            if (rail == null || rail.IsDisposed || !IsHandleCreated) return;
+            bool needed = Visible && MaxTop > 0 && ClientSize.Height > Dp(16);
+            if (rail.Width != Dp(14)) rail.Width = Dp(14);
+            if (rail.Visible != needed) rail.Visible = needed;
+            if (needed) rail.Sync(); else wheelRemainder = 0;
         }
-        private Rectangle ScrollThumb()
+        private void ScrollWheel(int delta)
         {
-            Rectangle track = ScrollTrack();
-            int count = Math.Max(1, Items.Count);
-            int height = Math.Max(Dp(34), (int)((double)track.Height * VisibleRows / count));
-            height = Math.Min(track.Height, height);
-            int maxTop = MaxTop;
-            int top = Math.Max(0, Math.Min(maxTop, TopIndex));
-            int y = track.Top + (int)Math.Round((track.Height - height) * (maxTop == 0 ? 0.0 : (double)top / maxTop));
-            return new Rectangle(track.Left, y, track.Width, height);
+            if (MaxTop == 0) return;
+            int lines = SystemInformation.MouseWheelScrollLines;
+            if (lines == 0) return;
+            wheelRemainder += delta;
+            int notches = wheelRemainder / SystemInformation.MouseWheelScrollDelta;
+            wheelRemainder %= SystemInformation.MouseWheelScrollDelta;
+            if (notches == 0) return;
+            int step = lines < 0 ? Math.Max(1, VisibleRows - 1) : lines;
+            ScrollTo((long)TopIndex - (long)notches * step);
         }
-        private bool InScrollbar(Point point) { return HasOverflow && point.X >= ClientSize.Width - Dp(14); }
-        private void ShowOverlayBar()
+        private void ScrollTo(long top)
         {
-            barActivity = Motion.Now;
-            if (HasOverflow) Motion.Run(barStep);
+            int next = (int)Math.Max(0, Math.Min(MaxTop, top));
+            if (next != TopIndex) TopIndex = next;
+            if (rail != null && rail.Visible) rail.ShowThumb();
         }
-        private bool BarFrame()
+        protected override void OnVisibleChanged(EventArgs e)
         {
-            if (IsDisposed || !IsHandleCreated) return false;
-            Invalidate(new Rectangle(Math.Max(0, ClientSize.Width - Dp(16)), 0, Dp(16), ClientSize.Height));
-            return barDrag || barHover || Motion.Now - barActivity < 1500;
+            base.OnVisibleChanged(e);
+            SyncRail();
         }
-        private float BarAlpha()
+        protected override void OnBackColorChanged(EventArgs e)
         {
-            if (!HasOverflow) return 0;
-            if (barDrag || barHover) return 1;
-            double idle = Motion.Now - barActivity;
-            return idle < 1000 ? 1 : idle > 1400 ? 0 : (float)(1 - (idle - 1000) / 400);
-        }
-        private void DrawOverlayBar(Graphics g)
-        {
-            float alpha = BarAlpha();
-            if (alpha <= 0) return;
-            Rectangle thumb = ScrollThumb();
-            bool wide = barHover || barDrag;
-            int width = Dp(wide ? 7 : 5);
-            Rectangle bar = new Rectangle(ClientSize.Width - Dp(4) - width, thumb.Top, width, thumb.Height);
-            if (bar.Width <= 0 || bar.Height <= 0) return;
-            SmoothingMode old = g.SmoothingMode;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (GraphicsPath path = Theme.Rounded(bar, width / 2))
-            using (SolidBrush brush = new SolidBrush(Color.FromArgb((int)(alpha * (wide ? 155 : 105)), Theme.ScrollThumb)))
-                g.FillPath(brush, path);
-            g.SmoothingMode = old;
-        }
-        private void ScrollByRows(int deltaRows)
-        {
-            if (!HasOverflow || deltaRows == 0) return;
-            int maxTop = MaxTop;
-            int current = Math.Max(0, TopIndex);
-            int next = Math.Max(0, Math.Min(maxTop, current + deltaRows));
-            if (next != current) TopIndex = next;
-            ShowOverlayBar();
-            Invalidate();
-        }
-        protected override void OnMouseDown(MouseEventArgs e)
-        {
-            if (e.Button == MouseButtons.Left && InScrollbar(e.Location))
-            {
-                Focus();
-                Rectangle thumb = ScrollThumb();
-                if (e.Y >= thumb.Top && e.Y < thumb.Bottom)
-                {
-                    barDrag = true; dragOriginY = e.Y; dragOriginTop = Math.Max(0, TopIndex); Capture = true;
-                }
-                else
-                {
-                    int page = Math.Max(1, VisibleRows - 1);
-                    ScrollByRows(e.Y < thumb.Top ? -page : page);
-                }
-                ShowOverlayBar();
-                Invalidate();
-                return;
-            }
-            base.OnMouseDown(e);
-        }
-        protected override void OnMouseMove(MouseEventArgs e)
-        {
-            bool hover = InScrollbar(e.Location) || barDrag;
-            if (hover != barHover) { barHover = hover; ShowOverlayBar(); Invalidate(); }
-            if (barDrag)
-            {
-                Rectangle track = ScrollTrack(), thumb = ScrollThumb();
-                double room = Math.Max(1, track.Height - thumb.Height);
-                int maxTop = MaxTop;
-                int next = Math.Max(0, Math.Min(maxTop, dragOriginTop + (int)Math.Round((e.Y - dragOriginY) * maxTop / room)));
-                if (next != TopIndex) TopIndex = next;
-                ShowOverlayBar();
-                return;
-            }
-            base.OnMouseMove(e);
-        }
-        protected override void OnMouseUp(MouseEventArgs e)
-        {
-            if (barDrag)
-            {
-                barDrag = false; Capture = false; barHover = InScrollbar(e.Location); ShowOverlayBar(); Invalidate();
-                return;
-            }
-            base.OnMouseUp(e);
-        }
-        protected override void OnMouseLeave(EventArgs e)
-        {
-            if (barHover && !barDrag) { barHover = false; ShowOverlayBar(); }
-            base.OnMouseLeave(e);
+            base.OnBackColorChanged(e);
+            if (rail != null) rail.Invalidate();
         }
         protected override void OnSelectedIndexChanged(EventArgs e)
         {
             base.OnSelectedIndexChanged(e);
-            if (HasOverflow) ShowOverlayBar();
+            if (rail != null && rail.Visible) rail.ShowThumb();
+        }
+
+        private sealed class ScrollRail : Control
+        {
+            private readonly ModernListBox list;
+            private readonly ScrollbarFade fade;
+            private bool hover, dragging;
+            private int dragY, dragTop;
+            private int top = -1, count, rows;
+
+            internal ScrollRail(ModernListBox list)
+            {
+                this.list = list;
+                fade = new ScrollbarFade(Invalidate);
+                SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.Opaque | ControlStyles.ResizeRedraw, true);
+                SetStyle(ControlStyles.Selectable, false);
+                Dock = DockStyle.Right; Width = list.Dp(14); Visible = false; TabStop = false;
+                AccessibleRole = AccessibleRole.ScrollBar; AccessibleName = "垂直滚动条";
+            }
+            internal void Sync()
+            {
+                int next = Math.Max(0, list.TopIndex), nextCount = list.Items.Count, nextRows = list.VisibleRows;
+                if (next == top && nextCount == count && nextRows == rows) return;
+                top = next; count = nextCount; rows = nextRows;
+                ShowThumb();
+                Invalidate();
+            }
+            internal void ShowThumb() { fade.Show(hover || dragging); }
+            private int TrackHeight { get { return Math.Max(1, Height - 2 * list.Dp(4)); } }
+            private Rectangle Thumb()
+            {
+                int height = Math.Min(TrackHeight, Math.Max(list.Dp(34), (int)((double)TrackHeight * rows / Math.Max(1, count))));
+                int maxTop = Math.Max(1, count - rows);
+                int position = Math.Max(0, Math.Min(maxTop, top));
+                int y = list.Dp(4) + (int)Math.Round((TrackHeight - height) * ((double)position / maxTop));
+                int width = list.Dp(hover || dragging ? 7 : 5);
+                return new Rectangle(Width - list.Dp(4) - width, y, width, height);
+            }
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                e.Graphics.Clear(list.BackColor);
+                if (fade.Opacity > 0)
+                {
+                    Rectangle thumb = Thumb();
+                    e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                    using (GraphicsPath path = Theme.Rounded(thumb, thumb.Width / 2))
+                    using (SolidBrush brush = new SolidBrush(Color.FromArgb((int)(fade.Opacity * (hover || dragging ? 155 : 105)), Theme.ScrollThumb)))
+                        e.Graphics.FillPath(brush, path);
+                }
+                base.OnPaint(e);
+            }
+            private void SetHover(bool value)
+            {
+                if (hover == value) return;
+                hover = value; ShowThumb(); Invalidate();
+            }
+            protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); SetHover(true); }
+            protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); SetHover(false); }
+            protected override void OnMouseDown(MouseEventArgs e)
+            {
+                base.OnMouseDown(e);
+                if (e.Button != MouseButtons.Left) return;
+                list.Focus();
+                Rectangle thumb = Thumb();
+                if (e.Y >= thumb.Top && e.Y < thumb.Bottom)
+                {
+                    dragTop = list.TopIndex; dragY = e.Y; dragging = true; Capture = true; ShowThumb(); Invalidate();
+                }
+                else list.ScrollTo(list.TopIndex + (e.Y < thumb.Top ? -1 : 1) * Math.Max(1, rows - 1));
+            }
+            protected override void OnMouseMove(MouseEventArgs e)
+            {
+                base.OnMouseMove(e);
+                if (!dragging) return;
+                int travel = TrackHeight - Thumb().Height;
+                if (travel > 0) list.ScrollTo(dragTop + (long)Math.Round((e.Y - dragY) * ((double)list.MaxTop / travel)));
+            }
+            protected override void OnMouseUp(MouseEventArgs e)
+            {
+                base.OnMouseUp(e);
+                if (e.Button != MouseButtons.Left || !dragging) return;
+                dragging = false; Capture = false; hover = ClientRectangle.Contains(e.Location); ShowThumb(); Invalidate();
+            }
+            protected override void OnMouseCaptureChanged(EventArgs e)
+            {
+                if (!Capture && dragging) { dragging = hover = false; ShowThumb(); Invalidate(); }
+                base.OnMouseCaptureChanged(e);
+            }
+            protected override void OnMouseWheel(MouseEventArgs e)
+            {
+                list.ScrollWheel(e.Delta);
+                var handled = e as HandledMouseEventArgs;
+                if (handled != null) handled.Handled = true;
+            }
+            protected override void OnVisibleChanged(EventArgs e)
+            {
+                base.OnVisibleChanged(e);
+                if (Visible) return;
+                dragging = hover = false; top = -1;
+                if (Capture) Capture = false;
+                fade.Hide();
+            }
+            protected override void Dispose(bool disposing) { if (disposing) fade.Dispose(); base.Dispose(disposing); }
         }
         protected override void WndProc(ref Message message)
         {
@@ -326,37 +391,13 @@ namespace FeiqLight
             }
             if (message.Msg == 0x020A)
             {
-                int delta = (short)((message.WParam.ToInt64() >> 16) & 0xFFFF);
-                int lines = SystemInformation.MouseWheelScrollLines;
-                int step = lines < 0 ? Math.Max(1, VisibleRows - 1) : Math.Max(1, Math.Min(3, lines));
-                ScrollByRows(delta > 0 ? -step : step);
+                ScrollWheel((short)(message.WParam.ToInt64() >> 16));
                 message.Result = IntPtr.Zero;
                 return;
             }
-            if (message.Msg == 0x000F)
-            {
-                base.WndProc(ref message);
-                if (HasOverflow && BarAlpha() > 0 && IsHandleCreated && !IsDisposed)
-                {
-                    using (Graphics g = CreateGraphics()) DrawOverlayBar(g);
-                }
-                return;
-            }
-            if (message.Msg == 0x0318 && message.WParam != IntPtr.Zero)
-            {
-                base.WndProc(ref message);
-                if (HasOverflow && BarAlpha() > 0)
-                {
-                    using (Graphics g = Graphics.FromHdc(message.WParam)) DrawOverlayBar(g);
-                }
-                return;
-            }
             base.WndProc(ref message);
-            // 防止 Win32 ListBox 在增删项、缩放或改变行高时重新显示系统原生垂直滚动条。
-            if (IsHandleCreated && (message.Msg == 0x0180 || message.Msg == 0x0181 || message.Msg == 0x0182 || message.Msg == 0x0184 || message.Msg == 0x0185 || message.Msg == 0x01A0 || message.Msg == 0x0005 || message.Msg == 0x0197))
-            {
-                ShowScrollBar(Handle, 1, false);
-            }
+            const int wmPaint = 0x000F, wmSize = 0x0005, lbSetTopIndex = 0x0197;
+            if (message.Msg == wmPaint || message.Msg == wmSize || message.Msg == lbSetTopIndex) SyncRail();
         }
     }
 }

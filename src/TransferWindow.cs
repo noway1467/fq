@@ -44,7 +44,7 @@ namespace FeiqLight
             internal TransferListBox() : base(true) { }
         }
         private readonly MainForm main;
-        private readonly ListBox list = new TransferListBox();
+        private readonly ModernListBox list = new TransferListBox();
         private readonly Label summary = Theme.Label("正在读取传输记录…", Theme.Small, Theme.Muted);
         private readonly Label detail = Theme.Label("选择任务查看保存位置和操作", Theme.Small, Theme.Muted);
         private readonly Label empty = Theme.Label("暂无传输任务\n收到或发送的文件会显示在这里", Theme.Body, Theme.Muted);
@@ -98,7 +98,7 @@ namespace FeiqLight
                 int index=list.IndexFromPoint(e.Location);if(index<0)return;
                 list.SelectedIndex=index;contextPoint=e.Location;ShowActions();
             };
-            Theme.ThemeScrollbars(list);var listFrame=new Panel { Dock=DockStyle.Fill,Margin=Padding.Empty };listFrame.Controls.Add(list);empty.Dock=DockStyle.Fill;empty.TextAlign=ContentAlignment.MiddleCenter;listFrame.Controls.Add(empty);empty.BringToFront();body.Controls.Add(listFrame, 0, 4);
+            var listFrame=new Panel { Dock=DockStyle.Fill,Margin=Padding.Empty };list.AttachTo(listFrame);empty.Dock=DockStyle.Fill;empty.TextAlign=ContentAlignment.MiddleCenter;listFrame.Controls.Add(empty);empty.BringToFront();body.Controls.Add(listFrame, 0, 4);
             var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Padding = new Padding(0, 10, 0, 0), Margin = Padding.Empty };
             footer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 128)); footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 114)); footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 42));

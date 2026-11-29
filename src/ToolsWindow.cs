@@ -50,7 +50,7 @@ namespace FeiqLight
         private readonly StatusPill sharePill, remotePill;
         private readonly Label shareCode, codeCaption, remoteCode, connection;
         private readonly Panel emptyPanel;
-        private readonly ListBox folders = new ModernListBox();
+        private readonly ModernListBox folders = new ModernListBox();
         private readonly Button startShare, stopShare, removeFolder, copyCode, stopControl;
         private readonly ToggleSwitch clipboardRead;
         private readonly ToolTip tips = new ToolTip();
@@ -118,7 +118,7 @@ namespace FeiqLight
             folders.DrawItem += DrawFolder; folders.SelectedIndexChanged += delegate { removeFolder.Enabled = folders.SelectedItem != null; tips.SetToolTip(folders, folders.SelectedItem as string); };
             folders.DoubleClick += delegate { OpenSelectedFolder(); };
             folders.MouseMove += delegate(object sender, MouseEventArgs e) { int index = folders.IndexFromPoint(e.Location); string path = index < 0 ? "" : (string)folders.Items[index]; if (tips.GetToolTip(folders) != path) tips.SetToolTip(folders, path); };
-            Theme.ThemeScrollbars(folders); listFrame.Controls.Add(folders);
+            folders.AttachTo(listFrame);
             emptyPanel = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Surface };
             emptyPanel.Paint += delegate(object sender, PaintEventArgs e)
             {
