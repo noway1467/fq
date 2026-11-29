@@ -1274,7 +1274,8 @@ public final class MainActivity extends Activity implements ChatService.Observer
         layout.topMargin=gap;
         bubble.addView(card,layout);
         FileBadge badge=new FileBadge(this,file.name);
-        badge.bind(FileBadge.FILE,0,BLUE);
+        int[] initialColors=FileBadge.kindColors(file.name,isDarkTheme(),accentSoftColor(),BLUE);
+        badge.bind(FileBadge.FILE,0,initialColors[0],initialColors[1]);
         card.addView(badge,new LinearLayout.LayoutParams(dp(44),dp(44)));
         LinearLayout words=column();
         LinearLayout.LayoutParams textLayout=weight();
@@ -1305,9 +1306,10 @@ public final class MainActivity extends Activity implements ChatService.Observer
         label.setOnLongClickListener(v->card.performLongClick());
         Runnable update=()->{
             if(service!=source||source==null||!selected.equals(peer))return;
-            CardState state=cardState(message,file,conversation);int back=message.outgoing?OUTGOING:SURFACE;
+            CardState state=cardState(message,file,conversation);
+            int[] colors=state.ended?new int[]{PALE,MUTED}:FileBadge.kindColors(file.name,isDarkTheme(),accentSoftColor(),BLUE);
             badge.bind(state.active?(message.outgoing?FileBadge.SENDING:FileBadge.RECEIVING):state.receivable?FileBadge.DOWNLOAD:FileBadge.FILE,
-                    state.percent,state.ended?blend(MUTED,back,.55f):BLUE);
+                    state.percent,colors[0],colors[1]);
             if(!state.label.contentEquals(label.getText())){
                 label.setText(state.label);
                 badge.setContentDescription(file.name+"，"+state.label);
@@ -2102,17 +2104,17 @@ public final class MainActivity extends Activity implements ChatService.Observer
         GradientDrawable bg=shape(fill,8);
         return new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(BUBBLE),bg,null);
     }
+    int taskButtonInk(boolean danger) { return danger?(DARK?0xffffa0a5:0xffb42330):outgoingMeta(); }
     Button taskButton(LinearLayout row) {
-        Button button=button("",false);button.setTextSize(13);
-        button.setPadding(dp(12),dp(4),dp(12),dp(4));
+        Button button=button("",false);button.setTextSize(12);button.setSingleLine(true);
+        button.setPadding(dp(10),dp(4),dp(10),dp(4));
         button.setMinWidth(0);
         button.setMinimumWidth(0);
         button.setMinimumHeight(0);
-        button.setMinHeight(dp(34));
+        button.setMinHeight(dp(32));
         button.setFocusable(false);
         button.setFocusableInTouchMode(false);
         LinearLayout.LayoutParams spacing=new LinearLayout.LayoutParams(-2,-2);
-        spacing.rightMargin=dp(8);
         row.addView(button,spacing);
         return button;
     }
@@ -2949,6 +2951,10 @@ public final class MainActivity extends Activity implements ChatService.Observer
         Switch automatic=settingSwitch("自动接收文件",receivedStorage.automatic());
         automatic.setContentDescription("自动接收文件");
         box.addView(automatic,new LinearLayout.LayoutParams(-1,-2));
+        Switch autoRetry=settingSwitch("断网/重启自动重试收发",receivedStorage.autoRetry());
+        autoRetry.setContentDescription("自动重试收发");
+        box.addView(autoRetry,new LinearLayout.LayoutParams(-1,-2));
+        box.addView(text("断网恢复、联系人上线或重启后自动续传未完成接收，并重发网络未确认消息（手动暂停、取消、拒绝及未信任项除外）。",12,MUTED),settingSpacing(0,8));
         folderLabel=text(receivedStorage.folderLabel(),13,MUTED);
         folderLabel.setPadding(0,dp(10),0,dp(10));
         folderLabel.setContentDescription("文件保存目录");
@@ -3186,7 +3192,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
                     n).putString("group",g).putInt("port",p).putBoolean("auto_connect",
                     autoConnect.isChecked()).putBoolean("keep_background",keepBackground.isChecked()).putBoolean("diagnostics",
                     diagnosticSwitch.isChecked()).putBoolean(ReceivedStorage.AUTO,
-                    automatic.isChecked()).putBoolean("follow_system_theme",follow.isChecked()).putBoolean("dark_mode",
+                    automatic.isChecked()).putBoolean(ReceivedStorage.AUTO_RETRY,autoRetry.isChecked()).putBoolean("follow_system_theme",follow.isChecked()).putBoolean("dark_mode",
                     dark.isChecked()).putString("accent",accentKey).putInt("chat_font_size",
                     nextSize).putString("chat_background",backdropKey).commit();
             if(!saved){error("设置未保存，请检查设备存储空间");return;}

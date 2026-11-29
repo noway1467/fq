@@ -32,6 +32,53 @@ import static org.robolectric.Shadows.shadowOf;
 @Config(sdk=35,qualifiers="w393dp-h852dp-xhdpi")
 @org.robolectric.annotation.ConscryptMode(org.robolectric.annotation.ConscryptMode.Mode.OFF)
 public final class FileFeaturesTest {
+    @Test public void autoRetryResumesHistoricalPartsAndReplaysOriginalAttachmentsWithoutPairing()throws Exception {
+        ServiceController<ChatService> controller=Robolectric.buildService(ChatService.class).create();ChatService service=controller.get();
+        service.getSharedPreferences("settings",0).edit().putBoolean(ReceivedStorage.AUTO,false).putBoolean(ReceivedStorage.AUTO_RETRY,false).commit();
+        List<String> errors=new ArrayList<>();service.observe(new ChatService.Observer(){public void changed(){}public void error(String text){errors.add(text);}});
+        LanNode.Listener quiet=new LanNode.Listener(){public void peersChanged(){}public void error(String text){}public void message(LanNode.Peer peer,LanNode.Message message,boolean update){}};
+        LanNode.Listener incoming=new LanNode.Listener(){public void peersChanged(){}public void error(String text){}public void message(LanNode.Peer peer,LanNode.Message message,boolean update){service.incoming(peer,message,update);}};
+        try(LanNode sender=new LanNode(port(),true,"retry-sender","host","发送方","",quiet);LanNode receiver=new LanNode(port(),true,"retry-receiver","host","接收方","",incoming)) {
+            settle(service);set(service,"node",receiver);TlsFilePeer.enable(sender);TlsFilePeer.enable(receiver);sender.start();receiver.start();sender.probe(LanNode.endpoint("127.0.0.1:"+receiver.port()));
+            waitFor(service,()->sender.peers().size()==1&&receiver.peers().size()==1);LanNode.Peer peer=receiver.peers().get(0);
+            File original=source(service,"断点恢复的原始中文 English 内容");byte[] bytes=Files.readAllBytes(original.toPath());
+            LanNode.Message message=sender.sendMessage(sender.peers().get(0),"",Collections.singletonList(original));
+            waitFor(service,()->((Map<?,?>)uncheckedField(service,"waiting")).size()==1);((Map<?,?>)field(service,"waiting")).clear();
+            ChatStore store=(ChatStore)field(service,"store");ExecutorService io=(ExecutorService)field(service,"io");String key=ChatService.fileKey(peer.id(),message.number,0,false);
+            File local=service.receivedFile(peer,message.number,message.files.get(0));File part=LanNode.partialFile(peer,message.number,message.files.get(0),local);Files.write(part.toPath(),Arrays.copyOf(bytes,7));
+            io.submit(()->store.transfer(key,peer.id(),message.number,25,"接收失败 · 点击续传")).get(5,TimeUnit.SECONDS);
+            service.scheduleAutoRetry();settle(service);assertFalse(local.exists());assertTrue(part.exists());
+            service.getSharedPreferences("settings",0).edit().putBoolean(ReceivedStorage.AUTO_RETRY,true).commit();service.receiveSettingsChanged();
+            waitFor(service,()->local.isFile()&&!service.busy());assertArrayEquals(bytes,Files.readAllBytes(local.toPath()));assertFalse(part.exists());assertEquals("已保存",service.progress(peer.id(),message.number,0,false).state);
+            LanNode.Message fresh=sender.sendMessage(sender.peers().get(0),"新邀请仍需手动接收",Collections.singletonList(original));
+            waitFor(service,()->((Map<?,?>)uncheckedField(service,"waiting")).size()==1);service.scheduleAutoRetry();settle(service);assertFalse(service.receivedFile(peer,fresh.number,fresh.files.get(0)).exists());
+            for(String state:new String[]{"已暂停","已取消 · 点击重试","已拒绝","本机文件已删除"}) {
+                String freshKey=ChatService.fileKey(peer.id(),fresh.number,0,false);io.submit(()->store.transfer(freshKey,peer.id(),fresh.number,0,state)).get();
+                ((Map<?,?>)field(service,"fileProgress")).remove(freshKey);service.scheduleAutoRetry();settle(service);assertFalse(service.receivedFile(peer,fresh.number,fresh.files.get(0)).exists());
+            }
+            LanNode.Message outbound=receiver.sendMessage(peer,"原号附件重发",Collections.singletonList(original));
+            waitFor(service,()->store.findMessage(peer.id(),outbound.number,true)!=null&&store.findMessage(peer.id(),outbound.number,true).state.equals("已送达"));
+            outbound.state="上次退出，未确认送达";io.submit(()->store.message(peer,outbound,true,false)).get();
+            receiver.security().confirmation=(name,code)->{throw new AssertionError("后台重试弹出配对确认");};
+            service.scheduleAutoRetry();waitFor(service,()->store.findMessage(peer.id(),outbound.number,true).state.equals("已送达"));
+            assertEquals(1,store.history(peer.id()).stream().filter(item->item.outgoing&&item.number==outbound.number).count());
+            Map<?,?> attempts=(Map<?,?>)field(service,"autoRetriedSends");int count=attempts.size();service.scheduleAutoRetry();settle(service);assertEquals(count,attempts.size());
+            byte[] changed=bytes.clone();changed[0]^=1;Files.write(original.toPath(),changed);outbound.state="上次退出，未确认送达";
+            try{receiver.retryMessage(peer,outbound);fail("原附件变化后仍重发");}catch(IOException expected){assertTrue(expected.getMessage().contains("原文件不可访问或已改变"));}
+            assertTrue(errors.toString(),errors.isEmpty());
+        } finally {controller.destroy();}
+    }
+    @Test public void offlineFolderVerificationCanBeCanceledBeforeConnectTimeout()throws Exception {
+        LanNode.Listener quiet=new LanNode.Listener(){public void peersChanged(){}public void error(String text){}public void message(LanNode.Peer peer,LanNode.Message message,boolean update){}};
+        try(LanNode node=new LanNode(port(),true,"cancel-folder","host","设备","",quiet);ServerSocket listener=new ServerSocket(0,1,InetAddress.getLoopbackAddress())) {
+            TlsFilePeer.enable(node);node.start();LanNode.Peer peer=new LanNode.Peer(new InetSocketAddress(InetAddress.getLoopbackAddress(),listener.getLocalPort()),"offline","host","离线设备","");peer.deviceId="a".repeat(32);peer.fingerprint="b".repeat(64);
+            LanNode.Transfer transfer=new LanNode.Transfer();ExecutorService worker=Executors.newSingleThreadExecutor();
+            try {
+                Future<?> result=worker.submit(()->{try{node.verifyPeer(peer,transfer);throw new AssertionError("静默端点不应验证成功");}catch(IOException expected){}});
+                listener.setSoTimeout(5000);try(Socket accepted=listener.accept()) {long started=System.nanoTime();transfer.close();result.get(2,TimeUnit.SECONDS);assertTrue(System.nanoTime()-started<TimeUnit.SECONDS.toNanos(2));}
+            }finally{transfer.close();worker.shutdownNow();}
+        }
+    }
     @Test public void onlineConversationsMoveAboveRecentOfflineAndPinsSurviveOffline() throws Exception {
         ServiceController<ChatService> controller=Robolectric.buildService(ChatService.class).create();ChatService service=controller.get();
         Method publish=ChatService.class.getDeclaredMethod("requestPublish");publish.setAccessible(true);

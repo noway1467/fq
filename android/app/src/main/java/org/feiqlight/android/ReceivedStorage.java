@@ -16,12 +16,18 @@ import java.util.*;
 /** 每次接收只保留一份正式文件；SAF 提交失败时保留应用内完整文件。 */
 final class ReceivedStorage {
     static final String TREE="receive_tree", AUTO="auto_receive";
+    static final String AUTO_RETRY="auto_retry_transfers";
     static final String UNAVAILABLE="保存目录不可访问，请重新授权";
     private final Context context;
     ReceivedStorage(Context context) { this.context=context; }
     SharedPreferences settings() { return context.getSharedPreferences("settings",Context.MODE_PRIVATE); }
     private SharedPreferences locations() { return context.getSharedPreferences("received_locations",Context.MODE_PRIVATE); }
     boolean automatic() { return settings().getBoolean(AUTO,true); }
+    boolean autoRetry() { return settings().getBoolean(AUTO_RETRY,false); }
+    static boolean autoRetryReceiveState(String state,boolean automatic) {
+        return state.startsWith("已恢复")||state.startsWith("接收失败")||state.equals("连接已断开")||state.equals("上次退出，未完成")||state.equals("上次退出 · 点击续传")||
+            automatic&&(state.startsWith("待接收")||state.equals("等待接收"));
+    }
     Uri tree() { String value=settings().getString(TREE,""); return value.isEmpty()?null:Uri.parse(value); }
     Uri saved(File file) { String value=locations().getString(file.getName(),""); return value.isEmpty()?null:Uri.parse(value); }
     Uri savedTree(File file) { String value=locations().getString(file.getName()+".tree",""); return value.isEmpty()?null:Uri.parse(value); }

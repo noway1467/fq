@@ -67,8 +67,8 @@ namespace FeiqLight
             if (targetDeviceId == null || targetFingerprint == null) return false;
             lock (gate)
             {
-                return pending.Values.Any(item => !item.Delivered && !item.Canceled && item.DeviceId == targetDeviceId && item.Fingerprint == targetFingerprint)
-                    || pendingDownloads.Any(pd => pd.Claimed == 0 && pd.DeviceId == targetDeviceId && pd.Fingerprint == targetFingerprint);
+                return pending.Values.Any(item => !item.RequireTrust && !item.Delivered && !item.Canceled && item.DeviceId == targetDeviceId && item.Fingerprint == targetFingerprint)
+                    || pendingDownloads.Any(pd => !pd.RequireTrust && pd.Claimed == 0 && pd.DeviceId == targetDeviceId && pd.Fingerprint == targetFingerprint);
             }
         }
         private void ScheduleSync(Peer peer,bool movedCandidate=false)
@@ -203,7 +203,7 @@ namespace FeiqLight
                 }))using(SslStream stream=Security.Client(client,item.Fingerprint)) {
                     if(item.Delivered||item.Canceled)return;
                     client.ReceiveTimeout=45000;stream.ReadTimeout=45000;
-                    Packet remote=AuthenticateSecureClient(stream,item.DeviceId,item.Fingerprint,item.Login);
+                    Packet remote=AuthenticateSecureClient(stream,item.DeviceId,item.Fingerprint,item.Login,false,item.RequireTrust);
                     if(item.Delivered||item.Canceled||Interlocked.CompareExchange(ref item.Transmitting,1,0)!=0)return;
                     try {
                         if(item.Delivered||item.Canceled)return;
@@ -412,8 +412,8 @@ namespace FeiqLight
             return Protocol.Encode(0,Login,Host,Protocol.Absence|Protocol.Utf8,Protocol.Field(Settings.Nickname),Protocol.Field(Settings.Group),Settings.DeviceId,null,
                 Security.Fingerprint).Concat(System.Text.Encoding.ASCII.GetBytes("FQREV=1\0FQAVH="+SecureIdentity.Hash(System.Text.Encoding.UTF8.GetBytes(Settings.Avatar??"default"))+"\0")).ToArray();
         }
-        private TcpClient SecurePeerConnect(Peer peer){
-            TcpClient client=ConnectPeer(peer,peer.Endpoint.Port);
+        private TcpClient SecurePeerConnect(Peer peer,CancellationToken cancellation = default(CancellationToken)){
+            TcpClient client=ConnectPeer(peer,peer.Endpoint.Port,cancellation);
             try{
                 client.GetStream().Write(new byte[]{
                     70,81,50,10
@@ -430,15 +430,16 @@ namespace FeiqLight
             if(deviceId==null||fingerprint==null)throw new IOException("对方版本过旧，不支持加密通信，请升级至 0.8 及以上版本。");
             if(Security==null)throw new IOException("本机加密身份未就绪，请重新连接。");
         }
-        public void VerifyPeer(Peer peer){
+        public void VerifyPeer(Peer peer,CancellationToken cancellation = default(CancellationToken)){
             RequireSecurePeer(peer.DeviceId,peer.Fingerprint);
-            using(TcpClient client=SecurePeerConnect(peer))try{
+            using(TcpClient client=SecurePeerConnect(peer,cancellation))
+            using(cancellation.Register(()=>client.Close()))try{
                 using(SslStream stream=Security.Client(client,peer.Fingerprint)){
                     Packet remote=AuthenticateSecureClient(stream,peer.DeviceId,peer.Fingerprint,peer.DisplayName);
                     SecureIdentity.WriteText(stream,"V\n"+Port);
                     SecureIdentity.WriteFrame(stream,SecureHello());
                     if(SecureIdentity.ReadText(stream,16)!="OK")throw new IOException("身份验证未完成。");
-                    Upsert(remote,peer.Endpoint,true);
+                    cancellation.ThrowIfCancellationRequested();Upsert(remote,peer.Endpoint,true);
                 }
             }
             finally{
@@ -460,13 +461,13 @@ namespace FeiqLight
                 }
             }
         }
-        private Packet AuthenticateSecureClient(SslStream stream,string id,string fingerprint,string name,bool sync=false)
+        private Packet AuthenticateSecureClient(SslStream stream,string id,string fingerprint,string name,bool sync=false,bool requireTrust=false)
         {
             stream.ReadTimeout=45000;stream.WriteTimeout=15000;
             SecureIdentity.WriteFrame(stream,sync?SecureSyncHello():SecureHello());Packet remote;
             if(!Protocol.TryParse(SecureIdentity.ReadFrame(new SecureIdentity.Deadline(stream,5000),Protocol.HelloFrameBytes),out remote)||remote.DeviceId!=id
                 ||remote.Fingerprint!=fingerprint)throw new IOException("对方设备身份与所选联系人不一致。");
-            bool accepted=sync&&!HasPendingFor(id,fingerprint)?Security.IsTrusted(id,fingerprint):Security.EnsureTrusted(id,fingerprint,name);SecureIdentity.WriteText(stream,accepted?"YES":"NO");
+            bool accepted=requireTrust||sync&&!HasPendingFor(id,fingerprint)?Security.IsTrusted(id,fingerprint):Security.EnsureTrusted(id,fingerprint,name);SecureIdentity.WriteText(stream,accepted?"YES":"NO");
             if(!accepted||SecureIdentity.ReadText(new SecureIdentity.Deadline(stream,45000),16)!="YES")throw new SecureIdentity.TrustException("设备配对未通过，请在两端核对后重试。");
             return remote;
         }

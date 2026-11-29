@@ -100,6 +100,9 @@ public final class LanNode implements AutoCloseable {
         private volatile boolean cancelled;
         private volatile boolean paused;
         private volatile Socket socket;
+        private ConnectCancellation connecting;
+        private boolean requireTrust;
+        public void requireTrustedPeer(){requireTrust=true;}
         public boolean isCancelled() { return cancelled; }
         public boolean isPaused() { return paused; }
         public synchronized void pause() { paused=true;close(); }
@@ -107,7 +110,7 @@ public final class LanNode implements AutoCloseable {
             if (cancelled) { value.close(); throw new IOException("已取消传输"); } socket=value;
         }
         private synchronized void detach(Socket value) {if(socket==value)socket=null;}
-        @Override public synchronized void close() { cancelled=true; if (socket!=null) try { socket.close(); } catch (IOException ignored) { } }
+        @Override public synchronized void close() { cancelled=true;if(connecting!=null)connecting.close(); if (socket!=null) try { socket.close(); } catch (IOException ignored) { } }
     }
     private static final class Pending {
         final Peer peer;
@@ -116,6 +119,7 @@ public final class LanNode implements AutoCloseable {
         final AtomicBoolean sending=new AtomicBoolean();
         final AtomicBoolean transmitting=new AtomicBoolean();
         volatile boolean delivered,directFailed,canceled;
+        boolean requireTrust;
         volatile long attemptStarted=System.nanoTime();
         volatile Socket connectingSocket;
         Message message; byte[] bytes; long last; int attempts=1;
@@ -132,6 +136,7 @@ public final class LanNode implements AutoCloseable {
         final AtomicBoolean pushing=new AtomicBoolean();
     }
     private static final class PendingDownload {
+        boolean requireTrust;
         final String deviceId,fingerprint;
         final long packet,fileId,offset,createdAt=System.nanoTime();
         volatile boolean directFailed;
@@ -1057,11 +1062,57 @@ public final class LanNode implements AutoCloseable {
         return current.size()==o.size&&current.modified()==o.modified;
     }
     public Message retryMessage(Peer peer,Message original) throws IOException {
+        return retryMessage(peer,original,transportEpoch(),false);
+    }
+    public boolean isPeerTrusted(Peer peer) { return security!=null&&security.isTrusted(peer.deviceId,peer.fingerprint); }
+    public int pendingMessageCount() { synchronized(gate){return pending.size();} }
+    public Message retryMessage(Peer peer,Message original,int epoch,boolean requireTrust) throws IOException {
+        Pending item;
         synchronized(gate) {
             if(!original.outgoing || !(original.state.contains("未确认") || original.state.equals("发送失败")) || pending.containsKey(original.number))throw new IOException("此消息正在发送或已送达");
-            if(!original.files.isEmpty())throw new IOException("请重新选择原文件发送");
-            return sendMessage(peer,original.text,Collections.emptyList(),original);
+            item=new Pending(peer);item.requireTrust=requireTrust;
         }
+        requireSecurePeer(item.deviceId,item.fingerprint);
+        Message m=original.copy();m.state="等待确认";
+        Map<String,Offer> additions=new HashMap<>();
+        if(m.localPaths.size()!=m.files.size())throw new IOException("原文件不可访问或已改变，请重新选择原文件发送");
+        for(int index=0;index<m.files.size();index++) {
+            Protocol.Attachment attachment=m.files.get(index);
+            String origin=m.localPaths.get(index);Offer offer=new Offer();String hash;
+            try {
+                if(origin.startsWith("uri:")) {
+                    if(sourceResolver==null)throw new IOException("文件来源不可用");
+                    offer.source=sourceResolver.resolve(origin.substring(4));
+                    offer.size=offer.source.size();offer.modified=offer.source.modified();hash=hashSource(offer.source);
+                } else {
+                    offer.file=new File(origin);
+                    if(!offer.file.isFile())throw new IOException("文件不存在");
+                    offer.size=offer.file.length();offer.modified=offer.file.lastModified();hash=SecureIdentity.hashFile(offer.file);
+                }
+                if(offer.size!=attachment.size || !SecureIdentity.validFingerprint(attachment.sha256) || !hash.equals(attachment.sha256) || !sourceUnchanged(offer))throw new IOException("文件已改变");
+            } catch(IOException|SecurityException e) { throw new IOException("原文件不可访问或已改变，请重新选择原文件发送",e); }
+            offer.storedOrigin=origin;offer.expires=System.nanoTime()+TimeUnit.DAYS.toNanos(7);
+            offer.peer=peer;offer.message=m;offer.packet=m.number;offer.id=attachment.id;
+            offer.deviceId=item.deviceId;offer.fingerprint=item.fingerprint;offer.sha256=hash;
+            additions.put(m.number+":"+attachment.id,offer);
+        }
+        item.message=m;
+        item.bytes=Protocol.encode(m.number,login,host,Protocol.MESSAGE|Protocol.CHECK|Protocol.UTF8|(m.files.isEmpty()?0:Protocol.FILE),
+            m.text,m.files.isEmpty()?null:Protocol.files(m.files),deviceId,null,security.fingerprint);
+        item.last=System.nanoTime();
+        synchronized(gate) {
+            if(closed||udp==null||epoch!=transportEpoch)throw new IOException("网络已变化，请重新发送");
+            if(requireTrust&&(!peer.online||!isPeerTrusted(peer)||!Objects.equals(peer.deviceId,item.deviceId)||!Objects.equals(peer.fingerprint,item.fingerprint)))throw new IOException("设备信任已撤销，未提交发送");
+            if(pending.containsKey(m.number))throw new IOException("此消息正在发送或已送达");
+            if(pending.size()>=256)throw new IOException("等待送达的消息过多，请等待对方上线后继续");
+            checkOfferCapacity(additions.size());
+            Map<String,Offer> next=new HashMap<>(offers);next.putAll(additions);saveOffers(next);
+            offers.putAll(additions);pending.put(m.number,item);
+            listener.message(peer,m.copy(),true);
+            try {fileWorkers.execute(()->sendSecurePending(item));}
+            catch(RejectedExecutionException e){pending.remove(m.number);throw new IOException("发送服务已关闭",e);}
+        }
+        return m.copy();
     }
     private Message sendMessage(Peer peer,String text,List<File> paths,Message original) throws IOException {
         return sendMessage(peer,text,paths,original,Collections.emptyMap());
@@ -1225,8 +1276,8 @@ public final class LanNode implements AutoCloseable {
     private boolean hasPendingFor(String targetDeviceId,String targetFingerprint) {
         if(targetDeviceId==null||targetFingerprint==null)return false;
         synchronized(gate) {
-            for(Pending item:pending.values())if(!item.delivered&&!item.canceled&&targetDeviceId.equals(item.deviceId)&&targetFingerprint.equals(item.fingerprint))return true;
-            for(PendingDownload pd:pendingDownloads)if(!pd.claimed.get()&&targetDeviceId.equals(pd.deviceId)&&targetFingerprint.equals(pd.fingerprint))return true;
+            for(Pending item:pending.values())if(!item.requireTrust&&!item.delivered&&!item.canceled&&targetDeviceId.equals(item.deviceId)&&targetFingerprint.equals(item.fingerprint))return true;
+            for(PendingDownload pd:pendingDownloads)if(!pd.requireTrust&&!pd.claimed.get()&&targetDeviceId.equals(pd.deviceId)&&targetFingerprint.equals(pd.fingerprint))return true;
             return false;
         }
     }
@@ -1520,7 +1571,7 @@ public final class LanNode implements AutoCloseable {
             if(item.delivered||item.canceled)return;
             try(SSLSocket socket=authenticatedClient(raw,item.fingerprint)) {
                 socket.setSoTimeout(45000);
-                Protocol.Packet remote=authenticateSecureClient(socket,item.deviceId,item.fingerprint,item.peer.name);
+                Protocol.Packet remote=authenticateSecureClient(socket,item.deviceId,item.fingerprint,item.peer.name,false,item.requireTrust);
                 if(item.delivered||item.canceled||!item.transmitting.compareAndSet(false,true))return;
                 try {
                     if(item.delivered||item.canceled)return;
@@ -1792,6 +1843,7 @@ public final class LanNode implements AutoCloseable {
                     if(transfer.isCancelled())throw new IOException("已取消传输");
                     if(receiveEpoch!=transportEpoch())throw new IOException("网络已变化，请重新接收");
                     pd=new PendingDownload(peer.deviceId,peer.fingerprint,packet,file.id,offset);
+                    pd.requireTrust=transfer.requireTrust;
                     PendingDownload activePd=pd;
                     if(channel!=null) {
                         raw=channel.raw;directTls=channel.tls;pd.directSocket=raw;pd.claimed.set(true);transfer.attach(raw);
@@ -1813,7 +1865,7 @@ public final class LanNode implements AutoCloseable {
                         });
                         directTls=authenticatedClient(raw,peer.fingerprint);
                         directTls.setSoTimeout(45000);
-                        Protocol.Packet remote=authenticateSecureClient(directTls,peer.deviceId,peer.fingerprint,peer.name);
+                        Protocol.Packet remote=authenticateSecureClient(directTls,peer.deviceId,peer.fingerprint,peer.name,false,transfer.requireTrust);
                         upsertPeer(remote,peer.endpoint,true);
                         if(pd.claimed.compareAndSet(false,true)) {
                             synchronized(gate){pendingDownloads.remove(pd);}
@@ -1955,8 +2007,16 @@ public final class LanNode implements AutoCloseable {
     }
     public void requireSecurePeer(Peer peer)throws IOException {requireSecurePeer(peer.deviceId,peer.fingerprint);}
     public void verifyPeer(Peer peer)throws IOException {
+        verifyPeer(peer,null);
+    }
+    public void verifyPeer(Peer peer,Transfer transfer)throws IOException {
         requireSecurePeer(peer);
-        Socket raw=securePeerConnect(peer);
+        ConnectCancellation cancellation=new ConnectCancellation();Socket raw=null;
+        if(transfer!=null)synchronized(transfer){if(transfer.isCancelled())throw new IOException("已取消发送");transfer.connecting=cancellation;}
+        try {
+        raw=connectPeer(peer,peer.endpoint.getPort(),cancellation);
+        if(transfer!=null)transfer.attach(raw);
+        raw.getOutputStream().write(new byte[]{'F','Q','2','\n'});
         try(SSLSocket tls=authenticatedClient(raw,peer.fingerprint)){
             Protocol.Packet remote=authenticateSecureClient(tls,peer.deviceId,peer.fingerprint,peer.name);
             SecureIdentity.writeText(tls.getOutputStream(),"V\n"+port);
@@ -1964,21 +2024,22 @@ public final class LanNode implements AutoCloseable {
             if(!"OK".equals(SecureIdentity.readText(tls.getInputStream(),16)))throw new IOException("身份验证未完成");
             upsertPeer(remote,peer.endpoint,true);
         }
-        finally{
-            raw.close();
-            synchronized(gate){
-                releaseConnection(raw);
-            }
+        } finally{
+            if(transfer!=null)synchronized(transfer){transfer.detach(raw);if(transfer.connecting==cancellation)transfer.connecting=null;}
+            cancellation.close();closeSocket(raw);if(raw!=null)releaseConnection(raw);
         }
     }
     private Protocol.Packet authenticateSecureClient(SSLSocket socket,String id,String fingerprint,String name)throws IOException {
         return authenticateSecureClient(socket,id,fingerprint,name,false);
     }
     private Protocol.Packet authenticateSecureClient(SSLSocket socket,String id,String fingerprint,String name,boolean sync)throws IOException {
+        return authenticateSecureClient(socket,id,fingerprint,name,sync,false);
+    }
+    private Protocol.Packet authenticateSecureClient(SSLSocket socket,String id,String fingerprint,String name,boolean sync,boolean requireTrust)throws IOException {
         socket.setSoTimeout(45000);SecureIdentity.writeFrame(socket.getOutputStream(),sync?secureSyncHello():secureHello());
         RequestInput hello=new RequestInput(socket);hello.begin(5000);Protocol.Packet remote=Protocol.parse(SecureIdentity.readFrame(hello,Protocol.HELLO_FRAME_BYTES));
         if(remote==null||!id.equals(remote.deviceId)||!fingerprint.equals(remote.fingerprint))throw new IOException("对方设备身份与所选联系人不一致");
-        boolean accepted=sync&&!hasPendingFor(id,fingerprint)?security.isTrusted(id,fingerprint):security.ensureTrusted(id,fingerprint,name);SecureIdentity.writeText(socket.getOutputStream(),accepted?"YES":"NO");
+        boolean accepted=requireTrust||sync&&!hasPendingFor(id,fingerprint)?security.isTrusted(id,fingerprint):security.ensureTrusted(id,fingerprint,name);SecureIdentity.writeText(socket.getOutputStream(),accepted?"YES":"NO");
         RequestInput response=new RequestInput(socket);
         response.begin(45000);
         if(!accepted||!"YES".equals(SecureIdentity.readText(response,16)))throw new SecureIdentity.TrustException("设备配对未通过，请在两端核对后重试");

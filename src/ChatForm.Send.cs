@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
+using System.Threading;
 
 namespace FeiqLight
 {
@@ -16,6 +17,7 @@ namespace FeiqLight
             internal string Text, Title, BadgeName;
             internal string[] Paths;
             internal ChatRecord Retry;
+            internal readonly CancellationTokenSource Cancellation = new CancellationTokenSource();
         }
         private const int MaxQueuedSends = 100;
         private readonly Queue<QueuedSend> sendQueue = new Queue<QueuedSend>();
@@ -70,9 +72,23 @@ namespace FeiqLight
                 string status = "本地准备中 · 尚未发送";
                 if (entry != sendQueue.Peek()) status = "已排队 · 尚未发送";
                 else if (entry.Submitted > 0) status = "已提交 " + entry.Submitted + " / " + entry.Total + " 个文件，继续准备";
-                rows.Add(new BubbleHistory.Preparation { Name = entry.BadgeName, Title = entry.Title, Status = status });
+                rows.Add(new BubbleHistory.Preparation { Name = entry.BadgeName, Title = entry.Title, Status = status, Cancel = () => CancelPreparingSend(entry) });
             }
             history.SetPreparations(rows.ToArray(), reveal);
+        }
+        private void CancelPreparingSend(QueuedSend request)
+        {
+            if (!sendQueue.Contains(request) || request.Cancellation.IsCancellationRequested) return;
+            request.Cancellation.Cancel();
+            request.Title = null;
+            if (request != activeSend)
+            {
+                QueuedSend[] remaining = sendQueue.Where(entry => entry != request).ToArray();
+                sendQueue.Clear();foreach (QueuedSend entry in remaining) sendQueue.Enqueue(entry);
+                request.Cancellation.Dispose();
+            }
+            UpdatePreparations(false);
+            main.FileReceiveStatus(request.Submitted > 0 ? "已取消继续准备，已提交的文件邀请保留。" : "已取消发送准备，原文件和草稿保留。");
         }
         private void PublishSend(QueuedSend request, ChatRecord record, int submitted, int total)
         {
@@ -88,6 +104,7 @@ namespace FeiqLight
         private void PrepareSend(QueuedSend request)
         {
             network.CheckSendTarget(request.Epoch, request.Target.DeviceId, request.Target.Fingerprint, request.WasTrusted);
+            request.Cancellation.Token.ThrowIfCancellationRequested();
             if (request.Retry != null)
             {
                 if (request.Paths.Any(path => !File.Exists(path))) throw new IOException("原附件已移动或删除，请重新选择文件发送。");
@@ -96,9 +113,9 @@ namespace FeiqLight
             }
             Action<ChatRecord,int,int> published = (record, submitted, total) => main.Invoke((Action)(() => PublishSend(request, record, submitted, total)));
             if (request.Paths.Length > Protocol.MaxAttachmentsPerMessage || MessageText.AsFile(request.Text) && request.Paths.Length >= Protocol.MaxAttachmentsPerMessage || request.Paths.Any(Directory.Exists))
-                network.SendBatchContent(request.Target, request.Text, request.Paths, store.Root, published, request.Epoch, request.WasTrusted);
+                network.SendBatchContent(request.Target, request.Text, request.Paths, store.Root, published, request.Epoch, request.WasTrusted,request.Cancellation.Token);
             else
-                published(network.SendContent(request.Target, request.Text, request.Paths, store.Root, null, request.Epoch, request.WasTrusted), request.Paths.Length, request.Paths.Length);
+                published(network.SendContent(request.Target, request.Text, request.Paths, store.Root, null, request.Epoch, request.WasTrusted,request.Cancellation.Token), request.Paths.Length, request.Paths.Length);
         }
         private void StartNextSend()
         {
@@ -115,7 +132,8 @@ namespace FeiqLight
         private void FinishSend(QueuedSend request, Exception error)
         {
             if (IsDisposed || Disposing) return;
-            if (error == null)
+            bool canceled = request.Cancellation.IsCancellationRequested;
+            if (error == null && !canceled)
             {
                 try
                 {
@@ -130,7 +148,7 @@ namespace FeiqLight
                 }
                 catch (Exception failure) { error = failure.GetBaseException(); }
             }
-            if (error != null)
+            if (error != null && !canceled)
             {
                 string reason = (request.Title ?? "消息") + "：" + error.Message;
                 if (request.Submitted > 0) reason += "（已提交 " + request.Submitted + " / " + request.Total + " 个文件，请勿整批重发）";
@@ -139,6 +157,7 @@ namespace FeiqLight
                 main.FileReceiveStatus("发送未完成：" + reason);
             }
             sendQueue.Dequeue(); UpdatePreparations(false);
+            request.Cancellation.Dispose();
             if (pastedImages.Count != 0) ClearPastedImages(true);
             activeSend = null;
             if (HasPreparingSends) { StartNextSend(); return; }

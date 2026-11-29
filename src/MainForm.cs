@@ -15,6 +15,12 @@ public sealed class MainForm : ModernWindow
         private readonly LocalStore store;
         private readonly Diagnostics diagnostics;
         private readonly Dictionary<string, ChatForm> chats = new Dictionary<string, ChatForm>();
+        private long networkRecoveryEpoch;
+        private readonly Dictionary<string, long> peerOnlineGeneration = new Dictionary<string, long>();
+        private HashSet<string> lastOnlinePeers = new HashSet<string>();
+        private readonly Dictionary<string, string> autoRetriedReceives = new Dictionary<string, string>(), autoRetriedSends = new Dictionary<string, string>();
+        private readonly Queue<string> autoReceiveOrder = new Queue<string>(), autoSendOrder = new Queue<string>();
+        private bool autoRetryScanning, autoRetryAgain;
         private readonly Dictionary<string, int> unread = new Dictionary<string, int>();
         private readonly Dictionary<string, string> previews = new Dictionary<string, string>();
         private readonly Dictionary<string, DateTime> times = new Dictionary<string, DateTime>();
@@ -229,6 +235,7 @@ public sealed class MainForm : ModernWindow
         }
         public void NetworkStarted()
         {
+            if (!started) networkRecoveryEpoch++;
             if(!started)RestoreCompletedOutgoingHistory();
             if(!started)diagnostics.Record(DiagnosticEvent.Started); started = true; System.Threading.Interlocked.Exchange(ref peersRefreshQueued,0); RefreshPeers(); if (store.Warning != null) status.Text = store.Warning;
             if (!toolsRestored)
@@ -241,6 +248,7 @@ public sealed class MainForm : ModernWindow
                 }
                 catch (Exception e) { status.Text = "共享与远控未恢复：" + e.Message; }
             }
+            UpdateAutoRetryPresence();
         }
         internal void RestoreCompletedOutgoingHistory()
         {
@@ -271,6 +279,7 @@ public sealed class MainForm : ModernWindow
         internal void PrepareNetworkCallbacks() { if(!IsHandleCreated)CreateHandle();network.NetworkReset+=OnNetworkReset; }
         // 网关自己在网络回调中同步关闭；延后的 UI 清理只能移除旧实例，不能误关新网关。
         private void OnNetworkReset(){ToolsWindow current=toolsWindow;if(current!=null&&!current.IsDisposed)current.NetworkReset();Ui(()=>{
+            networkRecoveryEpoch++; lastOnlinePeers.Clear();
             gateways.RemoveAll(gateway=>gateway.IsClosed);if(guestWindow!=null&&!guestWindow.IsDisposed)guestWindow.Stop();
             foreach(ChatRecord record in transferRecords.Values) {
                 bool changed=false;
@@ -298,7 +307,88 @@ public sealed class MainForm : ModernWindow
         {
             if(!IsHandleCreated||IsDisposed||Disposing||System.Threading.Interlocked.Exchange(ref peersRefreshQueued,1)!=0)return;
             // 广播应答可能成批到达，只排一个刷新，避免联系人快照与配置写入占满 UI 队列。
-            Ui(() => { System.Threading.Interlocked.Exchange(ref peersRefreshQueued,0); RefreshPeers(); foreach (ChatForm chat in chats.Values) if (!chat.IsDisposed) chat.RefreshPeer(); });
+            Ui(() => { System.Threading.Interlocked.Exchange(ref peersRefreshQueued,0); RefreshPeers(); foreach (ChatForm chat in chats.Values) if (!chat.IsDisposed) chat.RefreshPeer(); UpdateAutoRetryPresence(); });
+        }
+        private void UpdateAutoRetryPresence()
+        {
+            var online = new HashSet<string>(network.Peers.Where(p => p.Online).Select(p => p.Id));
+            bool newOnline = false;
+            foreach (string id in online.Except(lastOnlinePeers))
+            {
+                long generation; peerOnlineGeneration.TryGetValue(id, out generation);
+                peerOnlineGeneration[id] = generation + 1; newOnline = true;
+            }
+            lastOnlinePeers = online;
+            if (newOnline) TriggerAutoRetry();
+        }
+        private static bool MarkAutoRetry(Dictionary<string, string> tried, Queue<string> order, string key, string token)
+        {
+            string previous;
+            if (tried.TryGetValue(key, out previous) && previous == token) return false;
+            if (!tried.ContainsKey(key))
+            {
+                if (tried.Count >= 4096) tried.Remove(order.Dequeue());
+                order.Enqueue(key);
+            }
+            tried[key] = token;
+            return true;
+        }
+        internal async void TriggerAutoRetry()
+        {
+            if (exiting || !started || !network.Settings.AutoRetryTransfers || !network.NetworkAvailable) return;
+            if (autoRetryScanning) { autoRetryAgain = true; return; }
+            autoRetryScanning = true;
+            int epoch = network.TransportEpoch;
+            long recovery = networkRecoveryEpoch;
+            var peers = network.Peers.Where(p => p.Online && SecureIdentity.ValidFingerprint(p.Fingerprint)).ToArray();
+            var tokens = peers.ToDictionary(p => p.Id, p => recovery + ":" + (peerOnlineGeneration.ContainsKey(p.Id) ? peerOnlineGeneration[p.Id] : 0));
+            try
+            {
+                var records = await System.Threading.Tasks.Task.Run(() => peers.ToDictionary(p => p.Id, p => store.AttachmentHistory(p.Id, includeUnconfirmed: true)));
+                foreach (Peer snapshot in peers)
+                {
+                    if (IsDisposed || exiting || epoch != network.TransportEpoch || recovery != networkRecoveryEpoch || !network.Settings.AutoRetryTransfers) break;
+                    Peer peer = TransferPeer(snapshot.Id);
+                    if (peer == null || !peer.Online || peer.Fingerprint != snapshot.Fingerprint) continue;
+                    // 静默恢复只沿用已核对的身份，不在后台打开配对确认框。
+                    if (!network.Security.IsTrusted(peer.DeviceId, peer.Fingerprint)) continue;
+                    foreach (ChatRecord saved in records[peer.Id].OrderBy(r => r.Time))
+                    {
+                        if (epoch != network.TransportEpoch || recovery != networkRecoveryEpoch || !network.Settings.AutoRetryTransfers || !peer.Online) break;
+                        ChatRecord record;
+                        if (!transferRecords.TryGetValue(TransferKey(saved), out record)) record = saved;
+                        if (!record.Outgoing)
+                        {
+                            foreach (FileTransferState file in record.Transfers ?? new FileTransferState[0])
+                            {
+                                if (!chats.ContainsKey(peer.Id) && (FileTransferState.ActiveStage(file.Status) || file.Status == "排队中")) file.Status = "已恢复 · 点击续传";
+                                if (!String.IsNullOrEmpty(file.LocalPath) || !SecureIdentity.ValidFingerprint(file.Sha256) || !AppSettings.AutoRetryReceiveState(file.Status, network.Settings.AutoReceiveFiles)) continue;
+                                string key = peer.Id + "/" + record.Packet + "/" + file.Id;
+                                if (MarkAutoRetry(autoRetriedReceives, autoReceiveOrder, key, tokens[peer.Id])) GetOrCreateChat(peer).QueueAutoRetryTask(record, file.Id);
+                            }
+                        }
+                        else if (AppSettings.AutoRetrySendState(record.State) && network.PendingMessageCount < 64 &&
+                            MarkAutoRetry(autoRetriedSends, autoSendOrder, peer.Id + "/" + record.Packet, tokens[peer.Id]))
+                        {
+                            try
+                            {
+                                ChatRecord retried = await System.Threading.Tasks.Task.Run(() => network.RetryMessage(peer, record, epoch, true));
+                                if (IsDisposed || exiting) break;
+                                TrySave(retried);
+                                ChatForm chat; if (chats.TryGetValue(peer.Id, out chat) && !chat.IsDisposed) chat.Delivery(retried);
+                            }
+                            catch (Exception) { diagnostics.Record(DiagnosticEvent.NetworkError); }
+                        }
+                    }
+                }
+                ReceiveAutomatically();
+            }
+            catch (Exception) { diagnostics.Record(DiagnosticEvent.NetworkError); }
+            finally
+            {
+                autoRetryScanning = false;
+                if (autoRetryAgain && !IsDisposed) { autoRetryAgain = false; TriggerAutoRetry(); }
+            }
         }
         private void OnError(string text) { diagnostics.Record(DiagnosticEvent.NetworkError); Ui(() => status.Text = text); }
         private void OnConnectionInterrupted() { diagnostics.Record(DiagnosticEvent.ConnectionInterrupted); }
@@ -732,6 +822,7 @@ public sealed class MainForm : ModernWindow
                 RefreshFilters();
                 RefreshNetwork();
                 ReceiveAutomatically();
+                if (next.AutoRetryTransfers && !previous.AutoRetryTransfers) { networkRecoveryEpoch++; TriggerAutoRetry(); }
             }
             catch (Exception e) { status.Text = "设置保存失败：" + e.Message; }
         }

@@ -100,10 +100,10 @@ namespace FeiqLight
             QueueRelease(snapshot,body);
         }
         public Task<string> ReceiveFileAsync(Peer peer, long packet, Attachment file, string destination, IProgress<int> progress, CancellationToken cancel,
-            bool renameOnCollision = false, IProgress<TransferProgress> details = null, Func<bool> keepPartial = null)
+            bool renameOnCollision = false, IProgress<TransferProgress> details = null, Func<bool> keepPartial = null, bool requireTrust = false)
         {
             RequireSecurePeer(peer.DeviceId,peer.Fingerprint);
-            return Task.Run(()=>ReceiveSecureFile(peer,packet,file,destination,progress,cancel,renameOnCollision,details,keepPartial),cancel);
+            return Task.Run(()=>ReceiveSecureFile(peer,packet,file,destination,progress,cancel,renameOnCollision,details,keepPartial,requireTrust),cancel);
         }
         public static string PartialPath(Peer peer, long packet, Attachment file, string destination)
         {
@@ -113,7 +113,7 @@ namespace FeiqLight
                 return Path.Combine(Path.GetDirectoryName(path), ".feiq-" + BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(identity))).Replace("-", "") + ".part");
         }
         private string ReceiveSecureFile(Peer peer,long packet,Attachment file,string destination,IProgress<int> progress,CancellationToken cancel,bool rename,
-            IProgress<TransferProgress> details,Func<bool> keepPartial)
+            IProgress<TransferProgress> details,Func<bool> keepPartial,bool requireTrust)
         {
             if(!Protocol.SafeFileName(file.Name)||file.Size<0||!SecureIdentity.ValidFingerprint(file.Sha256))throw new IOException("文件元数据或校验值无效。");
             string path=Path.GetFullPath(destination),part=PartialPath(peer,packet,file,path);
@@ -146,6 +146,7 @@ namespace FeiqLight
                         cancel.ThrowIfCancellationRequested();
                         if(receiveEpoch!=TransportEpoch)throw new IOException("网络已变化，请重新接收。");
                         pd=new PendingDownload(peer.DeviceId,peer.Fingerprint,packet,file.Id,offset);
+                        pd.RequireTrust=requireTrust;
                         PendingDownload activePd=pd;
                         if(channel!=null) {
                             connection=channel.Client;directStream=channel.Stream;pd.DirectClient=connection;pd.Claimed=1;
@@ -161,7 +162,7 @@ namespace FeiqLight
                         if(channel==null)try {
                             connection=SecureConnect(peer.Endpoint,c=>{activePd.DirectClient=c;RegisterConnectionFingerprint(c,peer.Fingerprint);if(cancel.IsCancellationRequested)c.Close();});
                             directStream=Security.Client(connection,peer.Fingerprint);
-                            Packet remote=AuthenticateSecureClient(directStream,peer.DeviceId,peer.Fingerprint,peer.DisplayName);
+                            Packet remote=AuthenticateSecureClient(directStream,peer.DeviceId,peer.Fingerprint,peer.DisplayName,false,requireTrust);
                             Upsert(remote,peer.Endpoint,true);
                             if(Interlocked.CompareExchange(ref pd.Claimed,1,0)==0) {
                                 lock(gate)pendingDownloads.Remove(pd);

@@ -203,9 +203,10 @@ namespace FeiqLight
         {
             return SendContent(peer, text, paths, dataRoot, null, TransportEpoch);
         }
-        internal ChatRecord SendContent(Peer peer, string text, IList<string> paths, string dataRoot, Dictionary<string,string> relatives, int epoch, bool requireTrust = false)
+        internal ChatRecord SendContent(Peer peer, string text, IList<string> paths, string dataRoot, Dictionary<string,string> relatives, int epoch, bool requireTrust = false, CancellationToken cancellation = default(CancellationToken))
         {
-            if (!MessageText.AsFile(text)) return SendMessage(peer, text, paths, null, relatives, epoch, requireTrust);
+            cancellation.ThrowIfCancellationRequested();
+            if (!MessageText.AsFile(text)) return SendMessage(peer, text, paths, null, relatives, epoch, requireTrust,cancellation);
             RequireSecurePeer(peer.DeviceId,peer.Fingerprint);
             if (text.Length > MessageText.InputLimit || text.IndexOf('\0') >= 0) throw new ArgumentException("正文超过 1,048,576 个字符或含有空字符，请直接选择文件发送。");
             if (paths != null && paths.Count >= Protocol.MaxAttachmentsPerMessage) throw new ArgumentException("超长正文需要一个 TXT 附件位置，请最多选择 19 个其他文件。");
@@ -227,7 +228,7 @@ namespace FeiqLight
                 }
                 List<string> files = paths == null ? new List<string>() : new List<string>(paths); files.Add(generated);
                 if (relatives != null) { relatives = new Dictionary<string,string>(relatives, StringComparer.OrdinalIgnoreCase); relatives[generated] = null; }
-                return SendMessage(peer, "长文本已转为 TXT，打开附件查看完整内容。", files, null, relatives, epoch, requireTrust);
+                return SendMessage(peer, "长文本已转为 TXT，打开附件查看完整内容。", files, null, relatives, epoch, requireTrust,cancellation);
             }
             catch { if (created) lock (gate) File.Delete(generated); throw; }
         }
@@ -239,27 +240,28 @@ namespace FeiqLight
         {
             return SendBatchContent(peer, text, paths, root, sent, TransportEpoch);
         }
-        internal List<ChatRecord> SendBatchContent(Peer peer,string text,IEnumerable<string> paths,string root,Action<ChatRecord,int,int> sent,int epoch,bool requireTrust=false)
+        internal List<ChatRecord> SendBatchContent(Peer peer,string text,IEnumerable<string> paths,string root,Action<ChatRecord,int,int> sent,int epoch,bool requireTrust=false,CancellationToken cancellation = default(CancellationToken))
         {
             int limit=Settings.BatchFileLimit;
             RequireSecurePeer(peer.DeviceId,peer.Fingerprint);
-            List<SendBatch.Item> expanded=SendBatch.Expand(paths,limit);
+            List<SendBatch.Item> expanded=SendBatch.Expand(paths,limit,cancellation);
             bool longText=MessageText.AsFile(text);
             if(longText&&expanded.Count>=limit)throw new IOException("超长正文需要一个 TXT 附件位置，请最多选择 "+(limit-1)+" 个文件。");
             lock(gate)CheckOfferCapacity(expanded.Count+(longText?1:0),null);
             CheckSendTarget(epoch,peer.DeviceId,peer.Fingerprint,requireTrust);
-            VerifyPeer(peer);
+            VerifyPeer(peer,cancellation);
             List<ChatRecord> records=new List<ChatRecord>();
             for(int offset=0;offset<expanded.Count;){
                 TimeSpan deadline=clock.Elapsed+TimeSpan.FromSeconds(30);
                 while(true){
+                    cancellation.ThrowIfCancellationRequested();
                     CheckSendTarget(epoch,peer.DeviceId,peer.Fingerprint,true);
                     lock(gate){if(disposed)throw new IOException("连接已断开，已发邀请保留。");if(pending.Count<64)break;}
                     if(clock.Elapsed>=deadline)throw new IOException("等待对方确认超时，已发邀请保留，请检查连接后继续。");
                     Thread.Sleep(25);
                 }
                 var batch=expanded.Skip(offset).Take(offset==0&&longText?19:20).ToList();
-                ChatRecord record=SendContent(peer,offset==0?text:"",batch.Select(f=>f.Path).ToArray(),root,batch.ToDictionary(f=>f.Path,f=>f.Relative,StringComparer.OrdinalIgnoreCase),epoch,true);
+                ChatRecord record=SendContent(peer,offset==0?text:"",batch.Select(f=>f.Path).ToArray(),root,batch.ToDictionary(f=>f.Path,f=>f.Relative,StringComparer.OrdinalIgnoreCase),epoch,true,cancellation);
                 records.Add(record);offset+=batch.Count;sent(record,offset,expanded.Count);
             }
             return records;
@@ -272,14 +274,14 @@ namespace FeiqLight
         {
             lock (gate)
             {
-                if (!original.Outgoing || original.PeerId != peer.Id || !(original.State ?? "").Contains("未确认") || pending.ContainsKey(original.Packet))
+                if (!original.Outgoing || original.PeerId != peer.Id || !((original.State ?? "").Contains("未确认") || original.State == "发送失败") || pending.ContainsKey(original.Packet))
                     throw new InvalidOperationException("此消息正在发送或已送达。");
             }
             Dictionary<string,string> relatives=(original.Transfers??new FileTransferState[0]).Where(f=>f.LocalPath!=null).ToDictionary(f=>f.LocalPath,f=>f.RelativePath,
                 StringComparer.OrdinalIgnoreCase);
             return SendMessage(peer, original.ForwardText(), original.GetLocalFiles(), original,relatives.Count==0?null:relatives,epoch,requireTrust);
         }
-        private ChatRecord SendMessage(Peer peer, string text, IList<string> paths, ChatRecord original,Dictionary<string,string> relatives=null,int? expectedEpoch=null,bool requireTrust=false)
+        private ChatRecord SendMessage(Peer peer, string text, IList<string> paths, ChatRecord original,Dictionary<string,string> relatives=null,int? expectedEpoch=null,bool requireTrust=false,CancellationToken cancellation = default(CancellationToken))
         {
             int epoch = expectedEpoch ?? TransportEpoch;
             if (String.IsNullOrWhiteSpace(text) && (paths == null || paths.Count == 0)) throw new ArgumentException("请先输入消息或选择文件。");
@@ -296,6 +298,7 @@ namespace FeiqLight
                 int id = 0;
                 foreach (string path in paths)
                 {
+                    cancellation.ThrowIfCancellationRequested();
                     FileInfo info = new FileInfo(Path.GetFullPath(path));
                     if (!info.Exists || !Protocol.SafeFileName(info.Name)) throw new IOException("文件不存在、文件名不安全或过长：" + info.Name);
                     Attachment file = new Attachment {
@@ -325,7 +328,7 @@ namespace FeiqLight
             FileTransferState[] retryTransfers = null;
             if (original != null)
             {
-                if (original.Transfers != null && original.Transfers.Any(old => !files.Any(f => f.Id == old.Id && f.Name == old.Name && f.Size == old.Size)))
+                if (original.Transfers != null && original.Transfers.Any(old => !files.Any(f => f.Id == old.Id && f.Name == old.Name && f.Size == old.Size && f.Sha256 == old.Sha256)))
                     throw new IOException("原附件已改变，请作为新附件发送。");
                 retryTransfers = record.Transfers; record = original;
             }
@@ -334,6 +337,9 @@ namespace FeiqLight
             {
                 if (disposed || udp == null) throw new IOException("尚未连接局域网。");
                 CheckSendTarget(epoch, delivery.DeviceId, delivery.Fingerprint, requireTrust);
+                cancellation.ThrowIfCancellationRequested();
+                if (original != null && (pending.ContainsKey(original.Packet) || !((original.State ?? "").Contains("未确认") || original.State == "发送失败")))
+                    throw new InvalidOperationException("此消息正在发送、已取消或已送达。");
                 if (pending.Count >= 256) throw new InvalidOperationException("等待送达的消息过多，请等待对方上线后继续。");
                 CheckOfferCapacity(additions.Count,additions.Keys);
                 // 写盘成功后才加入重试和文件授权；否则调用方收到失败后仍可能被后台补发。
@@ -346,6 +352,7 @@ namespace FeiqLight
                 record.State = "等待确认";
                 foreach (var item in additions) offers[item.Key] = item.Value;
                 delivery.Bytes = bytes; delivery.Record = record; delivery.Last = DateTime.UtcNow; delivery.Attempts = 1;
+                delivery.RequireTrust = requireTrust;
                 pending[number] = delivery;
             }
             Task.Run(()=>SendSecurePending(delivery));

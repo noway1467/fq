@@ -45,6 +45,7 @@ namespace FeiqLight
         public string ChatBackground { get; set; }
         public string BackgroundImage { get; set; }
         public bool AutoReceiveFiles { get; set; }
+        public bool AutoRetryTransfers { get; set; }
         public bool AutoSendDroppedFiles { get; set; }
         public string ReceiveFolder { get; set; }
         public WindowPlacement Window { get; set; }
@@ -61,7 +62,7 @@ namespace FeiqLight
             Nickname = Environment.UserName; Group = "我的局域网";
             Signature = "在同一个局域网，简单聊一聊。";
             CloseToTray = true; Notifications = true; AutoReceiveFiles = true; ReceiveFolder = DefaultReceiveFolder;
-            StartWithWindows = false; AutoSendDroppedFiles = false; ChatFontSize=10; ChatBackground="orbits"; BackgroundImage="";
+            StartWithWindows = false; AutoRetryTransfers = false; AutoSendDroppedFiles = false; ChatFontSize=10; ChatBackground="orbits"; BackgroundImage="";
             KnownPeers = new string[0];
             Conversations = new SavedConversation[0];
             SidebarWidth = 336;
@@ -71,6 +72,16 @@ namespace FeiqLight
             string[] parts = (value ?? "").Split(':'); IPAddress address; int port;
             if (parts.Length != 2 || parts[0].Split('.').Length != 4 || !IPAddress.TryParse(parts[0], out address) || address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork || !Int32.TryParse(parts[1], out port) || port < 1024 || port > 65535) return null;
             return new IPEndPoint(address, port);
+        }
+        internal static bool AutoRetryReceiveState(string state, bool autoReceive)
+        {
+            state = state ?? "";
+            return state.StartsWith("已恢复") || state.StartsWith("接收失败") || state == "连接已断开" || state == "上次退出，未完成" ||
+                autoReceive && (state.StartsWith("待接收") || state == "等待接收");
+        }
+        internal static bool AutoRetrySendState(string state)
+        {
+            return new[] { "网络已切换，未确认送达", "上次退出，未确认送达", "已退出，未确认送达", "已断开，未确认送达", "未确认送达，请检查网络后重发", "发送失败" }.Contains(state);
         }
         public static string[] NormalizeKnownPeers(IEnumerable<string> values)
         {
@@ -828,7 +839,7 @@ namespace FeiqLight
         {
             return AttachmentHistory(peerId, packet, true);
         }
-        internal List<ChatRecord> AttachmentHistory(string peerId, long? packet = null, bool incomingOnly = false)
+        internal List<ChatRecord> AttachmentHistory(string peerId, long? packet = null, bool incomingOnly = false, bool includeUnconfirmed = false)
         {
             lock (gate)
             {
@@ -844,12 +855,15 @@ namespace FeiqLight
                         ChatRecord record = json.Deserialize<ChatRecord>(line);
                         if (record == null || record.PeerId != peerId || incomingOnly && record.Outgoing || packet.HasValue && record.Packet != packet.Value) continue;
                         if (record.Deleted || deleted.Contains(RecordKey(record))) { records.Remove(RecordKey(record)); continue; }
-                        if(record.Transfers!=null&&record.Transfers.Length>0)records[RecordKey(record)] = record;
+                        if(record.Transfers!=null&&record.Transfers.Length>0 || includeUnconfirmed&&record.Outgoing)records[RecordKey(record)] = record;
                     }
                     catch (ArgumentException) { }
                     catch (InvalidOperationException) { }
                 }
-                return records.Values.Where(record => record.Transfers != null && record.Transfers.Length > 0).ToList();
+                if (includeUnconfirmed)
+                    foreach (ChatRecord record in records.Values)
+                        if (record.Outgoing && record.State == "等待确认" && !activePending.ContainsKey(record.PeerId + "/" + record.Packet)) record.State = "上次退出，未确认送达";
+                return records.Values.Where(record => record.Transfers != null && record.Transfers.Length > 0 || includeUnconfirmed && record.Outgoing).ToList();
             }
         }
         public List<ChatRecord> History(string peerId, int limit)

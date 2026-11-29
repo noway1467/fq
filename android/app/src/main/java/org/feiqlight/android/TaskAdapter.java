@@ -228,71 +228,79 @@ final class TaskAdapter extends BaseAdapter {
         ChatStore.FileTask item=items.get(position);LinearLayout box;
         if(old==null){
             box=host.column();
-            box.setPadding(host.dp(16),host.dp(11),host.dp(16),host.dp(11));
+            box.setPadding(host.dp(16),host.dp(10),host.dp(16),host.dp(10));
+            LinearLayout mainRow=host.row();mainRow.setTag("task-main");
+            mainRow.setGravity(Gravity.CENTER_VERTICAL);
+            box.addView(mainRow,new LinearLayout.LayoutParams(-1,-2));
+            ImageView icon=new ImageView(host);icon.setTag("task-icon");
+            icon.setImageDrawable(new FileBadge.TileDrawable(host.dp(38)));
+            mainRow.addView(icon,new LinearLayout.LayoutParams(host.dp(38),host.dp(38)));
+            LinearLayout info=host.column();info.setTag("task-info");
+            LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(0,-2,1);ip.leftMargin=host.dp(10);
+            mainRow.addView(info,ip);
             TextView name=host.text("",15,host.INK);
+            name.setTag("task-name");
             name.setTypeface(null,Typeface.BOLD);
             name.setSingleLine();
             name.setEllipsize(TextUtils.TruncateAt.END);
             name.setGravity(Gravity.CENTER_VERTICAL);
-            FileBadge.TileDrawable tile=new FileBadge.TileDrawable(host.dp(34));
-            tile.setBounds(0,0,host.dp(34),host.dp(34));
-            name.setCompoundDrawables(tile,null,null,null);
-            name.setCompoundDrawablePadding(host.dp(10));
-            name.setTag(tile);
-            box.addView(name);
+            info.addView(name,new LinearLayout.LayoutParams(-1,-2));
             TextView meta=host.text("",12,host.MUTED);
             meta.setSingleLine();
             meta.setEllipsize(TextUtils.TruncateAt.END);
-            meta.setPadding(host.dp(44),host.dp(3),0,host.dp(2));
-            box.addView(meta);
+            meta.setTag("task-meta");meta.setPadding(0,host.dp(2),0,0);
+            info.addView(meta,new LinearLayout.LayoutParams(-1,-2));
             TextView status=host.text("",12,host.MUTED);
             status.setMaxLines(2);
-            status.setPadding(host.dp(44),0,0,0);
-            box.addView(status);
+            status.setTag("task-status");status.setPadding(0,host.dp(1),0,0);
+            info.addView(status,new LinearLayout.LayoutParams(-1,-2));
+            LinearLayout actions=host.column();actions.setTag("task-actions");
+            actions.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+            LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(-2,-2);ap.leftMargin=host.dp(8);
+            mainRow.addView(actions,ap);
             ProgressBar bar=new ProgressBar(host,null,android.R.attr.progressBarStyleHorizontal);
+            bar.setTag("task-progress");
             bar.setMax(100);
             bar.setProgressTintList(android.content.res.ColorStateList.valueOf(host.BLUE));
             bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(host.LINE));
             LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-1,host.dp(3));
-            bp.leftMargin=host.dp(44);
+            bp.leftMargin=host.dp(48);
             bp.topMargin=host.dp(7);
             box.addView(bar,bp);
-            LinearLayout actions=host.row();
-            LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(-1,-2);
-            ap.leftMargin=host.dp(44);
-            ap.topMargin=host.dp(7);
-            box.addView(actions,ap);
         }else box=(LinearLayout)old;
         ChatStore.Conversation contact=host.conversation(item.peer);
         String state=host.taskState(item);
         ChatService.FileProgress p=host.taskProgress(item);
         String time=time(item,clock.getAsLong());
-        TextView nameView=(TextView)box.getChildAt(0);
+        TextView nameView=box.findViewWithTag("task-name");
         nameView.setText(item.file.name);
-        if(nameView.getTag() instanceof FileBadge.TileDrawable) {
-            boolean dimmed=MainActivity.taskEnded(state)&&!MainActivity.taskComplete(state);
-            ((FileBadge.TileDrawable)nameView.getTag()).bind(item.file.name,host.isDarkTheme(),dimmed,host.PALE,host.MUTED,host.accentSoftColor(),host.BLUE);
-        }
-        ((TextView)box.getChildAt(1)).setText((item.message.outgoing?"发送给 ":"来自 ")
+        ImageView icon=box.findViewWithTag("task-icon");
+        boolean dimmed=MainActivity.taskEnded(state)&&!MainActivity.taskComplete(state);
+        ((FileBadge.TileDrawable)icon.getDrawable()).bind(item.file.name,host.isDarkTheme(),dimmed,host.PALE,host.MUTED,host.accentSoftColor(),host.BLUE);
+        ((TextView)box.findViewWithTag("task-meta")).setText((item.message.outgoing?"发送给 ":"来自 ")
                 +(item.guestFile!=null?"浏览器访客":contact==null?"已移除的设备":contact.displayName())
                 +" · "+MainActivity.size(item.file.size)+(time.isEmpty()?"":" · "+time));
         String label=host.taskLabel(item,state,p);
-        TextView status=(TextView)box.getChildAt(2);
+        TextView status=box.findViewWithTag("task-status");
         status.setText(label);
         boolean failed=state.contains("失败")||state.contains("拒绝")||state.contains("取消")||state.equals("本机文件已删除");
         status.setTextColor(MainActivity.taskComplete(state)?host.ONLINE:MainActivity.taskActive(state)?host.BLUE:failed?0xffd24e54:host.MUTED);
-        ProgressBar bar=(ProgressBar)box.getChildAt(3);
+        ProgressBar bar=box.findViewWithTag("task-progress");
         bar.setProgress(MainActivity.taskComplete(state)?100:state.equals("本机文件已删除")?0:p==null?0:p.percent);
         bar.setVisibility(MainActivity.taskEnded(state)?View.GONE:View.VISIBLE);
-        LinearLayout actions=(LinearLayout)box.getChildAt(4);ChatService source=host.service;
+        LinearLayout actions=box.findViewWithTag("task-actions");ChatService source=host.service;
         List<String> labels=host.taskQuickActions(item,state,p,contact);
-        while(actions.getChildCount()>labels.size())actions.removeViewAt(actions.getChildCount()-1);
+        // 两个按钮上下右对齐，窄屏和大字号时也为文件信息保留宽度；闲置按钮留在复用池。
+        for(int index=labels.size();index<actions.getChildCount();index++)actions.getChildAt(index).setVisibility(View.GONE);
         for(int index=0;index<labels.size();index++) {
             String action=labels.get(index);
             Button button=index<actions.getChildCount()?(Button)actions.getChildAt(index):host.taskButton(actions);
+            button.setVisibility(View.VISIBLE);
+            LinearLayout.LayoutParams spacing=(LinearLayout.LayoutParams)button.getLayoutParams();
+            spacing.topMargin=index==0?0:host.dp(4);button.setLayoutParams(spacing);
             if(!action.contentEquals(button.getText()))button.setText(action);
             boolean danger=action.equals("拒绝")||action.startsWith("取消");
-            button.setTextColor(danger?0xffd24e54:host.BLUE);
+            button.setTextColor(host.taskButtonInk(danger));
             button.setBackground(host.taskButtonBackground(danger));
             button.setOnClickListener(v->{
                 if(host.service!=source)return;
@@ -310,7 +318,7 @@ final class TaskAdapter extends BaseAdapter {
                 }
             });
         }
-        actions.setVisibility(actions.getChildCount()==0?View.GONE:View.VISIBLE);
+        actions.setVisibility(labels.isEmpty()?View.GONE:View.VISIBLE);
         box.setContentDescription(item.file.name+"，"+label);
         return box;
     }

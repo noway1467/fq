@@ -255,6 +255,13 @@ final class ChatStore extends SQLiteOpenHelper {
         }
         return packets;
     }
+    List<LanNode.Message> unconfirmedOutgoingMessages(String peer,int limit) {
+        List<LanNode.Message> messages=new ArrayList<>();
+        try(Cursor cursor=getReadableDatabase().rawQuery("SELECT "+MESSAGE_COLUMNS+" FROM messages WHERE peer=? AND outgoing=1 AND state IN ('网络已切换，未确认送达','上次退出，未确认送达','已退出，未确认送达','已断开，未确认送达','未确认送达，请检查网络后重发','发送失败') ORDER BY time,id LIMIT ?",new String[]{peer,Integer.toString(limit)})) {
+            while(cursor.moveToNext())messages.add(messageAt(cursor));
+        }
+        return messages;
+    }
     List<LanNode.Message> historyAround(String peer,LanNode.Message target) {
         SQLiteDatabase database=getReadableDatabase();long time,rowId;
         try(Cursor cursor=database.rawQuery("SELECT time,id FROM messages WHERE peer=? AND packet=? AND outgoing=?",new String[]{peer,Long.toString(target.number),target.outgoing?"1":"0"})) {

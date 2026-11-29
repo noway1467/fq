@@ -855,7 +855,11 @@ public final class UiTest {
                 clickDialogButton(tab);
                 measure(scroll,width,1400,false);
                 for(View view:descendants(scroll))if(view.isShown()&&view instanceof RadioGroup){RadioGroup group=(RadioGroup)view;for(int i=1;i<group.getChildCount();i++){View previous=group.getChildAt(i-1),next=group.getChildAt(i);int gap=next.getTop()==previous.getTop()?next.getLeft()-previous.getRight():next.getTop()-previous.getBottom();assertTrue("选项按钮贴在一起",gap>=16);}}
-                java.util.List<View> views=descendants(scroll);for(View view:views)if(view.isShown()&&view instanceof Button){ViewGroup parent=(ViewGroup)view.getParent();int index=parent.indexOfChild(view);if(index>0&&parent instanceof LinearLayout&&!(parent instanceof RadioGroup)&&((LinearLayout)parent).getOrientation()==LinearLayout.VERTICAL&&parent.getChildAt(index-1) instanceof Button)assertTrue("纵向按钮没有间距",view.getTop()-parent.getChildAt(index-1).getBottom()>=16);}
+                java.util.List<View> views=descendants(scroll);for(View view:views)if(view.isShown()&&view instanceof Button){ViewGroup parent=(ViewGroup)view.getParent();int index=parent.indexOfChild(view);if(index>0&&parent instanceof LinearLayout&&!(parent instanceof RadioGroup)&&((LinearLayout)parent).getOrientation()==LinearLayout.VERTICAL&&parent.getChildAt(index-1) instanceof Button){
+                    View previous=parent.getChildAt(index-1);
+                    if(view instanceof CompoundButton||previous instanceof CompoundButton)assertTrue("开关行重叠",view.getTop()>=previous.getBottom());
+                    else assertTrue("纵向按钮没有间距",view.getTop()-previous.getBottom()>=16);
+                }}
             }
             measure(scroll,640,1000,false);clickDialogButton("外观");snapshotView(scroll,"android-settings-spacing-narrow");
             measure(scroll,786,1400,false);clickDialogButton("外观");snapshotView(scroll,"android-settings-spacing-appearance");dialogScreenshot(dialog,"android-settings-spacing-fixed");clickDialogButton("诊断");snapshotView(scroll,"android-settings-spacing-diagnostics");dialogScreenshot(dialog,"android-settings-spacing-diagnostics-full");dialog.dismiss();

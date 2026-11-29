@@ -26,6 +26,7 @@ namespace FeiqLight
             public readonly string Login, DeviceId, Fingerprint;
             public int Sending, Transmitting;
             public volatile bool Delivered, DirectFailed, Canceled;
+            public bool RequireTrust;
             public TimeSpan AttemptStarted = clock.Elapsed;
             public volatile TcpClient ConnectingClient;
             public byte[] Bytes; public ChatRecord Record;
@@ -50,6 +51,7 @@ namespace FeiqLight
         }
         private sealed class PendingDownload
         {
+            public bool RequireTrust;
             public readonly string DeviceId, Fingerprint;
             public readonly long Packet, Offset;
             public readonly int FileId;
@@ -107,6 +109,8 @@ namespace FeiqLight
                 return LoopbackOnly?"回环测试":links.Count==0?"网络已断开，等待 Wi-Fi、热点或以太网恢复":"物理局域网 · "+String.Join("、",links.Select(l=>l.Address.ToString()))+" · UDP/TCP "+Port;
             }
         }
+        internal bool NetworkAvailable { get { return !disposed && udp != null && (LoopbackOnly || links.Count > 0); } }
+        internal int PendingMessageCount { get { lock (gate) return pending.Count; } }
         private UdpClient udp;
         private TcpListener tcp;
         private Timer timer;

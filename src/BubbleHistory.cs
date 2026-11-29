@@ -20,7 +20,8 @@ namespace FeiqLight
         private readonly List<Rectangle> bounds = new List<Rectangle>();
         private readonly List<MessageLayout> textLayouts=new List<MessageLayout>();
         private readonly List<Item> items=new List<Item>();
-        internal sealed class Preparation { internal string Name, Title, Status; }
+        internal sealed class Preparation { internal string Name, Title, Status; internal Action Cancel; }
+        private readonly List<Tuple<Rectangle,Action>> preparationCancelHits = new List<Tuple<Rectangle,Action>>();
         private Preparation[] preparations = new Preparation[0];
         private Rectangle firstPreparation;
         internal void SetPreparations(Preparation[] next, bool reveal)
@@ -561,6 +562,7 @@ namespace FeiqLight
         }
         private void DrawPreparations(Graphics graphics, int offset)
         {
+            preparationCancelHits.Clear();
             Rectangle card = firstPreparation;
             card.Offset(0, offset);
             foreach (Preparation entry in preparations)
@@ -573,7 +575,13 @@ namespace FeiqLight
                     int size = Dp(38);
                     var badge = new Rectangle(card.Left + Dp(12), card.Top + (card.Height - size) / 2, size, size);
                     Theme.DrawFileBadge(graphics, badge, entry.Name, DpiScale);
-                    int left = badge.Right + Dp(10), width = Math.Max(1, card.Right - left - Dp(10));
+                    int left = badge.Right + Dp(10), width = Math.Max(1, card.Right - left - Dp(entry.Cancel == null ? 10 : 82));
+                    if (entry.Cancel != null)
+                    {
+                        var cancel = new Rectangle(card.Right - Dp(78), card.Top, Dp(68), card.Height);
+                        TextRenderer.DrawText(graphics, "取消发送", Theme.Small, cancel, Theme.OnPrimaryContainer, Tight | TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
+                        preparationCancelHits.Add(Tuple.Create(cancel, entry.Cancel));
+                    }
                     var flags = Tight | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter;
                     int textTop = card.Top + (card.Height - Font.Height - Theme.Small.Height - Dp(4)) / 2;
                     TextRenderer.DrawText(graphics, entry.Title, Font, new Rectangle(left, textTop, width, Font.Height), Theme.Ink, flags);
@@ -701,22 +709,28 @@ namespace FeiqLight
         {
             int circle = Dp(44); Rectangle icon = new Rectangle(area.X, area.Y + (area.Height - circle) / 2, circle, circle);
             bool active = FileTransferState.ActiveStage(file.DisplayStatus()), ended = !active && !Receivable(record, file) && String.IsNullOrEmpty(file.LocalPath) && !record.Outgoing;
-            Color fill = ended ? Theme.Blend(Theme.Muted, back, .55F) : Theme.Blue;
-            using (SolidBrush b = new SolidBrush(fill)) g.FillEllipse(b, icon);
+            Color fill, ink;
+            Theme.FileKindColors(Theme.FileKind(file.Name), out fill, out ink);
+            if (ended) { fill = Theme.Ice; ink = Theme.Muted; }
+            using (GraphicsPath shape = Theme.RoundedF(icon, 10F * DpiScale))
+            {
+                using (SolidBrush b = new SolidBrush(fill)) g.FillPath(b, shape);
+                using (Pen border = new Pen(Color.FromArgb(64, ink), DpiScale)) g.DrawPath(border, shape);
+            }
             if (active)
             {
                 RectangleF ring = RectangleF.Inflate(icon, -Dp(5), -Dp(5));
-                using (Pen track = new Pen(Color.FromArgb(70, Color.White), 2.2F * DpiScale)) g.DrawEllipse(track, ring);
+                using (Pen track = new Pen(Color.FromArgb(72, ink), 2.2F * DpiScale)) g.DrawEllipse(track, ring);
                 float sweep = 360F * Math.Max(2, file.DisplayPercent) / 100F;
-                using (Pen done = new Pen(Color.White, 2.2F * DpiScale) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawArc(done, ring, -90, sweep);
-                Theme.Glyph(g, record.Outgoing ? "arrow-up" : "close", Rectangle.Inflate(icon, -Dp(14), -Dp(14)), Color.White);
+                using (Pen done = new Pen(ink, 2.2F * DpiScale) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawArc(done, ring, -90, sweep);
+                Theme.Glyph(g, record.Outgoing ? "arrow-up" : "close", Rectangle.Inflate(icon, -Dp(14), -Dp(14)), ink);
             }
-            else if (Receivable(record, file)) Theme.Glyph(g, "download", Rectangle.Inflate(icon, -Dp(11), -Dp(11)), Color.White);
+            else if (Receivable(record, file)) Theme.Glyph(g, "download", Rectangle.Inflate(icon, -Dp(11), -Dp(11)), ink);
             else
             {
-                string extension = Path.GetExtension(file.Name ?? "").TrimStart('.').ToUpperInvariant();
-                if (extension.Length > 0 && extension.Length <= 4) TextRenderer.DrawText(g, extension, extension.Length > 3 ? CompactExtensionFont : ExtensionFont, icon, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | Tight);
-                else Theme.Glyph(g, "file", Rectangle.Inflate(icon, -Dp(12), -Dp(12)), Color.White);
+                string extension = Theme.FileExtensionLabel(file.Name);
+                if (extension.Length > 0) TextRenderer.DrawText(g, extension, extension.Length > 3 ? CompactExtensionFont : ExtensionFont, icon, ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | Tight);
+                else Theme.Glyph(g, "file", Rectangle.Inflate(icon, -Dp(12), -Dp(12)), ink);
             }
             int left = icon.Right + Dp(10), width = Math.Max(Dp(20), area.Right - left);
             Rectangle name = new Rectangle(left, area.Y + Dp(7), width, Dp(20));
@@ -882,6 +896,11 @@ namespace FeiqLight
             base.OnMouseDown(e); Focus();
             if (ScrollbarMouseDown(e)) return;
             pressedAction=null;pressedAvatar=false;dragFilePath=null;fileDragStarted=false;textSelecting=false;textSelectionPending=false;textPressIndex=-1;textPressOffset=-1;
+            var preparationCancel = preparations.Length == 0 ? null : preparationCancelHits.FirstOrDefault(entry => entry.Item1.Contains(e.Location));
+            if (preparationCancel != null && e.Button == MouseButtons.Left)
+            {
+                ClearTextSelection();dragStart=e.Location;pressedAction=preparationCancel.Item2;Capture=true;return;
+            }
             if (JumpVisible && JumpBounds().Contains(e.Location)) { ClearTextSelection(); if (e.Button == MouseButtons.Left) ScrollToLatest(); return; }
             var avatar = avatarHits.FirstOrDefault(item => item.Item1.Contains(e.Location));
             if (avatar != null && e.Button == MouseButtons.Left && AvatarClicked != null)

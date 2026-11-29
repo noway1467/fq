@@ -154,6 +154,88 @@ namespace FeiqLight.Tests
         private static Button Button(Control root, string text) { return All(root).OfType<Button>().Single(c => c.Text.StartsWith(text)); }
         private static void SettingsTab(SettingsDialog dialog,string name) { Find<Button>(dialog,"设置标签："+name).PerformClick();Application.DoEvents(); }
         private static void Check(bool value, string error) { if (!value) throw new Exception(error); }
+        private static void AutoRetryRegression(string directory)
+        {
+            var store = new LocalStore(Path.Combine(directory, "auto-retry"));
+            AppSettings settings = store.LoadSettings();Check(!settings.AutoRetryTransfers,"旧配置默认开启自动重试");
+            settings.AutoRetryTransfers=true;settings.AutoReceiveFiles=false;settings.Notifications=false;settings.CloseToTray=false;settings.ReceiveFolder=Path.Combine(store.Root,"received");store.SaveSettings(settings);
+            Check(store.LoadSettings().AutoRetryTransfers,"重启丢失自动重试开关");
+            var crashStore=new LocalStore(Path.Combine(store.Root,"crash-history"));crashStore.Append(new ChatRecord{PeerId="crash",Packet=1,Outgoing=true,Text="退出前未确认",State="等待确认",Time=DateTime.Now});
+            Check(new LocalStore(crashStore.Root).AttachmentHistory("crash",includeUnconfirmed:true).Single().State=="上次退出，未确认送达","未打开会话的崩溃等待消息没有恢复");
+            foreach(string state in new[]{"已暂停","已取消 · 点击重试","已拒绝","对方已取消发送","本机文件已删除","已保存","排队中"})Check(!AppSettings.AutoRetryReceiveState(state,true),"人工终态被自动拉起："+state);
+            Check(!AppSettings.AutoRetryReceiveState("待接收 · 点击接收",false)&&AppSettings.AutoRetryReceiveState("接收失败 · 点击续传",false),"新邀请绕过手动接收");
+            foreach(string state in new[]{"已取消发送","身份核对未通过，未确认送达","设备信任已撤销，未确认送达","已送达"})Check(!AppSettings.AutoRetrySendState(state),"不安全的出站状态进入自动重发");
+            using(var a=new LanService(settings,Port(),true,"auto-a"))
+            using(var b=new LanService(new AppSettings{AutoReceiveFiles=false},Port(),true,"auto-b"))
+            {
+                a.ConfigureSecurity(store.Root,(name,code)=>true);b.ConfigureSecurity(Path.Combine(store.Root,"remote"),(name,code)=>true);a.Start();b.Start();a.Probe(new IPEndPoint(IPAddress.Loopback,b.Port));
+                Pump(()=>a.Peers.Count==1&&b.Peers.Count==1,"自动重试节点未发现");Peer remote=a.Peers.Single();a.VerifyPeer(remote);
+                IncomingMessage incoming=null;a.MessageReceived+=message=>incoming=message;
+                string source=Path.Combine(store.Root,"original.bin");byte[] content=Enumerable.Range(0,128).Select(i=>(byte)i).ToArray();File.WriteAllBytes(source,content);
+                b.SendMessage(b.Peers.Single(),"",new[]{source});Pump(()=>incoming!=null,"恢复邀请未收到");
+                ChatRecord record=incoming.Record;Attachment attachment=incoming.Files.Single();record.Transfers=new[]{new FileTransferState{Id=attachment.Id,Name=attachment.Name,Size=attachment.Size,Modified=attachment.Modified,Sha256=attachment.Sha256,Status="接收失败 · 点击续传",Percent=25}};store.AppendIncoming(record);
+                Directory.CreateDirectory(settings.ReceiveFolder);string destination=Path.Combine(settings.ReceiveFolder,attachment.Name);string part=LanService.PartialPath(incoming.Peer,record.Packet,attachment,destination);File.WriteAllBytes(part,content.Take(32).ToArray());
+                var fresh=new ChatRecord{PeerId=remote.Id,Packet=record.Packet+100,Time=DateTime.Now,Text="手动邀请",Transfers=new[]{new FileTransferState{Id=0,Name="manual.bin",Size=1,Sha256=attachment.Sha256,Status="待接收 · 点击接收"}}};store.AppendIncoming(fresh);
+                ChatRecord outgoing=a.SendMessage(remote,"幂等网络消息",new string[0]);Pump(()=>outgoing.State=="已送达","出站基线未送达");outgoing.State="上次退出，未确认送达";store.Append(outgoing);
+                using(var main=new MainForm(a,store))
+                {
+                    main.Show();main.NetworkStarted();
+                    Pump(()=>store.AttachmentHistory(remote.Id).Any(r=>!r.Outgoing&&r.Packet==record.Packet&&r.Transfers[0].Status=="已保存"),"未打开会话未自动续传");
+                    try { Pump(()=>store.History(remote.Id,20).Any(r=>r.Outgoing&&r.Packet==outgoing.Packet&&r.State=="已送达"),"原消息号自动重发未送达"); }
+                    catch(Exception failure) { var tried=(Dictionary<string,string>)typeof(MainForm).GetField("autoRetriedSends",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(main);throw new Exception("重发诊断：历史="+String.Join(";",store.History(remote.Id,20).Where(r=>r.Outgoing).Select(r=>r.State))+"，尝试="+tried.Count+"，pending="+a.PendingMessageCount,failure); }
+                    Check(File.ReadAllBytes(destination).SequenceEqual(content)&&!File.Exists(part),"断点续传内容不一致");
+                    Check(store.History(remote.Id,20).Count(r=>r.Outgoing&&r.Packet==outgoing.Packet)==1,"自动重发新增了气泡");
+                    Check(store.AttachmentHistory(remote.Id).Single(r=>r.Packet==fresh.Packet).Transfers[0].Status.StartsWith("待接收"),"新邀请被自动下载");
+                    var table=(Dictionary<string,string>)typeof(MainForm).GetField("autoRetriedSends",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(main);int attempts=table.Count;main.TriggerAutoRetry();Application.DoEvents();Check(table.Count==attempts,"同代次重复入队");
+                    using(var dialog=new SettingsDialog(a.Settings,store.Root,a.Port)){dialog.Show();Application.DoEvents();SettingsTab(dialog,"文件");var toggle=Find<ToggleSwitch>(dialog,"自动重试收发");Check(toggle.Checked,"设置没有回显自动重试");Button(dialog,"保存").PerformClick();Check(dialog.Value.AutoRetryTransfers,"保存其他设置丢失开关");}
+                    main.ExitApplication();
+                }
+            }
+        }
+        private static void BadgeRegression(string directory)
+        {
+            foreach(bool dark in new[]{false,true})
+            {
+                Theme.Configure(dark,"blue");
+                using(var history=new BubbleHistory())
+                using(var image=new Bitmap(960,500))
+                using(Graphics graphics=Graphics.FromImage(image))
+                {
+                    graphics.Clear(Theme.Surface);graphics.SmoothingMode=System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
+                    var draw=typeof(BubbleHistory).GetMethod("DrawFileCard",BindingFlags.Instance|BindingFlags.NonPublic);var colors=new HashSet<int>();
+                    string[] extensions={"png","mp4","mp3","zip","pdf","apk"};
+                    for(int i=0;i<extensions.Length;i++)for(int mode=0;mode<4;mode++)
+                    {
+                        var area=new Rectangle(mode*240+12,i*74+12,216,60);Color back=mode%2==0?Theme.Outgoing:Theme.Surface;
+                        using(var brush=new SolidBrush(back))graphics.FillRectangle(brush,area);
+                        var file=new FileTransferState{Name="交付 English."+extensions[i],Size=8192,Percent=47,Status=mode==0?"已保存":mode==1?"待接收 · 点击接收":"接收中",LocalPath=mode==0?"saved":null};
+                        var record=new ChatRecord{Outgoing=mode==2,Transfers=new[]{file}};
+                        draw.Invoke(history,new object[]{graphics,area,record,file,Theme.Muted,back});Color fill,ink;Theme.FileKindColors(Theme.FileKind(file.Name),out fill,out ink);colors.Add(fill.ToArgb());
+                        Check(image.GetPixel(area.Left+2,area.Top+30).ToArgb()==fill.ToArgb(),"聊天徽章没有使用格式底色："+extensions[i]+" mode="+mode);
+                    }
+                    Check(colors.Count==6,"六类格式配色未区分");image.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"chat-badges-"+(dark?"dark":"light")+".png"),ImageFormat.Png);
+                }
+            }
+        }
+        private static void CancelFolderPreparation(string directory)
+        {
+            string root=Path.Combine(directory,"cancel-folder");var store=new LocalStore(root);string folder=Path.Combine(root,"home");Directory.CreateDirectory(folder);File.WriteAllText(Path.Combine(folder,"文件.txt"),"保留原文件");
+            var listener=new TcpListener(IPAddress.Loopback,Port());listener.Start();Task<TcpClient> accepted=listener.AcceptTcpClientAsync();
+            using(var node=new LanService(new AppSettings{AutoReceiveFiles=false,Notifications=false,CloseToTray=false},Port(),true,"cancel-folder"))
+            using(var main=new MainForm(node,store))
+            {
+                node.ConfigureSecurity(root,(name,code)=>true);node.Start();main.Show();main.NetworkStarted();
+                var peer=new Peer{DeviceId=Guid.NewGuid().ToString("N"),ConversationId="cancel-target",Fingerprint=new string('a',64),Login="offline",Nickname="离线设备",Endpoint=(IPEndPoint)listener.LocalEndpoint};main.OpenChat(peer);
+                ChatForm chat=main.ActiveChat;var editor=Find<RichTextBox>(chat,"消息输入框");editor.Text="保留草稿";Check(chat.ForwardContent("",new[]{folder}),"文件夹未加入准备队列");
+                Pump(()=>accepted.IsCompleted,"没有进入连接等待");var history=All(chat).OfType<BubbleHistory>().Single();history.Update();
+                Render(main,"preview-cancel-folder");
+                var preparations=(Array)typeof(BubbleHistory).GetField("preparations",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(history);Check(preparations.Length==1,"未显示准备气泡");
+                var cancel=(Action)preparations.GetValue(0).GetType().GetField("Cancel",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(preparations.GetValue(0));Check(cancel!=null,"准备气泡缺少取消操作");Stopwatch timer=Stopwatch.StartNew();cancel();
+                cancel();Pump(()=>!chat.HasPreparingSends&&Find<Button>(chat,"发送消息").Enabled,"取消连接没有恢复发送按钮");Check(timer.ElapsedMilliseconds<2000,"取消仍等待连接超时");cancel();
+                Check(editor.Text=="保留草稿"&&File.Exists(Path.Combine(folder,"文件.txt"))&&store.History(peer.Id,20).Count==0,"取消发送破坏草稿、原文件或提交旧邀请");main.ExitApplication();
+            }
+            if(accepted.IsCompleted)accepted.Result.Close();listener.Stop();
+        }
         private static void Pump(Func<bool> done, string message)
         {
             Stopwatch clock = Stopwatch.StartNew();
@@ -761,6 +843,9 @@ namespace FeiqLight.Tests
         }
         public static void Run(string directory, Action<string, Action> test)
         {
+            test("自动重试：默认值、设置回显、未打开会话断点恢复及原号幂等重发",()=>AutoRetryRegression(directory));
+            test("聊天文件徽章：六类格式浅深配色及各传输状态渲染",()=>BadgeRegression(directory));
+            test("文件夹准备：连接等待可取消、原文件草稿保留及按钮恢复",()=>CancelFolderPreparation(directory));
             RunSettingsMessageTests(directory, test);
             test("图片粘贴：快捷键与右键、真实 PNG 传输、移除清理及已发保留",()=>{
                 string folder=Path.Combine(directory,"clipboard-image");LocalStore store=new LocalStore(Path.Combine(folder,"profile"));

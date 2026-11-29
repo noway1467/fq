@@ -5,18 +5,18 @@ import android.graphics.*;
 import android.view.View;
 import java.util.Locale;
 
-/** 聊天文件卡片的圆形图标，与 Windows 文件卡片同一套形态：扩展名、待接收的下载箭头、传输中的进度环。
+/** 聊天文件卡片的圆角方形图标，与传输列表使用相同格式配色：扩展名、下载箭头、进度环。
  *  只按传入状态绘制，不读取文件，也不自行查询传输进度。 */
 final class FileBadge extends View {
     static final int FILE=0,DOWNLOAD=1,SENDING=2,RECEIVING=3;
     private final Paint fill=new Paint(Paint.ANTI_ALIAS_FLAG),line=new Paint(Paint.ANTI_ALIAS_FLAG),label=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path=new Path();
     private final String extension;
-    private int mode=-1,progress,color;
+    private int mode=-1,progress,color,ink;
     FileBadge(Context context,String name) {
         super(context);extension=extension(name);
-        line.setStyle(Paint.Style.STROKE);line.setStrokeCap(Paint.Cap.ROUND);line.setStrokeJoin(Paint.Join.ROUND);line.setColor(Color.WHITE);
-        label.setColor(Color.WHITE);label.setTypeface(Typeface.DEFAULT_BOLD);label.setTextAlign(Paint.Align.CENTER);
+        line.setStyle(Paint.Style.STROKE);line.setStrokeCap(Paint.Cap.ROUND);line.setStrokeJoin(Paint.Join.ROUND);
+        label.setTypeface(Typeface.DEFAULT_BOLD);label.setTextAlign(Paint.Align.CENTER);
     }
     /** 最后一个点之后的 1–4 个字母或数字，转成大写；没有扩展名、过长或含其他字符时返回空串，改画通用文件图标。 */
     static String extension(String name) {
@@ -97,9 +97,9 @@ final class FileBadge extends View {
         @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
     }
     /** 形态、进度或底色没有变化时不重绘，传输进度刷新不会带动整个气泡。 */
-    void bind(int mode,int progress,int color) {
-        if(mode==this.mode&&progress==this.progress&&color==this.color)return;
-        this.mode=mode;this.progress=progress;this.color=color;invalidate();
+    void bind(int mode,int progress,int color,int ink) {
+        if(mode==this.mode&&progress==this.progress&&color==this.color&&ink==this.ink)return;
+        this.mode=mode;this.progress=progress;this.color=color;this.ink=ink;invalidate();
     }
     int getProgress() {return progress;}
     int mode() {return mode;}
@@ -107,10 +107,15 @@ final class FileBadge extends View {
     @Override protected void onDraw(Canvas canvas) {
         float size=Math.min(getWidth(),getHeight()),cx=getWidth()/2f,cy=getHeight()/2f,unit=size/44f;
         if(size<=0)return;
-        fill.setColor(color);canvas.drawCircle(cx,cy,size/2f,fill);
+        float inset=unit/2f;
+        fill.setColor(color);
+        canvas.drawRoundRect(cx-size/2f+inset,cy-size/2f+inset,cx+size/2f-inset,cy+size/2f-inset,10*unit,10*unit,fill);
+        line.setColor(ink);line.setAlpha(64);line.setStrokeWidth(unit);
+        canvas.drawRoundRect(cx-size/2f+inset,cy-size/2f+inset,cx+size/2f-inset,cy+size/2f-inset,10*unit,10*unit,line);
+        line.setAlpha(255);label.setColor(ink);
         if(mode==SENDING||mode==RECEIVING) {
             float radius=size/2f-5*unit;line.setStrokeWidth(2.2f*unit);
-            line.setAlpha(70);canvas.drawCircle(cx,cy,radius,line);
+            line.setAlpha(72);canvas.drawCircle(cx,cy,radius,line);
             line.setAlpha(255);canvas.drawArc(cx-radius,cy-radius,cx+radius,cy+radius,-90,360f*Math.max(2,Math.min(100,progress))/100f,false,line);
             glyph(canvas,cx,cy,16*unit,mode==SENDING?"up":"close");
         } else if(mode==DOWNLOAD)glyph(canvas,cx,cy,22*unit,"download");

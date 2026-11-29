@@ -26,6 +26,95 @@ import static org.junit.Assert.*;
 @Config(sdk=35,qualifiers="w393dp-h852dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public final class TransferFeatureTest {
+    @Test public void fileBadgeColorsAndRightActionsRemainLegibleAtNarrowWidths()throws Exception {
+        Context context=RuntimeEnvironment.getApplication();disableConnection(context);
+        ServiceController<ChatService> sc=Robolectric.buildService(ChatService.class).create();ChatService service=sc.get();
+        Shadows.shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(new ComponentName(context,ChatService.class),service.onBind(new Intent()));
+        try {
+            LanNode.Peer peer=new LanNode.Peer(LanNode.endpoint("127.0.0.1:31234"),"layout","host","中文 English 文件来源","");
+            ChatStore.FileTask first=task(peer.id(),700,"中文 English 文件夹交付说明-2026.pdf",8192);
+            service.incoming(peer,first.message,false);settle(service);
+            for(boolean dark:new boolean[]{false,true}) {
+                context.getSharedPreferences("settings",0).edit().putBoolean("follow_system_theme",false).putBoolean("dark_mode",dark).commit();
+                try(ActivityController<MainActivity> ac=Robolectric.buildActivity(MainActivity.class).setup()) {
+                    MainActivity activity=ac.get();settle(service);showTasks(activity);settle(service);
+                    TaskAdapter adapter=(TaskAdapter)field(activity,"taskAdapter");
+                    List<ChatStore.FileTask> tasks=new ArrayList<>();
+                    String[] states={"已保存","待接收 · 点击接收","接收失败 · 点击续传","接收中","排队中","已暂停"};
+                    Map<String,ChatService.FileProgress> progress=(Map<String,ChatService.FileProgress>)field(service,"fileProgress");
+                    for(int i=0;i<states.length;i++) {
+                        ChatStore.FileTask item=task(peer.id(),700+i,"中文 English 长文件名交付说明-2026."+new String[]{"pdf","png","mp4","mp3","zip","apk"}[i],8192);
+                        if(i==0){File local=service.receivedFile(peer,item.message.number,item.file);Files.write(local.toPath(),new byte[]{1});item.stored=true;}
+                        progress.put(ChatService.fileKey(item.peer,item.message.number,item.file.id,false),new ChatService.FileProgress(i==0?100:i==1?0:35,states[i],i==3?new LanNode.Transfer():null));tasks.add(item);
+                    }
+                    adapter.all=tasks;adapter.refresh();
+                    for(int width:new int[]{786,activity.dp(360)}) {
+                        android.content.res.Configuration configuration=new android.content.res.Configuration(activity.getResources().getConfiguration());
+                        configuration.fontScale=width==activity.dp(360)?1.3f:1f;
+                        activity.getResources().updateConfiguration(configuration,activity.getResources().getDisplayMetrics());
+                        LinearLayout preview=activity.column();preview.setBackgroundColor(activity.SURFACE);
+                        for(int i=0;i<tasks.size();i++) {
+                            View row=adapter.getView(i,null,preview);preview.addView(row,new LinearLayout.LayoutParams(-1,-2));
+                        }
+                        activity.setContentView(preview);Shadows.shadowOf(Looper.getMainLooper()).idle();
+                        preview.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));preview.layout(0,0,width,preview.getMeasuredHeight());
+                        for(int i=0;i<preview.getChildCount();i++) {
+                            View row=preview.getChildAt(i);View info=row.findViewWithTag("task-info");LinearLayout actions=row.findViewWithTag("task-actions");
+                            assertTrue("信息列被按钮挤压",info.getWidth()>=activity.dp(150));assertTrue(actions.getLeft()>=info.getRight());
+                            int bottom=-1;
+                            for(int b=0;b<actions.getChildCount();b++) {
+                                Button button=(Button)actions.getChildAt(b);if(button.getVisibility()!=View.VISIBLE)continue;
+                                assertFalse(button.isFocusable());assertFalse(button.isFocusableInTouchMode());
+                                assertNotNull(button.getLayout());assertEquals(1,button.getLayout().getLineCount());
+                                assertTrue("按钮文字高度裁切",button.getHeight()>=button.getLayout().getHeight()+button.getCompoundPaddingTop()+button.getCompoundPaddingBottom());
+                                assertTrue(button.getTop()>=bottom);bottom=button.getBottom();
+                                assertTrue(button.getMeasuredWidth()>=button.getPaint().measureText(button.getText().toString())+button.getPaddingLeft()+button.getPaddingRight());
+                                assertTrue(actions.getTop()+button.getTop()<info.getBottom());
+                            }
+                            if(i==0){Button open=findButton(row,"打开");assertNotNull(open);assertTrue(actions.getLeft()+open.getLeft()>=info.getRight());assertTrue(actions.getTop()+open.getTop()<info.getBottom());
+                                for(int repeat=0;repeat<5;repeat++)assertSame(open,findButton(adapter.getView(0,row,preview),"打开"));}
+                        }
+                        savePreview(preview,"right-actions-"+(dark?"dark":"light")+"-"+width);
+                    }
+                    LinearLayout badges=activity.column();badges.setBackgroundColor(activity.SURFACE);Set<Integer> fills=new HashSet<>();
+                    for(String extension:new String[]{"png","mp4","mp3","zip","pdf","apk","unknown"}) {
+                        int[] colors=FileBadge.kindColors("sample."+extension,dark,activity.accentSoftColor(),activity.BLUE);fills.add(colors[0]);
+                        LinearLayout row=activity.row();row.setBackgroundColor(fills.size()%2==0?(Integer)field(activity,"OUTGOING"):activity.SURFACE);row.setPadding(activity.dp(8),activity.dp(6),activity.dp(8),activity.dp(6));
+                        for(int mode:new int[]{FileBadge.FILE,FileBadge.DOWNLOAD,FileBadge.SENDING,FileBadge.RECEIVING}) {
+                            FileBadge badge=new FileBadge(activity,"sample."+extension);badge.bind(mode,47,colors[0],colors[1]);
+                            assertEquals(colors[0],field(badge,"color"));assertEquals(colors[1],field(badge,"ink"));
+                            LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(activity.dp(44),activity.dp(44));bp.rightMargin=activity.dp(12);row.addView(badge,bp);
+                        }
+                        row.addView(activity.text(extension,14,activity.INK));badges.addView(row);
+                    }
+                    LinearLayout ended=activity.row();ended.setPadding(activity.dp(8),activity.dp(6),activity.dp(8),activity.dp(6));
+                    FileBadge disabled=new FileBadge(activity,"已拒绝.pdf");disabled.bind(FileBadge.FILE,0,activity.PALE,activity.MUTED);ended.addView(disabled,new LinearLayout.LayoutParams(activity.dp(44),activity.dp(44)));ended.addView(activity.text("已拒绝",14,activity.MUTED));badges.addView(ended);
+                    assertEquals(7,fills.size());badges.measure(View.MeasureSpec.makeMeasureSpec(activity.dp(360),View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));badges.layout(0,0,badges.getMeasuredWidth(),badges.getMeasuredHeight());savePreview(badges,"chat-badges-"+(dark?"dark":"light"));
+                    ((Dialog)field(activity,"tasksDialog")).dismiss();
+                }
+            }
+        } finally {sc.destroy();}
+    }
+    private static void savePreview(View view,String name)throws IOException {
+        File directory=new File(System.getProperty("feiq.previewDir"));assertTrue(directory.isDirectory()||directory.mkdirs());
+        Bitmap image=Bitmap.createBitmap(view.getWidth(),view.getHeight(),Bitmap.Config.ARGB_8888);view.draw(new Canvas(image));
+        try(OutputStream output=new FileOutputStream(new File(directory,name+".png"))){assertTrue(image.compress(Bitmap.CompressFormat.PNG,100,output));}finally{image.recycle();}
+    }
+    @Test public void autoRetryDefaultsWhitelistAndGenerationAreStrict()throws Exception {
+        Context context=RuntimeEnvironment.getApplication();ReceivedStorage storage=new ReceivedStorage(context);
+        assertFalse(storage.autoRetry());assertTrue(context.getSharedPreferences("settings",0).edit().putBoolean(ReceivedStorage.AUTO_RETRY,true).commit());assertTrue(new ReceivedStorage(context).autoRetry());
+        for(String state:new String[]{"已暂停","已取消 · 点击重试","已拒绝","对方已取消发送","本机文件已删除","已保存","排队中"})assertFalse(state,ReceivedStorage.autoRetryReceiveState(state,true));
+        assertFalse(ReceivedStorage.autoRetryReceiveState("待接收 · 点击接收",false));assertTrue(ReceivedStorage.autoRetryReceiveState("待接收 · 点击接收",true));
+        for(String state:new String[]{"已恢复 · 点击续传","上次退出 · 点击续传","连接已断开","接收失败 · 点击续传"})assertTrue(state,ReceivedStorage.autoRetryReceiveState(state,false));
+        java.lang.reflect.Method mark=ChatService.class.getDeclaredMethod("markAutoRetry",LinkedHashMap.class,String.class,String.class);mark.setAccessible(true);
+        LinkedHashMap<String,String> tried=new LinkedHashMap<>();assertEquals(true,mark.invoke(null,tried,"task","1:1"));assertEquals(false,mark.invoke(null,tried,"task","1:1"));assertEquals(true,mark.invoke(null,tried,"task","2:1"));assertEquals(true,mark.invoke(null,tried,"task","2:2"));
+        try(ChatStore store=new ChatStore(context)) {
+            LanNode.Peer peer=new LanNode.Peer(LanNode.endpoint("127.0.0.1:31234"),"whitelist","host","重试","");
+            String[] states={"上次退出，未确认送达","网络已切换，未确认送达","已断开，未确认送达","发送失败","已取消发送","身份核对未通过，未确认送达","设备信任已撤销，未确认送达","已送达"};
+            for(int i=0;i<states.length;i++){LanNode.Message message=new LanNode.Message();message.number=300+i;message.outgoing=true;message.text="消息";message.state=states[i];store.message(peer,message,false,false);}
+            assertEquals(4,store.unconfirmedOutgoingMessages(peer.id(),64).size());
+        }
+    }
     @Test public void earlyCancelAndQueuedIncomingNeverRestartCanceledBatch()throws Exception {
         Context context=RuntimeEnvironment.getApplication();disableConnection(context);
         ServiceController<ChatService> controller=Robolectric.buildService(ChatService.class).create();ChatService service=controller.get();
@@ -589,9 +678,9 @@ public final class TransferFeatureTest {
                 for(int i=0;i<5;i++){refresh(adapter);activity.transfersChanged();}assertEquals(0,changes.count);assertEquals(0,textChanges[0]);
                 ChatStore.FileTask copy=task("test",1,"中文 English.bin",10485760);all.set(0,copy);refresh(adapter);assertEquals(0,changes.count);assertSame("等值刷新仍应保留新的操作数据",copy,adapter.getItem(0));
                 progress.put(key,new ChatService.FileProgress(35,"接收中",1048576,null));progressRefresh(activity);assertEquals(1,changes.count);assertTrue(count.getText().toString().contains("3.5 MB"));assertEquals(1,textChanges[0]);
-                ListView parent=find(dialog.getWindow().getDecorView(),ListView.class);LinearLayout view=(LinearLayout)adapter.getView(0,null,parent);assertEquals(35,((ProgressBar)view.getChildAt(3)).getProgress());assertTrue(((TextView)view.getChildAt(2)).getText().toString().contains("1.0 MB/s"));
+                ListView parent=find(dialog.getWindow().getDecorView(),ListView.class);LinearLayout view=(LinearLayout)adapter.getView(0,null,parent);assertEquals(35,((ProgressBar)view.findViewWithTag("task-progress")).getProgress());assertTrue(((TextView)view.findViewWithTag("task-status")).getText().toString().contains("1.0 MB/s"));
                 progress.put(key,new ChatService.FileProgress(35,"接收中",1048577,null));progressRefresh(activity);assertEquals("显示速度与剩余时间相同应跳过刷新",1,changes.count);
-                progress.put(key,new ChatService.FileProgress(35,"已暂停",0,null));progressRefresh(activity);assertEquals(2,changes.count);assertEquals("35% · 已暂停",((TextView)((LinearLayout)adapter.getView(0,view,parent)).getChildAt(2)).getText().toString());
+                progress.put(key,new ChatService.FileProgress(35,"已暂停",0,null));progressRefresh(activity);assertEquals(2,changes.count);assertEquals("35% · 已暂停",((TextView)adapter.getView(0,view,parent).findViewWithTag("task-status")).getText().toString());
                 EditText input=(EditText)field(adapter,"input");input.setText("waiting");Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(150));assertEquals(1,adapter.getCount());int notifications=changes.count,summaryChanges=textChanges[0];
                 progress.put(key,new ChatService.FileProgress(60,"接收中",2097152,null));progressRefresh(activity);assertEquals("筛选外任务变化不应重绑当前列表",notifications,changes.count);assertEquals(summaryChanges,textChanges[0]);
                 input.setText(" WAITING ");Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(150));assertEquals("相同搜索结果不应重复刷新",notifications,changes.count);
@@ -631,8 +720,9 @@ public final class TransferFeatureTest {
             progress.put(key,new ChatService.FileProgress(10,"接收中",null));refresh(adapter);Changes changes=new Changes();adapter.registerDataSetObserver(changes);
             LinearLayout row=taskRow(activity,item);assertNotNull(findButton(row,"继续接收"));assertNull(findButton(row,"暂停"));
             progress.put(key,new ChatService.FileProgress(10,"接收中",new LanNode.Transfer()));refresh(adapter);assertEquals(1,changes.count);
-            row=taskRow(activity,item);assertNotNull(findButton(row,"暂停"));assertNotNull(findButton(row,"取消"));assertTrue(row.getChildAt(2) instanceof TextView);assertTrue(row.getChildAt(3) instanceof ProgressBar);assertTrue(row.getChildAt(4) instanceof LinearLayout);
-            for(int index=0;index<((LinearLayout)row.getChildAt(4)).getChildCount();index++){View button=((LinearLayout)row.getChildAt(4)).getChildAt(index);assertFalse(button.isFocusable());assertFalse(button.isFocusableInTouchMode());}
+            row=taskRow(activity,item);assertNotNull(findButton(row,"暂停"));assertNotNull(findButton(row,"取消"));assertTrue(row.findViewWithTag("task-status") instanceof TextView);assertTrue(row.findViewWithTag("task-progress") instanceof ProgressBar);assertTrue(row.findViewWithTag("task-actions") instanceof LinearLayout);
+            LinearLayout actionViews=row.findViewWithTag("task-actions");
+            for(int index=0;index<actionViews.getChildCount();index++){View button=actionViews.getChildAt(index);assertFalse(button.isFocusable());assertFalse(button.isFocusableInTouchMode());}
             for(int index=0;index<5;index++)refresh(adapter);assertEquals("快捷动作相同不能额外重绑行",1,changes.count);
             ((Dialog)field(activity,"tasksDialog")).dismiss();
         }finally{serviceController.destroy();}
@@ -710,7 +800,7 @@ public final class TransferFeatureTest {
                 LanNode.Message rejected=sender.sendMessage(target,"直接拒收",Collections.singletonList(original));waitUntil(service,()->((ChatStore)uncheckedField(service,"store")).findMessage(peer.id(),rejected.number,false)!=null);ChatStore.FileTask pending=fileTasks(service).stream().filter(item->item.message.number==rejected.number).findFirst().orElseThrow();
                 findButton(taskRow(activity,pending),"拒绝").performClick();findButton(ShadowDialog.getLatestDialog().getWindow().getDecorView(),"拒绝这批文件").performClick();settle(service);assertEquals("已拒绝",service.progress(peer.id(),pending.message.number,pending.file.id,false).state);assertFalse(service.receivedFile(peer,pending.message.number,pending.file).exists());
                 LanNode.Message outbound=receiver.sendMessage(peer,"取消发送",Collections.singletonList(original));waitUntil(service,()->((ChatStore)uncheckedField(service,"store")).findMessage(peer.id(),outbound.number,true)!=null);ChatStore.FileTask outgoing=fileTasks(service).stream().filter(item->item.message.number==outbound.number&&item.message.outgoing).findFirst().orElseThrow();
-                findButton(taskRow(activity,outgoing),"取消发送").performClick();findButton(ShadowDialog.getLatestDialog().getWindow().getDecorView(),"取消发送").performClick();settle(service);assertFalse(receiver.offering(peer.id(),outbound.number,outgoing.file.id));assertTrue(original.isFile());assertEquals(View.GONE,taskRow(activity,outgoing).getChildAt(4).getVisibility());
+                findButton(taskRow(activity,outgoing),"取消发送").performClick();findButton(ShadowDialog.getLatestDialog().getWindow().getDecorView(),"取消发送").performClick();settle(service);assertFalse(receiver.offering(peer.id(),outbound.number,outgoing.file.id));assertTrue(original.isFile());assertEquals(View.GONE,taskRow(activity,outgoing).findViewWithTag("task-actions").getVisibility());
                 assertFalse(errors.toString(),errors.stream().anyMatch(text->text.contains("请先取消当前文件任务")||text.contains("接收失败")||text.contains("文件任务已取消")));
                 ((Dialog)field(activity,"tasksDialog")).dismiss();
             }
