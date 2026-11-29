@@ -29,15 +29,33 @@ namespace FeiqLight
             finally { if(handle!=IntPtr.Zero) DeleteObject(handle); if(factory!=null) Marshal.ReleaseComObject(factory); }
         }
         public static void Open(Control owner,string path) { OpenFile(owner,path,false); }
-        public static void OpenFile(Control owner,string path,bool choose)
+        public static void OpenFile(Control owner,string path,bool choose) { OpenFileAndCheckMissing(owner,path,choose); }
+        internal static bool OpenFileAndCheckMissing(Control owner,string path,bool choose)
         {
+            bool missing = false;
             try {
-                if(!Path.IsPathRooted(path)||!File.Exists(path))throw new IOException("文件已移动、删除或尚未接收完成。");
+                missing = !Path.IsPathRooted(path)||!File.Exists(path);
+                if(missing)throw new IOException("文件已移动、删除或尚未接收完成。");
                 string full=Path.GetFullPath(path);
                 if(choose){OpenAsInfo info=new OpenAsInfo {File=full,Flags=4};int result=SHOpenWithDialog(owner.Handle,ref info);if(result<0&&result!=unchecked((int)0x800704C7))Marshal.ThrowExceptionForHR(result);}
                 else System.Diagnostics.Process.Start(DefaultOpenInfo(full));
-            }catch(System.ComponentModel.Win32Exception e){if(e.NativeErrorCode==1155&&!choose){OpenFile(owner,path,true);return;}using(NoticeDialog dialog=new NoticeDialog("无法打开文件",e.Message+"\n可在文件菜单选择打开方式，或打开文件所在目录。"))dialog.ShowDialog(owner.FindForm());}
-            catch(Exception e){using(NoticeDialog dialog=new NoticeDialog("无法打开文件",e.Message))dialog.ShowDialog(owner.FindForm());}
+            }catch(System.ComponentModel.Win32Exception e){if(e.NativeErrorCode==1155&&!choose)return OpenFileAndCheckMissing(owner,path,true);missing = !File.Exists(path);using(NoticeDialog dialog=new NoticeDialog("无法打开文件",e.Message+"\n可在文件菜单选择打开方式，或打开文件所在目录。"))dialog.ShowDialog(owner.FindForm());}
+            catch(Exception e){missing = missing || !File.Exists(path);using(NoticeDialog dialog=new NoticeDialog("无法打开文件",e.Message))dialog.ShowDialog(owner.FindForm());}
+            return missing;
+        }
+        public static void RevealFile(Control owner,string path) { RevealFileAndCheckMissing(owner,path); }
+        internal static bool RevealFileAndCheckMissing(Control owner,string path)
+        {
+            bool missing = false;
+            try
+            {
+                missing = !Path.IsPathRooted(path)||!File.Exists(path);
+                if(missing)throw new IOException("文件已移动、删除或尚未接收完成。\n"+path);
+                string explorerPath=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows),"explorer.exe");
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(explorerPath,"/select,\""+Path.GetFullPath(path)+"\""){UseShellExecute=true});
+            }
+            catch(Exception e){missing = missing || !File.Exists(path);using(NoticeDialog dialog=new NoticeDialog("无法定位文件",e.Message))dialog.ShowDialog(owner.FindForm());}
+            return missing;
         }
         public static System.Diagnostics.ProcessStartInfo DefaultOpenInfo(string path)
         {

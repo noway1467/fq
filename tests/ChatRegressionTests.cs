@@ -116,6 +116,35 @@ namespace FeiqLight.Tests
                 Check(FileTransferState.ActiveStage("正在校验") && !FileTransferState.ActiveStage("传输中断或保存确认未送达"),"校验和中断的活动状态混淆");
             }
         }
+        private static void MissingMediaLayoutRegression()
+        {
+            string folder = Directory.CreateDirectory(Path.Combine(root, "missing-media-layout")).FullName;
+            string path = Path.Combine(folder, "外部移走 中文 English.png");
+            using (var image = new Bitmap(160, 420)) { using (Graphics graphics = Graphics.FromImage(image)) graphics.Clear(Color.SteelBlue); image.Save(path, ImageFormat.Png); }
+            foreach (bool dark in new[] { false, true }) using (var host = new Form { ClientSize = new Size(650, 450) }) using (var history = new BubbleHistory { Dock = DockStyle.Fill })
+            {
+                Theme.Configure(dark, "blue"); host.Controls.Add(history); host.Show();
+                var missing = new HashSet<string>(StringComparer.OrdinalIgnoreCase); history.IsPathMissing = local => missing.Contains(local);
+                var record = new ChatRecord { PeerId = "media-missing", Packet = 1, Text = "", Time = DateTime.Now, Transfers = new[] { new FileTransferState { Id = 0, Name = Path.GetFileName(path), LocalPath = path, Size = 32768, Status = "已保存", Percent = 100 } } };
+                ChatRecord[] rows = new[] { record }.Concat(Enumerable.Range(0, 40).Select(index => new ChatRecord { PeerId = record.PeerId, Packet = index + 2, Text = "正在阅读的旧消息 中文 English " + index, Time = DateTime.Now })).ToArray();
+                history.SetRecords(rows); typeof(BubbleHistory).GetMethod("LoadPreview", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(history, new object[] { path });
+                var clock = Stopwatch.StartNew(); while (!((Dictionary<string, Bitmap>)Field(history, "previews")).ContainsKey(path) && clock.ElapsedMilliseconds < 5000) { Application.DoEvents(); System.Threading.Thread.Sleep(10); }
+                Check(((Dictionary<string, Bitmap>)Field(history, "previews")).ContainsKey(path), "媒体回归缩略图没有就绪");
+                int mediaHeight = ((List<Rectangle>)Field(history, "bounds"))[0].Height;
+                history.AutoScrollPosition = new Point(0, mediaHeight + 180); history.Refresh();
+                MethodInfo top = typeof(BubbleHistory).GetMethod("TopAnchor", BindingFlags.Instance | BindingFlags.NonPublic); var before = (Tuple<ChatRecord, int>)top.Invoke(history, null);
+                missing.Add(path); history.NotifyLocalFilesChanged(new[] { path }); history.Refresh(); var after = (Tuple<ChatRecord, int>)top.Invoke(history, null);
+                Check(before.Item1 == after.Item1 && Math.Abs(before.Item2 - after.Item2) <= 1, "缺失媒体退回文件卡打断阅读位置");
+                Check(((List<Rectangle>)Field(history, "bounds"))[0].Height < mediaHeight && !((Dictionary<string, Bitmap>)Field(history, "previews")).ContainsKey(path), "媒体缺失没有重排高度或清除缩略图");
+                Check(history.FileProgressLabel(record, record.Transfers[0]) == "本机文件已删除 · 32.0 KB", "缺失媒体状态标签错误");
+                missing.Remove(path); history.NotifyLocalFilesChanged(new[] { path }); history.Refresh(); after = (Tuple<ChatRecord, int>)top.Invoke(history, null);
+                Check(before.Item1 == after.Item1 && Math.Abs(before.Item2 - after.Item2) <= 1 && history.EffectiveStatus(record, record.Transfers[0]) == "已保存", "媒体恢复打断阅读位置或未恢复状态");
+                record.Transfers[0].LocalPath = "saved"; record.Transfers[0].Status = "已保存"; int queries = 0; history.IsPathMissing = local => { queries++; return true; };
+                history.SetRecords(new[] { record }); history.Refresh(); Check(queries == 0 && history.FileProgressLabel(record, record.Transfers[0]).StartsWith("100% · 已保存"), "非绝对路径烟测占位符参与缺失检测");
+                host.Close();
+            }
+            Theme.Configure(false, "blue");
+        }
         [STAThread] public static int Main(string[] args)
         {
             root = Path.GetFullPath(args[0]); output = Path.GetFullPath(args[1]); Directory.CreateDirectory(root); Directory.CreateDirectory(output);
@@ -123,6 +152,7 @@ namespace FeiqLight.Tests
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
             Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
             Run("媒体传输进度：等待、续传、校验与重收不丢百分比", MediaProgressStages);
+            Run("媒体外部移走与恢复：卡片高度、缩略图清理、阅读锚点与占位路径", MissingMediaLayoutRegression);
             Run("早到取消不触发接收，切网清理重收覆盖",()=>{
                 string folder=Directory.CreateDirectory(Path.Combine(root,"cancel-order")).FullName;
                 var store=new LocalStore(folder);

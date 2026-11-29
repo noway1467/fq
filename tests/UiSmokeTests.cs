@@ -1761,8 +1761,13 @@ namespace FeiqLight.Tests
                     });
                     test("多文件位置菜单：长文件名省略显示，完整路径不丢失",()=>{
                         using(Form host=new Form{ClientSize=new Size(500,400)})using(BubbleHistory history=new BubbleHistory{Dock=DockStyle.Fill}) {
-                            host.Controls.Add(history);host.Show();string path=Path.Combine(directory,new string('w',180)+".txt");
-                            history.Append(new ChatRecord{Text="两个文件",LocalFiles=new[]{path,Path.Combine(directory,"普通.txt")},Sender="测试",State="已送达",Time=DateTime.Now});
+                            // 真实文件路径避开 .NET Framework 的 MAX_PATH，名称仍必须超过 48 字的菜单省略阈值。
+                            host.Controls.Add(history);host.Show();int nameLength=Math.Min(180,240-directory.Length);
+                            Check(nameLength>48,"测试资料路径过长，无法构造超过菜单省略阈值的真实文件");
+                            string path=Path.Combine(directory,new string('w',nameLength)+".txt"),other=Path.Combine(directory,"普通.txt");
+                            // 单选菜单过滤缺失文件；创建真实附件，保留长文件名省略与完整路径的原断言。
+                            File.WriteAllText(path,"long name");File.WriteAllText(other,"ordinary");
+                            history.Append(new ChatRecord{Text="两个文件",LocalFiles=new[]{path,other},Sender="测试",State="已送达",Time=DateTime.Now});
                             typeof(BubbleHistory).GetField("selected",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(history,0);
                             history.ContextMenuStrip.Show(history,new Point(8,8));Application.DoEvents();ToolStripMenuItem folder=history.ContextMenuStrip.Items.OfType<ToolStripMenuItem>().Single(item=>item.Text=="打开文件所在目录");
                             Check(folder.DropDownItems[0].Text.Length<=49&&folder.DropDownItems[0].Text.EndsWith("…"),"长文件名菜单未限制宽度");Check(folder.DropDownItems[0].ToolTipText==path,"完整路径丢失");history.ContextMenuStrip.Close();host.Close();

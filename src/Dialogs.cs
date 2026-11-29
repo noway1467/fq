@@ -878,6 +878,14 @@ namespace FeiqLight
             Label summary=Theme.Label("",Theme.Small,Theme.Muted);summary.Dock=DockStyle.Bottom;summary.Height=26;summary.AccessibleName="聊天记录搜索结果";top.Controls.Add(summary);
             SearchBox input = new SearchBox { Dock = DockStyle.Fill }; input.Input.AccessibleName = "搜索聊天记录"; input.Input.MaxLength=200;input.Placeholder = "搜索消息或文件名"; top.Controls.Add(input);input.BringToFront();
             BubbleHistory body = new BubbleHistory { Dock = DockStyle.Fill, Margin = new Padding(10), BackColor = Theme.Wallpaper, RecordLimit=500, CharacterLimit=Int32.MaxValue };
+            if (main != null)
+            {
+                body.IsPathMissing = main.IsLocalFileMissing;
+                body.MissingFileDetected += (record, path) => main.ReportMissingLocalFile(record, path);
+                Action<string[]> refresh = paths => { if (!body.IsDisposed) body.NotifyLocalFilesChanged(paths); };
+                main.LocalFilesChanged += refresh;
+                body.Disposed += delegate { main.LocalFilesChanged -= refresh; };
+            }
             body.RecordActivated += delegate(ChatRecord record) {LocatedRecord=record;DialogResult=DialogResult.OK;};
             Panel frame = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10, 0, 10, 10), BackColor = Theme.Wallpaper }; frame.Controls.Add(body); Surface.Controls.Add(frame); Surface.Controls.Add(top);
             Panel pageBar=new Panel {Dock=DockStyle.Bottom, Height=54, Padding=new Padding(18,9,18,9), Visible=false, BackColor=Theme.Surface};
@@ -907,6 +915,7 @@ namespace FeiqLight
                     } else found=store.ReadArchive(peer.Id,query,wanted,null,request.Token);
                     if(request.IsCancellationRequested || IsDisposed)return;
                     page=found.Page;body.SetRecords(found.Records,query);
+                    if (main != null) main.CheckLocalFilesAsync(found.Records);
                     totalPages=found.Total==0?0:(found.Total-1)/LocalStore.ArchivePage.Size+1;
                     while(numbers.Controls.Count>0)numbers.Controls[0].Dispose();
                     int first=Math.Max(1,Math.Min(page,totalPages-2));

@@ -97,6 +97,58 @@ namespace FeiqLight
             ChatWallpaper.Release(wallpaperImage);wallpaperImage=next;wallpaperPattern=nextPattern;wallpaperKey=next==null?"":next.Key;wallpaperThemeVersion=Theme.Version;Invalidate();
         }
         private readonly Dictionary<string,Bitmap> previews = new Dictionary<string,Bitmap>();
+        private readonly HashSet<string> missingPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        public Func<string, bool> IsPathMissing;
+        public event Action<ChatRecord, string> MissingFileDetected;
+        public Func<ChatRecord, bool> CanRejectFiles;
+        public event Action<ChatRecord> RejectFilesRequested;
+        internal ChatRecord[] Records { get { return records.ToArray(); } }
+        private bool IsMissing(string path)
+        {
+            string full = MainForm.NormalizeLocalPath(path);
+            return full != null && (missingPaths.Contains(full) || IsPathMissing != null && IsPathMissing(full));
+        }
+        internal string EffectiveStatus(ChatRecord record, FileTransferState file)
+        {
+            string status = file.DisplayStatus() ?? "等待接收";
+            if (!String.IsNullOrEmpty(file.LocalPath) && IsMissing(file.LocalPath))
+            {
+                if (!record.Outgoing && !FileTransferState.ActiveStage(status)) return "本机文件已删除";
+                if (record.Outgoing && !FileTransferState.MovingBytes(status) && !FileTransferState.Finishing(status)) return "文件已删除或不可用";
+            }
+            return status;
+        }
+        internal int EffectivePercent(ChatRecord record, FileTransferState file)
+        {
+            string status = EffectiveStatus(record, file);
+            return status == "本机文件已删除" || status == "文件已删除或不可用" ? 0 : file.DisplayPercent;
+        }
+        private bool HasAvailableLocalFile(ChatRecord record, FileTransferState file) { return !String.IsNullOrEmpty(file.LocalPath) && !IsMissing(file.LocalPath); }
+        internal void NotifyLocalFilesChanged(IEnumerable<string> changedPaths = null)
+        {
+            string[] changed = changedPaths == null ? records.SelectMany(record => record.GetLocalFiles().Concat((record.Transfers ?? new FileTransferState[0]).Select(file => file.LocalPath))).Select(MainForm.NormalizeLocalPath).Where(path => path != null).ToArray() : changedPaths.ToArray();
+            var paths = new HashSet<string>(changed, StringComparer.OrdinalIgnoreCase);
+            if (!records.Any(record => record.GetLocalFiles().Concat((record.Transfers ?? new FileTransferState[0]).Select(file => file.LocalPath)).Any(path => paths.Contains(MainForm.NormalizeLocalPath(path))))) return;
+            foreach (string path in changed) if (IsPathMissing != null && !IsPathMissing(path)) missingPaths.Remove(path);
+            foreach (string path in previews.Keys.Where(path => paths.Contains(MainForm.NormalizeLocalPath(path))).ToArray())
+            {
+                Bitmap bitmap = previews[path]; previews.Remove(path); if (bitmap != null) bitmap.Dispose();
+            }
+            bool bottom = AtBottom(Dp(55)); var anchor = bottom ? null : TopAnchor();
+            Arrange(); if (bottom) JumpTo(AutoScrollMinSize.Height); else Restore(anchor); Invalidate();
+        }
+        private void DetectMissingFile(ChatRecord record, string path)
+        {
+            string full = MainForm.NormalizeLocalPath(path); if (full == null) return;
+            missingPaths.Add(full);
+            if (MissingFileDetected != null) MissingFileDetected(record, path);
+            NotifyLocalFilesChanged(new[] { full });
+        }
+        private void OpenLocalFile(ChatRecord record, string path, bool choose, bool reveal = false)
+        {
+            bool missing = reveal ? MediaPreview.RevealFileAndCheckMissing(this, path) : MediaPreview.OpenFileAndCheckMissing(this, path, choose);
+            if (missing) DetectMissingFile(record, path);
+        }
         private readonly HashSet<string> pending = new HashSet<string>();
         private readonly List<Tuple<Rectangle,string>> mediaHits = new List<Tuple<Rectangle,string>>();
         private void LoadPreview(string path)
@@ -107,7 +159,7 @@ namespace FeiqLight
                 Bitmap bitmap=task.Status==System.Threading.Tasks.TaskStatus.RanToCompletion?task.Result:null;
                 if(IsDisposed||!IsHandleCreated) {if(bitmap!=null)bitmap.Dispose();return;}
                 try {BeginInvoke((MethodInvoker)delegate{
-                    pending.Remove(path);if(IsDisposed){if(bitmap!=null)bitmap.Dispose();return;}previews[path]=bitmap;
+                    pending.Remove(path);if(IsDisposed||IsMissing(path)){if(bitmap!=null)bitmap.Dispose();return;}previews[path]=bitmap;
                     // 缩略图就绪后按比例重排，仍保留正在阅读的消息和相对位置。
                     bool bottom=AtBottom(Dp(55));Tuple<ChatRecord,int> anchor=bottom?null:TopAnchor();
                     Arrange();if(bottom)JumpTo(AutoScrollMinSize.Height);else Restore(anchor);Invalidate();
@@ -162,15 +214,19 @@ namespace FeiqLight
             menu.Items.Add(fileGroup);
             ToolStripMenuItem open=new ToolStripMenuItem("打开文件"),openWith=new ToolStripMenuItem("打开方式…");
             menu.Items.Add(open);menu.Items.Add(openWith);
-            open.Click+=delegate {if(open.Tag is string)MediaPreview.OpenFile(this,(string)open.Tag,false);};
-            openWith.Click+=delegate {if(openWith.Tag is string)MediaPreview.OpenFile(this,(string)openWith.Tag,true);};
+            open.Click+=delegate {if(open.Tag is string)OpenLocalFile(SelectedRecord,(string)open.Tag,false);};
+            openWith.Click+=delegate {if(openWith.Tag is string)OpenLocalFile(SelectedRecord,(string)openWith.Tag,true);};
             ToolStripMenuItem folder = new ToolStripMenuItem("打开文件所在目录");
-            folder.Click += delegate { if (folder.Tag is string) RevealFile(this, (string)folder.Tag); };
+            folder.Click += delegate { if (folder.Tag is string) OpenLocalFile(SelectedRecord, (string)folder.Tag, false, true); };
             menu.Items.Add(folder);
-            ToolStripItem path = menu.Items.Add("复制文件路径", null, delegate { ChatRecord record = SelectedRecord; if (record != null) CopyText(String.Join(Environment.NewLine, record.GetLocalFiles())); });
+            ToolStripMenuItem path = new ToolStripMenuItem("复制文件路径"); menu.Items.Add(path);
+            path.Click += delegate { if (path.Tag is string[]) CopyText(String.Join(Environment.NewLine, (string[])path.Tag)); };
             menu.Items.Add(retryGroup);
             ToolStripItem retry=menu.Items.Add("重新发送（可能重复）",null,delegate {if(SelectedRecord!=null&&RetryRequested!=null)RetryRequested(SelectedRecord);});
             ToolStripItem cancelSend=menu.Items.Add("取消发送",null,delegate {if(SelectedRecord!=null&&CancelSendRequested!=null)CancelSendRequested(SelectedRecord);});
+            ToolStripMenuItem receiveAgain = new ToolStripMenuItem("重新接收"); menu.Items.Add(receiveAgain);
+            receiveAgain.Click += delegate { var target = receiveAgain.Tag as Tuple<ChatRecord, int>; if (target != null && FileRequested != null) FileRequested(target.Item1, target.Item2); };
+            ToolStripItem rejectFiles = menu.Items.Add("拒绝这批文件", null, delegate { if (SelectedRecord != null && RejectFilesRequested != null) RejectFilesRequested(SelectedRecord); }); rejectFiles.ForeColor = Theme.Danger;
             ToolStripMenuItem deleteFile=new ToolStripMenuItem("删除本机文件");menu.Items.Add(deleteFile);
             deleteFile.Click+=delegate {var target=deleteFile.Tag as Tuple<ChatRecord,string>;if(target!=null&&DeleteFileRequested!=null)DeleteFileRequested(target.Item1,target.Item2);};
             menu.Opening += delegate(object sender, System.ComponentModel.CancelEventArgs e)
@@ -188,18 +244,39 @@ namespace FeiqLight
                 deleteFiles.Enabled=marked.Count>0&&HasSelectedReceivedFiles;
                 retry.Visible=RetryRequested!=null&&record.Outgoing&&(record.State??"").Contains("未确认");
                 cancelSend.Visible=CancelSendRequested!=null&&CanCancelSend!=null&&!multiSelectMode&&record.Outgoing&&CanCancelSend(record);
-                retryGroup.Visible=retry.Visible||cancelSend.Visible;
                 bool hasTextSel = !multiSelectMode && HasTextSelection && textSelectionRecord == record;
                 copy.Text = hasTextSel ? "复制所选文字" : "复制消息";
                 copy.Enabled = hasTextSel || !String.IsNullOrEmpty(record.Text);
                 copyAll.Visible = hasTextSel && !String.IsNullOrEmpty(record.Text);
-                string[] paths = record.GetLocalFiles();
+                string[] paths = record.GetLocalFiles().Concat((record.Transfers ?? new FileTransferState[0]).Select(file => file.LocalPath).Where(local => !String.IsNullOrEmpty(local))).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                // 单选即时核验；多选仍按确认前的登记路径规划删除，不提前订正记录。
+                if (!multiSelectMode) foreach (string local in paths)
+                {
+                    string fullPath = MainForm.NormalizeLocalPath(local); if (fullPath == null) continue;
+                    if ((record.Transfers ?? new FileTransferState[0]).Any(file => String.Equals(MainForm.NormalizeLocalPath(file.LocalPath), fullPath, StringComparison.OrdinalIgnoreCase) && FileTransferState.ActiveStage(file.DisplayStatus()))) continue;
+                    bool missing = !File.Exists(fullPath);
+                    bool changed = missing ? missingPaths.Add(fullPath) : missingPaths.Remove(fullPath);
+                    if (MissingFileDetected != null) MissingFileDetected(record, fullPath);
+                    if (changed) NotifyLocalFilesChanged(new[] { fullPath });
+                }
+                paths = paths.Where(local => !IsMissing(local)).ToArray();
+                path.Tag = paths;
+                FileTransferState[] deleted = (record.Transfers ?? new FileTransferState[0]).Where(file => EffectiveStatus(record, file) == "本机文件已删除").ToArray();
+                receiveAgain.Visible = !record.Outgoing && !multiSelectMode && FileRequested != null && record.PeerId != "browser-guests" && deleted.Length > 0;
+                foreach (ToolStripItem child in receiveAgain.DropDownItems.Cast<ToolStripItem>().ToArray()) child.Dispose(); receiveAgain.DropDownItems.Clear();
+                receiveAgain.Tag = deleted.Length == 1 ? Tuple.Create(record, deleted[0].Id) : null;
+                if (receiveAgain.Available && deleted.Length > 1) foreach (FileTransferState file in deleted)
+                {
+                    int id = file.Id; receiveAgain.DropDownItems.Add(Protocol.Prefix(file.Name, 48).Replace("&", "&&"), null, delegate { FileRequested(record, id); });
+                }
+                rejectFiles.Visible = !record.Outgoing && !multiSelectMode && RejectFilesRequested != null && CanRejectFiles != null && CanRejectFiles(record);
+                retryGroup.Visible = retry.Visible || cancelSend.Visible || receiveAgain.Visible || rejectFiles.Visible;
                 deleteFile.Visible=DeleteFileRequested!=null&&!record.Outgoing&&!multiSelectMode&&paths.Length>0;
                 foreach(ToolStripItem child in deleteFile.DropDownItems.Cast<ToolStripItem>().ToArray())child.Dispose();deleteFile.DropDownItems.Clear();
                 deleteFile.Tag=paths.Length==1?Tuple.Create(record,paths[0]):null;
-                if(deleteFile.Visible&&paths.Length>1)foreach(string local in paths){string file=local;ToolStripItem action=deleteFile.DropDownItems.Add(Protocol.Prefix(Path.GetFileName(file),48).Replace("&","&&"),null,delegate{if(DeleteFileRequested!=null)DeleteFileRequested(record,file);});action.ToolTipText=file;}
+                if(deleteFile.Available&&paths.Length>1)foreach(string local in paths){string file=local;ToolStripItem action=deleteFile.DropDownItems.Add(Protocol.Prefix(Path.GetFileName(file),48).Replace("&","&&"),null,delegate{if(DeleteFileRequested!=null)DeleteFileRequested(record,file);});action.ToolTipText=file;}
                 fileGroup.Visible = folder.Visible = path.Visible = open.Visible = openWith.Visible = paths.Length > 0; folder.Tag = null;
-                foreach(ToolStripMenuItem action in new[]{open,openWith}){foreach(ToolStripItem child in action.DropDownItems.Cast<ToolStripItem>().ToArray())child.Dispose();action.DropDownItems.Clear();action.Tag=paths.Length==1?paths[0]:null;if(paths.Length>1)foreach(string local in paths){string file=local;bool choose=action==openWith;action.DropDownItems.Add(Protocol.Prefix(Path.GetFileName(file),48).Replace("&","&&"),null,delegate{MediaPreview.OpenFile(this,file,choose);});}}
+                foreach(ToolStripMenuItem action in new[]{open,openWith}){foreach(ToolStripItem child in action.DropDownItems.Cast<ToolStripItem>().ToArray())child.Dispose();action.DropDownItems.Clear();action.Tag=paths.Length==1?paths[0]:null;if(paths.Length>1)foreach(string local in paths){string file=local;bool choose=action==openWith;action.DropDownItems.Add(Protocol.Prefix(Path.GetFileName(file),48).Replace("&","&&"),null,delegate{OpenLocalFile(record,file,choose);});}}
                 foreach (ToolStripItem item in folder.DropDownItems.Cast<ToolStripItem>().ToArray()) item.Dispose();
                 folder.DropDownItems.Clear();
                 if (paths.Length == 1) folder.Tag = paths[0];
@@ -207,7 +284,7 @@ namespace FeiqLight
                 {
                     string file = local, name = Path.GetFileName(file), caption = Protocol.Prefix(name, 48);
                     if(caption.Length<name.Length) caption += "…";
-                    ToolStripItem item = folder.DropDownItems.Add(caption.Replace("&", "&&"), null, delegate { RevealFile(this, file); }); item.ToolTipText = file;
+                    ToolStripItem item = folder.DropDownItems.Add(caption.Replace("&", "&&"), null, delegate { OpenLocalFile(record, file, false, true); }); item.ToolTipText = file;
                 }
             };
             ContextMenuStrip = menu;
@@ -244,14 +321,7 @@ namespace FeiqLight
         }
         public static void RevealFile(Control owner, string path)
         {
-            try
-            {
-                if (!Path.IsPathRooted(path) || !File.Exists(path)) throw new IOException("文件已移动、删除或尚未接收完成。\n" + path);
-                // 仅打开资源管理器并选中文件，不启动附件，也不经过 cmd 或 PowerShell。
-                string explorerPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "explorer.exe");
-                Process.Start(new ProcessStartInfo(explorerPath, "/select,\"" + Path.GetFullPath(path) + "\"") { UseShellExecute = true });
-            }
-            catch (Exception e) { using (NoticeDialog dialog = new NoticeDialog("无法定位文件", e.Message)) dialog.ShowDialog(owner.FindForm()); }
+            MediaPreview.RevealFile(owner, path);
         }
         public void Clear() { CancelLongPress(); ClearTextSelection(); records.Clear(); bounds.Clear(); textLayouts.Clear(); items.Clear(); measures.Clear(); linkHits.Clear(); mediaHits.Clear(); fileHits.Clear(); stampHits.Clear(); retryHits.Clear(); avatarHits.Clear(); pressedAction=null; pressedAvatar=false; dragFilePath=null; Text = ""; AutoScrollMinSize = Size.Empty; selected = -1; EndSelection(); unseen = 0; appearFrom = 0; Invalidate(); }
         public bool HasDelivery(string state) { return records.Any(r => r.State == state); }
@@ -386,7 +456,7 @@ namespace FeiqLight
             return state;
         }
         private static bool Failed(ChatRecord r) { return r.Outgoing && (r.State ?? "").Contains("未确认") && StatusLabel(r).Length == 0; }
-        private static bool CardMedia(FileTransferState file) { return !String.IsNullOrEmpty(file.LocalPath) && MediaPreview.Supported(file.LocalPath); }
+        private bool CardMedia(ChatRecord record, FileTransferState file) { return HasAvailableLocalFile(record, file) && MediaPreview.Supported(file.LocalPath); }
         private static bool Continues(ChatRecord previous, ChatRecord next)
         {
             if (previous.Outgoing != next.Outgoing || (!next.Outgoing && previous.Sender != next.Sender)) return false;
@@ -403,10 +473,11 @@ namespace FeiqLight
         {
             string display = DisplayText(r);
             bool cards = r.Transfers != null && r.Transfers.Length > 0;
-            string[] media = cards ? new string[0] : r.GetLocalFiles().Where(MediaPreview.Supported).ToArray();
-            string[] paths=cards?r.Transfers.Select(f=>CardMedia(f)?f.LocalPath:null).ToArray():media;
+            string[] media = cards ? new string[0] : r.GetLocalFiles().Where(path => !IsMissing(path) && MediaPreview.Supported(path)).ToArray();
+            string[] paths=cards?r.Transfers.Select(f=>CardMedia(r,f)?f.LocalPath:null).ToArray():media;
             int stamp = StampWidth(r);
             string contentKey = display + "\u0001" + Font.Name + Font.Size + Font.Style + Font.Unit + "\u0001" + highlightText + "\u0001" + r.State + "\u0001" + stamp + "\u0001" + String.Join("|",paths.Select(p=>{Bitmap image;return p==null?"f":p+(previews.TryGetValue(p,out image)&&image!=null?image.Size.ToString():"pending");})) + "\u0001" + DeviceDpi;
+            if (cards) contentKey += "\u0001" + String.Join("|", r.Transfers.Select(file => EffectiveStatus(r, file) + ":" + HasAvailableLocalFile(r, file)));
             string key = contentKey + "\u0001" + maxBubble;
             Measure m; if (measures.TryGetValue(r, out m) && m.Key == key) return m;
             MessageLayout previous = m != null && m.ContentKey == contentKey ? m.Layout : null;
@@ -420,7 +491,7 @@ namespace FeiqLight
                 m.TextSize = new Size(m.Layout.Width, m.Layout.Height);
             }
             int content = Math.Max(m.TextSize.Width, stamp);
-            if(cards&&r.Transfers.Any(f=>!CardMedia(f)))content=Math.Max(content,Dp(240));
+            if(cards&&r.Transfers.Any(f=>!CardMedia(r,f)))content=Math.Max(content,Dp(240));
             foreach(Size size in m.Media)content=Math.Max(content,size.Width);
             if(m.Solo){m.ContentWidth=m.Media[0].Width;m.Width=m.ContentWidth+inset*2;m.Height=m.Media[0].Height+inset*2;return m;}
             m.ContentWidth = Math.Min(Math.Max(content, Dp(24)), m.TextMax);
@@ -635,8 +706,8 @@ namespace FeiqLight
             int y = origin.Y + m.TextSize.Height + (m.Solo?0:m.TextSize.Height > 0 ? Dp(6) : Dp(1));
             Color meta = outgoing ? Theme.OutgoingMeta : Theme.Muted, back = outgoing ? Theme.Outgoing : Theme.Surface;
             if(record.Transfers!=null&&record.Transfers.Length>1){
-                double total=record.Transfers.Sum(f=>(double)Math.Max(1,f.Size)),done=record.Transfers.Sum(f=>(double)Math.Max(1,f.Size)*f.DisplayPercent/100.0);
-                int saved=record.Transfers.Count(f=>f.DisplayStatus()=="已保存"||f.DisplayStatus()=="对方已校验保存");
+                double total=record.Transfers.Sum(f=>(double)Math.Max(1,f.Size)),done=record.Transfers.Sum(f=>(double)Math.Max(1,f.Size)*EffectivePercent(record,f)/100.0);
+                int saved=record.Transfers.Count(f=>EffectiveStatus(record,f)=="已保存"||EffectiveStatus(record,f)=="对方已校验保存");
                 TextRenderer.DrawText(g,"总进度 "+(int)(done*100/total)+"% · 已保存 "+saved+" / "+record.Transfers.Length,Theme.Small,new Rectangle(origin.X,y,m.ContentWidth,Dp(20)),meta,Tight|TextFormatFlags.EndEllipsis);y+=Dp(20);
             }
             if (record.Transfers != null && record.Transfers.Length > 0)
@@ -644,13 +715,13 @@ namespace FeiqLight
                 {
                     FileTransferState file=record.Transfers[fileIndex];Size size=m.Media[fileIndex];
                     Rectangle area = new Rectangle(origin.X, y, size.IsEmpty?m.ContentWidth:size.Width, size.IsEmpty?FileRow:size.Height+(m.Solo?0:Caption+Dp(4)));
-                    if (CardMedia(file)) DrawMediaCard(g, area, record, file, meta,m.Solo,item);
+                    if (CardMedia(record,file)) DrawMediaCard(g, area, record, file, meta,m.Solo,item);
                     else DrawFileCard(g, area, record, file, meta, back);
                     fileHits.Add(Tuple.Create(area, record, file.Id)); y = area.Bottom + Dp(4);
                 }
             else
             {
-                string[] media = record.GetLocalFiles().Where(MediaPreview.Supported).ToArray();
+                string[] media = record.GetLocalFiles().Where(path => !IsMissing(path) && MediaPreview.Supported(path)).ToArray();
                 for(int mediaIndex=0;mediaIndex<media.Length;mediaIndex++){Rectangle preview=new Rectangle(new Point(origin.X,y),m.Media[mediaIndex]);DrawPreview(g,preview,media[mediaIndex],null,m.Solo?item:null,outgoing);y=preview.Bottom+Dp(6);}
             }
             int stampWidth = Math.Min(StampWidth(record), m.ContentWidth), stampHeight = StampHeight;
@@ -699,8 +770,12 @@ namespace FeiqLight
         }
         internal static string FileProgressLabel(FileTransferState file)
         {
-            string state = file.DisplayStatus() ?? "等待接收";
-            string prefix = FileTransferState.ShowsPercent(state, file.DisplayPercent) ? file.DisplayPercent + "% · " : "";
+            return FileProgressLabel(file, file.DisplayStatus() ?? "等待接收", file.DisplayPercent);
+        }
+        internal string FileProgressLabel(ChatRecord record, FileTransferState file) { return FileProgressLabel(file, EffectiveStatus(record, file), EffectivePercent(record, file)); }
+        private static string FileProgressLabel(FileTransferState file, string state, int percent)
+        {
+            string prefix = FileTransferState.ShowsPercent(state, percent) ? percent + "% · " : "";
             if (FileTransferState.MovingBytes(state) && file.BytesPerSecond > 0) return prefix + Theme.SizeText((long)file.BytesPerSecond) + "/s · " + state;
             return prefix + state + " · " + Theme.SizeText(file.Size);
         }
@@ -708,7 +783,8 @@ namespace FeiqLight
         private void DrawFileCard(Graphics g, Rectangle area, ChatRecord record, FileTransferState file, Color meta, Color back)
         {
             int circle = Dp(44); Rectangle icon = new Rectangle(area.X, area.Y + (area.Height - circle) / 2, circle, circle);
-            bool active = FileTransferState.ActiveStage(file.DisplayStatus()), ended = !active && !Receivable(record, file) && String.IsNullOrEmpty(file.LocalPath) && !record.Outgoing;
+            string status = EffectiveStatus(record, file);
+            bool active = FileTransferState.ActiveStage(status), ended = status == "本机文件已删除" || record.Outgoing && status == "文件已删除或不可用" || !active && !Receivable(record, file) && !HasAvailableLocalFile(record, file) && !record.Outgoing;
             Color fill, ink;
             Theme.FileKindColors(Theme.FileKind(file.Name), out fill, out ink);
             if (ended) { fill = Theme.Ice; ink = Theme.Muted; }
@@ -740,14 +816,14 @@ namespace FeiqLight
                 new MessageLayout(file.Name, Theme.Section, Int32.MaxValue / 2, highlightText).Draw(g, name.Location, Theme.Section, new List<Tuple<Rectangle,string>>()); g.Restore(clip);
             }
             else TextRenderer.DrawText(g, file.Name, Theme.Section, name, Theme.Ink, TextFormatFlags.EndEllipsis | Tight | TextFormatFlags.VerticalCenter);
-            string label = FileProgressLabel(file);
+            string label = FileProgressLabel(record,file);
             TextRenderer.DrawText(g, label, Theme.Small, new Rectangle(left, area.Y + Dp(28), width, Dp(18)), meta, TextFormatFlags.EndEllipsis | Tight | TextFormatFlags.VerticalCenter);
         }
         private void DrawMediaCard(Graphics g, Rectangle area, ChatRecord record, FileTransferState file, Color meta,bool solo,Item item)
         {
             Rectangle preview = new Rectangle(area.X, area.Y, area.Width, area.Height-(solo?0:Caption+Dp(4)));
             DrawPreview(g, preview, file.LocalPath, FileTransferState.ActiveStage(file.DisplayStatus()) ? file : null,solo?item:null,record.Outgoing);
-            string label = FileProgressLabel(file);
+            string label = FileProgressLabel(record,file);
             Size labelSize = TextRenderer.MeasureText(label, Theme.Small, Size.Empty, Tight);
             Rectangle pill=new Rectangle(preview.X+Dp(6),preview.Y+Dp(6),Math.Min(labelSize.Width+Dp(14),preview.Width-Dp(12)),labelSize.Height+Dp(4));
             using(GraphicsPath shape=Theme.RoundedF(pill,Dp(10)))using(SolidBrush shade=new SolidBrush(Color.FromArgb(115,Color.Black)))g.FillPath(shade,shape);
@@ -938,12 +1014,16 @@ namespace FeiqLight
                 FileTransferState file=fileHit.Item2.Transfers.FirstOrDefault(f=>f.Id==fileHit.Item3);if(file==null)return;
                 dragFilePath=ValidDragPath(file.LocalPath);
                 pressedAction=delegate {
-                    if(!String.IsNullOrEmpty(file.LocalPath))MediaPreview.OpenFile(this,file.LocalPath,false);
+                    if(!String.IsNullOrEmpty(file.LocalPath))
+                    {
+                        if (!fileHit.Item2.Outgoing && IsMissing(file.LocalPath) && FileRequested != null) FileRequested(fileHit.Item2, fileHit.Item3);
+                        else OpenLocalFile(fileHit.Item2,file.LocalPath,false);
+                    }
                     else if(!fileHit.Item2.Outgoing&&FileRequested!=null)FileRequested(fileHit.Item2,fileHit.Item3);
                 };
             } else {
                 var media=mediaHits.FirstOrDefault(item=>item.Item1.Contains(e.Location));
-                if(media!=null){dragFilePath=ValidDragPath(media.Item2);pressedAction=delegate{MediaPreview.Open(this,media.Item2);};}
+                if(media!=null){dragFilePath=ValidDragPath(media.Item2);ChatRecord record=SelectedRecord;pressedAction=delegate{OpenLocalFile(record,media.Item2,false);};}
                 else if(SelectedRecord!=null&&SelectedRecord.GetLocalFiles().Length==1)dragFilePath=ValidDragPath(SelectedRecord.GetLocalFiles()[0]);
             }
             if(pressedAction!=null||dragFilePath!=null)Capture=true;
@@ -1013,7 +1093,7 @@ namespace FeiqLight
             var media=mediaHits.FirstOrDefault(h=>h.Item1.Contains(e.Location));
             if(media!=null)tip=Path.GetFileName(media.Item2)+(tip==null?"":"\n"+tip);
             var fileHit=fileHits.FirstOrDefault(h=>h.Item1.Contains(e.Location));
-            if(fileHit!=null&&media!=null){FileTransferState file=fileHit.Item2.Transfers.FirstOrDefault(f=>f.Id==fileHit.Item3);if(file!=null)tip=(tip??file.Name)+"\n"+FileProgressLabel(file)+(FileTransferState.MovingBytes(file.DisplayStatus())&&file.BytesPerSecond>0?" · "+Theme.SizeText(file.Size):"");}
+            if(fileHit!=null&&media!=null){FileTransferState file=fileHit.Item2.Transfers.FirstOrDefault(f=>f.Id==fileHit.Item3);if(file!=null)tip=(tip??file.Name)+"\n"+FileProgressLabel(fileHit.Item2,file)+(FileTransferState.MovingBytes(file.DisplayStatus())&&file.BytesPerSecond>0?" · "+Theme.SizeText(file.Size):"");}
             if (tip != tipText) { tipText = tip; tips.SetToolTip(this, tip); }
             if(e.Button==MouseButtons.Left&&dragFilePath!=null&&!fileDragStarted&&MovedPastDragThreshold(e.Location)) {
                 DataObject data=FileDragData(dragFilePath);fileDragStarted=true;pressedAction=null;Capture=false;
