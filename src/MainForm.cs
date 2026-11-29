@@ -627,7 +627,7 @@ public sealed class MainForm : ModernWindow
         {
             using(ConversationDialog dialog=new ConversationDialog(peer,true,clearOnly))if(dialog.ShowDialog(this)==DialogResult.OK){
                 ChatForm chat;chats.TryGetValue(peer.Id,out chat);
-                if(dialog.DeleteHistory&&((chat!=null&&chat.PendingFileCount>0)||network.HasActiveOutgoingTransfer(peer.Id))){using(NoticeDialog notice=new NoticeDialog("请先处理文件","此会话还有待接收或传输中的文件。请完成、拒绝或取消发送后再清空记录。"))notice.ShowDialog(this);return;}
+                if(dialog.DeleteHistory&&((chat!=null&&(chat.PendingFileCount>0||chat.HasPreparingSends))||network.HasActiveOutgoingTransfer(peer.Id))){using(NoticeDialog notice=new NoticeDialog("请先处理文件","此会话还有待接收、准备发送或传输中的任务。请先完成或处理这些任务，再清空记录。"))notice.ShowDialog(this);return;}
                 try {
                     if(dialog.DeleteHistory){network.CancelUndeliveredOutgoingForPeer(peer.Id);foreach(ChatRecord record in store.IncomingAttachments(peer.Id))DeleteIncomingPartials(peer,record);store.ClearHistory(peer.Id);foreach(string key in transferRecords.Where(item=>item.Value.PeerId==peer.Id).Select(item=>item.Key).ToArray())transferRecords.Remove(key);transferArchiveRevision++;if(chat!=null)chat.ClearHistory();previews.Remove(peer.Id);times.Remove(peer.Id);recent.Remove(peer.Id);}
                     bool hidden=peer.Hidden;peer.Hidden=!clearOnly;unread.Remove(peer.Id);

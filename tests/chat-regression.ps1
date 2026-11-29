@@ -1,4 +1,4 @@
-param([string]$ValidationDirectory)
+param([string]$ValidationDirectory,[string]$Case)
 $ErrorActionPreference='Stop'
 $projectRoot=Split-Path -Parent $PSScriptRoot
 $testOutput=Join-Path $projectRoot 'build/tmp/chat-regression'
@@ -15,7 +15,8 @@ foreach($asset in @('index.html','app.css','app.js')) {$arguments+='/resource:'+
 & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" @arguments @sources (Join-Path $PSScriptRoot 'ChatRegressionTests.cs')
 if($LASTEXITCODE -ne 0){throw '聊天定向回归编译失败'}
 Write-Output "DATA $testData"
-& $testBinary $testData $validationOutput | Tee-Object -FilePath (Join-Path $validationOutput 'chat-regression.log')
+$testArguments=@($testData,$validationOutput);if($Case){$testArguments+=$Case}
+& $testBinary @testArguments | Tee-Object -FilePath (Join-Path $validationOutput 'chat-regression.log')
 if($LASTEXITCODE -ne 0){throw '聊天定向回归失败'}
 $resolved=[IO.Path]::GetFullPath($testData)
 if(!$resolved.StartsWith([IO.Path]::GetFullPath((Join-Path $projectRoot 'build/test-data')).TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw '拒绝越界清理'}

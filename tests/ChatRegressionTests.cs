@@ -14,7 +14,7 @@ namespace FeiqLight.Tests
     internal static class ChatRegressionTests
     {
         private static int passed, failed;
-        private static string root, output;
+        private static string root, output, selectedTest;
         [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wparam, IntPtr lparam);
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wparam, string text);
         [DllImport("user32.dll")] private static extern bool GetKeyboardState(byte[] keys);
@@ -22,7 +22,7 @@ namespace FeiqLight.Tests
         [StructLayout(LayoutKind.Sequential)] private struct GetTextOptions { internal uint Bytes, Flags, CodePage; internal IntPtr DefaultChar, UsedDefaultChar; }
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SendMessage(IntPtr window, int message, ref GetTextOptions options, System.Text.StringBuilder text);
         private static void Check(bool value, string message) { if (!value) throw new Exception(message); }
-        private static void Run(string name, Action action) { try { action(); passed++; Console.WriteLine("PASS " + name); } catch (Exception error) { failed++; Console.WriteLine("FAIL " + name + ": " + error); } }
+        private static void Run(string name, Action action) { if (selectedTest != null && selectedTest != name) return; try { action(); passed++; Console.WriteLine("PASS " + name); } catch (Exception error) { failed++; Console.WriteLine("FAIL " + name + ": " + error); } }
         private static object Field(object target, string name) { return target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public).GetValue(target); }
         private sealed class NativeReads : NativeWindow, IDisposable
         {
@@ -73,6 +73,7 @@ namespace FeiqLight.Tests
         [STAThread] public static int Main(string[] args)
         {
             root = Path.GetFullPath(args[0]); output = Path.GetFullPath(args[1]); Directory.CreateDirectory(root); Directory.CreateDirectory(output);
+            selectedTest = args.Length > 2 ? args[2] : null;
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
             Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
             Run("图片气泡：比例、贴边、状态标签、文件命中与异步阅读位置", () => {
@@ -151,7 +152,7 @@ namespace FeiqLight.Tests
                     SendMessage(editor.Handle,0x010D,IntPtr.Zero,IntPtr.Zero); Check(editor.IsComposing,"未识别组合开始");
                     KeyEventArgs enter=new KeyEventArgs(Keys.Enter);
                     typeof(Control).GetMethod("OnKeyDown",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(editor,new object[]{enter});
-                    Check(!enter.SuppressKeyPress && !(bool)Field(chat,"sending"),"选词 Enter 被聊天发送抢走");
+                    Check(!enter.SuppressKeyPress && !chat.HasPreparingSends,"选词 Enter 被聊天发送抢走");
                     chat.SaveDraft(); Check(store.LoadDraft(peer.Id)=="已确认草稿","组合期间覆盖已确认草稿");
                     using(NativeReads reads=new NativeReads(editor)) { Check(editor.Text=="已确认草稿","组合期间正文查询损坏"); Check(reads.StreamOut==0,"组合期间仍导出流"); }
                     SendMessage(editor.Handle,0x010E,IntPtr.Zero,IntPtr.Zero); Application.DoEvents(); Check(!editor.IsComposing,"组合结束后未解除状态");
@@ -541,6 +542,7 @@ namespace FeiqLight.Tests
                 }
                 finally { Theme.Configure(false, "blue"); }
             });
+            if (selectedTest != null && passed + failed == 0) { Console.Error.WriteLine("没有匹配的聊天回归：" + selectedTest); return 1; }
             Console.WriteLine("CHAT REGRESSION: "+passed+" passed, "+failed+" failed");return failed==0?0:1;
         }
     }

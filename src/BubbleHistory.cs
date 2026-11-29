@@ -20,6 +20,23 @@ namespace FeiqLight
         private readonly List<Rectangle> bounds = new List<Rectangle>();
         private readonly List<MessageLayout> textLayouts=new List<MessageLayout>();
         private readonly List<Item> items=new List<Item>();
+        internal sealed class Preparation { internal string Name, Title, Status; }
+        private Preparation[] preparations = new Preparation[0];
+        private Rectangle firstPreparation;
+        internal void SetPreparations(Preparation[] next, bool reveal)
+        {
+            if (preparations.Length == 0 && next.Length == 0) return;
+            bool resized = preparations.Length != next.Length;
+            bool bottom = reveal || AtBottom(Dp(55));
+            var anchor = bottom ? null : TopAnchor();
+            preparations = next;
+            string description = next.Length == 0 ? null : next[0].Title + " · " + next[0].Status;
+            if (next.Length > 1) description += "；另有 " + (next.Length - 1) + " 批，" + next[next.Length - 1].Title + " · " + next[next.Length - 1].Status;
+            AccessibleDescription = description;
+            if (resized) Arrange();
+            if (bottom) JumpTo(AutoScrollMinSize.Height); else if (resized) Restore(anchor);
+            Invalidate();
+        }
         private Dictionary<ChatRecord,Measure> measures=new Dictionary<ChatRecord,Measure>();
         private int arrangedBubbleWidth;
         private string peerIdentity, peerAvatar, ownIdentity, ownAvatar;
@@ -464,9 +481,18 @@ namespace FeiqLight
                     textSelectionActive = Math.Max(0, Math.Min(selectedMeasure.Layout.SourceText.Length, textSelectionActive));
                 }
             }
-            measures = next; arrangedBubbleWidth=maxBubble; y += Dp(14);
+            measures = next; arrangedBubbleWidth=maxBubble;
+            if (preparations.Length > 0)
+            {
+                int bubbleWidth = Math.Min(maxBubble, Dp(292));
+                int bubbleHeight = Math.Max(Dp(64), Font.Height + Theme.Small.Height + Dp(22));
+                firstPreparation = new Rectangle(width - side - tail - avatarGutter - bubbleWidth, y + Dp(8), bubbleWidth, bubbleHeight);
+                y += (bubbleHeight + Dp(8)) * preparations.Length;
+            }
+            y += Dp(14);
             // 内容不足一屏时贴底显示，与聊天输入区相邻。
             int pad = Math.Max(0, ClientSize.Height - y);
+            if (preparations.Length > 0) firstPreparation.Offset(0, pad);
             if (pad > 0) for (int i = 0; i < bounds.Count; i++) { Rectangle r = bounds[i]; r.Offset(0, pad); bounds[i] = r; if (items[i].DateLabel != null) { Rectangle d = items[i].DateBounds; d.Offset(0, pad); items[i].DateBounds = d; } }
             AutoScrollMinSize = new Size(0, y + pad); UpdateJump();
         }
@@ -528,9 +554,33 @@ namespace FeiqLight
                     avatarHits.Add(Tuple.Create(new Rectangle(x, r.Bottom - size, size, size), outgoing));
                 }
             }
+            if (preparations.Length > 0 && firstPreparation.Width > 0) DrawPreparations(g, dy);
             DrawFloatingDate(g, dy);
             DrawJump(g);
             DrawScrollbar(g);
+        }
+        private void DrawPreparations(Graphics graphics, int offset)
+        {
+            Rectangle card = firstPreparation;
+            card.Offset(0, offset);
+            foreach (Preparation entry in preparations)
+            {
+                if (card.Top > ClientSize.Height) break;
+                if (card.Bottom > 0)
+                {
+                    using (GraphicsPath path = BubblePath(card, Dp(Theme.BubbleRadius), Dp(7), true))
+                    using (var fill = new SolidBrush(Theme.Outgoing)) graphics.FillPath(fill, path);
+                    int size = Dp(38);
+                    var badge = new Rectangle(card.Left + Dp(12), card.Top + (card.Height - size) / 2, size, size);
+                    Theme.DrawFileBadge(graphics, badge, entry.Name, DpiScale);
+                    int left = badge.Right + Dp(10), width = Math.Max(1, card.Right - left - Dp(10));
+                    var flags = Tight | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter;
+                    int textTop = card.Top + (card.Height - Font.Height - Theme.Small.Height - Dp(4)) / 2;
+                    TextRenderer.DrawText(graphics, entry.Title, Font, new Rectangle(left, textTop, width, Font.Height), Theme.Ink, flags);
+                    TextRenderer.DrawText(graphics, entry.Status, Theme.Small, new Rectangle(left, textTop + Font.Height + Dp(4), width, Theme.Small.Height), Theme.OutgoingMeta, flags);
+                }
+                card.Offset(0, card.Height + Dp(8));
+            }
         }
         private int FirstVisible(int top)
         {

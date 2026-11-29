@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -38,6 +39,116 @@ namespace FeiqLight.Tests
         private static IEnumerable<Control> All(Control root)
         {
             foreach (Control child in root.Controls) { yield return child; foreach (Control descendant in All(child)) yield return descendant; }
+        }
+        private static void FilePreparationRegression(string directory, bool dark, bool failure)
+        {
+            string theme = dark ? "dark" : "light";
+            string folder = Path.Combine(directory, failure ? "prepare-failure" : "prepare-" + theme);
+            Directory.CreateDirectory(folder);
+            string first = Path.Combine(folder, "项目交付 English " + new string('长', 24) + ".zip"), second = Path.Combine(folder, "第二批 English.txt");
+            File.WriteAllText(first, "第一批真实内容"); File.WriteAllText(second, "第二批真实内容");
+            var store = new LocalStore(Path.Combine(folder, "sender"));
+            var settings = new AppSettings { Nickname = "发送设备", Notifications = false, CloseToTray = false, FollowSystemTheme = false, DarkMode = dark, AutoSendDroppedFiles = true, AutoReceiveFiles = false, ReceiveFolder = Path.Combine(folder, "receive-a") };
+            Theme.Configure(dark, "blue");
+            using (var sender = new LanService(settings, Port(), true, "prepare-a"))
+            using (var receiver = new LanService(new AppSettings { Nickname = "接收设备", AutoReceiveFiles = false, ReceiveFolder = Path.Combine(folder, "receive-b") }, Port(), true, "prepare-b"))
+            using (var main = new MainForm(sender, store))
+            using (var hashing = new ManualResetEventSlim())
+            using (var resume = new ManualResetEventSlim())
+            {
+                sender.ConfigureSecurity(store.Root, (name, code) => true); receiver.ConfigureSecurity(Path.Combine(folder, "receiver"), (name, code) => true);
+                sender.Start(); receiver.Start(); main.Show(); main.NetworkStarted(); sender.Probe(new IPEndPoint(IPAddress.Loopback, receiver.Port));
+                Pump(() => sender.Peers.Any(value => value.Login == "prepare-b"), "未发现准备测试节点");
+                Peer target = sender.Peers.Single(value => value.Login == "prepare-b"); sender.VerifyPeer(target); main.OpenChat(target);
+                var delivered = new ConcurrentQueue<IncomingMessage>(); receiver.MessageReceived += delivered.Enqueue;
+                ChatForm chat = main.ActiveChat; var history = All(chat).OfType<BubbleHistory>().Single(); var editor = Find<RichTextBox>(chat, "消息输入框");
+                if (dark) { main.Size = main.MinimumSize; Application.DoEvents(); }
+                editor.Text = "我的原草稿"; chat.QueueSharedFiles(new[]{second});
+                string waitingPath = first, droppedPath = first;
+                if (failure)
+                {
+                    droppedPath = Path.Combine(folder, "分批文件夹"); Directory.CreateDirectory(droppedPath);
+                    for (int index = 0; index < 21; index++) File.WriteAllText(Path.Combine(droppedPath, index.ToString("D2") + ".txt"), "数据 " + index);
+                    waitingPath = Path.Combine(droppedPath, "20.txt");
+                }
+                sender.HashOutgoingFile = path => {
+                    if (path == waitingPath) { hashing.Set(); if (!resume.Wait(15000)) throw new TimeoutException("校验未放行"); }
+                    return SecureIdentity.HashFile(path);
+                };
+                var other = new Peer { DeviceId = Guid.NewGuid().ToString("N"), Endpoint = new IPEndPoint(IPAddress.Loopback, Port()), Login = "other", Nickname = "另一个会话" };
+                int uiThread = Thread.CurrentThread.ManagedThreadId, crossThreadUpdates = 0;
+                Button submit = Find<Button>(chat,"发送消息");
+                submit.EnabledChanged += delegate { if (Thread.CurrentThread.ManagedThreadId != uiThread) Interlocked.Increment(ref crossThreadUpdates); };
+                try
+                {
+                    SynchronizationContext previousContext = SynchronizationContext.Current;
+                    try { SynchronizationContext.SetSynchronizationContext(new SynchronizationContext()); NativeFileDrop(editor, new[]{droppedPath,droppedPath}); }
+                    finally { SynchronizationContext.SetSynchronizationContext(previousContext); }
+                    Pump(() => hashing.IsSet, "第一批未进入后台校验"); history.Update();
+                    string phase = history.AccessibleDescription ?? "";
+                    Check(failure ? phase.Contains("20 / 21") : phase.Contains(Path.GetFileName(first)) && phase.Contains("尚未发送"), "文件气泡没有区分未发送和部分提交：" + phase);
+                    Check(store.History(target.Id, 20).Count == (failure ? 1 : 0) && main.TransferRecords.Length == (failure ? 1 : 0), "准备项提前进入正式历史或任务列表");
+                    NativeFileDrop(history, new[]{second}); history.Update();
+                    Check(chat.HasPreparingSends && history.AccessibleDescription.Contains(Path.GetFileName(second)) && history.AccessibleDescription.Contains("已排队"), "第二次拖放未显示对应排队气泡");
+                    Check(All(chat).OfType<Label>().Any(label=>label.Text=="准备中…") && !Find<Button>(chat,"发送消息").Enabled,"准备期间仍提示 Enter 可发送");
+                    if (!failure)
+                    {
+                        history.SelectAllMessages(); Check(history.SelectedMessages.Length == 0, "准备气泡可作为真实消息操作"); history.EndSelection();
+                        Rectangle card = (Rectangle)typeof(BubbleHistory).GetField("firstPreparation", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(history);
+                        using (var image = new Bitmap(history.Width, history.Height))
+                        {
+                            history.DrawToBitmap(image, history.ClientRectangle);
+                            int top = card.Top + history.AutoScrollPosition.Y;
+                            Check(top >= 0 && image.GetPixel(card.Left + card.Width / 2, top + 3).ToArgb() == Theme.Outgoing.ToArgb(), "校验尚未完成时没有绘出准备气泡");
+                        }
+                        Render(main, "prepare-queued-" + theme);
+                    }
+                    main.OpenChat(other); Find<RichTextBox>(main.ActiveChat, "消息输入框").Text = "另一个会话的草稿";
+                    if (failure) File.Delete(waitingPath);
+                }
+                finally { resume.Set(); }
+                Pump(() => !chat.HasPreparingSends && delivered.Count == 2, "失败或切会话后后续批次未各提交一次");
+                var sent = new LocalStore(store.Root).History(target.Id, 30);
+                Check(sent.Count == 2 && sent.Select(record => record.Packet).Distinct().Count() == 2 && sent.Last().AttachmentNames.SequenceEqual(new[]{Path.GetFileName(second)}), "持久化顺序错误或有重复/幽灵历史");
+                var invites = delivered.SelectMany(message => message.Files).ToArray();
+                Check(invites.Length == (failure ? 21 : 2) && invites.GroupBy(file => file.Name).All(group => group.Count() == 1), "丢失、重复提交或重新发送部分成功的批次");
+                Check(String.IsNullOrEmpty(history.AccessibleDescription) && main.ActiveChat != chat && Find<RichTextBox>(main.ActiveChat, "消息输入框").Text == "另一个会话的草稿", "旧会话回调抢占界面或遗留准备气泡");
+                Check(All(chat).OfType<Label>().Any(label=>label.Text=="Enter 发送") && Find<Button>(chat,"发送消息").Enabled,"队列结束后未恢复发送按钮与快捷键提示");
+                Check(crossThreadUpdates==0,"拖放回调没有 WinForms 同步上下文时从线程池操作了发送队列和按钮");
+                Check(editor.Text == "我的原草稿" && ((List<string>)typeof(ChatForm).GetField("attachments", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(chat)).SequenceEqual(new[]{second}), "自动拖放改动了草稿或手动待发附件");
+                if (!failure && !dark)
+                {
+                    main.OpenChat(target); int next = 1;
+                    EventHandler onIdle = delegate { if (submit.Enabled && next < 8) chat.ForwardContent("接续 " + next++, new string[0]); };
+                    submit.EnabledChanged += onIdle;
+                    try
+                    {
+                        chat.ForwardContent("接续 0",new string[0]);
+                        Pump(() => !chat.HasPreparingSends && delivered.Count == 10,"队列刚结束时连续加入的批次丢失或重复");
+                        Check(delivered.Select(item=>item.Record.Packet).Distinct().Count()==10 && crossThreadUpdates==0,"连续发送出现重复包或跨线程收尾");
+                    }
+                    finally { submit.EnabledChanged -= onIdle; }
+                }
+                if (failure)
+                {
+                    var status = (Label)typeof(MainForm).GetField("status", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(main);
+                    Check(status.Text.Contains("20 / 21") && status.Text.Contains("请勿整批重发"), "部分成功的批次没有明确说明已提交的数量");
+                    foreach (bool revoke in new[]{false,true})
+                    {
+                        hashing.Reset(); resume.Reset(); waitingPath = first; main.OpenChat(target);
+                        try
+                        {
+                            NativeFileDrop(history, new[]{first}); Pump(() => hashing.IsSet, "旧网络批次未进入后台校验"); NativeFileDrop(history, new[]{second}); main.OpenChat(other);
+                            if (revoke) sender.ForgetSecurity(target);
+                            else typeof(LanService).GetMethod("ResetNetwork", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(sender, null);
+                        }
+                        finally { resume.Set(); }
+                        Pump(() => !chat.HasPreparingSends, "切网或撤信后残留旧准备队列");
+                        Check(delivered.Count == 2 && store.History(target.Id, 30).Count == 2 && main.TransferRecords.Length == 2, "旧网络或旧信任的准备项发出了邀请");
+                    }
+                }
+                main.ExitApplication();
+            }
         }
         private static T Find<T>(Control root, string accessible) where T : Control { return All(root).OfType<T>().Single(c => c.AccessibleName == accessible); }
         private static Button Button(Control root, string text) { return All(root).OfType<Button>().Single(c => c.Text.StartsWith(text)); }
@@ -708,10 +819,15 @@ namespace FeiqLight.Tests
                 using(ModernWindow window=new ModernWindow()) {window.Show();Application.DoEvents();Check((GetWindowLong(window.Handle,-16)&0x000A0000)==0x000A0000,"缺少任务栏最小化样式");SendMessage(window.Handle,0x112,new IntPtr(0xF020),IntPtr.Zero);Application.DoEvents();Check(window.WindowState==FormWindowState.Minimized,"系统最小化命令无效");SendMessage(window.Handle,0x112,new IntPtr(0xF120),IntPtr.Zero);Application.DoEvents();Check(window.WindowState==FormWindowState.Normal,"系统恢复命令无效");}
                 foreach(bool dark in new[]{false,true}) {Theme.Change(dark,"blue");using(AboutDialog dialog=new AboutDialog()){dialog.Show();Application.DoEvents();LinkLabel link=Find<LinkLabel>(dialog,"GitHub 仓库：github.com/noway1467/fq");Check(link.Width>220&&link.Height>=44,"仓库地址空间不足");Check((GetWindowLong(dialog.Handle,-16)&0x00020000)==0,"关于页意外带最小化样式");Render(dialog,"preview-about-"+(dark?"dark":"light"));dialog.Close();}}Theme.Change(false,"blue");
             });
+            test("文件准备气泡：校验前可见、连续拖放与跨会话草稿隔离",()=>{
+                try { foreach (bool dark in new[]{false,true}) FilePreparationRegression(directory,dark,false); }
+                finally { Theme.Configure(false,"blue"); }
+            });
+            test("文件准备队列：部分失败继续、切网及撤信不提交旧批次",()=>FilePreparationRegression(directory,false,true));
             test("文件拖放：输入区接收、默认排队、自动只发本批及真实传输",()=>{
                 string folder=Path.Combine(directory,"drop-transfer");Directory.CreateDirectory(folder);string first=Path.Combine(folder,"queued.txt"),second=Path.Combine(folder,"automatic.txt");File.WriteAllText(first,"等待手动发送");File.WriteAllText(second,"拖放真实回环内容");
                 LocalStore store=new LocalStore(Path.Combine(folder,"profile"));
-                using(LanService a=new LanService(new AppSettings {Notifications=false,CloseToTray=false,AutoReceiveFiles=false},Port(),true,"drop-a"))using(LanService b=new LanService(new AppSettings {Notifications=false,AutoReceiveFiles=false},Port(),true,"drop-b"))using(MainForm main=new MainForm(a,store)) {
+                using(LanService a=new LanService(new AppSettings {Notifications=false,CloseToTray=false,AutoReceiveFiles=false,ReceiveFolder=Path.Combine(folder,"rx-a")},Port(),true,"drop-a"))using(LanService b=new LanService(new AppSettings {Notifications=false,AutoReceiveFiles=false,ReceiveFolder=Path.Combine(folder,"rx-b")},Port(),true,"drop-b"))using(MainForm main=new MainForm(a,store)) {
                     a.ConfigureSecurity(Path.Combine(folder,"drop-a"),(name,code)=>true);b.ConfigureSecurity(Path.Combine(folder,"drop-b"),(name,code)=>true);a.Start();b.Start();main.Show();main.NetworkStarted();a.Probe(new IPEndPoint(IPAddress.Loopback,b.Port));Pump(()=>a.Peers.Any(p=>p.Login=="drop-b"),"拖放测试未发现节点");Peer peer=a.Peers.Single(p=>p.Login=="drop-b");main.OpenChat(peer);ChatForm chat=main.ActiveChat;RichTextBox editor=Find<RichTextBox>(chat,"消息输入框");editor.Text="不应自动发出的草稿";
                     Check(All(chat).All(c=>c.AllowDrop)&&chat.AllowDrop&&!editor.EnableAutoDragDrop,"输入或子控件未接入文件拖放");
                     Action<Control,string[]> drop=NativeFileDrop;

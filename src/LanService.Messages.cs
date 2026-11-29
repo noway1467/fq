@@ -15,6 +15,13 @@ namespace FeiqLight
 {
     public sealed partial class LanService
     {
+        internal Func<string, string> HashOutgoingFile = SecureIdentity.HashFile;
+
+        internal void CheckSendTarget(int epoch, string deviceId, string fingerprint, bool requireTrust)
+        {
+            if (epoch != TransportEpoch) throw new IOException("网络已切换，未提交的内容请重新发送。");
+            if (requireTrust && !Security.IsTrusted(deviceId, fingerprint)) throw new IOException("设备信任已撤销，未提交发送。");
+        }
         private void NotifyDelivery(ChatRecord record) { Action<ChatRecord> handler=DeliveryChanged;if(!disposed&&handler!=null)handler(record); }
 
         private long Next() { return Interlocked.Increment(ref sequence); }
@@ -182,34 +189,35 @@ namespace FeiqLight
         }
         public ChatRecord SendContent(Peer peer, string text, IList<string> paths, string dataRoot)
         {
-            return SendContent(peer, text, paths, dataRoot, null);
+            return SendContent(peer, text, paths, dataRoot, null, TransportEpoch);
         }
-        private ChatRecord SendContent(Peer peer, string text, IList<string> paths, string dataRoot, Dictionary<string,string> relatives)
+        internal ChatRecord SendContent(Peer peer, string text, IList<string> paths, string dataRoot, Dictionary<string,string> relatives, int epoch, bool requireTrust = false)
         {
-            if (!MessageText.AsFile(text)) return SendMessage(peer, text, paths, null, relatives);
+            if (!MessageText.AsFile(text)) return SendMessage(peer, text, paths, null, relatives, epoch, requireTrust);
             RequireSecurePeer(peer.DeviceId,peer.Fingerprint);
             if (text.Length > MessageText.InputLimit || text.IndexOf('\0') >= 0) throw new ArgumentException("正文超过 1,048,576 个字符或含有空字符，请直接选择文件发送。");
             if (paths != null && paths.Count >= Protocol.MaxAttachmentsPerMessage) throw new ArgumentException("超长正文需要一个 TXT 附件位置，请最多选择 19 个其他文件。");
             string folder = Path.Combine(dataRoot, "text-offers"); Directory.CreateDirectory(folder);
             string generated = Path.Combine(folder, "消息-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".txt");
             // 只清理本功能生成、超过一天且没有有效邀请引用的副本，不触及用户附件。
-            lock (gate)
+            bool created = false;
+            try
             {
-                foreach (string old in Directory.GetFiles(folder, "消息-*.txt"))
-                    try {
-                        if (File.GetLastWriteTimeUtc(old) < DateTime.UtcNow.AddDays(-1) && !offers.Values.Any(o => o.Path == old && o.Expires > DateTime.UtcNow)) File.Delete(old);
-                    } catch (IOException) { continue; } catch (UnauthorizedAccessException) { continue; }
-                byte[] bytes = new System.Text.UTF8Encoding(false, true).GetBytes(text);
-                if (Directory.GetFiles(folder).Sum(p => new FileInfo(p).Length) + bytes.Length > 64L * 1024 * 1024) throw new IOException("长文本缓存已达 64 MiB，请稍后重试或直接选择 TXT 文件发送。");
-                try
+                lock (gate)
                 {
-                    using (FileStream output = new FileStream(generated, FileMode.CreateNew, FileAccess.Write)) output.Write(bytes, 0, bytes.Length);
-                    List<string> files = paths == null ? new List<string>() : new List<string>(paths); files.Add(generated);
-                    if (relatives != null) { relatives = new Dictionary<string,string>(relatives, StringComparer.OrdinalIgnoreCase); relatives[generated] = null; }
-                    return SendMessage(peer, "长文本已转为 TXT，打开附件查看完整内容。", files, null, relatives);
+                    foreach (string old in Directory.GetFiles(folder, "消息-*.txt"))
+                        try {
+                            if (File.GetLastWriteTimeUtc(old) < DateTime.UtcNow.AddDays(-1) && !offers.Values.Any(o => o.Path == old && o.Expires > DateTime.UtcNow)) File.Delete(old);
+                        } catch (IOException) { continue; } catch (UnauthorizedAccessException) { continue; }
+                    byte[] bytes = new System.Text.UTF8Encoding(false, true).GetBytes(text);
+                    if (Directory.GetFiles(folder).Sum(p => new FileInfo(p).Length) + bytes.Length > 64L * 1024 * 1024) throw new IOException("长文本缓存已达 64 MiB，请稍后重试或直接选择 TXT 文件发送。");
+                    using (FileStream output = new FileStream(generated, FileMode.CreateNew, FileAccess.Write)) { created = true; output.Write(bytes, 0, bytes.Length); }
                 }
-                catch { if (File.Exists(generated)) File.Delete(generated); throw; }
+                List<string> files = paths == null ? new List<string>() : new List<string>(paths); files.Add(generated);
+                if (relatives != null) { relatives = new Dictionary<string,string>(relatives, StringComparer.OrdinalIgnoreCase); relatives[generated] = null; }
+                return SendMessage(peer, "长文本已转为 TXT，打开附件查看完整内容。", files, null, relatives, epoch, requireTrust);
             }
+            catch { if (created) lock (gate) File.Delete(generated); throw; }
         }
         public ChatRecord SendMessage(Peer peer, string text, IList<string> paths)
         {
@@ -217,28 +225,38 @@ namespace FeiqLight
         }
         public List<ChatRecord> SendBatchContent(Peer peer,string text,IEnumerable<string> paths,string root,Action<ChatRecord,int,int> sent)
         {
+            return SendBatchContent(peer, text, paths, root, sent, TransportEpoch);
+        }
+        internal List<ChatRecord> SendBatchContent(Peer peer,string text,IEnumerable<string> paths,string root,Action<ChatRecord,int,int> sent,int epoch,bool requireTrust=false)
+        {
             int limit=Settings.BatchFileLimit;
             RequireSecurePeer(peer.DeviceId,peer.Fingerprint);
             List<SendBatch.Item> expanded=SendBatch.Expand(paths,limit);
             bool longText=MessageText.AsFile(text);
             if(longText&&expanded.Count>=limit)throw new IOException("超长正文需要一个 TXT 附件位置，请最多选择 "+(limit-1)+" 个文件。");
             lock(gate)CheckOfferCapacity(expanded.Count+(longText?1:0),null);
+            CheckSendTarget(epoch,peer.DeviceId,peer.Fingerprint,requireTrust);
             VerifyPeer(peer);
             List<ChatRecord> records=new List<ChatRecord>();
             for(int offset=0;offset<expanded.Count;){
                 TimeSpan deadline=clock.Elapsed+TimeSpan.FromSeconds(30);
                 while(true){
+                    CheckSendTarget(epoch,peer.DeviceId,peer.Fingerprint,true);
                     lock(gate){if(disposed)throw new IOException("连接已断开，已发邀请保留。");if(pending.Count<64)break;}
                     if(clock.Elapsed>=deadline)throw new IOException("等待对方确认超时，已发邀请保留，请检查连接后继续。");
                     Thread.Sleep(25);
                 }
                 var batch=expanded.Skip(offset).Take(offset==0&&longText?19:20).ToList();
-                ChatRecord record=SendContent(peer,offset==0?text:"",batch.Select(f=>f.Path).ToArray(),root,batch.ToDictionary(f=>f.Path,f=>f.Relative,StringComparer.OrdinalIgnoreCase));
+                ChatRecord record=SendContent(peer,offset==0?text:"",batch.Select(f=>f.Path).ToArray(),root,batch.ToDictionary(f=>f.Path,f=>f.Relative,StringComparer.OrdinalIgnoreCase),epoch,true);
                 records.Add(record);offset+=batch.Count;sent(record,offset,expanded.Count);
             }
             return records;
         }
         public ChatRecord RetryMessage(Peer peer, ChatRecord original)
+        {
+            return RetryMessage(peer, original, TransportEpoch, false);
+        }
+        internal ChatRecord RetryMessage(Peer peer, ChatRecord original, int epoch, bool requireTrust)
         {
             lock (gate)
             {
@@ -247,10 +265,11 @@ namespace FeiqLight
             }
             Dictionary<string,string> relatives=(original.Transfers??new FileTransferState[0]).Where(f=>f.LocalPath!=null).ToDictionary(f=>f.LocalPath,f=>f.RelativePath,
                 StringComparer.OrdinalIgnoreCase);
-            return SendMessage(peer, original.ForwardText(), original.GetLocalFiles(), original,relatives.Count==0?null:relatives);
+            return SendMessage(peer, original.ForwardText(), original.GetLocalFiles(), original,relatives.Count==0?null:relatives,epoch,requireTrust);
         }
-        private ChatRecord SendMessage(Peer peer, string text, IList<string> paths, ChatRecord original,Dictionary<string,string> relatives=null)
+        private ChatRecord SendMessage(Peer peer, string text, IList<string> paths, ChatRecord original,Dictionary<string,string> relatives=null,int? expectedEpoch=null,bool requireTrust=false)
         {
+            int epoch = expectedEpoch ?? TransportEpoch;
             if (String.IsNullOrWhiteSpace(text) && (paths == null || paths.Count == 0)) throw new ArgumentException("请先输入消息或选择文件。");
             if ((text ?? "").IndexOf('\0') >= 0) throw new ArgumentException("消息不能包含空字符。");
             if (paths != null && paths.Count > Protocol.MaxAttachmentsPerMessage) throw new ArgumentException("一次最多发送 20 个文件。");
@@ -258,6 +277,7 @@ namespace FeiqLight
             // 发现报文可以更新联系人地址，但不能改变已发消息的接收者、ACK 或附件授权。
             lock (gate) delivery = new Pending(peer);
             RequireSecurePeer(delivery.DeviceId,delivery.Fingerprint);
+            requireTrust = requireTrust || Security.IsTrusted(delivery.DeviceId, delivery.Fingerprint);
             long number = original == null ? Next() : original.Packet; List<Attachment> files = new List<Attachment>(); Dictionary<string, Offer> additions = new Dictionary<string, Offer>();
             if (paths != null)
             {
@@ -268,7 +288,7 @@ namespace FeiqLight
                     if (!info.Exists || !Protocol.SafeFileName(info.Name)) throw new IOException("文件不存在、文件名不安全或过长：" + info.Name);
                     Attachment file = new Attachment {
                         Id = id++, Name = info.Name, Size = info.Length, Modified = (long)(info.LastWriteTimeUtc - new DateTime(1970, 1, 1)).TotalSeconds,
-                            Sha256=SecureIdentity.HashFile(info.FullName)
+                            Sha256=HashOutgoingFile(info.FullName)
                     };
                     files.Add(file);
                     if(relatives!=null)file.RelativePath=relatives[info.FullName];
@@ -290,22 +310,27 @@ namespace FeiqLight
             record.Transfers = files.Select(f => new FileTransferState {
                 Id = f.Id, Name = f.Name, Size = f.Size, Modified=f.Modified,Sha256=f.Sha256,RelativePath=f.RelativePath,Status = "等待对方接收", LocalPath = record.LocalFiles[f.Id]
             }).ToArray();
+            FileTransferState[] retryTransfers = null;
             if (original != null)
             {
                 if (original.Transfers != null && original.Transfers.Any(old => !files.Any(f => f.Id == old.Id && f.Name == old.Name && f.Size == old.Size)))
                     throw new IOException("原附件已改变，请作为新附件发送。");
-                original.Transfers = record.Transfers; record = original;
+                retryTransfers = record.Transfers; record = original;
             }
             foreach (Attachment file in files) { Offer offer = additions[number + ":" + file.Id]; offer.Record = record; offer.FileId = file.Id; }
             lock (gate)
             {
                 if (disposed || udp == null) throw new IOException("尚未连接局域网。");
+                CheckSendTarget(epoch, delivery.DeviceId, delivery.Fingerprint, requireTrust);
                 if (pending.Count >= 256) throw new InvalidOperationException("等待送达的消息过多，请等待对方上线后继续。");
                 CheckOfferCapacity(additions.Count,additions.Keys);
                 // 写盘成功后才加入重试和文件授权；否则调用方收到失败后仍可能被后台补发。
                 var nextOffers = new Dictionary<string,Offer>(offers);
                 foreach (var item in additions) nextOffers[item.Key] = item.Value;
-                SaveOffers(nextOffers);
+                FileTransferState[] previousTransfers = record.Transfers;
+                if (retryTransfers != null) record.Transfers = retryTransfers;
+                try { SaveOffers(nextOffers); }
+                catch { record.Transfers = previousTransfers; throw; }
                 record.State = "等待确认";
                 foreach (var item in additions) offers[item.Key] = item.Value;
                 delivery.Bytes = bytes; delivery.Record = record; delivery.Last = DateTime.UtcNow; delivery.Attempts = 1;

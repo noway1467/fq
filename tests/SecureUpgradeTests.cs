@@ -20,8 +20,15 @@ namespace FeiqLight.Tests
         private static void Run(string name,Action test){if(!String.IsNullOrEmpty(only)&&!name.Contains(only))return;try{test();passed++;Console.WriteLine("PASS "+name);}catch(Exception e){failed++;Console.WriteLine("FAIL "+name+": "+e.GetBaseException().Message);Console.WriteLine(e.StackTrace);}}
         private static int Port() { return LoopbackPorts.Chat(); }
         private static int ToolPorts() { return LoopbackPorts.WithTools(); }
+        private static string CreateBatchFolder(string root)
+        {
+            string folder = Path.Combine(root, "batch"), child = Path.Combine(folder, "子目录");
+            Directory.CreateDirectory(child);
+            for (int index = 0; index < 25; index++) File.WriteAllText(Path.Combine(child, "文件" + index + ".txt"), "数据 " + index);
+            return folder;
+        }
         private static void Wait(Func<bool> condition,string message){for(int i=0;i<500;i++){if(condition())return;Thread.Sleep(10);}throw new Exception(message);}
-        private static LanService Node(string root,int port,string id){var node=new LanService(new AppSettings{DeviceId=id,Nickname=id},port,true,id);node.ConfigureSecurity(root,(name,code)=>true);node.Start();return node;}
+        private static LanService Node(string root,int port,string id){var node=new LanService(new AppSettings{DeviceId=id,Nickname=id,ReceiveFolder=Path.Combine(root,"received")},port,true,id);node.ConfigureSecurity(root,(name,code)=>true);node.Start();return node;}
         private static Peer Find(LanService a,LanService b){a.Probe(new IPEndPoint(IPAddress.Loopback,b.Port));Wait(()=>a.Peers.Count>0,"发现超时");return a.Peers.First(p=>p.DeviceId==b.Settings.DeviceId);}
         private static void Raw(LanService sender,LanService receiver,byte[] bytes){Packet packet;Check(Protocol.TryParse(bytes,out packet),"测试报文无效");typeof(LanService).GetMethod("Handle",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).Invoke(receiver,new object[]{packet,new IPEndPoint(IPAddress.Loopback,sender.Port),false});}
         private static int Entries(LanService node,string field){return ((System.Collections.IDictionary)typeof(LanService).GetField(field,System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(node)).Count;}
@@ -83,7 +90,7 @@ namespace FeiqLight.Tests
             });
             Run("目录协议与路径越界拒绝",()=>{var file=new Attachment{Id=0,Name="中文😀.txt",RelativePath="目录/子目录/中文😀.txt",Size=6,Sha256=new string('a',64)};var parsed=Protocol.ParseFiles(Protocol.FileList(new[]{file}));Check(parsed.Count==1&&parsed[0].RelativePath==file.RelativePath,"目录协议丢失");foreach(string path in new[]{"../secret","/root/a","a//b","a/CON","a/../b","a\\b"})Check(!Protocol.SafeRelativePath(path),"接受路径："+path);});
             Run("文件夹展开、相对目录与系统分享隔离队列",()=>{
-                string folder=Path.Combine(root,"batch"),child=Path.Combine(folder,"子目录");Directory.CreateDirectory(child);for(int i=0;i<25;i++)File.WriteAllText(Path.Combine(child,"文件"+i+".txt"),"数据 "+i);
+                string folder=CreateBatchFolder(root);
                 var items=SendBatch.Expand(new[]{folder});Check(items.Count==25&&items.All(f=>f.Relative.StartsWith("batch/子目录/")),"文件夹结构丢失");
                 string destination=SendBatch.Destination(Path.Combine(root,"received-folder"),new Attachment{Name="文件0.txt",RelativePath="batch/子目录/文件0.txt"});Check(Path.GetDirectoryName(destination)==Path.Combine(root,"received-folder","batch","子目录"),"接收目录错误");
                 string profile=Path.Combine(root,"share-queue");WindowsShare.Enqueue(profile,new[]{folder});Check(WindowsShare.Take(profile).SequenceEqual(new[]{folder}),"系统分享队列丢失路径");Check(WindowsShare.Take(profile)==null,"系统分享重复消费");
@@ -139,7 +146,7 @@ namespace FeiqLight.Tests
                 Check(items.Count==25&&items.Select(item=>item.Path).Distinct(StringComparer.OrdinalIgnoreCase).Count()==25,"重叠选择产生重复文件");
             });
             Run("长正文与目录一起发送保留 TXT 原文及全部相对路径",()=>{
-                string text=new string('文',22000),folder=Path.Combine(root,"batch");
+                string text=new string('文',22000),folder=CreateBatchFolder(Path.Combine(root,"long-input"));
                 using(LanService a=Node(Path.Combine(root,"long-batch-a"),Port(),"abababababababababababababababab"))using(LanService b=Node(Path.Combine(root,"long-batch-b"),Port(),"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd")){
                     Peer peer=Find(a,b);var incoming=new System.Collections.Concurrent.ConcurrentQueue<IncomingMessage>();b.MessageReceived+=incoming.Enqueue;
                     var sent=a.SendBatchContent(peer,text,new[]{folder},root,(record,done,total)=>Check(total==25,"批次总文件数错误"));Wait(()=>incoming.Count==2&&sent.All(record=>record.State=="已送达"),"长正文批次未全部送达");

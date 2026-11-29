@@ -99,7 +99,9 @@ namespace FeiqLight.Tests
                             Render(main,"input-"+theme+fontSize+"-"+lines);
                             bool capped=contentHeight>editor.ClientSize.Height;
                             if(capped) {
-                                Check(editor.Parent.Parent.Height>=main.ActiveChat.ClientSize.Height/3-1,"未达到高度上限就裁切正文");
+                                float scale; using(Graphics graphics=editor.CreateGraphics())scale=Math.Max(editor.DeviceDpi,graphics.DpiX)/96F;
+                                BubbleHistory history=All(main.ActiveChat).OfType<BubbleHistory>().Single();
+                                Check(editor.Height>=main.ActiveChat.ClientSize.Height/3-1 || history.Height<=Math.Ceiling(110*scale)+1,"正文尚未到高度上限且仍有聊天空间就发生裁切");
                                 Check(last.Y>=0&&last.Y<editor.ClientSize.Height,"高度受限后不能到达末行");
                                 continue;
                             }

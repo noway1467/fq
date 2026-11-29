@@ -80,7 +80,7 @@ namespace FeiqLight
         private readonly Dictionary<string,ReverseRequest> reverseRequests = new Dictionary<string,ReverseRequest>();
         private readonly HashSet<string> activeReverseRequests = new HashSet<string>();
         private int transportEpoch;
-        internal int TransportEpoch {get{lock(gate)return transportEpoch;}}
+        internal int TransportEpoch { get { return Volatile.Read(ref transportEpoch); } }
         internal Action<TcpClient,IPEndPoint> PeerConnector = (client,target)=>{if(!client.ConnectAsync(target.Address,target.Port).Wait(8000))throw new IOException("连接超时。");};
         private readonly HashSet<TcpClient> connections = new HashSet<TcpClient>();
         private readonly HashSet<TcpClient> probeSockets = new HashSet<TcpClient>();

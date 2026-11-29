@@ -455,8 +455,8 @@ namespace FeiqLight.Tests
         private static void NetworkTests()
         {
             int portA = FreePort(), portB = FreePort(); while (portA == portB) portB = FreePort();
-            using (LanService a = new LanService(new AppSettings { Nickname = "测试甲", Group = "测试组" }, portA, true, "alice"))
-            using (LanService b = new LanService(new AppSettings { Nickname = "测试乙", Group = "测试组" }, portB, true, "bob"))
+            using (LanService a = new LanService(new AppSettings { Nickname = "测试甲", Group = "测试组", ReceiveFolder = Path.Combine(root, "alice-received") }, portA, true, "alice"))
+            using (LanService b = new LanService(new AppSettings { Nickname = "测试乙", Group = "测试组", ReceiveFolder = Path.Combine(root, "bob-received") }, portB, true, "bob"))
             {
                 a.ConfigureSecurity(Path.Combine(root,"alice-security"),(name,code)=>true);b.ConfigureSecurity(Path.Combine(root,"bob-security"),(name,code)=>true);
                 a.Start(); b.Start(); Peer bob = null; Peer alice = null;

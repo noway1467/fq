@@ -55,7 +55,18 @@ namespace FeiqLight
         }
         public static bool ValidFingerprint(string value) { return value != null && value.Length == 64 && value.All(c => (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')); }
         public static string Hash(byte[] bytes) { using (SHA256 sha = SHA256.Create()) return Hex(sha.ComputeHash(bytes)); }
-        public static string HashFile(string path) { using (FileStream input = File.OpenRead(path)) using (SHA256 sha = SHA256.Create()) return Hex(sha.ComputeHash(input)); }
+        public static string HashFile(string path)
+        {
+            using (var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.SequentialScan))
+            using (var hash = new SHA256Cng())
+            {
+                byte[] buffer = new byte[(int)Math.Max(1, Math.Min(input.Length, 65536))];
+                int count;
+                while ((count = input.Read(buffer, 0, buffer.Length)) > 0) hash.TransformBlock(buffer, 0, count, null, 0);
+                hash.TransformFinalBlock(buffer, 0, 0);
+                return Hex(hash.Hash);
+            }
+        }
         private static string Hex(byte[] bytes) { return BitConverter.ToString(bytes).Replace("-", "").ToLowerInvariant(); }
         public static string PairCode(string first, string second)
         {

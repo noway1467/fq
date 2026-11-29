@@ -322,6 +322,8 @@ namespace FeiqLight
                     case "max": using (Pen thin = new Pen(color, 1.2F)) using (GraphicsPath path = RoundedF(new RectangleF(6.5F, 6.5F, 11, 11), 1.5F)) g.DrawPath(thin, path); break;
                     case "code": g.DrawLines(p, new[] { new PointF(8, 7), new PointF(3, 12), new PointF(8, 17) }); g.DrawLines(p, new[] { new PointF(16, 7), new PointF(21, 12), new PointF(16, 17) }); g.DrawLine(p, 13.5F, 5, 10.5F, 19); break;
                     case "search": g.DrawEllipse(p, 4, 4, 12.5F, 12.5F); g.DrawLine(p, 14.8F, 14.8F, 20, 20); break;
+                    case "send-right":
+                        g.FillPolygon(b, new[] { new PointF(3, 4), new PointF(21, 12), new PointF(3, 20), new PointF(3, 13.6F), new PointF(13.5F, 12), new PointF(3, 10.4F) }); break;
                     case "send":
                         using (GraphicsPath plane = new GraphicsPath())
                         {
@@ -330,6 +332,20 @@ namespace FeiqLight
                         }
                         break;
                     case "smile": g.DrawEllipse(p, 3, 3, 18, 18); g.FillEllipse(b, 8.1F, 8.6F, 2.2F, 2.6F); g.FillEllipse(b, 13.7F, 8.6F, 2.2F, 2.6F); g.DrawArc(p, 7.6F, 8.4F, 8.8F, 8.2F, 25, 130); break;
+                    case "paperclip":
+                        using (var wire = new GraphicsPath())
+                        {
+                            wire.AddLine(21, 10, 11, 20);
+                            wire.AddBezier(11, 20, 8.9F, 22.1F, 5.7F, 22.1F, 3.7F, 20.1F);
+                            wire.AddBezier(3.7F, 20.1F, 1.7F, 18.1F, 1.8F, 14.9F, 3.9F, 12.8F);
+                            wire.AddLine(3.9F, 12.8F, 13.5F, 3.2F);
+                            wire.AddBezier(13.5F, 3.2F, 17, -.3F, 22.1F, 4.8F, 18.6F, 8.3F);
+                            wire.AddLine(18.6F, 8.3F, 9.3F, 17.6F);
+                            wire.AddBezier(9.3F, 17.6F, 7.5F, 19.4F, 4.9F, 16.8F, 6.7F, 15);
+                            wire.AddLine(6.7F, 15, 15.8F, 5.9F);
+                            g.DrawPath(p, wire);
+                        }
+                        break;
                     case "clip":
                         g.TranslateTransform(12, 12); g.RotateTransform(45); g.TranslateTransform(-12, -12);
                         using (GraphicsPath clip = new GraphicsPath())
@@ -778,6 +794,7 @@ namespace FeiqLight
     public sealed class RoundedPanel : Panel
     {
         public int Radius = 14;
+        public bool Raised;
         public Color Fill = Theme.Ice;
         public Color Border = Color.Empty;
         public RoundedPanel() { DoubleBuffered = true; BackColor = Theme.Surface; ResizeRedraw = true; }
@@ -785,7 +802,16 @@ namespace FeiqLight
         {
             e.Graphics.Clear(BackColor); if (Width < 4 || Height < 4) return;
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            using (GraphicsPath path = Theme.RoundedF(new RectangleF(.5F, .5F, Width - 1, Height - 1), Math.Min(Radius * e.Graphics.DpiX / 96F, Math.Min(Width, Height) / 2F)))
+            float scale = e.Graphics.DpiX / 96F;
+            RectangleF face = new RectangleF(.5F, .5F, Width - 1, Height - 1);
+            if (Raised && Width > 8 * scale && Height > 8 * scale)
+            {
+                face.Inflate(-2 * scale, -2 * scale); face.Offset(0, -scale);
+                RectangleF shadow = face; shadow.Inflate(scale, scale); shadow.Offset(0, 1.5F * scale);
+                using (GraphicsPath shade = Theme.RoundedF(shadow, Radius * scale))
+                using (var brush = new SolidBrush(Color.FromArgb(Theme.Dark ? 28 : 10, Color.Black))) e.Graphics.FillPath(brush, shade);
+            }
+            using (GraphicsPath path = Theme.RoundedF(face, Math.Min(Radius * scale, Math.Min(face.Width, face.Height) / 2F)))
             {
                 using (SolidBrush b = new SolidBrush(Fill)) e.Graphics.FillPath(b, path);
                 if (!Border.IsEmpty) using (Pen pen = new Pen(Border)) e.Graphics.DrawPath(pen, path);

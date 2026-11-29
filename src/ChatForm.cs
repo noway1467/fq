@@ -9,7 +9,7 @@ using System.Windows.Forms;
 
 namespace FeiqLight
 {
-    public sealed class ChatForm : Form
+    public sealed partial class ChatForm : Form
     {
         private sealed class ReceivedFile { public long Packet; public Attachment File; public ChatRecord Record; public readonly HashSet<string> PartialPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase); public readonly Dictionary<string, string> PartialRoots = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); public bool AutomaticPending = true, OfferCanceled, Rejected, CancelRequested; public string Status = "待接收"; public override string ToString() { return File.Name; } }
         private readonly Peer peer;
@@ -57,13 +57,14 @@ namespace FeiqLight
         private readonly ToolTip headTips = new ToolTip();
         private ContextMenuStrip chatMenu;
         private EmojiPicker emojiPicker;
-        private readonly RoundedPanel inputShell = new RoundedPanel { Fill = Theme.Ice, Radius = 22, Padding = new Padding(16, 12, 16, 12) };
+        private readonly RoundedPanel inputShell = new RoundedPanel { Dock = DockStyle.Fill, Radius = 20, Raised = true, Padding = new Padding(18, 12, 16, 12), Margin = new Padding(12, 7, 12, 9) };
+        private readonly Label sendHint = Theme.Label("Enter 发送", Theme.Small, Theme.Muted);
         public ChatForm(Peer peer, LanService network, LocalStore store, MainForm main)
         {
             this.peer = peer; this.network = network; this.store = store; this.main = main;
             Theme.Apply(this); DoubleBuffered = true; Text = peer.Nickname; FormBorderStyle = FormBorderStyle.None; ClientSize = new Size(760, 720); MinimumSize = Size.Empty;
             root = new BufferedLayoutTable { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 4, Margin = Padding.Empty, BackColor = Theme.Surface };
-            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); root.RowStyles.Add(new RowStyle(SizeType.Absolute, 74)); root.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); root.RowStyles.Add(new RowStyle(SizeType.Absolute, 0)); root.RowStyles.Add(new RowStyle(SizeType.Absolute, 82)); Controls.Add(root);
+            root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); root.RowStyles.Add(new RowStyle(SizeType.Absolute, 74)); root.RowStyles.Add(new RowStyle(SizeType.Percent, 100)); root.RowStyles.Add(new RowStyle(SizeType.Absolute, 0)); root.RowStyles.Add(new RowStyle(SizeType.Absolute, 112)); Controls.Add(root);
             head = new BufferedLayoutTable { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 1, Padding = new Padding(16, 8, 12, 8), Margin = Padding.Empty, BackColor = Theme.Surface };
             head.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 58)); head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); for (int i = 0; i < 3; i++) head.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 44)); head.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             avatar = new PictureBox { Image = Theme.ContactAvatar(46, peer.Id, peer.Online, peer.Avatar), AccessibleName = "聊天联系人头像", Size = new Size(56, 56), Margin = Padding.Empty, SizeMode = PictureBoxSizeMode.Zoom, Anchor = AnchorStyles.Left }; head.Controls.Add(avatar, 0, 0);
@@ -135,13 +136,12 @@ namespace FeiqLight
             queue = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(18, 2, 10, 2), Margin = Padding.Empty, Visible = false, BackColor = Theme.SurfaceContainerLow }; queue.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); queue.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 36)); queue.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             queue.Paint += delegate(object sender, PaintEventArgs e) { using (Pen line = new Pen(Theme.Line)) e.Graphics.DrawLine(line, 0, 0, queue.Width, 0); };
             queued.Dock = DockStyle.Fill; queued.AutoEllipsis = true; queue.Controls.Add(queued, 0, 0); Button remove = Theme.IconButton("close", "移除附件", delegate { ClearPastedImages(); attachments.Clear(); UpdateQueued(); }, false); remove.Dock = DockStyle.Fill; remove.Margin = Padding.Empty; queue.Controls.Add(remove, 1, 0); root.Controls.Add(queue, 0, 2);
-            compose = new BufferedLayoutTable { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Padding = new Padding(10, 9, 14, 9), Margin = Padding.Empty, BackColor = Theme.Surface };
-            compose.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 44)); compose.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); compose.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 44)); compose.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 58)); compose.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            emojiButton = Theme.IconButton("smile", "表情", ShowEmoji, false); emojiButton.Anchor = AnchorStyles.None; emojiButton.Size = new Size(40, 40); emojiButton.Margin = Padding.Empty; compose.Controls.Add(emojiButton, 0, 0);
-            inputShell.Dock = DockStyle.Fill; inputShell.Margin = new Padding(2, 1, 4, 1); inputShell.Cursor = Cursors.IBeam;
+            compose = new BufferedLayoutTable { Dock = DockStyle.Bottom, ColumnCount = 4, RowCount = 1, Height = 46, Padding = new Padding(0, 6, 0, 0), Margin = Padding.Empty };
+            compose.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 40)); compose.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 40)); compose.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); compose.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 40)); compose.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            emojiButton = Theme.IconButton("smile", "表情", ShowEmoji, false); emojiButton.Anchor = AnchorStyles.Left; emojiButton.Margin = Padding.Empty; compose.Controls.Add(emojiButton, 0, 0);
             inputShell.MouseDown += delegate { editor.Focus(); };
             inputShell.MouseWheel += delegate(object sender, MouseEventArgs e) { editor.ScrollByWheel(e.Delta); };
-            editor.BorderStyle = BorderStyle.None; editor.Dock = DockStyle.Fill; editor.BackColor = Theme.Ice; editor.ForeColor = Theme.Ink; editor.Font = new Font(Theme.Body.FontFamily, 10F); editor.MaxLength = MessageText.InputLimit; editor.AccessibleName = "消息输入框"; editor.DetectUrls = false; editor.ScrollBars = RichTextBoxScrollBars.None; editor.Placeholder = "输入消息…";
+            editor.BorderStyle = BorderStyle.None; editor.Dock = DockStyle.Fill; editor.TabIndex = 0; editor.ForeColor = Theme.Ink; editor.Font = Theme.Body; editor.MaxLength = MessageText.InputLimit; editor.AccessibleName = "消息输入框"; editor.DetectUrls = false; editor.ScrollBars = RichTextBoxScrollBars.None; editor.Placeholder = "输入消息…";
             Theme.AttachEditMenu(editor, PasteClipboard);
             editor.KeyDown += delegate(object sender, KeyEventArgs e)
             {
@@ -153,16 +153,22 @@ namespace FeiqLight
                     if (e.Shift) { if (!editor.ReadOnly) editor.SelectedText = "\n"; }
                     else SendMessage();
                 }
-            }; inputShell.Controls.Add(editor); compose.Controls.Add(inputShell, 1, 0);
+            };
+            editor.GotFocus += delegate { UpdateComposerBorder(); }; editor.LostFocus += delegate { UpdateComposerBorder(); };
             draftTimer.Tick += delegate { draftTimer.Stop(); SaveDraft(); };
             editor.HandleCreated += delegate { ResizeComposer(); };
             editor.ContentsResized += delegate { ResizeComposer(); };
             editor.TextChanged += delegate { draftTimer.Stop(); if (editor.IsComposing) return; draftTimer.Start(); ResizeComposer(); UpdateQueued(); };
             editor.CompositionEnded += delegate { draftTimer.Stop(); draftTimer.Start(); ResizeComposer(); UpdateQueued(); };
             editor.Resize += delegate { ResizeComposer(); };
-            attachButton = Theme.IconButton("clip", "发送文件", SelectFiles, false); attachButton.Anchor = AnchorStyles.None; attachButton.Size = new Size(40, 40); attachButton.Margin = Padding.Empty; compose.Controls.Add(attachButton, 2, 0);
-            sendButton = Theme.IconButton("send", "发送消息", delegate { SendMessage(); }, true); sendButton.Anchor = AnchorStyles.None; sendButton.Size = new Size(52, 40); sendButton.Margin = Padding.Empty; compose.Controls.Add(sendButton, 3, 0); root.Controls.Add(compose, 0, 3);
-            compose.Paint += delegate(object sender, PaintEventArgs e) { using (Pen line = new Pen(Theme.Line)) e.Graphics.DrawLine(line, 0, 0, compose.Width, 0); };
+            attachButton = Theme.IconButton("paperclip", "发送文件", SelectFiles, false); attachButton.Anchor = AnchorStyles.Left; attachButton.Margin = Padding.Empty; compose.Controls.Add(attachButton, 1, 0);
+            sendHint.Dock = DockStyle.Fill; sendHint.TextAlign = ContentAlignment.MiddleRight; sendHint.Margin = new Padding(0, 0, 10, 0); sendHint.TabStop = false; sendHint.MouseDown += delegate { editor.Focus(); }; compose.Controls.Add(sendHint, 2, 0);
+            sendButton = Theme.IconButton("send-right", "发送消息", delegate { SendMessage(); }, true); sendButton.Anchor = AnchorStyles.Right; sendButton.Margin = Padding.Empty; ((RoundedButton)sendButton).Radius = 24; compose.Controls.Add(sendButton, 3, 0);
+            headTips.SetToolTip(emojiButton, "表情"); headTips.SetToolTip(attachButton, "添加待发送文件"); headTips.SetToolTip(sendButton, "Enter 发送，Shift+Enter 换行");
+            compose.TabIndex = 1; emojiButton.TabIndex = 0; attachButton.TabIndex = 1; sendButton.TabIndex = 2;
+            inputShell.Controls.Add(editor); inputShell.Controls.Add(compose); root.Controls.Add(inputShell, 0, 3);
+            ClientSizeChanged += delegate { ResizeComposer(); };
+            Theme.Changed += ApplyComposerColors; ApplyComposerColors();
             editor.EnableAutoDragDrop = false;
             RegisterFileDrop(this);
             ApplyAppearance();
@@ -178,6 +184,20 @@ namespace FeiqLight
         }
         private bool resizingComposer;
         private float composeScale;
+        private void ApplyComposerColors()
+        {
+            root.BackColor = inputShell.BackColor = Theme.Dark ? Theme.Surface : Theme.SurfaceContainerLow;
+            inputShell.Fill = editor.BackColor = compose.BackColor = emojiButton.BackColor = attachButton.BackColor = Theme.Dark ? Theme.Ice : Theme.Surface;
+            emojiButton.ForeColor = attachButton.ForeColor = sendHint.ForeColor = Theme.Muted;
+            sendButton.BackColor = Theme.Dark ? Theme.Blend(Theme.Muted, Theme.Surface, .52F) : Theme.Blend(Theme.Ink, Theme.Muted, .65F);
+            sendButton.ForeColor = Color.White;
+            UpdateComposerBorder();
+        }
+        private void UpdateComposerBorder()
+        {
+            inputShell.Border = editor.Focused ? Theme.Blend(Theme.Muted, Theme.OutlineVariant, .20F) : Theme.OutlineVariant;
+            inputShell.Invalidate();
+        }
         private void ResizeComposer()
         {
             if(resizingComposer || IsDisposed || Disposing || editor.IsDisposed || editor.Disposing || editor.IsComposing || root==null || root.RowStyles.Count<4 || !editor.IsHandleCreated)return;
@@ -187,23 +207,26 @@ namespace FeiqLight
                 if (Math.Abs(composeScale - scale) > .01F)
                 {
                     composeScale = scale;
-                    int iconButton = (int)Math.Round(40 * scale), sendWidth = (int)Math.Round(52 * scale), sendHeight = (int)Math.Round(40 * scale);
-                    compose.Padding = new Padding((int)Math.Round(10 * scale), (int)Math.Round(9 * scale), (int)Math.Round(14 * scale), (int)Math.Round(9 * scale));
-                    compose.ColumnStyles[0].Width = (int)Math.Round(44 * scale);
-                    compose.ColumnStyles[2].Width = (int)Math.Round(44 * scale);
-                    compose.ColumnStyles[3].Width = (int)Math.Round(58 * scale);
-                    inputShell.Padding = new Padding((int)Math.Round(16 * scale), (int)Math.Round(12 * scale), (int)Math.Round(16 * scale), (int)Math.Round(12 * scale));
-                    emojiButton.Size = new Size(iconButton, iconButton);
-                    attachButton.Size = new Size(iconButton, iconButton);
-                    sendButton.Size = new Size(sendWidth, sendHeight);
+                    int toolSize = (int)Math.Round(36 * scale), sendSize = (int)Math.Round(40 * scale);
+                    inputShell.Margin = new Padding((int)Math.Round(12 * scale), (int)Math.Round(7 * scale), (int)Math.Round(12 * scale), (int)Math.Round(9 * scale));
+                    inputShell.Padding = new Padding((int)Math.Round(18 * scale), (int)Math.Round(12 * scale), (int)Math.Round(16 * scale), (int)Math.Round(12 * scale));
+                    compose.Padding = new Padding(0, (int)Math.Round(6 * scale), 0, 0); compose.Height = sendSize + compose.Padding.Vertical;
+                    compose.ColumnStyles[0].Width = compose.ColumnStyles[1].Width = compose.ColumnStyles[3].Width = sendSize;
+                    emojiButton.Size = attachButton.Size = new Size(toolSize, toolSize);
+                    sendButton.Size = new Size(sendSize, sendSize);
+                    sendHint.Margin = new Padding(0, 0, (int)Math.Round(10 * scale), 0);
                 }
+                sendHint.Visible = compose.ClientSize.Width - compose.ColumnStyles[0].Width - compose.ColumnStyles[1].Width - compose.ColumnStyles[3].Width >= (int)Math.Ceiling(80 * scale) + sendHint.Margin.Horizontal;
                 int lines=Math.Max(1,editor.GetLineFromCharIndex(editor.TextLength)+1);
                 // Font.Height 不包含 RichEdit 实际 DPI/字体回退的行高；高度不足会让每次输入先滚走首行再被拉回。
                 int contentHeight=editor.ContentHeight;
                 if(lines>5)contentHeight=editor.GetPositionFromCharIndex(editor.GetFirstCharIndexFromLine(5)).Y-editor.GetPositionFromCharIndex(0).Y;
-                int padding=compose.Padding.Vertical+inputShell.Margin.Vertical+inputShell.Padding.Vertical;
-                int height=Math.Max((int)Math.Round(82*scale),contentHeight+padding);
-                float nextHeight=Math.Min(height,Math.Max((int)Math.Round(82*scale),ClientSize.Height/3));
+                int chrome = compose.Height + inputShell.Margin.Vertical + inputShell.Padding.Vertical;
+                int singleLine = Math.Max(editor.Font.Height + (int)Math.Ceiling(4 * scale), (int)Math.Round(26 * scale));
+                int historyReserve = (int)Math.Round(110 * scale);
+                int roomForText = ClientSize.Height - head.Height - (int)root.RowStyles[2].Height - historyReserve - chrome;
+                int textLimit = Math.Max(singleLine, Math.Min(ClientSize.Height / 3, roomForText));
+                float nextHeight = chrome + Math.Min(textLimit, Math.Max(singleLine, contentHeight));
                 if(Math.Abs(root.RowStyles[3].Height-nextHeight)>.5F) root.RowStyles[3].Height=nextHeight;
             } finally {resizingComposer=false;}
         }
@@ -241,7 +264,7 @@ namespace FeiqLight
         private void LoadLatest() {
             locationVersion++;
             var records=store.History(peer.Id,150).Select(record=>{ChatRecord outgoing=record.Outgoing?network.OutgoingRecord(peer.Id,record.Packet):null;if(outgoing!=null&&record.State=="已送达")outgoing.State=record.State;return outgoing??record;});
-            history.SetRecords(records);showingArchive=false;SetReturnToLatestVisible(false);
+            history.SetRecords(records);showingArchive=false;SetReturnToLatestVisible(false);UpdatePreparations(false);
         }
         public void ClearHistory() { locationVersion++;showingArchive=false;SetReturnToLatestVisible(false);history.Clear(); }
         private void DeleteMessages(ChatRecord[] records) { main.DeleteMessages(peer, records); }
@@ -355,40 +378,6 @@ namespace FeiqLight
             if (files.Items.Count > 0 && files.SelectedIndex < 0) files.SelectedIndex = 0;
             main.ReceiveAutomatically();
         }
-        private bool sending;
-        private async void SendMessage()
-        {
-            if (sending || editor.IsComposing || String.IsNullOrWhiteSpace(editor.Text) && attachments.Count == 0) return;
-            sending=true;sendButton.Enabled=false;string text=editor.Text;string[] selected=attachments.ToArray();
-            try {
-                if(selected.Any(Directory.Exists)||selected.Length>20||MessageText.AsFile(text)&&selected.Length>=20)await Task.Run(()=>network.SendBatchContent(peer,text,selected,store.Root,(record,count,total)=>main.BeginInvoke((Action)(()=>{main.Sent(peer,record);if(!IsDisposed){Append(record);Delivery(record);fileStatus.Text="邀请已发送 "+count+" / "+total;}}))));
-                else {ChatRecord record=await Task.Run(()=>network.SendContent(peer,text,selected,store.Root));main.Sent(peer,record);if(!IsDisposed){Append(record);Delivery(record);}}
-                if(IsDisposed)return;pastedImages.ExceptWith(selected);if(editor.Text==text)editor.Clear();SaveDraft();attachments.RemoveAll(p=>selected.Contains(p));UpdateQueued();editor.Focus();history.ScrollToLatest(); }
-            catch (Exception e) { if(!IsDisposed)Error("发送失败", e.Message); }
-            finally {sending=false;if(!IsDisposed)sendButton.Enabled=true;}
-        }
-        internal async void ForwardContent(string text, string[] paths)
-        {
-            // 转发独立发送，不读取或清空目标会话正在编辑的草稿和附件。
-            if(sending)return;sending=true;sendButton.Enabled=false;
-            try {
-                if(paths.Any(Directory.Exists)||paths.Length>20||MessageText.AsFile(text)&&paths.Length>=20)await Task.Run(()=>network.SendBatchContent(peer,text,paths,store.Root,(record,count,total)=>main.BeginInvoke((Action)(()=>{main.Sent(peer,record);if(!IsDisposed){Append(record);Delivery(record);history.ScrollToLatest();}}))));
-                else {ChatRecord record=await Task.Run(()=>network.SendContent(peer,text,paths,store.Root));main.Sent(peer,record);if(!IsDisposed){Append(record);Delivery(record);history.ScrollToLatest();}}
-            }catch(Exception error){if(!IsDisposed)Error("发送失败",error.GetBaseException().Message);}
-            finally{sending=false;if(!IsDisposed)sendButton.Enabled=true;}
-        }
-        private async void RetryMessage(ChatRecord previous)
-        {
-            if(sending||!(previous.State??"").Contains("未确认")) return;
-            sending=true;sendButton.Enabled=false;
-            try {
-                string[] paths=previous.GetLocalFiles();
-                if(paths.Any(p=>!File.Exists(p))) throw new IOException("原附件已移动或删除，请重新选择文件发送。");
-                // 复用消息号和原记录，ACK 只更新原气泡，不再追加第二条消息。
-                await Task.Run(()=>network.RetryMessage(peer,previous));main.TrySave(previous);if(!IsDisposed){Delivery(previous);history.ScrollToLatest();}
-            } catch(Exception e) {if(!IsDisposed)Error("重发失败",e.Message);}
-            finally{sending=false;if(!IsDisposed)sendButton.Enabled=true;}
-        }
         private void QueueFiles(IEnumerable<string> paths)
         {
             foreach (string path in paths)
@@ -428,10 +417,12 @@ namespace FeiqLight
             }
             catch (Exception error) { Error("粘贴失败", error.Message); }
         }
-        private void ClearPastedImages()
+        private void ClearPastedImages(bool onlyRemoved = false)
         {
             // 只清理本会话尚未发送的副本；已发图片保留给文件服务、历史打开和向外拖动。
-            foreach(string path in pastedImages.ToArray())try {File.Delete(path);pastedImages.Remove(path);}catch(IOException){}catch(UnauthorizedAccessException){}
+            var inPreparation = new HashSet<string>(sendQueue.SelectMany(entry => entry.Paths), StringComparer.OrdinalIgnoreCase);
+            if (onlyRemoved) inPreparation.UnionWith(attachments);
+            foreach(string path in pastedImages.Where(path => !inPreparation.Contains(path)).ToArray())try {File.Delete(path);pastedImages.Remove(path);}catch(IOException){}catch(UnauthorizedAccessException){}
         }
         private void RegisterFileDrop(Control target)
         {
@@ -442,7 +433,13 @@ namespace FeiqLight
         {
             bool copy=!history.IsDraggingFile&&e.Data!=null&&e.Data.GetDataPresent(DataFormats.FileDrop)&&(e.AllowedEffect&DragDropEffects.Copy)!=0;
             e.Effect=copy?DragDropEffects.Copy:DragDropEffects.None;
-            if(copy&&sender!=dropOverlay&&IsHandleCreated)dropOverlay.Visible=true;
+            if(copy&&sender!=dropOverlay&&IsHandleCreated)
+            {
+                bool auto = network.Settings.AutoSendDroppedFiles;
+                dropOverlay.Title = auto ? (HasPreparingSends ? "松开以排队发送" : "松开以发送文件") : "松开以添加附件";
+                dropOverlay.Detail = auto ? "只发送本次拖入的文件，保留输入框草稿" : "附件会先加入待发送列表";
+                dropOverlay.Visible=true;
+            }
         }
         private void FileDragLeave(object sender,EventArgs e)
         {
@@ -458,10 +455,17 @@ namespace FeiqLight
             if(paths==null||paths.Length==0)return;
             if(!network.Settings.AutoSendDroppedFiles){QueueFiles(paths);if(!(sender is RichTextBox))e.Effect=DragDropEffects.Copy;return;}
             // 自动发送只使用这次拖入的附件，不把未完成的文字和已排队附件一起发出去。
-            try {ForwardContent("",paths.Distinct(StringComparer.OrdinalIgnoreCase).ToArray());if(!(sender is RichTextBox))e.Effect=DragDropEffects.Copy;}
+            try {if(ForwardContent("",paths.Distinct(StringComparer.OrdinalIgnoreCase).ToArray()) && !(sender is RichTextBox))e.Effect=DragDropEffects.Copy;}
             catch(Exception error){Error("拖入文件发送失败",error.Message);}
         }
-        private void UpdateQueued() { bool longText=MessageText.AsFile(editor.Text);bool show=attachments.Count > 0 || longText;queue.Visible = show; root.RowStyles[2].Height = show ? 40 * DeviceDpi / 96F : 0; queued.Text = (longText?"长文本将作为 TXT 附件发送  ":"")+String.Join("、", attachments.Select(Path.GetFileName)); }
+        private void UpdateQueued()
+        {
+            bool longText = MessageText.AsFile(editor.Text), show = attachments.Count > 0 || longText;
+            queue.Visible = show;
+            float height = show ? 40 * DeviceDpi / 96F : 0;
+            if (root.RowStyles[2].Height != height) { root.RowStyles[2].Height = height; ResizeComposer(); }
+            queued.Text = (longText ? "长文本将作为 TXT 附件发送  " : "") + String.Join("、", attachments.Select(Path.GetFileName));
+        }
         private void SelectFiles(object sender, EventArgs e) { using (OpenFileDialog dialog = new OpenFileDialog { Title = "发送文件", Multiselect = true, CheckFileExists = true }) if (dialog.ShowDialog(this) == DialogResult.OK) QueueFiles(dialog.FileNames); }
         private void ShowEmoji(object sender, EventArgs e)
         {
@@ -538,7 +542,7 @@ namespace FeiqLight
         private bool ShowLocation(ChatRecord target,List<ChatRecord> records,bool older)
         {
             if(!records.Any(record=>record.Packet==target.Packet&&record.Outgoing==target.Outgoing))return false;
-            showingArchive=older;SetReturnToLatestVisible(older);
+            showingArchive=older;SetReturnToLatestVisible(older);UpdatePreparations(false);
             history.RecordLimit=500;history.CharacterLimit=Int32.MaxValue;
             history.SetRecords(records.Select(record=>{ChatRecord outgoing=record.Outgoing?network.OutgoingRecord(peer.Id,record.Packet):null;if(outgoing!=null&&record.State=="已送达")outgoing.State=record.State;return outgoing??record;}));
             return history.RevealRecord(target);
@@ -668,6 +672,6 @@ namespace FeiqLight
             main.TrackTransfer(item.Record);
             history.Delivery(item.Record);
         }
-        protected override void Dispose(bool disposing) { if (disposing && !IsDisposed) { ClearPastedImages(); SaveDraft(); draftTimer.Dispose(); headTips.Dispose(); if (emojiPicker != null) emojiPicker.Dispose(); if (chatMenu != null) chatMenu.Dispose(); if (receiving != null) receiving.Cancel(); files.Dispose(); fileStatus.Dispose(); if (avatar != null && avatar.Image != null) avatar.Image.Dispose(); } base.Dispose(disposing); if(disposing&&chatFont!=null){chatFont.Dispose();chatFont=null;} }
+        protected override void Dispose(bool disposing) { if (disposing && !IsDisposed) { Theme.Changed -= ApplyComposerColors; ClearPastedImages(); SaveDraft(); draftTimer.Dispose(); headTips.Dispose(); if (emojiPicker != null) emojiPicker.Dispose(); if (chatMenu != null) chatMenu.Dispose(); if (receiving != null) receiving.Cancel(); files.Dispose(); fileStatus.Dispose(); if (avatar != null && avatar.Image != null) avatar.Image.Dispose(); } base.Dispose(disposing); if(disposing&&chatFont!=null){chatFont.Dispose();chatFont=null;} }
     }
 }

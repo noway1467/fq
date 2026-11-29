@@ -102,12 +102,36 @@ namespace FeiqLight.Tests
                     using (ChatForm chat = new ChatForm(new Peer { Nickname = "输入布局测试", Endpoint = new IPEndPoint(IPAddress.Loopback, 2425), Login = "test", Online = true }, network, new LocalStore(Path.Combine(data, theme, "chat")), main))
                     {
                         chat.Show(); chat.ClientSize = new Size(900, 560); Application.DoEvents(); ChatEditor input = All(chat).OfType<ChatEditor>().Single();
+                        var card = (RoundedPanel)input.Parent;
+                        Button emoji = Button(chat,"表情"), attach = Button(chat,"发送文件"), send = Button(chat,"发送消息");
+                        Control toolbar = send.Parent; Label sendHint = All(toolbar).OfType<Label>().Single();
+                        Check(toolbar.Parent == card && input.Bounds.Bottom <= toolbar.Top && input.Width == toolbar.Width,"正文与工具栏没有在同一卡片上下排列");
+                        Check(emoji.Parent == toolbar && attach.Parent == toolbar && emoji.Right <= attach.Left && attach.Right <= sendHint.Left && sendHint.Right <= send.Left && send.Width == send.Height && sendHint.Text == "Enter 发送", "底部操作顺序、发送提示或圆形按钮尺寸错误");
+                        Color cardFill = card.Fill;
+                        Check(input.BackColor.ToArgb() == cardFill.ToArgb() && toolbar.BackColor.ToArgb() == cardFill.ToArgb() && card.BackColor.ToArgb() != cardFill.ToArgb(),"编辑器和工具栏没有同一张有层次的卡片底色");
                         foreach (int size in new[] { 9, 14, 18 })
                         {
                             settings.ChatFontSize = size; chat.ApplyAppearance(); input.Clear(); Application.DoEvents(); Point hint = input.GetPositionFromCharIndex(0);
-                            Check(Math.Abs(input.Top + hint.Y + input.Font.Height / 2 - input.Parent.Height / 2) <= 4, "空提示未垂直居中，字号 " + size + " origin=" + hint + " font=" + input.Font.Height + " editor=" + input.Bounds + " shell=" + input.Parent.Size);
+                            Check(Math.Abs(hint.Y + input.Font.Height / 2 - input.ClientSize.Height / 2) <= 4, "空提示未在正文区居中，字号 " + size + " origin=" + hint + " font=" + input.Font.Height + " editor=" + input.Bounds);
                             Snapshot(chat, "composer-" + size + "-" + theme); input.Text = "输入消息 / Hello"; Application.DoEvents(); Check(Math.Abs(input.GetPositionFromCharIndex(0).Y - hint.Y) <= 1, "输入前后跳位");
                         }
+                        settings.ChatFontSize=12; chat.ApplyAppearance(); input.Clear(); input.Focus(); Application.DoEvents();
+                        Size buttonSize=send.Size; int shortHeight=input.Height;
+                        input.Text="请查收今天的设计稿。\nThe updated files are ready.\n明天上午再一起确认细节。\n第四行继续输入…"; Application.DoEvents();
+                        Check(input.Height>shortHeight && input.FirstVisibleLine==0 && input.GetPositionFromCharIndex(0).Y>=0 && send.Size==buttonSize,"多行编辑挤压了工具栏或滚走首行");
+                        Check(input.GetPositionFromCharIndex(input.TextLength-1).Y+input.Font.Height <= input.ClientSize.Height+1,"四行草稿被工具栏挤掉末行：正文="+input.Height+"，末行顶部="+input.GetPositionFromCharIndex(input.TextLength-1).Y+"，字高="+input.Font.Height);
+                        using(var image=new Bitmap(card.Width,card.Height))
+                        {
+                            using(Graphics graphics=Graphics.FromImage(image)){IntPtr dc=graphics.GetHdc();try{Check(PrintWindow(card.Handle,dc,2),"输入卡片原生渲染失败");}finally{graphics.ReleaseHdc(dc);}}
+                            image.Save(Path.Combine(output,"composer-card-"+theme+".png"),ImageFormat.Png);
+                        }
+                        string draft=input.Text; input.Select(2,3); Theme.Change(!dark,"slate"); Application.DoEvents();
+                        cardFill = card.Fill;
+                        Check(input.Text==draft && input.SelectionStart==2 && input.SelectionLength==3 && input.BackColor.ToArgb()==cardFill.ToArgb() && toolbar.BackColor.ToArgb()==cardFill.ToArgb(),"切换主题丢失草稿、选区或卡片底色");
+                        Theme.Change(dark,"blue");
+                        chat.ClientSize=new Size(218,440); Application.DoEvents();
+                        Check(!sendHint.Visible && toolbar.ClientRectangle.Contains(send.Bounds) && toolbar.ClientRectangle.Contains(emoji.Bounds) && toolbar.ClientRectangle.Contains(attach.Bounds) && attach.Right<=send.Left,"窄窗口未优先保留三个操作按钮");
+                        chat.ClientSize=new Size(900,560); Application.DoEvents(); Check(sendHint.Visible,"恢复宽度后未恢复发送提示");
                         input.Text = String.Join("\n", Enumerable.Range(1, 40).Select(i => "第 " + i + " 行 / multiline")); Application.DoEvents(); input.Select(input.TextLength, 0); input.ScrollToCaret(); Point end = input.GetPositionFromCharIndex(input.TextLength - 1); Check(end.Y >= 0 && end.Y < input.Height, "多行文本无法滚动到末尾"); input.Clear();
                     }
                 });
