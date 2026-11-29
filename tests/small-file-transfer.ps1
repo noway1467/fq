@@ -1,4 +1,4 @@
-param([string]$JavaHome=$env:JAVA_HOME,[string]$TemporaryDirectory,[switch]$WindowsOnly,[switch]$AndroidOnly,[ValidateSet('all','batch','boundary','recovery','eviction','phase2','progress')][string]$Case='all')
+param([string]$JavaHome=$env:JAVA_HOME,[string]$TemporaryDirectory,[switch]$WindowsOnly,[switch]$AndroidOnly,[ValidateSet('all','batch','boundary','recovery','eviction','phase2','progress','sync')][string]$Case='all')
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.Encoding]::UTF8
 $root=Split-Path -Parent $PSScriptRoot

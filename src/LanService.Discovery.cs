@@ -201,6 +201,7 @@ namespace FeiqLight
                 foreach (Pending item in retry) if(!item.Canceled&&!item.Delivered)Task.Run(()=>SendSecurePending(item));
                 foreach (IPEndPoint target in probes) try { Probe(target); } catch (SocketException) { } catch(IOException) { }
                 foreach (Peer target in syncTargets) ScheduleSync(target);
+                RetryReleases();
                 foreach (Pending item in failed) NotifyDelivery(item.Record);
                 if (changed) Changed();
                 if (Interlocked.Exchange(ref networkDirty, 0) != 0) Revalidate();

@@ -332,6 +332,7 @@ namespace FeiqLight
             if (state == ReplaySending || state == ReplayAwaitingSave) { replayStatus = state; replayPercent = Math.Max(0, Math.Min(100, percent)); return false; }
             replayStatus = null; Percent = percent; Status = state; MarkCurrent(); return true;
         }
+        internal bool ClearReplay() {bool changed=replayStatus!=null;replayStatus=null;replayPercent=0;if(changed)BytesPerSecond=0;return changed;}
         public string DisplayStatus() {
             if (replayStatus != null) return replayStatus;
             if (Session != currentSession && Status == AwaitingSave) return "上次发送完毕，保存未确认";

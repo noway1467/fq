@@ -10,6 +10,27 @@ import java.util.*;
 import java.util.concurrent.*;
 
 public final class CoreTest {
+    @Test public void releaseQueueExpiresUsesLatestAuthenticatedEndpointAndCancelCallbackRunsWithoutGate()throws Exception {
+        java.util.concurrent.atomic.AtomicReference<Object> gate=new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicBoolean callback=new java.util.concurrent.atomic.AtomicBoolean();
+        LanNode.Listener listener=new LanNode.Listener(){public void peersChanged(){}public void message(LanNode.Peer peer,LanNode.Message message,boolean update){}public void error(String text){}
+            public void offerCanceled(LanNode.Peer peer,long packet){assertFalse(Thread.holdsLock(gate.get()));callback.set(true);}};
+        try(LanNode node=new LanNode(port(),true,"queue","host","queue","",listener)) {
+            TlsFilePeer.enable(node);java.lang.reflect.Field gateField=LanNode.class.getDeclaredField("gate");gateField.setAccessible(true);gate.set(gateField.get(node));
+            LanNode.Peer peer=new LanNode.Peer(new InetSocketAddress("192.0.2.1",2425),"peer","host","peer","");peer.deviceId="11111111111111111111111111111111";peer.fingerprint="a".repeat(64);
+            node.security().confirmation=(name,code)->true;assertTrue(node.security().ensureTrusted(peer.deviceId,peer.fingerprint,"peer"));node.rememberPeers(Collections.singletonList(peer));
+            java.lang.reflect.Method queue=LanNode.class.getDeclaredMethod("queueRelease",LanNode.Peer.class,String.class);queue.setAccessible(true);queue.invoke(node,peer,"cancel:123");
+            java.lang.reflect.Field pending=LanNode.class.getDeclaredField("pendingReleases");pending.setAccessible(true);Map<?,?> records=(Map<?,?>)pending.get(node);assertEquals(1,records.size());Object item=records.values().iterator().next();
+            java.lang.reflect.Method target=LanNode.class.getDeclaredMethod("releaseTarget",item.getClass(),boolean.class);target.setAccessible(true);
+            peer.online=true;peer.endpoint=new InetSocketAddress("127.0.0.1",31234);node.rememberPeers(Collections.singletonList(peer));assertEquals(peer.endpoint,((LanNode.Peer)target.invoke(node,item,false)).endpoint);
+            java.lang.reflect.Field created=item.getClass().getDeclaredField("createdAt");created.setAccessible(true);created.setLong(item,System.nanoTime()-TimeUnit.MINUTES.toNanos(11));
+            java.lang.reflect.Method retry=LanNode.class.getDeclaredMethod("retryReleases");retry.setAccessible(true);retry.invoke(node);assertTrue(records.isEmpty());
+            java.lang.reflect.Method handle=LanNode.class.getDeclaredMethod("handle",Protocol.Packet.class,InetSocketAddress.class,boolean.class);handle.setAccessible(true);
+            handle.invoke(node,Protocol.parse(Protocol.encode(1,"peer","host",Protocol.RELEASE,"cancel:123",null,peer.deviceId,null,peer.fingerprint)),peer.endpoint,true);assertTrue(callback.get());
+            node.security().forget(peer.deviceId);queue.invoke(node,peer,"cancel:124");assertTrue(records.isEmpty());
+            assertEquals(45000,LanNode.storedTimeoutMilliseconds(0));assertEquals(46000,LanNode.storedTimeoutMilliseconds(8L*1024*1024));assertEquals(600000,LanNode.storedTimeoutMilliseconds(Long.MAX_VALUE));
+        }
+    }
     @Test public void legacyDiscoveryPreservesHistoryKeyButCannotEnableBusinessFrames() throws Exception {
         int port=port();Inbox inbox=new Inbox();
         try(DatagramSocket raw=new DatagramSocket(0,InetAddress.getLoopbackAddress());LanNode local=new LanNode(port,true,"local","host","local","组",inbox)) {
@@ -198,11 +219,13 @@ public final class CoreTest {
     @Test public void discoveryMessageAckAndExit() throws Exception {
         Inbox ia=new Inbox(), ib=new Inbox(); int pa=port(), pb=port();
         try(LanNode a=node(ia,pa,"a"); LanNode b=node(ib,pb,"b")) {
+            // 已配对设备的明文 EXIT 不是离线证据；缩短夹具心跳，仍等待实际复核判离线。
+            a.heartbeatIdle=TimeUnit.MILLISECONDS.toNanos(200);a.heartbeatRetry=TimeUnit.MILLISECONDS.toNanos(200);a.idleMisses=1;a.verifyMisses=1;
             a.probe(LanNode.endpoint("127.0.0.1:"+pb)); LanNode.Peer peer=waitPeer(a,"b"); waitPeer(b,"a");
             a.sendMessage(peer,"你好 😊\n换行",Collections.emptyList());
             assertEquals("你好 😊\n换行",ib.messages.poll(4,TimeUnit.SECONDS).text);
             assertEquals("已送达",ia.updates.poll(4,TimeUnit.SECONDS).state);
-            b.close(); long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(3); while(peer.online&&System.nanoTime()<until) Thread.sleep(10); assertFalse(peer.online);
+            b.close();assertTrue("明文退出不能立即覆盖已认证在线证据",peer.online); long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(3); while(peer.online&&System.nanoTime()<until) Thread.sleep(10); assertFalse(peer.online);
         }
     }
     @Test public void silentPeerGoesOfflineWhileRespondingPeerStaysOnline() throws Exception {
@@ -405,7 +428,9 @@ public final class CoreTest {
                     Object waiting=((Map<?,?>)offers.get(sender)).get(sent.number+":0");java.lang.reflect.Field sockets=waiting.getClass().getDeclaredField("activeSockets");sockets.setAccessible(true);
                     @SuppressWarnings("unchecked") Set<Socket> active=(Set<Socket>)sockets.get(waiting);active.add(registered);
                 }
-                receiver.reject(back,sent.number);assertTrue("移除授权未关闭登记连接",registered.isClosed());
+                receiver.reject(back,sent.number);
+                long closedBy=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);while(!registered.isClosed()&&System.nanoTime()<closedBy)Thread.sleep(5);
+                assertTrue("移除授权未关闭登记连接",registered.isClosed());
             }
             long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);while(sender.offering(target.id(),sent.number,0)&&System.nanoTime()<deadline)Thread.sleep(10);
             assertFalse(sender.offering(target.id(),sent.number,0));assertTrue(out.progress.stream().anyMatch(value->value.endsWith("/对方已拒绝")));assertTrue(in.canceled.isEmpty());assertTrue(file.isFile());

@@ -49,6 +49,10 @@ public final class ChatService extends Service {
     private ChatStore store;
     private ReceivedStorage storage;
     private final LinkedHashMap<String,ReceiveRequest> waiting=new LinkedHashMap<>();
+    private final LinkedHashMap<String,Boolean> canceledIncomingOffers=new LinkedHashMap<>();
+    private boolean incomingOfferCanceled(String peer,long packet) {
+        synchronized(canceledIncomingOffers){return canceledIncomingOffers.containsKey(peer+":"+packet);}
+    }
     private volatile boolean disconnecting;
     private static final class ReceiveRequest {
         final LanNode.Peer peer; final long packet; final Protocol.Attachment file;
@@ -538,12 +542,14 @@ public final class ChatService extends Service {
     }
     private void incoming(LanNode.Peer peer,LanNode.Message message,boolean update,long epoch) {
         queue(()->{
-            boolean inserted=store.message(peer,message,update,peer.id().equals(activePeer)); publish();
+            boolean inserted=store.message(peer,message,update,peer.id().equals(activePeer));
+            if(inserted&&!message.outgoing&&incomingOfferCanceled(peer.id(),message.number))finishIncomingOffer(peer,message.number,"对方已取消发送",null);
+            else publish();
             if(inserted && !update && message.outgoing)main.post(()->{
                 if(currentConnection(epoch))for(Observer observer:new ArrayList<>(observers))observer.sent(peer.id());
             });
             if(inserted&&!update&&!message.outgoing) main.post(()->{
-                if(!currentConnection(epoch)||disconnecting) return;
+                if(!currentConnection(epoch)||disconnecting||incomingOfferCanceled(peer.id(),message.number)) return;
                 for(Protocol.Attachment file:message.files) {
                     String key=receivedFile(peer,message.number,file).getName();
                     if(waiting.size()>=SendFiles.limit(getSharedPreferences("settings",MODE_PRIVATE),"pending_file_limit",10000)) { showError("待接收文件已达设置上限，可调大上限后从传输任务继续"); break; }
@@ -578,7 +584,7 @@ public final class ChatService extends Service {
         boolean pending=messages.stream().anyMatch(message->waiting.values().stream().anyMatch(r->!message.outgoing&&r.peer.id().equals(peer)&&r.packet==message.number)
             ||message.outgoing&&current!=null&&current.hasActiveOutgoingTransfer(peer,message.number)||message.files.stream().anyMatch(file->{
             FileProgress progress=progress(peer,message.number,file.id,message.outgoing);
-            return progress!=null&&progress.live&&progress.state.contains("中")&&!progress.state.contains("中断")&&progress.percent<100
+            return progress!=null&&progress.live&&TransferStage.active(progress.state)
                 &&(message.outgoing?offering(peer,message.number,file.id):progress.task!=null&&progress.task==transfer&&busy());
         }));
         if(pending){showError("请先完成、拒绝或取消选中消息的文件任务，再删除记录");done.accept(false);return;}
@@ -621,6 +627,7 @@ public final class ChatService extends Service {
     }
     private void drainReceives() {
         if(stopped||disconnecting||!online()||busy()||waiting.isEmpty()) return;
+        waiting.values().removeIf(r->incomingOfferCanceled(r.peer.id(),r.packet));
         ReceiveRequest next=waiting.values().stream().filter(r->{
             if(receivedFileOperations.contains(receivedFile(r.peer,r.packet,r.file)))return false;
             FileProgress p=progress(r.peer.id(),r.packet,r.file.id,false);
@@ -948,7 +955,7 @@ public final class ChatService extends Service {
         }
         waiting.clear(); cancelTransfer(); releaseNetwork(); changed();
         for(Map.Entry<String,FileProgress> entry:fileProgress.entrySet()) {
-            FileProgress value=entry.getValue();if(value.state.contains("中"))entry.setValue(new FileProgress(value.percent,"连接已断开",null));
+            FileProgress value=entry.getValue();if(TransferStage.active(value.state))entry.setValue(new FileProgress(value.percent,"连接已断开",null));
         }
         main.removeCallbacks(notifyTransfers);main.post(notifyTransfers);
     }
@@ -1237,6 +1244,7 @@ public final class ChatService extends Service {
         } catch(Exception e) { throw new IllegalStateException(e); }
     }
     void receive(LanNode.Peer peer,long packet,Protocol.Attachment file) {
+        if(incomingOfferCanceled(peer.id(),packet))return;
         File target=receivedFile(peer,packet,file);
         if(receivedFileOperations.contains(target)) {
             ReceiveRequest current=activeReceive;
@@ -1257,7 +1265,8 @@ public final class ChatService extends Service {
         waiting.remove(target.getName());
         ReceiveRequest request=new ReceiveRequest(peer,packet,file);activeReceive=request;
         transferJob(task->{
-            request.task=task;if(request.offerCanceled||request.rejected)task.close();
+            request.task=task;if(incomingOfferCanceled(peer.id(),packet))request.offerCanceled=true;
+            if(request.offerCanceled||request.rejected)task.close();
             long epoch=transferEpoch.get();
             java.util.function.BiConsumer<Integer,String> progress=(percent,state)->main.post(()->{
                 if(!stopped&&transferEpoch.get()==epoch&&!request.offerCanceled&&!request.rejected)fileProgress(peer.id(),packet,file.id,false,percent,state,TransferStage.active(state)?task:null);
@@ -1439,9 +1448,10 @@ public final class ChatService extends Service {
     private void rejectIncomingOffer(LanNode.Peer peer,long packet) {
         finishIncomingOffer(peer,packet,"已拒绝",null);
         LanNode current=node;
-        if(current==null||stopped||disconnecting||!current.networkAvailable()) {showError("已本地拒收并清理未完成文件；拒绝通知未送达对方");return;}
+        if(current==null||stopped||disconnecting) {showError("已本地拒收并清理未完成文件；连接后请重新同步拒收通知");return;}
         try {current.reject(peer,packet);}
-        catch(IOException e) {showError("已本地拒收并清理未完成文件；拒绝通知未送达对方："+e.getMessage());}
+        catch(IOException e) {showError("已本地拒收；通知无法排队："+e.getMessage());}
+        if(!current.networkAvailable())showError("已本地拒收，待网络恢复后自动同步给对方");
     }
     private void deleteIncomingPartials(LanNode.Peer peer,LanNode.Message message) throws IOException {
         if(message.outgoing)return;
@@ -1451,6 +1461,10 @@ public final class ChatService extends Service {
         }
     }
     void offerCanceled(LanNode.Peer peer,long packet) {
+        synchronized(canceledIncomingOffers) {
+            canceledIncomingOffers.put(peer.id()+":"+packet,true);
+            while(canceledIncomingOffers.size()>2048)canceledIncomingOffers.remove(canceledIncomingOffers.keySet().iterator().next());
+        }
         ReceiveRequest active=activeReceive;
         if(active!=null&&active.peer.id().equals(peer.id())&&active.packet==packet) {
             active.offerCanceled=true;LanNode.Transfer task=active.task;if(task!=null)task.close();

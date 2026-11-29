@@ -91,6 +91,7 @@ public final class NetworkRecoveryTest {
             local.configureSecurity(directory.resolve("local").toFile(),(name,code)->true);remote.configureSecurity(directory.resolve("remote").toFile(),(name,code)->true);
             assertTrue(local.security().ensureTrusted(remoteId,remote.security().fingerprint,"电脑"));assertTrue(remote.security().ensureTrusted(localId,local.security().fingerprint,"手机"));
             local.heartbeatRetry=TimeUnit.MILLISECONDS.toNanos(200);local.start();remote.start();discoverTcp(local,new InetSocketAddress(route.target,remote.port()));
+            await(()->local.peers().size()==1);
             assertEquals(1,local.peers().size());LanNode.Peer remotePeer=local.peers().get(0);local.verifyPeer(remotePeer);
             int before=route.retryChecks.get();LanNode.Message sent=local.sendMessage(remotePeer,"TCP 回退发送文件",Collections.singletonList(source));
             await(()->remoteEvents.incoming.stream().anyMatch(message->message.number==sent.number));assertTrue("安全发送未采用第二次无源地址连接",route.retryChecks.get()>before);

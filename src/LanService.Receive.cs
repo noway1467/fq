@@ -87,21 +87,7 @@ namespace FeiqLight
         }
         private void SendReleaseFiles(Peer peer, string body)
         {
-            RequireSecurePeer(peer.DeviceId,peer.Fingerprint);
-            TcpClient connection = null;
-            try
-            {
-                using (TcpClient client = connection = SecurePeerConnect(peer))
-                using (SslStream stream = Security.Client(client, peer.Fingerprint))
-                {
-                    Packet remote = AuthenticateSecureClient(stream, peer.DeviceId, peer.Fingerprint, peer.DisplayName);
-                    SecureIdentity.WriteText(stream, "M\n" + Port);
-                    SecureIdentity.WriteFrame(stream, Encode(Protocol.ReleaseFiles, body, null));
-                    if (SecureIdentity.ReadText(stream, 1024) != "OK") throw new IOException("文件通知未送达。");
-                    Upsert(remote, peer.Endpoint,true);
-                }
-            }
-            finally { if (connection != null) ReleaseConnection(connection); }
+            DeliverRelease(peer,body,null);
         }
         public void RejectFiles(Peer peer, long packet)
         {
@@ -111,7 +97,7 @@ namespace FeiqLight
                 Nickname = peer.DisplayName
             };
             RequireSecurePeer(snapshot.DeviceId,snapshot.Fingerprint);
-            Task.Run(() => { try { SendReleaseFiles(snapshot, body); } catch (Exception e) { Report("已本地拒收并清理断点；拒绝通知未送达：" + e.Message); } });
+            QueueRelease(snapshot,body);
         }
         public Task<string> ReceiveFileAsync(Peer peer, long packet, Attachment file, string destination, IProgress<int> progress, CancellationToken cancel,
             bool renameOnCollision = false, IProgress<TransferProgress> details = null, Func<bool> keepPartial = null)
@@ -140,8 +126,11 @@ namespace FeiqLight
             PendingDownload pd=null;
             SemaphoreSlim targetLock=receiveLocks[(path.ToUpperInvariant().GetHashCode()&Int32.MaxValue)%receiveLocks.Length];targetLock.Wait(cancel);
             CancellationTokenRegistration activeCancellation=cancel.Register(()=>{
-                TcpClient active=connection??(pd==null?null:pd.DirectClient??pd.PushedClient);
-                if(active!=null)try{active.Close();}catch(ObjectDisposedException){}
+                if(connection!=null)try{connection.Close();}catch(ObjectDisposedException){}
+                if(pd!=null) {
+                    if(pd.DirectClient!=null)try{pd.DirectClient.Close();}catch(ObjectDisposedException){}
+                    if(pd.PushedClient!=null)try{pd.PushedClient.Close();}catch(ObjectDisposedException){}
+                }
             });
             try {
                 if(!rename&&(File.Exists(path)||Directory.Exists(path)))throw new IOException("目标已存在，不会覆盖。");
@@ -187,6 +176,7 @@ namespace FeiqLight
                             if(connection!=null){try{connection.Close();}catch{}ReleaseConnection(connection);connection=null;}
                         }
                         if(directStream==null) {
+                            pd.DirectClient=null;
                             pd.DirectFailed=true;
                             cancel.ThrowIfCancellationRequested();
                             string msg=connectError==null?null:connectError.Message;
@@ -270,8 +260,8 @@ namespace FeiqLight
                         channel.Files++;reuseConnection=boundary=="NEXT";
                     }
                 }
-                catch(IOException){Report("文件已校验保存，远端确认未完成；连接已丢弃。");}
-                catch(ObjectDisposedException){Report("文件已校验保存，远端确认未完成；连接已丢弃。");}
+                catch(IOException){QueueRelease(peer,"stored:"+packet+":"+file.Id+":"+file.Sha256);Report("文件已校验保存，远端确认待自动同步；连接已丢弃。");}
+                catch(ObjectDisposedException){QueueRelease(peer,"stored:"+packet+":"+file.Id+":"+file.Sha256);Report("文件已校验保存，远端确认待自动同步；连接已丢弃。");}
                 if(progress!=null)progress.Report(100);return path;
             } catch(Exception){if(cancel.IsCancellationRequested)throw new OperationCanceledException(cancel);throw;}
             finally {

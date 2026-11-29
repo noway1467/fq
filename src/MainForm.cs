@@ -54,6 +54,8 @@ public sealed class MainForm : ModernWindow
             catch(Exception e){OnError("临时传输未开启："+e.Message);}
         }
         private readonly Dictionary<string, ChatRecord> transferRecords = new Dictionary<string, ChatRecord>();
+        private readonly HashSet<string> canceledIncomingOffers = new HashSet<string>();
+        private readonly Queue<string> canceledIncomingOrder = new Queue<string>();
         private int transferArchiveRevision;
         private static string TransferKey(ChatRecord record) { return record.PeerId + "/" + record.Packet + "/" + record.Outgoing; }
         internal void TrackTransfer(ChatRecord record) { if(record.Transfers!=null&&record.Transfers.Length>0)transferRecords[TransferKey(record)]=record; }
@@ -268,7 +270,14 @@ public sealed class MainForm : ModernWindow
         }
         internal void PrepareNetworkCallbacks() { if(!IsHandleCreated)CreateHandle();network.NetworkReset+=OnNetworkReset; }
         // 网关自己在网络回调中同步关闭；延后的 UI 清理只能移除旧实例，不能误关新网关。
-        private void OnNetworkReset(){ToolsWindow current=toolsWindow;if(current!=null&&!current.IsDisposed)current.NetworkReset();Ui(()=>{gateways.RemoveAll(gateway=>gateway.IsClosed);if(guestWindow!=null&&!guestWindow.IsDisposed)guestWindow.Stop();});}
+        private void OnNetworkReset(){ToolsWindow current=toolsWindow;if(current!=null&&!current.IsDisposed)current.NetworkReset();Ui(()=>{
+            gateways.RemoveAll(gateway=>gateway.IsClosed);if(guestWindow!=null&&!guestWindow.IsDisposed)guestWindow.Stop();
+            foreach(ChatRecord record in transferRecords.Values) {
+                bool changed=false;
+                foreach(FileTransferState file in record.Transfers??new FileTransferState[0])changed=file.ClearReplay()||changed;
+                ChatForm chat;if(changed&&chats.TryGetValue(record.PeerId,out chat)&&!chat.IsDisposed)chat.Delivery(record);
+            }
+        });}
         private bool RememberPeerAddresses()
         {
             List<Peer> peers=network.Peers;Peer.UpdateConversationNames(peers);
@@ -311,10 +320,16 @@ public sealed class MainForm : ModernWindow
             Ui(() =>
             {
                 message.Record.Transfers = message.Files.Select(f => new FileTransferState { Id = f.Id, Name = f.Name, Size = f.Size, Modified=f.Modified,Sha256=f.Sha256,RelativePath=f.RelativePath,Status = "待接收 · 点击接收" }).ToArray();
+                bool canceled=canceledIncomingOffers.Contains(message.Peer.Id+":"+message.Record.Packet);
+                if(canceled&&message.Files.Count>0) {
+                    message.Record.State="对方已取消发送";
+                    foreach(FileTransferState file in message.Record.Transfers)file.Status="对方已取消发送";
+                }
                 if (message.Files.Count > 0) { message.Record.HasAttachments = true; message.Record.AttachmentNames = message.Files.Select(f => f.Name).ToArray(); message.Record.Text += (String.IsNullOrEmpty(message.Record.Text) ? "" : "\n") + "[文件] " + String.Join("、", message.Files.Select(f => f.Name)); }
                 // ACK 已由网络层返回；重复邀请不能回退本机状态、增加未读或再次触发自动接收。
                 try { if (!store.AppendIncoming(message.Record)) return; }
                 catch (Exception e) { status.Text = "记录保存失败：" + e.Message; }
+                if(canceled)try{DeleteIncomingPartials(message.Peer,message.Record);}catch(Exception error){FileReceiveStatus("对方已取消发送；断点清理未完成："+error.Message);}
                 TrackTransfer(message.Record);message.Peer.Hidden=false; Remember(message.Peer, message.Record);
                 ChatForm chat; chats.TryGetValue(message.Peer.Id, out chat); bool visible = chat != null && chat == ActiveChat && ContainsFocus;
                 if (!visible) { if (!unread.ContainsKey(message.Peer.Id)) unread[message.Peer.Id] = 0; unread[message.Peer.Id]++; }
@@ -323,8 +338,10 @@ public sealed class MainForm : ModernWindow
                 if (chat != null && !chat.IsDisposed)
                 {
                     if (!loaded) chat.Append(message.Record);
-                    if (chats.Values.Sum(c => c.PendingFileCount) + (loaded?0:message.Files.Count) <= network.Settings.PendingFileLimit) chat.AddAttachments(message);
-                    else status.Text = "待接收文件已达设置上限 "+network.Settings.PendingFileLimit+"，可调大上限后从传输任务继续。";
+                    if(!canceled) {
+                        if (chats.Values.Sum(c => c.PendingFileCount) + (loaded?0:message.Files.Count) <= network.Settings.PendingFileLimit) chat.AddAttachments(message);
+                        else status.Text = "待接收文件已达设置上限 "+network.Settings.PendingFileLimit+"，可调大上限后从传输任务继续。";
+                    }
                 }
                 latestSender = message.Peer;
                 RefreshPeers();
@@ -335,6 +352,11 @@ public sealed class MainForm : ModernWindow
         private void OnOfferCanceled(Peer peer, long packet)
         {
             Ui(() => {
+                string key=peer.Id+":"+packet;
+                if(canceledIncomingOffers.Add(key)) {
+                    canceledIncomingOrder.Enqueue(key);
+                    while(canceledIncomingOrder.Count>2048)canceledIncomingOffers.Remove(canceledIncomingOrder.Dequeue());
+                }
                 try
                 {
                     ChatForm chat;

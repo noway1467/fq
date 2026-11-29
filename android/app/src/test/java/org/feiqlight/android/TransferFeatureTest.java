@@ -26,6 +26,46 @@ import static org.junit.Assert.*;
 @Config(sdk=35,qualifiers="w393dp-h852dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public final class TransferFeatureTest {
+    @Test public void earlyCancelAndQueuedIncomingNeverRestartCanceledBatch()throws Exception {
+        Context context=RuntimeEnvironment.getApplication();disableConnection(context);
+        ServiceController<ChatService> controller=Robolectric.buildService(ChatService.class).create();ChatService service=controller.get();
+        try {
+            settle(service);LanNode.Peer peer=new LanNode.Peer(LanNode.endpoint("127.0.0.1:31234"),"early-cancel","host","取消 English","");
+            ChatStore.FileTask first=task(peer.id(),900,"早到取消.txt",4);
+            service.offerCanceled(peer,900);service.incoming(peer,first.message,false);settle(service);
+            ChatStore store=(ChatStore)field(service,"store");assertEquals("对方已取消发送",store.findMessage(peer.id(),900,false).state);
+            assertTrue(((Map<?,?>)field(service,"waiting")).isEmpty());assertFalse(service.busy());
+            ChatStore.FileTask second=task(peer.id(),901,"晚回调.txt",4);service.incoming(peer,second.message,false);
+            ((ExecutorService)field(service,"io")).submit(()->{}).get(5,TimeUnit.SECONDS);
+            service.offerCanceled(peer,901);settle(service);
+            assertEquals("对方已取消发送",store.findMessage(peer.id(),901,false).state);assertTrue(((Map<?,?>)field(service,"waiting")).isEmpty());
+            service.receive(peer,901,second.file);assertFalse(service.busy());assertNull(field(service,"activeReceive"));
+            for(int i=0;i<2050;i++)service.offerCanceled(peer,10000+i);
+            settle(service);assertEquals(2048,((Map<?,?>)field(service,"canceledIncomingOffers")).size());
+        } finally {controller.destroy();}
+    }
+    @Test public void finishingAtHundredPercentBlocksDeletionAndDisconnectEndsAllActiveStages()throws Exception {
+        Context context=RuntimeEnvironment.getApplication();disableConnection(context);
+        ServiceController<ChatService> controller=Robolectric.buildService(ChatService.class).create();ChatService service=controller.get();
+        try {
+            settle(service);LanNode.Peer peer=new LanNode.Peer(LanNode.endpoint("127.0.0.1:31234"),"finishing","host","校验","");
+            ChatStore.FileTask item=task(peer.id(),902,"校验.bin",4);service.incoming(peer,item.message,false);settle(service);
+            ((Map<?,?>)field(service,"waiting")).clear();LanNode.Transfer transfer=new LanNode.Transfer();setField(service,"transfer",transfer);
+            ((java.util.concurrent.atomic.AtomicBoolean)field(service,"busy")).set(true);
+            @SuppressWarnings("unchecked") Map<String,ChatService.FileProgress> progress=(Map<String,ChatService.FileProgress>)field(service,"fileProgress");
+            for(String state:new String[]{"正在校验",TransferStage.AWAITING_SAVE,"保存中 · 点击取消"}) {
+                progress.put(ChatService.fileKey(peer.id(),902,0,false),new ChatService.FileProgress(100,state,0,transfer));
+                List<Boolean> result=new ArrayList<>();service.deleteMessages(peer.id(),Collections.singletonList(item.message),result::add);
+                assertEquals(Collections.singletonList(false),result);
+            }
+            progress.put("waiting-save",new ChatService.FileProgress(100,TransferStage.AWAITING_SAVE,0,null));
+            progress.put("verifying",new ChatService.FileProgress(100,"正在校验",0,null));
+            progress.put("interrupted",new ChatService.FileProgress(50,"传输中断或保存确认未送达",0,null));
+            ((java.util.concurrent.atomic.AtomicBoolean)field(service,"busy")).set(false);setField(service,"transfer",null);service.disconnect();
+            assertEquals("连接已断开",progress.get("waiting-save").state);assertEquals("连接已断开",progress.get("verifying").state);
+            assertEquals("传输中断或保存确认未送达",progress.get("interrupted").state);
+        } finally {controller.destroy();}
+    }
     private static final class Reply {
         final int code;final byte[] body;
         Reply(int code,byte[] body){this.code=code;this.body=body;}
@@ -456,7 +496,7 @@ public final class TransferFeatureTest {
                     docs.deny=true;item=fileTasks(service).stream().filter(row->row.message.number==message.number&&row.file.id==0).findFirst().get();assertEquals(ReceivedStorage.UNAVAILABLE,taskState(activity,item));assertEquals("已保存",service.progress(peer.id(),message.number,image.id,false).state);assertEquals(imageUri,storage.saved(imageFile));
                     docs.deny=false;item=fileTasks(service).stream().filter(row->row.message.number==message.number&&row.file.id==0).findFirst().get();assertEquals("授权恢复后应恢复文件访问","已保存",taskState(activity,item));assertEquals("已保存",service.progress(peer.id(),message.number,image.id,false).state);
                     Files.delete(docs.files.get(android.provider.DocumentsContract.getDocumentId(imageUri)).toPath());item=fileTasks(service).stream().filter(row->row.message.number==message.number&&row.file.id==0).findFirst().get();assertEquals("本机文件已删除",taskState(activity,item));activity.changed();settle(service);
-                    assertNull(findDescription(root,image.name+"，媒体预览"));StringBuilder after=new StringBuilder();dialogText(root,after);assertTrue(after.toString(),after.toString().contains(" · 本机文件已删除"));assertEquals(0,service.progress(peer.id(),message.number,image.id,false).percent);assertTrue(after.toString().contains("已保存 1 / 2"));
+                    assertNull(findDescription(root,image.name+"，媒体预览"));StringBuilder after=new StringBuilder();dialogText(root,after);assertTrue(after.toString(),after.toString().contains("本机文件已删除 · "));assertEquals(0,service.progress(peer.id(),message.number,image.id,false).percent);assertTrue(after.toString().contains("已保存 1 / 2"));
                     java.lang.reflect.Method actions=MainActivity.class.getDeclaredMethod("fileActions",LanNode.Peer.class,long.class,Protocol.Attachment.class);actions.setAccessible(true);actions.invoke(activity,peer,message.number,image);Dialog dialog=ShadowDialog.getLatestDialog();View menu=dialog.getWindow().getDecorView();
                     assertNotNull(findButton(menu,"接收文件"));for(String label:new String[]{"打开文件","分享文件","删除本机文件","另存为…","保存到设置目录 / 重试","保存到相册"})assertNull(label,findButton(menu,label));dialog.dismiss();
                     activityController.pause().stop();Files.delete(docs.files.get(android.provider.DocumentsContract.getDocumentId(textUri)).toPath());activityController.start().resume().visible();settle(service);
@@ -551,7 +591,7 @@ public final class TransferFeatureTest {
                 progress.put(key,new ChatService.FileProgress(35,"接收中",1048576,null));progressRefresh(activity);assertEquals(1,changes.count);assertTrue(count.getText().toString().contains("3.5 MB"));assertEquals(1,textChanges[0]);
                 ListView parent=find(dialog.getWindow().getDecorView(),ListView.class);LinearLayout view=(LinearLayout)adapter.getView(0,null,parent);assertEquals(35,((ProgressBar)view.getChildAt(3)).getProgress());assertTrue(((TextView)view.getChildAt(2)).getText().toString().contains("1.0 MB/s"));
                 progress.put(key,new ChatService.FileProgress(35,"接收中",1048577,null));progressRefresh(activity);assertEquals("显示速度与剩余时间相同应跳过刷新",1,changes.count);
-                progress.put(key,new ChatService.FileProgress(35,"已暂停",0,null));progressRefresh(activity);assertEquals(2,changes.count);assertEquals("已暂停",((TextView)((LinearLayout)adapter.getView(0,view,parent)).getChildAt(2)).getText().toString());
+                progress.put(key,new ChatService.FileProgress(35,"已暂停",0,null));progressRefresh(activity);assertEquals(2,changes.count);assertEquals("35% · 已暂停",((TextView)((LinearLayout)adapter.getView(0,view,parent)).getChildAt(2)).getText().toString());
                 EditText input=(EditText)field(adapter,"input");input.setText("waiting");Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(150));assertEquals(1,adapter.getCount());int notifications=changes.count,summaryChanges=textChanges[0];
                 progress.put(key,new ChatService.FileProgress(60,"接收中",2097152,null));progressRefresh(activity);assertEquals("筛选外任务变化不应重绑当前列表",notifications,changes.count);assertEquals(summaryChanges,textChanges[0]);
                 input.setText(" WAITING ");Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(150));assertEquals("相同搜索结果不应重复刷新",notifications,changes.count);

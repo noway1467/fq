@@ -5,13 +5,20 @@ import java.util.*;
 import java.util.concurrent.*;
 
 public final class AndroidInterop {
+    private static void sync(LanNode node,LanNode.Peer peer)throws Exception {var method=LanNode.class.getDeclaredMethod("syncPeer",LanNode.Peer.class);method.setAccessible(true);method.invoke(node,peer);}
+    private static void waitFor(java.util.function.BooleanSupplier condition,String reason)throws Exception {
+        long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(8);while(!condition.getAsBoolean()&&System.nanoTime()<until)Thread.sleep(10);
+        if(!condition.getAsBoolean())throw new AssertionError(reason);
+    }
     private static final String UNICODE=String.join("",Collections.nCopies(400,"𠮷 e\u0301 👩🏽‍💻 👨‍👩‍👧‍👦 🇨🇳 1️⃣ (๑•̀ㅂ•́)و✧\t\r\n"));
     public static void main(String[] args) throws Exception {
+        java.util.concurrent.atomic.AtomicReference<Runnable> cancelAction=new java.util.concurrent.atomic.AtomicReference<>();
         int port=Integer.parseInt(args[0]), windows=Integer.parseInt(args[1]); Path root=Paths.get(args[2]);
         BlockingQueue<LanNode.Message> incoming=new LinkedBlockingQueue<>(), updates=new LinkedBlockingQueue<>();
         java.util.concurrent.atomic.AtomicBoolean outgoingRate=new java.util.concurrent.atomic.AtomicBoolean(),incomingRate=new java.util.concurrent.atomic.AtomicBoolean();
         LanNode.Listener listener=new LanNode.Listener() {
             public void peersChanged() { }
+            public void offerCanceled(LanNode.Peer peer,long packet) {Runnable action=cancelAction.get();if(action!=null)action.run();}
             public void error(String text) { System.out.println("NOTICE "+text); }
             public void message(LanNode.Peer peer,LanNode.Message message,boolean update) { if(!message.outgoing) incoming.add(message); if(update) updates.add(message); }
             public void fileProgress(LanNode.Peer peer,long packet,long file,int percent,String state,double rate) { if(rate>0)outgoingRate.set(true); }
@@ -54,6 +61,8 @@ public final class AndroidInterop {
             File destination=root.resolve("android-received.bin").toFile();
             long prefix=Math.min(8L*1024*1024,size/2);
             try(OutputStream out=new FileOutputStream(LanNode.partialFile(peer,reply.number,reply.files.get(0),destination))) { for(long left=prefix;left>0;) {int count=(int)Math.min(left,bytes.length);out.write(bytes,0,count);left-=count;} }
+            java.util.concurrent.atomic.AtomicReference<Exception> syncError=new java.util.concurrent.atomic.AtomicReference<>();
+            LanNode.Peer syncedPeer=peer;Thread frequentSync=new Thread(()->{try{for(int i=0;i<8;i++){sync(node,syncedPeer);Thread.sleep(50);}}catch(Exception error){syncError.set(error);}},"interop-sync");frequentSync.start();
             node.receiveFile(peer,reply.number,reply.files.get(0),destination,new LanNode.Transfer(),new LanNode.Progress() {
                 public void update(int percent) { update(percent,0); }
                 public void update(int percent,double rate) {
@@ -61,6 +70,8 @@ public final class AndroidInterop {
                     if(size>64L*1024*1024)try {Thread.sleep(8);}catch(InterruptedException error){Thread.currentThread().interrupt();throw new IllegalStateException(error);}
                 }
             });
+            frequentSync.join(10000);if(frequentSync.isAlive())throw new AssertionError("高频同步线程未退出");
+            if(syncError.get()!=null)throw syncError.get();
             if(destination.length()!=size||!Arrays.equals(hash(source),hash(destination))) throw new AssertionError("Windows→Android 文件不一致");
             if(size>64L*1024*1024) {if(!outgoingRate.get()||!incomingRate.get())throw new AssertionError("Android 双向传输缺少实际速率");System.out.println("ANDROID_RATE PASS: 收发两端均报告正速率，非零断点续传");}
             node.sendMessage(peer,"REQUEST_TEXT_FILE",Collections.emptyList());
@@ -72,6 +83,26 @@ public final class AndroidInterop {
             node.sendMessage(peer,"ANDROID_TXT",Collections.singletonList(androidText));LanNode.Message textDone=incoming.poll(10,TimeUnit.SECONDS);
             if(textDone==null||!textDone.text.equals("ANDROID_TXT_OK"))throw new AssertionError("Android TXT 接收验证失败");
             System.out.println("LONG_TEXT_INTEROP PASS: Windows 自动 TXT 与 Android TXT 双向传输，Unicode 原文一致");
+            java.net.InetSocketAddress original=peer.endpoint;
+            node.sendMessage(peer,"REQUEST_CANCEL_CONTROL",Collections.emptyList());LanNode.Message canceled=incoming.poll(8,TimeUnit.SECONDS);
+            if(canceled==null||!canceled.text.equals("CANCEL_CONTROL"))throw new AssertionError("取消邀请未到达");
+            java.nio.file.Path canceledSignal=root.resolve("canceled-control");
+            File canceledTarget=root.resolve("canceled-control.bin").toFile(),canceledPart=LanNode.partialFile(peer,canceled.number,canceled.files.get(0),canceledTarget);
+            Files.write(canceledPart.toPath(),new byte[]{1,2,3});LanNode.Peer canceledPeer=peer;
+            cancelAction.set(()->{try{LanNode.discardPartial(canceledPeer,canceled.number,canceled.files.get(0),canceledTarget);Files.writeString(canceledSignal,"OK");}catch(IOException error){throw new UncheckedIOException(error);}});
+            node.sendMessage(peer,"CANCEL_CONTROL_START",Collections.emptyList());Thread.sleep(150);sync(node,peer);
+            waitFor(()->Files.exists(canceledSignal),"Windows取消未经Android S同步到达");
+            if(canceledPart.exists())throw new AssertionError("取消未清理断点");
+            peer.endpoint=original;node.sendMessage(peer,"REQUEST_REJECT_CONTROL",Collections.emptyList());LanNode.Message refused=incoming.poll(8,TimeUnit.SECONDS);
+            if(refused==null||!refused.text.equals("REJECT_CONTROL"))throw new AssertionError("拒收邀请未到达");
+            File retained=root.resolve("retained-control.bin").toFile();node.receiveFile(peer,refused.number,refused.files.get(0),retained,new LanNode.Transfer(),null);
+            node.sendMessage(peer,"REJECT_CONTROL_START",Collections.emptyList());peer.endpoint=new java.net.InetSocketAddress("127.0.0.1",1);node.reject(peer,refused.number);
+            waitFor(()->Files.exists(root.resolve("reject-control-ok")),"Android拒收未经Windows S同步到达");
+            if(!retained.isFile())throw new AssertionError("拒收破坏同批已保存项");
+            peer.endpoint=original;LanNode.Message outbound=node.sendMessage(peer,"ANDROID_REJECT_CONTROL",Collections.singletonList(source));LanNode.Peer outgoingPeer=peer;
+            Thread.sleep(150);sync(node,peer);waitFor(()->!node.offering(outgoingPeer.id(),outbound.number,0),"Windows拒收未经Android S同步到达");
+            System.out.println("CONTROL_SYNC_INTEROP PASS: Windows取消、Android拒收保留已保存项、Windows拒收均经反方向S同步到达");
+            peer.endpoint=original;
             node.sendMessage(peer,"ANDROID_COMPLETE",Collections.emptyList());
             LanNode.Message done=incoming.poll(10,TimeUnit.SECONDS); if(done==null||!done.text.equals("WINDOWS_COMPLETE")) throw new AssertionError("Android→Windows 文件验证未完成");
             System.out.println("INTEROP PASS: 发现、双向中文/表情/换行、ACK、Android 多附件同条邀请、双向 "+size+" 字节文件非零偏移续传，SHA-256 一致");

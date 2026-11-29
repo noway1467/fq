@@ -10,9 +10,12 @@ if (!$JavaHome) { $JavaHome = 'C:\Program Files\Java\jdk-17' }
 $javac = Join-Path $JavaHome 'bin\javac.exe'
 $java = Join-Path $JavaHome 'bin\java.exe'
 if (!(Test-Path -LiteralPath $javac)) { throw '请使用 -JavaHome 指定 JDK 17 或更高版本。' }
-$out = if($OutputDirectory){[IO.Path]::GetFullPath($OutputDirectory)}else{Join-Path $root 'build\android-interop'}
+$out = Join-Path $workspaceTemp 'bin'
+$logs = if($OutputDirectory){[IO.Path]::GetFullPath($OutputDirectory)}else{Join-Path $root 'build\android-interop'}
 if(!$out.StartsWith([IO.Path]::GetFullPath((Join-Path $root 'build')).TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw '测试输出必须位于项目 build 内'}
+if(!$logs.StartsWith([IO.Path]::GetFullPath((Join-Path $root 'build')).TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw '测试日志必须位于项目 build 内'}
 New-Item -ItemType Directory -Force -Path $out | Out-Null
+New-Item -ItemType Directory -Force -Path $logs | Out-Null
 $core = @(Get-ChildItem -LiteralPath "$root\android\app\src\main\java\org\feiqlight\android\core" -Filter '*.java' | ForEach-Object FullName)
 & $javac -encoding UTF-8 -d $out @core "$PSScriptRoot\AndroidInterop.java"
 if ($LASTEXITCODE -ne 0) { throw '安卓通信核心编译失败' }
@@ -27,16 +30,16 @@ $a=[FeiqLight.Tests.LoopbackPorts]::Chat(); do { $b=[FeiqLight.Tests.LoopbackPor
 $process=$null
 $size = if ($LargeFiles) { 273L*1024*1024+7 } else { 3L*1024*1024+7 }
 try {
-    $process=Start-Process -FilePath "$out\InteropHost.exe" -ArgumentList @($a,('"'+$temp+'"'),$size) -PassThru -WindowStyle Hidden -RedirectStandardOutput "$out\windows.log" -RedirectStandardError "$out\windows-errors.log"
+    $process=Start-Process -FilePath "$out\InteropHost.exe" -ArgumentList @($a,('"'+$temp+'"'),$size) -PassThru -WindowStyle Hidden -RedirectStandardOutput "$logs\windows.log" -RedirectStandardError "$logs\windows-errors.log"
     # PowerShell 5.1 必须在进程退出前保留句柄，否则已退出进程的 ExitCode 可能为 null，误判真实互通失败。
     $null=$process.Handle
     $ready=$false
-    for($i=0;$i -lt 100;$i++) { if ((Test-Path -LiteralPath "$out\windows.log") -and ((Get-Content -LiteralPath "$out\windows.log" -Raw) -match 'READY')) { $ready=$true; break }; if($process.HasExited) { break }; Start-Sleep -Milliseconds 50 }
+    for($i=0;$i -lt 100;$i++) { if ((Test-Path -LiteralPath "$logs\windows.log") -and ((Get-Content -LiteralPath "$logs\windows.log" -Raw) -match 'READY')) { $ready=$true; break }; if($process.HasExited) { break }; Start-Sleep -Milliseconds 50 }
     if(!$ready) { throw '桌面测试节点未就绪' }
-    & $java '-Dfile.encoding=UTF-8' -cp $out AndroidInterop $b $a $temp $size
+    & $java '-Dfile.encoding=UTF-8' -cp $out AndroidInterop $b $a $temp $size | Tee-Object -FilePath "$logs/android.log"
     if ($LASTEXITCODE -ne 0) { throw '安卓与 Windows 互通失败' }
     if(!$process.WaitForExit(10000)) { throw '桌面测试节点未退出' }
-    Get-Content -LiteralPath "$out\windows.log"
+    Get-Content -LiteralPath "$logs\windows.log"
     if ($process.ExitCode -ne 0) { throw '桌面互通校验失败' }
 } finally {
     if ($process -and !$process.HasExited) { Stop-Process -Id $process.Id -Force }

@@ -123,6 +123,26 @@ namespace FeiqLight.Tests
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
             Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
             Run("媒体传输进度：等待、续传、校验与重收不丢百分比", MediaProgressStages);
+            Run("早到取消不触发接收，切网清理重收覆盖",()=>{
+                string folder=Directory.CreateDirectory(Path.Combine(root,"cancel-order")).FullName;
+                var store=new LocalStore(folder);
+                using(var node=new LanService(new AppSettings {ReceiveFolder=Path.Combine(folder,"received"),Notifications=false},24498,true,"cancel-order"))
+                using(var main=new MainForm(node,store)) {
+                    main.Show();Application.DoEvents();
+                    var peer=new Peer {Endpoint=new IPEndPoint(IPAddress.Loopback,24499),DeviceId="22222222222222222222222222222222",Login="remote",Nickname="取消乱序 English"};
+                    var message=new IncomingMessage {Peer=peer,Record=new ChatRecord {PeerId=peer.Id,Packet=123,Text="",Time=DateTime.Now,State="已收到"},Files=new List<Attachment>{new Attachment{Id=0,Name="取消 English.txt",Size=4,Sha256=new string('a',64)}}};
+                    typeof(MainForm).GetMethod("OnOfferCanceled",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(main,new object[]{peer,123L});Application.DoEvents();
+                    typeof(MainForm).GetMethod("OnMessage",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(main,new object[]{message});Application.DoEvents();
+                    ChatRecord saved=store.History(peer.Id,10).Single();Check(saved.State=="对方已取消发送"&&saved.Transfers.All(transfer=>transfer.Status=="对方已取消发送"),"早到取消未入库为终态");
+                    Check(((Dictionary<string,ChatForm>)Field(main,"chats")).Values.All(chat=>chat.PendingFileCount==0),"早到取消仍触发接收");
+                    var file=new FileTransferState{Id=0,Name="历史.png",Percent=100,Status="对方已校验保存"};
+                    var outgoing=new ChatRecord{PeerId=peer.Id,Packet=124,Outgoing=true,Transfers=new[]{file}};main.TrackTransfer(outgoing);
+                    file.SetOutgoingProgress(42,FileTransferState.ReplaySending,10);Check(file.DisplayPercent==42,"重收夹具未进入覆盖态");
+                    typeof(MainForm).GetMethod("OnNetworkReset",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(main,null);Application.DoEvents();
+                    Check(file.DisplayPercent==100&&file.DisplayStatus()=="对方已校验保存"&&file.BytesPerSecond==0,"切网未恢复历史保存结果");
+                    main.ExitApplication();
+                }
+            });
             Run("图片气泡：比例、贴边、状态标签、文件命中与异步阅读位置", () => {
                 string folder=Path.Combine(root,"media-layout");Directory.CreateDirectory(folder);
                 string portrait=Path.Combine(folder,"竖图 中文 English.png"),landscape=Path.Combine(folder,"横图.png"),small=Path.Combine(folder,"小图.png");

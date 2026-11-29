@@ -1,10 +1,11 @@
-param([string]$ValidationDirectory,[string]$Case)
+param([string]$ValidationDirectory,[string]$Case,[string]$TemporaryDirectory)
 $ErrorActionPreference='Stop'
 $projectRoot=Split-Path -Parent $PSScriptRoot
-$testOutput=Join-Path $projectRoot 'build/tmp/chat-regression'
+$testOutput=if($TemporaryDirectory){[IO.Path]::GetFullPath($TemporaryDirectory)}else{Join-Path $projectRoot 'build/tmp/chat-regression'}
+if(!$testOutput.StartsWith([IO.Path]::GetFullPath((Join-Path $projectRoot 'build/tmp')).TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw '临时目录必须位于项目 build/tmp 内'}
 $validationOutput=if($ValidationDirectory){[IO.Path]::GetFullPath($ValidationDirectory)}else{Join-Path $projectRoot 'build/release-0.7.1'}
 if(!$validationOutput.StartsWith([IO.Path]::GetFullPath((Join-Path $projectRoot 'build')).TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw '验证输出必须位于项目 build 内'}
-$testData=Join-Path $projectRoot ('build/test-data/chat-regression-'+[Guid]::NewGuid().ToString('N'))
+$testData=Join-Path $testOutput ('data-'+[Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Force -Path $testOutput,$validationOutput,$testData | Out-Null
 $env:TEMP=$testOutput;$env:TMP=$testOutput;$env:TMPDIR=$testOutput
 $testBinary=Join-Path $testOutput 'ChatRegressionTests.exe'
@@ -19,6 +20,6 @@ $testArguments=@($testData,$validationOutput);if($Case){$testArguments+=$Case}
 & $testBinary @testArguments | Tee-Object -FilePath (Join-Path $validationOutput 'chat-regression.log')
 if($LASTEXITCODE -ne 0){throw '聊天定向回归失败'}
 $resolved=[IO.Path]::GetFullPath($testData)
-if(!$resolved.StartsWith([IO.Path]::GetFullPath((Join-Path $projectRoot 'build/test-data')).TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw '拒绝越界清理'}
+if(!$resolved.StartsWith($testOutput.TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw '拒绝越界清理'}
 Write-Output "清理已验证测试资料：$resolved"
 Remove-Item -LiteralPath $resolved -Recurse -Force

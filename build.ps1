@@ -16,6 +16,15 @@ $candidate = Join-Path $temporary ('windows-candidate-' + [Guid]::NewGuid().ToSt
 New-Item -ItemType Directory -Path $candidate | Out-Null
 $testOut = if($TemporaryDirectory){Join-Path $temporary 'bin'}else{Join-Path $root 'build'}
 New-Item -ItemType Directory -Force -Path $testOut | Out-Null
+# 测试以程序集目录创建资料，长工作区名再叠加历史文件摘要会超过 .NET Framework 路径上限。
+if($IsWindows -and $TemporaryDirectory){
+    if(!('FeiQBuildShortPath' -as [type])){
+        Add-Type -TypeDefinition 'using System.Text; using System.Runtime.InteropServices; public static class FeiQBuildShortPath { [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] public static extern uint GetShortPathName(string path, StringBuilder result, uint size); }'
+    }
+    $shortBuffer=[Text.StringBuilder]::new(1024)
+    $shortLength=[FeiQBuildShortPath]::GetShortPathName($testOut,$shortBuffer,1024)
+    if($shortLength -gt 0 -and $shortLength -lt 1024){$testOut=$shortBuffer.ToString()}
+}
 $sources = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Filter '*.cs' | ForEach-Object FullName)
 $common = @('/nologo','/utf8output','/optimize+','/warn:4','/warnaserror+','/platform:anycpu','/r:System.dll','/r:System.Core.dll','/r:System.Drawing.dll','/r:System.Windows.Forms.dll','/r:System.Web.Extensions.dll')
 & $compiler @common '/target:exe' "/out:$testOut\MakeIcon.exe" "$root\src\Theme.cs" "$root\src\MessageText.cs" "$root\src\Motion.cs" "$root\src\EmojiAvatars.cs" "$root\tools\MakeIcon.cs"
@@ -46,8 +55,12 @@ if ($Test) {
     New-Item -ItemType Directory -Force -Path $testOut | Out-Null
     & $compiler @common '/r:System.IO.Compression.dll' '/target:exe' '/main:FeiqLight.Tests.SelfTests' "/win32manifest:$root\src\app.manifest" "/out:$testOut\FeiqLight.Tests.exe" @sources "$root\tests\SelfTests.cs" "$root\tests\UiSmokeTests.cs" "$root\tests\ProtocolVectorTests.cs" "$root\tests\TlsFilePeer.cs" "$root\tests\StoreZipTests.cs"
     if ($LASTEXITCODE -ne 0) { throw '测试编译失败' }
-    & "$testOut\FeiqLight.Tests.exe"
-    if ($LASTEXITCODE -ne 0) { throw '测试未通过' }
+    $previousTestDataRoot=$env:FEIQ_TEST_DATA_ROOT
+    try {
+        if($TemporaryDirectory){$env:FEIQ_TEST_DATA_ROOT=$testOut}
+        & "$testOut\FeiqLight.Tests.exe"
+        if ($LASTEXITCODE -ne 0) { throw '测试未通过' }
+    } finally {$env:FEIQ_TEST_DATA_ROOT=$previousTestDataRoot}
     $extra=if($TemporaryDirectory){@('-TemporaryDirectory',(Join-Path $temporary 'shared'))}else{@()}
     & pwsh -NoProfile -File "$root/tests/shared-remote.ps1" @extra
     if($LASTEXITCODE){throw '共享与远控测试失败'}

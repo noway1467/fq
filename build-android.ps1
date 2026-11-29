@@ -18,6 +18,15 @@ $env:TEMP=$temporary; $env:TMP=$temporary; $env:TMPDIR=$temporary
 $env:GRADLE_USER_HOME=Join-Path $root 'build\gradle-home'
 $env:ANDROID_USER_HOME=Join-Path $root 'build/android-home'
 $env:JAVA_TOOL_OPTIONS='-Djava.io.tmpdir="'+$temporary+'"'
+# Robolectric 会把完整测试名拼进数据库目录；同一项目目录的 8.3 别名可避免 Windows SQLite 的 260 字符限制。
+if($IsWindows -and $TemporaryDirectory){
+    if(!('FeiQBuildShortPath' -as [type])){
+        Add-Type -TypeDefinition 'using System.Text; using System.Runtime.InteropServices; public static class FeiQBuildShortPath { [DllImport("kernel32.dll", CharSet=CharSet.Unicode)] public static extern uint GetShortPathName(string path, StringBuilder result, uint size); }'
+    }
+    $shortBuffer=[Text.StringBuilder]::new(1024)
+    $shortLength=[FeiQBuildShortPath]::GetShortPathName($temporary,$shortBuffer,1024)
+    if($shortLength -gt 0 -and $shortLength -lt 1024){$env:JAVA_TOOL_OPTIONS='-Djava.io.tmpdir="'+$shortBuffer.ToString()+'"'}
+}
 $appBuild=Join-Path $root 'android/app/build'
 $isolatedStore=$null
 if($Isolated){

@@ -3,7 +3,10 @@ function Get-AndroidPackageInfo {
     $aapt = Join-Path $SdkRoot 'build-tools/35.0.0/aapt.exe'
     $signer = Join-Path $SdkRoot 'build-tools/35.0.0/apksigner.bat'
     # SDK 的 aapt 在 Windows 上不能可靠读取中文文件名，使用项目内 ASCII 检查副本。
-    $temporary = Join-Path (Split-Path -Parent $PSScriptRoot) ('build/tmp/apk-check-' + [Guid]::NewGuid().ToString('N'))
+    $projectTemporary=[IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $PSScriptRoot) 'build/tmp'))
+    $configuredTemporary=[IO.Path]::GetTempPath()
+    $checkRoot=if($configuredTemporary.StartsWith($projectTemporary.TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){$configuredTemporary}else{$projectTemporary}
+    $temporary = Join-Path $checkRoot ('apk-check-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory -Path $temporary | Out-Null
     $copy = Join-Path $temporary 'package.apk'
     try {

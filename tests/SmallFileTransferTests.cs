@@ -88,6 +88,12 @@ namespace FeiqLight.Tests
             if(args.Length>1&&args[1]=="crash-writer") {CrashWriter(root);return 1;}
             string selected=args.Length>1?args[1]:"all";
             if(selected=="all"||selected=="progress")Run("真实续传、再次拉取都从实际断点报告到保存确认",()=>ProgressStages(Path.Combine(root,"progress")));
+            if(selected=="all"||selected=="progress"||selected=="sync") {
+                Run("并发落败流不报中断且存活流保存确认必达",()=>ConcurrentStreams(Path.Combine(root,"streams")));
+                Run("取消拒收经S补发、撤信清队列及通知有界",()=>ReliableReleases(Path.Combine(root,"releases")));
+                Run("落盘后丢回执经S补确认且拒绝伪造摘要",()=>LostStored(Path.Combine(root,"lost-stored")));
+                Run("反向P接收取消立即关闭活动连接",()=>ReverseCancel(Path.Combine(root,"reverse-cancel")));
+            }
             if(selected=="all"||selected=="batch")Run("独立能力、64件连接上限、逐件授权与撤信立即断连",()=>Batch(Path.Combine(root,"batch")));
             if(selected=="all"||selected=="boundary")Run("批量连接拒绝非F下一帧",()=>Boundary(Path.Combine(root,"boundary")));
             if(selected=="all"||selected=="recovery")Run("真实进程崩溃、截断确认日志恢复与损坏日志拒绝",()=>Recovery(Path.Combine(root,"recovery")));
@@ -128,6 +134,112 @@ namespace FeiqLight.Tests
                     Wait(()=>stages.Any(stage=>stage.EndsWith("重新发送中断，保留上次结果")),"重收取消没有结束瞬时进度");
                     Check(stopped&&!File.Exists(target)&&Completed(pair.A)==1&&!stages.Contains("100% 对方已校验保存"),"取消重收伪造了保存确认或破坏了历史完成项");
                 }
+            }
+        }
+        private static void Invoke(LanService node,string name,params object[] args) {
+            try {typeof(LanService).GetMethod(name,BindingFlags.Instance|BindingFlags.NonPublic).Invoke(node,args);}
+            catch(TargetInvocationException error){throw error.InnerException;}
+        }
+        private static SslStream FileRequest(Pair pair,Tuple<long,Attachment> item,out TcpClient client)
+        {
+            client=new TcpClient();client.Connect(IPAddress.Loopback,pair.A.Port);client.ReceiveTimeout=3000;
+            client.GetStream().Write(new byte[]{70,81,50,10},0,4);
+            SslStream tls=pair.B.Security.Client(client,pair.A.Security.Fingerprint);tls.ReadTimeout=3000;
+            SecureIdentity.WriteFrame(tls,Protocol.Encode(0,pair.B.Login,pair.B.Host,Protocol.Entry|Protocol.Utf8,"","",BId,null,pair.B.Security.Fingerprint));
+            SecureIdentity.ReadFrame(tls,4096);SecureIdentity.WriteText(tls,"YES");Check(SecureIdentity.ReadText(tls,16)=="YES","认证失败");
+            SecureIdentity.WriteText(tls,"F\n"+pair.B.Port);
+            SecureIdentity.WriteFrame(tls,Protocol.Encode(1,pair.B.Login,pair.B.Host,Protocol.GetFile|Protocol.Utf8,item.Item1.ToString("x")+":"+item.Item2.Id.ToString("x")+":0:",null,BId,null,pair.B.Security.Fingerprint));
+            Check(SecureIdentity.ReadText(tls,256).StartsWith("OK\n",StringComparison.Ordinal),"文件请求未成功");
+            SecureIdentity.ReadBytes(tls,(int)item.Item2.Size);return tls;
+        }
+        private static void ConcurrentStreams(string root)
+        {
+            using(var pair=new Pair(root)) {
+                var item=pair.Send(1).Single();var events=new ConcurrentQueue<string>();ChatRecord record=pair.A.OutgoingRecord(pair.Target.Id,item.Item1);
+                pair.A.TransferChanged+=(r,id,pct,state,rate)=>{events.Enqueue(state);r.Transfers.Single(f=>f.Id==id).SetOutgoingProgress(pct,state,rate);};
+                TcpClient firstClient,secondClient;
+                using(SslStream first=FileRequest(pair,item,out firstClient))using(firstClient) {
+                    using(SslStream second=FileRequest(pair,item,out secondClient))using(secondClient) {secondClient.Close();}
+                    Wait(()=>{lock(Field(pair.A,"gate"))return ((IDictionary)Field(((IDictionary)Field(pair.A,"offers"))[item.Item1+":0"],"ActiveStreams")).Count==1;},"落败流未释放");
+                    Check(!events.Contains("传输中断或保存确认未送达"),"存活流被落败流误报中断");
+                    SecureIdentity.WriteText(first,"STORED\n"+item.Item2.Sha256);
+                    Wait(()=>events.Contains("对方已校验保存"),"存活流完成事件被吞掉");
+                    Check(Completed(pair.A)==1&&record.Transfers[0].Percent==100&&record.Transfers[0].Status=="对方已校验保存","权威完成状态没有修复聊天记录");
+                }
+                Check(LanService.StoredTimeoutMilliseconds(0)==45000&&LanService.StoredTimeoutMilliseconds(8L*1024*1024)==46000&&LanService.StoredTimeoutMilliseconds(Int64.MaxValue)==600000,"校验超时边界或溢出错误");
+            }
+        }
+        private static void ReliableReleases(string root)
+        {
+            using(var pair=new Pair(Path.Combine(root,"cancel"))) {
+                var files=pair.Send(3);HoldReverseSync(pair.A,BId);HoldReverseSync(pair.B,AId);
+                ((TcpListener)Field(pair.B,"tcp")).Stop();var canceled=new ConcurrentQueue<long>();pair.B.OfferCanceled+=(peer,packet)=>canceled.Enqueue(packet);
+                pair.A.OutgoingRecord(pair.Target.Id,files[0].Item1).State="未确认送达";
+                Check(pair.A.CancelOutgoing(pair.Target.Id,files[0].Item1,"未确认送达",true),"本地取消失败");
+                Check(!pair.A.CanCancelOutgoing(pair.Target.Id,files[0].Item1),"取消未立即撤授权");
+                Invoke(pair.B,"SyncPeer",pair.Back);Wait(()=>canceled.Contains(files[0].Item1),"单向S未补发取消");
+                pair.Target.Online=false;pair.Target.Endpoint=new IPEndPoint(IPAddress.Parse("192.0.2.1"),pair.B.Port);
+                Invoke(pair.A,"QueueRelease",pair.Target,"cancel:98765");Invoke(pair.A,"QueueRelease",pair.Target,"cancel:98765");
+                lock(Field(pair.A,"gate"))Check(((IDictionary)Field(pair.A,"pendingReleases")).Count==1,"通知未去重");
+                object queued=((IDictionary)Field(pair.A,"pendingReleases")).Values.Cast<object>().Single();
+                pair.Target.Online=true;pair.Target.Endpoint=new IPEndPoint(IPAddress.Loopback,1);
+                Peer latest=(Peer)typeof(LanService).GetMethod("ReleaseTarget",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(pair.A,new object[]{queued,false});
+                Check(latest.Endpoint.Equals(pair.Target.Endpoint),"重试锁死初始旧地址");
+                queued.GetType().GetField("CreatedAt",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(queued,TimeSpan.FromMinutes(-11));
+                Invoke(pair.A,"RetryReleases");lock(Field(pair.A,"gate"))Check(((IDictionary)Field(pair.A,"pendingReleases")).Count==0,"通知TTL未清理");
+                pair.Target.Online=false;pair.Target.Endpoint=new IPEndPoint(IPAddress.Parse("192.0.2.1"),pair.B.Port);
+                ChatRecord silent=pair.A.SendMessage(pair.Target,"",new[]{pair.Source});pair.A.CancelOutgoing(pair.Target.Id,silent.Packet,"未确认送达",false);
+                lock(Field(pair.A,"gate"))Check(((IDictionary)Field(pair.A,"pendingReleases")).Count==0,"notify=false仍发送通知");
+                for(int i=0;i<1030;i++)Invoke(pair.A,"QueueRelease",pair.Target,"cancel:"+(200000+i));
+                lock(Field(pair.A,"gate"))Check(((IDictionary)Field(pair.A,"pendingReleases")).Count==1024,"通知队列超上限");
+                pair.A.Security.Forget(BId);lock(Field(pair.A,"gate"))Check(((IDictionary)Field(pair.A,"pendingReleases")).Count==0,"撤信没有清通知");
+            }
+            using(var pair=new Pair(Path.Combine(root,"reject"))) {
+                var files=pair.Send(2);HoldReverseSync(pair.A,BId);HoldReverseSync(pair.B,AId);
+                pair.B.ReceiveFileAsync(pair.Back,files[0].Item1,files[0].Item2,Path.Combine(root,"saved.bin"),null,CancellationToken.None).GetAwaiter().GetResult();
+                ((TcpListener)Field(pair.A,"tcp")).Stop();pair.B.RejectFiles(pair.Back,files[1].Item1);
+                Invoke(pair.A,"SyncPeer",pair.Target);Wait(()=>Offers(pair.A)==1,"S未补发拒收或已完成项被移除");
+                Check(Completed(pair.A)==1,"拒收破坏已完成历史");
+            }
+        }
+        private sealed class DetailProgress : IProgress<TransferProgress> {
+            internal Action<TransferProgress> Changed;
+            public void Report(TransferProgress value){Changed(value);}
+        }
+        private static void LostStored(string root)
+        {
+            using(var pair=new Pair(root)) {
+                var item=pair.Send(1).Single();HoldReverseSync(pair.A,BId);HoldReverseSync(pair.B,AId);
+                var details=new DetailProgress{Changed=value=>{if(value.Stage=="正在校验") {
+                    ((TcpListener)Field(pair.A,"tcp")).Stop();
+                    lock(Field(pair.B,"gate"))foreach(TcpClient socket in ((HashSet<TcpClient>)Field(pair.B,"connections")).ToArray())socket.Close();
+                }}};
+                string path=Path.Combine(root,"saved.bin");pair.B.ReceiveFileAsync(pair.Back,item.Item1,item.Item2,path,null,CancellationToken.None,false,details).GetAwaiter().GetResult();
+                Wait(()=>!pair.A.HasActiveOutgoingTransfer(pair.Target.Id,item.Item1),"失败主连接未释放");
+                Check(File.ReadAllBytes(path).SequenceEqual(File.ReadAllBytes(pair.Source))&&Completed(pair.A)==0,"落盘或丢回执夹具无效");
+                foreach(string body in new[]{"stored:"+item.Item1+":0:"+new string('0',64),"stored:-1:0:"+item.Item2.Sha256,"stored:"+item.Item1+":-1:"+item.Item2.Sha256}) {
+                    Packet packet;Protocol.TryParse(Protocol.Encode(1,pair.B.Login,pair.B.Host,Protocol.ReleaseFiles,body,null,BId,null,pair.B.Security.Fingerprint),out packet);Invoke(pair.A,"Handle",packet,pair.Target.Endpoint,true);
+                }
+                Packet fake;Protocol.TryParse(Protocol.Encode(1,pair.B.Login,pair.B.Host,Protocol.ReleaseFiles,"stored:"+item.Item1+":0:"+item.Item2.Sha256,null,BId,null,new string('a',64)),out fake);
+                Invoke(pair.A,"Handle",fake,pair.Target.Endpoint,true);Check(Completed(pair.A)==0,"伪造确认被接受");
+                Invoke(pair.A,"SyncPeer",pair.Target);Wait(()=>Completed(pair.A)==1,"S未补发已保存确认");
+                Check(pair.A.OutgoingRecord(pair.Target.Id,item.Item1)!=null,"补确认破坏原邀请");
+            }
+        }
+        private static void ReverseCancel(string root)
+        {
+            using(var pair=new Pair(root))using(var cancel=new CancellationTokenSource()) {
+                var item=pair.Send(1).Single();HoldReverseSync(pair.A,BId);HoldReverseSync(pair.B,AId);
+                ((TcpListener)Field(pair.A,"tcp")).Stop();object pd=null;
+                var ready=new ManualResetEventSlim(false);var release=new ManualResetEventSlim(false);
+                var details=new DetailProgress{Changed=value=>{if(value.Stage==null&&value.Percent==0){ready.Set();release.Wait(3000);}}};
+                Task<string> receive=pair.B.ReceiveFileAsync(pair.Back,item.Item1,item.Item2,Path.Combine(root,"cancel.bin"),null,cancel.Token,false,details);
+                Wait(()=>{lock(Field(pair.B,"gate")){pd=((IList)Field(pair.B,"pendingDownloads")).Cast<object>().FirstOrDefault();return pd!=null;}},"未登记反向接收");
+                Invoke(pair.A,"SyncPeer",pair.Target);Check(ready.Wait(3000),"未进入反向P接收");
+                Check(Field(pd,"DirectClient")==null&&Field(pd,"PushedClient")!=null,"反向流或直连清理无效");
+                Stopwatch timing=Stopwatch.StartNew();cancel.Cancel();release.Set();bool stopped=false;
+                try{receive.GetAwaiter().GetResult();}catch(OperationCanceledException){stopped=true;}
+                Check(stopped&&timing.ElapsedMilliseconds<2000&&!((TcpClient)Field(pd,"PushedClient")).Connected,"反向P取消未立即关闭socket");
             }
         }
         private static void Batch(string root)
@@ -286,7 +398,7 @@ namespace FeiqLight.Tests
                     Check(Completed(pair.A)==0,"写日志失败却已标记完成");
                 }finally{Directory.Delete(journal);}
                 pair.B.ReceiveFileAsync(pair.Back,files[1].Item1,files[1].Item2,Path.Combine(root,"second.bin"),null,CancellationToken.None).GetAwaiter().GetResult();
-                Check(Completed(pair.A)==1,"故障恢复后新文件不能正常确认保存");
+                Wait(()=>Completed(pair.A)==2,"故障恢复后新文件或补确认未提交");
                 Check(Directory.GetFiles(root,"saved*").Length==1,"回执丢失造成重复副本");
             }
         }

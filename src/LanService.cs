@@ -46,6 +46,7 @@ namespace FeiqLight
             public int Pushing;
             public bool Canceled, Stored;
             public readonly HashSet<TcpClient> ActiveClients = new HashSet<TcpClient>();
+            public readonly Dictionary<TcpClient,long> ActiveStreams = new Dictionary<TcpClient,long>();
         }
         private sealed class PendingDownload
         {
@@ -210,6 +211,7 @@ namespace FeiqLight
                 CancelReverseRequests();
                 pendingTcpTargets.Clear();
                 offers.Clear();
+                RemoveReleases(item=>true);
                 // 即使 UI 已销毁，持久层仍持有原记录，可在退出时保存明确终态。
                 foreach (Pending item in pending.Values) item.Record.State = "已退出，未确认送达";
                 pending.Clear();

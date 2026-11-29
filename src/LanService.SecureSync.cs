@@ -34,6 +34,7 @@ namespace FeiqLight
         {
             lock(gate)
             {
+                RemoveReleases(item=>item.Fingerprint==fingerprint);
                 foreach(TcpClient client in connectionFingerprints.Where(item=>item.Value==fingerprint).Select(item=>item.Key).ToArray())
                 {
                     client.Close();
@@ -151,7 +152,7 @@ namespace FeiqLight
         private void PushSecureFile(Peer peer, long number, int fileId, long offset)
         {
             Offer offer;
-            lock (gate) { if (!offers.TryGetValue(number + ":" + fileId, out offer) || offer.Canceled) return; }
+            lock (gate) { if (!offers.TryGetValue(number + ":" + fileId, out offer) || offer.Canceled || offer.ActiveClients.Count>0) return; }
             if (offer.DeviceId != peer.DeviceId || offer.Fingerprint != peer.Fingerprint || offer.Expires < DateTime.UtcNow || offset < 0 || offset > offer.Size) return;
             if (Interlocked.CompareExchange(ref offer.Pushing, 1, 0) != 0) return;
             TcpClient connection = null;
@@ -163,10 +164,11 @@ namespace FeiqLight
                     client.ReceiveTimeout = 45000; stream.ReadTimeout = 45000;
                     Packet remote = AuthenticateSecureClient(stream, peer.DeviceId, peer.Fingerprint, peer.DisplayName);
                     Upsert(remote, peer.Endpoint,true);
+                    lock(gate)if(offer.Canceled||offer.ActiveClients.Count>0)return;
                     SecureIdentity.WriteText(stream, "P\n" + Port);
                     SecureIdentity.WriteFrame(stream, Protocol.Encode(Next(), Login, Host, Protocol.GetFile | Protocol.Utf8,
                         number.ToString("x") + ":" + fileId.ToString("x") + ":" + offset.ToString("x") + ":", null, Settings.DeviceId, null, Security.Fingerprint));
-                    StreamOffer(client,stream,number+":"+fileId,o=>o.DeviceId==peer.DeviceId&&o.Fingerprint==peer.Fingerprint&&offset>=0&&offset<=o.Size,offset);
+                    StreamOffer(client,stream,number+":"+fileId,o=>o.DeviceId==peer.DeviceId&&o.Fingerprint==peer.Fingerprint&&offset>=0&&offset<=o.Size&&o.ActiveClients.Count==0,offset);
                 }
             }
             catch (Exception) { }
@@ -262,7 +264,7 @@ namespace FeiqLight
             catch(IOException) { ReportConnectionInterrupted(); return; }
             using(stream) {
                 RegisterConnectionFingerprint(client,SecureIdentity.RemoteFingerprint(stream));
-                client.ReceiveTimeout=45000;stream.ReadTimeout=45000;
+                client.ReceiveTimeout=45000;stream.ReadTimeout=45000;client.SendTimeout=45000;stream.WriteTimeout=45000;
                 Packet identity=AuthenticateSecureServer(stream);
                 if(identity==null)return;
                 RequestInput input=new RequestInput(client,stream);input.Begin(5000);
@@ -287,10 +289,11 @@ namespace FeiqLight
                                 if(rem>waitMs)waitMs=rem;
                             }
                             foreach(PendingDownload pd in pendingDownloads)if(pd.Claimed==0&&pd.DeviceId==packet.DeviceId&&pd.Fingerprint==fingerprint&&!pd.DirectFailed){
-                                double rem=120-(now-pd.CreatedAt).TotalMilliseconds;
+                                double rem=600-(now-pd.CreatedAt).TotalMilliseconds;
                                 if(rem>waitMs)waitMs=rem;
                             }
                         }
+                        lock(gate)if(pendingReleases.Values.Any(item=>item.DeviceId==packet.DeviceId&&item.Fingerprint==fingerprint))waitMs=0;
                         if(waitMs>0)Thread.Sleep((int)waitMs+5);
                         List<Pending> due=new List<Pending>();
                         lock(gate) {
@@ -339,6 +342,7 @@ namespace FeiqLight
                             }
                         }
                         List<PendingDownload> pulls=new List<PendingDownload>();
+                        SyncReleases(stream,packet.DeviceId,fingerprint);
                         lock(gate) {
                             foreach(PendingDownload pd in pendingDownloads)if(pd.Claimed==0&&pd.DeviceId==packet.DeviceId&&pd.Fingerprint==fingerprint)pulls.Add(pd);
                         }

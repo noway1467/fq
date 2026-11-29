@@ -36,7 +36,7 @@ namespace FeiqLight
             }
         }
 
-        private void StoreOfferCompletion(Offer offer, long version)
+        private void StoreOfferCompletion(Offer offer)
         {
             lock (gate)
             {
@@ -73,7 +73,8 @@ namespace FeiqLight
                     if (unflushedOfferCompletions == 1) offerFlushTimer.Change(CompletedOfferFlushDelay, Timeout.Infinite);
                 }
                 offer.Percent=100; offer.TransferState="对方已校验保存";
-                Transfer(offer, version, 100, "对方已校验保存");
+                long completedVersion = ++offer.ProgressVersion;
+                Transfer(offer, completedVersion, 100, "对方已校验保存");
                 if (unflushedOfferCompletions >= CompletedOfferFlushCount || offers.Values.All(IsOfferCompleted)) FlushOfferCompletions();
             }
         }
@@ -200,12 +201,30 @@ namespace FeiqLight
         {
             lock(gate) {
                 if(!disposed&&offers.TryGetValue(key,out offer)&&!offer.Canceled&&offer.Expires>=DateTime.UtcNow&&authorize(offer)) {
-                    version=++offer.ProgressVersion;offer.ActiveClients.Add(client);return true;
+                    version=++offer.ProgressVersion;offer.ActiveClients.Add(client);offer.ActiveStreams[client]=version;return true;
                 }
                 offer=null;version=0;return false;
             }
         }
-        private void EndOfferStream(Offer offer,TcpClient client) { if(offer!=null&&client!=null)lock(gate)offer.ActiveClients.Remove(client); }
+        private void EndOfferStream(Offer offer,TcpClient client) {
+            if(offer!=null&&client!=null)lock(gate){offer.ActiveClients.Remove(client);offer.ActiveStreams.Remove(client);}
+        }
+        private void InterruptedOfferStream(Offer offer,TcpClient client,long version)
+        {
+            lock(gate) {
+                EndOfferStream(offer,client);
+                if(offer.Canceled)return;
+                if(offer.ActiveStreams.Count>0) {
+                    if(offer.ProgressVersion==version)offer.ProgressVersion=offer.ActiveStreams.Values.Max();
+                    return;
+                }
+                Transfer(offer,version,offer.Percent,"传输中断或保存确认未送达");
+            }
+        }
+        internal static int StoredTimeoutMilliseconds(long size)
+        {
+            return (int)(45000 + Math.Min(555,Math.Max(0,size)/(8L*1024*1024))*1000);
+        }
 
         public bool HasActiveOutgoingTransfer(string peerId,long packet) {
             lock(gate)return offers.Any(item=>item.Value.Record.PeerId==peerId&&item.Value.Record.Packet==packet&&!item.Value.Canceled&&item.Value.ActiveClients.Count>0);
@@ -247,7 +266,7 @@ namespace FeiqLight
                 var handler = TransferChanged; if (!disposed && handler != null) handler(offer.Record, offer.FileId, percent, status, bytesPerSecond);
             }
         }
-        private void EndOffer(Offer offer, string state) { if(offer.TransferState != "已发送（非保存确认）"&&offer.TransferState!="对方已校验保存") Transfer(offer, ++offer.ProgressVersion, offer.Percent, state); }
+        private void EndOffer(Offer offer, string state) { if(!IsOfferCompleted(offer)) Transfer(offer, ++offer.ProgressVersion, offer.Percent, state); }
 
         private void StreamOffer(TcpClient client,SslStream stream,string key,Func<Offer,bool> authorize,long offset)
         {
@@ -264,6 +283,7 @@ namespace FeiqLight
                 throw new IOException("文件授权无效或已取消。");
             }
             try {
+                client.SendTimeout=45000;stream.WriteTimeout=45000;
                 FileInfo current=new FileInfo(offer.Path);if(!current.Exists||current.Length!=offer.Size||current.LastWriteTimeUtc!=offer.Modified)throw new IOException("源文件已改变。");
                 SecureIdentity.WriteText(stream,"OK\n"+offer.Size+"\n"+offer.Sha256);
                 long sent=offset;TransferRate rate=new TransferRate(offset);var timing=System.Diagnostics.Stopwatch.StartNew();
@@ -281,13 +301,14 @@ namespace FeiqLight
                     }
                 }
                 stream.Flush();Transfer(offer,version,100,FileTransferState.AwaitingSave);
+                client.ReceiveTimeout=StoredTimeoutMilliseconds(offer.Size);stream.ReadTimeout=client.ReceiveTimeout;
                 if(SecureIdentity.ReadText(stream,128)=="STORED\n"+offer.Sha256){
-                    try{StoreOfferCompletion(offer,version);}
+                    try{StoreOfferCompletion(offer);}
                     catch(IOException error){Report("文件完成状态保存失败："+error.Message);throw;}
                     catch(UnauthorizedAccessException error){Report("文件完成状态保存失败："+error.Message);throw new IOException("文件完成确认无法落盘。",error);}
                 } else throw new IOException("文件保存确认边界无效。");
-            }catch(IOException){Transfer(offer,version,offer.Percent,"传输中断或保存确认未送达");throw;}
-            catch(ObjectDisposedException){Transfer(offer,version,offer.Percent,"传输中断或保存确认未送达");throw;}
+            }catch(IOException){InterruptedOfferStream(offer,client,version);throw;}
+            catch(ObjectDisposedException){InterruptedOfferStream(offer,client,version);throw;}
             finally {EndOfferStream(offer,client);}
         }
     }

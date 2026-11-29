@@ -397,7 +397,7 @@ public final class FileFeaturesTest {
                 assertEquals("已拒绝",stored.state);assertTrue(stored.text.endsWith("[附件已拒绝]"));assertEquals(1,stored.files.size());assertEquals(0,stored.files.get(0).id);
                 assertFalse(part.exists());assertArrayEquals(new byte[]{1,2,3},Files.readAllBytes(saved.toPath()));assertEquals("已保存",service.progress(peer.id(),message.number,0,false).state);
                 assertEquals("已拒绝",service.progress(peer.id(),message.number,1,false).state);assertEquals(0,service.progress(peer.id(),message.number,1,false).percent);
-                assertTrue(errors.toString(),errors.stream().anyMatch(text->text.contains("已本地拒收")&&text.contains("拒绝通知未送达")));
+                assertTrue(errors.toString(),errors.stream().anyMatch(text->text.contains("已本地拒收")&&(text.contains("连接后")||text.contains("无法排队")||text.contains("自动同步"))));
                 assertTrue(((Map<?,?>)field(service,"waiting")).isEmpty());
             } finally {if(local!=null)local.close();controller.destroy();}
         }

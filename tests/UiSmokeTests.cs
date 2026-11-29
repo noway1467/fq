@@ -293,10 +293,13 @@ namespace FeiqLight.Tests
                     LocalStore store=new LocalStore(folder);string history=Directory.GetFiles(folder,"history-*.jsonl").Single();byte[] before=File.ReadAllBytes(history);
                     AppSettings settings=new AppSettings {Nickname="接收方",Notifications=false,AutoReceiveFiles=true,ReceiveFolder=folder,Conversations=new[]{new SavedConversation {Endpoint=peer.Endpoint.ToString(),Login=peer.Login,Host=peer.Host,Nickname=peer.Nickname,Hidden=true,Preview="更新的预览",Unread=4,MessageUtcTicks=DateTime.UtcNow.Ticks}}};
                     using(LanService network=new LanService(settings,Port(),true,"persisted-receiver"))
+                    using(var source=new TlsFilePeer(Path.Combine(folder,"tls-fixture"),peer.Endpoint,network))
                     using(MainForm main=new MainForm(network,store))
                     {
+                        peer.ConversationId=peer.Id;peer.DeviceId=source.Peer.DeviceId;peer.Fingerprint=source.Peer.Fingerprint;
+                        network.Security.EnsureTrusted(peer.DeviceId,peer.Fingerprint,peer.Nickname);
                         typeof(MainForm).GetMethod("PrepareNetworkCallbacks",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(main,null);network.Start();main.NetworkStarted();int delivered=0;network.MessageReceived+=m=>Interlocked.Increment(ref delivered);
-                        byte[] bytes=Protocol.Encode(42,peer.Login,peer.Host,Protocol.SendMessage|Protocol.SendCheck|Protocol.FileAttach|Protocol.Utf8,"",Protocol.FileList(new[]{new Attachment {Id=0,Name="same.txt",Size=7,Modified=1}}));
+                        byte[] bytes=Protocol.Encode(42,peer.Login,peer.Host,Protocol.SendMessage|Protocol.SendCheck|Protocol.FileAttach|Protocol.Utf8,"",Protocol.FileList(new[]{new Attachment {Id=0,Name="same.txt",Size=7,Modified=1}}),peer.DeviceId,null,peer.Fingerprint);
                         for(int round=1;round<=2;round++)
                         {
                             Packet packet;Check(Protocol.TryParse(bytes,out packet),"测试邀请编码无效");
@@ -422,6 +425,7 @@ namespace FeiqLight.Tests
                             Task hold = Task.Run(() => { long offset;using (TcpClient connection = server.AcceptTcpClient())using(Stream stream=sourcePeer.Open(connection,file,out offset)){stream.Write(new byte[32],0,32);release.Wait(30000);} });
                             try
                             {
+                                receiver.Security.EnsureTrusted(sourcePeer.Peer.DeviceId,sourcePeer.Peer.Fingerprint,sourcePeer.Peer.Nickname);
                                 var packet=new Packet{Number=42,Login=sourcePeer.Peer.Login,Host=sourcePeer.Peer.Host,DeviceId=sourcePeer.Peer.DeviceId,Fingerprint=sourcePeer.Peer.Fingerprint,Command=Protocol.SendMessage|Protocol.FileAttach|Protocol.Utf8,Body="取消测试",Extra=Protocol.FileList(new[]{file})};
                                 typeof(LanService).GetMethod("Handle",BindingFlags.NonPublic|BindingFlags.Instance).Invoke(receiver,new object[]{packet,sourcePeer.Peer.Endpoint,true});
                                 Pump(() => Directory.Exists(cancelledFolder) && Directory.GetFiles(cancelledFolder, "*.part").Length == 1, "自动接收未连接停滞测试服务器");
@@ -1058,6 +1062,7 @@ namespace FeiqLight.Tests
                 using(MainForm window=new MainForm(restarted,store))
                 {
                     restarted.ConfigureSecurity(store.Root,(name,code)=>true);restarted.Start();window.Show();window.NetworkStarted();Application.DoEvents();
+                    restarted.HeartbeatIdle=TimeSpan.FromMilliseconds(200);restarted.HeartbeatRetry=TimeSpan.FromMilliseconds(200);restarted.IdleMisses=1;restarted.VerifyMisses=1;
                     ConversationList list=Find<ConversationList>(window,"会话列表");
                     Check(list.Items.Count==1,"重启后离线联系人丢失");Check(!list.Items[0].Peer.Online,"历史联系人被当成在线");
                     Check(list.Items[0].Preview.Contains("仍可找到")&&list.Items[0].Unread==1,"预览/未读没有恢复");
@@ -1779,6 +1784,7 @@ namespace FeiqLight.Tests
                         Peer peer = a.Peers.Single(p => p.Login == "ui-b"); mainA.OpenChat(peer);
                         b.Settings.Nickname = "新昵称 B"; b.Refresh();
                         Pump(() => Find<Label>(chatA, "聊天联系人昵称").Text == "新昵称 B", "改名未刷新聊天抬头");
+                        a.HeartbeatIdle=TimeSpan.FromMilliseconds(200);a.HeartbeatRetry=TimeSpan.FromMilliseconds(200);a.IdleMisses=1;a.VerifyMisses=1;
                         b.Dispose(); Pump(() => !peer.Online && Find<Label>(chatA, "聊天联系人状态").Text == "离线 · TLS 加密", "离线未刷新聊天抬头");
                         chatA.Close(); mainA.OpenChat(peer);
                         Check(Find<Label>(chatA, "聊天联系人状态").Text == "离线 · TLS 加密" && Find<Label>(chatA, "聊天联系人昵称").Text == peer.Nickname, "恢复会话显示旧资料");

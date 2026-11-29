@@ -37,12 +37,33 @@ public static class AndroidInteropHost
         using (LanService node = new LanService(new AppSettings { Avatar = "builtin:15", Nickname = "Windows 测试👩🏽‍💻", Group = "互通验证", ReceiveFolder = Path.Combine(args[1], "received") }, Int32.Parse(args[0]), true, "windows-test"))
         {
             int outgoingRate=0;node.TransferChanged+=(record,id,percent,state,rate)=>{if(rate>0)Interlocked.Exchange(ref outgoingRate,1);};
+            ChatRecord cancelControl=null,rejectControl=null;int savedConfirmation=0,unexpectedInterruption=0;
+            node.TransferChanged+=(record,id,percent,state,rate)=>{
+                if(record.Text.StartsWith("Windows→安卓：",StringComparison.Ordinal)) {
+                    if(state=="对方已校验保存")Interlocked.Exchange(ref savedConfirmation,1);
+                    if(state=="传输中断或保存确认未送达")Interlocked.Exchange(ref unexpectedInterruption,1);
+                }
+                if(rejectControl!=null&&record.Packet==rejectControl.Packet&&state=="对方已拒绝")File.WriteAllText(Path.Combine(args[1],"reject-control-ok"),"OK");
+            };
             node.Error+=text=>Console.Error.WriteLine("NOTICE "+text);
             node.ConfigureSecurity(Path.Combine(args[1],"windows-security"),(name,code)=>true);
             node.MessageReceived += async message =>
             {
                 try
                 {
+                    if(message.Record.Text=="REQUEST_CANCEL_CONTROL") {cancelControl=node.SendMessage(message.Peer,"CANCEL_CONTROL",new[]{source});return;}
+                    if(message.Record.Text=="CANCEL_CONTROL_START") {
+                        message.Peer.Endpoint=new IPEndPoint(IPAddress.Loopback,1);
+                        node.CancelOutgoing(message.Peer.Id,cancelControl.Packet,"未确认送达",true);return;
+                    }
+                    if(message.Record.Text=="REQUEST_REJECT_CONTROL") {rejectControl=node.SendMessage(message.Peer,"REJECT_CONTROL",new[]{source,source});return;}
+                    if(message.Record.Text=="REJECT_CONTROL_START") {
+                        await System.Threading.Tasks.Task.Delay(300);
+                        typeof(LanService).GetMethod("SyncPeer",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).Invoke(node,new object[]{message.Peer});return;
+                    }
+                    if(message.Record.Text=="ANDROID_REJECT_CONTROL") {
+                        message.Peer.Endpoint=new IPEndPoint(IPAddress.Loopback,1);node.RejectFiles(message.Peer,message.Record.Packet);return;
+                    }
                     if (message.Record.Text == "0") { if(message.Peer.Avatar!="builtin:5")throw new Exception("Android 内置头像未同步");node.SendMessage(message.Peer, "IDLE_ECHO:0", null); return; }
                     if (message.Record.Text == "REQUEST_AVATAR_IMAGE") { node.Settings.Avatar=avatarImage;node.Refresh();node.SendMessage(message.Peer,"AVATAR_IMAGE_READY",null);return; }
                     if (message.Record.Text == "VERIFY_AVATAR_IMAGE") { if(message.Peer.Avatar!=avatarImage)throw new Exception("Android 图片头像未同步");node.SendMessage(message.Peer,"AVATAR_IMAGE_OK",null);return; }
@@ -57,6 +78,7 @@ public static class AndroidInteropHost
                     if (message.Record.Text == "ANDROID_COMPLETE")
                     {
                         if (!received) throw new Exception("尚未收到安卓文件");
+                        if(savedConfirmation==0||unexpectedInterruption!=0)throw new Exception("高频同步时保存确认丢失或误报中断");
                         if(size>64L*1024*1024&&Interlocked.CompareExchange(ref outgoingRate,0,0)==0)throw new Exception("Windows 发送缺少实际速率");
                         node.SendMessage(message.Peer, "WINDOWS_COMPLETE", null); complete.Set(); return;
                     }

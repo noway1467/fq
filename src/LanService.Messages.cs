@@ -56,6 +56,18 @@ namespace FeiqLight
             if (!discovery && !(secure && (packet.Mode == Protocol.SendMessage || packet.Mode == Protocol.ReleaseFiles))) return;
             if (packet.Mode == Protocol.ReleaseFiles)
             {
+                if(!Security.IsTrusted(packet.DeviceId,packet.Fingerprint))return;
+                if((packet.Body??"").StartsWith("stored:",StringComparison.Ordinal)) {
+                    string[] fields=packet.Body.Substring(7).Split(':');long number;int id;
+                    if(fields.Length!=3||!Int64.TryParse(fields[0],NumberStyles.None,CultureInfo.InvariantCulture,out number)||number<=0
+                        ||!Int32.TryParse(fields[1],NumberStyles.None,CultureInfo.InvariantCulture,out id)||id<0||!SecureIdentity.ValidFingerprint(fields[2]))return;
+                    lock(gate) {
+                        Offer offer;
+                        if(offers.TryGetValue(number+":"+id,out offer)&&!offer.Canceled&&offer.DeviceId==packet.DeviceId&&offer.Fingerprint==packet.Fingerprint&&offer.Sha256==fields[2])
+                            StoreOfferCompletion(offer);
+                    }
+                    return;
+                }
                 long messageId;
                 if ((packet.Body ?? "").StartsWith("cancel:", StringComparison.Ordinal))
                 {
@@ -139,7 +151,8 @@ namespace FeiqLight
                 if(onlyUndelivered&&knownState=="已送达")return false;
                 if(onlyUndelivered&&item==null&&(!IsUnconfirmedState(effectiveState)||active))return false;
                 if(item==null&&selected.Count==0)return false;
-                if (notify && !onlyUndelivered && selected.Count > 0 && (active || effectiveState == "已送达" || selected.Any(o => o.Value.Percent > 0) || item != null && item.Transmitting != 0))
+                if (notify && !onlyUndelivered && selected.Count > 0 && (active || effectiveState == "已送达" || selected.Any(o => o.Value.Percent > 0)
+                    || item != null && (item.Transmitting != 0||item.Attempts>0)||IsUnconfirmedState(effectiveState)))
                 {
                     Peer target = item != null ? item.Peer : peers.Values.FirstOrDefault(p => p.Id == peerId);
                     if (target != null) {
@@ -171,8 +184,7 @@ namespace FeiqLight
             if(notify&&updateRecordState&&stateRecord!=null)NotifyDelivery(stateRecord);
             if (cancelPeer != null)
             {
-                Peer target = cancelPeer;
-                Task.Run(() => { try { SendReleaseFiles(target, "cancel:" + packet.ToString(CultureInfo.InvariantCulture)); } catch (Exception) { /* 拉取的 REVOKED 终态兜底通知丢失。 */ } });
+                QueueRelease(cancelPeer,"cancel:"+packet.ToString(CultureInfo.InvariantCulture));
             }
             return true;
         }
