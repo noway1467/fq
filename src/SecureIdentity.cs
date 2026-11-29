@@ -94,7 +94,7 @@ namespace FeiqLight
             }
             return true;
         }
-        public void Forget(string id)
+        public string Forget(string id)
         {
             string fingerprint;
             lock (gate)
@@ -105,6 +105,7 @@ namespace FeiqLight
                 AtomicBytes(Path.Combine(root, "trusted-devices.json"), Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(next))); trusted = next;
             }
             Action<string> revoked=TrustRevoked;if(fingerprint!=null&&revoked!=null)revoked(fingerprint);
+            return fingerprint;
         }
         public void CancelConfirmations(){lock(gate)revision++;}
         private readonly Dictionary<int, Action<TcpClient>> reverseListeners = new Dictionary<int, Action<TcpClient>>();

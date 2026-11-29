@@ -279,7 +279,9 @@ public final class PhoneRemoteTest {
     }
     @Test public void portBoundariesAndTextSelectionDoNotTruncateUnicode(){
         assertEquals(2427,PhoneRemoteAccess.portFor(2425));assertEquals(65532,PhoneRemoteAccess.portFor(65534));assertEquals(65533,PhoneRemoteAccess.portFor(65535));
-        assertEquals("a中文😀b",RemoteInputService.replaceSelection("ab",1,1,"中文😀"));assertEquals("a替换d",RemoteInputService.replaceSelection("abcd",3,1,"替换"));assertEquals("abc\n下一行",RemoteInputService.replaceSelection("abc",-1,-1,"\n下一行"));
+        StringBuilder input=new StringBuilder("ab");assertEquals(5,RemoteInputService.replaceSelection(input,1,1,"中文😀"));assertEquals("a中文😀b",input.toString());
+        input=new StringBuilder("abcd");assertEquals(3,RemoteInputService.replaceSelection(input,3,1,"替换"));assertEquals("a替换d",input.toString());
+        for(int[] range:new int[][]{{-1,-1},{1,8},{9,8}}){input=new StringBuilder("abc");assertEquals(7,RemoteInputService.replaceSelection(input,range[0],range[1],"\n下一行"));assertEquals("abc\n下一行",input.toString());}
         assertTrue(RemoteInputService.protectedPackage("com.android.settings"));assertTrue(RemoteInputService.protectedPackage("com.android.permissioncontroller"));assertTrue(RemoteInputService.protectedPackage("org.feiqlight.android"));assertFalse(RemoteInputService.protectedPackage("org.example.notes"));
     }
     @Test public void phoneScreenHasStopAndDoesNotStartCaptureWithoutUserAction(){

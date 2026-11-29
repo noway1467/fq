@@ -49,7 +49,7 @@ final class PhoneRemoteAccess implements AutoCloseable {
     String address(){synchronized(gate){return valid()?address:"";}}
     private boolean valid(){return !closed&&!token.isEmpty()&&System.nanoTime()-last<30000000000L;}
     void expire(){boolean expired; synchronized(gate){expired=!token.isEmpty()&&!valid();if(expired){token="";epoch++;http.disconnectRemoteClients();}}if(expired)backend.disconnected();}
-    void forget()throws IOException{synchronized(gate){pairings.clear();epoch++;token="";pending=false;codeUsed=true;http.disconnectRemoteClients();}backend.disconnected();}
+    void forget()throws IOException{synchronized(gate){pairings.clearScope(true);epoch++;token="";pending=false;codeUsed=true;http.disconnectRemoteClients();}backend.disconnected();}
     private static JSONObject json(ToolsHttp.Request request)throws Exception{
         if(!request.header("Content-Type").startsWith("application/json"))throw new ToolsHttp.Failure(400,"请求格式错误");
         return new JSONObject(new String(request.body,StandardCharsets.UTF_8));
@@ -71,6 +71,7 @@ final class PhoneRemoteAccess implements AutoCloseable {
             long now=System.nanoTime();if(now-attemptTime>=60000000000L){attemptTime=now;attempts=0;}
             if(++attempts>8)throw new ToolsHttp.Failure(429,"尝试过多，请一分钟后重试");
             if(closed)throw new ToolsHttp.Failure(403,"远控已停止");
+            request.requireCurrentTrust(security);
             if(!data.optString("mode").equals("remote"))throw new ToolsHttp.Failure(403,"此端口仅供手机远控");
             if(reconnect){if(!request.header("X-FQ-Reconnect").equals("1"))throw new ToolsHttp.Failure(403,"请求校验失败");if(!pairings.contains(remembered,request.pairScope("phone-remote")))throw new ToolsHttp.Failure(401,"请先输入连接码配对");}
             else if(codeUsed||now-created>=600000000000L||!code.equals(data.optString("code")))throw new ToolsHttp.Failure(403,"连接码错误或过期");
@@ -84,6 +85,7 @@ final class PhoneRemoteAccess implements AutoCloseable {
             int approval=trusted?1:backend.confirm(request.address);if(approval==0)throw new ToolsHttp.Failure(403,"手机未同意本次控制");
             synchronized(gate){
                 if(closed||epoch!=version)throw new ToolsHttp.Failure(403,"远控已停止");
+                request.requireCurrentTrust(security);
                 remembered=pairings.remember(remembered,request.pairScope("phone-remote"));if(approval==2)pairings.allowAlways(remembered);token=SharedFiles.random(32);address=request.address;fingerprint=request.fingerprint;last=System.nanoTime();
                 response.json(new JSONObject().put("token",token).put("mode","remote").toString(),"Set-Cookie: fq_phone="+token+"; Path=/; HttpOnly; SameSite=Strict\r\nSet-Cookie: "+pairName()+"="+remembered+"; Path=/; HttpOnly; SameSite=Strict; Max-Age=7776000\r\n");
             }

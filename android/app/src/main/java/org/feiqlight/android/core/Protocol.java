@@ -34,6 +34,7 @@ public final class Protocol {
         public boolean reverseConnections;
         public boolean batchFiles;
         public String login, host, body, extra, deviceId, avatar, fingerprint;
+        String avatarDigest;
         public int mode() { return command & 255; }
     }
     public static final class Attachment {
@@ -143,6 +144,7 @@ public final class Protocol {
             for(int i=2;i<content.length;i++) if(content[i].startsWith("FQAV=")) p.avatar=normalizeAvatar(content[i].substring(5));
             for(int i=2;i<content.length;i++) if(content[i].startsWith("FQSEC=")) {String value=content[i].substring(6);if(value.matches("[0-9a-f]{64}"))p.fingerprint=value;}
             for(int index=2;index<content.length;index++) {
+                if(content[index].startsWith("FQAVH=")&&content[index].substring(6).matches("[0-9a-f]{64}"))p.avatarDigest=content[index].substring(6);
                 if(!content[index].startsWith("FQPORT="))continue;
                 String digits=content[index].substring(7);
                 if(!asciiNumber(digits,false))continue;

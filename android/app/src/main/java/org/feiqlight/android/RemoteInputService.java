@@ -19,9 +19,10 @@ public final class RemoteInputService extends AccessibilityService {
     @Override public void onAccessibilityEvent(AccessibilityEvent event){}
     @Override public void onInterrupt(){PhoneRemoteService.stopActive();}
     @Override public void onDestroy(){if(instance==this)instance=null;PhoneRemoteService.stopActive();super.onDestroy();}
-    static String replaceSelection(String original,int start,int end,String text){
+    static int replaceSelection(StringBuilder original,int start,int end,String text){
         if(start<0||end<0||start>original.length()||end>original.length())start=end=original.length();
-        return original.substring(0,Math.min(start,end))+text+original.substring(Math.max(start,end));
+        int insert=Math.min(start,end);
+        original.replace(insert,Math.max(start,end),text);return insert+text.length();
     }
     static boolean protectedPackage(String name){return name==null||name.equals("org.feiqlight.android")||name.contains("settings")||name.contains("permissioncontroller")||name.contains("packageinstaller")||name.equals("com.android.systemui");}
     static void execute(JSONObject data,int width,int height,BooleanSupplier authorized)throws Exception{
@@ -65,10 +66,11 @@ public final class RemoteInputService extends AccessibilityService {
                 if(!type.equals("text"))throw new ToolsHttp.Failure(400,"不支持的手机操作");
                 String text=data.getString("text");if(text.length()>4000)throw new ToolsHttp.Failure(400,"输入文字过长");
                 String original=focus.getText()==null?"":focus.getText().toString();if(original.length()>64000)throw new ToolsHttp.Failure(409,"输入框内容过长，请在手机处理");
-                int start=focus.getTextSelectionStart(),end=focus.getTextSelectionEnd();String next=replaceSelection(original,start,end,text);
-                Bundle args=new Bundle();args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,next);
+                StringBuilder next=new StringBuilder(original);
+                int caret=replaceSelection(next,focus.getTextSelectionStart(),focus.getTextSelectionEnd(),text);
+                Bundle args=new Bundle();args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,next.toString());
                 boolean done=authorized.getAsBoolean()&&focus.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,args);
-                if(done){int caret=(start<0||end<0?original.length():Math.min(start,end))+text.length();Bundle selection=new Bundle();selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT,caret);selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT,caret);focus.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION,selection);}
+                if(done&&authorized.getAsBoolean()){Bundle selection=new Bundle();selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT,caret);selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT,caret);focus.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION,selection);}
                 result.complete(done);
             }finally{focus.recycle();}
         }finally{root.recycle();}

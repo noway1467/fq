@@ -86,8 +86,8 @@ public final class ChatService extends Service {
     void forgetSecurity(LanNode.Peer peer){
         queue(()->{
             try{
-                requireNode().forgetSecurity(peer);
-                new ToolsPairings(this).forgetFingerprint(peer.fingerprint);
+                String revoked=requireNode().forgetSecurity(peer);
+                if(revoked!=null)new ToolsPairings(this).forgetFingerprint(revoked);
                 main.post(()->{
                     gateways.removeIf(ToolsGateway::isClosed);
                 });

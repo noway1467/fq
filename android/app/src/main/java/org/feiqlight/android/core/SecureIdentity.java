@@ -81,7 +81,7 @@ public final class SecureIdentity {
         synchronized(this){if(version!=revision)throw new TrustException("配对期间网络或信任已变化，请重新操作");if(trusted.containsKey(id)&&!value.equals(trusted.getProperty(id)))throw new TrustException("配对期间设备身份发生变化");Properties next=new Properties();next.putAll(trusted);next.setProperty(id,value);saveTrusted(next);}
         return true;
     }
-    public void forget(String id)throws IOException{String value;synchronized(this){revision++;value=trusted.getProperty(id);Properties next=new Properties();next.putAll(trusted);next.remove(id);saveTrusted(next);}if(value!=null)for(java.util.function.Consumer<String> observer:revocations)observer.accept(value);}
+    public String forget(String id)throws IOException{String value;synchronized(this){revision++;value=trusted.getProperty(id);Properties next=new Properties();next.putAll(trusted);next.remove(id);saveTrusted(next);}if(value!=null)for(java.util.function.Consumer<String> observer:revocations)observer.accept(value);return value;}
     public synchronized void cancelConfirmations(){revision++;}
     private final Map<Integer,java.util.function.Consumer<Socket>> reverseListeners=new HashMap<>();
     synchronized void registerReverseListener(int port,java.util.function.Consumer<Socket> accept){if(reverseListeners.putIfAbsent(port,accept)!=null)throw new IllegalStateException("端口已注册");}

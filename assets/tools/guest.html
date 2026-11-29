@@ -19,7 +19,6 @@
             <h1>临时传输</h1>
             <span class="mode-badge">局域网直传</span>
           </div>
-          <p>飞Q · 免安装扫码直传</p>
         </div>
       </div>
       <button id="qr-toggle" class="tool-btn" type="button" aria-expanded="false">
@@ -33,17 +32,12 @@
         <span class="dot" aria-hidden="true"></span>
         <span id="session">正在连接…</span>
       </div>
-      <p class="security">
-        <svg class="inline-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>
-        <span>HTTP 局域网明文 · 仅传非敏感内容</span>
-      </p>
     </div>
 
     <section id="qr-panel" class="qr-card" hidden>
       <div class="qr-frame">
         <canvas id="qr" aria-label="临时传输链接二维码"></canvas>
       </div>
-      <p class="qr-tip">扫码打开临时传输页</p>
       <div class="qr-actions">
         <code id="qr-link" class="qr-link"></code>
         <button id="copy" class="primary" type="button">复制链接</button>
@@ -54,16 +48,19 @@
       <div class="section-title">
         <div class="section-heading">
           <h2 id="files-title">对方分享的文件</h2>
+          <span id="count" class="count-pill">读取中…</span>
         </div>
         <div class="section-actions">
-          <span id="count" class="count-pill">读取中…</span>
-          <a id="download-all" class="download" hidden>下载全部</a>
+          <a id="download-all" class="download action-compact" hidden>下载全部</a>
         </div>
       </div>
-      <p id="archive-hint" class="archive-hint" hidden>打包下载最多 1000 个文件、单包小于 4 GiB；较大内容请分目录或逐件下载。</p>
+      <p id="archive-hint" class="archive-hint" hidden>单包上限 1000 个文件 / 4 GiB</p>
       <div id="download-filter" class="download-filter" hidden>
-        <label for="download-search">搜索分享文件</label>
-        <input id="download-search" type="search" placeholder="按文件名或相对路径搜索" autocomplete="off">
+        <label class="sr-only" for="download-search">搜索分享文件</label>
+        <div class="search-field">
+          <svg class="search-glyph" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L20 20"/></svg>
+          <input id="download-search" type="search" placeholder="搜索文件名或路径…" autocomplete="off">
+        </div>
       </div>
       <div id="directory-downloads" class="directories" aria-label="可下载的文件夹" hidden></div>
       <div id="downloads" class="files">
@@ -76,7 +73,7 @@
         <div class="section-heading">
           <h2 id="upload-title">发送给对方</h2>
         </div>
-        <span id="upload-quota" class="quota-pill">正在读取接收上限</span>
+        <span id="upload-quota" class="quota-pill">正在读取上限</span>
       </div>
       <div class="upload-body">
         <label id="drop" tabindex="0">
@@ -84,10 +81,11 @@
             <svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
           </span>
           <strong>选择文件或拖放到这里</strong>
-          <span>分块上传 · 中断可续传</span>
           <input id="picker" type="file" multiple hidden>
         </label>
-        <button id="choose-folder" class="soft" type="button" hidden>选择文件夹（保留目录）</button>
+        <div class="upload-tools">
+          <button id="choose-folder" class="soft" type="button" hidden>选择文件夹</button>
+        </div>
         <input id="folder-picker" type="file" webkitdirectory multiple hidden>
         <div id="upload-summary" class="upload-summary" hidden aria-live="polite">
           <div class="summary-values">
@@ -95,7 +93,7 @@
             <span id="upload-saved">已保存件数：0 / 0</span>
           </div>
           <progress id="upload-total" max="1" value="0" aria-label="服务端已确认的上传字节"></progress>
-          <button id="cancel-queued" class="danger" type="button" disabled>取消全部未开始</button>
+          <button id="cancel-queued" class="danger action-compact" type="button" disabled>取消全部未开始</button>
         </div>
         <div id="uploads" class="files upload-list"></div>
       </div>
@@ -104,21 +102,19 @@
     <section id="text-transfer" class="panel-card" hidden aria-labelledby="text-title">
       <div class="section-title">
         <h2 id="text-title">文本互传</h2>
-        <span class="section-sub">只保留本次会话，结束自动清空</span>
       </div>
       <div class="text-body">
-        <label for="text-draft">发送纯文本给对方</label>
-        <textarea id="text-draft" rows="3" autocomplete="off" spellcheck="false" placeholder="输入或手动粘贴文本"></textarea>
+        <label class="sr-only" for="text-draft">发送纯文本给对方</label>
+        <textarea id="text-draft" rows="3" autocomplete="off" spellcheck="false" placeholder="输入或粘贴要发送的文本…"></textarea>
         <div class="text-actions">
           <span id="text-size" class="section-sub">0 / 4096 UTF-8 字节</span>
-          <button id="text-send" class="primary" type="button">发送文本</button>
+          <button id="text-send" class="primary action-compact" type="button">发送文本</button>
         </div>
         <p id="text-status" role="status" aria-live="polite"></p>
-        <h3>对方发布的文本</h3>
-        <div id="text-received" class="text-list"><p class="text-empty">等待对方发布文本</p></div>
-        <h3>我已发送给对方</h3>
-        <div id="text-sent" class="text-list"><p class="text-empty">尚未发送文本</p></div>
-        <p class="section-sub">每方向最多 64 条 / 128 KiB；访客之间看不到彼此投递的文本。</p>
+        <h3>对方发布</h3>
+        <div id="text-received" class="text-list"><p class="text-empty">暂无</p></div>
+        <h3>我已发送</h3>
+        <div id="text-sent" class="text-list"><p class="text-empty">暂无</p></div>
       </div>
     </section>
 

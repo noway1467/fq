@@ -227,7 +227,7 @@ namespace FeiqLight
         private readonly Font monoFont = new Font("Consolas", 9.5F);
         private readonly Panel headerStrip = new BufferedCanvas();
         private readonly StatusChip statusChip = new StatusChip();
-        private readonly Label headerHint = Theme.Label("浏览器扫码或打开链接即可收发 · HTTP 明文仅限可信局域网", Theme.Small, Theme.Muted);
+        private readonly Label headerHint = Theme.Label("局域网 HTTP 直传 · 仅传非敏感内容", Theme.Small, Theme.Muted);
         private readonly Panel workspace = new BufferedCanvas();
         private readonly RoundedPanel filesPane = new RoundedPanel { Radius = 12, Border = Color.Empty };
         private readonly Panel filesHeader = new BufferedCanvas();
@@ -241,7 +241,7 @@ namespace FeiqLight
         private readonly Label linkCaption = Theme.Label("访问链接 · HTTP 局域网直连", Theme.Small, Theme.Muted);
         private readonly RoundedPanel linkFieldWrap = new RoundedPanel { Radius = 8, Border = Color.Empty };
         private readonly TextBox linkBox = new TextBox { ReadOnly = true, BorderStyle = BorderStyle.None };
-        private readonly ToggleSwitch upload = new ToggleSwitch { Text = "允许对方向我发送文件", AccessibleName = "允许浏览器上传", Description = "保存至接收目录 · 限 1000 个文件 / 100 GiB", Checked = false };
+        private readonly ToggleSwitch upload = new ToggleSwitch { Text = "允许对方向我发送文件", AccessibleName = "允许浏览器上传", Description = "限 1000 个文件 / 100 GiB", Checked = false };
         private readonly ToggleSwitch allowText = new ToggleSwitch { Text = "允许文本互传", AccessibleName = "允许文本互传", Checked = false };
         private readonly Label netTitle = Theme.Label("局域网地址", Theme.Section, Theme.Ink);
         private readonly AddressPicker addressPicker;
@@ -867,22 +867,7 @@ namespace FeiqLight
             Rectangle titleRect = new Rectangle((int)(24 * scale), (int)startY, textWidth, titleH + 2);
             TextRenderer.DrawText(g, "暂无待分享文件", Theme.Section, titleRect, Theme.Ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.NoPrefix);
             Rectangle subRect = new Rectangle((int)(24 * scale), titleRect.Bottom + (int)gapBetweenText, textWidth, subH + 4);
-            TextRenderer.DrawText(g, "点击添加或拖入文件（也可仅开启接收）", Theme.Small, subRect, Theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
-        }
-
-        private static void KindColors(string kind, out Color fill, out Color ink)
-        {
-            bool dark = Theme.Dark;
-            switch (kind)
-            {
-                case "image": fill = dark ? Color.FromArgb(61, 26, 44) : Color.FromArgb(252, 231, 243); ink = dark ? Color.FromArgb(249, 168, 212) : Color.FromArgb(190, 24, 93); break;
-                case "video": fill = dark ? Color.FromArgb(43, 33, 69) : Color.FromArgb(237, 233, 254); ink = dark ? Color.FromArgb(196, 181, 253) : Color.FromArgb(109, 40, 217); break;
-                case "audio": fill = dark ? Color.FromArgb(18, 53, 41) : Color.FromArgb(209, 250, 229); ink = dark ? Color.FromArgb(110, 231, 183) : Color.FromArgb(4, 120, 87); break;
-                case "archive": fill = dark ? Color.FromArgb(60, 34, 17) : Color.FromArgb(255, 237, 213); ink = dark ? Color.FromArgb(253, 186, 116) : Color.FromArgb(194, 65, 12); break;
-                case "doc": fill = dark ? Color.FromArgb(21, 49, 68) : Color.FromArgb(224, 242, 254); ink = dark ? Color.FromArgb(125, 211, 252) : Color.FromArgb(3, 105, 161); break;
-                case "app": fill = dark ? Color.FromArgb(22, 51, 34) : Color.FromArgb(220, 252, 231); ink = dark ? Color.FromArgb(134, 239, 172) : Color.FromArgb(21, 128, 61); break;
-                default: fill = Theme.Sky; ink = Theme.OnPrimaryContainer; break;
-            }
+            TextRenderer.DrawText(g, "点击或拖入文件（也可仅开启接收）", Theme.Small, subRect, Theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
         }
 
         private void DrawFileItem(object sender, DrawItemEventArgs e)
@@ -901,12 +886,8 @@ namespace FeiqLight
                 using (Brush fill = new SolidBrush(Theme.Sky)) e.Graphics.FillPath(fill, path);
             }
 
-            Color badgeFill, badgeInk;
-            KindColors(entry.Kind, out badgeFill, out badgeInk);
-            RectangleF badge = new RectangleF(e.Bounds.Left + 8F * scale, e.Bounds.Top + (e.Bounds.Height - 34F * scale) / 2F, 34F * scale, 34F * scale);
-            using (GraphicsPath badgePath = Theme.RoundedF(badge, 8F * scale))
-            using (Brush fill = new SolidBrush(badgeFill)) e.Graphics.FillPath(fill, badgePath);
-            TextRenderer.DrawText(e.Graphics, entry.Extension, Theme.Small, Rectangle.Round(badge), badgeInk, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+            Rectangle badge = new Rectangle(e.Bounds.Left + (int)Math.Round(8 * scale), e.Bounds.Top + (e.Bounds.Height - (int)Math.Round(36 * scale)) / 2, (int)Math.Round(36 * scale), (int)Math.Round(36 * scale));
+            Theme.DrawFileBadge(e.Graphics, badge, entry.Name, scale);
 
             int sizeWidth = (int)(74 * scale);
             int textLeft = (int)(badge.Right + 12F * scale);

@@ -13,6 +13,7 @@ namespace FeiqLight
         public string Login;
         public string DeviceId;
         public string Avatar;
+        internal string AvatarDigest;
         public string Fingerprint;
         public bool ReverseConnections;
         public bool BatchFiles;
@@ -140,6 +141,7 @@ namespace FeiqLight
             for(int i = 2; i < body.Length; i++) if(body[i].StartsWith("FQAV=", StringComparison.Ordinal)) packet.Avatar = NormalizeAvatar(body[i].Substring(5));
             for(int i = 2; i < body.Length; i++) if(body[i].StartsWith("FQSEC=", StringComparison.Ordinal)) { string value=body[i].Substring(6); if(value.Length==64&&value.All(c=>c>='0'&&c<='9'||c>='a'&&c<='f')) packet.Fingerprint=value; }
             foreach (string field in body.Skip(2)) {
+                if(field.StartsWith("FQAVH=",StringComparison.Ordinal)&&SecureIdentity.ValidFingerprint(field.Substring(6)))packet.AvatarDigest=field.Substring(6);
                 if (!field.StartsWith("FQPORT=", StringComparison.Ordinal)) continue;
                 string digits = field.Substring(7); int port;
                 if (AsciiNumber(digits, false) && Int32.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out port)

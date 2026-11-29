@@ -410,7 +410,8 @@ namespace FeiqLight.Tests
                 string folder=Path.Combine(root,"uploads");byte[] bytes=Encoding.UTF8.GetBytes("新内容 😀 分块上传");
                 using(var server=new GuestTransfer(new string[0],folder,true,true)){
                     Check(Directory.Exists(folder),"首次接收未创建目标目录");File.WriteAllText(Path.Combine(folder,"same.txt"),"original");
-                    string id=(string)Data(Json(server,"/api/prepare",new{name="same.txt",size=bytes.Length}))["id"];
+                    Check(Json(server,"/api/prepare",new{name="1",size=0,relativePath=1}).Code==400,"目录字段不应接受数字");
+                    string id=(string)Data(Json(server,"/api/prepare",new{name="same.txt",size=bytes.Length,requestId=(string)null,relativePath=(string)null}))["id"];
                     Check(Request(server.Port,"/api/chunk?id="+id+"&offset=0",server.Token,bytes.Take(5).ToArray(),"POST").Code==200,"首块失败");
                     Check(Json(server,"/api/finish?id="+id,new{}).Code==409,"截断文件被提交");Check(Convert.ToInt64(Data(Request(server.Port,"/api/upload-status?id="+id,server.Token))["offset"])==5,"断点位置错误");
                     Check(Request(server.Port,"/api/chunk?id="+id+"&offset=0",server.Token,bytes,"POST").Code==409,"重复偏移未拒绝");

@@ -219,7 +219,7 @@ namespace FeiqLight.Tests
                         Check(count.Text.Contains("第 1 / 4 页"),"没有显示当前页与总页数");
                         All(pages).OfType<Button>().Single(button=>button.AccessibleName=="第 3 页").PerformClick();
                         Check(count.Text.Contains("第 3 / 4 页"),"点击页码没有直达第 3 页");
-                        NumericUpDown destination=All(pages).OfType<NumericUpDown>().Single();destination.Value=4;
+                        TextBox destination=All(pages).OfType<TextBox>().Single(control=>control.AccessibleName=="跳转页码");destination.Text="4";
                         All(pages).OfType<Button>().Single(button=>button.Text=="跳转").PerformClick();
                         Check(count.Text.Contains("第 4 / 4 页"),"输入页码没有直达末页");
                         pages.Size=pages.MinimumSize;Pump(30);Render(pages,"numbered-history-pages");

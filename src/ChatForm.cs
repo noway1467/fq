@@ -17,6 +17,7 @@ namespace FeiqLight
         private readonly LocalStore store;
         private readonly MainForm main;
         private readonly BubbleHistory history = new BubbleHistory();
+        private readonly Panel latestBar;
         private readonly Button returnToLatest;
         private bool showingArchive;
         private int locationVersion;
@@ -106,14 +107,20 @@ namespace FeiqLight
             history.DeleteFileRequested += (record,path)=>main.DeleteReceivedFile(peer,record,path);
             history.DeleteFilesRequested += records => main.DeleteReceivedFiles(peer, records);
             history.Dock = DockStyle.Fill; history.Margin = Padding.Empty; middle.Controls.Add(history);
+            latestBar=new Panel { Dock=DockStyle.Bottom, Height=44, Padding=new Padding(12,5,12,5), Visible=false, BackColor=Theme.Surface };
+            latestBar.Paint+=delegate(object sender,PaintEventArgs e){using(Pen line=new Pen(Theme.Line))e.Graphics.DrawLine(line,0,0,latestBar.Width,0);};
             returnToLatest=Theme.Button("回到最新消息",delegate {LoadLatest();},false);
-            returnToLatest.Dock=DockStyle.Bottom;returnToLatest.Visible=false;middle.Controls.Add(returnToLatest);
+            ((RoundedButton)returnToLatest).Radius=16;returnToLatest.BackColor=Theme.Sky;returnToLatest.ForeColor=Theme.OnPrimaryContainer;
+            returnToLatest.Size=new Size(132,32);returnToLatest.Visible=false;
+            latestBar.SizeChanged+=delegate { CenterReturnToLatest(); };
+            latestBar.Controls.Add(returnToLatest);middle.Controls.Add(latestBar);
             dropOverlay.Dock = DockStyle.Fill; middle.Controls.Add(dropOverlay); dropOverlay.BringToFront();
             // ListBox 仅保留旧接收状态机的任务集合，不再加入聊天控件树。
             files.Visible = false;
-            TableLayoutPanel selectionBar = new TableLayoutPanel { Dock = DockStyle.Top, Height = 56, ColumnCount = 5, RowCount = 1, Padding = new Padding(12, 8, 12, 8), Visible = false, BackColor = Theme.Surface, AccessibleName = "消息多选操作栏" };
+            TableLayoutPanel selectionBar = new TableLayoutPanel { Dock = DockStyle.Top, Height = 50, ColumnCount = 5, RowCount = 1, Padding = new Padding(12, 7, 12, 7), Visible = false, BackColor = Theme.SurfaceContainerLow, AccessibleName = "消息多选操作栏" };
+            selectionBar.Paint += delegate(object sender, PaintEventArgs e) { using (Pen line = new Pen(Theme.Line)) e.Graphics.DrawLine(line, 0, selectionBar.Height - 1, selectionBar.Width, selectionBar.Height - 1); };
             selectionBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            foreach(int width in new[] { 72, 92, 76, 72 }) selectionBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width));
+            foreach(int width in new[] { 68, 88, 68, 68 }) selectionBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width));
             selectionBar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             Label selectedCount = Theme.Label("已选 0 条", Theme.Section, Theme.Ink); selectedCount.Dock = DockStyle.Fill; selectedCount.AutoEllipsis = true; selectionBar.Controls.Add(selectedCount, 0, 0);
             Button selectAll = Theme.Button("全选", delegate { history.SelectAllMessages(); }, false);
@@ -121,11 +128,12 @@ namespace FeiqLight
             Button deleteFiles = Theme.Button("删除文件", delegate { history.DeleteSelectedFiles(); }, false); deleteFiles.AccessibleName = "批量删除本机文件"; deleteFiles.ForeColor = Theme.Danger;
             Button cancelSelection = Theme.Button("取消", delegate { history.EndSelection(); }, false);
             int selectionColumn = 1;
-            foreach(Button button in new[] { selectAll, deleteFiles, deleteSelected, cancelSelection }) { button.Dock = DockStyle.Fill; button.Margin = new Padding(4, 0, 0, 0); selectionBar.Controls.Add(button, selectionColumn++, 0); }
+            foreach(Button button in new[] { selectAll, deleteFiles, deleteSelected, cancelSelection }) { DialogLayout.StyleSecondary(button); if(button==deleteSelected||button==deleteFiles)button.ForeColor=Theme.Danger; button.Dock = DockStyle.Fill; button.Margin = new Padding(4, 0, 0, 0); selectionBar.Controls.Add(button, selectionColumn++, 0); }
             history.SelectionChanged += delegate { selectionBar.Visible = history.SelectionMode; selectedCount.Text = "已选 " + history.SelectionCount + " 条"; deleteSelected.Enabled = history.SelectionCount > 0; deleteFiles.Enabled = history.SelectionCount > 0 && history.HasSelectedReceivedFiles; };
             middle.Controls.Add(selectionBar);
             root.Controls.Add(middle, 0, 1);
-            queue = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(18, 1, 10, 1), Margin = Padding.Empty, Visible = false }; queue.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); queue.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 38)); queue.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            queue = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(18, 2, 10, 2), Margin = Padding.Empty, Visible = false, BackColor = Theme.SurfaceContainerLow }; queue.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); queue.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 36)); queue.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            queue.Paint += delegate(object sender, PaintEventArgs e) { using (Pen line = new Pen(Theme.Line)) e.Graphics.DrawLine(line, 0, 0, queue.Width, 0); };
             queued.Dock = DockStyle.Fill; queued.AutoEllipsis = true; queue.Controls.Add(queued, 0, 0); Button remove = Theme.IconButton("close", "移除附件", delegate { ClearPastedImages(); attachments.Clear(); UpdateQueued(); }, false); remove.Dock = DockStyle.Fill; remove.Margin = Padding.Empty; queue.Controls.Add(remove, 1, 0); root.Controls.Add(queue, 0, 2);
             compose = new BufferedLayoutTable { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Padding = new Padding(10, 9, 14, 9), Margin = Padding.Empty, BackColor = Theme.Surface };
             compose.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 44)); compose.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); compose.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 44)); compose.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 58)); compose.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -219,12 +227,23 @@ namespace FeiqLight
             if(showingArchive){if(record.Outgoing)LoadLatest();return;}
             history.Append(record);
         }
+        private void CenterReturnToLatest()
+        {
+            returnToLatest.Left=Math.Max(0,(latestBar.ClientSize.Width-returnToLatest.Width)/2);
+            returnToLatest.Top=Math.Max(0,(latestBar.ClientSize.Height-returnToLatest.Height)/2);
+        }
+        private void SetReturnToLatestVisible(bool visible)
+        {
+            latestBar.Visible=visible;
+            returnToLatest.Visible=visible;
+            if(visible)CenterReturnToLatest();
+        }
         private void LoadLatest() {
             locationVersion++;
             var records=store.History(peer.Id,150).Select(record=>{ChatRecord outgoing=record.Outgoing?network.OutgoingRecord(peer.Id,record.Packet):null;if(outgoing!=null&&record.State=="已送达")outgoing.State=record.State;return outgoing??record;});
-            history.SetRecords(records);showingArchive=false;returnToLatest.Visible=false;
+            history.SetRecords(records);showingArchive=false;SetReturnToLatestVisible(false);
         }
-        public void ClearHistory() { locationVersion++;showingArchive=false;returnToLatest.Visible=false;history.Clear(); }
+        public void ClearHistory() { locationVersion++;showingArchive=false;SetReturnToLatestVisible(false);history.Clear(); }
         private void DeleteMessages(ChatRecord[] records) { main.DeleteMessages(peer, records); }
         private void CancelSendMessage(ChatRecord record)
         {
@@ -519,7 +538,7 @@ namespace FeiqLight
         private bool ShowLocation(ChatRecord target,List<ChatRecord> records,bool older)
         {
             if(!records.Any(record=>record.Packet==target.Packet&&record.Outgoing==target.Outgoing))return false;
-            showingArchive=older;returnToLatest.Visible=older;
+            showingArchive=older;SetReturnToLatestVisible(older);
             history.RecordLimit=500;history.CharacterLimit=Int32.MaxValue;
             history.SetRecords(records.Select(record=>{ChatRecord outgoing=record.Outgoing?network.OutgoingRecord(peer.Id,record.Packet):null;if(outgoing!=null&&record.State=="已送达")outgoing.State=record.State;return outgoing??record;}));
             return history.RevealRecord(target);

@@ -26,7 +26,7 @@ internal static class IdentityEdgeTests
                 using(var node=new LanService(settings,Port(),true,"local")) {
                     string key=node.Peers.Single().Id,id="0123456789abcdef0123456789abcdef";node.Start();
                     var upsert=typeof(LanService).GetMethod("Upsert",BindingFlags.Instance|BindingFlags.NonPublic);
-                    Func<string,Peer> receive=device=>(Peer)upsert.Invoke(node,new object[]{new Packet {DeviceId=device,Login="old",Host="host",Body="设备",Extra="组",Command=Protocol.AnswerEntry|Protocol.Utf8},endpoint});
+                    Func<string,Peer> receive=device=>(Peer)upsert.Invoke(node,new object[]{new Packet {DeviceId=device,Login="old",Host="host",Body="设备",Extra="组",Command=Protocol.AnswerEntry|Protocol.Utf8},endpoint,false});
                     Peer peer=receive(id);Check(receive(null)==peer&&node.Peers.Count==1&&peer.Id==key&&peer.DeviceId==id&&peer.Note=="备注","旧报文覆盖身份/旧会话");
                     try{node.SendMessage(peer,"无指纹联系人",null);throw new Exception("无指纹仍可发送");}catch(IOException error){Check(error.Message.Contains("升级至 0.8"),"无升级提示");}
                     var store=new LocalStore(root);

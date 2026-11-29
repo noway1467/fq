@@ -158,7 +158,9 @@ final class GuestTransfer implements AutoCloseable {
             if(!request.header("Content-Type").startsWith("application/json"))throw new ToolsHttp.Failure(400,"请求格式错误");
             JSONObject data=new JSONObject(new String(request.body,java.nio.charset.StandardCharsets.UTF_8));String name=data.optString("name");long size=data.optLong("size",-1);Upload upload;
             if(!Protocol.safeName(name)||size<0||size>UPLOAD_QUOTA)throw new ToolsHttp.Failure(400,"文件名或大小无效");
-            String key=data.has("requestId")?data.optString("requestId"):null,relative=data.has("relativePath")?data.optString("relativePath"):null;
+            Object requestId=data.isNull("requestId")?null:data.opt("requestId"),relativePath=data.isNull("relativePath")?null:data.opt("relativePath");
+            if(requestId!=null&&!(requestId instanceof String)||relativePath!=null&&!(relativePath instanceof String))throw new ToolsHttp.Failure(400,"上传标识或目录结构无效");
+            String key=(String)requestId,relative=(String)relativePath;
             if(key!=null&&!key.matches("[a-f0-9]{32}")||relative!=null&&(!Protocol.safeRelativePath(relative)||!relative.substring(relative.lastIndexOf('/')+1).equals(name)))throw new ToolsHttp.Failure(400,"上传标识或目录结构无效");
             synchronized(this){check();
                 upload=key==null?null:requests.get(key);

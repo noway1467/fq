@@ -227,6 +227,7 @@ namespace FeiqLight
     public sealed class Peer
     {
         public string DeviceId, ConversationId;
+        internal string AvatarDigest;
         public string Fingerprint;
         public string Avatar;
         public string Id { get { return ConversationId ?? (DeviceId == null ? Endpoint + "/" + Login : "device:" + DeviceId); } }
@@ -404,7 +405,6 @@ namespace FeiqLight
         public readonly string Root;
         private readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength=16*1024*1024 };
         private readonly Dictionary<string, ChatRecord> activePending = new Dictionary<string, ChatRecord>();
-        private readonly Dictionary<string, DateTime> clearedThrough = new Dictionary<string, DateTime>();
         private readonly Dictionary<string, HashSet<long>> incomingPackets = new Dictionary<string, HashSet<long>>();
         private readonly Dictionary<string, HashSet<string>> deletedRecords = new Dictionary<string, HashSet<string>>();
         private Dictionary<string, ReceivedFileRegistration> receivedFiles;
@@ -485,8 +485,6 @@ namespace FeiqLight
             if (record == null || record.Outgoing) throw new ArgumentException("这里只接受入站消息。", "record");
             lock (gate)
             {
-                DateTime cutoff;
-                if (clearedThrough.TryGetValue(record.PeerId, out cutoff) && record.Time <= cutoff) return false;
                 if (DeletedKeys(record.PeerId).Contains(RecordKey(record))) return false;
                 HashSet<long> packets;
                 if (!incomingPackets.TryGetValue(record.PeerId, out packets))
@@ -517,8 +515,6 @@ namespace FeiqLight
             lock (gate)
             {
                 if (DeletedKeys(record.PeerId).Contains(RecordKey(record))) return;
-                DateTime cutoff;
-                if(clearedThrough.TryGetValue(record.PeerId,out cutoff)&&record.Time<=cutoff)return;
                 RegisterReceivedFiles(record);
                 byte[] bytes = new UTF8Encoding(false).GetBytes(json.Serialize(record) + "\n");
                 using (FileStream stream = new FileStream(HistoryPath(record.PeerId), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read))
@@ -556,8 +552,6 @@ namespace FeiqLight
                 DeleteHistoryRecords(peerId,null);
                 incomingPackets.Remove(peerId);
                 deletedRecords.Remove(peerId);
-                // ACK 和退出收尾不应把刚清空的旧消息重新写回。
-                clearedThrough[peerId]=DateTime.Now;
                 foreach(string key in activePending.Where(p=>p.Value.PeerId==peerId).Select(p=>p.Key).ToArray())activePending.Remove(key);
             }
         }

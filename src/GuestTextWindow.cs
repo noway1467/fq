@@ -120,7 +120,7 @@ namespace FeiqLight
         private readonly Func<bool> current;
         private readonly Panel body=new Panel{Dock=DockStyle.Fill};
         private readonly Label summary=Theme.Label("收到 0 条 · 已发布 0 条",Theme.Section,Theme.Ink);
-        private readonly Label privacy=Theme.Label("仅本次会话 · 结束自动清空 · HTTP 明文仅传非敏感文字",Theme.Small,Theme.Muted);
+        private readonly Label privacy=Theme.Label("仅本次会话 · 结束自动清空",Theme.Small,Theme.Muted);
         private readonly RoundedPanel historyShell=new RoundedPanel{Radius=12,Border=Color.Empty};
         private readonly TextHistory history=new TextHistory();
         private readonly RoundedPanel composer=new RoundedPanel{Radius=12,Border=Color.Empty};
@@ -128,7 +128,7 @@ namespace FeiqLight
         private readonly Label textSize=Theme.Label("0 / 4096 UTF-8 字节",Theme.Small,Theme.Muted);
         private readonly RoundedPanel inputShell=new RoundedPanel{Radius=8,Border=Color.Empty};
         private readonly ChatEditor draft=new ChatEditor{BorderStyle=BorderStyle.None,ScrollBars=RichTextBoxScrollBars.None,DetectUrls=false,MaxLength=4096,Placeholder="输入或手动粘贴文本…",AccessibleName="发送给访客的纯文本"};
-        private readonly Label status=Theme.Label("每方向最多 64 条 / 128 KiB，点击文本卡片后可复制",Theme.Small,Theme.Muted);
+        private readonly Label status=Theme.Label("点击文本卡片可复制",Theme.Small,Theme.Muted);
         private readonly Button send,copy;
         private readonly Timer timer=new Timer{Interval=250};
         private readonly ToolTip tips=new ToolTip();

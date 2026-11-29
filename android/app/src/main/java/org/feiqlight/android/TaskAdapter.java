@@ -228,44 +228,59 @@ final class TaskAdapter extends BaseAdapter {
         ChatStore.FileTask item=items.get(position);LinearLayout box;
         if(old==null){
             box=host.column();
-            box.setPadding(host.dp(20),host.dp(12),host.dp(20),host.dp(12));
+            box.setPadding(host.dp(16),host.dp(11),host.dp(16),host.dp(11));
             TextView name=host.text("",15,host.INK);
             name.setTypeface(null,Typeface.BOLD);
             name.setSingleLine();
             name.setEllipsize(TextUtils.TruncateAt.END);
+            name.setGravity(Gravity.CENTER_VERTICAL);
+            FileBadge.TileDrawable tile=new FileBadge.TileDrawable(host.dp(34));
+            tile.setBounds(0,0,host.dp(34),host.dp(34));
+            name.setCompoundDrawables(tile,null,null,null);
+            name.setCompoundDrawablePadding(host.dp(10));
+            name.setTag(tile);
             box.addView(name);
             TextView meta=host.text("",12,host.MUTED);
             meta.setSingleLine();
             meta.setEllipsize(TextUtils.TruncateAt.END);
-            meta.setPadding(0,host.dp(5),0,host.dp(4));
+            meta.setPadding(host.dp(44),host.dp(3),0,host.dp(2));
             box.addView(meta);
             TextView status=host.text("",12,host.MUTED);
             status.setMaxLines(2);
+            status.setPadding(host.dp(44),0,0,0);
             box.addView(status);
             ProgressBar bar=new ProgressBar(host,null,android.R.attr.progressBarStyleHorizontal);
             bar.setMax(100);
             bar.setProgressTintList(android.content.res.ColorStateList.valueOf(host.BLUE));
             bar.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(host.LINE));
             LinearLayout.LayoutParams bp=new LinearLayout.LayoutParams(-1,host.dp(3));
-            bp.topMargin=host.dp(8);
+            bp.leftMargin=host.dp(44);
+            bp.topMargin=host.dp(7);
             box.addView(bar,bp);
             LinearLayout actions=host.row();
             LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(-1,-2);
-            ap.topMargin=host.dp(8);
+            ap.leftMargin=host.dp(44);
+            ap.topMargin=host.dp(7);
             box.addView(actions,ap);
         }else box=(LinearLayout)old;
         ChatStore.Conversation contact=host.conversation(item.peer);
         String state=host.taskState(item);
         ChatService.FileProgress p=host.taskProgress(item);
         String time=time(item,clock.getAsLong());
-        ((TextView)box.getChildAt(0)).setText(item.file.name);
+        TextView nameView=(TextView)box.getChildAt(0);
+        nameView.setText(item.file.name);
+        if(nameView.getTag() instanceof FileBadge.TileDrawable) {
+            boolean dimmed=MainActivity.taskEnded(state)&&!MainActivity.taskComplete(state);
+            ((FileBadge.TileDrawable)nameView.getTag()).bind(item.file.name,host.isDarkTheme(),dimmed,host.PALE,host.MUTED,host.accentSoftColor(),host.BLUE);
+        }
         ((TextView)box.getChildAt(1)).setText((item.message.outgoing?"发送给 ":"来自 ")
                 +(item.guestFile!=null?"浏览器访客":contact==null?"已移除的设备":contact.displayName())
                 +" · "+MainActivity.size(item.file.size)+(time.isEmpty()?"":" · "+time));
         String label=host.taskLabel(item,state,p);
         TextView status=(TextView)box.getChildAt(2);
         status.setText(label);
-        status.setTextColor(MainActivity.taskComplete(state)?host.ONLINE:MainActivity.taskActive(state)?host.BLUE:host.MUTED);
+        boolean failed=state.contains("失败")||state.contains("拒绝")||state.contains("取消")||state.equals("本机文件已删除");
+        status.setTextColor(MainActivity.taskComplete(state)?host.ONLINE:MainActivity.taskActive(state)?host.BLUE:failed?0xffd24e54:host.MUTED);
         ProgressBar bar=(ProgressBar)box.getChildAt(3);
         bar.setProgress(MainActivity.taskComplete(state)?100:state.equals("本机文件已删除")?0:p==null?0:p.percent);
         bar.setVisibility(MainActivity.taskEnded(state)?View.GONE:View.VISIBLE);
@@ -276,7 +291,9 @@ final class TaskAdapter extends BaseAdapter {
             String action=labels.get(index);
             Button button=index<actions.getChildCount()?(Button)actions.getChildAt(index):host.taskButton(actions);
             if(!action.contentEquals(button.getText()))button.setText(action);
-            button.setTextColor(action.equals("拒绝")||action.startsWith("取消")?0xffd24e54:host.BLUE);
+            boolean danger=action.equals("拒绝")||action.startsWith("取消");
+            button.setTextColor(danger?0xffd24e54:host.BLUE);
+            button.setBackground(host.taskButtonBackground(danger));
             button.setOnClickListener(v->{
                 if(host.service!=source)return;
                 switch(action) {

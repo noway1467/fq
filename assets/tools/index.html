@@ -22,7 +22,7 @@
       <div class="connect-header">
         <span class="connect-badge">局域网加密直连</span>
         <h1 id="login-title">连接共享文件夹</h1>
-        <p id="login-desc" class="connect-desc">输入对方设备显示的 6 位数字连接码，或直接恢复已配对连接</p>
+        <p id="login-desc" class="connect-desc">输入 6 位连接码或恢复已配对连接</p>
       </div>
       <form id="connect-form">
         <label for="code">6 位数字连接码</label>
@@ -31,9 +31,8 @@
           <button id="connect" class="primary" type="submit">连接</button>
         </div>
       </form>
-      <div class="connect-divider"><span>或使用已信任设备</span></div>
+      <div class="connect-divider"><span>或</span></div>
       <button id="reconnect" type="button">连接上次</button>
-      <p class="connect-footnote">仅限当前局域网点对点加密通信，共享目录默认只读访问。</p>
     </section>
     <section id="files" hidden>
       <div class="files-header-card">
@@ -53,7 +52,7 @@
         </div>
       </div>
       <div class="files-card">
-        <div class="list-heading"><span id="count">正在加载</span><span class="readonly-pill">只读共享 · 双击目录进入</span></div>
+        <div class="list-heading"><span id="count">正在加载</span></div>
         <div id="file-list"></div>
         <div id="list-footer" hidden>
           <p id="list-warning" role="status" hidden></p>

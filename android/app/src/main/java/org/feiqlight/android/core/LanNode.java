@@ -20,6 +20,7 @@ public final class LanNode implements AutoCloseable {
         public volatile String login, host, deviceId, conversationId;
         public volatile String fingerprint;
         public volatile String name, group, avatar;
+        String avatarDigest;
         public volatile boolean utf8, online;
         public volatile long lastSeen;
         // 仅供在线复核：最近一次单播探测及之后连续未回应次数；初值取创建时刻，nanoTime 原点为负也不会误判。
@@ -492,9 +493,9 @@ public final class LanNode implements AutoCloseable {
         security.observeRevocation(transportRevoked);
         restoreOffers();
     }
-    public void forgetSecurity(Peer peer)throws IOException{
+    public String forgetSecurity(Peer peer)throws IOException{
         try{
-            security.forget(peer.deviceId);
+            return security.forget(peer.deviceId);
         }
         finally{
             synchronized(gate){
@@ -875,13 +876,22 @@ public final class LanNode implements AutoCloseable {
         } catch (IOException e) { if (!closed && source==udp) { networkChanged(); try { Thread.sleep(100); } catch (InterruptedException stop) { return; } } }
           catch (RuntimeException e) { if (!closed) listener.error("消息处理失败："+e.getMessage()); }
     }
-    private Peer upsertPeer(Protocol.Packet p,InetSocketAddress from) {
+    private Peer upsertPeer(Protocol.Packet p,InetSocketAddress from,boolean authenticated) {
         synchronized (gate) {
             if(closed)return null;
-            if(security!=null&&p.deviceId!=null){String pin=security.trustedFingerprint(p.deviceId);if(pin!=null&&!pin.equals(p.fingerprint))return null;}
+            String pin=security==null?null:security.trustedFingerprint(p.deviceId);
+            if(authenticated&&pin==null||pin!=null&&!pin.equals(p.fingerprint))return null;
             Peer peer=new Peer(from,p.login,p.host,p.login,"我的局域网");
             Peer existing=null;
             if(p.deviceId!=null) for(Peer candidate:peers.values()) if(p.deviceId.equals(candidate.deviceId)) { existing=candidate;break; }
+            if(pin!=null&&!authenticated){
+                if(p.mode()==Protocol.EXIT)return null;
+                if(existing!=null&&p.avatar!=null&&!p.avatar.equals(existing.avatar)&&existing.avatarDigest!=null&&existing.avatarDigest.equals(SecureIdentity.hash(p.avatar.getBytes(java.nio.charset.StandardCharsets.UTF_8)))){
+                    existing.avatar=p.avatar;listener.peersChanged();
+                }
+                peer.deviceId=p.deviceId;peer.fingerprint=pin;peer.avatar=p.avatar;peer.utf8=true;
+                scheduleSync(peer,existing!=null&&!existing.endpoint.equals(from));return peer;
+            }
             if(existing==null) for(Peer candidate:peers.values())
                 if(candidate.endpoint.equals(from) && candidate.login.equals(p.login) && (p.deviceId==null || candidate.deviceId==null
                     || candidate.deviceId.equals(p.deviceId))) {
@@ -890,8 +900,8 @@ public final class LanNode implements AutoCloseable {
                 }
             // 地址兼容只用于旧联系人，缺少身份的明文不能进入已配对会话。
             if(security!=null&&existing!=null){
-                String pin=security.trustedFingerprint(existing.deviceId);
-                if(pin!=null&&(!Objects.equals(p.deviceId,existing.deviceId)||!pin.equals(p.fingerprint)))return null;
+                String existingPin=security.trustedFingerprint(existing.deviceId);
+                if(existingPin!=null&&(!Objects.equals(p.deviceId,existing.deviceId)||!existingPin.equals(p.fingerprint)))return null;
             }
             peer.deviceId=p.deviceId;
             if (existing!=null) peer=existing;
@@ -901,9 +911,10 @@ public final class LanNode implements AutoCloseable {
             peer.endpoint=from;peer.login=p.login;peer.host=p.host;
             if (p.mode()==Protocol.ENTRY || p.mode()==Protocol.ANSWER || p.mode()==Protocol.ABSENCE) {
                 peer.fingerprint=p.fingerprint;
+                if(authenticated)peer.avatarDigest=p.avatarDigest;
                 if(p.avatar!=null) peer.avatar=p.avatar;
                 peer.name=p.body.trim().isEmpty()?p.login:Protocol.prefix(p.body,128);
-                if(!p.extra.trim().isEmpty()||existing==null)peer.group=Protocol.prefix(p.extra,128);
+                if(authenticated||!p.extra.trim().isEmpty()||existing==null)peer.group=Protocol.prefix(p.extra,128);
             } else if(p.fingerprint!=null)peer.fingerprint=p.fingerprint;
             peer.utf8|=(p.command&(Protocol.UTF8|Protocol.CAP_UTF8))!=0; peer.online=p.mode()!=Protocol.EXIT; peer.lastSeen=System.nanoTime(); peer.misses=0;
             listener.peersChanged();
@@ -929,22 +940,28 @@ public final class LanNode implements AutoCloseable {
                     if(sender!=null)listener.offerCanceled(sender,packet);
                     return;
                 }
-                try {
-                    String prefix=Long.parseLong(p.body)+":";
-                    offers.entrySet().removeIf(e->{
-                        Offer o=e.getValue();
-                        boolean remove=e.getKey().startsWith(prefix)&&Objects.equals(o.deviceId,p.deviceId)&&Objects.equals(o.fingerprint,p.fingerprint);
-                        if(remove)endOffer(o,"对方已拒绝");
-                        return remove;
-                    });
+                long packet;
+                try {packet=Long.parseLong(p.body);}catch(NumberFormatException ignored){return;}
+                List<Map.Entry<String,Offer>> refused=new ArrayList<>();
+                for(Map.Entry<String,Offer> entry:offers.entrySet()) {
+                    Offer offer=entry.getValue();
+                    if(offer.packet==packet&&Objects.equals(offer.deviceId,p.deviceId)&&Objects.equals(offer.fingerprint,p.fingerprint)&&!isOfferCompleted(offer))refused.add(entry);
                 }
-                catch (NumberFormatException ignored) { } saveOffers();return;
+                if(refused.isEmpty())return;
+                Map<String,Offer> remaining=new HashMap<>(offers);
+                for(Map.Entry<String,Offer> entry:refused)remaining.remove(entry.getKey());
+                saveOffers(remaining);
+                for(Map.Entry<String,Offer> entry:refused) {
+                    Offer offer=entry.getValue();offers.remove(entry.getKey());offer.canceled=true;
+                    for(Socket socket:offer.activeSockets)closeSocket(socket);
+                    offer.activeSockets.clear();endOffer(offer,"对方已拒绝");
+                }
+                return;
             }
-            Peer peer=upsertPeer(p,from);
+            Peer peer=upsertPeer(p,from,secure);
             if(peer==null)return;
             if (p.mode()==Protocol.ENTRY) {
                 try { send(encode(Protocol.ANSWER|Protocol.FILE|Protocol.CAP_UTF8|(peer.utf8?Protocol.UTF8:0),Protocol.field(nickname),Protocol.field(group)),from); } catch (IOException ignored) { }
-                if (security!=null && peer.deviceId!=null && peer.fingerprint!=null && security.isTrusted(peer.deviceId,peer.fingerprint)) scheduleSync(peer);
             }
             if (p.mode()!=Protocol.MESSAGE) return;
             String key=peer.id()+":"+p.number;
@@ -1173,12 +1190,12 @@ public final class LanNode implements AutoCloseable {
             Protocol.Packet packet=Protocol.parse(SecureIdentity.readFrame(input,60000));
             if(packet!=null&&(packet.mode()==Protocol.ANSWER||packet.mode()==Protocol.ENTRY||packet.mode()==Protocol.ABSENCE)) {
                 InetSocketAddress from=new InetSocketAddress(active.getInetAddress(),packet.replyPort>0?packet.replyPort:target.getPort());
-                if(!isSelf(packet,from)){Peer latest=upsertPeer(packet,from);if(latest!=null){known=latest;discovered=true;}}
+                if(!isSelf(packet,from)){Peer latest=upsertPeer(packet,from,false);if(latest!=null){known=latest;discovered=true;}}
             }
         } catch(IOException|RuntimeException ignored) { }
         finally {closeSocket(socket);synchronized(gate){probeSockets.remove(socket);}}
-        if(connected&&known!=null&&security!=null&&known.fingerprint!=null&&security.isTrusted(known.deviceId,known.fingerprint)) {
-            if(!discovered)try {verifyPeer(known);}catch(IOException|RuntimeException ignored){ }
+        if(connected&&!discovered&&known!=null&&security!=null&&known.fingerprint!=null&&security.isTrusted(known.deviceId,known.fingerprint)) {
+            try {verifyPeer(known);}catch(IOException|RuntimeException ignored){ }
             scheduleSync(known);
         }
     }
@@ -1190,9 +1207,10 @@ public final class LanNode implements AutoCloseable {
             return false;
         }
     }
-    private void scheduleSync(Peer peer) {
+    private void scheduleSync(Peer peer) {scheduleSync(peer,false);}
+    private void scheduleSync(Peer peer,boolean movedCandidate) {
         if(closed||!started||security==null||peer==null||peer.deviceId==null||peer.fingerprint==null)return;
-        String key=peer.deviceId;
+        String key=movedCandidate?peer.deviceId+":candidate":peer.deviceId;
         synchronized(gate){if(!activeSyncPeers.add(key))return;}
         try {
             probeWorkers.execute(()->{
@@ -1223,7 +1241,9 @@ public final class LanNode implements AutoCloseable {
                 Protocol.Packet remote=authenticateSecureClient(socket,peer.deviceId,peer.fingerprint,peer.name,true);
                 SecureIdentity.writeText(socket.getOutputStream(),"S\n"+port);
                 SecureIdentity.writeFrame(socket.getOutputStream(),secureSyncHello());
-                upsertPeer(remote,target);
+                String candidateAvatar=peer.avatar;
+                if(candidateAvatar!=null&&remote.avatarDigest!=null&&remote.avatarDigest.equals(SecureIdentity.hash(candidateAvatar.getBytes(java.nio.charset.StandardCharsets.UTF_8))))remote.avatar=candidateAvatar;
+                Peer verified=upsertPeer(remote,target,true);if(verified==null)return;
                 while(!closed) {
                     String cmd=SecureIdentity.readText(socket.getInputStream(),1024);
                     if("OK".equals(cmd))break;
@@ -1237,7 +1257,7 @@ public final class LanNode implements AutoCloseable {
                         String[] f=cmd.substring(2).split(":");
                         if(f.length>=3) {
                             long number=Long.parseLong(f[0],16),id=Long.parseLong(f[1],16),offset=Long.parseLong(f[2],16);
-                            try {fileWorkers.execute(()->pushSecureFile(peer,number,id,offset));}catch(RejectedExecutionException ignored){}
+                            try {fileWorkers.execute(()->pushSecureFile(verified,number,id,offset));}catch(RejectedExecutionException ignored){}
                         }
                     } else if(cmd.startsWith("R\n")) {
                         String[] fields=cmd.substring(2).split(":");if(fields.length!=2||Protocol.normalizeDeviceId(fields[0])==null)throw new IOException("回连请求无效");
@@ -1274,7 +1294,7 @@ public final class LanNode implements AutoCloseable {
             try(SSLSocket socket=authenticatedClient(raw,peer.fingerprint)) {
                 socket.setSoTimeout(45000);
                 Protocol.Packet remote=authenticateSecureClient(socket,peer.deviceId,peer.fingerprint,peer.name);
-                upsertPeer(remote,peer.endpoint);
+                upsertPeer(remote,peer.endpoint,true);
                 SecureIdentity.writeText(socket.getOutputStream(),"P\n"+port);
                 SecureIdentity.writeFrame(socket.getOutputStream(),Protocol.encode(sequence.incrementAndGet(),login,host,Protocol.GET_FILE|Protocol.UTF8,
                     Long.toHexString(number)+":"+Long.toHexString(id)+":"+Long.toHexString(offset)+":",null,deviceId,null,security.fingerprint));
@@ -1429,7 +1449,7 @@ public final class LanNode implements AutoCloseable {
         if(packet==null||(packet.mode()!=Protocol.ENTRY&&packet.mode()!=Protocol.ANSWER&&packet.mode()!=Protocol.ABSENCE))return;
         InetSocketAddress from=new InetSocketAddress(client.getInetAddress(),packet.replyPort>0?packet.replyPort:port);
         if(isSelf(packet,from))return;
-        Peer peer=upsertPeer(packet,from);
+        Peer peer=upsertPeer(packet,from,false);
         if(peer==null)return;
         if(packet.mode()==Protocol.ENTRY) {
             boolean peerUtf8=(packet.command&(Protocol.UTF8|Protocol.CAP_UTF8))!=0||peer.utf8;
@@ -1491,7 +1511,7 @@ public final class LanNode implements AutoCloseable {
                         for(Offer offer:offers.values())if(offer.packet==item.message.number&&offer.peer.id().equals(item.peer.id()))offer.message=item.message;
                         pending.remove(item.message.number);
                     }
-                    upsertPeer(remote,item.endpoint);
+                    upsertPeer(remote,item.endpoint,true);
                     listener.message(item.peer,item.message.copy(),true);
                     if(!item.message.files.isEmpty())try{saveOffers();}catch(IOException ignored){}
                     if(!item.message.files.isEmpty()&&!closed) {
@@ -1597,9 +1617,9 @@ public final class LanNode implements AutoCloseable {
             if(!fingerprint.equals(packet.fingerprint))throw new IOException("报文身份与证书不一致");
             socket.setSoTimeout(45000);InetSocketAddress endpoint=new InetSocketAddress(socket.getInetAddress(),senderPort);
             if("M".equals(header[0])&&(packet.mode()==Protocol.MESSAGE||packet.mode()==Protocol.RELEASE)){handle(packet,endpoint,true);SecureIdentity.writeText(socket.getOutputStream(),"OK");return;}
-            if("V".equals(header[0])&&packet.mode()==Protocol.ENTRY){upsertPeer(packet,endpoint);SecureIdentity.writeText(socket.getOutputStream(),"OK");return;}
+            if("V".equals(header[0])&&packet.mode()==Protocol.ENTRY){upsertPeer(packet,endpoint,true);SecureIdentity.writeText(socket.getOutputStream(),"OK");return;}
             if("S".equals(header[0])&&(packet.mode()==Protocol.ENTRY||packet.mode()==Protocol.ABSENCE)) {
-                    upsertPeer(packet,endpoint);
+                    upsertPeer(packet,endpoint,true);
                     long waitNs=0;
                     synchronized(gate) {
                         long now=System.nanoTime();
@@ -1680,7 +1700,7 @@ public final class LanNode implements AutoCloseable {
                     return;
             }
             if("P".equals(header[0])&&packet.mode()==Protocol.GET_FILE) {
-                upsertPeer(identity,endpoint);
+                upsertPeer(identity,endpoint,true);
                 String[] fields=packet.body.split(":");if(fields.length<3)throw new IOException("文件请求无效");
                 long number=Long.parseLong(fields[0],16),id=Long.parseLong(fields[1],16),offset=Long.parseLong(fields[2],16);
                 PendingDownload match=null;Socket direct=null;
@@ -1697,7 +1717,7 @@ public final class LanNode implements AutoCloseable {
                 return;
             }
             if(!"F".equals(header[0])||packet.mode()!=Protocol.GET_FILE)throw new IOException("未知安全操作");
-            upsertPeer(identity,endpoint);
+            upsertPeer(identity,endpoint,true);
             if(identity.batchFiles)synchronized(gate){fileBatchPeers.put(client,identity.deviceId);}
             try {
                 int limit=identity.batchFiles?BATCH_FILE_LIMIT:1;
@@ -1764,7 +1784,7 @@ public final class LanNode implements AutoCloseable {
                         directTls=authenticatedClient(raw,peer.fingerprint);
                         directTls.setSoTimeout(45000);
                         Protocol.Packet remote=authenticateSecureClient(directTls,peer.deviceId,peer.fingerprint,peer.name);
-                        upsertPeer(remote,peer.endpoint);
+                        upsertPeer(remote,peer.endpoint,true);
                         if(pd.claimed.compareAndSet(false,true)) {
                             synchronized(gate){pendingDownloads.remove(pd);}
                             if(remote.batchFiles)channel=createFileConnection(raw,directTls,peer);
@@ -1876,12 +1896,12 @@ public final class LanNode implements AutoCloseable {
     }
     private byte[] secureHello(){
         byte[] hello=Protocol.encode(0,login,host,Protocol.ENTRY|Protocol.UTF8,Protocol.field(nickname),Protocol.field(group),deviceId,null,security.fingerprint),
-            suffix="FQBATCH=1\0".getBytes(java.nio.charset.StandardCharsets.US_ASCII),result=Arrays.copyOf(hello,hello.length+suffix.length);
+            suffix=("FQBATCH=1\0FQAVH="+SecureIdentity.hash(avatar.getBytes(java.nio.charset.StandardCharsets.UTF_8))+"\0").getBytes(java.nio.charset.StandardCharsets.US_ASCII),result=Arrays.copyOf(hello,hello.length+suffix.length);
         System.arraycopy(suffix,0,result,hello.length,suffix.length);return result;
     }
     private byte[] secureSyncHello(){
         byte[] hello=Protocol.encode(0,login,host,Protocol.ABSENCE|Protocol.UTF8,Protocol.field(nickname),Protocol.field(group),deviceId,null,security.fingerprint),
-            suffix="FQREV=1\0".getBytes(java.nio.charset.StandardCharsets.US_ASCII),result=Arrays.copyOf(hello,hello.length+suffix.length);
+            suffix=("FQREV=1\0FQAVH="+SecureIdentity.hash(avatar.getBytes(java.nio.charset.StandardCharsets.UTF_8))+"\0").getBytes(java.nio.charset.StandardCharsets.US_ASCII),result=Arrays.copyOf(hello,hello.length+suffix.length);
         System.arraycopy(suffix,0,result,hello.length,suffix.length);
         return result;
     }
@@ -1912,7 +1932,7 @@ public final class LanNode implements AutoCloseable {
             SecureIdentity.writeText(tls.getOutputStream(),"V\n"+port);
             SecureIdentity.writeFrame(tls.getOutputStream(),secureHello());
             if(!"OK".equals(SecureIdentity.readText(tls.getInputStream(),16)))throw new IOException("身份验证未完成");
-            upsertPeer(remote,peer.endpoint);
+            upsertPeer(remote,peer.endpoint,true);
         }
         finally{
             raw.close();
@@ -1928,7 +1948,7 @@ public final class LanNode implements AutoCloseable {
         socket.setSoTimeout(45000);SecureIdentity.writeFrame(socket.getOutputStream(),sync?secureSyncHello():secureHello());
         RequestInput hello=new RequestInput(socket);hello.begin(5000);Protocol.Packet remote=Protocol.parse(SecureIdentity.readFrame(hello,Protocol.HELLO_FRAME_BYTES));
         if(remote==null||!id.equals(remote.deviceId)||!fingerprint.equals(remote.fingerprint))throw new IOException("对方设备身份与所选联系人不一致");
-        boolean accepted=security.ensureTrusted(id,fingerprint,name);SecureIdentity.writeText(socket.getOutputStream(),accepted?"YES":"NO");
+        boolean accepted=sync&&!hasPendingFor(id,fingerprint)?security.isTrusted(id,fingerprint):security.ensureTrusted(id,fingerprint,name);SecureIdentity.writeText(socket.getOutputStream(),accepted?"YES":"NO");
         RequestInput response=new RequestInput(socket);
         response.begin(45000);
         if(!accepted||!"YES".equals(SecureIdentity.readText(response,16)))throw new SecureIdentity.TrustException("设备配对未通过，请在两端核对后重试");
@@ -1967,7 +1987,7 @@ public final class LanNode implements AutoCloseable {
             SecureIdentity.writeText(tls.getOutputStream(),"M\n"+port);
             SecureIdentity.writeFrame(tls.getOutputStream(),encode(Protocol.RELEASE,body,null));
             if(!"OK".equals(SecureIdentity.readText(tls.getInputStream(),16)))throw new IOException("文件通知未送达");
-            upsertPeer(remote,peer.endpoint);
+            upsertPeer(remote,peer.endpoint,true);
         } finally {
             raw.close();
             releaseConnection(raw);

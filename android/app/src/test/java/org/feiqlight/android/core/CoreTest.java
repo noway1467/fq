@@ -395,11 +395,48 @@ public final class CoreTest {
         Path dir=Files.createTempDirectory("feiq-release-");Inbox out=new Inbox(),in=new Inbox();
         try(LanNode sender=node(out,port(),"sender");LanNode receiver=node(in,port(),"receiver")) {
             File file=dir.resolve("source.bin").toFile();Files.write(file.toPath(),new byte[]{1,2,3});sender.probe(LanNode.endpoint("127.0.0.1:"+receiver.port()));LanNode.Peer target=waitPeer(sender,"receiver"),back=waitPeer(receiver,"sender");
-            LanNode.Message sent=sender.sendMessage(target,"拒绝兼容",Collections.singletonList(file));assertNotNull(in.messages.poll(3,TimeUnit.SECONDS));receiver.reject(back,sent.number);
+            LanNode.Message sent=sender.sendMessage(target,"拒绝兼容",Arrays.asList(file,file));LanNode.Message received=in.messages.poll(3,TimeUnit.SECONDS);assertNotNull(received);
+            File copy=dir.resolve("copy.bin").toFile();receiver.receiveFile(back,sent.number,received.files.get(1),copy,new LanNode.Transfer(),null);
+            long saved=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);while(out.progress.stream().noneMatch(value->value.endsWith("/对方已校验保存"))&&System.nanoTime()<saved)Thread.sleep(10);
+            assertTrue(out.progress.stream().anyMatch(value->value.endsWith("/对方已校验保存")));
+            java.lang.reflect.Field gate=LanNode.class.getDeclaredField("gate"),offers=LanNode.class.getDeclaredField("offers");gate.setAccessible(true);offers.setAccessible(true);
+            try(Socket registered=new Socket()){
+                synchronized(gate.get(sender)){
+                    Object waiting=((Map<?,?>)offers.get(sender)).get(sent.number+":0");java.lang.reflect.Field sockets=waiting.getClass().getDeclaredField("activeSockets");sockets.setAccessible(true);
+                    @SuppressWarnings("unchecked") Set<Socket> active=(Set<Socket>)sockets.get(waiting);active.add(registered);
+                }
+                receiver.reject(back,sent.number);assertTrue("移除授权未关闭登记连接",registered.isClosed());
+            }
             long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);while(sender.offering(target.id(),sent.number,0)&&System.nanoTime()<deadline)Thread.sleep(10);
             assertFalse(sender.offering(target.id(),sent.number,0));assertTrue(out.progress.stream().anyMatch(value->value.endsWith("/对方已拒绝")));assertTrue(in.canceled.isEmpty());assertTrue(file.isFile());
+            assertTrue(sender.offering(target.id(),sent.number,1));Files.delete(copy.toPath());receiver.receiveFile(back,sent.number,received.files.get(1),copy,new LanNode.Transfer(),null);assertArrayEquals(Files.readAllBytes(file.toPath()),Files.readAllBytes(copy.toPath()));
             try {Long.parseLong("cancel:"+sent.number);fail("旧版纯数字分支不应解析新取消编码");}catch(NumberFormatException expected){ }
-        } finally {Files.deleteIfExists(dir.resolve("source.bin"));Files.delete(dir);}
+        } finally {Files.deleteIfExists(dir.resolve("copy.bin"));Files.deleteIfExists(dir.resolve("source.bin"));Files.delete(dir);}
+    }
+    @Test public void trustedRequestReadsCurrentPinAndSvgGetsIsolatedPolicy()throws Exception{
+        Path root=Files.createTempDirectory("feiq-pin-");SecureIdentity identity=new SecureIdentity(root.toFile());
+        String device="5".repeat(32),pin="a".repeat(64);identity.confirmation=(name,code)->true;
+        assertTrue(identity.ensureTrusted(device,pin,"已配对设备"));ToolsHttp.Request request=new ToolsHttp.Request();request.fingerprint=pin;request.requireCurrentTrust(identity);
+        assertEquals(pin,identity.forget(device));assertNull(identity.forget(device));
+        try{request.requireCurrentTrust(identity);fail("撤信后仍通过签发检查");}catch(ToolsHttp.Failure expected){assertEquals(403,expected.code);}
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream();new ToolsHttp.Response(bytes,true,new java.util.concurrent.atomic.AtomicLong(),false).begin(200,"image/svg+xml",0,"");
+        String headers=bytes.toString("US-ASCII");assertTrue(headers.contains("Content-Security-Policy: sandbox; default-src 'none'"));assertFalse(headers.contains("'self'"));
+    }
+    @Test public void trustedDeviceMovesToNewPortWithoutReplacingConversation()throws Exception{
+        File identity=Files.createTempDirectory("feiq-moved-").toFile();String id="8".repeat(32);
+        int oldPort=port(),newPort=port();while(newPort==oldPort)newPort=port();
+        try(LanNode local=node(new Inbox(),port(),"local")){
+            LanNode.Peer contact;
+            try(LanNode before=new LanNode(oldPort,true,"peer","host","之前","组",new Inbox())){
+                before.setDeviceId(id);before.configureSecurity(identity,(name,code)->true);before.start();local.probe(LanNode.endpoint("127.0.0.1:"+oldPort));contact=waitPeer(local,"peer");local.verifyPeer(contact);
+            }
+            try(LanNode after=new LanNode(newPort,true,"peer","host","之后","组",new Inbox())){
+                after.setDeviceId(id);after.configureSecurity(identity,(name,code)->{throw new AssertionError("换端口要求重新配对");});after.setAvatar("builtin:4");after.start();
+                after.probe(LanNode.endpoint("127.0.0.1:"+local.port()));long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(6);
+                while((!"之后".equals(contact.name)||!"builtin:4".equals(contact.avatar))&&System.nanoTime()<until)Thread.sleep(10);
+                assertSame(contact,local.peers().get(0));assertEquals(newPort,contact.endpoint.getPort());assertEquals("之后",contact.name);assertEquals("builtin:4",contact.avatar);assertTrue(contact.online);
+            }
+        }
     }
     @Test public void tlsCompletionClearsActiveStreamAndPlaintextCannotReopenOrCancelIt() throws Exception {
         Path dir=Files.createTempDirectory("feiq-java-active-cancel-");

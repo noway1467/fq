@@ -125,10 +125,10 @@ namespace FeiqLight
             Theme.ThemeScrollbars(list);var listFrame=new Panel { Dock=DockStyle.Fill,Margin=Padding.Empty };listFrame.Controls.Add(list);empty.Dock=DockStyle.Fill;empty.TextAlign=ContentAlignment.MiddleCenter;listFrame.Controls.Add(empty);empty.BringToFront();body.Controls.Add(listFrame, 0, 4);
             var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Padding = new Padding(0, 10, 0, 0), Margin = Padding.Empty };
             footer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 118)); footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 112)); footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 44));
+            footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 128)); footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 114)); footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 42));
             detail.Dock = DockStyle.Fill; detail.AutoEllipsis = true; footer.Controls.Add(detail, 0, 0);
             action = Theme.Button("继续接收", delegate { RunAction(); }, true); action.Dock = DockStyle.Fill; action.Margin = new Padding(8, 0, 4, 0); footer.Controls.Add(action, 1, 0);
-            secondary = Theme.Button("打开文件", delegate { RunSecondary(); }, false); secondary.Dock = DockStyle.Fill; secondary.Margin = new Padding(4, 0, 4, 0); footer.Controls.Add(secondary, 2, 0);
+            secondary = Theme.Button("打开文件", delegate { RunSecondary(); }, false); secondary.Dock = DockStyle.Fill; secondary.Margin = new Padding(4, 0, 4, 0); DialogLayout.StyleSecondary(secondary); footer.Controls.Add(secondary, 2, 0);
             more = Theme.IconButton("more", "任务操作", delegate { contextPoint=null;ShowActions(); }, false); more.Dock = DockStyle.Fill; more.Margin = Padding.Empty; footer.Controls.Add(more, 3, 0); body.Controls.Add(footer, 0, 5);
             Shown += async delegate { ApplyColors();try { await main.LoadTransfers(); if(!IsDisposed)RefreshRows(); } catch(Exception error){if(!IsDisposed)summary.Text="读取失败："+error.Message;} };
             Theme.Changed += ApplyColors;
@@ -238,28 +238,41 @@ namespace FeiqLight
         {
             if(e.Index<0||e.Index>=list.Items.Count)return;Item item=(Item)list.Items[e.Index];Graphics g=e.Graphics;float s=g.DpiX/96F;
             bool selected=(e.State&DrawItemState.Selected)!=0;
-            using(var brush=new SolidBrush(selected?Theme.Sky:Theme.Surface))g.FillRectangle(brush,e.Bounds);
-            int x=e.Bounds.Left+(int)(12*s),y=e.Bounds.Top+(int)(12*s),icon=(int)(40*s),left=x+icon+(int)(14*s),width=e.Bounds.Right-left-(int)(16*s);
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            using(var path=Theme.Rounded(new Rectangle(x,y,icon,icon),10))using(var brush=new SolidBrush(Theme.Ice))g.FillPath(brush,path);
-            Theme.Glyph(g,"file",new Rectangle(x+(int)(9*s),y+(int)(9*s),(int)(22*s),(int)(22*s)),Theme.Blue);
+            using(var clear=new SolidBrush(Theme.Surface))g.FillRectangle(clear,e.Bounds);
+            if(selected)
+            {
+                RectangleF card=new RectangleF(e.Bounds.Left+2F*s,e.Bounds.Top+2F*s,Math.Max(4F,e.Bounds.Width-4F*s),Math.Max(4F,e.Bounds.Height-4F*s));
+                using(var path=Theme.RoundedF(card,10F*s))using(var brush=new SolidBrush(Theme.Sky))g.FillPath(brush,path);
+            }
+            int x=e.Bounds.Left+(int)(12*s),y=e.Bounds.Top+(int)(12*s),icon=(int)(42*s),left=x+icon+(int)(14*s),width=e.Bounds.Right-left-(int)(16*s);
+            bool dimmed=item.Ended&&!item.Complete;
+            Theme.DrawFileBadge(g,new Rectangle(x,e.Bounds.Top+(e.Bounds.Height-icon)/2-(item.Ended?0:(int)(3*s)),icon,icon),item.File.Name,s,dimmed,item.Active,item.File.Percent);
             var flags=TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.VerticalCenter;
-            TextRenderer.DrawText(g,item.File.Name,Theme.Strong,new Rectangle(left,y,width,(int)(24*s)),Theme.Ink,flags);
+            TextRenderer.DrawText(g,item.File.Name,Theme.Strong,new Rectangle(left,y,width,(int)(24*s)),selected?Theme.OnPrimaryContainer:Theme.Ink,flags);
             // 给大小和时间保留完整尾部，超长联系人名称单独省略，避免日期随整行省略消失。
             string metaPrefix=(item.Record.Outgoing?"发送给 ":"来自 ")+item.Peer;
             var metaFlags=flags|TextFormatFlags.NoPadding;
             var measureFlags=TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine|TextFormatFlags.NoPadding;
-            int metaLeft=left+(int)(3*s),metaWidth=Math.Max(0,width-(int)(3*s));
+            int metaLeft=left+(int)(2*s),metaWidth=Math.Max(0,width-(int)(2*s));
             int suffixWidth=Math.Min(metaWidth,TextRenderer.MeasureText(g,item.MetaSuffix,Theme.Small,Size.Empty,measureFlags).Width);
             int prefixWidth=Math.Min(Math.Max(0,metaWidth-suffixWidth),TextRenderer.MeasureText(g,metaPrefix,Theme.Small,Size.Empty,measureFlags).Width);
             if(prefixWidth>0)TextRenderer.DrawText(g,metaPrefix,Theme.Small,new Rectangle(metaLeft,y+(int)(26*s),prefixWidth,(int)(20*s)),Theme.Muted,metaFlags);
             TextRenderer.DrawText(g,item.MetaSuffix,Theme.Small,new Rectangle(metaLeft+prefixWidth,y+(int)(26*s),suffixWidth,(int)(20*s)),Theme.Muted,measureFlags|TextFormatFlags.VerticalCenter);
-            TextRenderer.DrawText(g,item.StatusText,Theme.Small,new Rectangle(left,y+(int)(48*s),width,(int)(20*s)),item.Complete?Theme.Online:item.Active?Theme.Blue:Theme.Muted,flags);
+            Color statusColor=item.Complete?Theme.Online:item.Active?Theme.Blue:item.State.Contains("失败")||item.State.Contains("拒绝")||item.State.Contains("取消")||item.State.Contains("删除")?Theme.Danger:Theme.Muted;
+            TextRenderer.DrawText(g,item.StatusText,Theme.Small,new Rectangle(left,y+(int)(48*s),width,(int)(20*s)),statusColor,flags);
             if(!item.Ended) {
-                Rectangle bar=new Rectangle(left,e.Bounds.Bottom-(int)(10*s),width,Math.Max(2,(int)(3*s)));
-                using(var brush=new SolidBrush(Theme.Line))g.FillRectangle(brush,bar);
-                bar.Width=(int)(width*Math.Max(0,Math.Min(100,item.File.Percent))/100.0);using(var brush=new SolidBrush(Theme.Blue))g.FillRectangle(brush,bar);
+                float barH=Math.Max(3F,4F*s);
+                RectangleF bar=new RectangleF(left,e.Bounds.Bottom-barH-8F*s,Math.Max(4F,width),barH);
+                using(var track=Theme.RoundedF(bar,barH/2F))using(var brush=new SolidBrush(Theme.Line))g.FillPath(brush,track);
+                float fillW=(float)(bar.Width*Math.Max(0,Math.Min(100,item.File.Percent))/100.0);
+                if(fillW>=1F){
+                    RectangleF doneBar=new RectangleF(bar.X,bar.Y,Math.Max(barH,fillW),barH);
+                    using(var done=Theme.RoundedF(doneBar,barH/2F))using(var brush=new SolidBrush(Theme.Blue))g.FillPath(brush,done);
+                }
             }
+            if(!selected&&e.Index<list.Items.Count-1)
+                using(var sep=new Pen(Theme.Line))g.DrawLine(sep,left,e.Bounds.Bottom-1,e.Bounds.Right-(int)(14*s),e.Bounds.Bottom-1);
         }
         private void UpdateActions()
         {

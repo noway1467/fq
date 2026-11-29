@@ -144,7 +144,7 @@ final class SharedFiles implements AutoCloseable {
     String code(){return SystemClock.elapsedRealtime()<codeUntil?code:"已过期，请停止后重新开启";}
     int port(){return http.port();}
     static String random(int size){byte[] bytes=new byte[size];new SecureRandom().nextBytes(bytes);StringBuilder text=new StringBuilder();for(byte value:bytes)text.append(String.format(Locale.ROOT,"%02x",value&255));return text.toString();}
-    synchronized void forgetPairings()throws IOException{pairings.clear();cancelArchives(archive->true);invalidateListings();sessions.clear();}
+    synchronized void forgetPairings()throws IOException{pairings.clearScope(false);cancelArchives(archive->true);invalidateListings();sessions.clear();}
     private synchronized void onTrustRevoked(String fingerprint) {
         cancelArchives(archive->Objects.equals(archive.session.fingerprint,fingerprint));
         for(Session session:sessions)if(Objects.equals(session.fingerprint,fingerprint)&&session.listSignal!=null)session.listSignal.cancel();
@@ -175,6 +175,7 @@ final class SharedFiles implements AutoCloseable {
         if(now-attemptsSince>=60000){attempts=0;attemptsSince=now;}if(++attempts>8)throw new ToolsHttp.Failure(429,"尝试过多，请一分钟后重试");
         String remembered=cookie(request,pairCookie()),scope=request.pairScope(this.scope);
         if(closed)throw new ToolsHttp.Failure(403,"共享已关闭");
+        request.requireCurrentTrust(security);
         if(reconnect){if(!pairings.contains(remembered,scope))throw new ToolsHttp.Failure(401,"没有可用的上次连接，请输入连接码");}
         else if(now>=codeUntil||!data.optString("code").trim().equals(code))throw new ToolsHttp.Failure(403,"连接码错误或已过期");
         cancelArchives(archive->!valid(archive.session));sessions.removeIf(s->!valid(s));if(sessions.size()>=8)throw new ToolsHttp.Failure(409,"连接人数已满");

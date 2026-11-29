@@ -19,6 +19,8 @@ namespace FeiqLight.Tests
         private static int failed;
         private static string root;
         private static readonly List<string> results = new List<string>();
+        private static string[] selectedTests;
+        private static readonly HashSet<string> matchedTests=new HashSet<string>();
         private static string currentTest="测试初始化/收尾";
         private static int uiExceptions;
         internal static void InstallUiExceptionHandler() { System.Windows.Forms.Application.ThreadException -= CaptureUiException; System.Windows.Forms.Application.ThreadException += CaptureUiException; }
@@ -29,6 +31,7 @@ namespace FeiqLight.Tests
         private static void Assert(bool condition, string message) { if (!condition) throw new Exception(message); }
         private static void Run(string name, Action test)
         {
+            if(selectedTests.Length>0){if(!selectedTests.Contains(name))return;matchedTests.Add(name);}
             Stopwatch clock = Stopwatch.StartNew();currentTest=name;int before=uiExceptions;InstallUiExceptionHandler();
             try { test(); if(uiExceptions==before){passed++;Log("PASS " + name + " (" + clock.ElapsedMilliseconds + " ms)");} }
             catch (Exception error) { failed++; Log("FAIL " + name + ": " + error); }
@@ -77,8 +80,9 @@ namespace FeiqLight.Tests
             }
         }
         [STAThread]
-        public static int Main()
+        public static int Main(params string[] requestedTests)
         {
+            selectedTests=requestedTests;
             Console.OutputEncoding = Encoding.UTF8;
             // UI 消息循环异常不会沿普通 test() 调用栈抛出，必须单独计失败，不能弹窗后仍宣称通过。
             System.Windows.Forms.Application.SetUnhandledExceptionMode(System.Windows.Forms.UnhandledExceptionMode.CatchException);
@@ -341,6 +345,10 @@ namespace FeiqLight.Tests
                     using(FileStream locked=new FileStream(history,FileMode.Open,FileAccess.Read,FileShare.None)) ExpectFailure(()=>store.AppendIncoming(next),"未检测到历史写入失败");
                     Assert(store.AppendIncoming(next),"失败写入污染去重索引");
                     store.ClearHistory("peer");Assert(!store.AppendIncoming(incoming),"清空后的旧回调复活记录");
+                    DateTime earlier=DateTime.Now.AddDays(-2);
+                    Assert(store.AppendIncoming(new ChatRecord{PeerId="peer",Packet=60,Time=earlier,Text="回拨后收到"}),"清空后按旧时间误丢新的入站编号");
+                    store.Append(new ChatRecord{PeerId="peer",Packet=60,Time=earlier,Outgoing=true,Text="回拨后发出"});
+                    Assert(store.History("peer",20).Count==2,"清空后回拨影响新消息写入");
                     store=new LocalStore(folder);incoming.Time=DateTime.Now.AddSeconds(1);Assert(!store.AppendIncoming(incoming),"清空后重启并重放旧消息复活历史");
                     store.ClearHistory("peer");store=new LocalStore(folder);Assert(!store.AppendIncoming(incoming),"重复清空丢失旧删除标记");
                     incoming.Packet=44;Assert(store.AppendIncoming(incoming),"清空后无法接收新编号消息");
@@ -428,6 +436,7 @@ namespace FeiqLight.Tests
                 string resolved = Path.GetFullPath(root), temp = Path.GetFullPath(dataRoot);
                 if (resolved.StartsWith(temp.TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) && Path.GetFileName(resolved).StartsWith("FeiqLight-tests-", StringComparison.Ordinal)) Directory.Delete(resolved, true);
             }
+            foreach(string name in requestedTests.Except(matchedTests)){failed++;Log("FAIL 未执行指定用例："+name);}
             Log("RESULT " + passed + " passed, " + failed + " failed");
             string report = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "test-results.txt"); File.WriteAllLines(report, results, new UTF8Encoding(false));
             return failed == 0 ? 0 : 1;
@@ -466,6 +475,26 @@ namespace FeiqLight.Tests
                     Wait(() => { lock (inboxGate) return inbox.Any(m => m.Record.Packet == record.Packet); }, "未收到消息", 5000);
                     lock (inboxGate) Assert(inbox.Single(m => m.Record.Packet == record.Packet).Record.Text.Contains("😊"), "消息乱码");
                 });
+                Run("配对发现只提交已核实的端点，撤信使用原指纹",()=>{
+                    string folder=Path.Combine(root,"trust-hint");var store=new LocalStore(folder);
+                    using(var node=new LanService(new AppSettings(),FreePort(),true,"hint")){
+                        node.ConfigureSecurity(folder,(name,code)=>true);string id=new string('7',32),pin=new string('a',64);
+                        Assert(node.Security.EnsureTrusted(id,pin,"设备"),"未建立本地测试信任");
+                        var entry=new Packet{DeviceId=id,Fingerprint=pin,Login="peer",Host="host",Body="设备",Extra="组",Command=Protocol.AnswerEntry};
+                        var upsert=typeof(LanService).GetMethod("Upsert",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic);
+                        var first=Endpoint(32541);var next=Endpoint(32542);upsert.Invoke(node,new object[]{entry,first,true});
+                        upsert.Invoke(node,new object[]{entry,next,false});Assert(node.Peers.Single().Endpoint.Equals(first),"未核实的候选端点被提交");
+                        entry.Command=Protocol.Exit;upsert.Invoke(node,new object[]{entry,first,false});Assert(node.Peers.Single().Online,"明文退出被当作已认证的离线证据");entry.Command=Protocol.AnswerEntry;
+                        upsert.Invoke(node,new object[]{entry,next,true});Peer peer=node.Peers.Single();Assert(peer.Endpoint.Equals(next),"经核实的新端点未提交");
+                        string scope="phone-remote|tls="+pin;string token=new ToolsPairings(folder).Remember("",scope,true);
+                        using(var main=new MainForm(node,store)){peer.Fingerprint=null;main.RevokeDeviceTrust(peer);}
+                        Assert(!new ToolsPairings(folder).Contains(token,scope),"未清除持久指纹对应的配对");
+                    }
+                    using(var headers=new MemoryStream()){
+                        new ToolsHttp.Response(headers,true).Begin(200,ToolsService.Mime("预览.SVG"),0,"");
+                        string response=Encoding.ASCII.GetString(headers.ToArray());Assert(response.Contains("Content-Security-Policy: sandbox; default-src 'none'")&&!response.Contains("'self'"),"SVG 未隔离于管理页");
+                    }
+                });
                 Run("旧设备可以发现但不接受发送", () =>
                 {
                     var old=new Peer{Endpoint=bob.Endpoint,Login="old",Utf8=false};
@@ -493,7 +522,10 @@ namespace FeiqLight.Tests
                     string text=String.Concat(Enumerable.Repeat("正文 👩🏽‍💻\r\n第二行\t保留空格  ",3000));
                     Assert(MessageText.Preview(text).Length<640 && MessageText.Preview("短消息")=="短消息", "折叠错误");
                     string folder=Path.Combine(root,"long-text");LocalStore drafts=new LocalStore(folder);drafts.SaveDraft("peer",text);Assert(drafts.LoadDraft("peer")==text,"长草稿被截断");
-                    ChatRecord record=a.SendContent(bob,text,null,folder);IncomingMessage message=null;
+                    string cache=Directory.CreateDirectory(Path.Combine(folder,"text-offers")).FullName;
+                    string occupied=Path.Combine(cache,"消息-owned.txt");File.WriteAllText(occupied,"旧缓存");File.SetLastWriteTimeUtc(occupied,DateTime.UtcNow.AddDays(-2));
+                    ChatRecord record;using(File.Open(occupied,FileMode.Open,FileAccess.Read,FileShare.Read))record=a.SendContent(bob,text,null,folder);
+                    Assert(File.Exists(occupied),"占用中的旧缓存未保留");File.Delete(occupied);IncomingMessage message=null;
                     Wait(()=>{lock(inboxGate){message=inbox.FirstOrDefault(m=>m.Record.Packet==record.Packet);return message!=null;}},"TXT 邀请未到达",5000);
                     Assert(message.Files.Count==1&&message.Files[0].Name.EndsWith(".txt"),"未转换 TXT");
                     string destination=Path.Combine(folder,"received.txt");b.ReceiveFileAsync(alice,record.Packet,message.Files[0],destination,null,CancellationToken.None).GetAwaiter().GetResult();
@@ -525,6 +557,26 @@ namespace FeiqLight.Tests
                     Assert(EqualFiles(source, destination), "文件 SHA-256 不一致");
                     ExpectFailure(() => b.ReceiveFileAsync(alice, record.Packet, message.Files[0], destination, null, CancellationToken.None).GetAwaiter().GetResult(), "覆盖了已有文件");
                     Assert(EqualFiles(source, destination), "已有文件被损坏");
+                });
+                Run("拒收未完成附件后可重新接收同批已保存文件",()=>{
+                    string saved=Path.Combine(root,"saved-offer.txt"),remaining=Path.Combine(root,"waiting-offer.txt");
+                    File.WriteAllText(saved,"保留");File.WriteAllText(remaining,"拒收");
+                    ChatRecord record=a.SendMessage(bob,"两份文件",new[]{saved,remaining});IncomingMessage invitation=null;
+                    Wait(()=>{lock(inboxGate){invitation=inbox.SingleOrDefault(item=>item.Record.Packet==record.Packet);return invitation!=null;}},"邀请未到达",5000);
+                    b.ReceiveFileAsync(alice,record.Packet,invitation.Files[0],Path.Combine(root,"first-copy.txt"),null,CancellationToken.None).GetAwaiter().GetResult();
+                    Wait(()=>a.CompletedOutgoingRecords().Any(item=>item.Packet==record.Packet),"未收到保存确认",5000);
+                    var fields=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
+                    using(var active=new TcpClient()){
+                        lock(typeof(LanService).GetField("gate",fields).GetValue(a)){
+                            var offers=(System.Collections.IDictionary)typeof(LanService).GetField("offers",fields).GetValue(a);
+                            object waiting=offers[record.Packet+":1"];
+                            ((HashSet<TcpClient>)waiting.GetType().GetField("ActiveClients").GetValue(waiting)).Add(active);
+                        }
+                        b.RejectFiles(alice,record.Packet);
+                        Wait(()=>!a.CanCancelOutgoing(bob.Id,record.Packet),"仍有未拒收的邀请",5000);
+                        Assert(active.Client==null,"移除了授权但没有关闭已登记的连接");
+                    }
+                    string copy=Path.Combine(root,"second-copy.txt");b.ReceiveFileAsync(alice,record.Packet,invitation.Files[0],copy,null,CancellationToken.None).GetAwaiter().GetResult();Assert(File.ReadAllText(copy)=="保留","重新接收内容不符");
                 });
                 Run("发送进度：真实多文件 TCP、中间百分比、空文件与 ACK 语义", () =>
                 {
@@ -699,9 +751,10 @@ namespace FeiqLight.Tests
                         Assert(a.Peers.Single(p => p.Login == "bob").Online, "能应答的节点被心跳误判离线");
                     }} finally {idleField.SetValue(a,idle);retryField.SetValue(a,retry);missesField.SetValue(a,misses);}
                 });
-                Run("退出广播更新离线状态", () =>
+                Run("已配对节点退出后由心跳复核离线", () =>
                 {
-                    b.Dispose(); Wait(() => !bob.Online, "未收到退出通知", 4000);
+                    Assert(a.Security.IsTrusted(bob.DeviceId,bob.Fingerprint),"夹具未完成配对");
+                    b.Dispose();a.Revalidate();Wait(()=>!bob.Online,"对端已退出但多次复核后仍在线",15000);
                 });
                 Run("离线设备恢复可达时心跳单播自动重新上线", () =>
                 {

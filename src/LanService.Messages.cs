@@ -64,21 +64,27 @@ namespace FeiqLight
                     return;
                 }
                 if (!Int64.TryParse(packet.Body, out messageId)) return;
-                lock (gate)
-                    foreach (string key in offers.Where(p => p.Key.StartsWith(messageId + ":", StringComparison.Ordinal) && p.Value.DeviceId==packet.DeviceId
-                        &&p.Value.Fingerprint==packet.Fingerprint).Select(p => p.Key).ToList()) {
-                        EndOffer(offers[key], "对方已拒绝");
-                        offers.Remove(key);
+                lock (gate) {
+                    var refused=offers.Where(pair=>pair.Value.Record.Packet==messageId && pair.Value.DeviceId==packet.DeviceId
+                        && pair.Value.Fingerprint==packet.Fingerprint && !IsOfferCompleted(pair.Value)).ToList();
+                    if(refused.Count==0)return;
+                    var remaining=new Dictionary<string,Offer>(offers);
+                    foreach(var entry in refused)remaining.Remove(entry.Key);
+                    SaveOffers(remaining);
+                    foreach(var entry in refused) {
+                        Offer offer=entry.Value;
+                        offers.Remove(entry.Key);offer.Canceled=true;
+                        foreach(TcpClient client in offer.ActiveClients)client.Close();
+                        offer.ActiveClients.Clear();EndOffer(offer,"对方已拒绝");
                     }
-                SaveOffers();
+                }
                 return;
             }
-            Peer peer = Upsert(packet, remote); if (peer == null) return;
+            Peer peer = Upsert(packet, remote, secure); if (peer == null) return;
             if (packet.Mode == Protocol.Entry)
             {
                 uint flags = Protocol.AnswerEntry | Protocol.CapUtf8 | Protocol.FileAttach | (peer.Utf8 ? Protocol.Utf8 : 0);
                 try { Send(Encode(flags, Protocol.Field(Settings.Nickname), Protocol.Field(Settings.Group)), remote); } catch (SocketException) { }
-                if (Security != null && peer.DeviceId != null && peer.Fingerprint != null && Security.IsTrusted(peer.DeviceId, peer.Fingerprint)) ScheduleSync(peer);
             }
             if (packet.Mode != Protocol.SendMessage) return;
             lock (gate)
@@ -190,7 +196,9 @@ namespace FeiqLight
             lock (gate)
             {
                 foreach (string old in Directory.GetFiles(folder, "消息-*.txt"))
-                    if (File.GetLastWriteTimeUtc(old) < DateTime.UtcNow.AddDays(-1) && !offers.Values.Any(o => o.Path == old && o.Expires > DateTime.UtcNow)) File.Delete(old);
+                    try {
+                        if (File.GetLastWriteTimeUtc(old) < DateTime.UtcNow.AddDays(-1) && !offers.Values.Any(o => o.Path == old && o.Expires > DateTime.UtcNow)) File.Delete(old);
+                    } catch (IOException) { continue; } catch (UnauthorizedAccessException) { continue; }
                 byte[] bytes = new System.Text.UTF8Encoding(false, true).GetBytes(text);
                 if (Directory.GetFiles(folder).Sum(p => new FileInfo(p).Length) + bytes.Length > 64L * 1024 * 1024) throw new IOException("长文本缓存已达 64 MiB，请稍后重试或直接选择 TXT 文件发送。");
                 try

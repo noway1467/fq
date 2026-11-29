@@ -44,7 +44,7 @@ public final class PhoneRemoteService extends Service implements PhoneRemoteAcce
     String connectedAddress(){return access==null?"":access.address();}
     void answer(boolean allowed){answer(allowed,false);}
     void answer(boolean allowed,boolean always){synchronized(confirmation){if(approval!=null)approval.complete(allowed?always?2:1:0);}}
-    void forget()throws java.io.IOException{if(access!=null)access.forget();answer(false);}
+    void forget()throws java.io.IOException{if(access!=null)access.forget();else new ToolsPairings(this).clearScope(true);answer(false);}
     private final BroadcastReceiver locked=new BroadcastReceiver(){@Override public void onReceive(Context c,Intent intent){stopActive();}};
     private final Runnable heartbeat=new Runnable(){@Override public void run(){if(stopping)return;if(access!=null)access.expire();if(getSystemService(KeyguardManager.class).isKeyguardLocked()){stopActive();return;}updateNotification();main.postDelayed(this,1000);}};
     @Override public void onCreate(){

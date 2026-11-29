@@ -98,7 +98,7 @@ namespace FeiqLight
                     SecureIdentity.WriteText(stream, "M\n" + Port);
                     SecureIdentity.WriteFrame(stream, Encode(Protocol.ReleaseFiles, body, null));
                     if (SecureIdentity.ReadText(stream, 1024) != "OK") throw new IOException("文件通知未送达。");
-                    Upsert(remote, peer.Endpoint);
+                    Upsert(remote, peer.Endpoint,true);
                 }
             }
             finally { if (connection != null) ReleaseConnection(connection); }
@@ -173,7 +173,7 @@ namespace FeiqLight
                             connection=SecureConnect(peer.Endpoint,c=>{activePd.DirectClient=c;RegisterConnectionFingerprint(c,peer.Fingerprint);if(cancel.IsCancellationRequested)c.Close();});
                             directStream=Security.Client(connection,peer.Fingerprint);
                             Packet remote=AuthenticateSecureClient(directStream,peer.DeviceId,peer.Fingerprint,peer.DisplayName);
-                            Upsert(remote,peer.Endpoint);
+                            Upsert(remote,peer.Endpoint,true);
                             if(Interlocked.CompareExchange(ref pd.Claimed,1,0)==0) {
                                 lock(gate)pendingDownloads.Remove(pd);
                                 if(remote.BatchFiles)channel=CreateFileConnection(connection,directStream,peer);

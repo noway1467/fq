@@ -70,10 +70,10 @@ namespace FeiqLight
                     || pendingDownloads.Any(pd => pd.Claimed == 0 && pd.DeviceId == targetDeviceId && pd.Fingerprint == targetFingerprint);
             }
         }
-        private void ScheduleSync(Peer peer)
+        private void ScheduleSync(Peer peer,bool movedCandidate=false)
         {
             if (disposed || tcp == null || Security == null || peer == null || peer.DeviceId == null || peer.Fingerprint == null) return;
-            string key = peer.DeviceId;
+            string key = movedCandidate?peer.DeviceId+":candidate":peer.DeviceId;
             lock (gate) { if (!activeSyncPeers.Add(key)) return; }
             Task.Run(() =>
             {
@@ -107,7 +107,9 @@ namespace FeiqLight
                         Packet remote = AuthenticateSecureClient(stream, peer.DeviceId, peer.Fingerprint, peer.DisplayName, true);
                         SecureIdentity.WriteText(stream, "S\n" + Port);
                         SecureIdentity.WriteFrame(stream, SecureSyncHello());
-                        Upsert(remote, target);
+                        string avatar=peer.Avatar;
+                        if(avatar!=null&&remote.AvatarDigest!=null&&SecureIdentity.Hash(System.Text.Encoding.UTF8.GetBytes(avatar))==remote.AvatarDigest)remote.Avatar=avatar;
+                        peer=Upsert(remote, target,true);if(peer==null)return;
                         while (!disposed)
                         {
                             string cmd = SecureIdentity.ReadText(stream, 1024);
@@ -160,7 +162,7 @@ namespace FeiqLight
                 {
                     client.ReceiveTimeout = 45000; stream.ReadTimeout = 45000;
                     Packet remote = AuthenticateSecureClient(stream, peer.DeviceId, peer.Fingerprint, peer.DisplayName);
-                    Upsert(remote, peer.Endpoint);
+                    Upsert(remote, peer.Endpoint,true);
                     SecureIdentity.WriteText(stream, "P\n" + Port);
                     SecureIdentity.WriteFrame(stream, Protocol.Encode(Next(), Login, Host, Protocol.GetFile | Protocol.Utf8,
                         number.ToString("x") + ":" + fileId.ToString("x") + ":" + offset.ToString("x") + ":", null, Settings.DeviceId, null, Security.Fingerprint));
@@ -214,7 +216,7 @@ namespace FeiqLight
                             item.Record.State="已送达";
                             pending.Remove(item.Record.Packet);
                         }
-                        Upsert(remote,item.Endpoint);
+                        Upsert(remote,item.Endpoint,true);
                         Complete(item.Record,"已送达");
                         if(item.Record.HasAttachments)try{SaveOffers();}catch(IOException){}
                         if(item.Record.HasAttachments&&!disposed&&item.Peer!=null) {
@@ -272,10 +274,10 @@ namespace FeiqLight
                 client.ReceiveTimeout=45000;stream.ReadTimeout=45000;
                 IPEndPoint endpoint=new IPEndPoint(((IPEndPoint)client.Client.RemoteEndPoint).Address,senderPort);
                 if(header[0]=="M"&&(packet.Mode==Protocol.SendMessage||packet.Mode==Protocol.ReleaseFiles)) {Handle(packet,endpoint,true);SecureIdentity.WriteText(stream,"OK");return;}
-                if(header[0]=="V"&&packet.Mode==Protocol.Entry){Upsert(packet,endpoint);SecureIdentity.WriteText(stream,"OK");return;}
+                if(header[0]=="V"&&packet.Mode==Protocol.Entry){Upsert(packet,endpoint,true);SecureIdentity.WriteText(stream,"OK");return;}
                 if(header[0]=="S"&&(packet.Mode==Protocol.Entry||packet.Mode==Protocol.Absence))
                 {
-                        Upsert(packet,endpoint);
+                        Upsert(packet,endpoint,true);
                         double waitMs=0;
                         lock(gate) {
                             TimeSpan now=clock.Elapsed;
@@ -352,7 +354,7 @@ namespace FeiqLight
                 }
                 if(header[0]=="P"&&packet.Mode==Protocol.GetFile)
                 {
-                    Upsert(identity,endpoint);
+                    Upsert(identity,endpoint,true);
                     string[] pFields=packet.Body.Split(':');long pNum,pOff;int pFileId;
                     if(pFields.Length<3||!Int64.TryParse(pFields[0],NumberStyles.HexNumber,CultureInfo.InvariantCulture,out pNum)
                         ||!Int32.TryParse(pFields[1],NumberStyles.HexNumber,CultureInfo.InvariantCulture,out pFileId)
@@ -371,7 +373,7 @@ namespace FeiqLight
                     return;
                 }
                 if(header[0]!="F"||packet.Mode!=Protocol.GetFile)throw new IOException("未知安全操作。");
-                Upsert(identity,endpoint);
+                Upsert(identity,endpoint,true);
                 if(identity.BatchFiles)lock(gate)fileBatchPeers[client]=identity.DeviceId;
                 try {
                     int limit=identity.BatchFiles?BatchFileLimit:1;
@@ -400,11 +402,11 @@ namespace FeiqLight
         }
         private byte[] SecureHello() {
             return Protocol.Encode(0,Login,Host,Protocol.Entry|Protocol.Utf8,Protocol.Field(Settings.Nickname),Protocol.Field(Settings.Group),Settings.DeviceId,null,
-                Security.Fingerprint).Concat(System.Text.Encoding.ASCII.GetBytes("FQBATCH=1\0")).ToArray();
+                Security.Fingerprint).Concat(System.Text.Encoding.ASCII.GetBytes("FQBATCH=1\0FQAVH="+SecureIdentity.Hash(System.Text.Encoding.UTF8.GetBytes(Settings.Avatar??"default"))+"\0")).ToArray();
         }
         private byte[] SecureSyncHello() {
             return Protocol.Encode(0,Login,Host,Protocol.Absence|Protocol.Utf8,Protocol.Field(Settings.Nickname),Protocol.Field(Settings.Group),Settings.DeviceId,null,
-                Security.Fingerprint).Concat(System.Text.Encoding.ASCII.GetBytes("FQREV=1\0")).ToArray();
+                Security.Fingerprint).Concat(System.Text.Encoding.ASCII.GetBytes("FQREV=1\0FQAVH="+SecureIdentity.Hash(System.Text.Encoding.UTF8.GetBytes(Settings.Avatar??"default"))+"\0")).ToArray();
         }
         private TcpClient SecurePeerConnect(Peer peer){
             TcpClient client=ConnectPeer(peer,peer.Endpoint.Port);
@@ -432,16 +434,16 @@ namespace FeiqLight
                     SecureIdentity.WriteText(stream,"V\n"+Port);
                     SecureIdentity.WriteFrame(stream,SecureHello());
                     if(SecureIdentity.ReadText(stream,16)!="OK")throw new IOException("身份验证未完成。");
-                    Upsert(remote,peer.Endpoint);
+                    Upsert(remote,peer.Endpoint,true);
                 }
             }
             finally{
                 lock(gate)connections.Remove(client);
             }
         }
-        public void ForgetSecurity(Peer peer){
+        public string ForgetSecurity(Peer peer){
             try{
-                Security.Forget(peer.DeviceId);
+                return Security.Forget(peer.DeviceId);
             }
             finally{
                 lock(gate){
@@ -450,7 +452,6 @@ namespace FeiqLight
                         Complete(item.Record,"设备信任已撤销，未确认送达");
                     }
                     foreach(string key in offers.Where(o=>o.Value.DeviceId==peer.DeviceId).Select(o=>o.Key).ToList())offers.Remove(key);
-                    OnTransportRevoked(peer.Fingerprint);
                     SaveOffers();
                 }
             }
@@ -461,7 +462,7 @@ namespace FeiqLight
             SecureIdentity.WriteFrame(stream,sync?SecureSyncHello():SecureHello());Packet remote;
             if(!Protocol.TryParse(SecureIdentity.ReadFrame(new SecureIdentity.Deadline(stream,5000),Protocol.HelloFrameBytes),out remote)||remote.DeviceId!=id
                 ||remote.Fingerprint!=fingerprint)throw new IOException("对方设备身份与所选联系人不一致。");
-            bool accepted=Security.EnsureTrusted(id,fingerprint,name);SecureIdentity.WriteText(stream,accepted?"YES":"NO");
+            bool accepted=sync&&!HasPendingFor(id,fingerprint)?Security.IsTrusted(id,fingerprint):Security.EnsureTrusted(id,fingerprint,name);SecureIdentity.WriteText(stream,accepted?"YES":"NO");
             if(!accepted||SecureIdentity.ReadText(new SecureIdentity.Deadline(stream,45000),16)!="YES")throw new SecureIdentity.TrustException("设备配对未通过，请在两端核对后重试。");
             return remote;
         }

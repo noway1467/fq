@@ -33,6 +33,16 @@ final class ToolsPairings {
         return token;
     }
     void clear()throws IOException{if(!preferences.edit().clear().commit())throw new IOException("无法清除配对记录");}
+    void clearScope(boolean phoneRemote)throws IOException{
+        SharedPreferences.Editor editor=preferences.edit();
+        for(Map.Entry<String,?> entry:preferences.getAll().entrySet())if(entry.getValue() instanceof String){
+            String value=(String)entry.getValue();
+            if(phoneRemote?value.startsWith("phone-remote|"):value.startsWith("share:")){
+                editor.remove(entry.getKey());editor.remove("allow:"+entry.getKey());
+            }
+        }
+        if(!editor.commit())throw new IOException("无法清除配对记录");
+    }
     void changeShareScope(String previous,String next)throws IOException {
         if(previous.equals(next))return;
         SharedPreferences.Editor editor=preferences.edit();

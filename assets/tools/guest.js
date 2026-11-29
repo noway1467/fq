@@ -53,13 +53,20 @@
       return data;
     } finally { clearTimeout(timer); if (signal) signal.removeEventListener('abort', abort); }
   }
-  function row(name) {
+  function row(name, displayName = name, kindOverride = '') {
     const item = document.createElement('div'); item.className = 'file';
     const icon = document.createElement('span'); icon.className = 'file-icon';
-    icon.dataset.kind = fileKind(name);
-    icon.textContent = (name.includes('.') ? name.split('.').pop() : 'FILE').slice(0, 4).toUpperCase();
+    if (kindOverride === 'dir') {
+      icon.dataset.kind = 'dir';
+      const glyph = document.createElement('span'); glyph.className = 'folder-glyph';
+      icon.append(glyph);
+    } else {
+      icon.dataset.kind = fileKind(name);
+      icon.textContent = (name.includes('.') ? name.split('.').pop() : 'FILE').slice(0, 4).toUpperCase();
+    }
     const main = document.createElement('div'); main.className = 'file-main';
-    const title = document.createElement('div'); title.className = 'file-name'; title.textContent = name;
+    const title = document.createElement('div'); title.className = 'file-name'; title.textContent = displayName;
+    if (displayName !== name) title.title = name;
     const meta = document.createElement('div'); meta.className = 'meta'; main.append(title, meta);
     const actions = document.createElement('div'); actions.className = 'file-actions'; item.append(icon, main, actions);
     return { item, main, meta, actions };
@@ -85,21 +92,25 @@
       }
       parent.files.push(file);
     }
-    const appendFile = (host, file) => {
-      const view = row(file.relativePath || file.name);
+    const appendFile = (host, file, inTree = false) => {
+      const fullPath = file.relativePath || file.name;
+      const view = row(fullPath, inTree ? file.name : fullPath);
       view.item.dataset.file = file.id;
-      view.meta.textContent = size(file.size);
+      const dirPart = inTree && query && file.relativePath && file.relativePath.includes('/') ? file.relativePath.slice(0, file.relativePath.lastIndexOf('/')) : '';
+      view.meta.textContent = dirPart ? size(file.size) + ' · ' + dirPart : size(file.size);
       const download = document.createElement('a'); download.className = 'download'; download.textContent = '下载';
       download.href = '/file?id=' + encodeURIComponent(file.id) + '&token=' + encodeURIComponent(token); download.download = file.name;
       view.actions.append(download); host.append(view.item);
     };
     const appendDirectory = (host, directory) => {
       const group = document.createElement('div'); group.className = 'directory-group'; group.dataset.path = directory.path;
-      const view = row(directory.path); view.item.classList.add('directory');
+      const view = row(directory.path, directory.name, 'dir'); view.item.classList.add('directory');
       const toggle = document.createElement('button'); toggle.className = 'tree-toggle'; toggle.type = 'button';
+      const chevron = document.createElement('span'); chevron.className = 'tree-chevron'; chevron.setAttribute('aria-hidden', 'true');
+      toggle.append(chevron);
       const children = document.createElement('div'); children.className = 'directory-children';
       const expanded = Boolean(query) || !collapsedDirectories.has(directory.path);
-      children.hidden = !expanded; toggle.textContent = expanded ? '▾' : '▸';
+      children.hidden = !expanded;
       toggle.setAttribute('aria-label', (expanded ? '折叠 ' : '展开 ') + directory.path); toggle.setAttribute('aria-expanded', String(expanded));
       toggle.disabled = Boolean(query);
       toggle.onclick = () => {
@@ -112,16 +123,16 @@
       const authorized = downloadDirectories.find(item => item.relativePath === directory.path);
       if (archiveEnabled && authorized) {
         view.item.dataset.directory = authorized.id;
-        const download = document.createElement('a'); download.className = 'download'; download.textContent = '下载此目录';
+        const download = document.createElement('a'); download.className = 'download'; download.textContent = '下载目录';
         download.href = '/archive?dir=' + encodeURIComponent(authorized.id) + '&token=' + encodeURIComponent(token); download.download = authorized.name + '.zip';
         view.actions.append(download);
       }
       for (const child of directory.directories.values()) appendDirectory(children, child);
-      for (const file of directory.files) appendFile(children, file);
+      for (const file of directory.files) appendFile(children, file, true);
       group.append(view.item, children); host.append(group);
     };
     for (const directory of roots.values()) appendDirectory(directoryHost, directory);
-    for (const file of loose) appendFile($('downloads'), file);
+    for (const file of loose) appendFile($('downloads'), file, false);
     directoryHost.hidden = roots.size === 0;
     if (!matches.length) {
       const empty = document.createElement('p'); empty.className = 'empty';

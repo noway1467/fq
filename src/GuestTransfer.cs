@@ -153,8 +153,9 @@ namespace FeiqLight
             if(request.Method=="POST"&&request.Path=="/api/prepare") {
                 var data=request.Json();string name=Convert.ToString(data.ContainsKey("name")?data["name"]:null);long size;
                 if(!Protocol.SafeFileName(name)||!Int64.TryParse(Convert.ToString(data.ContainsKey("size")?data["size"]:null),out size)||size<0||size>UploadQuota)throw new ToolsHttp.HttpError(400,"文件名或大小无效。");
-                string key=data.ContainsKey("requestId")?Convert.ToString(data["requestId"]):null;
-                string relative=data.ContainsKey("relativePath")?Convert.ToString(data["relativePath"]):null;
+                object requestId,relativePath;data.TryGetValue("requestId",out requestId);data.TryGetValue("relativePath",out relativePath);
+                if(requestId!=null&&!(requestId is string)||relativePath!=null&&!(relativePath is string))throw new ToolsHttp.HttpError(400,"上传标识或目录结构无效。");
+                string key=(string)requestId,relative=(string)relativePath;
                 if(key!=null&&!RequestId(key)||relative!=null&&(!Protocol.SafeRelativePath(relative)||relative.Split('/').Last()!=name))throw new ToolsHttp.HttpError(400,"上传标识或目录结构无效。");
                 Upload upload;
                 lock(gate) {

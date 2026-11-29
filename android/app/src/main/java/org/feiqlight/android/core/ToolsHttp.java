@@ -21,6 +21,9 @@ public final class ToolsHttp implements AutoCloseable {
         private RemoteAuthorization remoteAuthorized;
         public void bindRemoteSession(String token)throws IOException {remoteAuthorized.bind(token);}
         public String pairScope(String scope){return fingerprint==null?scope:scope+"|tls="+fingerprint;}
+        public void requireCurrentTrust(SecureIdentity security)throws Failure{
+            if(security!=null&&!security.isTrustedFingerprint(fingerprint))throw new Failure(403,"设备信任已撤销");
+        }
         public byte[] body;
         public final Map<String,String> headers=new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         public String header(String key) {return headers.getOrDefault(key,"");}
@@ -48,7 +51,9 @@ public final class ToolsHttp implements AutoCloseable {
             if(started||length<0)throw new IOException("响应状态或长度无效");
             if(code>=300)keepAlive=false;
             if(!requestId.isEmpty())extra+="X-FQ-Request-ID: "+requestId+"\r\n";
-            String header="HTTP/1.1 "+code+" "+(code==200?"OK":code==206?"Partial Content":"Error")+"\r\nContent-Type: "+type+"\r\nContent-Length: "+length+"\r\nConnection: "+(keepAlive?"keep-alive\r\nKeep-Alive: timeout=3, max=16":"close")+"\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'\r\n"+extra+"\r\n";
+            String policy="image/svg+xml".equals(type)?"sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+                :"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
+            String header="HTTP/1.1 "+code+" "+(code==200?"OK":code==206?"Partial Content":"Error")+"\r\nContent-Type: "+type+"\r\nContent-Length: "+length+"\r\nConnection: "+(keepAlive?"keep-alive\r\nKeep-Alive: timeout=3, max=16":"close")+"\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: "+policy+"\r\n"+extra+"\r\n";
             started=true;remaining=head?0:length;output.write(header.getBytes(StandardCharsets.US_ASCII));progress.set(System.nanoTime());
         }
         public void bytes(int code,String type,byte[] bytes,String extra) throws IOException {begin(code,type,bytes.length,extra);write(bytes,bytes.length);}
@@ -146,7 +151,7 @@ public final class ToolsHttp implements AutoCloseable {
             boolean requestedReuse=index<15&&request.header("Connection").equalsIgnoreCase("keep-alive");
             boolean fileReuse=requestedReuse&&request.path.equals("/file")&&(request.method.equals("GET")||request.method.equals("HEAD"));
             boolean remoteReuse=requestedReuse&&((request.path.equals("/api/screen")&&request.method.equals("GET"))||(request.path.equals("/api/input")&&request.method.equals("POST")));
-            request.fingerprint=fingerprint;if(security!=null&&!security.isTrustedFingerprint(fingerprint))throw new IOException("设备信任已撤销");
+            request.fingerprint=fingerprint;request.requireCurrentTrust(security);
             response=new Response(transport.getOutputStream(),request.method.equals("HEAD"),progress,fileReuse,transport,socket);
             String requestId=request.header("X-FQ-Request-ID");
             if(!requestId.isEmpty()&&!requestId.matches("[0-9a-f]{32}"))throw new Failure(400,"请求标识无效");

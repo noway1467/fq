@@ -115,7 +115,8 @@ public final class TransferFeatureTest {
         try(GuestTransfer server=new GuestTransfer(context,Collections.emptyList(),true,true)) {
             assertEquals(403,request(server,"/api/guest",null,"GET",null,null).code);
             assertEquals(400,post(server,"/api/prepare",new JSONObject().put("name","../outside").put("size",1)).code);
-            String id=post(server,"/api/prepare",new JSONObject().put("name","测试.txt").put("size",original.length)).json().getString("id");
+            assertEquals(400,post(server,"/api/prepare",new JSONObject().put("name","1").put("size",0).put("relativePath",1)).code);
+            String id=post(server,"/api/prepare",new JSONObject().put("name","测试.txt").put("size",original.length).put("relativePath",JSONObject.NULL).put("requestId",JSONObject.NULL)).json().getString("id");
             assertEquals(200,request(server,"/api/chunk?id="+id+"&offset=0",server.token,"POST",Arrays.copyOfRange(original,0,5),null).code);
             assertEquals(409,post(server,"/api/finish?id="+id,new JSONObject()).code);
             assertEquals(5,request(server,"/api/upload-status?id="+id,server.token,"GET",null,null).json().getLong("offset"));

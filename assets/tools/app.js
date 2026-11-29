@@ -239,6 +239,7 @@
     if (/\.(txt|md|json|csv|log|xml)$/i.test(item.name)) return {kind:'doc',label:'文本',preview:true};
     if (/\.(zip|rar|7z|tar|gz)$/i.test(item.name)) return {kind: 'archive', label: '压缩', media: false};
     if (/\.(docx?|xlsx?|pptx?)$/i.test(item.name)) return {kind: 'doc', label: '文档', media: false};
+    if (/\.(apk|exe|msi|dmg|deb|rpm)$/i.test(item.name)) return {kind: 'app', label: '应用', media: false};
     return {kind: 'file', label: '文件', media: false};
   }
   function enterDirectory(dirItem) {
@@ -282,6 +283,7 @@
     image: '<rect x="3.5" y="4.5" width="17" height="15" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M4.5 17.5l5-4.5 3.3 2.8 2.5-2.3 4.2 3.5"/>',
     archive: '<rect x="4" y="4.5" width="16" height="15" rx="2.5"/><path d="M12 4.5v15M9.5 8h5M9.5 11.5h5M9.5 15h5"/>',
     doc: '<path d="M13.5 3.5H7L5.5 5v14L7 20.5h10l1.5-1.5V8.5z"/><path d="M13.5 3.5v5h5M8.5 12.5h7M8.5 16h5"/>',
+    app: '<rect x="4" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="4" width="6.5" height="6.5" rx="1.6"/><rect x="4" y="13.5" width="6.5" height="6.5" rx="1.6"/><rect x="13.5" y="13.5" width="6.5" height="6.5" rx="1.6"/>',
     file: '<path d="M13.5 3.5H7L5.5 5v14L7 20.5h10l1.5-1.5V8.5z"/><path d="M13.5 3.5v5h5"/>'
   };
   function renderFiles() {

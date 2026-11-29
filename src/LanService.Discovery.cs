@@ -100,7 +100,7 @@ namespace FeiqLight
         }
         // 系统地址通知常成批到达，只记标记，由每秒维护合并处理。
         private void OnNetworkChanged(object sender, EventArgs e) { Interlocked.Exchange(ref networkDirty, 1); }
-        private Peer Upsert(Packet packet, IPEndPoint endpoint)
+        private Peer Upsert(Packet packet, IPEndPoint endpoint, bool authenticated=false)
         {
             string legacyId = endpoint + "/" + packet.Login; Peer peer;
             bool entry = packet.Mode == Protocol.Entry || packet.Mode == Protocol.AnswerEntry || packet.Mode == Protocol.Absence;
@@ -108,9 +108,16 @@ namespace FeiqLight
             {
                 if (disposed) return null;
                 peer = packet.DeviceId == null ? null : peers.Values.FirstOrDefault(p => p.DeviceId == packet.DeviceId);
-                if(Security!=null&&packet.DeviceId!=null) {
-                    string pin=Security.TrustedFingerprint(packet.DeviceId);
-                    if(pin!=null&&packet.Fingerprint!=pin)return null;
+                string pin=Security==null?null:Security.TrustedFingerprint(packet.DeviceId);
+                if(authenticated&&pin==null || pin!=null&&packet.Fingerprint!=pin)return null;
+                if(pin!=null&&!authenticated) {
+                    if(!entry)return null;
+                    if(peer!=null&&peer.Avatar!=packet.Avatar&&packet.Avatar!=null&&peer.AvatarDigest!=null&&SecureIdentity.Hash(System.Text.Encoding.UTF8.GetBytes(packet.Avatar))==peer.AvatarDigest) {
+                        peer.Avatar=packet.Avatar;Changed();
+                    }
+                    var candidate=new Peer {DeviceId=packet.DeviceId,Fingerprint=pin,Endpoint=endpoint,Avatar=packet.Avatar,Utf8=true};
+                    ScheduleSync(candidate,peer!=null&&!peer.Endpoint.Equals(endpoint));
+                    return candidate;
                 }
                 // 仅升级端点和登录名均匹配、且尚无稳定身份的旧会话，不按昵称猜测设备。
                 if (peer == null) peer = peers.Values.FirstOrDefault(p => p.Endpoint.Equals(endpoint) && p.Login == packet.Login && (packet.DeviceId == null
@@ -132,9 +139,10 @@ namespace FeiqLight
                 peer.Endpoint = endpoint; peer.Login = packet.Login; peer.Host = packet.Host;
                 if (entry)
                 {
+                    if(authenticated)peer.AvatarDigest=packet.AvatarDigest;
                     if(packet.Avatar != null) peer.Avatar = packet.Avatar;
                     peer.Nickname = String.IsNullOrWhiteSpace(packet.Body) ? packet.Login : Protocol.Prefix(packet.Body, 128);
-                    if (!String.IsNullOrWhiteSpace(packet.Extra) || String.IsNullOrEmpty(peer.Group))
+                    if (authenticated || !String.IsNullOrWhiteSpace(packet.Extra) || String.IsNullOrEmpty(peer.Group))
                         peer.Group = String.IsNullOrWhiteSpace(packet.Extra) ? "我的局域网" : Protocol.Prefix(packet.Extra, 128);
                 }
                 peer.Utf8 = peer.Utf8 || (packet.Command & (Protocol.Utf8 | Protocol.CapUtf8)) != 0;
@@ -268,9 +276,9 @@ namespace FeiqLight
             }
             catch (Exception) { }
             finally { lock (gate) probeSockets.Remove(client); }
-            if (connected && known != null && Security != null && known.Fingerprint != null && Security.IsTrusted(known.DeviceId, known.Fingerprint))
+            if (connected && !discovered && known != null && Security != null && known.Fingerprint != null && Security.IsTrusted(known.DeviceId, known.Fingerprint))
             {
-                if (!discovered) try { VerifyPeer(known); } catch (Exception) { }
+                try { VerifyPeer(known); } catch (Exception) { }
                 ScheduleSync(known);
             }
         }

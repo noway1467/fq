@@ -732,8 +732,8 @@ public sealed class MainForm : ModernWindow
         }
         internal void RevokeDeviceTrust(Peer peer)
         {
-            network.ForgetSecurity(peer);
-            if(toolsWindow==null||toolsWindow.IsDisposed)new ToolsPairings(store.Root).ForgetFingerprint(peer.Fingerprint);
+            string revoked=network.ForgetSecurity(peer);
+            if(revoked!=null&&(toolsWindow==null||toolsWindow.IsDisposed))new ToolsPairings(store.Root).ForgetFingerprint(revoked);
             gateways.RemoveAll(gateway=>gateway.IsClosed);
         }
         internal ToolsGateway GetToolGateway(Peer peer,int port)

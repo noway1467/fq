@@ -424,6 +424,78 @@ namespace FeiqLight
             if (size >= 1024) return (size / 1024.0).ToString("0.0") + " KB";
             return size + " B";
         }
+        internal static string FileExtensionLabel(string fileName)
+        {
+            string ext = System.IO.Path.GetExtension(fileName ?? "").TrimStart('.').ToUpperInvariant();
+            if (ext.Length == 0 || ext.Length > 4) return "";
+            for (int i = 0; i < ext.Length; i++) if (!Char.IsLetterOrDigit(ext[i])) return "";
+            return ext;
+        }
+        internal static string FileKind(string fileName)
+        {
+            string ext = System.IO.Path.GetExtension(fileName ?? "").TrimStart('.').ToUpperInvariant();
+            switch (ext)
+            {
+                case "PNG": case "JPG": case "JPEG": case "GIF": case "WEBP": case "BMP": case "SVG": case "ICO": case "HEIC": case "AVIF": return "image";
+                case "MP4": case "MKV": case "WEBM": case "MOV": case "AVI": case "FLV": case "WMV": case "M4V": return "video";
+                case "MP3": case "WAV": case "FLAC": case "AAC": case "OGG": case "M4A": case "OPUS": return "audio";
+                case "ZIP": case "RAR": case "7Z": case "TAR": case "GZ": case "BZ2": case "XZ": return "archive";
+                case "PDF": case "DOC": case "DOCX": case "XLS": case "XLSX": case "PPT": case "PPTX": case "TXT": case "MD": case "CSV": case "JSON": case "XML": return "doc";
+                case "APK": case "EXE": case "MSI": case "DMG": case "DEB": case "RPM": return "app";
+                default: return "other";
+            }
+        }
+        internal static void FileKindColors(string kind, out Color fill, out Color ink)
+        {
+            bool dark = Dark;
+            switch (kind)
+            {
+                case "image": fill = dark ? Color.FromArgb(61, 26, 44) : Color.FromArgb(252, 231, 243); ink = dark ? Color.FromArgb(249, 168, 212) : Color.FromArgb(190, 24, 93); break;
+                case "video": fill = dark ? Color.FromArgb(43, 33, 69) : Color.FromArgb(237, 233, 254); ink = dark ? Color.FromArgb(196, 181, 253) : Color.FromArgb(109, 40, 217); break;
+                case "audio": fill = dark ? Color.FromArgb(18, 53, 41) : Color.FromArgb(209, 250, 229); ink = dark ? Color.FromArgb(110, 231, 183) : Color.FromArgb(4, 120, 87); break;
+                case "archive": fill = dark ? Color.FromArgb(60, 34, 17) : Color.FromArgb(255, 237, 213); ink = dark ? Color.FromArgb(253, 186, 116) : Color.FromArgb(194, 65, 12); break;
+                case "doc": fill = dark ? Color.FromArgb(21, 49, 68) : Color.FromArgb(224, 242, 254); ink = dark ? Color.FromArgb(125, 211, 252) : Color.FromArgb(3, 105, 161); break;
+                case "app": fill = dark ? Color.FromArgb(22, 51, 34) : Color.FromArgb(220, 252, 231); ink = dark ? Color.FromArgb(134, 239, 172) : Color.FromArgb(21, 128, 61); break;
+                default: fill = Sky; ink = OnPrimaryContainer; break;
+            }
+        }
+        private static readonly Font BadgeFont = new Font("Microsoft YaHei UI", 8F, FontStyle.Bold);
+        private static readonly Font CompactBadgeFont = new Font("Microsoft YaHei UI", 7F, FontStyle.Bold);
+        // 统一文件格式徽章：按扩展名着色并显示格式缩写，无法归类扩展名时回退文件线框图标；传输中可叠加进度环。
+        internal static void DrawFileBadge(Graphics g, Rectangle bounds, string fileName, float scale, bool dimmed = false, bool active = false, int percent = 0)
+        {
+            Color fill, ink;
+            if (dimmed)
+            {
+                fill = Ice;
+                ink = Muted;
+            }
+            else
+            {
+                FileKindColors(FileKind(fileName), out fill, out ink);
+            }
+            using (GraphicsPath path = RoundedF(bounds, 10F * scale))
+            using (SolidBrush brush = new SolidBrush(fill))
+                g.FillPath(brush, path);
+            if (active)
+            {
+                RectangleF ring = RectangleF.Inflate(bounds, -4F * scale, -4F * scale);
+                using (Pen track = new Pen(Color.FromArgb(72, ink), 2F * scale)) g.DrawEllipse(track, ring);
+                float sweep = 360F * Math.Max(4, Math.Min(100, percent)) / 100F;
+                using (Pen progress = new Pen(ink, 2F * scale) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawArc(progress, ring, -90, sweep);
+            }
+            string ext = FileExtensionLabel(fileName);
+            if (ext.Length > 0)
+            {
+                Font font = ext.Length > 3 ? CompactBadgeFont : BadgeFont;
+                TextRenderer.DrawText(g, ext, font, bounds, ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+            }
+            else
+            {
+                int inset = (int)Math.Round(9 * scale);
+                Glyph(g, "file", Rectangle.Inflate(bounds, -inset, -inset), ink);
+            }
+        }
         public static Bitmap Avatar(int size) { return Avatar(size, "Q"); }
         public static Bitmap Avatar(int size, string name)
         {

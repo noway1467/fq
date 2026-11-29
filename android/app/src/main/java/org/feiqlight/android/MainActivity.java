@@ -29,6 +29,12 @@ public final class MainActivity extends Activity implements ChatService.Observer
     private int WALL=0xffd1dff5, BUBBLE=0xffd6e9fb, OUTGOING=0xffe0eefc;
     private int[] WALLS={0xffd6e9fa,0xffc6d6f6,0xffcbe5ee,0xffdbd6f5};
     private boolean DARK;
+    boolean isDarkTheme() { return DARK; }
+    int accentSoftColor() { return BUBBLE; }
+    static int[] themePalette(Context context,boolean dark) {
+        String accent=context.getSharedPreferences("settings",MODE_PRIVATE).getString("accent","blue");
+        return palette(accent,dark);
+    }
     // 十二套配色与 Windows Theme.Configure 同表：强调、表面、正文、次要文字、输入底、分隔线、壁纸四色；派生色按同一公式换算。
     private static final int[][] PALETTES={
         {0xff3390ec,0xffffffff,0xff17212b,0xff64727f,0xfff1f4f7,0xffe7ecf0,0xffd6e9fa,0xffc6d6f6,0xffcbe5ee,0xffdbd6f5},
@@ -451,11 +457,14 @@ public final class MainActivity extends Activity implements ChatService.Observer
             deleteSelectedMessages.setTextColor(0xffd24e54);
             Button cancel=button("取消",false);
             for(Button button:new Button[]{all,deleteSelectedFiles,deleteSelectedMessages,cancel}){
-                button.setPadding(dp(10),dp(8),dp(10),dp(8));
+                button.setTextSize(13.5f);
+                button.setPadding(dp(10),dp(4),dp(10),dp(4));
                 button.setMinWidth(0);
                 button.setMinimumWidth(0);
+                button.setMinimumHeight(0);
+                button.setMinHeight(dp(36));
                 LinearLayout.LayoutParams gap=new LinearLayout.LayoutParams(-2,-2);
-                gap.leftMargin=dp(4);
+                gap.leftMargin=dp(6);
                 messageSelectionBar.addView(button,gap);
             }
             all.setOnClickListener(v->{
@@ -485,8 +494,12 @@ public final class MainActivity extends Activity implements ChatService.Observer
         search.setHint("搜索");
         search.setHintTextColor(MUTED);
         search.setTextColor(INK);
-        search.setPadding(dp(16),dp(9),dp(16),dp(9));
+        search.setPadding(dp(12),dp(9),dp(14),dp(9));
         search.setBackground(shape(PALE,CONTROL_RADIUS));
+        MenuIcon listSearchIcon=new MenuIcon(this,"搜索",MUTED);
+        listSearchIcon.setBounds(0,0,dp(18),dp(18));
+        search.setCompoundDrawables(listSearchIcon,null,null,null);
+        search.setCompoundDrawablePadding(dp(8));
         search.setContentDescription("搜索联系人或最近消息");
         searchWrap.addView(search,new LinearLayout.LayoutParams(-1,dp(46)));
         PullRefreshLayout content=new PullRefreshLayout(this,SURFACE,LINE,BLUE);
@@ -554,7 +567,19 @@ public final class MainActivity extends Activity implements ChatService.Observer
         messages.setPadding(dp(4),dp(18),dp(4),dp(18));
         scroll.addView(messages,new ScrollView.LayoutParams(-1,-2));
         body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        returnToLatest=button("回到最新消息",false);returnToLatest.setVisibility(View.GONE);body.addView(returnToLatest);
+        returnToLatest=button("回到最新消息",false);
+        returnToLatest.setTextSize(13.5f);
+        returnToLatest.setTextColor(BLUE);
+        returnToLatest.setMinimumHeight(0);
+        returnToLatest.setMinHeight(dp(34));
+        returnToLatest.setPadding(dp(16),dp(4),dp(16),dp(4));
+        returnToLatest.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(BUBBLE),shape(OUTGOING,99),null));
+        returnToLatest.setVisibility(View.GONE);
+        LinearLayout.LayoutParams latestParams=new LinearLayout.LayoutParams(-2,-2);
+        latestParams.gravity=Gravity.CENTER_HORIZONTAL;
+        latestParams.topMargin=dp(6);
+        latestParams.bottomMargin=dp(6);
+        body.addView(returnToLatest,latestParams);
         returnToLatest.setOnClickListener(view->{forceLatest=true;changed();});
         transferStatus=text("",12,BLUE);
         transferStatus.setMaxLines(2);
@@ -1759,7 +1784,17 @@ public final class MainActivity extends Activity implements ChatService.Observer
                 return insets;
             });
         }else content.setFitsSystemWindows(true);
-        Button close=button("关闭头像",false);content.addView(close,new LinearLayout.LayoutParams(-1,-2));
+        LinearLayout topBar=row();
+        topBar.setGravity(Gravity.END);
+        topBar.setPadding(dp(12),dp(10),dp(12),dp(6));
+        Button close=button("关闭头像",false);
+        close.setTextSize(14);
+        close.setMinimumWidth(0);close.setMinWidth(0);
+        close.setMinimumHeight(0);close.setMinHeight(dp(36));
+        close.setPadding(dp(14),dp(6),dp(14),dp(6));
+        close.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(BUBBLE),shape(PALE,99),null));
+        topBar.addView(close,new LinearLayout.LayoutParams(-2,-2));
+        content.addView(topBar,new LinearLayout.LayoutParams(-1,-2));
         MediaPreview.ZoomImage image=new MediaPreview.ZoomImage(this);
         image.setContentDescription("头像大图");
         image.setBackgroundColor(SURFACE);
@@ -1887,6 +1922,10 @@ public final class MainActivity extends Activity implements ChatService.Observer
         input.setHint("搜索文件或设备");
         input.setPadding(dp(12),dp(5),dp(12),dp(5));
         input.setBackground(shape(PALE,CONTROL_RADIUS));
+        MenuIcon taskSearchIcon=new MenuIcon(this,"搜索",MUTED);
+        taskSearchIcon.setBounds(0,0,dp(17),dp(17));
+        input.setCompoundDrawables(taskSearchIcon,null,null,null);
+        input.setCompoundDrawablePadding(dp(7));
         input.setMinHeight(dp(40));
         input.setMinimumHeight(dp(40));
         LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(-1,-2);
@@ -2056,11 +2095,18 @@ public final class MainActivity extends Activity implements ChatService.Observer
                 item.message.number))actions.add("取消发送");
         return actions;
     }
+    android.graphics.drawable.Drawable taskButtonBackground(boolean danger) {
+        int fill=danger?blend(0xffd24e54,SURFACE,DARK?.22f:.10f):OUTGOING;
+        GradientDrawable bg=shape(fill,8);
+        return new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(BUBBLE),bg,null);
+    }
     Button taskButton(LinearLayout row) {
-        Button button=button("",false);button.setTextSize(14);
-        button.setPadding(dp(12),dp(6),dp(12),dp(6));
+        Button button=button("",false);button.setTextSize(13);
+        button.setPadding(dp(12),dp(4),dp(12),dp(4));
         button.setMinWidth(0);
         button.setMinimumWidth(0);
+        button.setMinimumHeight(0);
+        button.setMinHeight(dp(34));
         button.setFocusable(false);
         button.setFocusableInTouchMode(false);
         LinearLayout.LayoutParams spacing=new LinearLayout.LayoutParams(-2,-2);
@@ -2287,7 +2333,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
             });
             return;
         }
-        String summaryText=guestFiles.isEmpty()?"未选择分享文件（可仅开启接收或文本互传）":"已选 "+guestFiles.size()+" 项（文件或文件夹）";
+        String summaryText=guestFiles.isEmpty()?"未选择分享文件":"已选 "+guestFiles.size()+" 项";
         TextView fileSummary=text(summaryText,14,INK);
         fileSummary.setTypeface(null,Typeface.BOLD);
         fileSummary.setPadding(0,dp(10),0,dp(4));
@@ -2306,18 +2352,31 @@ public final class MainActivity extends Activity implements ChatService.Observer
             card.addView(listPreview);
         }
         LinearLayout pickRow=row();pickRow.setPadding(0,dp(4),0,0);
-        Button pickBtn=button(guestFiles.isEmpty()?"选择分享文件":"重新选择文件",false);
-        pickBtn.setTextColor(BLUE);pickBtn.setMinHeight(dp(40));pickBtn.setPadding(dp(12),dp(6),dp(12),dp(6));
+        Button pickBtn=button(guestFiles.isEmpty()?"选择分享文件":"重新选择",false);
+        pickBtn.setTextSize(13.5f);pickBtn.setTextColor(BLUE);
+        pickBtn.setMinimumWidth(0);pickBtn.setMinWidth(0);
+        pickBtn.setMinimumHeight(0);pickBtn.setMinHeight(dp(38));pickBtn.setPadding(dp(12),dp(6),dp(12),dp(6));
         pickBtn.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(BUBBLE),
                 shape(OUTGOING,CONTROL_RADIUS),null));
         LinearLayout.LayoutParams pickParams=weight();
-        if(!guestFiles.isEmpty())pickParams.rightMargin=dp(8);
+        pickParams.rightMargin=dp(8);
         pickRow.addView(pickBtn,pickParams);
-        Button folderBtn=button("添加文件夹",false);folderBtn.setMinHeight(dp(40));folderBtn.setPadding(dp(10),dp(6),dp(10),dp(6));
-        pickRow.addView(folderBtn,new LinearLayout.LayoutParams(-2,-2));
+        Button folderBtn=button("添加文件夹",false);
+        folderBtn.setTextSize(13.5f);
+        folderBtn.setMinimumWidth(0);folderBtn.setMinWidth(0);
+        folderBtn.setMinimumHeight(0);folderBtn.setMinHeight(dp(38));folderBtn.setPadding(dp(12),dp(6),dp(12),dp(6));
+        GradientDrawable folderBg=shape(SURFACE,CONTROL_RADIUS);folderBg.setStroke(dp(1),LINE);
+        folderBtn.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(BUBBLE),
+                folderBg,null));
+        LinearLayout.LayoutParams folderParams=new LinearLayout.LayoutParams(-2,-2);
+        if(!guestFiles.isEmpty())folderParams.rightMargin=dp(8);
+        pickRow.addView(folderBtn,folderParams);
         Button clearBtn=null;
         if(!guestFiles.isEmpty()) {
-            clearBtn=button("清空",false);clearBtn.setMinHeight(dp(40));clearBtn.setPadding(dp(14),dp(6),dp(14),dp(6));
+            clearBtn=button("清空",false);
+            clearBtn.setTextSize(13.5f);clearBtn.setTextColor(0xffd24e54);
+            clearBtn.setMinimumWidth(0);clearBtn.setMinWidth(0);
+            clearBtn.setMinimumHeight(0);clearBtn.setMinHeight(dp(38));clearBtn.setPadding(dp(12),dp(6),dp(12),dp(6));
             GradientDrawable clearBg=shape(SURFACE,CONTROL_RADIUS);clearBg.setStroke(dp(1),LINE);
             clearBtn.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(BUBBLE),
                     clearBg,null));
@@ -2328,23 +2387,41 @@ public final class MainActivity extends Activity implements ChatService.Observer
 
         LinearLayout uploadCard=column();
         GradientDrawable uploadBg=shape(PALE,CONTROL_RADIUS);uploadBg.setStroke(dp(1),LINE);
-        uploadCard.setBackground(uploadBg);uploadCard.setPadding(dp(14),dp(4),dp(14),dp(10));
+        uploadCard.setBackground(uploadBg);uploadCard.setPadding(dp(14),dp(4),dp(14),dp(8));
         Switch receive=settingSwitch("允许对方向我发送文件",guestUpload);
         uploadCard.addView(receive);
         receive.setOnCheckedChangeListener((button,checked)->guestUpload=checked);
-        uploadCard.addView(text("保存至应用接收区 · 限 1000 个文件 / 100 GiB",12,MUTED));
         Switch allowText=settingSwitch("允许文本互传",guestText);allowText.setContentDescription("允许文本互传");
         allowText.setOnCheckedChangeListener((button,checked)->guestText=checked);uploadCard.addView(allowText);
-        uploadCard.addView(text("仅本次会话开放；文本不进聊天历史，结束自动清空。",12,MUTED));
         box.addView(uploadCard,new LinearLayout.LayoutParams(-1,-2));
 
-        EditText lifetime=formField(box,"链接有效期（分钟，1–1440）",String.valueOf(GuestTransfer.lifetimeMinutes(this)));
+        TextView lifetimeLabel=text("链接有效期（分钟，1–1440）",12,MUTED);
+        lifetimeLabel.setPadding(dp(4),dp(10),0,dp(6));
+        box.addView(lifetimeLabel);
+        LinearLayout lifetimeRow=row();
+        EditText lifetime=new EditText(this);
+        configureInput(lifetime);
+        lifetime.setSingleLine();
+        lifetime.setTextSize(15);
+        lifetime.setTextColor(INK);
+        lifetime.setText(String.valueOf(GuestTransfer.lifetimeMinutes(this)));
+        lifetime.setPadding(dp(14),dp(8),dp(14),dp(8));
+        lifetime.setBackground(shape(PALE,CONTROL_RADIUS));
+        lifetime.setMinHeight(dp(42));
         lifetime.setContentDescription("链接有效期（分钟）");
         lifetime.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        box.addView(text("最多 24 小时；只保存时长，重启不会恢复旧链接。",12,MUTED));
+        LinearLayout.LayoutParams lpInput=weight();lpInput.rightMargin=dp(8);
+        lifetimeRow.addView(lifetime,lpInput);
         Button saveLifetime=button("保存有效期",false);
+        saveLifetime.setTextSize(14);
+        saveLifetime.setMinimumWidth(0);saveLifetime.setMinWidth(0);
+        saveLifetime.setMinimumHeight(0);saveLifetime.setMinHeight(dp(42));
+        saveLifetime.setPadding(dp(14),dp(6),dp(14),dp(6));
+        GradientDrawable saveBg=shape(SURFACE,CONTROL_RADIUS);saveBg.setStroke(dp(1),LINE);
+        saveLifetime.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(BUBBLE),saveBg,null));
         saveLifetime.setOnClickListener(v->{if(saveGuestLifetime(lifetime))error("有效期已保存，下次开启时使用");});
-        box.addView(saveLifetime,new LinearLayout.LayoutParams(-1,-2));
+        lifetimeRow.addView(saveLifetime,new LinearLayout.LayoutParams(-2,-2));
+        box.addView(lifetimeRow,new LinearLayout.LayoutParams(-1,-2));
 
         Dialog dialog=sheet("临时浏览器传输",box,"开启临时传输",d->{
             if(!saveGuestLifetime(lifetime))return;
@@ -2376,26 +2453,37 @@ public final class MainActivity extends Activity implements ChatService.Observer
         if(service!=source||source.guestTransfer()!=active||!active.active()||!active.allowText)return;
         if(guestTextDialog!=null&&guestTextDialog.isShowing())guestTextDialog.dismiss();
         LinearLayout box=column();
-        box.addView(text("HTTP 局域网明文 · 仅传非敏感文字；会话结束自动清空",12,MUTED));
-        EditText draft=formField(box,"发布给本次会话的访客","");draft.setContentDescription("发送给访客的纯文本");
+        EditText draft=formField(box,"发布给访客","");draft.setContentDescription("发送给访客的纯文本");
         draft.setSingleLine(false);draft.setMinLines(3);draft.setMaxLines(6);draft.setGravity(Gravity.TOP);
         draft.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         draft.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
-        TextView status=text("每条最多 4096 UTF-8 字节；每方向最多 64 条 / 128 KiB",12,MUTED);box.addView(status);
-        Button send=button("发布给访客",true);box.addView(send,new LinearLayout.LayoutParams(-1,-2));
-        TextView summary=text("收到 0 条 · 已发布 0 条",12,MUTED);summary.setPadding(0,dp(12),0,dp(6));box.addView(summary);
-        box.addView(text("收到的文本",14,INK));LinearLayout received=column();box.addView(received);
-        box.addView(text("已发布给访客",14,INK));LinearLayout published=column();box.addView(published);
+        LinearLayout sendRow=row();sendRow.setPadding(0,dp(8),0,0);
+        TextView status=text("会话结束自动清空",12,MUTED);sendRow.addView(status,weight());
+        Button send=button("发布给访客",true);
+        send.setTextSize(14);send.setMinimumWidth(0);send.setMinWidth(0);send.setMinimumHeight(0);send.setMinHeight(dp(38));send.setPadding(dp(14),dp(6),dp(14),dp(6));
+        LinearLayout.LayoutParams sendParams=new LinearLayout.LayoutParams(-2,-2);sendParams.leftMargin=dp(8);
+        sendRow.addView(send,sendParams);box.addView(sendRow,new LinearLayout.LayoutParams(-1,-2));
+        TextView summary=text("收到 0 条 · 已发布 0 条",12,MUTED);summary.setPadding(0,dp(10),0,dp(6));box.addView(summary);
+        TextView receivedTitle=text("收到的文本",13,MUTED);receivedTitle.setTypeface(null,Typeface.BOLD);box.addView(receivedTitle);
+        LinearLayout received=column();box.addView(received);
+        TextView publishedTitle=text("已发布给访客",13,MUTED);publishedTitle.setTypeface(null,Typeface.BOLD);publishedTitle.setPadding(0,dp(10),0,0);box.addView(publishedTitle);
+        LinearLayout published=column();box.addView(published);
         Dialog dialog=sheet("文本互传",box,null,null);guestTextDialog=dialog;
         Handler handler=new Handler(Looper.getMainLooper());int[] shown={0,0};
         Runnable clear=()->{draft.setText("");received.removeAllViews();published.removeAllViews();summary.setText("会话已结束");status.setText("");};
         java.util.function.BiConsumer<LinearLayout,GuestTransfer.TextEntry> append=(list,entry)->{
-            LinearLayout card=column();card.setPadding(dp(10),dp(8),dp(10),dp(8));card.setBackground(shape(PALE,CONTROL_RADIUS));
+            LinearLayout card=column();card.setPadding(dp(12),dp(10),dp(12),dp(8));card.setBackground(shape(PALE,CONTROL_RADIUS));
             TextView content=text(entry.text,14,INK);content.setTextIsSelectable(true);card.addView(content);
-            Button copy=button("复制文本",false);copy.setOnClickListener(v->{
+            Button copy=button("复制文本",false);
+            copy.setTextSize(12.5f);copy.setTextColor(BLUE);
+            copy.setMinimumWidth(0);copy.setMinWidth(0);copy.setMinimumHeight(0);copy.setMinHeight(dp(32));copy.setPadding(dp(11),dp(4),dp(11),dp(4));
+            copy.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(BUBBLE),shape(OUTGOING,8),null));
+            copy.setOnClickListener(v->{
                 if(guestTextDialog!=dialog||service!=source||source.guestTransfer()!=active||!active.active()){clear.run();dialog.dismiss();return;}
                 copyText("文本",entry.text);
-            });card.addView(copy);
+            });
+            LinearLayout.LayoutParams copyParams=new LinearLayout.LayoutParams(-2,-2);copyParams.topMargin=dp(8);copyParams.gravity=Gravity.END;
+            card.addView(copy,copyParams);
             LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);params.topMargin=dp(6);list.addView(card,params);
         };
         Runnable refresh=new Runnable() {
@@ -2509,10 +2597,9 @@ public final class MainActivity extends Activity implements ChatService.Observer
         });
         if(current!=null)fileAction(box,dialog,"停止共享",()->{if(service!=null)service.stopSharing();});
         fileAction(box,dialog,"清除已配对设备",()->{try{
-            PhoneRemoteService.stopActive();
             SharedFiles activeShared=service==null?null:service.sharedFiles();
             if(activeShared!=null)activeShared.forgetPairings();
-            else new ToolsPairings(this).clear();
+            else new ToolsPairings(this).clearScope(false);
         }catch(java.io.IOException e){error(e.getMessage());}
         });
     }
@@ -2573,7 +2660,11 @@ public final class MainActivity extends Activity implements ChatService.Observer
         input.setHint("搜索消息或文件名");
         input.setContentDescription("搜索聊天记录");
         input.setBackground(shape(PALE,CONTROL_RADIUS));
-        input.setPadding(dp(14),dp(10),dp(14),dp(10));
+        input.setPadding(dp(12),dp(10),dp(14),dp(10));
+        MenuIcon historySearchIcon=new MenuIcon(this,"搜索",MUTED);
+        historySearchIcon.setBounds(0,0,dp(17),dp(17));
+        input.setCompoundDrawables(historySearchIcon,null,null,null);
+        input.setCompoundDrawablePadding(dp(7));
         input.setFilters(new InputFilter[]{new InputFilter.LengthFilter(200)});
         frame.addView(input,new LinearLayout.LayoutParams(-1,-2));
         TextView count=text("正在读取聊天记录…",12,MUTED);
@@ -2587,6 +2678,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         frame.addView(results,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout navigation=row();
         navigation.setGravity(Gravity.CENTER_VERTICAL);
+        navigation.setPadding(0,dp(8),0,0);
         frame.addView(navigation);
         navigation.setVisibility(View.GONE);
         LinearLayout numbers=row();navigation.addView(numbers,new LinearLayout.LayoutParams(0,-2,1));
@@ -2601,13 +2693,18 @@ public final class MainActivity extends Activity implements ChatService.Observer
         destination.setSelectAllOnFocus(true);
         destination.setTextSize(14);
         destination.setGravity(Gravity.CENTER);
-        destination.setPadding(dp(4),0,dp(4),0);
+        destination.setBackground(shape(PALE,CONTROL_RADIUS));
+        destination.setPadding(dp(6),dp(4),dp(6),dp(4));
         destination.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_GO);
-        navigation.addView(destination,new LinearLayout.LayoutParams(dp(60),dp(48)));
+        LinearLayout.LayoutParams destParams=new LinearLayout.LayoutParams(dp(58),dp(38));
+        destParams.leftMargin=dp(4);destParams.rightMargin=dp(6);
+        navigation.addView(destination,destParams);
         Button jump=button("跳转",false);
-        jump.setMinWidth(0);
-        jump.setPadding(dp(8),0,dp(8),0);
-        navigation.addView(jump,new LinearLayout.LayoutParams(dp(56),dp(48)));
+        jump.setTextSize(13.5f);
+        jump.setMinWidth(0);jump.setMinimumWidth(0);
+        jump.setMinimumHeight(0);jump.setMinHeight(dp(38));
+        jump.setPadding(dp(10),0,dp(10),0);
+        navigation.addView(jump,new LinearLayout.LayoutParams(-2,dp(38)));
         List<LanNode.Message> matches=new ArrayList<>();
         class Presentation {
             final CharSequence stamp,content;
@@ -2708,14 +2805,16 @@ public final class MainActivity extends Activity implements ChatService.Observer
                         Button pick=button(Integer.toString(number),active);
                         pick.setMinWidth(0);
                         pick.setMinimumWidth(0);
+                        pick.setMinimumHeight(0);
+                        pick.setMinHeight(dp(38));
                         pick.setSingleLine();
                         pick.setTextSize(14);
                         pick.setPadding(dp(2),0,dp(2),0);
                         pick.setContentDescription("第 "+number+" 页");
                         pick.setSelected(active);
                         pick.setOnClickListener(view->{if(!active)load(chosen);});
-                        LinearLayout.LayoutParams slot=new LinearLayout.LayoutParams(0,dp(48),1);
-                        slot.rightMargin=dp(4);
+                        LinearLayout.LayoutParams slot=new LinearLayout.LayoutParams(0,dp(38),1);
+                        slot.rightMargin=dp(6);
                         numbers.addView(pick,slot);
                     }
                     navigation.setVisibility(total>1?View.VISIBLE:View.GONE);
@@ -3687,12 +3786,29 @@ public final class MainActivity extends Activity implements ChatService.Observer
     }
     private void fileInvite(LanNode.Peer peer,long packet,Protocol.Attachment file) {
         LinearLayout content=column();
-        TextView label=text(file.name+"\n"+size(file.size),15,INK);
-        label.setPadding(0,dp(14),0,dp(18));
-        content.addView(label);
-        Button reject=button("拒绝这批文件",false); content.addView(reject,new LinearLayout.LayoutParams(-1,dp(48)));
-        Dialog dialog=sheet("接收文件",content,"接收",d->{ d.dismiss(); service.receive(peer,packet,file); });
+        LinearLayout infoRow=row();infoRow.setPadding(dp(12),dp(12),dp(12),dp(12));infoRow.setBackground(shape(PALE,CONTROL_RADIUS));
+        TextView label=text(file.name,15,INK);label.setTypeface(null,Typeface.BOLD);
+        FileBadge.TileDrawable tile=new FileBadge.TileDrawable(dp(36));tile.setBounds(0,0,dp(36),dp(36));
+        tile.bind(file.name,DARK,false,PALE,MUTED,BUBBLE,BLUE);
+        label.setCompoundDrawables(tile,null,null,null);label.setCompoundDrawablePadding(dp(10));
+        infoRow.addView(label,weight());
+        TextView fileSize=text(size(file.size),12,MUTED);
+        LinearLayout.LayoutParams sp=new LinearLayout.LayoutParams(-2,-2);sp.leftMargin=dp(8);
+        infoRow.addView(fileSize,sp);
+        LinearLayout.LayoutParams infoParams=new LinearLayout.LayoutParams(-1,-2);infoParams.bottomMargin=dp(14);
+        content.addView(infoRow,infoParams);
+        LinearLayout actions=row();
+        Button reject=button("拒绝这批文件",false);
+        reject.setTextColor(0xffd24e54);
+        GradientDrawable rejectBg=shape(PALE,CONTROL_RADIUS);rejectBg.setStroke(dp(1),LINE);
+        reject.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(BUBBLE),rejectBg,null));
+        Button accept=button("接收",true);accept.setTag("sheet-primary");
+        LinearLayout.LayoutParams left=weight();left.rightMargin=dp(10);
+        actions.addView(reject,left);actions.addView(accept,weight());
+        content.addView(actions);
+        Dialog dialog=sheet("接收文件",content,null,null);
         reject.setOnClickListener(v->{ dialog.dismiss(); service.reject(peer,packet); });
+        accept.setOnClickListener(v->{ dialog.dismiss(); service.receive(peer,packet,file); });
     }
     private void chooseFolder() {
         Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION

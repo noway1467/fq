@@ -1370,16 +1370,21 @@ namespace FeiqLight.Tests
                         Check(Object.ReferenceEquals(tray.Icon, Theme.TrayIcon) && tray.Icon.Size == SystemInformation.SmallIconSize, "托盘图标没有使用系统小图标尺寸");
                         Rectangle area = Screen.PrimaryScreen.WorkingArea; Point click = new Point(area.Right - 160, area.Bottom - 8);
                         Point previousCursor = Cursor.Position;
+                        Point openingCursor=Point.Empty;Rectangle openedBounds=Rectangle.Empty;
+                        System.ComponentModel.CancelEventHandler opening=delegate { openingCursor=Cursor.Position; };
+                        EventHandler opened=delegate { openedBounds=menu.Bounds; };
+                        menu.Opening+=opening;menu.Opened+=opened;
                         try
                         {
                             // 走真实托盘入口设置前台窗口；直接调用 ShowInTaskbar 会被前一模态窗口的失焦消息关闭。
                             Cursor.Position = click;
+                            Check(Cursor.Position==click,"桌面光标未移动到测试位置：实际="+Cursor.Position+"，目标="+click);
                             typeof(NotifyIcon).GetMethod("ShowContextMenu", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(tray, null);
                             Application.DoEvents();
-                            Check(menu.Visible && menu.Bounds.Right == click.X && menu.Bounds.Bottom == click.Y, "托盘菜单首次弹出没有贴住点击点：" + menu.Bounds + "，点击点=" + click + "，可见=" + menu.Visible);
+                            Check(menu.Visible && menu.Bounds.Right == click.X && menu.Bounds.Bottom == click.Y, "托盘菜单首次弹出没有贴住点击点：" + menu.Bounds + "，点击点=" + click + "，Opening光标="+openingCursor+"，Opened边界="+openedBounds+"，当前光标="+Cursor.Position+"，可见=" + menu.Visible);
                             CheckMenuText(menu, "preview-tray-menu");
                         }
-                        finally { menu.Close(); if (Cursor.Position == click) Cursor.Position = previousCursor; Application.DoEvents(); }
+                        finally { menu.Opening-=opening;menu.Opened-=opened;menu.Close(); if (Cursor.Position == click) Cursor.Position = previousCursor; Application.DoEvents(); }
                     });
                     test("菜单回归：托盘菜单设置、添加联系人和关于对话框", () =>
                     {

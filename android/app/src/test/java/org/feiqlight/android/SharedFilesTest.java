@@ -175,6 +175,12 @@ public final class SharedFilesTest {
         assertTrue(pairings.contains(token,"share:one"));assertFalse(pairings.contains(token,"share:two"));assertFalse(pairings.contains(token,"remote"));
         android.content.SharedPreferences prefs=context.getSharedPreferences("tools_pairings",Context.MODE_PRIVATE);String key=prefs.getAll().keySet().iterator().next();prefs.edit().putString(key,"share:one|1").commit();assertFalse(pairings.contains(token,"share:one"));
     }
+    @Test public void clearingOneToolPreservesOtherToolAndAlwaysAllow()throws Exception{
+        ToolsPairings pairs=new ToolsPairings(context);String share="share:one|tls=abc",phone="phone-remote|tls=abc";
+        String shareToken=pairs.remember("",share),phoneToken=pairs.remember("",phone);pairs.allowAlways(phoneToken);
+        pairs.clearScope(false);assertFalse(pairs.contains(shareToken,share));assertTrue(pairs.alwaysAllows(phoneToken,phone));
+        shareToken=pairs.remember("",share);pairs.clearScope(true);assertTrue(pairs.contains(shareToken,share));assertFalse(pairs.alwaysAllows(phoneToken,phone));
+    }
     @Test public void videoRangesReuseSocketAndRecheckRevokedSession()throws Exception{
         try(SharedFiles server=new SharedFiles(context,TREE,0,true)){
             String cookie=login(server),id=get(server,"/api/list",cookie).json().getJSONArray("items").getJSONObject(0).getString("id");

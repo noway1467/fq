@@ -30,7 +30,11 @@ final class MenuIcon extends android.graphics.drawable.Drawable {
         c.translate(b.left,b.top);
         c.scale(b.width()/24f,b.height()/24f);
         Path p=new Path();
-        if(label.contains("传输任务")) {
+        if(label.equals("搜索")) {
+            c.drawCircle(10.5f,10.5f,6.5f,paint);
+            c.drawLine(15.5f,15.5f,20.5f,20.5f,paint);
+        }
+        else if(label.contains("传输任务")) {
             c.drawLine(4,7,20,7,paint);
             p.moveTo(16,3);
             p.lineTo(20,7);

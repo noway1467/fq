@@ -87,7 +87,7 @@ namespace FeiqLight
 
             RoundedPanel codeBox = new RoundedPanel { Dock = DockStyle.Fill, BackColor = Theme.Ice, Fill = Theme.Surface, Border = Theme.Line, Radius = Theme.ControlRadius, Padding = new Padding(12, 6, 8, 6), Margin = Padding.Empty };
             TableLayoutPanel codeRow = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Theme.Surface, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
-            codeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); codeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 104)); codeRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            codeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); codeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 114)); codeRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             TableLayoutPanel codeText = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Theme.Surface, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty };
             codeText.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); codeText.RowStyles.Add(new RowStyle(SizeType.AutoSize)); codeText.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             // 标题按实际字体测量高度；16px 固定行在系统缩放下会裁掉中文底部。
@@ -258,7 +258,6 @@ namespace FeiqLight
                 if (selected) using (GraphicsPath chipPath = Theme.RoundedF(chip, 12F * scale)) using (Brush chipFill = new SolidBrush(Theme.Surface)) e.Graphics.FillPath(chipFill, chipPath);
                 TextRenderer.DrawText(e.Graphics, "双击打开", Theme.Small, Rectangle.Round(chip), selected ? Theme.Blue : Theme.Muted, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             }
-            if ((e.State & DrawItemState.Focus) != 0) e.DrawFocusRectangle();
         }
         private int Confirm(string address)
         {

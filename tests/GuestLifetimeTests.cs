@@ -86,9 +86,12 @@ namespace FeiqLight.Tests
                         for(int i=0;i<actions.Length;i++){Check(actions[i].Parent.ClientRectangle.Contains(actions[i].Bounds),"文件工具栏越界");for(int j=i+1;j<actions.Length;j++)Check(!actions[i].Bounds.IntersectsWith(actions[j].Bounds),"文件工具栏重叠");}
                         Snapshot(window,Path.Combine(output,"guest-min-"+suffix+".png"));
                         window.Stop();Check(!session.Active,"主动关闭未失效");
+                        Check(!Field<ToggleSwitch>(window,"allowText").Checked,"结束会话未复位文本互传权限");
+                        Field<ToggleSwitch>(window,"allowText").Checked=true;
                         input.Text="1";Click(window,"start");session=Field<GuestTransfer>(window,"session");
+                        Check(session!=null&&session.Active,"重新开启失败："+Field<Label>(window,"state").Text);
                         session.PublishText("到期后必须清空的文本");Click(window,"textTransfer");
-                        GuestTextWindow textWindow=Field<GuestTextWindow>(window,"textWindow");ChatEditor textDraft=Field<ChatEditor>(textWindow,"draft");textDraft.Text="未发送草稿";
+                        GuestTextWindow textWindow=Field<GuestTextWindow>(window,"textWindow");Check(textWindow!=null,"新会话未显示文本互传窗口");ChatEditor textDraft=Field<ChatEditor>(textWindow,"draft");textDraft.Text="未发送草稿";
                         typeof(GuestTransfer).GetField("Until",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(session,DateTime.UtcNow.AddSeconds(-1));
                         Check(session.Active,"显示时刻变化不应改变实际会话有效期");
                         typeof(GuestTransfer).GetField("lifetimeMilliseconds",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(session,0L);

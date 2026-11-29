@@ -83,6 +83,7 @@ p{margin:12px 0}
 .file-kind[data-kind=image]{background:#fce7f3;color:#be185d}
 .file-kind[data-kind=archive]{background:#ffedd5;color:#c2410c}
 .file-kind[data-kind=doc]{background:#e0f2fe;color:#0369a1}
+.file-kind[data-kind=app]{background:#dcfce7;color:#15803d}
 @media(prefers-color-scheme:dark){
   .file-kind[data-kind=dir]{background:#3c2d11;color:#fbbf24}
   .file-kind[data-kind=video]{background:#2b2145;color:#c4b5fd}
@@ -90,6 +91,7 @@ p{margin:12px 0}
   .file-kind[data-kind=image]{background:#3d1a2c;color:#f9a8d4}
   .file-kind[data-kind=archive]{background:#3c2211;color:#fdba74}
   .file-kind[data-kind=doc]{background:#153144;color:#7dd3fc}
+  .file-kind[data-kind=app]{background:#163322;color:#86efac}
 }
 :root[data-theme=dark] .file-kind[data-kind=dir]{background:#3c2d11;color:#fbbf24}
 :root[data-theme=dark] .file-kind[data-kind=video]{background:#2b2145;color:#c4b5fd}
@@ -97,13 +99,14 @@ p{margin:12px 0}
 :root[data-theme=dark] .file-kind[data-kind=image]{background:#3d1a2c;color:#f9a8d4}
 :root[data-theme=dark] .file-kind[data-kind=archive]{background:#3c2211;color:#fdba74}
 :root[data-theme=dark] .file-kind[data-kind=doc]{background:#153144;color:#7dd3fc}
+:root[data-theme=dark] .file-kind[data-kind=app]{background:#163322;color:#86efac}
 .file-detail{min-width:0}
 .file-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:600;font-size:14px;line-height:20px;color:var(--ink)}
 .file-open{color:inherit;text-decoration:none}
 .file-open:hover{text-decoration:underline}
 .file-size{font-size:12px;line-height:18px;color:var(--muted);font-variant-numeric:tabular-nums;margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .file-actions{display:flex;gap:8px;align-items:center}
-.file-actions button,.file-actions a{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:34px;padding:5px 12px;border-radius:8px;font-size:13px;font-weight:500;text-decoration:none;transition:none}
+.file-actions button,.file-actions a{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:31px;padding:4px 11px;border-radius:8px;font-size:12.5px;font-weight:500;text-decoration:none;transition:none}
 .file-actions .btn-enter,.file-actions .btn-play{background:var(--primary-soft);color:var(--primary);border:1px solid color-mix(in srgb,var(--primary) 26%,var(--line))}
 .file-actions .btn-enter:hover,.file-actions .btn-play:hover{background:var(--primary);color:var(--on-primary);border-color:var(--primary)}
 .file-actions .btn-download{color:var(--ink);border:1px solid var(--line);background:var(--surface)}
@@ -118,7 +121,7 @@ p{margin:12px 0}
 @media(orientation:portrait){#remote{grid-template-columns:1fr;grid-template-rows:minmax(0,7fr) minmax(0,3fr)}#control-panel,.layout-stacked #control-panel{border-left:0;border-top:1px solid var(--line);display:flex}.remote-toolbar{grid-template-columns:repeat(4,minmax(0,1fr))}.shortcuts{grid-template-columns:repeat(4,minmax(0,1fr))}.controls-hidden #remote{grid-template-rows:1fr}}
 @media(max-width:767px){main{padding:0 14px 20px}.topbar{margin:0 -14px;padding:0 14px;min-height:56px}.connect-panel{margin:20px auto;padding:24px 18px;border-radius:16px}.files-header-card{margin:14px 0 12px;padding:10px 12px}.toolbar-controls{width:100%}.search-wrap{flex:1 1 100%;width:auto}.file-toolbar nav{flex-basis:160px}.list-heading{padding:9px 12px}.file-actions{gap:6px}.file-actions button,.file-actions a{padding:5px 10px}.file-row{grid-template-columns:36px minmax(0,1fr) auto;gap:10px;padding:10px 12px}.file-kind{width:36px;height:36px}.file-toolbar nav button{max-width:152px}}
 @media(max-width:520px){.connect-row{flex-direction:column}.connect-row input{font-size:22px;letter-spacing:.22em}.connect-row button{width:100%}.list-heading{flex-wrap:wrap}}
-@media(pointer:coarse){button,select,.file-actions a,#download-folder{min-height:44px}.connect-row input,.connect-row button,#reconnect{min-height:48px}}
+@media(pointer:coarse){button,select,#download-folder{min-height:38px}.file-actions button,.file-actions a{min-height:33px}.connect-row input,.connect-row button,#reconnect{min-height:46px}}
 @media(orientation:landscape) and (max-height:540px){.shortcuts{display:flex;overflow-x:auto;flex-shrink:0}.shortcuts button{flex:0 0 auto;min-width:48px}.layout-stacked .shortcuts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));overflow:visible}}
 @media(orientation:landscape) and (max-height:540px){.typing-mode #display,.typing-mode #panels,.typing-mode #zoom,.typing-mode #fit-screen,.typing-mode #rotate,.typing-mode #fullscreen{display:none}.typing-mode .remote-controls{min-height:116px}.typing-mode .typing-controls textarea{min-height:64px;height:64px}}
 @media(orientation:landscape) and (max-height:300px){.typing-mode .shortcuts{display:none}}
