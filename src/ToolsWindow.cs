@@ -50,7 +50,7 @@ namespace FeiqLight
         private readonly StatusPill sharePill, remotePill;
         private readonly Label shareCode, codeCaption, remoteCode, connection;
         private readonly Panel emptyPanel;
-        private readonly ListBox folders = new ListBox();
+        private readonly ListBox folders = new ModernListBox();
         private readonly Button startShare, stopShare, removeFolder, copyCode, stopControl;
         private readonly ToggleSwitch clipboardRead;
         private readonly ToolTip tips = new ToolTip();
@@ -230,9 +230,10 @@ namespace FeiqLight
         {
             if (e.Index < 0 || e.Index >= folders.Items.Count) return;
             float scale = e.Graphics.DpiX / 96F; string path = (string)folders.Items[e.Index]; bool selected = (e.State & DrawItemState.Selected) != 0;
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            e.Graphics.SmoothingMode = SmoothingMode.Default;
             using (Brush back = new SolidBrush(Theme.Surface)) e.Graphics.FillRectangle(back, e.Bounds);
-            RectangleF card = new RectangleF(e.Bounds.Left + 2F * scale, e.Bounds.Top + 3F * scale, Math.Max(4F, e.Bounds.Width - 4F * scale), Math.Max(4F, e.Bounds.Height - 6F * scale));
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            RectangleF card = new RectangleF(e.Bounds.Left + 2F * scale, e.Bounds.Top + 3F * scale, Math.Max(4F, e.Bounds.Width - 12F * scale), Math.Max(4F, e.Bounds.Height - 6F * scale));
             using (GraphicsPath cardPath = Theme.RoundedF(card, 9F * scale))
             {
                 using (Brush fill = new SolidBrush(selected ? Theme.Sky : Theme.Ice)) e.Graphics.FillPath(fill, cardPath);

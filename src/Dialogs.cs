@@ -460,25 +460,25 @@ namespace FeiqLight
         public ForwardDialog(Peer[] peers, int attachments = 0)
         {
             Text = attachments<0?"恢复已移除的联系人":attachments>0?"转发 "+attachments+" 个附件":"转发到"; ClientSize = new Size(432, 456); MinimumSize = new Size(368, 320); ResizeWindow = false; StartPosition = FormStartPosition.CenterParent;
-            ListBox list = new ListBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, Font = Theme.Body, BackColor = Theme.SurfaceContainerLow, ForeColor = Theme.Ink, IntegralHeight = false };
+            ListBox list = new ModernListBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, Font = Theme.Body, BackColor = Theme.SurfaceContainerLow, ForeColor = Theme.Ink, IntegralHeight = false };
             foreach (Peer peer in peers) list.Items.Add(peer.DisplayName + "  ·  " + peer.Endpoint);
             list.DrawMode = DrawMode.OwnerDrawFixed; list.ItemHeight = 58;
             list.DrawItem += delegate(object sender, DrawItemEventArgs e) {
                 if (e.Index < 0) return; Peer peer = peers[e.Index]; bool selected = (e.State & DrawItemState.Selected) != 0; float scale = e.Graphics.DpiX / 96F;
-                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                e.Graphics.SmoothingMode = SmoothingMode.Default;
                 using (SolidBrush clear = new SolidBrush(Theme.SurfaceContainerLow)) e.Graphics.FillRectangle(clear, e.Bounds);
+                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
                 if (selected)
                 {
-                    RectangleF card = new RectangleF(e.Bounds.Left + 4F * scale, e.Bounds.Top + 2F * scale, Math.Max(4F, e.Bounds.Width - 8F * scale), Math.Max(4F, e.Bounds.Height - 4F * scale));
+                    RectangleF card = new RectangleF(e.Bounds.Left + 4F * scale, e.Bounds.Top + 2F * scale, Math.Max(4F, e.Bounds.Width - 14F * scale), Math.Max(4F, e.Bounds.Height - 4F * scale));
                     using (GraphicsPath path = Theme.RoundedF(card, 6F * scale))
                     using (SolidBrush brush = new SolidBrush(Theme.Sky)) e.Graphics.FillPath(brush, path);
                 }
                 Bitmap avatar = Theme.CachedAvatar(40, peer.Id, false, peer.Avatar); e.Graphics.DrawImageUnscaled(avatar, e.Bounds.Left + (int)(12F * scale) - Theme.AvatarHalo(40), e.Bounds.Top + (e.Bounds.Height - 40) / 2 - Theme.AvatarHalo(40));
-                int textLeft = e.Bounds.Left + (int)(62F * scale), textWidth = Math.Max(1, e.Bounds.Right - textLeft - (int)(12F * scale));
+                int textLeft = e.Bounds.Left + (int)(62F * scale), textWidth = Math.Max(1, e.Bounds.Right - textLeft - (int)(16F * scale));
                 TextRenderer.DrawText(e.Graphics, peer.DisplayName, Theme.Section, new Rectangle(textLeft, e.Bounds.Top + (int)(8F * scale), textWidth, (int)(22 * scale)), selected ? Theme.OnPrimaryContainer : Theme.Ink, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
                 TextRenderer.DrawText(e.Graphics, (peer.DuplicateName?"#"+peer.ConversationNumber+" · ":"")+peer.Endpoint, Theme.Small, new Rectangle(textLeft, e.Bounds.Top + (int)(30F * scale), textWidth, (int)(18 * scale)), Theme.Muted, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-                if (!selected && e.Index < peers.Length - 1) using (Pen sep = new Pen(Theme.OutlineVariant)) e.Graphics.DrawLine(sep, textLeft, e.Bounds.Bottom - 1, e.Bounds.Right - (int)(12F * scale), e.Bounds.Bottom - 1);
-                if ((e.State & DrawItemState.Focus) != 0) e.DrawFocusRectangle();
+                if (!selected && e.Index < peers.Length - 1) { e.Graphics.SmoothingMode = SmoothingMode.Default; using (Pen sep = new Pen(Theme.OutlineVariant)) e.Graphics.DrawLine(sep, textLeft, e.Bounds.Bottom - 1, e.Bounds.Right - (int)(16F * scale), e.Bounds.Bottom - 1); }
             };
             Theme.ThemeScrollbars(list);
             Button send = Theme.Button(attachments<0?"恢复会话":"确认转发", delegate { if (list.SelectedIndex >= 0) { Target = peers[list.SelectedIndex]; DialogResult = DialogResult.OK; } }, true);

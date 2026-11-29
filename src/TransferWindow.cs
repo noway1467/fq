@@ -39,33 +39,9 @@ namespace FeiqLight
             }
             public override string ToString() { return File.Name + " · " + Peer + " · " + State; }
         }
-        private sealed class TransferListBox : ListBox
+        private sealed class TransferListBox : ModernListBox
         {
-            protected override void WndProc(ref Message message)
-            {
-                if (message.Msg == 0x0014)
-                {
-                    // DrawItem 不透明地覆盖整行；擦除这些区域会让每次进度更新先闪出空白。
-                    Rectangle blank = ClientRectangle;
-                    if (Items.Count > 0)
-                    {
-                        int top = Math.Max(0, TopIndex);
-                        int step = Math.Max(1, ItemHeight);
-                        int lastVisible = Math.Min(Items.Count - 1, top + ClientSize.Height / step);
-                        if (lastVisible >= 0)
-                        {
-                            int bottom = Math.Max(blank.Top, Math.Min(blank.Bottom, GetItemRectangle(lastVisible).Bottom));
-                            blank = Rectangle.FromLTRB(blank.Left, bottom, blank.Right, blank.Bottom);
-                        }
-                    }
-                    if (blank.Height > 0 && message.WParam != IntPtr.Zero)
-                        using (Graphics graphics = Graphics.FromHdc(message.WParam))
-                        using (var brush = new SolidBrush(BackColor)) graphics.FillRectangle(brush, blank);
-                    message.Result = (IntPtr)1;
-                    return;
-                }
-                base.WndProc(ref message);
-            }
+            internal TransferListBox() : base(true) { }
         }
         private readonly MainForm main;
         private readonly ListBox list = new TransferListBox();
@@ -238,14 +214,16 @@ namespace FeiqLight
         {
             if(e.Index<0||e.Index>=list.Items.Count)return;Item item=(Item)list.Items[e.Index];Graphics g=e.Graphics;float s=g.DpiX/96F;
             bool selected=(e.State&DrawItemState.Selected)!=0;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
+            // 必须先在默认无抗锯齿模式下填满整行背景，否则 GDI+ 抗锯齿会将边缘 1px 与未擦除的黑色底色混合成灰黑边框。
+            g.SmoothingMode = SmoothingMode.Default;
             using(var clear=new SolidBrush(Theme.Surface))g.FillRectangle(clear,e.Bounds);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
             if(selected)
             {
-                RectangleF card=new RectangleF(e.Bounds.Left+2F*s,e.Bounds.Top+2F*s,Math.Max(4F,e.Bounds.Width-4F*s),Math.Max(4F,e.Bounds.Height-4F*s));
+                RectangleF card=new RectangleF(e.Bounds.Left+2F*s,e.Bounds.Top+2F*s,Math.Max(4F,e.Bounds.Width-12F*s),Math.Max(4F,e.Bounds.Height-4F*s));
                 using(var path=Theme.RoundedF(card,10F*s))using(var brush=new SolidBrush(Theme.Sky))g.FillPath(brush,path);
             }
-            int x=e.Bounds.Left+(int)(12*s),y=e.Bounds.Top+(int)(12*s),icon=(int)(42*s),left=x+icon+(int)(14*s),width=e.Bounds.Right-left-(int)(16*s);
+            int x=e.Bounds.Left+(int)(12*s),y=e.Bounds.Top+(int)(12*s),icon=(int)(42*s),left=x+icon+(int)(14*s),width=e.Bounds.Right-left-(int)(20*s);
             bool dimmed=item.Ended&&!item.Complete;
             Theme.DrawFileBadge(g,new Rectangle(x,e.Bounds.Top+(e.Bounds.Height-icon)/2-(item.Ended?0:(int)(3*s)),icon,icon),item.File.Name,s,dimmed,item.Active,item.File.Percent);
             var flags=TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.VerticalCenter;
@@ -272,7 +250,10 @@ namespace FeiqLight
                 }
             }
             if(!selected&&e.Index<list.Items.Count-1)
-                using(var sep=new Pen(Theme.Line))g.DrawLine(sep,left,e.Bounds.Bottom-1,e.Bounds.Right-(int)(14*s),e.Bounds.Bottom-1);
+            {
+                g.SmoothingMode = SmoothingMode.Default;
+                using(var sep=new Pen(Theme.Line))g.DrawLine(sep,left,e.Bounds.Bottom-1,e.Bounds.Right-(int)(18*s),e.Bounds.Bottom-1);
+            }
         }
         private void UpdateActions()
         {

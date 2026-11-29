@@ -234,7 +234,7 @@ namespace FeiqLight
         private readonly Label listTitle = Theme.Label("待分享文件", Theme.Section, Theme.Ink);
         private readonly Label fileSummary = Theme.Label("0 个文件", Theme.Small, Theme.Muted);
         private readonly Panel listHost = new BufferedCanvas();
-        private readonly ListBox files = new ListBox();
+        private readonly ListBox files = new ModernListBox();
         private readonly Panel emptyPanel = new BufferedCanvas();
         private readonly Panel inspectorPane = new BufferedCanvas();
         private readonly RoundedPanel linkBlock = new RoundedPanel { Radius = 12, Border = Color.Empty };
@@ -876,12 +876,13 @@ namespace FeiqLight
             ShareEntry entry = (ShareEntry)files.Items[e.Index];
             float scale = e.Graphics.DpiX / 96F;
             bool selected = (e.State & DrawItemState.Selected) != 0;
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            e.Graphics.SmoothingMode = SmoothingMode.Default;
             using (Brush back = new SolidBrush(Theme.Surface)) e.Graphics.FillRectangle(back, e.Bounds);
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
 
             if (selected)
             {
-                RectangleF highlight = new RectangleF(e.Bounds.Left, e.Bounds.Top + 2F * scale, Math.Max(4F, e.Bounds.Width), Math.Max(4F, e.Bounds.Height - 4F * scale));
+                RectangleF highlight = new RectangleF(e.Bounds.Left, e.Bounds.Top + 2F * scale, Math.Max(4F, e.Bounds.Width - 10F * scale), Math.Max(4F, e.Bounds.Height - 4F * scale));
                 using (GraphicsPath path = Theme.RoundedF(highlight, 8F * scale))
                 using (Brush fill = new SolidBrush(Theme.Sky)) e.Graphics.FillPath(fill, path);
             }
@@ -891,16 +892,19 @@ namespace FeiqLight
 
             int sizeWidth = (int)(74 * scale);
             int textLeft = (int)(badge.Right + 12F * scale);
-            int textWidth = Math.Max(1, e.Bounds.Right - textLeft - sizeWidth - (int)(14 * scale));
+            int textWidth = Math.Max(1, e.Bounds.Right - textLeft - sizeWidth - (int)(20 * scale));
             Rectangle titleRect = new Rectangle(textLeft, e.Bounds.Top + (int)(8 * scale), textWidth, (int)(21 * scale));
             TextRenderer.DrawText(e.Graphics, entry.Name, Theme.Section, titleRect, selected ? Theme.OnPrimaryContainer : Theme.Ink, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
             Rectangle pathRect = new Rectangle(textLeft, titleRect.Bottom + (int)(2 * scale), textWidth, (int)(17 * scale));
             TextRenderer.DrawText(e.Graphics, entry.Folder, Theme.Small, pathRect, Theme.Muted, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.PathEllipsis);
-            Rectangle sizeRect = new Rectangle(e.Bounds.Right - sizeWidth - (int)(8 * scale), e.Bounds.Top, sizeWidth, e.Bounds.Height);
+            Rectangle sizeRect = new Rectangle(e.Bounds.Right - sizeWidth - (int)(14 * scale), e.Bounds.Top, sizeWidth, e.Bounds.Height);
             TextRenderer.DrawText(e.Graphics, Theme.SizeText(entry.Size), Theme.Small, sizeRect, selected ? Theme.OnPrimaryContainer : Theme.Muted, TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
 
             if (!selected && e.Index < files.Items.Count - 1)
-                using (Pen sep = new Pen(Theme.Line)) e.Graphics.DrawLine(sep, textLeft, e.Bounds.Bottom - 1, e.Bounds.Right - (int)(8 * scale), e.Bounds.Bottom - 1);
+            {
+                e.Graphics.SmoothingMode = SmoothingMode.Default;
+                using (Pen sep = new Pen(Theme.Line)) e.Graphics.DrawLine(sep, textLeft, e.Bounds.Bottom - 1, e.Bounds.Right - (int)(14 * scale), e.Bounds.Bottom - 1);
+            }
         }
 
         private string Link()
