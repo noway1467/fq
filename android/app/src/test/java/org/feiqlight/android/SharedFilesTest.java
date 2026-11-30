@@ -119,6 +119,16 @@ public final class SharedFilesTest {
         assertArrayEquals(new long[]{2147483650L,2999999999L},ToolsHttp.range("bytes=2147483650-",3000000000L));assertArrayEquals(new long[]{90,99},ToolsHttp.range("bytes=-10",100));
         for(String range:new String[]{"bytes=100-","bytes=-0","bytes=0-1,4-5","items=0-1","bytes=4-2","bytes=+1-2"})assertNull(range,ToolsHttp.range(range,100));assertNull(ToolsHttp.range("bytes=0-",0));
     }
+    @Test public void singleSharedDownloadEncodesTheSafDisplayName()throws Exception{
+        String name="中'() +.txt";add("root","special",name,false,docs.file.length(),docs.file.lastModified());
+        try(SharedFiles server=new SharedFiles(context,TREE,0,true)){
+            String cookie=login(server);JSONObject item=get(server,"/api/list",cookie).json().getJSONArray("items").getJSONObject(0);
+            assertEquals(name,item.getString("name"));String path="/file?id="+item.getString("id");
+            Reply download=get(server,path+"&download=1",cookie);assertEquals(200,download.code);
+            assertTrue(download.headers,Arrays.asList(download.headers.split("\r\n")).contains("Content-Disposition: attachment; filename*=UTF-8''%E4%B8%AD%27%28%29%20%2B.txt"));
+            assertArrayEquals(Files.readAllBytes(docs.file.toPath()),download.body);assertFalse(get(server,path,cookie).headers.contains("Content-Disposition"));
+        }
+    }
     @Test public void realLoopbackListsAuthorizedSafDirectoryAndOnlyReadsFiles()throws Exception{
         try(SharedFiles server=new SharedFiles(context,TREE,0,true)){
             assertEquals(401,get(server,"/api/list","").code);String cookie=login(server);JSONArray items=get(server,"/api/list",cookie).json().getJSONArray("items");assertEquals(2,items.length());

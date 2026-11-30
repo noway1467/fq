@@ -77,16 +77,25 @@ public final class LanNetworkTest {
     @Test public void vpnDoesNotStealLanUdpTcpOrBroadcastAndWifiSwitchRebinds() throws Exception {
         ConnectivityManager cm=(ConnectivityManager)RuntimeEnvironment.getApplication().getSystemService(Context.CONNECTIVITY_SERVICE);shadowOf(cm).clearAllNetworks();
         Network vpn=add(cm,901,NetworkCapabilities.TRANSPORT_VPN,"198.18.0.1",16);
-        Network wifi=add(cm,902,NetworkCapabilities.TRANSPORT_WIFI,"192.0.2.8",24);LanNetwork route=new LanNetwork(cm,NO_LOCAL);
-        assertEquals(wifi,route.select());assertEquals("192.0.2.255",route.broadcasts().iterator().next().getHostAddress());
+        Network wifi=add(cm,902,NetworkCapabilities.TRANSPORT_WIFI,"192.168.2.8",24);LanNetwork route=new LanNetwork(cm,NO_LOCAL);
+        assertEquals(wifi,route.select());assertEquals("192.168.2.255",route.broadcasts().iterator().next().getHostAddress());
         try(DatagramSocket udp=new DatagramSocket(null);Socket tcp=new Socket()) {
             route.bind(udp);route.bind(tcp);assertTrue(shadowOf(wifi).isSocketBound(udp));assertTrue(shadowOf(wifi).isSocketBound(tcp));assertEquals(0,shadowOf(vpn).boundSocketCount());
             shadowOf(cm).removeNetwork(wifi);Network next=add(cm,903,NetworkCapabilities.TRANSPORT_ETHERNET,"198.51.100.12",23);
             route.changed();
-            route.bind(udp);assertTrue(shadowOf(next).isSocketBound(udp));assertEquals("198.51.101.255",route.broadcasts().iterator().next().getHostAddress());
+            route.bind(udp);assertTrue(shadowOf(next).isSocketBound(udp));assertTrue(route.broadcasts().isEmpty());
             shadowOf(cm).removeNetwork(next);route.changed();try {route.bind(tcp);fail("VPN 单网络被当成局域网");}catch(IOException expected){assertTrue(expected.getMessage().contains("VPN"));}
         }
         assertNull("不应更改进程/系统默认路由",cm.getBoundNetworkForProcess());
+    }
+    @Test public void physicalDiscoveryIsBoundedByEachPrivateBlock()throws Exception {
+        ConnectivityManager manager=RuntimeEnvironment.getApplication().getSystemService(ConnectivityManager.class);
+        String[][] cases={{"10.3.2.1","8","10.255.255.255"},{"172.16.4.1","12","172.31.255.255"},{"192.168.3.1","16","192.168.255.255"},
+            {"192.168.9.1","30","192.168.9.3"},{"10.1.2.3","7",""},{"172.16.0.1","11",""},{"192.168.0.1","15",""},{"10.2.3.4","31",""},
+            {"192.0.2.1","24",""},{"100.64.0.1","24",""},{"169.254.1.1","24",""},{"8.8.8.8","24",""}};
+        for(String[] test:cases){shadowOf(manager).clearAllNetworks();Network physical=add(manager,9924,NetworkCapabilities.TRANSPORT_ETHERNET,test[0],Integer.parseInt(test[1]));
+            LanNetwork route=new LanNetwork(manager,NO_LOCAL);assertEquals(physical,route.select());
+            if(test[2].isEmpty())assertTrue(test[0],route.broadcasts().isEmpty());else assertEquals(Collections.singletonList(InetAddress.getByName(test[2])),new ArrayList<>(route.broadcasts()));}
     }
     @Test public void loopbackNodesNeverInvokePlatformBinding() throws Exception {
         int port=TestPorts.chat();
@@ -132,7 +141,7 @@ public final class LanNetworkTest {
         route.changed();assertEquals("互联网状态不应触发局域网断线",first,route.networkKey());
         shadowOf(cm).setLinkProperties(wifi,new LinkProperties());route.changed();assertNull("尚未取得 IPv4 不能算可用网络",route.networkKey());
         shadowOf(cm).removeNetwork(wifi);wifi=add(cm,911,NetworkCapabilities.TRANSPORT_WIFI,"198.51.100.8",23);route.changed();
-        Object changedAddress=route.networkKey();assertNotEquals(first,changedAddress);assertEquals("198.51.101.255",route.broadcasts().iterator().next().getHostAddress());
+        Object changedAddress=route.networkKey();assertNotEquals(first,changedAddress);assertTrue(route.broadcasts().isEmpty());
         shadowOf(cm).removeNetwork(wifi);add(cm,912,NetworkCapabilities.TRANSPORT_WIFI,"198.51.100.8",23);route.changed();
         assertNotEquals("不同 Wi-Fi 即使 IP 相同也必须更换 socket",changedAddress,route.networkKey());
     }

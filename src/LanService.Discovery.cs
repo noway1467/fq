@@ -75,15 +75,17 @@ namespace FeiqLight
         {
             if(Security!=null)Security.CancelConfirmations();
             List<Pending> interrupted;
+            lock(offerWriter){
+            FlushOfferCompletions();
             lock(gate) {
-                foreach(Peer peer in peers.Values){peer.Online=false;peer.Misses=0;}
+                foreach(Peer peer in peers.Values){peer.Online=false;peer.Misses=0;peer.NextSync=null;}
                 interrupted=pending.Values.ToList();pending.Clear();
                 foreach(TcpClient client in connections)client.Close();
                 foreach(TcpClient client in probeSockets)client.Close();
                 foreach(PendingDownload pd in pendingDownloads){pd.Ready.Set();pd.Done.Set();}pendingDownloads.Clear();
                 CancelReverseRequests();
                 pendingTcpTargets.Clear();
-            }
+            }}
             foreach(Pending item in interrupted)Complete(item.Record,"网络已切换，未确认送达");
             Action reset=NetworkReset;if(reset!=null)reset();Changed();
         }
@@ -170,6 +172,8 @@ namespace FeiqLight
                 List<Pending> retry = new List<Pending>(), failed = new List<Pending>();
                 List<IPEndPoint> probes = new List<IPEndPoint>();
                 List<Peer> syncTargets = new List<Peer>();
+                List<Peer> idleTargets = new List<Peer>();
+                var expired=new List<Tuple<Offer,long,int>>();
                 bool changed = false;
                 lock (gate)
                 {
@@ -181,7 +185,10 @@ namespace FeiqLight
                         else { item.Attempts++; item.Last = now; retry.Add(item); }
                     }
                     foreach (string key in seen.Where(p => (now - p.Value).TotalMinutes > 10).Select(p => p.Key).ToList()) seen.Remove(key);
-                    foreach (string key in offers.Where(p => p.Value.Expires < now).Select(p => p.Key).ToList()) { EndOffer(offers[key], "邀请已过期，请重新发送"); offers.Remove(key); }
+                    foreach (var entry in offers.Where(pair=>pair.Value.Expires<now&&pair.Value.ActiveClients.Count==0).ToArray()) {
+                        Offer offer=entry.Value;offer.Canceled=true;offers.Remove(entry.Key);
+                        if(!IsOfferCompleted(offer))expired.Add(Tuple.Create(offer,++offer.ProgressVersion,offer.Percent));
+                    }
                     // 切网不会发送退出通知；只按实际发出且未获回应的探测判离线，计时器延后不会误判。
                     foreach (Peer peer in peers.Values)
                     {
@@ -191,16 +198,22 @@ namespace FeiqLight
                             continue;
                         }
                         if (Security != null && HeartbeatRetry >= TimeSpan.FromSeconds(1) && peer.DeviceId != null && peer.Fingerprint != null
-                            && Security.IsTrusted(peer.DeviceId, peer.Fingerprint)) syncTargets.Add(peer);
+                            && Security.IsTrusted(peer.DeviceId, peer.Fingerprint)) {
+                            if(pending.Values.Any(item=>item.DeviceId==peer.DeviceId)||pendingDownloads.Any(item=>item.DeviceId==peer.DeviceId)||
+                                pendingReleases.Values.Any(item=>item.DeviceId==peer.DeviceId)||reverseRequests.Values.Any(item=>item.DeviceId==peer.DeviceId))syncTargets.Add(peer);
+                            else if(IdleSyncDue(peer,elapsed))idleTargets.Add(peer);
+                        }
                         bool verify = peer.Seen < verifyFrom;
                         if ((!verify && elapsed - peer.Seen < HeartbeatIdle) || elapsed - peer.Probed < HeartbeatRetry) continue;
                         if (peer.Misses >= (verify ? VerifyMisses : IdleMisses)) { peer.Online = false; peer.Misses = 0; changed = true; }
                         else { peer.Probed = elapsed; peer.Misses++; probes.Add(peer.Endpoint); }
                     }
                 }
+                foreach(var entry in expired)Transfer(entry.Item1,entry.Item2,entry.Item3,"邀请已过期，请重新发送");
                 foreach (Pending item in retry) if(!item.Canceled&&!item.Delivered)Task.Run(()=>SendSecurePending(item));
                 foreach (IPEndPoint target in probes) try { Probe(target); } catch (SocketException) { } catch(IOException) { }
                 foreach (Peer target in syncTargets) ScheduleSync(target);
+                foreach (Peer target in idleTargets) ScheduleSync(target,false,true);
                 RetryReleases();
                 foreach (Pending item in failed) NotifyDelivery(item.Record);
                 if (changed) Changed();
@@ -209,6 +222,10 @@ namespace FeiqLight
             }
             catch (ObjectDisposedException) { }
             catch (Exception e) { Report("网络维护失败：" + e.Message); }
+        }
+        internal static bool IdleSyncDue(Peer peer,TimeSpan now) {
+            if(!peer.NextSync.HasValue)peer.NextSync=now+TimeSpan.FromSeconds((peer.DeviceId.GetHashCode()&Int32.MaxValue)%3);
+            return now>=peer.NextSync.Value;
         }
         private void ScheduleTcpFallback()
         {

@@ -342,7 +342,7 @@ public final class UiTest {
             LinearLayout messages=(LinearLayout)field(activity,"messages");assertEquals(1,descendants(messages).stream().filter(v->v.getContentDescription()!=null&&v.getContentDescription().toString().endsWith("，媒体预览")).count());
             ImageView picture=(ImageView)descendants(messages).stream().filter(v->v instanceof ImageView).findFirst().get();for(int i=0;i<60&&picture.getDrawable()==null;i++){Thread.sleep(20);shadowOf(Looper.getMainLooper()).idle();}assertNotNull("发出的图片没有解码预览",picture.getDrawable());
             assertEquals(1,descendants(messages).stream().filter(v->v.getBackground() instanceof BubbleDrawable).count());screenshot(activity,"android-sent-image-preview");
-            View card=descendants(messages).stream().filter(v->"报告.txt，文件操作".contentEquals(v.getContentDescription()==null?"":v.getContentDescription())).findFirst().get();card.performClick();android.app.Dialog dialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();assertTrue(dialog.isShowing());assertTrue(descendants(dialog.getWindow().getDecorView()).stream().anyMatch(v->v instanceof Button&&((Button)v).getText().toString().equals("打开文件")));dialog.dismiss();
+            View card=descendants(messages).stream().filter(v->"报告.txt，文件操作".contentEquals(v.getContentDescription()==null?"":v.getContentDescription())).findFirst().get();card.performClick();awaitFileQuery(activity);android.app.Dialog dialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();assertTrue(dialog.isShowing());assertTrue(descendants(dialog.getWindow().getDecorView()).stream().anyMatch(v->v instanceof Button&&((Button)v).getText().toString().equals("打开文件")));dialog.dismiss();
             java.nio.file.Files.delete(image.toPath());renderResolvedMessages(activity,service,persisted);shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));assertEquals(0,descendants(messages).stream().filter(v->v.getContentDescription()!=null&&v.getContentDescription().toString().endsWith("，媒体预览")).count());assertTrue(descendants(messages).stream().anyMatch(v->v.getContentDescription()!=null&&v.getContentDescription().toString().contains("文件已删除或不可用")));
         } finally {ac.pause().stop().destroy();sc.destroy();}
     }
@@ -362,6 +362,7 @@ public final class UiTest {
             }
             settle(service);
             for(boolean dark:new boolean[]{false,true}) {
+                if(dark){for(int index=0;index<rows.size();index++){LanNode.Message fresh=rows.get(index).copy();fresh.number+=100;rows.set(index,fresh);service.incoming(peer,fresh,false);}settle(service);}
                 service.getSharedPreferences("settings",0).edit().putBoolean("dark_mode",dark).commit();invoke(activity,"open",String.class,"");invoke(activity,"open",String.class,peer.id());settle(service);service.remove(activity);
                 renderResolvedMessages(activity,service,rows);View root=(View)field(activity,"root");measure(root,786,1704,true);
                 List<View> frames=new ArrayList<>();for(View view:descendants((View)field(activity,"messages")))if(view.getContentDescription()!=null&&view.getContentDescription().toString().endsWith("，媒体预览"))frames.add(view);
@@ -388,8 +389,12 @@ public final class UiTest {
                     if(phase==2)snapshotView(root,"android-progress-"+(dark?"dark":"light"));
                     if(phase==4){settle(service);ChatStore.TransferState stored=((ChatStore)field(service,"store")).transfer(ChatService.fileKey(peer.id(),rows.get(0).number,0,true));assertEquals("对方已校验保存",stored.state);assertEquals(100,stored.percent);}
                 }
+                for(String late:new String[]{"发送中","文件已删除或不可用","设备信任已撤销，已停止发送"}){
+                    progress.invoke(service,peer.id(),rows.get(0).number,0L,true,20,late,0.0,null);
+                    assertEquals("对方已校验保存",service.progress(peer.id(),rows.get(0).number,0,true).state);
+                }
                 View stamp=descendants(frames.get(0)).stream().filter(v->"消息操作：复制、转发、删除、多选".contentEquals(v.getContentDescription()==null?"":v.getContentDescription())).findFirst().get();assertTrue(stamp.performClick());android.app.Dialog menu=org.robolectric.shadows.ShadowDialog.getLatestDialog();assertTrue(menu.isShowing());menu.dismiss();
-                ((View)frames.get(1)).performLongClick();menu=org.robolectric.shadows.ShadowDialog.getLatestDialog();assertTrue(menu.isShowing());assertTrue(descendants(menu.getWindow().getDecorView()).stream().anyMatch(v->v instanceof Button&&((Button)v).getText().toString().equals("打开文件")));menu.dismiss();
+                ((View)frames.get(1)).performLongClick();awaitFileQuery(activity);menu=org.robolectric.shadows.ShadowDialog.getLatestDialog();assertTrue(menu.isShowing());assertTrue(descendants(menu.getWindow().getDecorView()).stream().anyMatch(v->v instanceof Button&&((Button)v).getText().toString().equals("打开文件")));menu.dismiss();
             }
         } finally {ac.pause().stop().destroy();sc.destroy();}
     }
@@ -641,6 +646,10 @@ public final class UiTest {
         invoke(activity,"renderChatPage",ChatService.ChatPage.class,page);
     }
     private static Object invoke(Object object,String name,Class<?> type,Object value) throws Exception { Method m=object.getClass().getDeclaredMethod(name,type); m.setAccessible(true); return m.invoke(object,value); }
+    static void awaitFileQuery(MainActivity activity)throws Exception {
+        ((java.util.concurrent.ExecutorService)field(activity,"fileQueries")).submit(()->{}).get(5,java.util.concurrent.TimeUnit.SECONDS);
+        shadowOf(Looper.getMainLooper()).idle();
+    }
     private static void settle(ChatService service) throws Exception {
         ExecutorService io=(ExecutorService)field(service,"io");
         ExecutorService archive=(ExecutorService)field(service,"archive");

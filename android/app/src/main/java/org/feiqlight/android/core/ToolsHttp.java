@@ -9,6 +9,9 @@ import java.util.concurrent.atomic.AtomicLong;
 
 /** 只处理有界 HTTP 请求；共享与旧聊天协议分端口运行。 */
 public final class ToolsHttp implements AutoCloseable {
+    public static String encodeDownloadName(String name) throws UnsupportedEncodingException {
+        return URLEncoder.encode(name,"UTF-8").replace("+","%20").replace("*","%2A");
+    }
     public static final class Failure extends IOException {
         private static final long serialVersionUID=1L;
         public final int code;
@@ -133,13 +136,14 @@ public final class ToolsHttp implements AutoCloseable {
     }
     private void handle(Socket socket) {
         Response response=null;
+        Socket transport=null;
         AtomicLong progress=new AtomicLong(System.nanoTime());
         ScheduledFuture<?> timeout=null;
         try {
             if(binding!=null){if(!binding.allows(socket.getInetAddress()))return;try{binding.bindAccepted(socket);}catch(IOException ignored){}}
             timeout=timeouts.scheduleWithFixedDelay(()->{if(System.nanoTime()-progress.get()>TimeUnit.SECONDS.toNanos(15))try{socket.close();}catch(IOException ignored){}},1,1,TimeUnit.SECONDS);
             socket.setSoTimeout(5000);socket.setTcpNoDelay(true);socket.setSendBufferSize(262144);
-            Socket transport=security==null?socket:security.server(socket,true);
+            transport=security==null?socket:security.server(socket,true);
             String fingerprint=security==null?null:SecureIdentity.remoteFingerprint((javax.net.ssl.SSLSocket)transport);
             synchronized(clients){fingerprints.put(socket,fingerprint);}
             if(security!=null&&!security.isTrustedFingerprint(fingerprint))throw new IOException("请先从联系人核对设备身份");
@@ -179,7 +183,12 @@ public final class ToolsHttp implements AutoCloseable {
                 if(errorCode!=null)json+=",\"code\":\""+errorCode.replace("\\","\\\\").replace("\"","\\\"").replace("\n"," ").replace("\r"," ")+"\"";
                 response.bytes(e instanceof Failure?((Failure)e).code:500,"application/json; charset=utf-8",(json+"}").getBytes(StandardCharsets.UTF_8),"");
             }catch(IOException ignored){/* 对端已经关闭，不能再发送错误响应。 */}
-        } finally {if(timeout!=null)timeout.cancel(false);try{socket.close();}catch(IOException ignored){}synchronized(clients){clients.remove(socket);remoteClients.remove(socket);fingerprints.remove(socket);}}
+        } finally {
+            if(transport!=null && transport!=socket)try{transport.close();}catch(IOException ignored){}
+            try{socket.close();}catch(IOException ignored){}
+            if(timeout!=null)timeout.cancel(false);
+            synchronized(clients){clients.remove(socket);remoteClients.remove(socket);fingerprints.remove(socket);}
+        }
     }
     private static Request read(InputStream input,int bodyLimit) throws IOException {
         ByteArrayOutputStream header=new ByteArrayOutputStream();int last=0;

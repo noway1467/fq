@@ -123,7 +123,18 @@ namespace FeiqLight
                 pairings.ForgetFingerprint(fingerprint);
             }
         }
-        internal void NetworkReset(){lock(gate){CancelArchives(archive=>true);sessions.Clear();Monitor.PulseAll(gate);remoteEpoch++;shareEpoch++;remotePending=false;shareCode=ConnectionCode();remoteCode=ConnectionCode();shareUntil=remoteUntil=clock.ElapsedMilliseconds+600000;http.DisconnectClients();if(ReleaseInput!=null)ReleaseInput();}}
+        internal void NetworkReset()
+        {
+            lock(gate)
+            {
+                long now=clock.ElapsedMilliseconds;
+                CancelArchives(archive=>true);sessions.Clear();Monitor.PulseAll(gate);
+                remoteEpoch++;shareEpoch++;remotePending=false;pendingRemoteFingerprint=null;
+                if(folders.Length>0 && now<shareUntil && shareCode.Length==6){shareCode=ConnectionCode();shareUntil=now+600000;}
+                if(remoteEnabled && now<remoteUntil && remoteCode.Length==6){remoteCode=ConnectionCode();remoteUntil=now+600000;}
+                http.DisconnectClients();if(ReleaseInput!=null)ReleaseInput();
+            }
+        }
         internal string RestoreSettings()
         {
             lock (gate)
@@ -135,6 +146,10 @@ namespace FeiqLight
                 if (preferences.Value.RemoteEnabled) StartRemote(false);
                 return error;
             }
+        }
+        internal static string EncodeDownloadName(string name)
+        {
+            return Uri.EscapeDataString(name).Replace("'","%27").Replace("(","%28").Replace(")","%29").Replace("*","%2A");
         }
         internal static string RandomToken(int bytes)
         {
@@ -178,11 +193,18 @@ namespace FeiqLight
             lock (gate)
             {
                 if (closed) throw new ObjectDisposedException("ToolsService");
-                bool starting=folders.Length==0;string previous=Scope("share");
-                if (save) preferences.SaveFolders(full, true, preferences.Value.RemoteEnabled);
-                string[] old=folders;folders=full;
-                try {if(!starting)pairings.ChangeShareScope(previous,Scope("share"));}
-                catch {folders=old;throw;}
+                bool starting=folders.Length==0;
+                ToolsPreferences.State previous=preferences.Value;
+                bool write=save && (!previous.ShareEnabled || !full.SequenceEqual(previous.Folders,StringComparer.OrdinalIgnoreCase));
+                if(write)preferences.SaveFolders(full,true,previous.RemoteEnabled);
+                try {if(!starting)pairings.ChangeShareScope(ShareScope(folders),ShareScope(full));}
+                catch(Exception migrationError)
+                {
+                    if(write)try {preferences.SaveFolders(previous.Folders,previous.ShareEnabled,previous.RemoteEnabled);}
+                    catch(Exception rollbackError) {EndSharing();throw new IOException("配对迁移失败，且无法还原共享设置。共享已停止，请检查设置目录。",new AggregateException(migrationError,rollbackError));}
+                    throw;
+                }
+                folders=full;
                 foreach(string id in entries.Where(item=>!Shared(item.Value)).Select(item=>item.Key).ToList())ForgetEntry(id);
                 CancelArchives(archive=>!Shared(archive.Target));
                 InvalidateListings();
@@ -201,11 +223,11 @@ namespace FeiqLight
         // 锁屏、注销和显示器切换只结束当前会话，不能把用户保存的开机恢复意愿改成关闭。
         internal void SuspendRemote() { lock (gate) EndRemote(); }
         internal void ResumeRemote() { lock (gate) { if (!closed && preferences.Value.RemoteEnabled && !remoteEnabled) StartRemote(false); } }
-        private void EndRemote() { remoteEpoch++; remoteEnabled = false; remotePending = false; remoteCode = ""; remoteUntil = 0; sessions.RemoveAll(s => s.Mode == "remote"); http.DisconnectRemoteClients(); Monitor.PulseAll(gate); if (ReleaseInput != null) ReleaseInput(); }
+        private void EndRemote() { remoteEpoch++; remoteEnabled = false; remotePending = false; pendingRemoteFingerprint = null; remoteCode = ""; remoteUntil = 0; sessions.RemoveAll(s => s.Mode == "remote"); http.DisconnectRemoteClients(); Monitor.PulseAll(gate); if (ReleaseInput != null) ReleaseInput(); }
         internal void ForgetPairings() { lock (gate) { pairings.Clear(); shareEpoch++; StopRemote(); CancelArchives(archive=>true); sessions.Clear(); } }
-        private string Scope(string mode)
+        private string Scope(string mode) { return mode == "remote" ? "remote" : ShareScope(folders); }
+        private static string ShareScope(string[] folders)
         {
-            if (mode == "remote") return "remote";
             if (folders.Length <= 1) return "share:" + (folders.FirstOrDefault() ?? "").ToUpperInvariant();
             // 本机修改共享集合时同步迁移现有配对，保留证书绑定与到期时间。
             return "shares:" + String.Join("|", folders.Select(p => p.ToUpperInvariant()).OrderBy(p => p, StringComparer.Ordinal).Select(p => p.Length + ":" + p));
@@ -737,7 +759,7 @@ namespace FeiqLight
                 catch(IOException){throw new ToolsHttp.HttpError(409,"原文件已变化或无法读取，请重新下载目录");}
                 catch(UnauthorizedAccessException){throw new ToolsHttp.HttpError(409,"目录中的文件无法读取，请检查权限");}
                 CheckArchive(lease);
-                string encoded=Uri.EscapeDataString(FolderName(target.Path)+".zip").Replace("'","%27").Replace("(","%28").Replace(")","%29");
+                string encoded=EncodeDownloadName(FolderName(target.Path)+".zip");
                 response.Begin(200,"application/zip",writer.ContentLength,"Accept-Ranges: none\r\nContent-Disposition: attachment; filename*=UTF-8''"+encoded+"\r\n");
                 if(request.Method!="HEAD")writer.Write((bytes,count)=>{CheckArchive(lease);response.Write(bytes,count);},()=>CheckArchive(lease));
             }
@@ -758,7 +780,7 @@ namespace FeiqLight
                 if (range == null) { response.Bytes(new byte[0], "application/octet-stream", 416, "Content-Range: bytes */" + length + "\r\n"); return; }
                 string extra = "Accept-Ranges: bytes\r\n";
                 if (request.Header("Range").Length > 0) extra += "Content-Range: bytes " + range[0] + "-" + range[1] + "/" + length + "\r\n";
-                if (request.Parameter("download") == "1") extra += "Content-Disposition: attachment; filename*=UTF-8''" + Uri.EscapeDataString(Path.GetFileName(path)) + "\r\n";
+                if (request.Parameter("download") == "1") extra += "Content-Disposition: attachment; filename*=UTF-8''" + EncodeDownloadName(Path.GetFileName(path)) + "\r\n";
                 lock (gate) { if (!Valid(session)||!Shared(entry)) throw new ToolsHttp.HttpError(401, "共享已关闭或目录已移除"); }
                 response.Begin(request.Header("Range").Length > 0 ? 206 : 200, Mime(path), Math.Max(0, range[1] - range[0] + 1), extra);
                 if (request.Method == "HEAD") return;

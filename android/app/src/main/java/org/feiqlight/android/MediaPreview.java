@@ -73,6 +73,8 @@ final class MediaPreview {
         private final Matrix matrix=new Matrix();
         private final float[] radii=new float[8];
         private Bitmap bitmap; private String play; private int progress=-1;
+        private int badgeBand;
+        void reserveBadges(int band){badgeBand=band;}
         Picture(Context context,Look look) {
             super(context);
             for(int i=0;i<4;i++) radii[i*2]=radii[i*2+1]=look.corners[i];
@@ -102,6 +104,7 @@ final class MediaPreview {
             // 半像素在外、半像素在内的发丝描边：浅色图片不会和浅色气泡糊成一片。
             canvas.drawPath(shape,rim);
             float unit=getResources().getDisplayMetrics().density,cx=getWidth()/2f,cy=getHeight()/2f,radius=Math.min(22*unit,Math.min(getWidth(),getHeight())/2f-4*unit);
+            if(badgeBand>0)radius=Math.min(radius,cy-badgeBand-2*unit);
             if(radius<=0) return;
             if(progress>=0) {
                 canvas.drawCircle(cx,cy,radius,scrim);
@@ -115,6 +118,7 @@ final class MediaPreview {
             }
             if(play!=null&&!play.isEmpty()&&ready) {
                 mark.setStyle(Paint.Style.FILL); mark.setAlpha(255); mark.setTextSize(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,11,getResources().getDisplayMetrics()));
+                if(badgeBand>0){float available=Math.max(1,getWidth()*2f/5-22*unit),measured=mark.measureText(play);if(measured>available)mark.setTextSize(mark.getTextSize()*available/measured);}
                 Paint.FontMetrics metrics=mark.getFontMetrics(); float height=metrics.descent-metrics.ascent+4*unit,width=mark.measureText(play)+14*unit,left=6*unit,bottom=getHeight()-6*unit;
                 canvas.drawRoundRect(left,bottom-height,left+width,bottom,height/2f,height/2f,scrim);
                 canvas.drawText(play,left+7*unit,bottom-height/2f-(metrics.ascent+metrics.descent)/2f,mark);
@@ -134,7 +138,8 @@ final class MediaPreview {
             Bitmap result=null; String caption="",length=null;
             try {
                 if(video(name)) {
-                    try(MediaMetadataRetriever retriever=new MediaMetadataRetriever()) {
+                    MediaMetadataRetriever retriever=new MediaMetadataRetriever();
+                    try {
                         retriever.setDataSource(activity,uri); String duration=retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
                         long seconds=duration==null?0:Long.parseLong(duration)/1000;
                         if(Build.VERSION.SDK_INT>=27) result=retriever.getScaledFrameAtTime(0,MediaMetadataRetriever.OPTION_CLOSEST_SYNC,480,320);
@@ -146,7 +151,7 @@ final class MediaPreview {
                             }
                         }
                         length=duration==null?"":String.format(java.util.Locale.ROOT,"%d:%02d",seconds/60,seconds%60);
-                    }
+                    } finally {retriever.release();}
                 } else result=image(activity,uri,480);
                 if(result==null) caption="预览不可用 · 点击尝试打开";
             } catch(Exception|OutOfMemoryError e) { caption="预览不可用 · 长按文件操作"; }

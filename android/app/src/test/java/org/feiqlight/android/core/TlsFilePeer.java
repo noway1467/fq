@@ -27,6 +27,9 @@ public final class TlsFilePeer {
         receivers.add(node.security().fingerprint);
     }
     public SSLSocket open(Socket raw,Protocol.Attachment file)throws IOException {
+        return open(raw,file,false);
+    }
+    public SSLSocket open(Socket raw,Protocol.Attachment file,boolean batch)throws IOException {
         raw.setSoTimeout(5000);byte[] prefix=new byte[4];new DataInputStream(raw.getInputStream()).readFully(prefix);
         if(!Arrays.equals(prefix,new byte[]{'F','Q','2','\n'}))throw new IOException("文件请求没有使用 TLS");
         SSLSocket tls=identity.server(raw,true);
@@ -34,7 +37,9 @@ public final class TlsFilePeer {
         Protocol.Packet hello=Protocol.parse(SecureIdentity.readFrame(input,Protocol.HELLO_FRAME_BYTES));
         String pin=SecureIdentity.remoteFingerprint(tls);
         if(hello==null||!pin.equals(hello.fingerprint)||!receivers.contains(pin))throw new IOException("不是本用例的接收节点");
-        SecureIdentity.writeFrame(output,Protocol.encode(0,peer.login,peer.host,Protocol.ENTRY|Protocol.UTF8,peer.name,"",peer.deviceId,null,peer.fingerprint));
+        byte[] reply=Protocol.encode(0,peer.login,peer.host,Protocol.ENTRY|Protocol.UTF8,peer.name,"",peer.deviceId,null,peer.fingerprint);
+        if(batch){byte[] capability="FQBATCH=1\0".getBytes(java.nio.charset.StandardCharsets.US_ASCII);reply=Arrays.copyOf(reply,reply.length+capability.length);System.arraycopy(capability,0,reply,reply.length-capability.length,capability.length);}
+        SecureIdentity.writeFrame(output,reply);
         if(!"YES".equals(SecureIdentity.readText(input,16)))throw new IOException("配对失败");SecureIdentity.writeText(output,"YES");
         if(!SecureIdentity.readText(input,128).startsWith("F\n"))throw new IOException("非文件操作");
         Protocol.Packet request=Protocol.parse(SecureIdentity.readFrame(input,60000));

@@ -363,7 +363,7 @@ final class SharedFiles implements AutoCloseable {
             if(range[0]>0)input.getChannel().position(range[0]);
             String extra="Accept-Ranges: "+(seek?"bytes":"none")+"\r\n";
             if(!request.header("Range").isEmpty())extra+="Content-Range: bytes "+range[0]+"-"+range[1]+"/"+length+"\r\n";
-            if(request.parameter("download").equals("1"))extra+="Content-Disposition: attachment; filename*=UTF-8''"+Uri.encode(entry.name)+"\r\n";
+            if(request.parameter("download").equals("1"))extra+="Content-Disposition: attachment; filename*=UTF-8''"+ToolsHttp.encodeDownloadName(entry.name)+"\r\n";
             if(!valid(session)||!shared(entry))throw new ToolsHttp.Failure(401,"共享已关闭或目录已移除");
             String mime=previewMime(entry.name);
             response.begin(request.header("Range").isEmpty()?200:206,mime,Math.max(0,range[1]-range[0]+1),extra);if(request.method.equals("HEAD"))return;
@@ -508,7 +508,7 @@ final class SharedFiles implements AutoCloseable {
             }catch(ToolsHttp.Failure error){throw error;}
             catch(IOException error){throw new ToolsHttp.Failure(409,"原文件已变化或无法读取，请重新下载目录");}
             checkArchive(lease);
-            String encoded=java.net.URLEncoder.encode(target.name+".zip","UTF-8").replace("+","%20").replace("*","%2A");
+            String encoded=ToolsHttp.encodeDownloadName(target.name+".zip");
             response.begin(200,"application/zip",writer.contentLength(),"Accept-Ranges: none\r\nContent-Disposition: attachment; filename*=UTF-8''"+encoded+"\r\n");
             if(!request.method.equals("HEAD"))writer.write((bytes,length)->{checkArchive(lease);response.write(bytes,length);},()->checkArchive(lease));
         }finally {

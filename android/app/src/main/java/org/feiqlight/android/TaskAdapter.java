@@ -11,7 +11,9 @@ import android.text.TextUtils;
 import android.view.*;
 import android.widget.*;
 import org.feiqlight.android.core.Protocol;
+import java.io.File;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 
 final class TaskAdapter extends BaseAdapter {
     List<ChatStore.FileTask> all=new ArrayList<>(),items=new ArrayList<>();
@@ -25,6 +27,7 @@ final class TaskAdapter extends BaseAdapter {
     TextView empty;
     boolean scrolling;
     private boolean refreshScheduled;
+    private int openRequest;
     final Map<Long,String> times=new HashMap<>();
     private String selectedSource,sourceSignature,contentSignature,summaryText;
     // 行签名、绘制与午夜刷新共用时钟；回归可注入时间而不修改系统时钟。
@@ -100,6 +103,7 @@ final class TaskAdapter extends BaseAdapter {
         clockHandler.postDelayed(dayRefresh,Math.max(1,midnight.getTimeInMillis()-now));
     }
     void stop() {
+        openRequest++;
         refreshScheduled=false;
         clockHandler.removeCallbacks(dayRefresh);
         clockHandler.removeCallbacks(deferredRefresh);
@@ -276,7 +280,8 @@ final class TaskAdapter extends BaseAdapter {
         nameView.setText(item.file.name);
         ImageView icon=box.findViewWithTag("task-icon");
         boolean dimmed=MainActivity.taskEnded(state)&&!MainActivity.taskComplete(state);
-        ((FileBadge.TileDrawable)icon.getDrawable()).bind(item.file.name,host.isDarkTheme(),dimmed,host.PALE,host.MUTED,host.accentSoftColor(),host.BLUE);
+        int percent=MainActivity.taskComplete(state)?100:state.equals("本机文件已删除")||p==null?0:p.percent;
+        ((FileBadge.TileDrawable)icon.getDrawable()).bind(item.file.name,host.isDarkTheme(),dimmed,host.PALE,host.MUTED,host.accentSoftColor(),host.BLUE,MainActivity.taskActive(state)?Math.max(0,percent):-1);
         ((TextView)box.findViewWithTag("task-meta")).setText((item.message.outgoing?"发送给 ":"来自 ")
                 +(item.guestFile!=null?"浏览器访客":contact==null?"已移除的设备":contact.displayName())
                 +" · "+MainActivity.size(item.file.size)+(time.isEmpty()?"":" · "+time));
@@ -286,16 +291,18 @@ final class TaskAdapter extends BaseAdapter {
         boolean failed=state.contains("失败")||state.contains("拒绝")||state.contains("取消")||state.equals("本机文件已删除");
         status.setTextColor(MainActivity.taskComplete(state)?host.ONLINE:MainActivity.taskActive(state)?host.BLUE:failed?0xffd24e54:host.MUTED);
         ProgressBar bar=box.findViewWithTag("task-progress");
-        bar.setProgress(MainActivity.taskComplete(state)?100:state.equals("本机文件已删除")?0:p==null?0:p.percent);
+        bar.setProgress(percent);
         bar.setVisibility(MainActivity.taskEnded(state)?View.GONE:View.VISIBLE);
         LinearLayout actions=box.findViewWithTag("task-actions");ChatService source=host.service;
         List<String> labels=host.taskQuickActions(item,state,p,contact);
+        String key=ChatService.fileKey(item.peer,item.message.number,item.file.id,item.message.outgoing);
         // 两个按钮上下右对齐，窄屏和大字号时也为文件信息保留宽度；闲置按钮留在复用池。
         for(int index=labels.size();index<actions.getChildCount();index++)actions.getChildAt(index).setVisibility(View.GONE);
         for(int index=0;index<labels.size();index++) {
             String action=labels.get(index);
             Button button=index<actions.getChildCount()?(Button)actions.getChildAt(index):host.taskButton(actions);
             button.setVisibility(View.VISIBLE);
+            button.setTag(key);
             LinearLayout.LayoutParams spacing=(LinearLayout.LayoutParams)button.getLayoutParams();
             spacing.topMargin=index==0?0:host.dp(4);button.setLayoutParams(spacing);
             if(!action.contentEquals(button.getText()))button.setText(action);
@@ -304,16 +311,13 @@ final class TaskAdapter extends BaseAdapter {
             button.setBackground(host.taskButtonBackground(danger));
             button.setOnClickListener(v->{
                 if(host.service!=source)return;
+                int request=++openRequest;
                 switch(action) {
                     case "暂停":case "暂停排队":source.pauseFile(item.peer,item.message.number,item.file.id);break;
                     case "取消":host.requestCancelFile(item);break;
                     case "接收":case "继续接收":source.receive(contact.peer,item.message.number,item.file);break;
                     case "拒绝":host.requestRejectFiles(contact.peer,item.message.number);break;
-                    case "打开":
-                        Uri uri=host.taskUri(item);
-                        if(uri==null)host.error("本机文件已删除");
-                        else host.openFile(uri,item.file.name,false);
-                        break;
+                    case "打开":openFileAsync(item,source,button,key,request);break;
                     case "取消发送":host.requestCancelOutgoingTask(item);break;
                 }
             });
@@ -321,5 +325,23 @@ final class TaskAdapter extends BaseAdapter {
         actions.setVisibility(labels.isEmpty()?View.GONE:View.VISIBLE);
         box.setContentDescription(item.file.name+"，"+label);
         return box;
+    }
+    private void openFileAsync(ChatStore.FileTask item,ChatService source,Button button,String key,int request) {
+        CompletableFuture.supplyAsync(()->{
+            File local=item.guestFile!=null?item.guestFile:source.receivedFile(item.peer,item.message.number,item.file);
+            if(local.isFile())return ReceivedFileProvider.uri(host,local,item.file.name);
+            ReceivedStorage storage=new ReceivedStorage(host.getApplicationContext());
+            Uri uri=storage.existingSaved(local);
+            if(uri==null&&storage.saved(local)!=null)throw new SecurityException(ReceivedStorage.UNAVAILABLE);
+            return uri;
+        }).whenComplete((uri,error)->host.runOnUiThread(()->{
+            if(openRequest!=request||host.service!=source||host.taskAdapter!=this||!host.resumed||!dialog.isShowing()||host.isDestroyed())return;
+            if(!button.isShown()||!key.equals(button.getTag())||!"打开".contentEquals(button.getText()))return;
+            if(error!=null){
+                Throwable cause=error.getCause()==null?error:error.getCause();
+                host.error(cause instanceof SecurityException?ReceivedStorage.UNAVAILABLE:"无法检查已接收文件："+cause.getMessage());
+            }else if(uri==null)host.error("本机文件已删除");
+            else host.openFile(uri,item.file.name,false);
+        }));
     }
 }

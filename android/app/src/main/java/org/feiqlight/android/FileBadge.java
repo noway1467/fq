@@ -53,17 +53,20 @@ final class FileBadge extends View {
         private final RectF rect=new RectF();
         private final int px;
         private String ext="";
-        private int fillColor,inkColor;
+        private int fillColor,inkColor,progress=-1;
         TileDrawable(int sizePx) {
             px=sizePx;
             stroke.setStyle(Paint.Style.STROKE);stroke.setStrokeCap(Paint.Cap.ROUND);stroke.setStrokeJoin(Paint.Join.ROUND);
             text.setTypeface(Typeface.DEFAULT_BOLD);text.setTextAlign(Paint.Align.CENTER);
         }
         void bind(String fileName,boolean dark,boolean dimmed,int paleFill,int mutedInk,int fallbackFill,int fallbackInk) {
+            bind(fileName,dark,dimmed,paleFill,mutedInk,fallbackFill,fallbackInk,-1);
+        }
+        void bind(String fileName,boolean dark,boolean dimmed,int paleFill,int mutedInk,int fallbackFill,int fallbackInk,int activeProgress) {
             String nextExt=extension(fileName);
             int[] colors=dimmed?new int[]{paleFill,mutedInk}:kindColors(fileName,dark,fallbackFill,fallbackInk);
-            if(nextExt.equals(ext)&&colors[0]==fillColor&&colors[1]==inkColor)return;
-            ext=nextExt;fillColor=colors[0];inkColor=colors[1];invalidateSelf();
+            if(nextExt.equals(ext)&&colors[0]==fillColor&&colors[1]==inkColor&&activeProgress==progress)return;
+            ext=nextExt;fillColor=colors[0];inkColor=colors[1];progress=activeProgress;invalidateSelf();
         }
         @Override public int getIntrinsicWidth() { return px; }
         @Override public int getIntrinsicHeight() { return px; }
@@ -72,9 +75,15 @@ final class FileBadge extends View {
             float w=b.width(),h=b.height(),size=Math.min(w,h);
             if(size<=0)return;
             rect.set(b.left,b.top,b.right,b.bottom);
+            float unit=size/44f;
+            rect.inset(unit/2f,unit/2f);
             float radius=size*0.24f;
             fill.setColor(fillColor);
             canvas.drawRoundRect(rect,radius,radius,fill);
+            stroke.setColor(inkColor);stroke.setAlpha(64);stroke.setStrokeWidth(unit);
+            canvas.drawRoundRect(rect,radius,radius,stroke);
+            if(progress>=0)drawProgress(canvas,stroke,rect.centerX(),rect.centerY(),size,unit,progress);
+            stroke.setAlpha(255);
             if(!ext.isEmpty()) {
                 text.setColor(inkColor);
                 text.setTextSize(size*(ext.length()>3?0.235f:0.275f));
@@ -104,6 +113,11 @@ final class FileBadge extends View {
     int getProgress() {return progress;}
     int mode() {return mode;}
     String extension() {return extension;}
+    private static void drawProgress(Canvas canvas,Paint line,float cx,float cy,float size,float unit,int percent) {
+        float radius=size/2f-5*unit;line.setStrokeWidth(2.2f*unit);
+        line.setAlpha(72);canvas.drawCircle(cx,cy,radius,line);
+        line.setAlpha(255);canvas.drawArc(cx-radius,cy-radius,cx+radius,cy+radius,-90,360f*Math.max(2,Math.min(100,percent))/100f,false,line);
+    }
     @Override protected void onDraw(Canvas canvas) {
         float size=Math.min(getWidth(),getHeight()),cx=getWidth()/2f,cy=getHeight()/2f,unit=size/44f;
         if(size<=0)return;
@@ -114,9 +128,7 @@ final class FileBadge extends View {
         canvas.drawRoundRect(cx-size/2f+inset,cy-size/2f+inset,cx+size/2f-inset,cy+size/2f-inset,10*unit,10*unit,line);
         line.setAlpha(255);label.setColor(ink);
         if(mode==SENDING||mode==RECEIVING) {
-            float radius=size/2f-5*unit;line.setStrokeWidth(2.2f*unit);
-            line.setAlpha(72);canvas.drawCircle(cx,cy,radius,line);
-            line.setAlpha(255);canvas.drawArc(cx-radius,cy-radius,cx+radius,cy+radius,-90,360f*Math.max(2,Math.min(100,progress))/100f,false,line);
+            drawProgress(canvas,line,cx,cy,size,unit,progress);
             glyph(canvas,cx,cy,16*unit,mode==SENDING?"up":"close");
         } else if(mode==DOWNLOAD)glyph(canvas,cx,cy,22*unit,"download");
         else if(!extension.isEmpty()) {

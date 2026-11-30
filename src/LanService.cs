@@ -45,7 +45,7 @@ namespace FeiqLight
             public ChatRecord Record; public int FileId, Percent; public long ProgressVersion; public string TransferState;
             public string DeviceId, Fingerprint, Sha256;
             public int Pushing;
-            public bool Canceled, Stored;
+            public bool Canceled, Stored, SourceMissing;
             public readonly HashSet<TcpClient> ActiveClients = new HashSet<TcpClient>();
             public readonly Dictionary<TcpClient,long> ActiveStreams = new Dictionary<TcpClient,long>();
         }
@@ -199,7 +199,7 @@ namespace FeiqLight
                 foreach (Peer peer in Peers)
                     try { Send(Encode(Protocol.Exit, Settings.Nickname, null), peer.Endpoint); } catch (Exception) { }
             }
-            lock(gate){FlushOfferCompletions();disposed = true;}
+            lock(offerWriter){if(disposed)return;FlushOfferCompletions();lock(gate)disposed = true;}
             if (offerFlushTimer != null) offerFlushTimer.Dispose();
             if (Security != null) Security.CancelConfirmations();
             NetworkChange.NetworkAddressChanged -= OnNetworkChanged; NetworkChange.NetworkAvailabilityChanged -= OnNetworkChanged;

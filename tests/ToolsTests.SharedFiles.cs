@@ -109,6 +109,39 @@ namespace FeiqLight.Tests
         private static void RunSharedFiles(Action<string,Action> run,string root,string filter="")
         {
             if(filter.Length>0){Action<string,Action> all=run;run=(name,test)=>{if(name.Contains(filter))all(name,test);};}
+            run("组B：共享与访客单文件响应都使用 RFC 5987，不改变原名和正文",()=>{
+                string folder=Path.Combine(root,"encoded-name");Directory.CreateDirectory(folder);
+                string name="中'() +.txt",path=Path.Combine(folder,name),header="filename*=UTF-8''%E4%B8%AD%27%28%29%20%2B.txt\r\n";File.WriteAllBytes(path,new byte[]{42});
+                Assert(ToolsService.EncodeDownloadName("'\"()*")=="%27%22%28%29%2A","未转义引号、括号、星号");
+                using(ToolsService server=new ToolsService(0,true)){
+                    server.Share(folder);string cookie=Login(server,"share");var item=Items(Request(server.Port,"/api/list",cookie)).Single();
+                    Assert((string)item["name"]==name,"共享显示名被编码");string url="/file?id="+item["id"];Reply reply=Request(server.Port,url+"&download=1",cookie);
+                    Assert(reply.Code==200 && (reply.Headers+"\r\n").Contains(header) && reply.Body.SequenceEqual(new byte[]{42}),"共享文件响应错误："+reply.Headers);
+                    Assert(!Request(server.Port,url,cookie).Headers.Contains("Content-Disposition"),"内联预览被强制下载");
+                }
+                using(GuestTransfer guest=new GuestTransfer(new[]{path},folder,false,true)){
+                    string token="?token="+guest.Token;var files=(System.Collections.IEnumerable)Request(guest.Port,"/api/guest"+token).Json()["files"];
+                    var item=files.Cast<Dictionary<string,object>>().Single();Assert((string)item["name"]==name,"访客显示名被编码");
+                    Reply reply=Request(guest.Port,"/file"+token+"&id="+item["id"]);Assert(reply.Code==200 && (reply.Headers+"\r\n").Contains(header) && reply.Body.SequenceEqual(new byte[]{42}),"访客响应错误："+reply.Headers);
+                }
+            });
+            run("组B：切网只轮换有效连接码，配对迁移失败不改变运行或持久共享范围",()=>{
+                string settings=Path.Combine(root,"rollback-"+Guid.NewGuid().ToString("N")),first=Path.Combine(settings,"a"),second=Path.Combine(settings,"b");
+                Directory.CreateDirectory(first);Directory.CreateDirectory(second);
+                using(ToolsService service=new ToolsService(0,true,settings)){
+                    service.NetworkReset();Assert(!service.RemoteCode.All(Char.IsDigit) && !service.ShareCode.All(Char.IsDigit),"切网复活关闭的码");
+                    service.Share(first);service.AllowRemote();SetPrivateField(service,"shareUntil",50000L);SetPrivateField(service,"remoteUntil",50000L);
+                    service.NetworkReset();Assert((long)PrivateField(service,"shareUntil")>50000 && (long)PrivateField(service,"remoteUntil")>50000,"有效码未重新签发");
+                    service.ConfirmRemote=address=>true;Login(service,"remote");SetPrivateField(service,"shareUntil",0L);SetPrivateField(service,"pendingRemoteFingerprint","old");
+                    service.NetworkReset();Assert(!service.RemoteCode.All(Char.IsDigit) && !service.ShareCode.All(Char.IsDigit) && PrivateField(service,"pendingRemoteFingerprint")==null,"切网复活已使用或已过期码");
+                    service.StartSavedSharing();var pairings=(ToolsPairings)PrivateField(service,"pairings");string scope="share:"+first.ToUpperInvariant()+"|tls=test",paired=pairings.Remember("",scope);
+                    string blocked=Path.Combine(settings,"tools-pairings.json.tmp");Directory.CreateDirectory(blocked);bool failed=false;
+                    try{service.AddFolders(new[]{second});}catch(UnauthorizedAccessException){failed=true;}catch(IOException){failed=true;}
+                    Assert(failed && service.Folders.SequenceEqual(new[]{first}) && service.SavedFolders.SequenceEqual(new[]{first}),"失败仍发布新目录");
+                    Assert(new ToolsPreferences(settings).Value.Folders.SequenceEqual(new[]{first}) && new ToolsPairings(settings).Contains(paired,scope),"失败后磁盘设置和配对不一致");
+                    Directory.Delete(blocked);service.AddFolders(new[]{second});Assert(service.Folders.Length==2 && service.SavedFolders.Length==2,"重试失败");
+                }
+            });
             run("阶段二：目录句柄阻止祖先替换，大小写索引不合并",()=>{
                 string folder=Path.Combine(root,"pinned-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);string target=folder+"-moved";
                 var pin=typeof(ToolsService).GetMethod("PinDirectory",BindingFlags.NonPublic|BindingFlags.Static);

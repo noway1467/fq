@@ -62,6 +62,9 @@ namespace FeiqLight
         internal bool IsDraggingFile { get; private set; }
         private Action pressedAction;
         private string highlightText = "";
+        private sealed class FileHighlight { internal string Name,Query;internal Font Font;internal float Dpi;internal MessageLayout Layout; }
+        private readonly System.Runtime.CompilerServices.ConditionalWeakTable<FileTransferState,FileHighlight> fileHighlights=new System.Runtime.CompilerServices.ConditionalWeakTable<FileTransferState,FileHighlight>();
+        private readonly List<Tuple<Rectangle,string>> fileLabelLinks=new List<Tuple<Rectangle,string>>();
         internal int RecordLimit = 200;
         internal int CharacterLimit = 200000;
         public string HighlightText { get { return highlightText; } set { highlightText = MessageText.NormalizeLineBreaks(value); Arrange(); Invalidate(); } }
@@ -114,7 +117,7 @@ namespace FeiqLight
             if (!String.IsNullOrEmpty(file.LocalPath) && IsMissing(file.LocalPath))
             {
                 if (!record.Outgoing && !FileTransferState.ActiveStage(status)) return "本机文件已删除";
-                if (record.Outgoing && !FileTransferState.MovingBytes(status) && !FileTransferState.Finishing(status)) return "文件已删除或不可用";
+                if (record.Outgoing && !FileTransferState.OutgoingEnded(file.Status) && !FileTransferState.MovingBytes(status) && !FileTransferState.Finishing(status)) return "文件已删除或不可用";
             }
             return status;
         }
@@ -242,7 +245,7 @@ namespace FeiqLight
                 delete.Enabled = !multiSelectMode || marked.Count > 0;
                 deleteFiles.Visible=multiSelectMode&&DeleteFilesRequested!=null;
                 deleteFiles.Enabled=marked.Count>0&&HasSelectedReceivedFiles;
-                retry.Visible=RetryRequested!=null&&record.Outgoing&&(record.State??"").Contains("未确认");
+                retry.Visible=RetryRequested!=null&&record.CanRetryManually;
                 cancelSend.Visible=CancelSendRequested!=null&&CanCancelSend!=null&&!multiSelectMode&&record.Outgoing&&CanCancelSend(record);
                 bool hasTextSel = !multiSelectMode && HasTextSelection && textSelectionRecord == record;
                 copy.Text = hasTextSel ? "复制所选文字" : "复制消息";
@@ -442,7 +445,7 @@ namespace FeiqLight
             if (!r.Outgoing) return "";
             string state = r.State ?? "";
             if (StatusLabel(r).Length > 0) return "canceled";
-            if (state.Contains("未确认") || state.Contains("失败")) return "error";
+            if (r.CanRetryManually || state.Contains("失败")) return "error";
             if (state == "等待确认") return "clock";
             if (state.Contains("送达")) return "check";
             return "";
@@ -455,7 +458,7 @@ namespace FeiqLight
             if (state.Contains("送达") && !state.Contains("未确认")) return state + "（对方程序已收到，不代表已读）";
             return state;
         }
-        private static bool Failed(ChatRecord r) { return r.Outgoing && (r.State ?? "").Contains("未确认") && StatusLabel(r).Length == 0; }
+        private static bool Failed(ChatRecord r) { return r.CanRetryManually; }
         private bool CardMedia(ChatRecord record, FileTransferState file) { return HasAvailableLocalFile(record, file) && MediaPreview.Supported(file.LocalPath); }
         private static bool Continues(ChatRecord previous, ChatRecord next)
         {
@@ -606,7 +609,7 @@ namespace FeiqLight
         {
             Graphics g = e.Graphics;
             ChatWallpaper.Draw(g, ClientRectangle, wallpaperPattern, wallpaperImage, DpiScale, ModernWindow.IsResizing(this));
-            mediaHits.Clear(); linkHits.Clear(); fileHits.Clear(); stampHits.Clear(); retryHits.Clear(); avatarHits.Clear();
+            mediaHits.Clear(); linkHits.Clear(); fileHits.Clear(); stampHits.Clear(); retryHits.Clear(); avatarHits.Clear();preparationCancelHits.Clear();
             g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             int dy = -ScrollOffset + Shift, first = FirstVisible(-dy - Math.Max(Dp(48), AvatarSize));
             for (int i = first; i < records.Count && i < bounds.Count; i++)
@@ -616,24 +619,21 @@ namespace FeiqLight
                 Rectangle r = bounds[i]; r.Offset(0, dy);
                 if (Math.Min(r.Top, peerIdentity == null ? r.Top : r.Bottom - AvatarSize) > ClientSize.Height) break; if (r.Bottom < -Dp(4)) continue;
                 DrawMessage(g, i, r, item);
-                if (peerIdentity != null)
-                {
-                    bool outgoing = records[i].Outgoing;
-                    int size = AvatarSize, halo = Theme.AvatarHalo(size);
-                    Bitmap portrait = Theme.CachedAvatar(size, outgoing ? ownIdentity : peerIdentity, false, outgoing ? ownAvatar : peerAvatar);
-                    int x = outgoing ? ClientSize.Width - Dp(14) - size : Dp(14);
-                    g.DrawImageUnscaled(portrait, x - halo, r.Bottom - size - halo);
-                    avatarHits.Add(Tuple.Create(new Rectangle(x, r.Bottom - size, size, size), outgoing));
-                }
+                if (peerIdentity != null)DrawPortrait(g,r,records[i].Outgoing);
             }
             if (preparations.Length > 0 && firstPreparation.Width > 0) DrawPreparations(g, dy);
             DrawFloatingDate(g, dy);
             DrawJump(g);
             DrawScrollbar(g);
         }
+        private void DrawPortrait(Graphics graphics,Rectangle bubble,bool outgoing) {
+            int size=AvatarSize,halo=Theme.AvatarHalo(size),left=outgoing?ClientSize.Width-Dp(14)-size:Dp(14);
+            Bitmap portrait=Theme.CachedAvatar(size,outgoing?ownIdentity:peerIdentity,false,outgoing?ownAvatar:peerAvatar);
+            graphics.DrawImageUnscaled(portrait,left-halo,bubble.Bottom-size-halo);
+            avatarHits.Add(Tuple.Create(new Rectangle(left,bubble.Bottom-size,size,size),outgoing));
+        }
         private void DrawPreparations(Graphics graphics, int offset)
         {
-            preparationCancelHits.Clear();
             Rectangle card = firstPreparation;
             card.Offset(0, offset);
             foreach (Preparation entry in preparations)
@@ -641,6 +641,7 @@ namespace FeiqLight
                 if (card.Top > ClientSize.Height) break;
                 if (card.Bottom > 0)
                 {
+                    if(peerIdentity!=null)DrawPortrait(graphics,card,true);
                     using (GraphicsPath path = BubblePath(card, Dp(Theme.BubbleRadius), Dp(7), true))
                     using (var fill = new SolidBrush(Theme.Outgoing)) graphics.FillPath(fill, path);
                     int size = Dp(38);
@@ -693,7 +694,9 @@ namespace FeiqLight
             ChatRecord record = records[i]; Measure m = item.M; bool outgoing = record.Outgoing;
             bool checkedMessage = marked.Contains(record);
             bool textSelectedHere = !multiSelectMode && HasTextSelection && textSelectionRecord == record;
-            if ((!multiSelectMode && i == selected && Focused && !textSelectedHere) || checkedMessage) using (SolidBrush band = new SolidBrush(Color.FromArgb(Theme.Dark ? 58 : 38, Theme.Blue))) g.FillRectangle(band, 0, r.Top - Dp(2), ClientSize.Width, r.Height + Dp(4));
+            if ((!multiSelectMode && i == selected && Focused && !textSelectedHere) || checkedMessage) using (SolidBrush band = new SolidBrush(Color.FromArgb(Theme.Dark ? 58 : 38, Theme.Blue))) {
+                int height=peerIdentity==null?r.Height:Math.Max(r.Height,AvatarSize);g.FillRectangle(band,0,r.Bottom-height-Dp(2),ClientSize.Width,height+Dp(4));
+            }
             using (GraphicsPath path = Shape(i, r))
             {
                 using (GraphicsPath shadow = (GraphicsPath)path.Clone()) using (Matrix down = new Matrix(1, 0, 0, 1, 0, Math.Max(1, Dp(1))))
@@ -813,7 +816,12 @@ namespace FeiqLight
             if (highlightText.Length > 0)
             {
                 GraphicsState clip = g.Save(); g.SetClip(name, CombineMode.Intersect);
-                new MessageLayout(file.Name, Theme.Section, Int32.MaxValue / 2, highlightText).Draw(g, name.Location, Theme.Section, new List<Tuple<Rectangle,string>>()); g.Restore(clip);
+                FileHighlight cached=fileHighlights.GetValue(file,key=>new FileHighlight());
+                if(cached.Layout==null||cached.Name!=file.Name||cached.Query!=highlightText||cached.Font!=Theme.Section||cached.Dpi!=g.DpiX) {
+                    cached.Name=file.Name;cached.Query=highlightText;cached.Font=Theme.Section;cached.Dpi=g.DpiX;
+                    cached.Layout=new MessageLayout(file.Name,Theme.Section,Int32.MaxValue/2,highlightText);
+                }
+                fileLabelLinks.Clear();cached.Layout.Draw(g,name.Location,Theme.Section,fileLabelLinks);g.Restore(clip);
             }
             else TextRenderer.DrawText(g, file.Name, Theme.Section, name, Theme.Ink, TextFormatFlags.EndEllipsis | Tight | TextFormatFlags.VerticalCenter);
             string label = FileProgressLabel(record,file);
@@ -1085,7 +1093,7 @@ namespace FeiqLight
                 Cursor = Cursors.IBeam;
                 return;
             }
-            bool hand = (RecordActivated!=null&&HitBubble(e.Location)>=0)||linkHits.Any(h=>h.Item1.Contains(e.Location))||fileHits.Any(h=>h.Item1.Contains(e.Location))||mediaHits.Any(h=>h.Item1.Contains(e.Location))||retryHits.Any(h=>h.Item1.Contains(e.Location))||(AvatarClicked!=null&&avatarHits.Any(h=>h.Item1.Contains(e.Location)))||(JumpVisible&&JumpBounds().Contains(e.Location));
+            bool hand = preparationCancelHits.Any(hit=>hit.Item1.Contains(e.Location))||(RecordActivated!=null&&HitBubble(e.Location)>=0)||linkHits.Any(h=>h.Item1.Contains(e.Location))||fileHits.Any(h=>h.Item1.Contains(e.Location))||mediaHits.Any(h=>h.Item1.Contains(e.Location))||retryHits.Any(h=>h.Item1.Contains(e.Location))||(AvatarClicked!=null&&avatarHits.Any(h=>h.Item1.Contains(e.Location)))||(JumpVisible&&JumpBounds().Contains(e.Location));
             bool textHover = !hand && !multiSelectMode && RecordActivated == null && HitTextBubble(e.Location) >= 0;
             Cursor = hand ? Cursors.Hand : textHover ? Cursors.IBeam : Cursors.Default;
             var stamp = stampHits.FirstOrDefault(h => h.Item1.Contains(e.Location));

@@ -488,6 +488,7 @@ namespace FeiqLight.Tests
                     ChatRecord waiting = LocalFileRecord(peer, 404, path, true, "等待对方接收"), complete = LocalFileRecord(peer, 405, path, true, "对方已校验保存"); foreach (ChatRecord record in new[] { waiting, complete }) { store.Append(record); main.TrackTransfer(record); }
                     main.Show(); main.OpenChat(peer); main.OpenTransfers(); CheckStorage(main); BubbleHistory history = Field<BubbleHistory>(main.ActiveChat, "history"); TransferWindow window = Field<TransferWindow>(main, "transferWindow"); ListBox list = Field<ListBox>(window, "list");
                     File.Delete(path); CheckStorage(main); Check(history.FileProgressLabel(waiting, waiting.Transfers[0]) == "文件已删除或不可用 · 32.0 KB", "出站缺失气泡仍显示100%或等待对方接收");
+                    Check(history.EffectiveStatus(complete,complete.Transfers[0])=="对方已校验保存"&&history.EffectivePercent(complete,complete.Transfers[0])==100,"聊天气泡覆盖了对方保存证明");
                     history.SetRecords(new[] { waiting }); CheckGrayCard(history, 0, "local-outgoing-card-" + dark); ContextMenuStrip menu = ChatMenu(history, waiting); CheckMissingMenu(menu, false); menu.Close();
                     object row = list.Items[TransferIndex(list, waiting.Packet, 0)]; Check(Property<string>(row, "State") == "文件已删除或不可用" && Property<int>(row, "DisplayPercent") == 0 && Property<bool>(row, "Ended"), "未完成出站没有显示不可用终态");
                     list.SelectedIndex = TransferIndex(list, complete.Packet, 0); row = list.SelectedItem; Check(Property<bool>(row, "Complete") && Property<int>(row, "DisplayPercent") == 100 && Field<Label>(window, "detail").Text == "本机原文件已移动或删除：" + path, "出站原文件缺失覆盖了对方保存证明");
@@ -533,6 +534,10 @@ namespace FeiqLight.Tests
         }
         private static void LocalFileRegressions()
         {
+            Run("批次按附件编号统计保存、拒收和曾保存后删",()=>{
+                var saved=new FileTransferState{Id=0,Status="已保存",LocalPath="saved"};var deleted=new FileTransferState{Id=1,Status="本机文件已删除",SavedBefore=true};
+                var rejected=new FileTransferState{Id=2,Status="已拒绝"};Check(ChatForm.ReceivedBatchStatus(new[]{saved,deleted,rejected,saved})=="已接收 2 / 3 · 本机已删除 1 · 已拒绝 1","分母或历史保存数错误");
+            });
             Run("外部删除已保存入站文件：点击提示、灰徽章、菜单、完成筛选与重收落盘", SavedLocalFileMissingRegression);
             Run("本地文件自动核验：会话、定时器、前台、历史搜索、恢复与静止零重绘", LocalFileAutomaticRestoreRegression);
             Run("缺失与待接收混合批次：拒收保留历史、移除假按钮与多项重收菜单", MissingMixedBatchRegression);

@@ -69,6 +69,36 @@ namespace FeiqLight.Tests
             try {typeof(LanService).GetMethod("CheckOfferCapacity",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(node,new object[]{count,null});}
             catch(TargetInvocationException error){throw error.InnerException;}
         }
+        private static void InvitationBoundaries(string root) {
+            using(var pair=new Pair(root)) {
+                var text=pair.A.SendMessage(pair.Target,"仅文本",null);IncomingMessage received;
+                Check(pair.Incoming.TryTake(out received,5000)&&received.Record.Packet==text.Packet,"文本未到达");
+                Wait(()=>text.State=="已送达","文本未确认");Check(!File.Exists(Path.Combine(root,"a/transfer-offers.json")),"纯文本写入了邀请快照");
+                var files=pair.Send(2);var record=pair.A.OutgoingRecord(pair.Target.Id,files[0].Item1);Check(record.GetLocalFiles().Length==2,"重复路径丢失附件");
+                var retry=record.Snapshot();retry.Packet+=100000;retry.State="发送失败";
+                retry.Transfers[0].Id=9;retry.Transfers[0].RelativePath="甲/"+retry.Transfers[0].Name;
+                retry.Transfers[1].Id=2;retry.Transfers[1].RelativePath="乙/"+retry.Transfers[1].Name;
+                pair.A.RetryMessage(pair.Target,retry);Check(pair.Incoming.TryTake(out received,5000)&&received.Files.Select(file=>file.Id).SequenceEqual(new[]{9,2})&&
+                    received.Files.Select(file=>file.RelativePath).SequenceEqual(retry.Transfers.Select(file=>file.RelativePath)),"重复源路径重发时混用了附件编号或相对路径");
+                pair.A.CancelOutgoing(pair.Target.Id,retry.Packet,null,false);
+                var budget=new Peer{DeviceId=BId,NextSync=TimeSpan.FromSeconds(3)};
+                Check(!LanService.IdleSyncDue(budget,TimeSpan.FromMilliseconds(2999))&&LanService.IdleSyncDue(budget,TimeSpan.FromSeconds(3)),"3s 本地主动拉取边界错误");
+                string dest=Path.Combine(root,"saved.bin"),part=LanService.PartialPath(pair.Back,files[0].Item1,files[0].Item2,dest);
+                var renamed=new Peer{DeviceId=pair.Back.DeviceId,Fingerprint=pair.Back.Fingerprint,Host="新主机名"};
+                Check(part==LanService.PartialPath(renamed,files[0].Item1,files[0].Item2,dest),"改名丢失断点");
+                renamed.Fingerprint=new string('a',64);Check(part!=LanService.PartialPath(renamed,files[0].Item1,files[0].Item2,dest),"不同证书共用断点");
+                pair.B.ReceiveFileAsync(pair.Back,files[0].Item1,files[0].Item2,dest,null,CancellationToken.None).GetAwaiter().GetResult();
+                var revoked=new List<int>();pair.A.TransferChanged+=(message,file,percent,state,speed)=>{
+                    if(!state.Contains("信任已撤销"))return;
+                    Check(!Monitor.IsEntered(Field(pair.A,"gate")),"撤信监听器位于节点锁内");revoked.Add(file);
+                };
+                string blocker=Path.Combine(root,"a/trusted-devices.json.new");Directory.CreateDirectory(blocker);bool rejected=false;
+                try{pair.A.ForgetSecurity(pair.Target);}catch(IOException){rejected=true;}catch(UnauthorizedAccessException){rejected=true;}finally{Directory.Delete(blocker);}
+                Check(rejected&&revoked.Count==0&&pair.A.Security.IsTrusted(pair.Target.DeviceId,pair.Target.Fingerprint)&&Offers(pair.A)==2,"撤信写盘失败发布了状态");
+                pair.A.ForgetSecurity(pair.Target);Check(revoked.SequenceEqual(new[]{files[1].Item2.Id}),"撤信遗漏待接收项或覆写已保存项");
+                pair.A.ForgetSecurity(pair.Target);Check(revoked.Count==1,"重复撤信通知");
+            }
+        }
         private static int Offers(LanService node) {lock(Field(node,"gate"))return ((IDictionary)Field(node,"offers")).Count;}
         private static void HoldReverseSync(LanService node,string deviceId)
         {
@@ -99,6 +129,7 @@ namespace FeiqLight.Tests
             if(selected=="all"||selected=="recovery")Run("真实进程崩溃、截断确认日志恢复与损坏日志拒绝",()=>Recovery(Path.Combine(root,"recovery")));
             if(selected=="all"||selected=="eviction")Run("1105完成项淘汰与100待处理额度跨重启",()=>Eviction(Path.Combine(root,"eviction")));
             if(selected=="all"||selected=="phase2") {
+                Run("纯文本不写邀请、稳定断点与锁外撤信",()=>InvitationBoundaries(Path.Combine(root,"invitation-boundaries")));
                 Run("快照提交后日志清理失败仍保持发送撤销状态一致",()=>JournalCleanup(Path.Combine(root,"cleanup")));
                 Run("确认日志失败不发送NEXT且保留本机已保存文件",()=>JournalFailure(Path.Combine(root,"journal-failure")));
                 Run("取消单邀请保留同联系人正反向批量连接",()=>CancelIsolation(Path.Combine(root,"cancel-isolation")));

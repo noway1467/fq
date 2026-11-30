@@ -10,6 +10,18 @@ import java.util.*;
 import java.util.concurrent.*;
 
 public final class CoreTest {
+    @Test public void completionSnapshotOnlyClearsCoveredJournal()throws Exception {
+        Path root=Files.createTempDirectory("fq-coverage");File saved=root.resolve("transfer-offers.dat").toFile();Path journal=root.resolve("transfer-offer-completions.log");
+        try{Files.write(journal,new byte[]{1,10});long covered=Files.size(journal);Files.write(journal,new byte[]{2,10},StandardOpenOption.APPEND);
+            assertNull(StoredOffers.write(saved,new byte[]{1},covered));assertArrayEquals(new byte[]{1,10,2,10},Files.readAllBytes(journal));
+            assertNull(StoredOffers.write(saved,new byte[]{1,2},Files.size(journal)));assertEquals(0,Files.size(journal));
+        }finally{Files.deleteIfExists(saved.toPath());Files.deleteIfExists(journal);Files.deleteIfExists(root);}
+    }
+    @Test public void incomingPresenceCannotPostponeLocalThreeSecondPull()throws Exception {
+        LanNode.Peer peer=new LanNode.Peer(LanNode.endpoint("127.0.0.1:2425"),"test","test","test","");peer.deviceId="11111111111111111111111111111111";
+        peer.nextSync=TimeUnit.SECONDS.toNanos(3);peer.lastSeen=TimeUnit.SECONDS.toNanos(2);
+        assertFalse(LanNode.idleSyncDue(peer,peer.nextSync-1));peer.lastSeen=peer.nextSync;assertTrue(LanNode.idleSyncDue(peer,peer.nextSync));
+    }
     @Test public void releaseQueueExpiresUsesLatestAuthenticatedEndpointAndCancelCallbackRunsWithoutGate()throws Exception {
         java.util.concurrent.atomic.AtomicReference<Object> gate=new java.util.concurrent.atomic.AtomicReference<>();
         java.util.concurrent.atomic.AtomicBoolean callback=new java.util.concurrent.atomic.AtomicBoolean();

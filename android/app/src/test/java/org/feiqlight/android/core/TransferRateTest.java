@@ -20,9 +20,9 @@ public final class TransferRateTest {
         LanNode.Listener quiet=new LanNode.Listener(){public void peersChanged(){}public void message(LanNode.Peer p,LanNode.Message m,boolean update){}public void error(String text){}};
         try(ServerSocket server=new ServerSocket(0,1,InetAddress.getLoopbackAddress());LanNode receiver=new LanNode(32429,true,"rate","host","rate","",quiet)) {
             TlsFilePeer source=new TlsFilePeer(server);source.authorize(receiver);LanNode.Peer peer=source.peer;
-            int total=8*1024*1024,offset=total-65536;Protocol.Attachment file=new Protocol.Attachment(0,"rate.bin",total,0);File target=directory.resolve("received.bin").toFile();File partial=LanNode.partialFile(peer,1,file,target);
-            try(RandomAccessFile existing=new RandomAccessFile(partial,"rw")){existing.setLength(offset);}
+            int total=8*1024*1024,offset=total-65536;Protocol.Attachment file=new Protocol.Attachment(0,"rate.bin",total,0);File target=directory.resolve("received.bin").toFile();
             byte[] content=new byte[total];Arrays.fill(content,offset,total,(byte)7);file.sha256=SecureIdentity.hash(content);
+            File partial=LanNode.partialFile(peer,1,file,target);try(RandomAccessFile existing=new RandomAccessFile(partial,"rw")){existing.setLength(offset);}
             Future<?> sent=worker.submit(()->{try(Socket socket=server.accept();Socket tls=source.open(socket,file)){assertEquals(offset,source.offset);for(int pos=offset;pos<total;pos+=4096){tls.getOutputStream().write(content,pos,4096);Thread.sleep(40);}assertEquals("STORED\n"+file.sha256,SecureIdentity.readText(tls.getInputStream(),128));}catch(Exception error){throw new RuntimeException(error);}});
             List<Integer> percents=new ArrayList<>();List<Double> rates=new ArrayList<>();
             receiver.receiveFile(peer,1,file,target,new LanNode.Transfer(),new LanNode.Progress(){public void update(int p){update(p,0);}public void update(int p,double rate){percents.add(p);rates.add(rate);}});sent.get(5,TimeUnit.SECONDS);

@@ -52,9 +52,10 @@ function Write-BenchSource([string]$RelativePath,[string]$Revision) {
             }
         }
         'LanService.Receive.cs' {
-            $text=Replace-BenchPoint $text 'connection=SecureConnect(peer.Endpoint,c=>activePd.DirectClient=c);' 'long benchConnect=SmallFileBenchMetrics.Stamp();connection=SecureConnect(peer.Endpoint,c=>activePd.DirectClient=c);'
+            $text=Replace-BenchPoint $text 'connection=SecureConnect(peer.Endpoint,' 'long benchConnect=SmallFileBenchMetrics.Stamp();connection=SecureConnect(peer.Endpoint,'
             $text=Replace-BenchPoint $text 'directStream=Security.Client(connection,peer.Fingerprint);' 'directStream=Security.Client(connection,peer.Fingerprint);SmallFileBenchMetrics.Add("fileTls",benchConnect);long benchAuth=SmallFileBenchMetrics.Stamp();'
-            $text=Replace-BenchPoint $text 'Packet remote=AuthenticateSecureClient(directStream,peer.DeviceId,peer.Fingerprint,peer.DisplayName);' 'Packet remote=AuthenticateSecureClient(directStream,peer.DeviceId,peer.Fingerprint,peer.DisplayName);SmallFileBenchMetrics.Add("fileAuth",benchAuth);'
+            $auth=[regex]::Match($text,'Packet remote=AuthenticateSecureClient\(directStream,[^;\r\n]+;').Value
+            $text=Replace-BenchPoint $text $auth ($auth+'SmallFileBenchMetrics.Add("fileAuth",benchAuth);')
             if ($text.Contains('TcpClient retryClient=SecureConnect(peer.Endpoint,c=>activePd.DirectClient=c);')) {
                 $text=Replace-BenchPoint $text 'TcpClient retryClient=SecureConnect(peer.Endpoint,c=>activePd.DirectClient=c);' 'long benchRetry=SmallFileBenchMetrics.Stamp();TcpClient retryClient=SecureConnect(peer.Endpoint,c=>activePd.DirectClient=c);'
                 $text=Replace-BenchPoint $text 'SslStream retryStream=Security.Client(retryClient,peer.Fingerprint);' 'SslStream retryStream=Security.Client(retryClient,peer.Fingerprint);SmallFileBenchMetrics.Add("fileTls",benchRetry);long benchRetryAuth=SmallFileBenchMetrics.Stamp();'
@@ -76,11 +77,17 @@ function Write-BenchSource([string]$RelativePath,[string]$Revision) {
         }
         'LanNode.java' {
             $text=Replace-BenchPoint $text 'if(dataRoot==null)return;' 'if(dataRoot==null)return;long benchSnapshot=SmallFileBenchMetrics.stamp();'
-            $text=Replace-BenchPoint $text 'StoredOffers.write(new File(dataRoot,"transfer-offers.dat"),buffer.toByteArray());' 'long benchDisk=SmallFileBenchMetrics.stamp();StoredOffers.write(new File(dataRoot,"transfer-offers.dat"),buffer.toByteArray());SmallFileBenchMetrics.add("snapshotDisk",benchDisk);SmallFileBenchMetrics.add("snapshot",benchSnapshot);'
+            $write = if($text.Contains('buffer.toByteArray(),coveredLength);')){'StoredOffers.write(new File(dataRoot,"transfer-offers.dat"),buffer.toByteArray(),coveredLength);'}else{'StoredOffers.write(new File(dataRoot,"transfer-offers.dat"),buffer.toByteArray());'}
+            if($text.Contains('IOException cleanupError='+$write)){$write='IOException cleanupError='+$write}
+            $text=Replace-BenchPoint $text $write ('long benchDisk=SmallFileBenchMetrics.stamp();'+$write+'SmallFileBenchMetrics.add("snapshotDisk",benchDisk);SmallFileBenchMetrics.add("snapshot",benchSnapshot);')
             $text=Replace-BenchPoint $text 'if(SecureIdentity.readText(socket.getInputStream(),128).equals("STORED\n"+offer.sha256)){' 'if(SecureIdentity.readText(socket.getInputStream(),128).equals("STORED\n"+offer.sha256)){SmallFileBenchMetrics.stored(key);'
-            $text=Replace-BenchPoint $text 'raw=secureConnect(peer.endpoint,s->{' 'long benchConnect=SmallFileBenchMetrics.stamp();raw=secureConnect(peer.endpoint,s->{'
-            $text=Replace-BenchPoint $text 'directTls=security.client(raw,peer.fingerprint);' 'directTls=security.client(raw,peer.fingerprint);SmallFileBenchMetrics.add("fileTls",benchConnect);long benchAuth=SmallFileBenchMetrics.stamp();'
-            $text=Replace-BenchPoint $text 'Protocol.Packet remote=authenticateSecureClient(directTls,peer.deviceId,peer.fingerprint,peer.name);' 'Protocol.Packet remote=authenticateSecureClient(directTls,peer.deviceId,peer.fingerprint,peer.name);SmallFileBenchMetrics.add("fileAuth",benchAuth);'
+            $connect=[regex]::Match($text,'raw=secureConnect\(peer\.endpoint,s->\{\s*activePd\.directSocket=s;').Value
+            if(!$connect){$connect='raw=secureConnect(peer.endpoint,s->{'}
+            $text=Replace-BenchPoint $text $connect ('long benchConnect=SmallFileBenchMetrics.stamp();'+$connect)
+            $tls=[regex]::Match($text,'directTls=(?:security\.client|authenticatedClient)\(raw,peer\.fingerprint\);').Value
+            $text=Replace-BenchPoint $text $tls ($tls+'SmallFileBenchMetrics.add("fileTls",benchConnect);long benchAuth=SmallFileBenchMetrics.stamp();')
+            $auth=[regex]::Match($text,'Protocol.Packet remote=authenticateSecureClient\(directTls,[^;\r\n]+;').Value
+            $text=Replace-BenchPoint $text $auth ($auth+'SmallFileBenchMetrics.add("fileAuth",benchAuth);')
             if ($text.Contains('Socket retryRaw=secureConnect(peer.endpoint,s->{')) {
                 $text=Replace-BenchPoint $text 'Socket retryRaw=secureConnect(peer.endpoint,s->{' 'long benchRetry=SmallFileBenchMetrics.stamp();Socket retryRaw=secureConnect(peer.endpoint,s->{'
                 $text=Replace-BenchPoint $text 'SSLSocket retryTls=security.client(retryRaw,peer.fingerprint);' 'SSLSocket retryTls=security.client(retryRaw,peer.fingerprint);SmallFileBenchMetrics.add("fileTls",benchRetry);long benchRetryAuth=SmallFileBenchMetrics.stamp();'

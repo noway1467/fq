@@ -75,6 +75,16 @@ public final class GuestArchiveTest {
         return files;
     }
     private static void same(byte[] expected,byte[] actual)throws Exception {assertArrayEquals(MessageDigest.getInstance("SHA-256").digest(expected),MessageDigest.getInstance("SHA-256").digest(actual));}
+    @Test public void singleGuestDownloadEncodesTheFilenameWithoutChangingItsName()throws Exception {
+        MemorySource file=new MemorySource("中'() +.txt",new byte[]{1,3});
+        try(GuestTransfer server=new GuestTransfer(RuntimeEnvironment.getApplication(),Collections.singletonList(file),false,true)) {
+            JSONObject item=request(server,"/api/guest").json().getJSONArray("files").getJSONObject(0);
+            assertEquals(file.name,item.getString("name"));Reply reply=request(server,"/file?id="+item.getString("id"));
+            assertEquals(200,reply.code);assertArrayEquals(file.bytes,reply.body);
+            assertTrue(reply.headers,reply.headers.contains("filename*=UTF-8''%E4%B8%AD%27%28%29%20%2B.txt\r\n"));
+        }
+        assertEquals("%27%22%28%29%2A",ToolsHttp.encodeDownloadName("'\"()*"));
+    }
     @Test public void nativeArchiveApiUsesStableDirectoryIdsAndFrozenAuthorizedList()throws Exception {
         Context context=RuntimeEnvironment.getApplication();byte[] content="目录下载中文 English +&%#😀".getBytes(StandardCharsets.UTF_8);
         MemorySource first=new MemorySource("特殊 +&%#😀.txt",content),empty=new MemorySource("空文件.txt",new byte[0]);

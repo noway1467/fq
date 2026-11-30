@@ -13,10 +13,12 @@ namespace FeiqLight
         {
             internal Peer Target;
             internal int Epoch, Submitted, Total;
-            internal bool WasTrusted, FromEditor;
+            internal bool WasTrusted, FromEditor, WorkFinished, Abandoned;
             internal string Text, Title, BadgeName;
             internal string[] Paths;
+            internal string[] OrphanedPaste;
             internal ChatRecord Retry;
+            internal ChatRecord RetrySource;
             internal readonly CancellationTokenSource Cancellation = new CancellationTokenSource();
         }
         private const int MaxQueuedSends = 100;
@@ -34,7 +36,7 @@ namespace FeiqLight
         internal bool ForwardContent(string text, string[] paths) { return EnqueueSend(text, paths, false, null); }
         private void RetryMessage(ChatRecord previous)
         {
-            if (!HasPreparingSends && (previous.State ?? "").Contains("未确认")) EnqueueSend("", previous.GetLocalFiles(), false, previous);
+            if (!HasPreparingSends && previous.CanRetryManually) EnqueueSend("", previous.GetLocalFiles(), false, previous);
         }
         private bool EnqueueSend(string text, string[] paths, bool fromEditor, ChatRecord retry)
         {
@@ -54,7 +56,7 @@ namespace FeiqLight
             if (paths.Length > 0) title = String.IsNullOrEmpty(name) ? paths[0] : name;
             var target = new Peer { ConversationId = peer.Id, DeviceId = peer.DeviceId, Fingerprint = peer.Fingerprint, Login = peer.Login, Nickname = peer.DisplayName, Endpoint = peer.Endpoint };
             var request = new QueuedSend { Target = target, Epoch = network.TransportEpoch, WasTrusted = network.Security != null && network.Security.IsTrusted(target.DeviceId, target.Fingerprint),
-                Text = text, Paths = paths, FromEditor = fromEditor, Retry = retry, BadgeName = name ?? title,
+                Text = text, Paths = paths, FromEditor = fromEditor, Retry = retry==null?null:main.BeginRetry(retry), RetrySource=retry,BadgeName = name ?? title,
                 Title = paths.Length > 1 ? title + " 等 " + paths.Length + " 项" : title };
             if (retry != null || start && paths.Length == 0 && !longText) request.Title = null;
             if (showingArchive && request.Title != null) LoadLatest();
@@ -80,6 +82,7 @@ namespace FeiqLight
         {
             if (!sendQueue.Contains(request) || request.Cancellation.IsCancellationRequested) return;
             request.Cancellation.Cancel();
+            if(request.Retry!=null){request.Retry.RetryInvalidated=true;main.EndRetry(request.Retry);}
             request.Title = null;
             if (request != activeSend)
             {
@@ -126,6 +129,7 @@ namespace FeiqLight
                 Exception error = null;
                 try { PrepareSend(request); }
                 catch (Exception failure) { error = failure.GetBaseException(); }
+                lock(request){request.WorkFinished=true;if(request.Abandoned){ReleaseAbandonedSend(request);return;}}
                 main.Ui(() => FinishSend(request, error));
             });
         }
@@ -137,7 +141,7 @@ namespace FeiqLight
             {
                 try
                 {
-                    if (request.Retry != null) { main.TrySave(request.Retry); Delivery(request.Retry); history.ScrollToLatest(); }
+                    if (request.Retry != null) { main.MergeRetry(request.RetrySource,request.Retry); history.ScrollToLatest(); }
                     if (request.FromEditor)
                     {
                         if (editor.Text == request.Text) editor.Clear();
@@ -156,6 +160,7 @@ namespace FeiqLight
                 if (sendErrors.Count < 4) sendErrors.Add(reason);
                 main.FileReceiveStatus("发送未完成：" + reason);
             }
+            if(request.Retry!=null)main.EndRetry(request.Retry);
             sendQueue.Dequeue(); UpdatePreparations(false);
             request.Cancellation.Dispose();
             if (pastedImages.Count != 0) ClearPastedImages(true);
@@ -168,6 +173,23 @@ namespace FeiqLight
             {
                 if (main.ActiveChat == this && Visible) Error("发送失败", description); else main.FileReceiveStatus("发送未完成：" + description);
             }
+        }
+        private void StopSendQueue() {
+            while(sendQueue.Count>0) {
+                QueuedSend request=sendQueue.Dequeue();
+                if(request.Retry!=null){request.Retry.RetryInvalidated=true;main.EndRetry(request.Retry);}
+                lock(request){
+                    request.Abandoned=true;request.Cancellation.Cancel();
+                    if(request==activeSend){request.OrphanedPaste=request.Paths.Where(pastedImages.Contains).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();pastedImages.ExceptWith(request.OrphanedPaste);}
+                    if(request!=activeSend||request.WorkFinished)ReleaseAbandonedSend(request);
+                }
+            }
+        }
+        private void ReleaseAbandonedSend(QueuedSend request){
+            request.Cancellation.Dispose();if(request.OrphanedPaste==null)return;
+            foreach(string path in request.OrphanedPaste)try{if(!network.HasPublishedPath(path))File.Delete(path);}
+            catch(IOException error){main.Ui(()=>main.FileReceiveStatus("粘贴副本未清理："+error.Message));}
+            catch(UnauthorizedAccessException error){main.Ui(()=>main.FileReceiveStatus("粘贴副本未清理："+error.Message));}
         }
     }
 }

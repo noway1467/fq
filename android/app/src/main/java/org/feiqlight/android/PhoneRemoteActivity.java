@@ -15,6 +15,7 @@ public final class PhoneRemoteActivity extends Activity {
     private final Handler main=new Handler(Looper.getMainLooper());
     private TextView badge,state;
     private Button enable,stop,copyCode;
+    private static final java.util.regex.Pattern CODE=java.util.regex.Pattern.compile("[0-9]{6}");
     private AlertDialog confirmation;
     private String shownRequest="",lastCode="";
     private boolean dark;
@@ -130,22 +131,26 @@ public final class PhoneRemoteActivity extends Activity {
     @Override public void onRequestPermissionsResult(int request,String[] permissions,int[] results){super.onRequestPermissionsResult(request,permissions,results);if(request==45&&results.length>0&&results[0]==android.content.pm.PackageManager.PERMISSION_GRANTED)enable();}
     @Override protected void onActivityResult(int request,int result,Intent data){super.onActivityResult(request,result,data);if(request==44&&result==RESULT_OK&&data!=null)startForegroundService(new Intent(this,PhoneRemoteService.class).putExtra("result",result).putExtra("projection",data));}
 
+    private void showStatus(boolean enabled,String address,String code){
+        boolean connected=enabled&&!address.isEmpty(),hasCode=enabled&&!connected&&CODE.matcher(code).matches();
+        String phase=!enabled?"未开启":connected?"已连接":"等待连接";
+        boolean phaseChanged=!phase.contentEquals(badge.getText());
+        if(phaseChanged){
+            int tone=!enabled?muted:connected?online:blue;
+            badge.setText(phase);badge.setTextColor(tone);badge.setBackground(shape(blend(tone,surface,dark?(enabled?.28f:.26f):.14f),99));
+        }
+        boolean hadCode=!lastCode.isEmpty();
+        if(phaseChanged||hasCode!=hadCode){
+            state.setTextSize(hasCode?22:connected?17:18);state.setTypeface(hasCode?Typeface.MONOSPACE:Typeface.DEFAULT,hasCode||connected?Typeface.BOLD:Typeface.NORMAL);
+            state.setLetterSpacing(hasCode?.08f:0f);copyCode.setVisibility(hasCode?View.VISIBLE:View.GONE);
+        }
+        lastCode=hasCode?code:"";
+        String text=!enabled?phase:connected?phase+"  "+address:hasCode?"连接码  "+code:code.isEmpty()?phase:code;
+        if(!text.contentEquals(state.getText()))state.setText(text);
+    }
     private void update(){
         PhoneRemoteService service=PhoneRemoteService.active();
-        if(service==null) {
-            badge.setText("未开启");badge.setTextColor(muted);badge.setBackground(shape(blend(muted,surface,dark?.26f:.14f),99));
-            state.setText("未开启");state.setTextSize(18);state.setTypeface(Typeface.DEFAULT,Typeface.NORMAL);state.setLetterSpacing(0f);
-            lastCode="";copyCode.setVisibility(View.GONE);
-        } else if(service.connectedAddress().isEmpty()) {
-            badge.setText("等待连接");badge.setTextColor(blue);badge.setBackground(shape(blend(blue,surface,dark?.28f:.14f),99));
-            lastCode=service.code();
-            state.setText("连接码  "+lastCode);state.setTextSize(22);state.setTypeface(Typeface.MONOSPACE,Typeface.BOLD);state.setLetterSpacing(0.08f);
-            copyCode.setVisibility(lastCode.isEmpty()?View.GONE:View.VISIBLE);
-        } else {
-            badge.setText("已连接");badge.setTextColor(online);badge.setBackground(shape(blend(online,surface,dark?.28f:.14f),99));
-            state.setText("已连接  "+service.connectedAddress());state.setTextSize(17);state.setTypeface(Typeface.DEFAULT,Typeface.BOLD);state.setLetterSpacing(0f);
-            lastCode="";copyCode.setVisibility(View.GONE);
-        }
+        showStatus(service!=null,service==null?"":service.connectedAddress(),service==null?"":service.code());
         enable.setEnabled(service==null);enable.setAlpha(service==null?1f:0.55f);
         stop.setEnabled(service!=null);stop.setAlpha(service!=null?1f:0.55f);
         String pending=service==null?"":service.pendingAddress();

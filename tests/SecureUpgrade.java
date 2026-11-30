@@ -7,8 +7,9 @@ import java.util.concurrent.*;
 
 public final class SecureUpgrade {
     private static int passed,failed;
+    private static String filter="";
     private interface Test {void run()throws Exception;}
-    private static void run(String name,Test test){try{test.run();passed++;System.out.println("PASS "+name);}catch(Exception|AssertionError e){failed++;System.out.println("FAIL "+name+": "+e);e.printStackTrace(System.out);}}
+    private static void run(String name,Test test){if(!name.contains(filter))return;try{test.run();passed++;System.out.println("PASS "+name);}catch(Exception|AssertionError e){failed++;System.out.println("FAIL "+name+": "+e);e.printStackTrace(System.out);}}
     private static void check(boolean value,String message){if(!value)throw new AssertionError(message);}
     private static int port() throws IOException { return org.feiqlight.android.TestPorts.chat(); }
     private static int toolPorts() throws IOException { return org.feiqlight.android.TestPorts.withTools(); }
@@ -62,6 +63,7 @@ public final class SecureUpgrade {
         if(args.length>1&&args[1].equals("quota")){quotaTest(root);System.out.println("ANDROID QUOTA: "+passed+" passed, "+failed+" failed");System.exit(failed==0?0:1);return;}
         if(args.length>1&&args[1].equals("partial")){partialTests(root);System.out.println("ANDROID PARTIAL TLS: "+passed+" passed, "+failed+" failed");System.exit(failed==0?0:1);return;}
         if(args.length>1&&args[1].equals("text-cancel")){textCancelTests(root);System.out.println("ANDROID TEXT CANCEL TLS: "+passed+" passed, "+failed+" failed");System.exit(failed==0?0:1);return;}
+        if(args.length>1&&!args[1].equals("disconnect"))filter=args[1];
         disconnectTests(root);
         if(args.length>1&&args[1].equals("disconnect")){System.out.println("ANDROID DISCONNECT TLS: "+passed+" passed, "+failed+" failed");System.exit(failed==0?0:1);return;}
         run("目录协议与恶意路径拒绝",()->{Protocol.Attachment file=new Protocol.Attachment(0,"中文😀.txt",5,1);file.sha256="a".repeat(64);file.relativePath="目录/子目录/中文😀.txt";check(Protocol.parseFiles(Protocol.files(Collections.singletonList(file))).get(0).relativePath.equals(file.relativePath),"目录丢失");for(String value:new String[]{"../secret","/root/a","a//b","a/CON","a/../b","a\\b"})check(!Protocol.safeRelativePath(value),"接受危险路径");});
@@ -69,15 +71,17 @@ public final class SecureUpgrade {
             int ap=port(),bp=port();String aid="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",bid="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";byte[] bytes=new byte[1024*1024+7];for(int i=0;i<bytes.length;i++)bytes[i]=(byte)(i*17);File source=root.resolve("source.bin").toFile();Files.write(source.toPath(),bytes);LanNode.Message message;String fingerprint;
             try(Node a=new Node(root.resolve("a").toFile(),ap,aid);Node b=new Node(root.resolve("b").toFile(),bp,bid)){
                 LanNode.Peer peer=find(a,b);a.node.verifyPeer(peer);fingerprint=a.node.security().fingerprint;check(a.node.security().isTrusted(bid,b.node.security().fingerprint),"信任未记录");
-                a.node.sendMessage(peer,"secure",Collections.singletonList(source));message=b.incoming.poll(5,TimeUnit.SECONDS);check(message!=null,"消息未收到");
+                a.node.sendMessage(peer,"secure",Arrays.asList(source,source));message=b.incoming.poll(5,TimeUnit.SECONDS);check(message!=null,"消息未收到");
             }
             try(Node a=new Node(root.resolve("a").toFile(),ap,aid);Node b=new Node(root.resolve("b").toFile(),bp,bid)){
                 check(a.node.security().fingerprint.equals(fingerprint),"身份变化");LanNode.Peer peer=find(b,a);a.node.security().confirmation=(name,code)->{throw new IOException("重复配对");};b.node.security().confirmation=(name,code)->{throw new IOException("重复配对");};
                 Protocol.Attachment file=message.files.get(0);File destination=root.resolve("resumed.bin").toFile();Files.write(LanNode.partialFile(peer,message.number,file,destination).toPath(),Arrays.copyOf(bytes,123456));b.node.receiveFile(peer,message.number,file,destination,new LanNode.Transfer(),null);check(Arrays.equals(bytes,Files.readAllBytes(destination.toPath())),"续传字节不一致");
                 File corrupt=root.resolve("corrupt.bin").toFile();Files.write(LanNode.partialFile(peer,message.number,file,corrupt).toPath(),new byte[123456]);boolean rejected=false;try{b.node.receiveFile(peer,message.number,file,corrupt,new LanNode.Transfer(),null);}catch(IOException e){rejected=true;}check(rejected&&!corrupt.exists(),"错误哈希仍提交文件");
                 b.node.reject(peer,message.number);
+                long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(8);while(a.node.offering("device:"+bid,message.number,1)&&System.nanoTime()<deadline)Thread.sleep(10);
+                check(!a.node.offering("device:"+bid,message.number,1),"未完成附件未收到拒收");
             }
-            try(Node a=new Node(root.resolve("a").toFile(),ap,aid)){check(!a.node.offering("device:"+bid,message.number,0),"重启复活拒绝邀请");}
+            try(Node a=new Node(root.resolve("a").toFile(),ap,aid)){check(a.node.offering("device:"+bid,message.number,0)&&!a.node.offering("device:"+bid,message.number,1),"重启未区分已保存和已拒收附件");}
         });
         run("拒绝错误证书和旧版明文",()->{
             try(Node a=new Node(root.resolve("pin-a").toFile(),port(),"cccccccccccccccccccccccccccccccc");Node b=new Node(root.resolve("pin-b").toFile(),port(),"dddddddddddddddddddddddddddddddd")){
@@ -164,7 +168,8 @@ public final class SecureUpgrade {
                     URI uri=URI.create(gateway.url());String redirect=http(uri.getPort(),uri.getRawPath()+"?"+uri.getRawQuery(),"");String cookie=Arrays.stream(redirect.split("\r\n")).filter(s->s.startsWith("Set-Cookie: ")).findFirst().orElseThrow().substring(12).split(";")[0];
                     check(http(uri.getPort(),"/",cookie).endsWith(payload),"共享/远控回连正文不完整");
                 }
-                File source=root.resolve("reverse-reject.txt").toFile();Files.writeString(source.toPath(),"拒绝文件");LanNode.Message sent=b.node.sendMessage(peerA,"拒绝",Collections.singletonList(source));check(a.incoming.poll(5,TimeUnit.SECONDS)!=null,"文件邀请未到达");a.node.reject(peerB,sent.number);check(!b.node.offering(peerA.id(),sent.number,0),"回连拒绝未撤销文件授权");
+                File source=root.resolve("reverse-reject.txt").toFile();Files.writeString(source.toPath(),"拒绝文件");LanNode.Message sent=b.node.sendMessage(peerA,"拒绝",Collections.singletonList(source));check(a.incoming.poll(5,TimeUnit.SECONDS)!=null,"文件邀请未到达");a.node.reject(peerB,sent.number);
+                long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(8);while(b.node.offering(peerA.id(),sent.number,0)&&System.nanoTime()<deadline)Thread.sleep(10);check(!b.node.offering(peerA.id(),sent.number,0),"回连拒绝未撤销文件授权");
                 a.node.forgetSecurity(peerB);check(((Map<?,?>)field(a.node,"reverseRequests")).isEmpty(),"撤销后残留回连请求");
             }
         });
@@ -250,7 +255,7 @@ public final class SecureUpgrade {
                 check(!restored.node.canCancelOutgoing("device:"+bid,packet),"重启丢失文件完成状态");check(!restored.node.cancelOutgoing("device:"+bid,packet,"已送达",true),"完成报价被取消");check(restored.node.offering("device:"+bid,packet,0),"完成报价丢失");
             }
         });
-        System.out.println("ANDROID SECURE: "+passed+" passed, "+failed+" failed");System.exit(failed==0?0:1);
+        System.out.println("ANDROID SECURE: "+passed+" passed, "+failed+" failed");System.exit(failed==0&&passed>0?0:1);
     }
     private static void quotaTest(Path root){
         run("文件额度：完成释放、扩大额度及千项邀请重启",()->{

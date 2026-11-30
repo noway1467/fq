@@ -76,6 +76,30 @@ public final class SmallFileTransfer {
     private static void run(String name,Test test) {
         try{test.run();passed++;System.out.println("PASS "+name);}catch(Exception|AssertionError error){failed++;System.out.println("FAIL "+name+"："+error);error.printStackTrace();}
     }
+    private static void invitationBoundaries(Path root)throws Exception {
+        try(Pair pair=new Pair(root)) {
+            LanNode.Message text=pair.a.sendMessage(pair.target,"仅文本",Collections.emptyList());
+            check(pair.incoming.poll(5,TimeUnit.SECONDS).number==text.number,"文本未到达");waitFor(()->pair.delivered.contains(text.number),"文本未确认");
+            check(!Files.exists(root.resolve("a/transfer-offers.dat")),"纯文本写入了邀请快照");
+            List<Item> files=pair.send(2);Item first=files.get(0);File dest=root.resolve("saved.bin").toFile();
+            File part=LanNode.partialFile(pair.back,first.packet,first.file,dest);
+            LanNode.Peer renamed=new LanNode.Peer(pair.back.endpoint,"me","新主机名","测试","");renamed.deviceId=pair.back.deviceId;renamed.fingerprint=pair.back.fingerprint;
+            check(part.equals(LanNode.partialFile(renamed,first.packet,first.file,dest)),"改名丢失断点");renamed.fingerprint="a".repeat(64);
+            check(!part.equals(LanNode.partialFile(renamed,first.packet,first.file,dest)),"不同证书共用断点");
+            pair.b.receiveFile(pair.back,first.packet,first.file,dest,new LanNode.Transfer(),null);
+            Map<?,?> grants=(Map<?,?>)field(pair.a,"offers");Object originalGrant;Object gate=field(pair.a,"gate");synchronized(gate){originalGrant=grants.get(first.packet+":"+first.file.id);}
+            LanNode.Message retry=((LanNode.Message)field(originalGrant,"message")).copy();retry.state="发送失败";
+            retry.localPaths.set(0,root.resolve("已移走的已保存文件").toString());pair.a.retryMessage(pair.target,retry);
+            synchronized(gate){check(grants.get(first.packet+":"+first.file.id)==originalGrant,"混合重发替换了已完成邀请");}
+            List<Integer> notices=new ArrayList<>();pair.progressHook=(percent,state)->{
+                if(state.contains("信任已撤销")){check(!Thread.holdsLock(gate),"撤信监听器位于节点锁内");notices.add(percent);}
+            };
+            Path blocker=Files.createDirectory(root.resolve("a/trusted-devices.properties.new"));boolean rejected=false;
+            try{pair.a.forgetSecurity(pair.target);}catch(IOException expected){rejected=true;}finally{Files.delete(blocker);}
+            check(rejected&&notices.isEmpty()&&pair.a.isPeerTrusted(pair.target)&&offers(pair.a)==2,"撤信写盘失败发布了状态");
+            pair.a.forgetSecurity(pair.target);pair.a.forgetSecurity(pair.target);check(notices.equals(Collections.singletonList(0)),"撤信重复、遗漏或覆写已保存项");
+        }
+    }
     public static void main(String[] args)throws Exception {
         Path root=Files.createDirectories(Paths.get(args[0]));
         if(args.length>1&&"crash-writer".equals(args[1])){crashWriter(root);System.exit(1);return;}
@@ -92,6 +116,7 @@ public final class SmallFileTransfer {
         if("all".equals(selected)||"recovery".equals(selected))run("真实进程崩溃、截断确认日志恢复与损坏日志拒绝",()->recovery(root.resolve("recovery")));
         if("all".equals(selected)||"eviction".equals(selected))run("1105完成项淘汰与100待处理额度跨重启",()->eviction(root.resolve("eviction")));
         if("all".equals(selected)||"phase2".equals(selected)) {
+            run("纯文本不写邀请、稳定断点与锁外撤信",()->invitationBoundaries(root.resolve("invitation-boundaries")));
             run("快照提交后日志清理失败仍保持发送撤销状态一致",()->journalCleanup(root.resolve("cleanup")));
             run("确认日志失败不发送NEXT且保留本机已保存文件",()->journalFailure(root.resolve("journal-failure")));
             run("关闭快照失败后迟到补刷不清空邀请及确认日志",()->closeFailure(root.resolve("close-failure")));

@@ -32,6 +32,25 @@ import static org.robolectric.Shadows.shadowOf;
 @Config(sdk=35,qualifiers="w393dp-h852dp-xhdpi")
 @org.robolectric.annotation.ConscryptMode(org.robolectric.annotation.ConscryptMode.Mode.OFF)
 public final class FileFeaturesTest {
+    @Test public void coldStartDoesNotDeleteEightDayOfferBeforeLoadingGrants()throws Exception {
+        Context app=RuntimeEnvironment.getApplication();File batch=new File(app.getFilesDir(),"offers/old-batch");assertTrue(batch.mkdirs());
+        File source=new File(batch,"pending.txt");Files.write(source.toPath(),new byte[]{1,2,3});long old=System.currentTimeMillis()-TimeUnit.DAYS.toMillis(8);
+        assertTrue(source.setLastModified(old));assertTrue(batch.setLastModified(old));File received=new File(app.getFilesDir(),"received");received.mkdirs();
+        File obsolete=new File(received,"old-receive.part");Files.write(obsolete.toPath(),new byte[]{1});assertTrue(obsolete.setLastModified(old));
+        ServiceController<ChatService> controller=Robolectric.buildService(ChatService.class).create();
+        try{settle(controller.get());assertTrue(source.isFile());assertFalse(obsolete.exists());}finally{controller.destroy();}
+    }
+    @Test public void slowMissingQueryCannotForgetNewlyRegisteredDocument()throws Exception {
+        Context app=RuntimeEnvironment.getApplication();Docs docs=provider(app);String old=docs.createDocument("root","text/plain","旧位置.txt"),replacement=docs.createDocument("root","text/plain","新位置.txt");
+        assertTrue(docs.files.get(old).delete());File file=new File(app.getFilesDir(),"registered.bin");Uri missing=DocumentsContract.buildDocumentUriUsingTree(TREE,old),fresh=DocumentsContract.buildDocumentUriUsingTree(TREE,replacement);
+        SharedPreferences locations=app.getSharedPreferences("received_locations",0);locations.edit().putString(file.getName(),missing.toString()).putString(file.getName()+".tree",TREE.toString()).apply();
+        docs.blockedQuery=old;docs.queryGate=new CountDownLatch(1);docs.queryRelease=new CountDownLatch(1);docs.forbidMainQueries=true;docs.missingResponse=1;
+        ExecutorService worker=Executors.newSingleThreadExecutor();ReceivedStorage storage=new ReceivedStorage(app);
+        try{Future<Uri> result=worker.submit(()->storage.existingSaved(file));assertTrue(docs.queryGate.await(5,TimeUnit.SECONDS));
+            locations.edit().putString(file.getName(),fresh.toString()).putString(file.getName()+".revision","new").apply();docs.queryRelease.countDown();
+            assertNull(result.get(5,TimeUnit.SECONDS));assertEquals(fresh,storage.saved(file));
+        }finally{docs.queryRelease.countDown();worker.shutdownNow();}
+    }
     @Test public void autoRetryResumesHistoricalPartsAndReplaysOriginalAttachmentsWithoutPairing()throws Exception {
         ServiceController<ChatService> controller=Robolectric.buildService(ChatService.class).create();ChatService service=controller.get();
         service.getSharedPreferences("settings",0).edit().putBoolean(ReceivedStorage.AUTO,false).putBoolean(ReceivedStorage.AUTO_RETRY,false).commit();
@@ -287,6 +306,7 @@ public final class FileFeaturesTest {
         Uri saved=storage.save(file,"已接收.txt",new LanNode.Transfer());storage.useInternal();
         Files.write(file.toPath(),new byte[]{1,2,3}); // 兼容旧版遗留双份数据，删除仍必须清理两处。
         storage.delete(file);assertFalse(file.exists());assertNull(new ReceivedStorage(c).saved(file));assertFalse(docs.files.containsKey(DocumentsContract.getDocumentId(saved)));assertTrue(docs.files.containsKey(other));
+        assertFalse(c.getSharedPreferences("received_locations",0).contains(file.getName()+".revision"));
         File outside=source(c,"原文件保留");fails(()->storage.delete(outside));assertTrue(outside.isFile());
     }
     @Test public void deniedSavedFileDeletionPreservesPrivateCopyAndLocation()throws Exception {
@@ -306,9 +326,9 @@ public final class FileFeaturesTest {
             LanNode.Peer peer=new LanNode.Peer(LanNode.endpoint("127.0.0.1:32425"),"saved","host","文件","");Protocol.Attachment attachment=new Protocol.Attachment(0,"已接收.txt",3,0);
             File file=service.receivedFile(peer,1,attachment);assertTrue(file.getParentFile().isDirectory()||file.getParentFile().mkdirs());Files.write(file.toPath(),new byte[]{1,2,3});
             LanNode.Message message=new LanNode.Message();message.number=1;message.text="保留消息";message.time=1;message.files=Collections.singletonList(attachment);service.incoming(peer,message,false);settle(service);
-            Method menu=MainActivity.class.getDeclaredMethod("fileActions",LanNode.Peer.class,long.class,Protocol.Attachment.class);menu.setAccessible(true);menu.invoke(activity,peer,1L,attachment);
+            Method menu=MainActivity.class.getDeclaredMethod("fileActions",LanNode.Peer.class,long.class,Protocol.Attachment.class);menu.setAccessible(true);menu.invoke(activity,peer,1L,attachment);UiTest.awaitFileQuery(activity);
             android.app.Dialog dialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();findButton(dialog.getWindow().getDecorView(),"删除本机文件").performClick();dialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();dialog.dismiss();assertTrue(file.isFile());
-            menu.invoke(activity,peer,1L,attachment);findButton(org.robolectric.shadows.ShadowDialog.getLatestDialog().getWindow().getDecorView(),"删除本机文件").performClick();findButton(org.robolectric.shadows.ShadowDialog.getLatestDialog().getWindow().getDecorView(),"删除文件").performClick();
+            menu.invoke(activity,peer,1L,attachment);UiTest.awaitFileQuery(activity);findButton(org.robolectric.shadows.ShadowDialog.getLatestDialog().getWindow().getDecorView(),"删除本机文件").performClick();findButton(org.robolectric.shadows.ShadowDialog.getLatestDialog().getWindow().getDecorView(),"删除文件").performClick();
             ((ExecutorService)field(service,"transferWorker")).submit(()->{}).get(5,TimeUnit.SECONDS);settle(service);
             assertFalse(file.exists());assertEquals(1,((ChatStore)field(service,"store")).history(peer.id()).size());assertEquals("本机文件已删除",service.progress(peer.id(),1,0,false).state);
         } finally {ac.pause().stop().destroy();sc.destroy();}
@@ -572,9 +592,9 @@ public final class FileFeaturesTest {
             assertEquals("飞Q",((TextView)field(activity,"title")).getText().toString());
             Method open=MainActivity.class.getDeclaredMethod("open",String.class); open.setAccessible(true); open.invoke(activity,peer.id()); settle(service);
             View attachment=views(activity.getWindow().getDecorView()).stream().filter(v->"资料.txt，文件操作".contentEquals(v.getContentDescription()==null?"":v.getContentDescription())).findFirst().orElseThrow(AssertionError::new);
-            assertTrue(attachment.performLongClick());Dialog dialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();assertNotNull(label(dialog,"查看保存位置"));assertFalse(views(dialog.getWindow().getDecorView()).stream().anyMatch(v->v instanceof TextView&&Arrays.asList("另存为…","保存到相册","保存到设置目录 / 重试").contains(((TextView)v).getText().toString())));label(dialog,"打开文件").performClick();
+            assertTrue(attachment.performLongClick());UiTest.awaitFileQuery(activity);Dialog dialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();assertNotNull(label(dialog,"查看保存位置"));assertFalse(views(dialog.getWindow().getDecorView()).stream().anyMatch(v->v instanceof TextView&&Arrays.asList("另存为…","保存到相册","保存到设置目录 / 重试").contains(((TextView)v).getText().toString())));label(dialog,"打开文件").performClick();
             Intent view=shadowOf(activity).getNextStartedActivity(); assertEquals(Intent.ACTION_VIEW,view.getAction()); assertEquals("content",view.getData().getScheme()); assertEquals(FLAGS&Intent.FLAG_GRANT_READ_URI_PERMISSION,view.getFlags()&FLAGS); assertNotNull(view.getClipData());
-            attachment.performLongClick(); label(org.robolectric.shadows.ShadowDialog.getLatestDialog(),"分享文件").performClick(); Intent chooser=shadowOf(activity).getNextStartedActivity(); assertEquals(Intent.ACTION_CHOOSER,chooser.getAction()); Intent share=chooser.getParcelableExtra(Intent.EXTRA_INTENT); assertEquals(Intent.ACTION_SEND,share.getAction()); assertNotNull(share.getClipData());
+            attachment.performLongClick();UiTest.awaitFileQuery(activity);label(org.robolectric.shadows.ShadowDialog.getLatestDialog(),"分享文件").performClick(); Intent chooser=shadowOf(activity).getNextStartedActivity(); assertEquals(Intent.ACTION_CHOOSER,chooser.getAction()); Intent share=chooser.getParcelableExtra(Intent.EXTRA_INTENT); assertEquals(Intent.ACTION_SEND,share.getAction()); assertNotNull(share.getClipData());
             EditText editor=(EditText)field(activity,"editor"); assertNotNull(editor.getCustomSelectionActionModeCallback()); assertNotNull(editor.getCustomInsertionActionModeCallback());
             editor.requestFocus(); assertTrue(editor.isFocused()); editor.setText("复制文本"); editor.setSelection(0,2); assertTrue(editor.onTextContextMenuItem(android.R.id.copy)); assertEquals("复制",activity.getSystemService(ClipboardManager.class).getPrimaryClip().getItemAt(0).getText().toString());
             editor.requestFocus(); editor.setSelection(0,2); assertTrue(editor.onTextContextMenuItem(android.R.id.cut)); assertEquals("文本",editor.getText().toString()); editor.setSelection(0); assertTrue(editor.onTextContextMenuItem(android.R.id.pasteAsPlainText)); assertEquals("复制文本",editor.getText().toString()); editor.onTextContextMenuItem(android.R.id.selectAll); assertEquals(editor.length(),editor.getSelectionEnd()-editor.getSelectionStart());
@@ -582,7 +602,7 @@ public final class FileFeaturesTest {
             assertFalse(views(config.getWindow().getDecorView()).stream().anyMatch(v->v instanceof Switch&&"另存后清理应用内副本".contentEquals(((Switch)v).getText())));
             Switch automatic=(Switch)views(config.getWindow().getDecorView()).stream().filter(v->v instanceof Switch && "自动接收文件".contentEquals(v.getContentDescription())).findFirst().get(); assertTrue(automatic.isChecked()); automatic.setChecked(false);
             label(config,"选择保存文件夹").performClick(); var requested=shadowOf(activity).getNextStartedActivityForResult(); assertEquals(22,requested.requestCode); assertEquals(Intent.ACTION_OPEN_DOCUMENT_TREE,requested.intent.getAction()); assertEquals(FLAGS,requested.intent.getFlags()&FLAGS);
-            provider(activity); activity.onActivityResult(22,Activity.RESULT_OK,new Intent().setData(TREE).addFlags(FLAGS)); assertEquals(TREE,new ReceivedStorage(activity).tree());
+            Docs provider=provider(activity);provider.forbidMainQueries=true;activity.onActivityResult(22,Activity.RESULT_OK,new Intent().setData(TREE).addFlags(FLAGS));UiTest.awaitFileQuery(activity);assertEquals(TREE,new ReceivedStorage(activity).tree());
             label(config,"保存").performClick(); assertFalse(new ReceivedStorage(activity).automatic());
         } finally { if(ac!=null) ac.pause().stop().destroy(); sc.destroy(); }
     }

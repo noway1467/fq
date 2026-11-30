@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace FeiqLight
@@ -204,6 +205,17 @@ namespace FeiqLight
         private struct GetTextOptions { internal uint Bytes, Flags, CodePage; internal IntPtr DefaultChar, UsedDefaultChar; }
         [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
         private struct TextRange { internal int Start, End; }
+        [StructLayout(LayoutKind.Sequential)]
+        private struct NativeTextRange { internal TextRange Range; internal IntPtr Buffer; }
+        private static readonly Lazy<int> EmojiContext = new Lazy<int>(delegate {
+            int longest = 0;
+            using (var reader = new System.IO.StreamReader(typeof(ColorEmoji).Assembly.GetManifestResourceStream("FeiqLight.EmojiAtlas.txt")))
+                for (string sequence; (sequence = reader.ReadLine()) != null;) longest = Math.Max(longest, sequence.Length);
+            return longest + 2;
+        });
+        [DllImport("user32.dll", EntryPoint = "SendMessageW")] private static extern IntPtr SendMessage(IntPtr handle, int message, IntPtr wparam, ref Point point);
+        [DllImport("user32.dll", EntryPoint = "SendMessageW")] private static extern IntPtr SendMessage(IntPtr handle, int message, ref Point point, IntPtr lparam);
+        [DllImport("user32.dll", EntryPoint = "SendMessageW")] private static extern IntPtr SendMessage(IntPtr handle, int message, IntPtr wparam, ref NativeTextRange range);
         [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] private static extern IntPtr LoadLibrary(string path);
         [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr handle, int message, IntPtr wparam, ref TextArea area);
         [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr handle, int message, IntPtr wparam, ref TextRange range);
@@ -270,11 +282,30 @@ namespace FeiqLight
         private Rectangle textArea;
         internal int ContentHeight { get; private set; }
         internal int FirstVisibleLine { get { return IsHandleCreated ? (int)SendMessage(Handle, 0x00CE, IntPtr.Zero, IntPtr.Zero) : 0; } }
+        private int NativeIndex(Point point) { return (int)SendMessage(Handle, 0x0427, IntPtr.Zero, ref point); }
+        private Point NativePosition(int index)
+        {
+            Point point = new Point();
+            SendMessage(Handle, 0x0426, ref point, new IntPtr(index));
+            return point;
+        }
+        private string NativeText(int start, int end)
+        {
+            if (end <= start) return "";
+            NativeTextRange range = new NativeTextRange { Range = new TextRange { Start = start, End = end }, Buffer = Marshal.AllocHGlobal(checked((end - start + 1) * 2)) };
+            try
+            {
+                int count = (int)SendMessage(Handle, 0x044B, IntPtr.Zero, ref range);
+                return Marshal.PtrToStringUni(range.Buffer, count);
+            }
+            finally { Marshal.FreeHGlobal(range.Buffer); }
+        }
         private int LastLineTop()
         {
-            if (TextLength == 0) return 0;
-            int top = GetPositionFromCharIndex(TextLength - 1).Y;
-            if (Text[TextLength - 1] == '\n') top += Font.Height;
+            int end = TextLength;
+            if (end == 0) return 0;
+            int top = NativePosition(end - 1).Y;
+            if (MessageText.NormalizeLineBreaks(NativeText(end - 1, end)) == "\n") top += Font.Height;
             return top;
         }
         private void AlignText()
@@ -290,7 +321,7 @@ namespace FeiqLight
                 SendMessage(Handle, 0x00B3, IntPtr.Zero, ref area); Invalidate();
             }
             // RichEdit 可滚动不足一整行，此时 FirstVisibleLine 仍为 0；内容放得下时连同像素偏移一起恢复。
-            if (ContentHeight > 0 && ContentHeight <= next.Height && GetPositionFromCharIndex(0).Y < next.Top)
+            if (ContentHeight > 0 && ContentHeight <= next.Height && NativePosition(0).Y < next.Top)
             {
                 SendMessage(Handle, 0x0115, new IntPtr(6), IntPtr.Zero);
             }
@@ -305,10 +336,10 @@ namespace FeiqLight
             {
                 if (delta > 0)
                 {
-                    if (FirstVisibleLine <= 0 && GetPositionFromCharIndex(0).Y >= textArea.Top) break;
+                    if (FirstVisibleLine <= 0 && NativePosition(0).Y >= textArea.Top) break;
                     int before = FirstVisibleLine;
                     SendMessage(Handle, 0x0115, new IntPtr(0), IntPtr.Zero);
-                    if (FirstVisibleLine >= before && GetPositionFromCharIndex(0).Y >= textArea.Top) break;
+                    if (FirstVisibleLine >= before && NativePosition(0).Y >= textArea.Top) break;
                 }
                 else
                 {
@@ -343,12 +374,25 @@ namespace FeiqLight
         }
         private void PaintColorEmojis(Graphics g)
         {
-            string text = Text;
             Rectangle clip = textArea.Width > 0 ? textArea : ClientRectangle;
             if (clip.Width <= 0 || clip.Height <= 0) return;
+            int length = TextLength;
+            int first = NativeIndex(clip.Location), last = NativeIndex(new Point(clip.Right - 1, clip.Bottom - 1));
+            int start = Math.Max(0, Math.Min(first, last) - EmojiContext.Value);
+            int end = Math.Min(length, Math.Max(first, last) + 1 + EmojiContext.Value);
+            string text = NativeText(start, end);
+            if (text.Length == 0) return;
+            bool extendLeft = start > 0 && Char.IsLowSurrogate(text[0]);
+            bool extendRight = end < length && Char.IsHighSurrogate(text[text.Length - 1]);
+            if (extendLeft || extendRight)
+            {
+                if (extendLeft) start--;
+                if (extendRight) end++;
+                text = NativeText(start, end);
+            }
             int lineHeight = Math.Max(12, Font.Height);
-            int selStart = SelectionStart, selEnd = selStart + SelectionLength;
-            bool showSelection = (Focused || !HideSelection) && selEnd > selStart;
+            TextRange selection = new TextRange(); SendMessage(Handle, 0x0434, IntPtr.Zero, ref selection);
+            bool showSelection = (Focused || !HideSelection) && selection.End > selection.Start;
             GraphicsState state = g.Save();
             try
             {
@@ -357,21 +401,20 @@ namespace FeiqLight
                 g.InterpolationMode = InterpolationMode.HighQualityBicubic;
                 var cells = new System.Collections.Generic.List<Tuple<string, Rectangle, bool>>();
                 // 草稿可达一百万字符；重绘只检查可见行及两端少量组合字符，不能逐帧扫描整篇正文。
-                int pos = Math.Max(0, GetCharIndexFromPosition(new Point(clip.Left, clip.Top)) - 16);
-                int end = Math.Min(text.Length, GetCharIndexFromPosition(new Point(clip.Right - 1, clip.Bottom - 1)) + 16);
-                if (pos > 0 && pos < text.Length && Char.IsLowSurrogate(text[pos])) pos--;
-                while (pos < end)
+                int pos = 0;
+                while (pos < text.Length)
                 {
                     string emoji;
                     if (!ColorEmoji.Match(text, pos, out emoji)) { pos += Char.IsSurrogatePair(text, pos) ? 2 : 1; continue; }
-                    Point p = GetPositionFromCharIndex(pos);
+                    int native = start + pos;
+                    Point p = NativePosition(native);
                     if (p.Y + lineHeight >= clip.Top - 2 && p.Y <= clip.Bottom + 2 && p.X <= clip.Right + 2)
                     {
-                        Point next = GetPositionFromCharIndex(pos + emoji.Length);
+                        Point next = NativePosition(native + emoji.Length);
                         int slotW = next.Y == p.Y && next.X > p.X ? next.X - p.X : Math.Max(12, lineHeight - 2);
                         if (p.X + slotW >= clip.Left - 2)
                         {
-                            bool selected = showSelection && pos < selEnd && pos + emoji.Length > selStart;
+                            bool selected = showSelection && native < selection.End && native + emoji.Length > selection.Start;
                             cells.Add(Tuple.Create(emoji, new Rectangle(p.X, p.Y, slotW, lineHeight), selected));
                         }
                     }
@@ -421,7 +464,7 @@ namespace FeiqLight
                     if (!String.IsNullOrEmpty(Placeholder))
                     {
                         using (Graphics g = m.Msg == 0x0318 && m.WParam != IntPtr.Zero ? Graphics.FromHdc(m.WParam) : CreateGraphics())
-                            TextRenderer.DrawText(g, Placeholder, Font, new Rectangle(GetPositionFromCharIndex(0), new Size(Math.Max(1, textArea.Width), Font.Height)), Theme.Muted, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.Left | TextFormatFlags.NoPadding);
+                            TextRenderer.DrawText(g, Placeholder, Font, new Rectangle(NativePosition(0), new Size(Math.Max(1, textArea.Width), Font.Height)), Theme.Muted, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.Left | TextFormatFlags.NoPadding);
                     }
                 }
                 else

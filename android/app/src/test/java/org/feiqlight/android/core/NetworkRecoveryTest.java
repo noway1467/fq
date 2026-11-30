@@ -120,7 +120,7 @@ public final class NetworkRecoveryTest {
                     local.setSocketBinding(route);TlsFilePeer source=new TlsFilePeer(server);source.authorize(local);LanNode.Peer peer=source.peer;local.heartbeatRetry=TimeUnit.MILLISECONDS.toNanos(200);
                     Protocol.Attachment file=new Protocol.Attachment(0,"file.bin",payload.length,1);file.sha256=SecureIdentity.hash(payload);File destination=directory.resolve("received-"+enabled+".bin").toFile();
                     if(enabled) {
-                        Future<?> response=worker.submit(()->{try(Socket client=server.accept();Socket tls=source.open(client,file)){tls.getOutputStream().write(payload);assertEquals("STORED\n"+file.sha256,SecureIdentity.readText(tls.getInputStream(),128));}return null;});
+                        Future<?> response=worker.submit(()->{try(Socket client=server.accept();Socket tls=source.open(client,file,true)){tls.getOutputStream().write(payload);assertEquals("STORED\n"+file.sha256,SecureIdentity.readText(tls.getInputStream(),128));SecureIdentity.writeText(tls.getOutputStream(),"DONE");}return null;});
                         local.receiveFile(peer,1,file,destination,transfer,null);response.get(3,TimeUnit.SECONDS);
                         assertArrayEquals(payload,Files.readAllBytes(destination.toPath()));Socket attached=(Socket)field(transfer,"socket");assertFalse(route.bound.contains(attached));assertTrue(attached.isClosed());
                     } else {
@@ -147,6 +147,16 @@ public final class NetworkRecoveryTest {
             }
         }
     }
+    @Test public void legacyStoredIsQueuedWithoutWaitingForPeerEof()throws Exception {
+        byte[] payload={1,4,9};Path directory=Files.createTempDirectory("fq-stored");CountDownLatch receiverFinished=new CountDownLatch(1);ExecutorService worker=Executors.newSingleThreadExecutor();
+        try(ServerSocket server=new ServerSocket(0,2,InetAddress.getLoopbackAddress());LanNode local=new LanNode(port(),true,"local","host","本机","",new Events())) {
+            TlsFilePeer source=new TlsFilePeer(server);source.authorize(local);Protocol.Attachment file=new Protocol.Attachment(0,"stored.bin",payload.length,1);file.sha256=SecureIdentity.hash(payload);
+            Future<?> sent=worker.submit(()->{try(Socket client=server.accept();Socket tls=source.open(client,file)){
+                tls.getOutputStream().write(payload);assertEquals("STORED\n"+file.sha256,SecureIdentity.readText(tls.getInputStream(),128));assertTrue(receiverFinished.await(4,TimeUnit.SECONDS));}return null;});
+            File target=directory.resolve("stored.bin").toFile();local.receiveFile(source.peer,12,file,target,new LanNode.Transfer(),null);receiverFinished.countDown();sent.get(5,TimeUnit.SECONDS);
+            assertArrayEquals(payload,Files.readAllBytes(target.toPath()));synchronized(field(local,"gate")){assertTrue(((Map<?,?>)field(local,"pendingReleases")).keySet().stream().anyMatch(key->key.toString().endsWith(":stored:12:0:"+file.sha256)));}
+        }finally{receiverFinished.countDown();worker.shutdownNow();Files.deleteIfExists(directory.resolve("stored.bin"));Files.deleteIfExists(directory);}
+    }
     private static void announce(DatagramSocket raw,int port)throws Exception {
         byte[] bytes=Protocol.encode(1,"peer","host",Protocol.ANSWER|Protocol.UTF8,"设备","组");
         raw.send(new DatagramPacket(bytes,bytes.length,InetAddress.getLoopbackAddress(),port));
@@ -159,7 +169,7 @@ public final class NetworkRecoveryTest {
                 try(ServerSocket server=new ServerSocket(0,1,route.target);LanNode local=new LanNode(port(),false,"local","phone","手机","",new Events());LanNode.Transfer transfer=new LanNode.Transfer()) {
                     local.setSocketBinding(route);TlsFilePeer source=new TlsFilePeer(server);source.authorize(local);LanNode.Peer peer=source.peer;local.heartbeatRetry=TimeUnit.MILLISECONDS.toNanos(200);Protocol.Attachment file=new Protocol.Attachment(0,"bind.bin",bytes.length,1);file.sha256=SecureIdentity.hash(bytes);File target=directory.resolve("received-"+retry+".bin").toFile();
                     if(retry) {
-                        Future<?> serving=worker.submit(()->{try(Socket socket=server.accept();Socket tls=source.open(socket,file)){tls.getOutputStream().write(bytes);assertEquals("STORED\n"+file.sha256,SecureIdentity.readText(tls.getInputStream(),128));}return null;});
+                        Future<?> serving=worker.submit(()->{try(Socket socket=server.accept();Socket tls=source.open(socket,file,true)){tls.getOutputStream().write(bytes);assertEquals("STORED\n"+file.sha256,SecureIdentity.readText(tls.getInputStream(),128));SecureIdentity.writeText(tls.getOutputStream(),"DONE");}return null;});
                         local.receiveFile(peer,1,file,target,transfer,null);serving.get(3,TimeUnit.SECONDS);assertArrayEquals(bytes,Files.readAllBytes(target.toPath()));Socket attached=(Socket)field(transfer,"socket");assertFalse("取消句柄仍指向绑定失败的socket",route.bound.contains(attached));assertTrue(attached.isClosed());
                     } else {IOException error=assertThrows(IOException.class,()->local.receiveFile(peer,1,file,target,transfer,null));assertTrue(error.getMessage().contains("源地址绑定"));server.setSoTimeout(120);assertThrows(SocketTimeoutException.class,server::accept);assertFalse(target.exists());}
                     assertEquals(1,route.retryChecks.get());assertEquals(1,route.bound.size());assertTrue(route.bound.get(0).isClosed());assertTrue(((Set<?>)field(local,"connections")).isEmpty());

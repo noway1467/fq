@@ -909,15 +909,15 @@ namespace FeiqLight
         protected override void OnValueChanged(EventArgs e) { base.OnValueChanged(e); Invalidate(); }
         protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
         protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
-        private float Pad { get { return 12 * DeviceDpi / 96F; } }
-        private int ValueAt(int x) { float span = Math.Max(1, Width - Pad * 2); double ratio = Math.Max(0, Math.Min(1, (x - Pad) / span)); return Minimum + (int)Math.Round(ratio * (Maximum - Minimum)); }
+        private static float Pad(Graphics graphics) { return 12 * graphics.DpiX / 96F; }
+        private int ValueAt(int x) { float pad; using (Graphics graphics = CreateGraphics()) pad = Pad(graphics); float span = Math.Max(1, Width - pad * 2); double ratio = Math.Max(0, Math.Min(1, (x - pad) / span)); return Minimum + (int)Math.Round(ratio * (Maximum - Minimum)); }
         protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button != MouseButtons.Left) return; Focus(); dragging = true; Capture = true; Value = ValueAt(e.X); }
         protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); if (dragging) Value = ValueAt(e.X); }
         protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); dragging = false; Capture = false; }
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics; g.Clear(BackColor); g.SmoothingMode = SmoothingMode.AntiAlias; float scale = g.DpiX / 96F;
-            float left = Pad, right = Width - Pad, y = Height / 2F, ratio = Maximum == Minimum ? 0 : (float)(Value - Minimum) / (Maximum - Minimum), x = left + (right - left) * ratio;
+            float left = Pad(g), right = Width - left, y = Height / 2F, ratio = Maximum == Minimum ? 0 : (float)(Value - Minimum) / (Maximum - Minimum), x = left + (right - left) * ratio;
             using (Pen track = new Pen(Theme.Line, 4 * scale) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawLine(track, left, y, right, y);
             using (Pen done = new Pen(Theme.Blue, 4 * scale) { StartCap = LineCap.Round, EndCap = LineCap.Round }) if (x > left) g.DrawLine(done, left, y, x, y);
             using (SolidBrush tick = new SolidBrush(Theme.Blend(Theme.Muted, BackColor, .45F)))
@@ -1040,7 +1040,7 @@ namespace FeiqLight
                 if (IsHandleCreated) UpdateStyles();
             }
         }
-        private int ResizeBorder { get { return Math.Max(6, (int)Math.Ceiling(6 * DeviceDpi / 96F)); } }
+        private int ResizeBorder { get { using (Graphics graphics = Graphics.FromHwnd(IsHandleCreated ? Handle : IntPtr.Zero)) return Math.Max(6, (int)Math.Ceiling(6 * graphics.DpiX / 96F)); } }
         private void UpdateResizePadding()
         {
             // 子控件会先收到命中测试；让四边属于顶层窗口，系统才能显示缩放光标并开始拖拽。

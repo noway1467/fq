@@ -39,6 +39,7 @@ namespace FeiqLight
             internal bool Complete { get { return State == "已保存" || State == "对方已校验保存"; } }
             internal bool Ended { get { return Complete || State.Contains("已拒绝") || State.Contains("已取消发送") || State == "本机文件已删除" || State == "文件已删除或不可用"; } }
             internal bool Active { get { return FileTransferState.ActiveStage(State) && !Ended; } }
+            internal bool Queued { get { return !Record.Outgoing && State == "排队中"; } }
             internal string StatusText
             {
                 get
@@ -81,6 +82,8 @@ namespace FeiqLight
         private int filter;
         private string signature;
         private string localFileSignature;
+        private DateTime lastListDate;
+        private ChatRecord[] lastRecords = new ChatRecord[0];
         private bool localFileExists;
         private bool taskOperationPending;
         private bool refreshingRows, updatingActions, localFilesRefreshPending;
@@ -125,22 +128,29 @@ namespace FeiqLight
             more = Theme.IconButton("more", "任务操作", delegate { contextPoint=null;ShowActions(); }, false); more.Dock = DockStyle.Fill; more.Margin = Padding.Empty; footer.Controls.Add(more, 3, 0); body.Controls.Add(footer, 0, 5);
             Shown += async delegate { ApplyColors();try { await main.LoadTransfers(); if(!IsDisposed){RefreshRows();main.CheckLocalFilesAsync(main.TransferRecords);} } catch(Exception error){if(!IsDisposed)summary.Text="读取失败："+error.Message;} };
             main.LocalFilesChanged += OnLocalFilesChanged;
-            Activated += delegate { main.CheckLocalFilesAsync(main.TransferRecords); };
+            Activated += delegate { RefreshRows(); main.CheckLocalFilesAsync(main.TransferRecords); };
             Theme.Changed += ApplyColors;
             Surface.SizeChanged += delegate { LayoutSections(); };
             timer.Tick += delegate { if (Visible && WindowState != FormWindowState.Minimized) RefreshRows(); };
-            storageTimer.Tick += delegate { if (Visible && WindowState != FormWindowState.Minimized) main.CheckLocalFilesAsync(main.TransferRecords); };
+            storageTimer.Tick += delegate {
+                if (!Visible || WindowState == FormWindowState.Minimized) return;
+                ChatRecord[] records = main.TransferRecords;
+                if (lastListDate != LocalNow().Date || !records.SequenceEqual(lastRecords)) RefreshRows();
+                main.CheckLocalFilesAsync(records);
+            };
             windowSaveTimer.Tick += delegate { windowSaveTimer.Stop(); SaveWindowPlacement(); };
             LocationChanged += TrackWindowPlacement; SizeChanged += TrackWindowPlacement;
-            VisibleChanged += delegate { if (Visible && WindowState != FormWindowState.Minimized) { localFileSignature = null; RefreshRows(); main.CheckLocalFilesAsync(main.TransferRecords); TrackWindowPlacement(this, EventArgs.Empty); } };
+            VisibleChanged += delegate { if (Visible && WindowState != FormWindowState.Minimized) { localFileSignature = null; RefreshRows(); main.CheckLocalFilesAsync(main.TransferRecords); TrackWindowPlacement(this, EventArgs.Empty); } else timer.Stop(); };
             SizeChanged += delegate
             {
                 bool restored = refreshWindowState == FormWindowState.Minimized && WindowState != FormWindowState.Minimized;
                 refreshWindowState = WindowState;
+                if (WindowState == FormWindowState.Minimized) timer.Stop();
                 if (restored && Visible) { RefreshRows(); main.CheckLocalFilesAsync(main.TransferRecords); }
             };
-            timer.Start(); storageTimer.Start(); UpdateTabs(); ApplyColors();
+            storageTimer.Start(); UpdateTabs(); ApplyColors();
         }
+        internal void NotifyRecordsChanged() { if (!IsDisposed && !Disposing && Visible && WindowState != FormWindowState.Minimized) timer.Start(); }
         private void OnLocalFilesChanged(string[] paths) { if (!IsDisposed && !Disposing) RefreshLocalFiles(); }
         internal void RefreshLocalFiles() { localFileSignature = null; RefreshRows(); }
         internal void SelectSource(string id)
@@ -167,14 +177,22 @@ namespace FeiqLight
         private void LayoutSections()
         {
             if(body==null||!body.IsHandleCreated)return;
-            float scale;using(Graphics graphics=list.CreateGraphics())scale=Math.Max(DeviceDpi,graphics.DpiX)/96F;
+            float scale;using(Graphics graphics=list.CreateGraphics())scale=graphics.DpiY/96F;
             int sourceHeight=(int)Math.Round(76*scale);
             int searchHeight=(int)Math.Round(44*scale)+search.Margin.Vertical;
-            bool compact=Surface.ClientSize.Height-sourceHeight-searchHeight-42-32-56-28<list.ItemHeight;
+            bool compact=Surface.ClientSize.Height-sourceHeight-searchHeight-(int)Math.Round((42+32+56+28)*scale)<list.ItemHeight;
             // 最小高度优先保留一整行；收紧固定区间距，底栏仍保留四列与原操作。
-            var padding=new Padding(24,compact?2:12,24,compact?2:16);
-            if(compact)searchHeight=Math.Max(query.PreferredHeight+(int)Math.Round(12*scale),(int)Math.Round(36*scale))+search.Margin.Vertical;
-            int[] heights={sourceHeight,searchHeight,compact?30:42,compact?20:32,-1,compact?44:56};
+            int side=(int)Math.Round(24*scale);
+            var padding=new Padding(side,(int)Math.Round((compact?2:12)*scale),side,(int)Math.Round((compact?2:16)*scale));
+            int tabsHeight=(int)Math.Round(42*scale),summaryHeight=(int)Math.Round(32*scale),footerHeight=(int)Math.Round(56*scale);
+            if(compact)
+            {
+                searchHeight=Math.Max(query.PreferredHeight,(int)Math.Ceiling(18*scale))+(int)Math.Ceiling(6*scale)+search.Margin.Vertical;
+                tabsHeight=filters.Max(tab=>Math.Max(tab.MinimumSize.Height,tab.Font.Height))+(int)Math.Ceiling(3*scale);
+                summaryHeight=summary.Font.Height+summary.Margin.Vertical;
+                footerHeight=action.Parent.Padding.Vertical+new[]{action,secondary,more}.Max(button=>button.MinimumSize.Height+button.Margin.Vertical);
+            }
+            int[] heights={sourceHeight,searchHeight,tabsHeight,summaryHeight,-1,footerHeight};
             body.SuspendLayout();
             if(body.Padding!=padding)body.Padding=padding;
             for(int i=0;i<heights.Length;i++)if(heights[i]>=0&&body.RowStyles[i].Height!=heights[i])body.RowStyles[i].Height=heights[i];
@@ -194,7 +212,8 @@ namespace FeiqLight
         {
             Item previous=list.SelectedItem as Item;
             // 历史反序列化保留 UTC，当前会话使用本地时间；先归到同一时区再比较最近记录。
-            var records=main.TransferRecords.OrderByDescending(r=>r.Time.Kind==DateTimeKind.Utc?r.Time.ToLocalTime():r.Time).ThenByDescending(r=>r.Packet).ThenBy(r=>r.PeerId,StringComparer.Ordinal).ToArray();
+            lastRecords=main.TransferRecords;
+            var records=lastRecords.OrderByDescending(r=>r.Time.Kind==DateTimeKind.Utc?r.Time.ToLocalTime():r.Time).ThenByDescending(r=>r.Packet).ThenBy(r=>r.PeerId,StringComparer.Ordinal).ToArray();
             var sourceItems=records.Where(record=>record.Transfers!=null&&record.Transfers.Length>0).GroupBy(record=>record.PeerId,StringComparer.Ordinal).Select(group=>
             {
                 ChatRecord latest=group.First(); Peer peer=main.TransferPeer(latest.PeerId);
@@ -207,6 +226,7 @@ namespace FeiqLight
             }
             sourceItems.Insert(0,new TransferSourceStrip.Source { Id="",Name="全部",Glyph="transfer" }); sources.SetItems(sourceItems.ToArray(),selectedSourceId);
             DateTime now=LocalNow();
+            lastListDate=now.Date;
             var rows=records.SelectMany(r=>(r.Transfers??new FileTransferState[0]).Select(f=>new Item{Record=r,File=f,LocalMissing=main.IsLocalFileMissing(f.LocalPath),Peer=main.TransferPeer(r.PeerId)==null?r.Sender:main.TransferPeer(r.PeerId).DisplayName}))
                 .Where(i=>selectedSourceId.Length==0||i.Record.PeerId==selectedSourceId)
                 .Where(i=>filter==0||filter==1&&i.Active||filter==2&&!i.Complete&&!i.Active||filter==3&&i.Complete)
@@ -240,6 +260,7 @@ namespace FeiqLight
             double total=rows.Sum(i=>(double)i.File.Size),done=rows.Sum(i=>i.File.Size*(i.DisplayPercent/100.0));
             string summaryText = rows.Length+" 个文件 · "+rows.Count(i=>i.Complete)+" 个已完成"+(total>0?" · "+Theme.SizeText((long)done)+" / "+Theme.SizeText((long)total):"");
             if (summary.Text != summaryText) summary.Text = summaryText;
+            timer.Enabled = Visible && WindowState != FormWindowState.Minimized && rows.Any(row => row.Active);
             UpdateActions();
         }
         private void DrawItem(object sender,DrawItemEventArgs e)
@@ -312,7 +333,7 @@ namespace FeiqLight
                 }
                 bool local = localFileExists;
                 bool receiving = main.ReceivingTask(item.Record, item.File.Id);
-                string actionText = local ? "打开文件位置" : receiving ? "暂停接收" : item.Record.Outgoing ? "查看会话" : "继续接收";
+                string actionText = local ? "打开文件位置" : item.Queued ? "暂停排队" : receiving ? "暂停接收" : item.Record.Outgoing ? "查看会话" : "继续接收";
                 bool actionEnabled = local || receiving || item.Record.Outgoing || !item.Ended;
                 if (!local && !receiving && !item.Record.Outgoing && item.State == "本机文件已删除" && item.Record.PeerId != "browser-guests") { actionText = "重新接收"; actionEnabled = true; }
                 if (action.Text != actionText) action.Text = actionText;
@@ -348,7 +369,7 @@ namespace FeiqLight
                 if(local)OpenLocalFile(item, false, true);
                 else if(item.Record.Outgoing)await ShowConversation(item);
                 else if(item.State == "本机文件已删除" && item.Record.PeerId != "browser-guests")RunTransferAction(item,false);
-                else if(!item.Ended)main.TransferAction(item.Record,item.File.Id,main.ReceivingTask(item.Record,item.File.Id));
+                else if(!item.Ended)main.TransferAction(item.Record,item.File.Id,item.Queued || main.ReceivingTask(item.Record,item.File.Id));
             }catch(Exception error){if(IsDisposed||Disposing)main.FileReceiveStatus("任务未完成："+error.Message);else using(var notice=new NoticeDialog("任务未完成",error.Message))notice.ShowDialog(this);}
             if(!IsDisposed){localFileSignature = null; RefreshRows();}
         }
@@ -414,10 +435,11 @@ namespace FeiqLight
             }
             else if(!item.Record.Outgoing&&!item.Ended) {
                 bool receiving=main.ReceivingTask(item.Record,item.File.Id);
-                menu.Items.Add(receiving?"暂停并保留断点":"继续接收",null,delegate {RunTransferAction(item,receiving);});
+                bool pause = item.Queued || receiving;
+                menu.Items.Add(item.Queued?"暂停排队":receiving?"暂停并保留断点":"继续接收",null,delegate {RunTransferAction(item,pause);});
                 menu.Items.Add("取消接收并清理断点",null,async delegate {await RunTaskOperation(item,false);}).ForeColor=Theme.Danger;
                 menu.Items.Add("拒绝这批文件",null,async delegate {await RunTaskOperation(item,true);}).ForeColor=Theme.Danger;
-                menu.Items.Add("继续当前列表中的接收",null,delegate {foreach(Item pending in list.Items.Cast<Item>().Where(i=>!i.Record.Outgoing&&!i.Ended&&!main.ReceivingTask(i.Record,i.File.Id)).ToArray())if(!RunTransferAction(pending,false))break;});
+                menu.Items.Add("继续当前列表中的接收",null,delegate {foreach(Item pending in list.Items.Cast<Item>().Where(i=>!i.Record.Outgoing&&!i.Ended&&!i.Queued&&!main.ReceivingTask(i.Record,i.File.Id)).ToArray())if(!RunTransferAction(pending,false))break;});
                 menu.Items.Add("暂停当前列表中的接收",null,delegate {foreach(Item pending in list.Items.Cast<Item>().Where(i=>!i.Record.Outgoing&&!i.Ended).ToArray())if(!RunTransferAction(pending,true))break;});
             }
             else if(!item.Record.Outgoing&&item.State=="本机文件已删除"&&item.Record.PeerId!="browser-guests")menu.Items.Add("重新接收",null,delegate {RunTransferAction(item,false);});

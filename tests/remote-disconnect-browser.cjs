@@ -129,7 +129,8 @@ async function countRequest(page, pathname) {
     await inputPage.close();
 
     const racePage=await browser.newPage();
-    await racePage.goto(`http://127.0.0.1:${server.address().port}/#remote`);
+    await racePage.goto(`http://127.0.0.1:${server.address().port}/?gateway=test-gateway#remote`);
+    check('connection prompt also describes phone targets', (await racePage.locator('#login-desc').textContent()).includes('对方设备'));
     await connect(racePage,true);
     let releaseStatus;
     let statusEntered;
@@ -144,7 +145,10 @@ async function countRequest(page, pathname) {
     }, {times:1});
     const checking = racePage.evaluate(() => window.feiqCheck());
     await enteredStatus;
+    const logoutRequest=racePage.waitForRequest(request=>new URL(request.url()).pathname==='/api/logout');
     await racePage.evaluate(() => window.feiqStop());
+    const logoutHeaders=await (await logoutRequest).allHeaders();
+    check('logout forwards gateway, business token and cookie',logoutHeaders['x-fq-gateway']==='test-gateway' && logoutHeaders['x-fq-token'] && logoutHeaders.cookie.includes('fq_remote='+logoutHeaders['x-fq-token']));
     await connect(racePage);
     check('new paired session connects while previous status request is pending', await racePage.locator('#remote').isVisible());
     releaseStatus();

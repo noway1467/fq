@@ -46,11 +46,13 @@ namespace FeiqLight
                 string key=peer.DeviceId+":"+peer.Fingerprint+":"+body;
                 if(pendingReleases.ContainsKey(key))return;
                 if(pendingReleases.Count>=1024) {
-                    PendingRelease oldest=pendingReleases.Values.OrderBy(value=>value.CreatedAt).First();
+                    PendingRelease oldest=pendingReleases.Values.Where(value=>value.Body.StartsWith("stored:",StringComparison.Ordinal)).OrderBy(value=>value.CreatedAt).FirstOrDefault();
+                    if(oldest==null&&body.StartsWith("stored:",StringComparison.Ordinal))return;
+                    if(oldest==null)oldest=pendingReleases.Values.OrderBy(value=>value.CreatedAt).First();
                     RemoveReleases(value=>value==oldest);
                 }
                 item=new PendingRelease {Key=key,DeviceId=peer.DeviceId,Fingerprint=peer.Fingerprint,Body=body,CreatedAt=clock.Elapsed,
-                    PeerHint=new Peer {Endpoint=new IPEndPoint(peer.Endpoint.Address,peer.Endpoint.Port),DeviceId=peer.DeviceId,Fingerprint=peer.Fingerprint,
+                    PeerHint=peer.Endpoint==null?null:new Peer {Endpoint=new IPEndPoint(peer.Endpoint.Address,peer.Endpoint.Port),DeviceId=peer.DeviceId,Fingerprint=peer.Fingerprint,
                         Login=peer.Login,Nickname=peer.DisplayName}};
                 pendingReleases.Add(key,item);target=ReleaseTarget(item,true);
             }

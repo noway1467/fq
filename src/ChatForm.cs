@@ -446,7 +446,7 @@ namespace FeiqLight
             {
                 if (Clipboard.ContainsImage())
                 {
-                    if(attachments.Count>=20)throw new InvalidOperationException("一次最多 20 个文件，请先发送或移除附件。");
+                    if(attachments.Count>=network.Settings.BatchFileLimit)throw new InvalidOperationException("单批最多选择 "+network.Settings.BatchFileLimit+" 项，请先发送或移除附件。");
                     string folder = Path.Combine(store.Root, "pasted-images");
                     Directory.CreateDirectory(folder);
                     long used=Directory.GetFiles(folder).Sum(p=>new FileInfo(p).Length);
@@ -514,9 +514,9 @@ namespace FeiqLight
         {
             bool longText = MessageText.AsFile(editor.Text), show = attachments.Count > 0 || longText;
             queue.Visible = show;
-            float height = show ? 40 * DeviceDpi / 96F : 0;
+            float height=0;if(show)using(Graphics dc=Graphics.FromHwnd(IsHandleCreated?Handle:IntPtr.Zero))height=(float)Math.Round(40*dc.DpiY/96F);
             if (root.RowStyles[2].Height != height) { root.RowStyles[2].Height = height; ResizeComposer(); }
-            queued.Text = (longText ? "长文本将作为 TXT 附件发送  " : "") + String.Join("、", attachments.Select(Path.GetFileName));
+            queued.Text = (longText ? "长文本将作为 TXT 附件发送  " : "") + String.Join("、", attachments.Select(path=>{string name=Path.GetFileName(path.TrimEnd('\\','/'));return String.IsNullOrEmpty(name)?path:name;}));
         }
         private void SelectFiles(object sender, EventArgs e) { using (OpenFileDialog dialog = new OpenFileDialog { Title = "发送文件", Multiselect = true, CheckFileExists = true }) if (dialog.ShowDialog(this) == DialogResult.OK) QueueFiles(dialog.FileNames); }
         private void ShowEmoji(object sender, EventArgs e)
@@ -619,7 +619,7 @@ namespace FeiqLight
         private async Task ReceiveAsync(ReceivedFile selected, bool automatic)
         {
             if (receiving != null || IsDisposed || selected.OfferCanceled || selected.Rejected || selected.CancelRequested) return;
-            if (!main.InvokeRequired && SynchronizationContext.Current == null) SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+            if (!main.InvokeRequired && !(SynchronizationContext.Current is WindowsFormsSynchronizationContext)) SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
             selected.AutomaticPending = false; selected.Status = "接收中"; files.SelectedItem = selected; pauseRequested = false;
             CancellationTokenSource cancel = new CancellationTokenSource(); receiving = cancel; activeFile = selected;
             var finished = new TaskCompletionSource<bool>(); receivingFinished = finished;
@@ -642,8 +642,7 @@ namespace FeiqLight
                 selected.Status = "已保存";
                 selected.Record.LocalFiles = selected.Record.GetLocalFiles().Concat(new[] { saved }).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
                 FileState(selected, 100, "已保存", saved);
-                int remaining=files.Items.Cast<ReceivedFile>().Count(f=>f.Packet==selected.Packet&&f!=selected);
-                selected.Record.State=selected.OfferCanceled&&selected.Record.Transfers.Any(f=>String.IsNullOrEmpty(f.LocalPath)&&f.Status=="对方已取消发送")?"对方已取消发送":remaining==0?"已保存":"已接收 "+selected.Record.GetLocalFiles().Length+" / "+(selected.Record.GetLocalFiles().Length+remaining);
+                selected.Record.State=ReceivedBatchStatus(selected.Record.Transfers);
                 // 完成状态与本地附件回写原邀请，不另造一条聊天消息或重复媒体卡片。
                 main.TrySave(selected.Record); history.Delivery(selected.Record);
                 files.SelectedIndex=-1;files.Items.Remove(selected); if (files.Items.Count > 0) files.SelectedIndex = 0;
@@ -682,17 +681,18 @@ namespace FeiqLight
                 if (!IsDisposed) main.ReceiveAutomatically();
             }
         }
+        internal static string ReceivedBatchStatus(FileTransferState[] transfers) {
+            var files=transfers.GroupBy(file=>file.Id).Select(group=>group.First()).ToArray();
+            int saved=files.Count(file=>file.Status=="已保存"&&!String.IsNullOrEmpty(file.LocalPath));
+            int deleted=files.Count(file=>file.Status=="本机文件已删除"||file.SavedBefore&&String.IsNullOrEmpty(file.LocalPath));
+            int refused=files.Count(file=>file.Status=="已拒绝"),canceled=files.Count(file=>file.Status=="对方已取消发送");
+            if(saved==files.Length)return "已保存";
+            return "已接收 "+(saved+deleted)+" / "+files.Length+(deleted>0?" · 本机已删除 "+deleted:"")+(refused>0?" · 已拒绝 "+refused:"")+(canceled>0?" · 对方已取消发送 "+canceled:"");
+        }
         private void DeletePartials(ReceivedFile item)
         {
-            var paths = new HashSet<string>(item.PartialPaths, StringComparer.OrdinalIgnoreCase);
-            string destination = SendBatch.DestinationPath(network.Settings.ReceiveFolder, item.File);
-            paths.Add(LanService.PartialPath(peer, item.Packet, item.File, destination));
-            foreach (string part in paths)
-            {
-                string root;
-                if (!item.PartialRoots.TryGetValue(part, out root)) root = network.Settings.ReceiveFolder;
-                ReceiveStorage.DeletePartialAndEmptyParents(root, part, item.File.RelativePath);
-            }
+            foreach(string root in item.PartialRoots.Values.Concat(new[]{network.Settings.ReceiveFolder}).Distinct(StringComparer.OrdinalIgnoreCase))
+                LanService.DiscardPartial(peer,item.Packet,item.File,root,item.PartialPaths.Where(part=>item.PartialRoots.ContainsKey(part)&&String.Equals(root,item.PartialRoots[part],StringComparison.OrdinalIgnoreCase)));
         }
         internal void OfferCanceled(long packet)
         {
@@ -727,6 +727,6 @@ namespace FeiqLight
             main.TrackTransfer(item.Record);
             history.Delivery(item.Record);
         }
-        protected override void Dispose(bool disposing) { if (disposing && !IsDisposed) { Theme.Changed -= ApplyComposerColors; ClearPastedImages(); SaveDraft(); draftTimer.Dispose(); storageTimer.Dispose(); headTips.Dispose(); if (emojiPicker != null) emojiPicker.Dispose(); if (chatMenu != null) chatMenu.Dispose(); if (receiving != null) receiving.Cancel(); files.Dispose(); fileStatus.Dispose(); if (avatar != null && avatar.Image != null) avatar.Image.Dispose(); } base.Dispose(disposing); if(disposing&&chatFont!=null){chatFont.Dispose();chatFont=null;} }
+        protected override void Dispose(bool disposing) { if (disposing && !IsDisposed) { StopSendQueue();Theme.Changed -= ApplyComposerColors; ClearPastedImages(); SaveDraft(); draftTimer.Dispose(); storageTimer.Dispose(); headTips.Dispose(); if (emojiPicker != null) emojiPicker.Dispose(); if (chatMenu != null) chatMenu.Dispose(); if (receiving != null) receiving.Cancel(); files.Dispose(); fileStatus.Dispose(); if (avatar != null && avatar.Image != null) avatar.Image.Dispose(); } base.Dispose(disposing); if(disposing&&chatFont!=null){chatFont.Dispose();chatFont=null;} }
     }
 }

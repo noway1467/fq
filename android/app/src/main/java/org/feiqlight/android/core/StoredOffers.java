@@ -7,6 +7,7 @@ import java.util.*;
 final class StoredOffers {
     private StoredOffers() { }
     private static final Object storedOffersGate=new Object();
+    static final Object writer=new Object();
     static final int OFFER_STATES_MARKER=0x46515331;
     static final class StoredOfferState {
         final String state,messageState;
@@ -80,13 +81,14 @@ final class StoredOffers {
         }
     }
 
-    static IOException write(File saved, byte[] contents) throws IOException {
-        synchronized (storedOffersGate) {
+    static IOException write(File saved, byte[] contents,long coveredLength) throws IOException {
+        synchronized (writer) {
             SecureIdentity.atomic(saved, contents);
             File journal=completionFile(saved.getParentFile());
             // 快照原子提交后才清日志；在这两步之间崩溃，恢复时重放相同记录仍是安全的。
             try {
-                if(journal.isFile()&&journal.length()>0)try(FileOutputStream output=new FileOutputStream(journal)){output.getFD().sync();}
+                synchronized(storedOffersGate){if(coveredLength>0&&journal.isFile()&&journal.length()==coveredLength)
+                    try(FileOutputStream output=new FileOutputStream(journal)){output.getFD().sync();}}
             }catch(IOException error){return error;}
             return null;
         }
@@ -112,7 +114,7 @@ final class StoredOffers {
     static void cancel(File root,String peerId,Collection<Long> packets)throws IOException {
         if(packets.isEmpty())return;
         File saved=new File(root,"transfer-offers.dat");Set<Long> selectedPackets=new HashSet<>(packets);
-        synchronized(storedOffersGate){
+        synchronized(writer){
             if(!saved.isFile())return;if(saved.length()>64*1024*1024)throw new IOException("文件任务记录过大");
             byte[] bytes=Files.readAllBytes(saved.toPath());List<StoredOfferSpan> spans=new ArrayList<>();int format,count,metadataStart;Map<String,StoredOfferState> states;
             Map<String,Completion> completed=readCompletions(root);

@@ -151,6 +151,18 @@ namespace FeiqLight.Tests
             selectedTest = args.Length > 2 ? args[2] : null;
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
             Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
+            Run("准备头像、取消热区和手动重发边界",()=>{
+                var failedRecord=new ChatRecord{Outgoing=true,State="发送失败"};Check(failedRecord.CanRetryManually,"发送失败没有手动重发入口");
+                failedRecord.State="已取消发送";Check(!failedRecord.CanRetryManually,"取消消息不应显示重发入口");
+                foreach(bool dark in new[]{false,true})using(var host=new Form{ClientSize=new Size(620,360)})using(var history=new BubbleHistory{Dock=DockStyle.Fill}) {
+                    Theme.Configure(dark,"blue");host.Controls.Add(history);host.Show();history.SetAvatars("peer","default","me","default");
+                    history.SetPreparations(new[]{new BubbleHistory.Preparation{Name="中文 English.txt",Title="正在准备",Status="计算摘要",Cancel=()=>{}}},true);
+                    history.Refresh();Application.DoEvents();var hits=(List<Tuple<Rectangle,Action>>)Field(history,"preparationCancelHits");Check(hits.Count==1,"缺少准备取消命中区");
+                    Check(((List<Tuple<Rectangle,bool>>)Field(history,"avatarHits")).Any(entry=>entry.Item2),"准备气泡缺少自己的头像");
+                    using(var bitmap=new Bitmap(history.Width,history.Height)){history.DrawToBitmap(bitmap,history.ClientRectangle);bitmap.Save(Path.Combine(output,"groupA-preparation-"+dark+".png"));}
+                    history.SetPreparations(new BubbleHistory.Preparation[0],false);history.Refresh();Check(hits.Count==0,"准备结束残留取消命中区");
+                }
+            });
             Run("媒体传输进度：等待、续传、校验与重收不丢百分比", MediaProgressStages);
             Run("媒体外部移走与恢复：卡片高度、缩略图清理、阅读锚点与占位路径", MissingMediaLayoutRegression);
             Run("早到取消不触发接收，切网清理重收覆盖",()=>{

@@ -292,16 +292,8 @@ final class LanNetwork implements LanNode.SocketBinding {
     }
     private IOException blocked(IOException cause) { return new IOException("局域网直连被系统限制，请检查 VPN 的允许局域网/应用排除与阻止非 VPN 连接设置。",cause); }
     @Override public synchronized Collection<InetAddress> broadcasts() throws IOException {
-        Network network=select();
-        if(network==null) return cachedLocal?cachedLocalBroadcasts:Collections.emptyList();
-        LinkProperties links=cachedLinks; if(links==null) throw new IOException("局域网已切换，请稍后刷新");
-        Set<InetAddress> result=new LinkedHashSet<>();
-        for(LinkAddress link:links.getLinkAddresses()) {
-            if(!(link.getAddress() instanceof Inet4Address)) continue;
-            InetAddress broadcast=broadcastAddress((Inet4Address)link.getAddress(),link.getPrefixLength(),1);
-            if(broadcast!=null) result.add(broadcast);
-        }
-        return new ArrayList<>(result);
+        select();
+        return cachedLocalBroadcasts;
     }
     @Override public synchronized String description()throws IOException{
         Network network=select();List<String> addresses=new ArrayList<>();

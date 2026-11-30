@@ -18,6 +18,17 @@ import static org.robolectric.Shadows.shadowOf;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=35,qualifiers="w800dp-h360dp-land")
 public final class RemoteActivityTest {
+    @Test public void missingBrowserDoesNotLaunchRemoteWebView() {
+        org.robolectric.android.controller.ServiceController<ChatService> service=Robolectric.buildService(ChatService.class).create();
+        shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(new ComponentName(service.get(),ChatService.class),service.get().onBind(new Intent()));
+        try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity activity=controller.get();shadowOf(activity.getApplication()).checkActivities(true);
+            Intent intent=ChatService.toolIntent(activity,Uri.parse("http://127.0.0.1:2426/#share"),"peer","share",false);
+            activity.launchTool(intent);
+            assertNull(shadowOf(activity).getNextStartedActivity());
+            assertEquals("设备没有可用的浏览器，无法打开共享文件夹",org.robolectric.shadows.ShadowToast.getTextOfLatestToast());
+        } finally {service.destroy();}
+    }
     @Test public void onlyAcceptsExplicitIpv4RemoteTargets(){
         assertFalse(RemoteActivity.validTarget(Uri.parse("http://192.168.1.5:2426/#remote")));
         assertTrue(RemoteActivity.validTarget(Uri.parse("http://127.0.0.1:2426/#remote")));

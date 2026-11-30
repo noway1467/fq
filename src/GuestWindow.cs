@@ -407,8 +407,9 @@ namespace FeiqLight
             copyReset.Tick += delegate { copyReset.Stop(); if (!IsDisposed) copy.Text = "复制链接"; };
             timer.Tick += delegate
             {
-                if (session != null && !session.Active) { Stop(); SetState("本次临时传输已到期结束", false); }
-                else if (session != null) { SetState(StateText(), false); UpdateActions(); }
+                GuestTransfer current = session;
+                if (current != null && !current.Active) { current.End(GuestTransfer.StopReason.Expired); FinishSession(current); }
+                else if (current != null) { SetState(StateText(), false); UpdateActions(); }
             };
             timer.Start();
 
@@ -972,14 +973,15 @@ namespace FeiqLight
                 ReloadAddresses();
                 if (addressPicker.SelectedItem == null) throw new IOException("没有可用的局域网，请先连接 Wi-Fi、热点或以太网。");
                 SaveLifetime();
-                session = new GuestTransfer(files.Items.Cast<ShareEntry>().Select(e => new SendBatch.Item{Path=e.FullPath,Relative=e.Relative}), network.Settings.ReceiveFolder, upload.Checked, network.LoopbackOnly, network.Settings.GuestLifetimeMinutes, allowText.Checked);
-                session.Received = (path, name) => main.Ui(() =>
+                GuestTransfer current = new GuestTransfer(files.Items.Cast<ShareEntry>().Select(e => new SendBatch.Item{Path=e.FullPath,Relative=e.Relative}), network.Settings.ReceiveFolder, upload.Checked, network.LoopbackOnly, network.Settings.GuestLifetimeMinutes, allowText.Checked);
+                session = current;
+                current.Received = (path, name) => main.Ui(() =>
                 {
                     if (!IsDisposed) hasReceivedFiles = true;
                     main.GuestReceived(path, name);
                     if (!IsDisposed)
                     {
-                        if (session != null && session.Active) SetState(StateText(), false);
+                        if (session == current && current.Active) SetState(StateText(), false);
                         UpdateActions();
                     }
                 });
@@ -1027,17 +1029,21 @@ namespace FeiqLight
 
         internal void Stop()
         {
+            GuestTransfer current=session;
+            if(current!=null){current.End(GuestTransfer.StopReason.Manual);FinishSession(current);}
+            else {ReloadAddresses();UpdateActions();}
+        }
+        private void FinishSession(GuestTransfer ended)
+        {
+            if(IsDisposed || Disposing || session!=ended || !ended.CleanupComplete)return;
+            session=null;
             if(textWindow!=null){textWindow.ClearAndClose();textWindow=null;}
             copyReset.Stop();
             copy.Text = "复制链接";
-            if (session != null)
-            {
-                if (session.SavedFiles.Length > 0) hasReceivedFiles = true;
-                session.Dispose();
-                SetState(session.CleanupError ?? "临时传输已结束，完整文件已保留", session.CleanupError != null);
-                session = null;
-                allowText.Checked = false;
-            }
+            if (ended.SavedFiles.Length > 0) hasReceivedFiles = true;
+            string message=ended.EndReason==GuestTransfer.StopReason.Network ? "网络已切换，本次临时传输已结束" : ended.EndReason==GuestTransfer.StopReason.Expired ? "本次临时传输已到期结束" : "临时传输已结束，完整文件已保留";
+            SetState(ended.CleanupError ?? message, ended.CleanupError != null);
+            allowText.Checked = false;
             ReloadAddresses();
             UpdateActions();
         }
@@ -1051,7 +1057,9 @@ namespace FeiqLight
         private void CloseNetworkSession()
         {
             GuestTransfer current=session;
-            if(current!=null)current.Dispose();
+            if(current==null){main.Ui(()=>{if(!IsDisposed&&!Disposing&&session==null)ReloadAddresses();});return;}
+            current.End(GuestTransfer.StopReason.Network);
+            main.Ui(()=>FinishSession(current));
         }
 
         protected override void OnLoad(EventArgs e)

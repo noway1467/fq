@@ -144,6 +144,7 @@ namespace FeiqLight
     }
     public static class ReceiveStorage
     {
+        internal static readonly HashSet<string> ActivePartials=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public static string Folder(string value)
         {
             if (String.IsNullOrWhiteSpace(value)) throw new ArgumentException("请选择文件保存文件夹。");
@@ -224,9 +225,12 @@ namespace FeiqLight
                         if (name.Length != 75 || !name.StartsWith(".feiq-", StringComparison.Ordinal) || !name.EndsWith(".part", StringComparison.Ordinal) ||
                             name.Substring(6, 64).Any(c => !Uri.IsHexDigit(c)) || File.GetLastWriteTimeUtc(path) >= utcNow.AddHours(-24)) continue;
                         // 活跃接收持有独占句柄；占用、权限不足或并发变更均留给下一次清理。
-                        using (FileStream probe = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None)) { }
-                        if (File.GetLastWriteTimeUtc(path) >= utcNow.AddHours(-24)) continue;
-                        File.Delete(path); removed++;
+                        lock(ActivePartials){
+                            if(ActivePartials.Contains(path))continue;
+                            using (FileStream probe = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None)) { }
+                            if (File.GetLastWriteTimeUtc(path) >= utcNow.AddHours(-24)) continue;
+                            File.Delete(path); removed++;
+                        }
                     }
                     catch (IOException) { }
                     catch (UnauthorizedAccessException) { }
@@ -278,6 +282,7 @@ namespace FeiqLight
         public DateTime LastSeen;
         // 在线复核只用单调时钟和连续未回应的单播探测数；改系统时间或休眠恢复不会造成长期假在线或集体掉线。
         internal TimeSpan Seen, Probed; internal int Misses;
+        internal TimeSpan? NextSync;
         public override string ToString() { return Nickname; }
     }
     public sealed class TransferProgress
@@ -322,8 +327,10 @@ namespace FeiqLight
         public string Error { get; set; }
         // 曾经保存过又删除本机文件；重新接收遇到邀请失效时据此恢复「本机文件已删除」，不改写成对方取消。
         public bool SavedBefore { get; set; }
+        internal FileTransferState Copy() { return (FileTransferState)MemberwiseClone(); }
         internal void MarkCurrent() { Session=currentSession; }
         internal static bool MovingBytes(string state) { return state == "发送中" || state == ReplaySending || (state ?? "").StartsWith("接收中", StringComparison.Ordinal); }
+        internal static bool OutgoingEnded(string state) { return state=="对方已校验保存"||state=="已发送（非保存确认）"||state=="已取消发送"||state=="对方已拒绝"||state=="设备信任已撤销，已停止发送"; }
         internal static bool Finishing(string state) { return state == AwaitingSave || state == ReplayAwaitingSave || state == "正在校验" || state == "正在核验" || (state ?? "").StartsWith("保存中", StringComparison.Ordinal); }
         internal static bool ActiveStage(string state) { return MovingBytes(state) || Finishing(state) || state == "排队中" || (state ?? "").StartsWith("连接中", StringComparison.Ordinal); }
         internal static bool ShowsPercent(string state, int percent) { return percent > 0 || ActiveStage(state) || state == "等待对方接收" || (state ?? "").StartsWith("待接收", StringComparison.Ordinal) || state == "已暂停"; }
@@ -353,6 +360,8 @@ namespace FeiqLight
     }
     public sealed class ChatRecord
     {
+        internal volatile bool RetryInvalidated=false;
+        internal bool CanRetryManually {get {string state=State??"";return Outgoing&&!state.Contains("取消")&&(state.Contains("未确认")||state=="发送失败");}}
         public long Packet { get; set; }
         public string PeerId { get; set; }
         public string Sender { get; set; }
@@ -366,6 +375,13 @@ namespace FeiqLight
         public string[] AttachmentNames { get; set; }
         public FileTransferState[] Transfers { get; set; }
         public bool Deleted { get; set; }
+        internal ChatRecord Snapshot() {
+            ChatRecord copy=(ChatRecord)MemberwiseClone();
+            if(Transfers!=null)copy.Transfers=Transfers.Select(file=>file.Copy()).ToArray();
+            if(LocalFiles!=null)copy.LocalFiles=(string[])LocalFiles.Clone();
+            if(AttachmentNames!=null)copy.AttachmentNames=(string[])AttachmentNames.Clone();
+            return copy;
+        }
         [ScriptIgnore] internal bool HasReceivedAttachments { get { return !Outgoing && ((Transfers != null && Transfers.Length > 0) || HasAttachments || GetLocalFiles().Length > 0); } }
         public string DisplayText()
         {
@@ -392,7 +408,7 @@ namespace FeiqLight
         }
         public string[] GetLocalFiles()
         {
-            if (LocalFiles != null) return LocalFiles.Where(p => !String.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (LocalFiles != null) return LocalFiles.Where(p => !String.IsNullOrWhiteSpace(p)).ToArray();
             // 兼容旧版由本机生成的接收完成记录；普通聊天中的路径不当作附件。
             if (!Outgoing && Sender == "文件" && State == "已保存" && (Text ?? "").StartsWith("已保存：")) return new[] { Text.Substring(4) };
             return new string[0];

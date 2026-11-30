@@ -32,12 +32,18 @@ namespace FeiqLight
         }
         private void OnTransportRevoked(string fingerprint)
         {
+            var clients=new HashSet<TcpClient>();
+            var signals=new List<ManualResetEventSlim>();
+            var deliveries=new List<ChatRecord>();
+            var transfers=new List<Tuple<ChatRecord,int,int>>();
+            lock(offerWriter){
+            bool removed=false;
             lock(gate)
             {
                 RemoveReleases(item=>item.Fingerprint==fingerprint);
                 foreach(TcpClient client in connectionFingerprints.Where(item=>item.Value==fingerprint).Select(item=>item.Key).ToArray())
                 {
-                    client.Close();
+                    clients.Add(client);
                     connections.Remove(client);
                     probeSockets.Remove(client);
                     connectionFingerprints.Remove(client);
@@ -46,20 +52,38 @@ namespace FeiqLight
                 {
                     ReverseRequest request=reverseRequests[ticket];
                     reverseRequests.Remove(ticket);
-                    request.Direct.Close();
+                    clients.Add(request.Direct);
                     connections.Remove(request.Direct);
-                    if(request.Client!=null){request.Client.Close();connections.Remove(request.Client);}
-                    request.Ready.Set();
+                    if(request.Client!=null){clients.Add(request.Client);connections.Remove(request.Client);}
+                    signals.Add(request.Ready);
                 }
                 foreach(PendingDownload download in pendingDownloads.Where(item=>item.Fingerprint==fingerprint))
                 {
-                    if(download.DirectClient!=null)download.DirectClient.Close();
-                    if(download.PushedClient!=null)download.PushedClient.Close();
-                    download.Ready.Set();
+                    if(download.DirectClient!=null)clients.Add(download.DirectClient);
+                    if(download.PushedClient!=null)clients.Add(download.PushedClient);
+                    signals.Add(download.Ready);
                 }
-                foreach(Offer offer in offers.Values.Where(item=>item.Fingerprint==fingerprint))
-                    foreach(TcpClient client in offer.ActiveClients)client.Close();
+                foreach(Pending item in pending.Values.Where(item=>item.Fingerprint==fingerprint).ToArray()) {
+                    item.Canceled=true;pending.Remove(item.Record.Packet);
+                    if(item.ConnectingClient!=null){clients.Add(item.ConnectingClient);item.ConnectingClient=null;}
+                    item.Record.State="设备信任已撤销，未确认送达";deliveries.Add(item.Record.Snapshot());
+                }
+                foreach(var entry in offers.Where(item=>item.Value.Fingerprint==fingerprint).ToArray()) {
+                    Offer offer=entry.Value;offer.Canceled=true;offer.ProgressVersion++;clients.UnionWith(offer.ActiveClients);
+                    offer.ActiveClients.Clear();offer.ActiveStreams.Clear();offers.Remove(entry.Key);removed=true;
+                    if(IsOfferCompleted(offer))continue;
+                    offer.TransferState="设备信任已撤销，已停止发送";
+                    transfers.Add(Tuple.Create(offer.Record.Snapshot(),offer.FileId,offer.Percent));
+                }
             }
+            foreach(var client in clients)client.Close();
+            foreach(var signal in signals)signal.Set();
+            if(removed)try{SaveOffers();}catch(IOException error){Report("信任已撤销，邀请快照清理失败："+error.Message);}
+                catch(UnauthorizedAccessException error){Report("信任已撤销，邀请快照清理失败："+error.Message);}
+            }
+            foreach(var record in deliveries)NotifyDelivery(record);
+            var handler=TransferChanged;
+            if(handler!=null&&!disposed)foreach(var entry in transfers)handler(entry.Item1,entry.Item2,entry.Item3,"设备信任已撤销，已停止发送",0);
         }
 
         private bool HasPendingFor(string targetDeviceId, string targetFingerprint)
@@ -71,16 +95,27 @@ namespace FeiqLight
                     || pendingDownloads.Any(pd => !pd.RequireTrust && pd.Claimed == 0 && pd.DeviceId == targetDeviceId && pd.Fingerprint == targetFingerprint);
             }
         }
-        private void ScheduleSync(Peer peer,bool movedCandidate=false)
+        private readonly SemaphoreSlim idleSyncSlots=new SemaphoreSlim(2,2);
+        private readonly HashSet<string> queuedIdleSync=new HashSet<string>();
+        private void ScheduleSync(Peer peer,bool movedCandidate=false,bool idle=false)
         {
             if (disposed || tcp == null || Security == null || peer == null || peer.DeviceId == null || peer.Fingerprint == null) return;
             string key = movedCandidate?peer.DeviceId+":candidate":peer.DeviceId;
-            lock (gate) { if (!activeSyncPeers.Add(key)) return; }
-            Task.Run(() =>
+            int epoch;
+            lock(gate){if(activeSyncPeers.Contains(key)||!(idle?queuedIdleSync:activeSyncPeers).Add(key))return;epoch=transportEpoch;}
+            Task.Run(async () =>
             {
-                probeConcurrency.Wait();
-                try { SyncPeer(peer); }
-                finally { probeConcurrency.Release(); lock (gate) activeSyncPeers.Remove(key); }
+                SemaphoreSlim lane=idle?idleSyncSlots:probeConcurrency;await lane.WaitAsync().ConfigureAwait(false);
+                bool claimed=!idle;
+                try {
+                    lock(gate){
+                        if(disposed||transportEpoch!=epoch)return;
+                        if(idle){if(!peer.Online||!IdleSyncDue(peer,clock.Elapsed)||!activeSyncPeers.Add(key))return;claimed=true;}
+                        Peer known=idle?peer:peers.Values.FirstOrDefault(value=>value.DeviceId==peer.DeviceId&&value.Endpoint.Equals(peer.Endpoint));
+                        if(known!=null&&!movedCandidate)known.NextSync=clock.Elapsed+TimeSpan.FromSeconds(known.NextSync.HasValue?3:1+(peer.DeviceId.GetHashCode()&Int32.MaxValue)%3);
+                    }
+                    SyncPeer(peer);
+                } finally {lock(gate){if(claimed)activeSyncPeers.Remove(key);if(idle)queuedIdleSync.Remove(key);}lane.Release();}
             });
         }
         private void SyncPeer(Peer peer)
@@ -207,11 +242,10 @@ namespace FeiqLight
                     if(item.Delivered||item.Canceled||Interlocked.CompareExchange(ref item.Transmitting,1,0)!=0)return;
                     try {
                         if(item.Delivered||item.Canceled)return;
-                        SaveOffers();
                         lock(gate){Pending active;if(item.Canceled||item.Delivered||!pending.TryGetValue(item.Record.Packet,out active)||active!=item)return;}
                         SecureIdentity.WriteText(stream,"M\n"+Port);SecureIdentity.WriteFrame(stream,item.Bytes);
                         if(SecureIdentity.ReadText(stream,1024)!="OK")throw new IOException("对方未接受消息或未完成配对。");
-                        lock(gate){
+                        lock(offerWriter)lock(gate){
                             Pending active;
                             if(item.Canceled||!pending.TryGetValue(item.Record.Packet,out active)||active!=item)return;
                             item.Delivered=true;
@@ -220,7 +254,7 @@ namespace FeiqLight
                         }
                         Upsert(remote,item.Endpoint,true);
                         Complete(item.Record,"已送达");
-                        if(item.Record.HasAttachments)try{SaveOffers();}catch(IOException){}
+                        if(item.Record.HasAttachments)ScheduleDeliverySnapshot();
                         if(item.Record.HasAttachments&&!disposed&&item.Peer!=null) {
                             Task.Delay(300).ContinueWith(_=>ScheduleSync(item.Peer),TaskScheduler.Default);
                             Task.Delay(1200).ContinueWith(_=>ScheduleSync(item.Peer),TaskScheduler.Default);
@@ -309,13 +343,11 @@ namespace FeiqLight
                                     if(item.Delivered||item.Canceled||!pending.TryGetValue(item.Record.Packet,out current)||current!=item
                                         ||!Security.IsTrusted(item.DeviceId,item.Fingerprint))continue;
                                 }
-                                SaveOffers();
-                                lock(gate){Pending current;if(item.Delivered||item.Canceled||!pending.TryGetValue(item.Record.Packet,out current)||current!=item)continue;}
                                 SecureIdentity.WriteText(stream,"M");
                                 SecureIdentity.WriteFrame(stream,item.Bytes);
                                 if(SecureIdentity.ReadText(stream,1024)=="OK") {
                                     TcpClient connecting;bool delivered=false;
-                                    lock(gate){
+                                    lock(offerWriter)lock(gate){
                                         Pending active;
                                         if(!item.Canceled&&pending.TryGetValue(item.Record.Packet,out active)&&active==item){
                                             item.Delivered=true;
@@ -330,7 +362,7 @@ namespace FeiqLight
                                     if(connecting!=null)try{connecting.Close();}catch{}
                                     if(!delivered)continue;
                                     Complete(item.Record,"已送达");
-                                    if(item.Record.HasAttachments)try{SaveOffers();}catch(IOException){}
+                                    if(item.Record.HasAttachments)ScheduleDeliverySnapshot();
                                     if(item.Record.HasAttachments&&!disposed&&item.Peer!=null) {
                                         Task.Delay(300).ContinueWith(_=>ScheduleSync(item.Peer),TaskScheduler.Default);
                                         Task.Delay(1200).ContinueWith(_=>ScheduleSync(item.Peer),TaskScheduler.Default);
@@ -447,19 +479,7 @@ namespace FeiqLight
             }
         }
         public string ForgetSecurity(Peer peer){
-            try{
-                return Security.Forget(peer.DeviceId);
-            }
-            finally{
-                lock(gate){
-                    foreach(Pending item in pending.Values.Where(p=>p.DeviceId==peer.DeviceId).ToList()){
-                        pending.Remove(item.Record.Packet);
-                        Complete(item.Record,"设备信任已撤销，未确认送达");
-                    }
-                    foreach(string key in offers.Where(o=>o.Value.DeviceId==peer.DeviceId).Select(o=>o.Key).ToList())offers.Remove(key);
-                    SaveOffers();
-                }
-            }
+            return Security.Forget(peer.DeviceId);
         }
         private Packet AuthenticateSecureClient(SslStream stream,string id,string fingerprint,string name,bool sync=false,bool requireTrust=false)
         {

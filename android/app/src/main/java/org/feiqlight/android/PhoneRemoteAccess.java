@@ -42,7 +42,14 @@ final class PhoneRemoteAccess implements AutoCloseable {
         this.context=context.getApplicationContext();this.backend=backend;this.security=security;pairings=new ToolsPairings(context);http=new ToolsHttp(port,loopback,this::handle,security,binding);
         if(security!=null)security.observeRevocation(revoked);
     }
-    private void revoke(String value){synchronized(gate){if(!java.util.Objects.equals(value,fingerprint))return;token="";epoch++;pending=false;http.disconnectRemoteClients();}backend.disconnected();}
+    private void revoke(String value){
+        synchronized(gate){
+            try{pairings.forgetFingerprint(value);}catch(IOException error){android.util.Log.e("PhoneRemoteAccess","清除已撤信设备的配对失败",error);}
+            if(!java.util.Objects.equals(value,fingerprint)||(!pending && token.isEmpty()))return;
+            token="";fingerprint=null;epoch++;pending=false;http.disconnectRemoteClients();
+        }
+        backend.disconnected();
+    }
     static int portFor(int chatPort){return chatPort>=65534?chatPort-2:chatPort+2;}
     int port(){return http.port();}
     String code(){synchronized(gate){return closed?"已停止":codeUsed||System.nanoTime()-created>600000000000L?"等待已配对设备":code;}}

@@ -177,6 +177,16 @@ public final class MainActivity extends Activity implements ChatService.Observer
     private android.window.OnBackInvokedCallback backCallback;
     private ConversationAdapter adapter;
     private final java.util.concurrent.ExecutorService avatarLoader=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final java.util.concurrent.ExecutorService fileQueries=java.util.concurrent.Executors.newSingleThreadExecutor();
+    private long fileClick,folderRequest,wallpaperRequest;
+    private <T> void readFile(java.util.concurrent.Callable<T> read,java.util.function.BooleanSupplier relevant,java.util.function.Consumer<T> ready) {
+        if(isDestroyed()||isFinishing()||fileQueries.isShutdown())return;
+        ChatService source=service;int page=editorGeneration;String peer=selected;
+        Dialog owner=tasksDialog!=null&&tasksDialog.isShowing()?tasksDialog:historyDialog!=null&&historyDialog.isShowing()?historyDialog:null;
+        java.util.function.BooleanSupplier current=()->!isDestroyed()&&!isFinishing()&&service==source&&page==editorGeneration&&Objects.equals(selected,peer)&&(owner==null||owner.isShowing())&&relevant.getAsBoolean();
+        fileQueries.execute(()->{try{T result=read.call();runOnUiThread(()->{if(current.getAsBoolean())ready.accept(result);});}
+            catch(Exception failure){runOnUiThread(()->{if(current.getAsBoolean())error("文件操作未完成："+failure.getMessage());});}});
+    }
     private AvatarSelection avatarSelection, avatarImageRequest;
     private int avatarImageRevision;
     private boolean selectingMessages;
@@ -257,6 +267,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         if(guestTextDialog!=null)guestTextDialog.dismiss();
         if(tasksDialog!=null)tasksDialog.dismiss();
         avatarLoader.shutdownNow();
+        fileQueries.shutdownNow();
         avatarImageRequest=null;
         if(avatarSelection!=null&&avatarSelection.dialog!=null)avatarSelection.dialog.dismiss();
         if(media!=null) media.close();
@@ -1087,6 +1098,9 @@ public final class MainActivity extends Activity implements ChatService.Observer
                     int width=Math.min(dp(solo?280:260),maxWidth-(solo?mediaInset*2+tail:dp(35)));
                     int[] box=mediaBox(original[0],original[1],width,dp(solo?320:240),dp(solo?148:120),dp(solo?100:76),
                             density);
+                    int badgeBand=0;
+                    if(solo){android.text.TextPaint paint=new android.text.TextPaint(Paint.ANTI_ALIAS_FLAG);paint.setTextSize(android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,11,getResources().getDisplayMetrics()));
+                        badgeBand=dp(10)+paint.getFontMetricsInt(null);box[1]=Math.max(box[1],2*badgeBand+dp(48));}
                     float round=dp(solo?12:10),sharp=dp(4);float[] corners={round,round,round,round};
                     if(solo)corners=m.outgoing?new float[]{round,groupFirst?round:sharp,sharp,
                             round}:new float[]{groupFirst?round:sharp,round,round,sharp};
@@ -1094,6 +1108,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
                     FrameLayout frame=media.thumbnail(uri,f.name,new MediaPreview.Look(box[0],box[1],corners,blend(INK,
                             back,DARK?.14f:.07f),MUTED,DARK?0x24ffffff:0x14000000),()->openFile(uri,f.name,false),
                             actions);
+                    if(solo)((MediaPreview.Picture)frame.getChildAt(0)).reserveBadges(badgeBand);
                     LinearLayout.LayoutParams layout=new LinearLayout.LayoutParams(box[0],box[1]);
                     layout.topMargin=gap;
                     bubble.addView(frame,layout);
@@ -1141,7 +1156,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
             if(retryRow) {
                 TextView retry=text("发送未确认 · 点击重试",13,BLUE);retry.setPadding(0,dp(8),0,dp(8));bubble.addView(retry);
                 retry.setOnClickListener(v->{
-                    if(!m.files.isEmpty()){error("文件邀请重发请重新选择原文件，避免发送已过期的缓存");return;}
+                    if(conversation==null||service==null)return;
                     final LanNode.Peer retryPeer=conversation.peer; final int retryGeneration=editorGeneration;
                     confirm("重新发送","将更新原消息，不新增气泡；对方旧版客户端可能无法长期去重。","重新发送",()->{
                         if(service==null||retryGeneration!=editorGeneration||!selected.equals(retryPeer.id()))return;
@@ -1169,7 +1184,8 @@ public final class MainActivity extends Activity implements ChatService.Observer
                 stamp.setBackground(new android.graphics.drawable.InsetDrawable(shape(0x73000000,10),reach,reach,near,
                         near));
                 stamp.setPadding(reach+dp(7),reach+dp(2),near+dp(7),near+dp(2));
-                stamp.setMaxWidth(soloFrame.getLayoutParams().width);
+                int frameWidth=soloFrame.getLayoutParams().width;
+                stamp.setMaxWidth(MediaPreview.video(m.files.get(0).name)?frameWidth*3/5:frameWidth);
                 soloFrame.addView(stamp,new FrameLayout.LayoutParams(-2,-2,Gravity.BOTTOM|Gravity.END));
             } else {
                 stamp.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
@@ -1254,7 +1270,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
                 percent=0;
             }
         }
-        if(outgoingUnavailable&&!(progress!=null&&(TransferStage.movingBytes(state)||TransferStage.finishing(state))))state="文件已删除或不可用";
+        if(outgoingUnavailable&&!taskEnded(state)&&!state.equals("已发送（非保存确认）")&&!state.contains("已撤销")&&!(progress!=null&&(TransferStage.movingBytes(state)||TransferStage.finishing(state))))state="文件已删除或不可用";
         if(taskComplete(state))percent=100;
         card.percent=percent;card.active=progress!=null&&taskActive(state);
         card.receivable=!message.outgoing&&!saved&&!card.active&&(state.startsWith("待接收")||state.contains("重试")||
@@ -1837,17 +1853,12 @@ public final class MainActivity extends Activity implements ChatService.Observer
     private void closeHistory() { if(historyDialog!=null){historyDialog.dismiss();historyDialog=null;} }
     private void openTools(ChatStore.Conversation conversation,boolean remote) {
         if(service==null){error("请先连接局域网");return;}
-        service.openTool(conversation.peer,ToolsHttp.portFor(conversation.peer.endpoint.getPort()),
-                remote?"remote":"share",false,intent->{
-            if(isFinishing()||isDestroyed())return;
-            try {startActivity(intent);}
-            catch(ActivityNotFoundException ex) {
-                if(!remote&&intent.getData()!=null)startActivity(new Intent(this,
-                        RemoteActivity.class).setData(intent.getData()).putExtra("peer_id",
-                        conversation.peer.id()).putExtra("tool_mode","share").putExtra("phone",true));
-                else error("设备没有可用的浏览器");
-            }
-        });
+        ChatService source=service;source.openTool(conversation.peer,ToolsHttp.portFor(conversation.peer.endpoint.getPort()),
+                remote?"remote":"share",false,intent->{if(service==source&&!isFinishing()&&!isDestroyed())launchTool(intent);});
+    }
+    void launchTool(Intent intent) {
+        try {startActivity(intent);}
+        catch(ActivityNotFoundException missing){error("share".equals(intent.getStringExtra("tool_mode"))?"设备没有可用的浏览器，无法打开共享文件夹":"无法打开远程控制页面");}
     }
     private void openPhone(ChatStore.Conversation conversation){
         if(service==null){error("请先连接局域网");return;}
@@ -2079,9 +2090,22 @@ public final class MainActivity extends Activity implements ChatService.Observer
         return label;
     }
     Uri taskUri(ChatStore.FileTask item) {
-        if(item.message.outgoing||item.guestFile==null&&service==null)return null;
-        File local=item.guestFile==null?service.receivedFile(item.peer,item.message.number,item.file):item.guestFile;
-        return local.isFile()?ReceivedFileProvider.uri(this,local,item.file.name):receivedStorage.existingSaved(local);
+        ChatService source=service;if(item.message.outgoing||source==null&&item.guestFile==null)return null;
+        if(Looper.myLooper()!=Looper.getMainLooper()) {
+            File local=item.guestFile!=null?item.guestFile:source.receivedFile(item.peer,item.message.number,item.file);
+            return receivedStorage.readableUri(local,item.file.name);
+        }
+        if(item.unavailable)return null;
+        ChatService.FileProgress live=source==null||item.guestFile!=null?null:source.progress(item.peer,item.message.number,item.file.id,false);
+        if(live!=null){if("本机文件已删除".equals(live.state))return null;if("已保存".equals(live.state)&&live.openUri!=null)return live.openUri;}
+        return item.stored?item.openUri:null;
+    }
+    void openTaskFile(ChatStore.FileTask item) {
+        if(service==null||item.message.outgoing)return;
+        Dialog owner=tasksDialog;long click=++fileClick;File local=item.guestFile==null?service.receivedFile(item.peer,item.message.number,item.file):item.guestFile;
+        readFile(()->receivedStorage.readableUri(local,item.file.name),()->fileClick==click&&owner==tasksDialog&&owner!=null&&owner.isShowing(),uri->{
+            if(uri!=null)openFile(uri,item.file.name,false);else error(receivedStorage.saved(local)==null?"本机文件已删除":ReceivedStorage.UNAVAILABLE);
+        });
     }
     List<String> taskQuickActions(ChatStore.FileTask item,String state,ChatService.FileProgress progress,
             ChatStore.Conversation contact) {
@@ -2157,12 +2181,20 @@ public final class MainActivity extends Activity implements ChatService.Observer
                 Locale.CHINA).format(new Date(time));
     }
     private void taskActions(ChatStore.FileTask item) {
+        if(item.message.outgoing){showTaskActions(item);return;}
+        if(service==null&&item.guestFile==null)return;
+        File local=item.guestFile!=null?item.guestFile:service.receivedFile(item.peer,item.message.number,item.file);
+        Dialog owner=tasksDialog;long click=++fileClick;
+        readFile(()->receivedStorage.readableUri(local,item.file.name),()->fileClick==click&&owner==tasksDialog&&(owner==null||owner.isShowing()),uri->{
+            item.openUri=uri;item.stored=uri!=null;item.unavailable=uri==null&&receivedStorage.saved(local)!=null;showTaskActions(item);
+        });
+    }
+    private void showTaskActions(ChatStore.FileTask item) {
         if(item.guestFile!=null) {
             LinearLayout box=column();
             box.addView(text("浏览器访客 · "+taskState(item),13,MUTED));
             Dialog dialog=sheet(item.file.name,box,null,null);
-            Uri uri=item.guestFile.isFile()?ReceivedFileProvider.uri(this,item.guestFile,
-                    item.file.name):receivedStorage.existingSaved(item.guestFile);
+            Uri uri=item.openUri;
             if(uri!=null){
                 fileAction(box,dialog,"打开文件",()->openFile(uri,item.file.name,false));
                 fileAction(box,dialog,"打开方式…",()->openFileWith(uri,item.file.name,false,true));
@@ -2179,7 +2211,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         if(service==null)return;
         ChatStore.Conversation contact=conversation(item.peer);
         if(contact==null){error("联系人已移除，请重新添加后操作");return;}
-        ChatService source=service;String state=taskState(item);Uri uri=taskUri(item);
+        ChatService source=service;String state=taskState(item);Uri uri=item.openUri;
         LinearLayout content=column();
         content.addView(text(state+" · "+size(item.file.size),13,MUTED));
         Dialog actions=sheet(item.file.name,content,null,null);
@@ -2343,14 +2375,11 @@ public final class MainActivity extends Activity implements ChatService.Observer
         fileSummary.setPadding(0,dp(10),0,dp(4));
         card.addView(fileSummary);
         if(!guestFiles.isEmpty()) {
-            StringBuilder preview=new StringBuilder();
-            int show=Math.min(3,guestFiles.size());
-            for(int i=0;i<show;i++){
-                if(i>0)preview.append('\n');
-                preview.append("· ").append(guestFileName(guestFiles.get(i)));
-            }
-            if(guestFiles.size()>show)preview.append("\n等共 ").append(guestFiles.size()).append(" 项");
-            TextView listPreview=text(preview.toString(),12,MUTED);
+            List<Uri> selectedFiles=new ArrayList<>(guestFiles);TextView listPreview=text("正在读取文件名…",12,MUTED);
+            readFile(()->{StringBuilder preview=new StringBuilder();int show=Math.min(3,selectedFiles.size());
+                for(int index=0;index<show;index++){if(index>0)preview.append('\n');preview.append("· ").append(guestFileName(selectedFiles.get(index)));}
+                if(selectedFiles.size()>show)preview.append("\n等共 ").append(selectedFiles.size()).append(" 项");return preview.toString();
+            },()->listPreview.isAttachedToWindow()&&selectedFiles.equals(guestFiles),listPreview::setText);
             listPreview.setLineSpacing(dp(2),1);
             listPreview.setPadding(0,0,0,dp(8));
             card.addView(listPreview);
@@ -2567,7 +2596,8 @@ public final class MainActivity extends Activity implements ChatService.Observer
         Dialog dialog=sheet("共享本机文件夹",box,null,null);
         for(Uri folder:savedTrees) {
             LinearLayout item=row();item.setPadding(dp(10),dp(6),0,dp(6));
-            TextView title=text(folderDisplayName(folder),14,INK);
+            TextView title=text("正在读取文件夹名…",14,INK);
+            readFile(()->folderDisplayName(folder),dialog::isShowing,title::setText);
             title.setMaxLines(2);
             title.setEllipsize(TextUtils.TruncateAt.MIDDLE);
             item.addView(title,weight());
@@ -2968,6 +2998,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         box.addView(folderBtns);
         choose.setOnClickListener(v->chooseFolder());
         reset.setOnClickListener(v->{
+            folderRequest++;
             receivedStorage.useInternal();
             folderLabel.setText(receivedStorage.folderLabel());
             if(service!=null) service.receiveSettingsChanged();
@@ -3081,7 +3112,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
             if(backgroundKeys[i].equals(initialBackground))backgrounds.check(choice.getId());
         }
         box.addView(backgrounds,settingSpacing(0,12));
-        backgrounds.setOnCheckedChangeListener((groupView,checked)->{for(int i=0;i<groupView.getChildCount();i++){
+        backgrounds.setOnCheckedChangeListener((groupView,checked)->{wallpaperRequest++;for(int i=0;i<groupView.getChildCount();i++){
             View choice=groupView.getChildAt(i);
             choice.setBackground(shape(choice.getId()==checked?BUBBLE:PALE,CONTROL_RADIUS));
         }
@@ -3444,6 +3475,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         dialog.setOnDismissListener(d->{
             if(selectionOwner!=null&&selectionOwner.getRootView()==dialog.getWindow().getDecorView())finishSelection();
             wallpaperChoices=null;
+            folderRequest++;wallpaperRequest++;
         });
         LinearLayout frame=new LinearLayout(this){@Override protected void onMeasure(int width,int height){
             int available=root!=null&&
@@ -3561,6 +3593,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         return dialog;
     }
     private Dialog sheet(String name,View content,String action,java.util.function.Consumer<Dialog> handler) {
+        fileClick++;
         if(name.equals("设置"))return settingsPanel(content,handler);
         finishSelection();
         Dialog dialog=new Dialog(this) {
@@ -3727,9 +3760,24 @@ public final class MainActivity extends Activity implements ChatService.Observer
         });
     }
     private void fileActions(LanNode.Peer peer,long packet,Protocol.Attachment file) {
+        inspectIncoming(peer,packet,file,false);
+    }
+    private String receiveAction(LanNode.Peer peer,long packet,Protocol.Attachment file) {
+        ChatService.FileProgress progress=service.progress(peer.id(),packet,file.id,false);
+        String key=ChatService.fileKey(peer.id(),packet,file.id,false);
+        if(progress==null)progress=chatFileProgress.get(key);
+        String state=progress==null?"":progress.state;
+        if(state.equals("已拒绝")||state.equals("对方已取消发送")||taskActive(state))return null;
+        if(state.equals("本机文件已删除")||state.equals("已保存"))return "重新接收";
+        return state.equals("已暂停")||state.contains("续传")||state.contains("中断")?"继续接收":"接收";
+    }
+    private void inspectIncoming(LanNode.Peer peer,long packet,Protocol.Attachment file,boolean invite) {
         if(service==null) return;
         File cached=service.receivedFile(peer,packet,file);
-        Uri uri=cached.isFile()?ReceivedFileProvider.uri(this,cached,file.name):receivedStorage.existingSaved(cached);
+        long click=++fileClick;
+        readFile(()->receivedStorage.readableUri(cached,file.name),()->fileClick==click,uri->{
+        String accept=receiveAction(peer,packet,file);boolean unavailable=uri==null&&receivedStorage.saved(cached)!=null;
+        if(invite&&uri==null&&!unavailable&&accept!=null){showFileInvite(peer,packet,file,accept);return;}
         LinearLayout options=column(); Dialog dialog=sheet(file.name,options,null,null);
         if(uri!=null) {
             fileAction(options,dialog,"打开文件",()->openFile(uri,file.name,false));
@@ -3741,13 +3789,16 @@ public final class MainActivity extends Activity implements ChatService.Observer
                     "删除文件",()->{
                 if(service==source)source.deleteReceivedFile(peer,packet,file);
             }));
-        } else if(receivedStorage.saved(cached)!=null) {
+        } else if(unavailable) {
             options.addView(text(ReceivedStorage.UNAVAILABLE+"。请在设置 → 文件中重新选择原保存目录。",14,MUTED));
-        } else {
-            fileAction(options,dialog,"接收文件",()->{ if(service!=null) service.receive(peer,packet,file); });
-            fileAction(options,dialog,"拒绝这批文件",()->{ if(service!=null) service.reject(peer,packet); });
-        }
+            fileAction(options,dialog,"重新授权保存目录",this::chooseFolder);
+        } else if(accept!=null) {
+            ChatService source=service;
+            fileAction(options,dialog,accept.equals("接收")?"接收文件":accept,()->{if(service==source&&receiveAction(peer,packet,file)!=null)source.receive(peer,packet,file);});
+            if(!accept.equals("重新接收"))fileAction(options,dialog,"拒绝这批文件",()->{if(service==source&&receiveAction(peer,packet,file)!=null)source.reject(peer,packet);});
+        } else {ChatService.FileProgress state=service.progress(peer.id(),packet,file.id,false);if(state==null)state=chatFileProgress.get(ChatService.fileKey(peer.id(),packet,file.id,false));options.addView(text(state==null?"文件邀请已结束":state.state,14,MUTED));}
         fileAction(options,dialog,"复制文件名",()->copyText("文件名",file.name));
+        });
     }
     void openFile(Uri uri,String name,boolean share) { openFileWith(uri,name,share,false); }
     private void openFileWith(Uri uri,String name,boolean share,boolean chooser) {
@@ -3771,10 +3822,11 @@ public final class MainActivity extends Activity implements ChatService.Observer
         catch(SecurityException e) { error("文件授权已失效，请在设置中重新选择保存文件夹后重试"); }
     }
     private void showFileLocation(File file) {
-        Uri saved=file.isFile()?null:receivedStorage.existingSaved(file),
-                tree=saved==null?null:receivedStorage.savedTree(file);
+        long click=++fileClick;
+        readFile(()->{boolean internal=file.isFile();Uri saved=internal?null:receivedStorage.existingSaved(file);return new Object[]{internal,saved,saved==null?null:receivedStorage.savedTree(file)};},()->click==fileClick,result->{
+        boolean internal=(Boolean)result[0];Uri saved=(Uri)result[1],tree=(Uri)result[2];
         LinearLayout content=column();
-        String location=file.isFile()?"保存在应用内接收区；可在设置中选择保存文件夹供后续接收使用。":saved==null?"本机文件已删除":DocumentsContract.getTreeDocumentId(tree);
+        String location=internal?"保存在应用内接收区；可在设置中选择保存文件夹供后续接收使用。":tree!=null?DocumentsContract.getTreeDocumentId(tree):receivedStorage.saved(file)!=null?ReceivedStorage.UNAVAILABLE:"本机文件已删除";
         TextView path=text(location,15,INK); selectable(path); content.addView(path);
         Dialog dialog=sheet("保存位置",content,null,null);
         if(tree!=null) fileAction(content,dialog,"打开保存文件夹",()->{
@@ -3791,8 +3843,13 @@ public final class MainActivity extends Activity implements ChatService.Observer
             } catch(SecurityException e) { error("目录权限已失效，请在设置中重新选择目录"); }
         });
         if(saved!=null) fileAction(content,dialog,"复制文件位置",()->copyText("文件位置",saved.toString()));
+        });
     }
     private void fileInvite(LanNode.Peer peer,long packet,Protocol.Attachment file) {
+        inspectIncoming(peer,packet,file,true);
+    }
+    private void showFileInvite(LanNode.Peer peer,long packet,Protocol.Attachment file,String action) {
+        ChatService source=service;int page=editorGeneration;
         LinearLayout content=column();
         LinearLayout infoRow=row();infoRow.setPadding(dp(12),dp(12),dp(12),dp(12));infoRow.setBackground(shape(PALE,CONTROL_RADIUS));
         TextView label=text(file.name,15,INK);label.setTypeface(null,Typeface.BOLD);
@@ -3810,13 +3867,13 @@ public final class MainActivity extends Activity implements ChatService.Observer
         reject.setTextColor(0xffd24e54);
         GradientDrawable rejectBg=shape(PALE,CONTROL_RADIUS);rejectBg.setStroke(dp(1),LINE);
         reject.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(BUBBLE),rejectBg,null));
-        Button accept=button("接收",true);accept.setTag("sheet-primary");
+        Button accept=button(action,true);accept.setTag("sheet-primary");
         LinearLayout.LayoutParams left=weight();left.rightMargin=dp(10);
-        actions.addView(reject,left);actions.addView(accept,weight());
+        if(!action.equals("重新接收"))actions.addView(reject,left);actions.addView(accept,weight());
         content.addView(actions);
         Dialog dialog=sheet("接收文件",content,null,null);
-        reject.setOnClickListener(v->{ dialog.dismiss(); service.reject(peer,packet); });
-        accept.setOnClickListener(v->{ dialog.dismiss(); service.receive(peer,packet,file); });
+        reject.setOnClickListener(v->{dialog.dismiss();if(service!=null&&service==source&&page==editorGeneration&&action.equals(receiveAction(peer,packet,file)))service.reject(peer,packet);});
+        accept.setOnClickListener(v->{dialog.dismiss();if(service!=null&&service==source&&page==editorGeneration&&action.equals(receiveAction(peer,packet,file)))service.receive(peer,packet,file);});
     }
     private void chooseFolder() {
         Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
@@ -3841,7 +3898,6 @@ public final class MainActivity extends Activity implements ChatService.Observer
     }
     private void pickDocuments() {
         if(service==null||!service.online()) { error("请先连接局域网"); return; }
-        if(service.busy()) { error("已有文件任务，请等待或取消"); return; }
         pickerPeer=selected;
         Intent intent=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE,
                 true).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
@@ -3919,28 +3975,30 @@ public final class MainActivity extends Activity implements ChatService.Observer
             return;
         }
         if(request==23) {
-            try {
-                Uri uri=data.getData();
+            Uri uri=data.getData();long requestId=++wallpaperRequest;RadioGroup owner=wallpaperChoices;
+            readFile(()->{
                 try(android.os.ParcelFileDescriptor fd=getContentResolver().openFileDescriptor(uri,"r")){
                     if(fd!=null&&fd.getStatSize()>20*1024*1024)throw new java.io.IOException("请选择不超过 20 MiB 的图片");
                 }
                 Bitmap validated=ChatWallpaper.load(this,uri);validated.recycle();
                 getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                return uri;
+            },()->requestId==wallpaperRequest&&wallpaperChoices==owner,validatedUri->{
                 getSharedPreferences("settings",MODE_PRIVATE).edit().putString("background_image",
-                        uri.toString()).putString("chat_background","image").apply();
+                        validatedUri.toString()).putString("chat_background","image").apply();
                 if(wallpaperChoices!=null&&
                         wallpaperChoices.getChildCount()>0)wallpaperChoices.check(wallpaperChoices.getChildAt(wallpaperChoices.getChildCount()-1).getId());
                 error("背景图片已保存；请保存外观设置以应用");
-            }catch(Exception e){error("背景图片未保存："+e.getMessage());}return;
+            });return;
         }
         if(request==22) {
-            try {
-                receivedStorage.choose(data.getData(),data.getFlags());
+            Uri tree=data.getData();int flags=data.getFlags();long requestId=++folderRequest;
+            readFile(()->{receivedStorage.validateTree(tree,flags);return tree;},()->requestId==folderRequest,resultTree->{
+                receivedStorage.setTree(resultTree);
                 if(folderLabel!=null) folderLabel.setText(receivedStorage.folderLabel());
                 if(service!=null) service.receiveSettingsChanged();
                 error("保存目录已更新，之后接收的文件会自动保存到此目录");
-            }
-            catch(Exception e) { error("目录授权未保存："+e.getMessage()); } return;
+            });return;
         }
         if(request!=20) return;
         if(service==null) { error("连接服务尚未就绪，请重新选择文件"); return; }

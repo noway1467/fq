@@ -28,7 +28,7 @@
   if (mode === 'remote') {
     document.title = '飞Q · 远程控制'; $('page-title').textContent = '远程控制';
     $('login-title').textContent = '连接远程设备';
-    if ($('login-desc')) $('login-desc').textContent = '输入对方电脑显示的 6 位远控连接码，或直接恢复已配对连接';
+    if ($('login-desc')) $('login-desc').textContent = '输入对方设备显示的 6 位远控连接码，或直接恢复已配对连接';
   }
   $('code').addEventListener('input', () => {
     const digits = $('code').value.replace(/\D/g, '').slice(0, 6);
@@ -80,7 +80,9 @@
   function logout(previousToken) {
     if(!previousToken)return Promise.resolve();
     const abort=new AbortController(),timeout=setTimeout(()=>abort.abort(),5000);
-    return fetch('/api/logout',{method:'POST',headers:{'Content-Type':'application/json','X-FQ-Token':previousToken},body:JSON.stringify({mode}),credentials:'same-origin',keepalive:true,signal:abort.signal})
+    const headers={'Content-Type':'application/json','X-FQ-Token':previousToken};
+    if(gatewayAccess)headers['X-FQ-Gateway']=gatewayAccess;
+    return fetch('/api/logout',{method:'POST',headers,body:JSON.stringify({mode}),credentials:'same-origin',keepalive:true,signal:abort.signal})
       .catch(()=>{}).finally(()=>clearTimeout(timeout));
   }
   function end(message, error = false, options = {}) {
@@ -115,7 +117,7 @@
       if(recoveryAttempts>=4){end('远控连接连续失效，已停止自动恢复。请检查对方状态，再点“连接上次”。',true);return;}
       recoveryAttempts++;
     } else {recoveryNotice='';recoveryAttempts=0;}
-    $('connect').disabled = $('reconnect').disabled = true; status(mode === 'remote' ? '等待电脑确认…' : '连接中…');
+    $('connect').disabled = $('reconnect').disabled = true; status(mode === 'remote' ? '等待对方设备确认…' : '连接中…');
     const version = ++generation;
     let finishGeneration=version;
     try {

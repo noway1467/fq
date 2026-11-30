@@ -284,6 +284,26 @@ public final class PhoneRemoteTest {
         for(int[] range:new int[][]{{-1,-1},{1,8},{9,8}}){input=new StringBuilder("abc");assertEquals(7,RemoteInputService.replaceSelection(input,range[0],range[1],"\n下一行"));assertEquals("abc\n下一行",input.toString());}
         assertTrue(RemoteInputService.protectedPackage("com.android.settings"));assertTrue(RemoteInputService.protectedPackage("com.android.permissioncontroller"));assertTrue(RemoteInputService.protectedPackage("org.feiqlight.android"));assertFalse(RemoteInputService.protectedPackage("org.example.notes"));
     }
+    @Test @ConscryptMode(ConscryptMode.Mode.OFF) public void revokingAnotherControllerClearsOnlyItsPersistedPairing()throws Exception{
+        SecureIdentity[] identity=identities();String other="a".repeat(64),device="b".repeat(32);
+        assertTrue(identity[0].ensureTrusted(device,other,"other"));ToolsPairings pairings=new ToolsPairings(context);
+        String scope="phone-remote|tls="+other;String paired=pairings.remember("",scope);pairings.allowAlways(paired);
+        try(PhoneRemoteAccess remote=new PhoneRemoteAccess(context,0,true,new Backend(),identity[0],null)){
+            assertEquals(200,secureLogin(identity,remote).code);assertFalse(remote.address().isEmpty());
+            assertEquals(other,identity[0].forget(device));assertFalse(new ToolsPairings(context).contains(paired,scope));assertFalse(pairings.alwaysAllows(paired,scope));assertFalse(remote.address().isEmpty());
+            assertEquals(identity[1].fingerprint,identity[0].forget("e".repeat(32)));assertTrue(remote.address().isEmpty());
+        }
+    }
+    @Test @ConscryptMode(ConscryptMode.Mode.OFF) public void completedTlsHttpResponseSendsAnAlertBeforeClosingRawSocket()throws Exception{
+        SecureIdentity[] identity=identities();
+        try(PhoneRemoteAccess remote=new PhoneRemoteAccess(context,0,true,new Backend(),identity[0],null);Socket raw=new Socket("127.0.0.1",remote.port())){
+            raw.setSoTimeout(5000);
+            try(SSLSocket tls=identity[1].client(raw,identity[0].fingerprint)){
+                assertEquals(200,secure(tls,remote.port(),"/api/status","",null,false,"").code);
+                assertEquals("TLS 1.2 应发送 close_notify 而非直接 TCP EOF",21,raw.getInputStream().read());
+            }
+        }
+    }
     @Test public void phoneScreenHasStopAndDoesNotStartCaptureWithoutUserAction(){
         try(org.robolectric.android.controller.ActivityController<PhoneRemoteActivity> controller=Robolectric.buildActivity(PhoneRemoteActivity.class).setup()){
             assertNull(PhoneRemoteService.active());assertNull(org.robolectric.Shadows.shadowOf(RuntimeEnvironment.getApplication()).getNextStartedService());assertTrue((controller.get().getWindow().getAttributes().flags&android.view.WindowManager.LayoutParams.FLAG_SECURE)!=0);

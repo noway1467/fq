@@ -150,13 +150,14 @@ namespace FeiqLight
             TableLayoutPanel remoteBody = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = Theme.Ice, Margin = Padding.Empty };
             remoteBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); remoteBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 34)); remoteBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 46)); remoteBody.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             TableLayoutPanel remoteHeader = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Theme.Ice, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
-            remoteHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); remoteHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 116)); remoteHeader.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            remoteHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); remoteHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); remoteHeader.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             FlowLayoutPanel remoteTitleRow = new FlowLayoutPanel { Dock = DockStyle.Fill, BackColor = Theme.Ice, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Padding.Empty };
             Label remoteTitle = Theme.Label("远程控制", Theme.Strong, Theme.Ink); remoteTitle.AutoSize = true; remoteTitle.Margin = new Padding(0, 4, 10, 0); remoteTitleRow.Controls.Add(remoteTitle);
             remotePill = new StatusPill { Margin = new Padding(0, 2, 8, 0) }; remoteTitleRow.Controls.Add(remotePill);
             remoteCode = Theme.Label("", codeFont, Theme.Ink); remoteCode.Dock=DockStyle.Fill;remoteCode.TextAlign=ContentAlignment.MiddleRight;remoteCode.Margin=Padding.Empty; remoteCode.AccessibleName = "远控连接码";
             remoteHeader.Controls.Add(remoteTitleRow, 0, 0);
             remoteHeader.Controls.Add(remoteCode, 1, 0);
+            Shown += delegate { MeasureRemoteCode(); }; DpiChanged += delegate { MeasureRemoteCode(); };
             remoteBody.Controls.Add(remoteHeader, 0, 0);
             tips.SetToolTip(remotePill, "连接需本机确认，已信任的设备除外。Ctrl+Alt+F12 停止。");
             FlowLayoutPanel remoteActions = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(0, 10, 0, 0), WrapContents = false, BackColor = Theme.Ice };
@@ -181,12 +182,26 @@ namespace FeiqLight
             SystemEvents.SessionSwitch += OnSessionSwitch;
             SystemEvents.DisplaySettingsChanging += OnDisplayChange;
             SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
+            Theme.Changed += ApplyTheme;
             timer.Tick += delegate { if (!service.RemoteActive) desktop.Release(); UpdateState(); }; timer.Start(); UpdateState();
             PrepareRestoredWindow();
             try { restoreError = service.RestoreSettings(); }
             catch (System.IO.IOException e) { restoreError = e.Message; }
             catch (UnauthorizedAccessException e) { restoreError = e.Message; }
             UpdateState();
+        }
+        private void MeasureRemoteCode()
+        {
+            using (Graphics graphics = remoteCode.CreateGraphics())
+            {
+                int width = TextRenderer.MeasureText(graphics, "000000", codeFont, Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width;
+                remoteCode.MinimumSize = new Size(width + (int)Math.Ceiling(8 * graphics.DpiX / 96F), 0);
+            }
+        }
+        private void ApplyTheme()
+        {
+            StyleCardButton(copyCode, true);
+            UpdateState(); sharePill.Invalidate(); remotePill.Invalidate(); stopControl.Invalidate(); copyCode.Invalidate();
         }
         private static void StyleCardButton(Button button, bool accentSoft)
         {
@@ -361,9 +376,10 @@ namespace FeiqLight
                 folders.EndUpdate();
             }
             removeFolder.Enabled = folders.SelectedItem != null; emptyPanel.Visible = saved.Length == 0; folders.Visible = saved.Length > 0;
+            string remoteValue=service.RemoteCode;
             if (active) { remotePill.Set("已连接", Theme.Online); remoteCode.Text = ""; tips.SetToolTip(remotePill, "控制端：" + service.RemoteAddress); }
             else if (!service.RemoteEnabled) { remotePill.Set("未开启", Theme.Muted); remoteCode.Text = ""; }
-            else if (service.RemoteCode.Length == 6) { remotePill.Set("等待连接", Theme.Blue); remoteCode.Text = service.RemoteCode; }
+            else if (remoteValue.Length == 6 && remoteValue.All(ch=>ch>='0'&&ch<='9')) { remotePill.Set("等待连接", Theme.Blue); remoteCode.Text = remoteValue; }
             else { remotePill.Set("等待已配对设备", Theme.Blue); remoteCode.Text = ""; }
             connection.Text = restoreError ?? "TCP " + service.Port + " · 关闭窗口后继续运行"; connection.ForeColor = restoreError == null ? Theme.Muted : Theme.Danger; tips.SetToolTip(connection, restoreError ?? "关闭窗口只隐藏，需在此处或远控浮条手动停止。已配对设备可在电脑重启后连接上次。");
             if (!active && banner != null) { Form old = banner; banner = null; old.Dispose(); }
@@ -377,7 +393,7 @@ namespace FeiqLight
         }
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { timer.Stop(); timer.Dispose(); tips.Dispose(); codeFont.Dispose(); SystemEvents.SessionSwitch -= OnSessionSwitch; SystemEvents.DisplaySettingsChanging -= OnDisplayChange; SystemEvents.DisplaySettingsChanged -= OnDisplayChanged; if (hotkey) UnregisterHotKey(Handle, 941); service.Dispose(); desktop.Dispose(); if (banner != null) { banner.Dispose(); banner = null; } }
+            if (disposing) { Theme.Changed -= ApplyTheme; timer.Stop(); timer.Dispose(); tips.Dispose(); codeFont.Dispose(); SystemEvents.SessionSwitch -= OnSessionSwitch; SystemEvents.DisplaySettingsChanging -= OnDisplayChange; SystemEvents.DisplaySettingsChanged -= OnDisplayChanged; if (hotkey) UnregisterHotKey(Handle, 941); service.Dispose(); desktop.Dispose(); if (banner != null) { banner.Dispose(); banner = null; } }
             base.Dispose(disposing);
         }
     }

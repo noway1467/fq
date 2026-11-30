@@ -17,7 +17,8 @@ namespace FeiqLight
     {
         private const int CompletedOfferFlushCount = 32, CompletedOfferFlushDelay = 250, CompletionJournalLimit = 256 * 1024;
         private int unflushedOfferCompletions;
-        private bool completionJournalCleanupPending;
+        private readonly object offerWriter=new object();
+        private bool completionJournalCleanupPending,deliveryDirty;
         private Timer offerFlushTimer;
         private sealed class StoredCompletion
         {
@@ -27,21 +28,29 @@ namespace FeiqLight
 
         private void FlushOfferCompletions()
         {
-            lock (gate)
+            lock (offerWriter)
             {
-                if (unflushedOfferCompletions == 0 && !completionJournalCleanupPending || disposed) return;
+                if (unflushedOfferCompletions == 0 && !completionJournalCleanupPending && !deliveryDirty || disposed) return;
                 try { SaveOffers(); }
                 catch (IOException error) { Report("文件完成快照保存失败，确认日志已保留：" + error.Message); }
                 catch (UnauthorizedAccessException error) { Report("文件完成快照保存失败，确认日志已保留：" + error.Message); }
             }
         }
+        private void ScheduleDeliverySnapshot() {
+            lock(offerWriter) {
+                if(disposed||deliveryDirty)return;
+                deliveryDirty=true;
+                if(offerFlushTimer==null)offerFlushTimer=new Timer(_=>FlushOfferCompletions(),null,Timeout.Infinite,Timeout.Infinite);
+                offerFlushTimer.Change(CompletedOfferFlushDelay,Timeout.Infinite);
+            }
+        }
 
         private void StoreOfferCompletion(Offer offer)
         {
-            lock (gate)
+            lock (offerWriter)
             {
                 Offer current;
-                if (disposed || offer.Canceled || !offers.TryGetValue(offer.Record.Packet+":"+offer.FileId,out current) || current!=offer ||
+                lock(gate)if (disposed || offer.Canceled || !offers.TryGetValue(offer.Record.Packet+":"+offer.FileId,out current) || current!=offer ||
                     !Security.IsTrusted(offer.DeviceId, offer.Fingerprint)) throw new IOException("文件授权已结束，保存确认未提交。");
                 if (!offer.Stored)
                 {
@@ -67,15 +76,15 @@ namespace FeiqLight
                         output.Position=output.Length;
                         output.Write(entry, 0, entry.Length); output.Flush(true);
                     }
-                    offer.Stored = true;
+                    lock(gate)offer.Stored = true;
                     unflushedOfferCompletions++;
                     if (offerFlushTimer == null) offerFlushTimer = new Timer(_ => FlushOfferCompletions(), null, Timeout.Infinite, Timeout.Infinite);
                     if (unflushedOfferCompletions == 1) offerFlushTimer.Change(CompletedOfferFlushDelay, Timeout.Infinite);
                 }
-                offer.Percent=100; offer.TransferState="对方已校验保存";
-                long completedVersion = ++offer.ProgressVersion;
+                long completedVersion;bool allCompleted;
+                lock(gate){offer.Percent=100; offer.TransferState="对方已校验保存";completedVersion=++offer.ProgressVersion;allCompleted=offers.Values.All(IsOfferCompleted);}
                 Transfer(offer, completedVersion, 100, "对方已校验保存");
-                if (unflushedOfferCompletions >= CompletedOfferFlushCount || offers.Values.All(IsOfferCompleted)) FlushOfferCompletions();
+                if (unflushedOfferCompletions >= CompletedOfferFlushCount || allCompleted) FlushOfferCompletions();
             }
         }
 
@@ -105,14 +114,17 @@ namespace FeiqLight
         private void SaveOffers(Dictionary<string,Offer> snapshot = null)
         {
             if(dataRoot==null)return;
-            lock(gate) {
+            lock(offerWriter) {
                 if(disposed)return;
                 // 同一批的消息只保存一次，避免附件数量增长时重复写入整批记录。
                 HashSet<long> records = new HashSet<long>();
-                var saved=(snapshot??offers).Select(o=>new StoredOffer{
+                string journal=Path.Combine(dataRoot,"transfer-offer-completions.log");
+                long coveredLength=File.Exists(journal)?new FileInfo(journal).Length:0;
+                StoredOffer[] saved;
+                lock(gate)saved=(snapshot??offers).Select(o=>new StoredOffer{
                     Key=o.Key,Path=o.Value.Path,DeviceId=o.Value.DeviceId,Fingerprint=o.Value.Fingerprint,Sha256=o.Value.Sha256,Size=o.Value.Size,
                         ModifiedTicks=o.Value.Modified.Ticks,ExpiresTicks=o.Value.Expires.Ticks,FileId=o.Value.FileId,
-                        Record=records.Add(o.Value.Record.Packet)?o.Value.Record:null,
+                        Record=records.Add(o.Value.Record.Packet)?o.Value.Record.Snapshot():null,
                         TransferState=o.Value.Stored?"对方已校验保存":o.Value.TransferState,Percent=o.Value.Stored?100:o.Value.Percent
                 }).ToArray();
                 byte[] bytes=System.Text.Encoding.UTF8.GetBytes(new System.Web.Script.Serialization.JavaScriptSerializer{MaxJsonLength=OfferJsonLimit}.Serialize(saved));
@@ -127,16 +139,17 @@ namespace FeiqLight
                         Thread.Sleep(25*(attempt+1));
                     }
                 }
-                string journal=Path.Combine(dataRoot,"transfer-offer-completions.log");
                 // 原子替换已是业务提交点；清理失败只能保留幂等日志，不能让调用方回滚内存授权。
                 completionJournalCleanupPending=false;
                 try {
-                    if(File.Exists(journal)&&new FileInfo(journal).Length>0)
-                        using(FileStream output=new FileStream(journal,FileMode.Create,FileAccess.Write,FileShare.Read))output.Flush(true);
+                    if(coveredLength>0&&File.Exists(journal))using(FileStream output=new FileStream(journal,FileMode.Open,FileAccess.Write,FileShare.Read)) {
+                        if(output.Length==coveredLength){output.SetLength(0);output.Flush(true);}else completionJournalCleanupPending=true;
+                    }
                 }
                 catch(IOException error){completionJournalCleanupPending=true;Report("文件快照已保存，确认日志待下次清理："+error.Message);}
                 catch(UnauthorizedAccessException error){completionJournalCleanupPending=true;Report("文件快照已保存，确认日志待下次清理："+error.Message);}
                 unflushedOfferCompletions=0;
+                deliveryDirty=false;
                 if(offerFlushTimer!=null)offerFlushTimer.Change(Timeout.Infinite,Timeout.Infinite);
             }
         }
@@ -162,7 +175,6 @@ namespace FeiqLight
                 long expires=stored?Math.Max(item.ExpiresTicks,completion.Expires):item.ExpiresTicks;
                 // 下载会延长邀请有效期，先合入确认日志再判断过期，避免丢掉跨过原截止时刻的完成项。
                 if(expires<=DateTime.UtcNow.Ticks||!Security.IsTrusted(item.DeviceId,item.Fingerprint)||!SecureIdentity.ValidFingerprint(item.Sha256))continue;
-                FileInfo file=new FileInfo(item.Path);if(!file.Exists||file.Length!=item.Size||file.LastWriteTimeUtc.Ticks!=item.ModifiedTicks)continue;
                 if(item.Key!=item.Record.Packet+":"+item.FileId)throw new IOException("文件任务编号无效。");
                 FileTransferState previous=(item.Record.Transfers??new FileTransferState[0]).FirstOrDefault(transfer=>transfer.Id==item.FileId);
                 string transferState=item.TransferState??(previous==null?null:previous.Status);
@@ -171,8 +183,10 @@ namespace FeiqLight
                 if(previous!=null&&transferState=="对方已校验保存") {
                     previous.Status=transferState;previous.Percent=100;previous.BytesPerSecond=0;previous.MarkCurrent();
                 }
+                FileInfo file=new FileInfo(item.Path);bool missing=!file.Exists||file.Length!=item.Size||file.LastWriteTimeUtc.Ticks!=item.ModifiedTicks;
+                if(missing&&transferState!="对方已校验保存")continue;
                 offers[item.Key]=new Offer{
-                    Path=file.FullName,Size=item.Size,Modified=file.LastWriteTimeUtc,Expires=new DateTime(expires,DateTimeKind.Utc),
+                    Path=file.FullName,Size=item.Size,Modified=new DateTime(item.ModifiedTicks,DateTimeKind.Utc),SourceMissing=missing,Expires=new DateTime(expires,DateTimeKind.Utc),
                         DeviceId=item.DeviceId,Fingerprint=item.Fingerprint,Sha256=item.Sha256,Record=item.Record,FileId=item.FileId,TransferState=transferState,
                         Percent=Math.Max(0,Math.Min(100,percent)),Stored=transferState=="对方已校验保存"
                 };
@@ -193,14 +207,16 @@ namespace FeiqLight
         public ChatRecord[] CompletedOutgoingRecords() {
             lock(gate)return offers.Values.Where(offer=>offer.Stored).Select(offer=>offer.Record).Distinct().ToArray();
         }
+        internal bool HasPublishedPath(string path){lock(gate)return offers.Values.Any(offer=>!offer.Canceled&&String.Equals(offer.Path,path,StringComparison.OrdinalIgnoreCase));}
 
         private static bool IsOfferCompleted(Offer offer) { return offer!=null&&(offer.Stored||offer.TransferState=="已发送（非保存确认）"||offer.TransferState=="对方已校验保存"); }
         private static bool IsUnconfirmedState(string state) { string s=state??"";return s=="等待确认"||s.Contains("未确认")||s.Contains("失败"); }
 
         private bool TryBeginOfferStream(string key,Func<Offer,bool> authorize,TcpClient client,out Offer offer,out long version)
         {
-            lock(gate) {
-                if(!disposed&&offers.TryGetValue(key,out offer)&&!offer.Canceled&&offer.Expires>=DateTime.UtcNow&&authorize(offer)) {
+            lock(offerWriter)lock(gate) {
+                if(!disposed&&offers.TryGetValue(key,out offer)&&!offer.Canceled&&!offer.SourceMissing&&offer.Expires>=DateTime.UtcNow&&authorize(offer)) {
+                    offer.Expires=DateTime.UtcNow.AddDays(7);
                     version=++offer.ProgressVersion;offer.ActiveClients.Add(client);offer.ActiveStreams[client]=version;return true;
                 }
                 offer=null;version=0;return false;
@@ -211,6 +227,7 @@ namespace FeiqLight
         }
         private void InterruptedOfferStream(Offer offer,TcpClient client,long version)
         {
+            int percent;
             lock(gate) {
                 EndOfferStream(offer,client);
                 if(offer.Canceled)return;
@@ -218,8 +235,9 @@ namespace FeiqLight
                     if(offer.ProgressVersion==version)offer.ProgressVersion=offer.ActiveStreams.Values.Max();
                     return;
                 }
-                Transfer(offer,version,offer.Percent,"传输中断或保存确认未送达");
+                percent=offer.Percent;
             }
+            Transfer(offer,version,percent,"传输中断或保存确认未送达");
         }
         internal static int StoredTimeoutMilliseconds(long size)
         {
@@ -244,13 +262,19 @@ namespace FeiqLight
         private void CheckOfferCapacity(int count,IEnumerable<string> replaced)
         {
             if(count==0)return;
-            foreach(string key in offers.Where(item=>item.Value.Expires<DateTime.UtcNow&&item.Value.ActiveClients.Count==0).Select(item=>item.Key).ToList())offers.Remove(key);
-            // 完成邀请只作重新接收缓存；不计待处理额度，压力下淘汰最旧项。
-            var completed=offers.Where(item=>IsOfferCompleted(item.Value)&&item.Value.ActiveClients.Count==0).OrderByDescending(item=>item.Value.Expires).ToList();
-            foreach(var item in completed.Skip(CompletedOfferCache))offers.Remove(item.Key);
+            lock(offerWriter){Dictionary<string,Offer> next;HashSet<string> trim;
+                lock(gate){trim=CapacityRemovals(count,replaced);if(trim.Count==0)return;next=new Dictionary<string,Offer>(offers);foreach(string key in trim)next.Remove(key);}
+                SaveOffers(next);lock(gate)foreach(string key in trim)offers.Remove(key);
+            }
+        }
+        private HashSet<string> CapacityRemovals(int count,IEnumerable<string> replaced) {
+            var trim=new HashSet<string>(offers.Where(item=>item.Value.Expires<DateTime.UtcNow&&item.Value.ActiveClients.Count==0).Select(item=>item.Key));
+            var completed=offers.Where(item=>!trim.Contains(item.Key)&&IsOfferCompleted(item.Value)&&item.Value.ActiveClients.Count==0).OrderByDescending(item=>item.Value.Expires);
+            foreach(var item in completed.Skip(CompletedOfferCache))trim.Add(item.Key);
             HashSet<string> replacement=new HashSet<string>(replaced??Enumerable.Empty<string>());
-            int waiting=offers.Count(item=>!IsOfferCompleted(item.Value)&&!replacement.Contains(item.Key));
+            int waiting=offers.Count(item=>!trim.Contains(item.Key)&&!IsOfferCompleted(item.Value)&&!replacement.Contains(item.Key));
             if(waiting+count>Settings.PendingFileLimit)throw new InvalidOperationException("待处理文件已达设置上限 "+Settings.PendingFileLimit+"，请处理已有任务或在设置中调大。");
+            return trim;
         }
 
         private void Transfer(Offer offer, long version, int percent, string status, double bytesPerSecond = 0)
@@ -263,10 +287,9 @@ namespace FeiqLight
                     else if(status=="传输中断或保存确认未送达") status=FileTransferState.ReplayInterrupted;
                     else return;
                 } else { offer.Percent=percent; offer.TransferState=status; }
-                var handler = TransferChanged; if (!disposed && handler != null) handler(offer.Record, offer.FileId, percent, status, bytesPerSecond);
             }
+            var handler = TransferChanged; if (!disposed && handler != null) handler(offer.Record, offer.FileId, percent, status, bytesPerSecond);
         }
-        private void EndOffer(Offer offer, string state) { if(!IsOfferCompleted(offer)) Transfer(offer, ++offer.ProgressVersion, offer.Percent, state); }
 
         private void StreamOffer(TcpClient client,SslStream stream,string key,Func<Offer,bool> authorize,long offset)
         {
@@ -286,7 +309,7 @@ namespace FeiqLight
                 client.SendTimeout=45000;stream.WriteTimeout=45000;
                 FileInfo current=new FileInfo(offer.Path);if(!current.Exists||current.Length!=offer.Size||current.LastWriteTimeUtc!=offer.Modified)throw new IOException("源文件已改变。");
                 SecureIdentity.WriteText(stream,"OK\n"+offer.Size+"\n"+offer.Sha256);
-                long sent=offset;TransferRate rate=new TransferRate(offset);var timing=System.Diagnostics.Stopwatch.StartNew();
+                long sent=offset,renewed=0;TransferRate rate=new TransferRate(offset);var timing=System.Diagnostics.Stopwatch.StartNew();
                 using(FileStream file=File.OpenRead(offer.Path)) {
                     file.Position=offset;
                     Transfer(offer,version,(int)(offset*100.0/Math.Max(1,offer.Size)),"发送中");
@@ -296,11 +319,11 @@ namespace FeiqLight
                         if(count==0)throw new IOException("源文件读取中断，请重新发送文件。");
                         stream.Write(buffer,0,count);
                         sent+=count;
-                        lock(gate)offer.Expires=DateTime.UtcNow.AddDays(7);
+                        if(timing.ElapsedMilliseconds-renewed>=5000){renewed=timing.ElapsedMilliseconds;lock(gate)offer.Expires=DateTime.UtcNow.AddDays(7);}
                         if(rate.Update(sent,timing.Elapsed.TotalMilliseconds))Transfer(offer,version,(int)(sent*100.0/Math.Max(1,offer.Size)),"发送中",rate.BytesPerSecond);
                     }
                 }
-                stream.Flush();Transfer(offer,version,100,FileTransferState.AwaitingSave);
+                stream.Flush();lock(gate)offer.Expires=DateTime.UtcNow.AddDays(7);Transfer(offer,version,100,FileTransferState.AwaitingSave);
                 client.ReceiveTimeout=StoredTimeoutMilliseconds(offer.Size);stream.ReadTimeout=client.ReceiveTimeout;
                 if(SecureIdentity.ReadText(stream,128)=="STORED\n"+offer.Sha256){
                     try{StoreOfferCompletion(offer);}

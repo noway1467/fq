@@ -61,9 +61,9 @@ namespace FeiqLight
                     string[] fields=packet.Body.Substring(7).Split(':');long number;int id;
                     if(fields.Length!=3||!Int64.TryParse(fields[0],NumberStyles.None,CultureInfo.InvariantCulture,out number)||number<=0
                         ||!Int32.TryParse(fields[1],NumberStyles.None,CultureInfo.InvariantCulture,out id)||id<0||!SecureIdentity.ValidFingerprint(fields[2]))return;
-                    lock(gate) {
-                        Offer offer;
-                        if(offers.TryGetValue(number+":"+id,out offer)&&!offer.Canceled&&offer.DeviceId==packet.DeviceId&&offer.Fingerprint==packet.Fingerprint&&offer.Sha256==fields[2])
+                    lock(offerWriter) {
+                        Offer offer;lock(gate)offers.TryGetValue(number+":"+id,out offer);
+                        if(offer!=null&&!offer.Stored&&!offer.Canceled&&offer.DeviceId==packet.DeviceId&&offer.Fingerprint==packet.Fingerprint&&offer.Sha256==fields[2])
                             StoreOfferCompletion(offer);
                     }
                     return;
@@ -83,18 +83,21 @@ namespace FeiqLight
                     return;
                 }
                 if (!Int64.TryParse(packet.Body, out messageId)) return;
-                lock (gate) {
-                    var refused=offers.Where(pair=>pair.Value.Record.Packet==messageId && pair.Value.DeviceId==packet.DeviceId
+                lock (offerWriter) {
+                    List<KeyValuePair<string,Offer>> refused; Dictionary<string,Offer> remaining;
+                    lock(gate){refused=offers.Where(pair=>pair.Value.Record.Packet==messageId && pair.Value.DeviceId==packet.DeviceId
                         && pair.Value.Fingerprint==packet.Fingerprint && !IsOfferCompleted(pair.Value)).ToList();
                     if(refused.Count==0)return;
-                    var remaining=new Dictionary<string,Offer>(offers);
-                    foreach(var entry in refused)remaining.Remove(entry.Key);
+                    remaining=new Dictionary<string,Offer>(offers);
+                    foreach(var entry in refused)remaining.Remove(entry.Key);}
                     SaveOffers(remaining);
                     foreach(var entry in refused) {
                         Offer offer=entry.Value;
-                        offers.Remove(entry.Key);offer.Canceled=true;
-                        foreach(TcpClient client in offer.ActiveClients)client.Close();
-                        offer.ActiveClients.Clear();EndOffer(offer,"对方已拒绝");
+                        TcpClient[] clients;long version;int percent;
+                        lock(gate){offers.Remove(entry.Key);offer.Canceled=true;version=++offer.ProgressVersion;percent=offer.Percent;
+                            clients=offer.ActiveClients.ToArray();offer.ActiveClients.Clear();offer.ActiveStreams.Clear();}
+                        foreach(TcpClient client in clients)client.Close();
+                        Transfer(offer,version,percent,"对方已拒绝");
                     }
                 }
                 return;
@@ -141,13 +144,15 @@ namespace FeiqLight
             ChatRecord stateRecord=null;
             bool wasPending=false,updateRecordState=false;
             Peer cancelPeer = null;
+            lock(offerWriter){
+            Dictionary<string,Offer> nextOffers;string effectiveState;
             lock(gate) {
                 Pending candidate;
                 if(pending.TryGetValue(packet,out candidate)&&candidate.Record.PeerId==peerId&&!candidate.Canceled&&!candidate.Delivered)item=candidate;
                 selected=offers.Where(o=>o.Value.Record.PeerId==peerId&&o.Value.Record.Packet==packet&&!o.Value.Canceled&&!IsOfferCompleted(o.Value)).ToList();
                 bool active=selected.Any(o=>o.Value.ActiveClients.Count>0);
                 string offerState=selected.Select(o=>o.Value.Record.State).FirstOrDefault();
-                string effectiveState=item!=null?item.Record.State:offerState=="已送达"?offerState:(!String.IsNullOrEmpty(knownState)?knownState:offerState);
+                effectiveState=item!=null?item.Record.State:offerState=="已送达"?offerState:(!String.IsNullOrEmpty(knownState)?knownState:offerState);
                 if(onlyUndelivered&&knownState=="已送达")return false;
                 if(onlyUndelivered&&item==null&&(!IsUnconfirmedState(effectiveState)||active))return false;
                 if(item==null&&selected.Count==0)return false;
@@ -155,17 +160,18 @@ namespace FeiqLight
                     || item != null && (item.Transmitting != 0||item.Attempts>0)||IsUnconfirmedState(effectiveState)))
                 {
                     Peer target = item != null ? item.Peer : peers.Values.FirstOrDefault(p => p.Id == peerId);
-                    if (target != null) {
-                        RequireSecurePeer(target.DeviceId, target.Fingerprint);
-                        cancelPeer = new Peer {
-                            Endpoint = new IPEndPoint(target.Endpoint.Address, target.Endpoint.Port), DeviceId = target.DeviceId,
-                            Fingerprint = target.Fingerprint, Login = target.Login, Nickname = target.DisplayName
-                        };
-                    }
+                    Offer grant=selected[0].Value;
+                    cancelPeer = new Peer { DeviceId=grant.DeviceId,Fingerprint=grant.Fingerprint };
+                    if(target!=null&&target.DeviceId==grant.DeviceId&&target.Fingerprint==grant.Fingerprint&&target.Endpoint!=null) {
+                        cancelPeer.Endpoint=new IPEndPoint(target.Endpoint.Address,target.Endpoint.Port);
+                        cancelPeer.Login=target.Login;cancelPeer.Nickname=target.DisplayName;
+                    } else cancelPeer.Endpoint=null;
                 }
-                Dictionary<string,Offer> nextOffers=new Dictionary<string,Offer>(offers);
+                nextOffers=new Dictionary<string,Offer>(offers);
                 foreach(KeyValuePair<string,Offer> entry in selected)nextOffers.Remove(entry.Key);
-                if(selected.Count!=0)SaveOffers(nextOffers);
+            }
+            if(selected.Count!=0)SaveOffers(nextOffers);
+            lock(gate){
                 if(item!=null) {
                     wasPending=true;item.Canceled=true;pending.Remove(packet);connectingToClose=item.ConnectingClient;item.ConnectingClient=null;stateRecord=item.Record;
                 }
@@ -177,7 +183,7 @@ namespace FeiqLight
                 }
                 updateRecordState=wasPending||(IsUnconfirmedState(effectiveState)&&effectiveState!="已送达");
                 if(updateRecordState&&stateRecord!=null)stateRecord.State="已取消发送";
-            }
+            }}
             if(connectingToClose!=null)try{connectingToClose.Close();}catch{}
             foreach(TcpClient client in socketsToClose)try{client.Close();}catch{}
             foreach(Tuple<Offer,long,int> entry in notifiedTransfers)Transfer(entry.Item1,entry.Item2,entry.Item3,"已取消发送");
@@ -247,7 +253,7 @@ namespace FeiqLight
             List<SendBatch.Item> expanded=SendBatch.Expand(paths,limit,cancellation);
             bool longText=MessageText.AsFile(text);
             if(longText&&expanded.Count>=limit)throw new IOException("超长正文需要一个 TXT 附件位置，请最多选择 "+(limit-1)+" 个文件。");
-            lock(gate)CheckOfferCapacity(expanded.Count+(longText?1:0),null);
+            CheckOfferCapacity(expanded.Count+(longText?1:0),null);
             CheckSendTarget(epoch,peer.DeviceId,peer.Fingerprint,requireTrust);
             VerifyPeer(peer,cancellation);
             List<ChatRecord> records=new List<ChatRecord>();
@@ -274,12 +280,12 @@ namespace FeiqLight
         {
             lock (gate)
             {
-                if (!original.Outgoing || original.PeerId != peer.Id || !((original.State ?? "").Contains("未确认") || original.State == "发送失败") || pending.ContainsKey(original.Packet))
+                if (!original.CanRetryManually || original.PeerId != peer.Id || pending.ContainsKey(original.Packet))
                     throw new InvalidOperationException("此消息正在发送或已送达。");
             }
-            Dictionary<string,string> relatives=(original.Transfers??new FileTransferState[0]).Where(f=>f.LocalPath!=null).ToDictionary(f=>f.LocalPath,f=>f.RelativePath,
-                StringComparer.OrdinalIgnoreCase);
-            return SendMessage(peer, original.ForwardText(), original.GetLocalFiles(), original,relatives.Count==0?null:relatives,epoch,requireTrust);
+            string[] paths=original.Transfers!=null&&original.Transfers.Length>0?original.Transfers.Select(file=>file.LocalPath).ToArray():original.GetLocalFiles();
+            if(paths.Any(String.IsNullOrEmpty))throw new IOException("原附件不可访问，请重新选择文件。");
+            return SendMessage(peer, original.ForwardText(), paths, original,null,epoch,requireTrust);
         }
         private ChatRecord SendMessage(Peer peer, string text, IList<string> paths, ChatRecord original,Dictionary<string,string> relatives=null,int? expectedEpoch=null,bool requireTrust=false,CancellationToken cancellation = default(CancellationToken))
         {
@@ -301,11 +307,13 @@ namespace FeiqLight
                     cancellation.ThrowIfCancellationRequested();
                     FileInfo info = new FileInfo(Path.GetFullPath(path));
                     if (!info.Exists || !Protocol.SafeFileName(info.Name)) throw new IOException("文件不存在、文件名不安全或过长：" + info.Name);
+                    FileTransferState previous=original!=null&&original.Transfers!=null&&id<original.Transfers.Length?original.Transfers[id]:null;
                     Attachment file = new Attachment {
-                        Id = id++, Name = info.Name, Size = info.Length, Modified = (long)(info.LastWriteTimeUtc - new DateTime(1970, 1, 1)).TotalSeconds,
+                        Id = previous==null?id:previous.Id, RelativePath=previous==null?null:previous.RelativePath, Name = info.Name, Size = info.Length, Modified = (long)(info.LastWriteTimeUtc - new DateTime(1970, 1, 1)).TotalSeconds,
                             Sha256=HashOutgoingFile(info.FullName)
                     };
                     files.Add(file);
+                    id++;
                     if(relatives!=null)file.RelativePath=relatives[info.FullName];
                     additions[number + ":" + file.Id] = new Offer {
                         Path = info.FullName, Size = info.Length, Modified = info.LastWriteTimeUtc,
@@ -322,8 +330,8 @@ namespace FeiqLight
                     LocalFiles = paths == null ? null : paths.Select(Path.GetFullPath).ToArray()
             };
             record.HasAttachments = files.Count > 0; record.AttachmentNames = files.Select(f => f.Name).ToArray();
-            record.Transfers = files.Select(f => new FileTransferState {
-                Id = f.Id, Name = f.Name, Size = f.Size, Modified=f.Modified,Sha256=f.Sha256,RelativePath=f.RelativePath,Status = "等待对方接收", LocalPath = record.LocalFiles[f.Id]
+            record.Transfers = files.Select((f,index) => new FileTransferState {
+                Id = f.Id, Name = f.Name, Size = f.Size, Modified=f.Modified,Sha256=f.Sha256,RelativePath=f.RelativePath,Status = "等待对方接收", LocalPath = record.LocalFiles[index]
             }).ToArray();
             FileTransferState[] retryTransfers = null;
             if (original != null)
@@ -333,27 +341,35 @@ namespace FeiqLight
                 retryTransfers = record.Transfers; record = original;
             }
             foreach (Attachment file in files) { Offer offer = additions[number + ":" + file.Id]; offer.Record = record; offer.FileId = file.Id; }
-            lock (gate)
+            lock (offerWriter)
             {
+                Dictionary<string,Offer> nextOffers=null;HashSet<string> trim=null;
+                lock(gate){
                 if (disposed || udp == null) throw new IOException("尚未连接局域网。");
                 CheckSendTarget(epoch, delivery.DeviceId, delivery.Fingerprint, requireTrust);
                 cancellation.ThrowIfCancellationRequested();
-                if (original != null && (pending.ContainsKey(original.Packet) || !((original.State ?? "").Contains("未确认") || original.State == "发送失败")))
+                if (original != null && (original.RetryInvalidated || pending.ContainsKey(original.Packet) || !original.CanRetryManually))
                     throw new InvalidOperationException("此消息正在发送、已取消或已送达。");
                 if (pending.Count >= 256) throw new InvalidOperationException("等待送达的消息过多，请等待对方上线后继续。");
-                CheckOfferCapacity(additions.Count,additions.Keys);
-                // 写盘成功后才加入重试和文件授权；否则调用方收到失败后仍可能被后台补发。
-                var nextOffers = new Dictionary<string,Offer>(offers);
-                foreach (var item in additions) nextOffers[item.Key] = item.Value;
-                FileTransferState[] previousTransfers = record.Transfers;
+                if(additions.Count!=0){
+                    if(original!=null)foreach(var key in additions.Keys.ToArray()){
+                        Offer known;if(offers.TryGetValue(key,out known)&&IsOfferCompleted(known)&&known.DeviceId==delivery.DeviceId&&known.Fingerprint==delivery.Fingerprint&&known.Sha256==additions[key].Sha256){
+                            additions.Remove(key);var file=retryTransfers.First(value=>value.Id==known.FileId);file.Percent=100;file.Status=known.TransferState;
+                        }
+                    }
+                    trim=CapacityRemovals(additions.Count,additions.Keys);nextOffers=new Dictionary<string,Offer>(offers);
+                    foreach(string key in trim)nextOffers.Remove(key);foreach(var item in additions)nextOffers[item.Key]=item.Value;
+                }
+                }
+                if(nextOffers!=null)SaveOffers(nextOffers);
+                lock(gate){
+                if(trim!=null)foreach(string key in trim)offers.Remove(key);
                 if (retryTransfers != null) record.Transfers = retryTransfers;
-                try { SaveOffers(nextOffers); }
-                catch { record.Transfers = previousTransfers; throw; }
                 record.State = "等待确认";
                 foreach (var item in additions) offers[item.Key] = item.Value;
                 delivery.Bytes = bytes; delivery.Record = record; delivery.Last = DateTime.UtcNow; delivery.Attempts = 1;
                 delivery.RequireTrust = requireTrust;
-                pending[number] = delivery;
+                pending[number] = delivery;}
             }
             Task.Run(()=>SendSecurePending(delivery));
             return record;

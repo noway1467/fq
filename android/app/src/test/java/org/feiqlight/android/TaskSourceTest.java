@@ -80,6 +80,41 @@ public final class TaskSourceTest {
         }
     }
 
+    @Test public void openingTaskQueriesProviderOffMainAndDropsClosedDialogResult()throws Exception {
+        try(Fixture fixture=new Fixture()) {
+            fixture.show();ChatStore.FileTask item=file("guest",41,"saved.txt",1234);
+            item.guestFile=new File(fixture.activity.getCacheDir(),"task-document");item.stored=true;
+            TaskAdapter adapter=(TaskAdapter)fixture.adapter();adapter.all=Collections.singletonList(item);adapter.refresh();
+            LinearLayout row=fixture.taskRow(0);fixture.dialog().addContentView(row,new ViewGroup.LayoutParams(-1,-2));
+            Button open=(Button)((LinearLayout)row.findViewWithTag("task-actions")).getChildAt(0);
+            assertEquals("打开",open.getText().toString());
+            String authority="feiq.task.thread";android.net.Uri tree=android.provider.DocumentsContract.buildTreeDocumentUri(authority,"root");
+            android.net.Uri document=android.provider.DocumentsContract.buildDocumentUriUsingTree(tree,"file");
+            CountDownLatch entered=new CountDownLatch(1),release=new CountDownLatch(1),returned=new CountDownLatch(1);AtomicBoolean onMain=new AtomicBoolean();
+            ContentProvider provider=new ContentProvider(){
+                public boolean onCreate(){return true;}
+                public android.database.Cursor query(android.net.Uri uri,String[] columns,String where,String[] args,String order){
+                    onMain.set(Looper.myLooper()==Looper.getMainLooper());entered.countDown();
+                    try {if(!onMain.get())assertTrue(release.await(5,TimeUnit.SECONDS));}
+                    catch(InterruptedException error){throw new AssertionError(error);}
+                    android.database.MatrixCursor cursor=new android.database.MatrixCursor(columns);cursor.addRow(new String[]{"file","text/plain"});returned.countDown();return cursor;
+                }
+                public String getType(android.net.Uri uri){return "text/plain";}
+                public android.net.Uri insert(android.net.Uri uri,ContentValues values){throw new UnsupportedOperationException();}
+                public int delete(android.net.Uri uri,String where,String[] args){throw new UnsupportedOperationException();}
+                public int update(android.net.Uri uri,ContentValues values,String where,String[] args){throw new UnsupportedOperationException();}
+            };
+            android.content.pm.ProviderInfo info=new android.content.pm.ProviderInfo();info.authority=authority;info.exported=true;provider.attachInfo(fixture.activity,info);
+            org.robolectric.shadows.ShadowContentResolver.registerProviderInternal(authority,provider);
+            android.content.pm.ResolveInfo resolve=new android.content.pm.ResolveInfo();resolve.providerInfo=info;Shadows.shadowOf(fixture.activity.getPackageManager()).addResolveInfoForIntent(new Intent(android.provider.DocumentsContract.PROVIDER_INTERFACE),resolve);
+            fixture.activity.getSharedPreferences("received_locations",0).edit().putString(item.guestFile.getName(),document.toString()).putString(item.guestFile.getName()+".tree",tree.toString()).commit();
+            try {open.performClick();assertTrue(entered.await(5,TimeUnit.SECONDS));assertFalse("SAF 查询进入主线程",onMain.get());fixture.dialog().dismiss();}
+            finally{release.countDown();}
+            assertTrue(returned.await(5,TimeUnit.SECONDS));java.util.concurrent.ForkJoinPool.commonPool().awaitQuiescence(5,TimeUnit.SECONDS);Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertNull("关闭任务页后仍打开文件",Shadows.shadowOf(fixture.activity).getNextStartedActivity());
+        }
+    }
+
     @Test public void chatMenuAndNoArgumentChooseTheirOwnDefaultAndKeepToggleBehavior()throws Exception {
         try(Fixture f=new Fixture()) {
             LanNode.Peer peer=peer("a","没有文件记录的联系人");f.contacts(peer);
@@ -309,7 +344,7 @@ public final class TaskSourceTest {
     private static LanNode.Listener quiet(){return new LanNode.Listener(){public void peersChanged(){}public void error(String text){}public void message(LanNode.Peer peer,LanNode.Message message,boolean update){}};}
     private static Object field(Object target,String name)throws Exception {Field field=target.getClass().getDeclaredField(name);field.setAccessible(true);return field.get(target);}
     private static void setField(Object target,String name,Object value)throws Exception {Field field=target.getClass().getDeclaredField(name);field.setAccessible(true);field.set(target,value);}
-    private static Object invoke(Object target,String name,Class<?>[] types,Object... arguments)throws Exception {Method method=target.getClass().getDeclaredMethod(name,types);method.setAccessible(true);return method.invoke(target,arguments);}
+    private static Object invoke(Object target,String name,Class<?>[] types,Object... arguments)throws Exception {Method method=target.getClass().getDeclaredMethod(name,types);method.setAccessible(true);Object result=method.invoke(target,arguments);if(target instanceof MainActivity&&name.equals("taskActions"))UiTest.awaitFileQuery((MainActivity)target);return result;}
     private static void refresh(BaseAdapter adapter)throws Exception {invoke(adapter,"refresh",new Class<?>[0]);}
     private static void settle(ChatService service)throws Exception {ExecutorService io=(ExecutorService)field(service,"io");for(int i=0;i<3;i++){io.submit(()->{}).get(5,TimeUnit.SECONDS);Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100));}}
     private static long time(String text)throws Exception {return new SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.CHINA).parse(text).getTime();}

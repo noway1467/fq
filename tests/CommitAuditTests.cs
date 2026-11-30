@@ -211,7 +211,11 @@ namespace FeiqLight.Tests
                 using (ReceivePair pair = new ReceivePair("ordinary-interruption"))
                 {
                     ChatRecord record = pair.Send(large); string part = Partial(pair.Receiver, pair.Back, record, 0);
-                    Task interrupted = Receive(pair.Main.ActiveChat, record.Packet, 0);
+                    SynchronizationContext originalContext=SynchronizationContext.Current;Task interrupted;
+                    try {
+                        SynchronizationContext.SetSynchronizationContext(new SynchronizationContext());
+                        interrupted=Receive(pair.Main.ActiveChat,record.Packet,0);
+                    } finally {SynchronizationContext.SetSynchronizationContext(originalContext);}
                     Pump(() => File.Exists(part) && new FileInfo(part).Length > 0 && !interrupted.IsCompleted, "断网前没有非空断点");
                     object gate = Field(pair.Sender, "gate"); List<TcpClient> active;
                     lock (gate) { object offer = ((System.Collections.IDictionary)Field(pair.Sender, "offers"))[record.Packet + ":0"]; active = ((IEnumerable<TcpClient>)Field(offer, "ActiveClients")).ToList(); }

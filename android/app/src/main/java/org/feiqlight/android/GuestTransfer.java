@@ -1,7 +1,6 @@
 package org.feiqlight.android;
 
 import android.content.Context;
-import android.net.Uri;
 import android.os.CancellationSignal;
 import org.feiqlight.android.core.*;
 import org.json.*;
@@ -335,7 +334,7 @@ final class GuestTransfer implements AutoCloseable {
             catch(IOException error){throw new ToolsHttp.Failure(409,"原文件已变化或不可用，请让对方重新选择");}
             check();
             String name=directory==null?"飞Q-全部文件.zip":directory.name+".zip";
-            String encoded=java.net.URLEncoder.encode(name,"UTF-8").replace("+","%20").replace("*","%2A");
+            String encoded=ToolsHttp.encodeDownloadName(name);
             response.begin(200,"application/zip",writer.contentLength(),"Content-Disposition: attachment; filename*=UTF-8''"+encoded+"\r\n");
             StoreZipWriter.Check archiveCheck=()->{check();response.checkConnection();};
             writer.write((bytes,count)->{archiveCheck.check();response.write(bytes,count);},archiveCheck);
@@ -349,7 +348,7 @@ final class GuestTransfer implements AutoCloseable {
         long size=file.source.size();long[] range=ToolsHttp.range(request.header("Range"),size);
         if(range==null){response.bytes(416,"application/octet-stream",new byte[0],"Content-Range: bytes */"+size+"\r\n");return;}
         try(InputStream input=file.source.open(range[0])) {
-            long left=Math.max(0,range[1]-range[0]+1);String headers="Content-Disposition: attachment; filename*=UTF-8''"+Uri.encode(file.source.name())+"\r\nAccept-Ranges: bytes\r\n";
+            long left=Math.max(0,range[1]-range[0]+1);String headers="Content-Disposition: attachment; filename*=UTF-8''"+ToolsHttp.encodeDownloadName(file.source.name())+"\r\nAccept-Ranges: bytes\r\n";
             if(!request.header("Range").isEmpty())headers+="Content-Range: bytes "+range[0]+"-"+range[1]+"/"+size+"\r\n";
             response.begin(request.header("Range").isEmpty()?200:206,"application/octet-stream",left,headers);if(request.method.equals("HEAD"))return;
             byte[] buffer=new byte[262144];while(left>0){check();int count=input.read(buffer,0,(int)Math.min(left,buffer.length));if(count<0)throw new EOFException();response.write(buffer,count);left-=count;}

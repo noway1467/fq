@@ -108,9 +108,26 @@ namespace FeiqLight
         public static string PartialPath(Peer peer, long packet, Attachment file, string destination)
         {
             string path = Path.GetFullPath(destination);
-            string identity = peer.Id + "\n" + peer.Host + "\n" + packet + "\n" + file.Id + "\n" + file.Name + "\n" + file.Size + "\n" + file.Modified + "\n" + path.ToUpperInvariant();
+            string identity = (peer.DeviceId??peer.Id) + "\n" + peer.Fingerprint + "\n" + packet + "\n" + file.Id + "\n" + file.Size + "\n" + file.Sha256 + "\n" + path.ToUpperInvariant();
+            return NamedPartial(identity,path);
+        }
+        private static string LegacyPartial(Peer peer,long packet,Attachment file,string path) {
+            return NamedPartial(peer.Id + "\n" + peer.Host + "\n" + packet + "\n" + file.Id + "\n" + file.Name + "\n" + file.Size + "\n" + file.Modified + "\n" + path.ToUpperInvariant(),path);
+        }
+        private static string NamedPartial(string identity,string path) {
             using (SHA256 sha = SHA256.Create())
                 return Path.Combine(Path.GetDirectoryName(path), ".feiq-" + BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(identity))).Replace("-", "") + ".part");
+        }
+        private static SemaphoreSlim ReceiveLock(string path) { return receiveLocks[(Path.GetFullPath(path).ToUpperInvariant().GetHashCode()&Int32.MaxValue)%receiveLocks.Length]; }
+        internal static void DiscardPartial(Peer peer,long packet,Attachment file,string root,IEnumerable<string> registered=null) {
+            string path=SendBatch.DestinationPath(root,file);
+            SemaphoreSlim target=ReceiveLock(path);
+            if(!target.Wait(0))throw new IOException("接收任务尚未释放断点。");
+            try {
+                ReceiveStorage.DeletePartialAndEmptyParents(root,PartialPath(peer,packet,file,path),file.RelativePath);
+                if(!String.IsNullOrEmpty(peer.Host))ReceiveStorage.DeletePartialAndEmptyParents(root,LegacyPartial(peer,packet,file,path),file.RelativePath);
+                if(registered!=null)foreach(string part in registered)ReceiveStorage.DeletePartialAndEmptyParents(root,part,file.RelativePath);
+            } finally {target.Release();}
         }
         private string ReceiveSecureFile(Peer peer,long packet,Attachment file,string destination,IProgress<int> progress,CancellationToken cancel,bool rename,
             IProgress<TransferProgress> details,Func<bool> keepPartial,bool requireTrust)
@@ -124,7 +141,9 @@ namespace FeiqLight
             TcpClient connection=null;
             SslStream directStream=null;
             PendingDownload pd=null;
-            SemaphoreSlim targetLock=receiveLocks[(path.ToUpperInvariant().GetHashCode()&Int32.MaxValue)%receiveLocks.Length];targetLock.Wait(cancel);
+            SemaphoreSlim targetLock=ReceiveLock(path);targetLock.Wait(cancel);
+            string legacy=String.IsNullOrEmpty(peer.Host)?null:LegacyPartial(peer,packet,file,path);
+            lock(ReceiveStorage.ActivePartials){ReceiveStorage.ActivePartials.Add(part);if(legacy!=null)ReceiveStorage.ActivePartials.Add(legacy);}
             CancellationTokenRegistration activeCancellation=cancel.Register(()=>{
                 if(connection!=null)try{connection.Close();}catch(ObjectDisposedException){}
                 if(pd!=null) {
@@ -135,6 +154,9 @@ namespace FeiqLight
             try {
                 if(!rename&&(File.Exists(path)||Directory.Exists(path)))throw new IOException("目标已存在，不会覆盖。");
                 cancel.ThrowIfCancellationRequested();
+                if(!File.Exists(part)&&legacy!=null) {
+                    if(File.Exists(legacy)&&(File.GetAttributes(legacy)&FileAttributes.ReparsePoint)==0)File.Move(legacy,part);
+                }
                 using(FileStream output=new FileStream(part,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None)) {
                     owned=true;if((File.GetAttributes(part)&FileAttributes.ReparsePoint)!=0)throw new IOException("断点文件不能是链接。");
                     if(output.Length>file.Size)output.SetLength(0);long offset=output.Length;output.Position=offset;
@@ -259,7 +281,7 @@ namespace FeiqLight
                         string boundary=SecureIdentity.ReadText(finalStream,16);
                         if(boundary!="NEXT"&&boundary!="DONE")throw new IOException("批量文件边界确认无效，连接已丢弃。");
                         channel.Files++;reuseConnection=boundary=="NEXT";
-                    }
+                    } else QueueRelease(peer,"stored:"+packet+":"+file.Id+":"+file.Sha256);
                 }
                 catch(IOException){QueueRelease(peer,"stored:"+packet+":"+file.Id+":"+file.Sha256);Report("文件已校验保存，远端确认待自动同步；连接已丢弃。");}
                 catch(ObjectDisposedException){QueueRelease(peer,"stored:"+packet+":"+file.Id+":"+file.Sha256);Report("文件已校验保存，远端确认待自动同步；连接已丢弃。");}
@@ -279,6 +301,7 @@ namespace FeiqLight
                         ||new FileInfo(part).Length==0))File.Delete(part);
                 }
                 finally{
+                    lock(ReceiveStorage.ActivePartials){ReceiveStorage.ActivePartials.Remove(part);if(legacy!=null)ReceiveStorage.ActivePartials.Remove(legacy);}
                     targetLock.Release();
                 }
             }

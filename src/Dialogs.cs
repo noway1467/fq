@@ -280,6 +280,7 @@ namespace FeiqLight
     {
         public const string RepositoryUrl="https://github.com/noway1467/fq";
         private readonly Bitmap logo=Theme.AppLogo(160);
+        private readonly Font titleFont = new Font(Theme.Body.FontFamily,16F,FontStyle.Bold);
         public AboutDialog()
         {
             Text="关于飞Q";ResizeWindow=false;ClientSize=new Size(432,374);MinimumSize=new Size(380,340);StartPosition=FormStartPosition.CenterParent;
@@ -287,7 +288,7 @@ namespace FeiqLight
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));foreach(int height in new[]{78,28,72,68})body.RowStyles.Add(new RowStyle(SizeType.Absolute,height));
             TableLayoutPanel brand=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=2,RowCount=2,Margin=Padding.Empty};brand.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,76));brand.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));brand.RowStyles.Add(new RowStyle(SizeType.Percent,56));brand.RowStyles.Add(new RowStyle(SizeType.Percent,44));
             Panel icon=new Panel {Dock=DockStyle.Fill,Margin=new Padding(0,4,14,8),AccessibleName="飞Q图标"};icon.Paint+=delegate(object sender,PaintEventArgs e){e.Graphics.InterpolationMode=InterpolationMode.HighQualityBicubic;e.Graphics.SmoothingMode=SmoothingMode.AntiAlias;int size=Math.Min(icon.Width,icon.Height);e.Graphics.DrawImage(logo,new Rectangle(0,0,size,size));};brand.Controls.Add(icon,0,0);brand.SetRowSpan(icon,2);
-            Label title=Theme.Label("飞Q",Theme.Title,Theme.Ink);title.Font=new Font(Theme.Body.FontFamily,16F,FontStyle.Bold);title.Dock=DockStyle.Fill;brand.Controls.Add(title,1,0);
+            Label title=Theme.Label("飞Q",titleFont,Theme.Ink);title.Dock=DockStyle.Fill;brand.Controls.Add(title,1,0);
             Label version=Theme.Label("Windows  "+typeof(AboutDialog).Assembly.GetName().Version.ToString(3),Theme.Small,Theme.Muted);version.Dock=DockStyle.Fill;brand.Controls.Add(version,1,1);body.Controls.Add(brand,0,0);
             Label intro=Theme.Label("局域网聊天与文件传输 · 无需服务器",Theme.Body,Theme.Muted);intro.Dock=DockStyle.Fill;intro.Margin=Padding.Empty;body.Controls.Add(intro,0,1);
             RoundedPanel card=new RoundedPanel {Dock=DockStyle.Fill,Fill=Theme.Ice,Border=Color.Empty,Radius=8,Padding=new Padding(14,8,14,8),Margin=new Padding(0,4,0,8)};
@@ -298,7 +299,7 @@ namespace FeiqLight
             Button done=Theme.Button("确定",delegate {DialogResult=DialogResult.OK;},true);
             DialogLayout.Actions(this,done);
         }
-        protected override void Dispose(bool disposing) {if(disposing)logo.Dispose();base.Dispose(disposing);}
+        protected override void Dispose(bool disposing) {if(disposing){logo.Dispose();titleFont.Dispose();}base.Dispose(disposing);}
     }
     public sealed class NoticeDialog : ModernWindow
     {
@@ -587,6 +588,7 @@ namespace FeiqLight
     public enum SettingsPage { General, Appearance, Files, Diagnostics }
     public sealed class SettingsDialog : ModernWindow
     {
+        private readonly Font titleFont = new Font(Theme.Body.FontFamily,15F,FontStyle.Bold);
         private readonly string[] tabNames={"通用","外观","文件","诊断"};
         private readonly string[] tabIcons={"person","palette","folder","pulse"};
         private readonly FlowLayoutPanel[] pages=new FlowLayoutPanel[4];
@@ -636,7 +638,7 @@ namespace FeiqLight
             footer.Paint += delegate(object sender, PaintEventArgs e) { using (Pen pen = new Pen(Theme.Line)) e.Graphics.DrawLine(pen, 0, 0, footer.Width, 0); };
             Panel nav = new Panel { Dock = DockStyle.Left, Width = 186, BackColor = Theme.Surface };
             nav.Paint += delegate(object sender, PaintEventArgs e) { using (Pen line = new Pen(Theme.Line)) e.Graphics.DrawLine(line, nav.Width - 1, 16, nav.Width - 1, nav.Height - 16); };
-            pageTitle = Theme.Label("通用", new Font(Theme.Body.FontFamily, 15F, FontStyle.Bold), Theme.Ink); pageTitle.SetBounds(206, 16, 400, 34); pageTitle.Parent = null;
+            pageTitle = Theme.Label("通用", titleFont, Theme.Ink); pageTitle.SetBounds(206, 16, 400, 34); pageTitle.Parent = null;
             Panel header = new Panel { Dock = DockStyle.Top, Height = 58, BackColor = Theme.Surface };
             pageTitle.Dock = DockStyle.Fill; pageTitle.Padding = new Padding(28, 12, 0, 0); header.Controls.Add(pageTitle);
             Surface.Controls.Add(body); Surface.Controls.Add(header); Surface.Controls.Add(footer); Surface.Controls.Add(nav);
@@ -717,10 +719,12 @@ namespace FeiqLight
                 Color w0=Theme.Hex(hex[6]),w1=Theme.Hex(hex[7]),w2=Theme.Hex(hex[8]),w3=Theme.Hex(hex[9]);
                 Color wall=Color.FromArgb((w0.R+w1.R+w2.R+w3.R)/4,(w0.G+w1.G+w2.G+w3.G)/4,(w0.B+w1.B+w2.B+w3.B)/4);
                 using(GraphicsPath frame=Theme.Rounded(new Rectangle(0,0,preview.Width-1,preview.Height-1),Theme.ControlRadius))using(SolidBrush b=new SolidBrush(wall))e.Graphics.FillPath(b,frame);
-                Rectangle left=new Rectangle(12,12,Math.Max(120,preview.Width-100),32),right=new Rectangle(76,52,Math.Max(120,preview.Width-90),32);
+                using(Font font=new Font(Theme.Body.FontFamily,messageSize)) {
+                Rectangle left,right; PreviewBounds(e.Graphics,preview.ClientSize,font,out left,out right);
                 using(System.Drawing.Drawing2D.GraphicsPath path=Theme.Rounded(left,10))using(SolidBrush b=new SolidBrush(surface))e.Graphics.FillPath(b,path);
                 using(System.Drawing.Drawing2D.GraphicsPath path=Theme.Rounded(right,10))using(SolidBrush b=new SolidBrush(Theme.Blend(blue,surface,dark.Checked?.42F:.15F)))e.Graphics.FillPath(b,path);
-                using(Font font=new Font(Theme.Body.FontFamily,messageSize)) {TextRenderer.DrawText(e.Graphics,"今天也保持联系",font,left,ink,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);TextRenderer.DrawText(e.Graphics,"消息与输入字号预览",font,right,ink,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);}
+                TextFormatFlags flags=TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix;
+                TextRenderer.DrawText(e.Graphics,"今天也保持联系",font,left,ink,flags);TextRenderer.DrawText(e.Graphics,"消息与输入字号预览",font,right,ink,flags);}
             };
             TableLayoutPanel presets=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=2,RowCount=4,Margin=new Padding(0,0,0,6)};
             for(int i=0;i<2;i++)presets.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
@@ -824,7 +828,8 @@ namespace FeiqLight
             }
             Label navFooter=Theme.Label("飞Q 设置",Theme.Small,Theme.Muted); navFooter.SetBounds(20, nav.Height-34, nav.Width-30, 22); navFooter.Anchor=AnchorStyles.Left|AnchorStyles.Bottom; nav.Controls.Add(navFooter);
             Action fit = delegate {
-                int width = Math.Max(160, body.Width - (int)(48 * DeviceDpi / 96F) - SystemInformation.VerticalScrollBarWidth);
+                int inset; using (Graphics graphics = body.CreateGraphics()) inset = (int)Math.Round(48 * graphics.DpiX / 96F);
+                int width = Math.Max(160, body.Width - inset - SystemInformation.VerticalScrollBarWidth);
                 foreach(FlowLayoutPanel layout in pages) {
                     layout.SuspendLayout();
                     foreach (Control field in layout.Controls) {
@@ -840,6 +845,19 @@ namespace FeiqLight
             body.SizeChanged += delegate { fit(); }; fit();SelectTab((int)initialPage);
             Theme.ThemeScrollbars(body);
         }
+        internal static void PreviewBounds(Graphics graphics, Size area, Font font, out Rectangle left, out Rectangle right)
+        {
+            float scale = graphics.DpiY / 96F;
+            Size text = TextRenderer.MeasureText(graphics,"消息与输入字号预览",font,Size.Empty,TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix);
+            int height = Math.Max(text.Height,(int)Math.Ceiling(font.GetHeight(graphics))) + (int)Math.Round(6 * scale);
+            int gap = Math.Max(0, Math.Min((int)Math.Round(8 * scale), area.Height - height * 2));
+            int top = Math.Max(0,(area.Height - height * 2 - gap) / 2);
+            int inset = (int)Math.Round(12 * scale), available = Math.Max(1, area.Width - inset * 2);
+            int width = Math.Min(available, Math.Max(text.Width + inset, available - (int)Math.Round(64 * scale)));
+            left = new Rectangle(inset,top,width,height);
+            right = new Rectangle(area.Width - inset - width,top + height + gap,width,height);
+        }
+        protected override void Dispose(bool disposing) { if(disposing)titleFont.Dispose();base.Dispose(disposing); }
         private void SelectBackground(string pattern)
         {
             backgroundVersion++; backgroundMode=pattern; image.Enabled=save.Enabled=true; refreshPattern();
