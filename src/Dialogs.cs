@@ -718,21 +718,17 @@ namespace FeiqLight
             Surface.Controls.Add(body); Surface.Controls.Add(header); Surface.Controls.Add(footer); Surface.Controls.Add(nav);
             string avatarValue = Protocol.NormalizeAvatar(current.Avatar) ?? "default";
             string avatarIdentity = "device:" + current.DeviceId;
-            PictureBox avatarPreview = new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, Image = Theme.ContactAvatar(64, avatarIdentity, false, avatarValue), AccessibleName = "个人头像", BackColor = Theme.Surface };
+            PictureBox avatarPreview = new PictureBox { Dock = DockStyle.Fill, Margin = Padding.Empty, SizeMode = PictureBoxSizeMode.Zoom, Image = Theme.ContactAvatar(64, avatarIdentity, false, avatarValue), AccessibleName = "个人头像", BackColor = Theme.Surface };
             avatarPreview.Disposed += delegate { if(avatarPreview.Image != null) avatarPreview.Image.Dispose(); };
-            TableLayoutPanel avatarRow = new TableLayoutPanel { Top = -1, Height = 82, ColumnCount = 2, RowCount = 1, AccessibleName = "个人头像设置", BackColor = Theme.Surface };
-            avatarRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 84)); avatarRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); avatarRow.Controls.Add(avatarPreview, 0, 0);
-            TableLayoutPanel avatarMeta = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = Theme.Surface, Margin = new Padding(12, 6, 0, 4) };
-            avatarMeta.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            avatarMeta.RowStyles.Add(new RowStyle(SizeType.AutoSize)); avatarMeta.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            TableLayoutPanel avatarRow = new TableLayoutPanel { Top = -1, Height = 76, ColumnCount = 2, RowCount = 1, AccessibleName = "个人头像设置", BackColor = Theme.Surface };
+            avatarRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            avatarRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76)); avatarRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); avatarRow.Controls.Add(avatarPreview, 0, 0);
             Button avatarButton = Theme.Button("更换头像…", delegate {
                 using(AvatarPickerDialog picker = new AvatarPickerDialog(avatarValue, avatarIdentity)) if(picker.ShowDialog(this) == DialogResult.OK) {
                     avatarValue = picker.SelectedValue; Image old = avatarPreview.Image; avatarPreview.Image = Theme.ContactAvatar(64, avatarIdentity, false, avatarValue); old.Dispose();
                 }
-            }, false); avatarButton.Width = 118; avatarButton.Anchor = AnchorStyles.Left; avatarButton.Margin = new Padding(0, 2, 0, 6); StyleAction(avatarButton);
-            Label avatarHint = Theme.Label("显示在联系人列表与聊天气泡中", Theme.Small, Theme.Muted); avatarHint.Dock = DockStyle.Fill; avatarHint.TextAlign = ContentAlignment.TopLeft; avatarHint.AutoEllipsis = true; avatarHint.Margin = Padding.Empty;
-            avatarMeta.Controls.Add(avatarButton, 0, 0); avatarMeta.Controls.Add(avatarHint, 0, 1);
-            avatarRow.Controls.Add(avatarMeta, 1, 0); body.Controls.Add(avatarRow);
+            }, false); avatarButton.Width = 118; avatarButton.Anchor = AnchorStyles.Left; avatarButton.Margin = new Padding(12, 0, 0, 0); StyleAction(avatarButton);
+            avatarRow.Controls.Add(avatarButton, 1, 0); body.Controls.Add(avatarRow);
             TextBox name = Input("昵称", current.Nickname, 8, 32), group = Input("部门", current.Group, 80, 32);
             TextBox connectionPort = Input("端口", current.Port.ToString(System.Globalization.CultureInfo.InvariantCulture), 152, 5);
             Label portHint = Theme.Label("当前监听 " + port + "，修改后重启飞Q生效，范围 1024–65535。", Theme.Small, Theme.Muted);
