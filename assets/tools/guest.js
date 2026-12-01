@@ -166,7 +166,7 @@
     clearInterval(textPollTimer); clearInterval(sessionTimer);
     for (const controller of textControllers) controller.abort();
     textControllers.clear(); receivedTexts.length = sentTexts.length = 0; textAfter = textSentBytes = 0;
-    $('text-draft').value = ''; $('text-received').replaceChildren(); $('text-sent').replaceChildren();
+    $('text-draft').value = ''; $('text-thread').replaceChildren();
     $('text-status').textContent = ''; $('text-size').textContent = ''; $('text-transfer').hidden = true; $('text-send').disabled = true;
     $('session').textContent = reason;
     $('picker').disabled = $('folder-picker').disabled = $('choose-folder').disabled = true;
@@ -196,13 +196,30 @@
     const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
     textStatus('浏览器未允许复制，文本已选中，请手动复制');
   }
-  function appendText(host, text) {
+  // 双方文本按到达先后排成一条对话：对方在左、自己在右；同一方 3 分钟内连续的归为一组，只在组首标出发送方与时间。
+  function appendText(text, own) {
     if (ended) return;
-    if (host.children.length === 1 && host.children[0].className === 'text-empty') host.replaceChildren();
-    const entry = document.createElement('div'); entry.className = 'text-entry';
+    const thread = $('text-thread'), side = own ? 'me' : 'peer', now = new Date();
+    const empty = thread.children.length === 1 && thread.children[0].className === 'text-empty';
+    if (empty) thread.replaceChildren();
+    // 自己发送成功或正停在底部时跟到最新；正在翻看旧文本时，新到条目不抢滚动位置。
+    const follow = own || empty || !(thread.scrollHeight - thread.scrollTop - thread.clientHeight > 48);
+    const previous = thread.children[thread.children.length - 1];
+    const joined = !!previous && previous.dataset.side === side && now.getTime() - Number(previous.dataset.time) < 180000;
+    if (joined) previous.classList.add('continued');
+    const entry = document.createElement('div'); entry.className = 'text-entry ' + side + (joined ? ' joined' : '');
+    entry.dataset.side = side; entry.dataset.time = String(now.getTime());
+    if (!joined) {
+      const stamp = document.createElement('span'); stamp.className = 'text-stamp';
+      stamp.textContent = (own ? '我' : '对方') + ' · ' + String(now.getHours()).padStart(2, '0') + ':' + String(now.getMinutes()).padStart(2, '0');
+      entry.append(stamp);
+    }
+    const bubble = document.createElement('div'); bubble.className = 'text-bubble';
     const content = document.createElement('pre'); content.textContent = text;
-    const copy = document.createElement('button'); copy.className = 'soft'; copy.type = 'button'; copy.textContent = '复制文本';
-    copy.onclick = () => copyText(text, content); entry.append(content, copy); host.append(entry);
+    const copy = document.createElement('button'); copy.className = 'text-copy'; copy.type = 'button'; copy.textContent = '复制';
+    copy.setAttribute('aria-label', own ? '复制我发送的文本' : '复制对方发来的文本');
+    copy.onclick = () => copyText(text, content); bubble.append(content, copy); entry.append(bubble); thread.append(entry);
+    if (follow) thread.scrollTop = thread.scrollHeight;
   }
   async function pollTexts() {
     if (!textEnabled || ended || textControllers.size || performance.now() < textPollAfter) return;
@@ -214,7 +231,7 @@
       textPollFailures = 0; textPollAfter = 0;
       for (const item of data.items) {
         if (item.seq <= textAfter) continue;
-        receivedTexts.push(item.text); textAfter = item.seq; appendText($('text-received'), item.text);
+        receivedTexts.push(item.text); textAfter = item.seq; appendText(item.text, false);
       }
     } catch (error) {
       if (!ended) {
@@ -244,7 +261,7 @@
     try {
       await api('/api/text', 'POST', { text }, controller.signal);
       if (ended) return;
-      sentTexts.push(text); textSentBytes += bytes; appendText($('text-sent'), text);
+      sentTexts.push(text); textSentBytes += bytes; appendText(text, true);
       if ($('text-draft').value === text) $('text-draft').value = '';
       $('text-draft').oninput(); textStatus('文本已投递给对方', true);
     } catch (error) {

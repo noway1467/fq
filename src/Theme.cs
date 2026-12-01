@@ -462,56 +462,130 @@ namespace FeiqLight
                 default: return "other";
             }
         }
+        // 六类格式各取一个饱和色相（粉/紫/青/琥珀/蓝/绿），未归类为石板灰；白字对比度约 4:1 以上。
+        // 夜间略压暗避免刺眼。Android FileBadge.kindColors 使用同一组色值。
         internal static void FileKindColors(string kind, out Color fill, out Color ink)
         {
             bool dark = Dark;
             switch (kind)
             {
-                case "image": fill = dark ? Color.FromArgb(61, 26, 44) : Color.FromArgb(252, 231, 243); ink = dark ? Color.FromArgb(249, 168, 212) : Color.FromArgb(190, 24, 93); break;
-                case "video": fill = dark ? Color.FromArgb(43, 33, 69) : Color.FromArgb(237, 233, 254); ink = dark ? Color.FromArgb(196, 181, 253) : Color.FromArgb(109, 40, 217); break;
-                case "audio": fill = dark ? Color.FromArgb(18, 53, 41) : Color.FromArgb(209, 250, 229); ink = dark ? Color.FromArgb(110, 231, 183) : Color.FromArgb(4, 120, 87); break;
-                case "archive": fill = dark ? Color.FromArgb(60, 34, 17) : Color.FromArgb(255, 237, 213); ink = dark ? Color.FromArgb(253, 186, 116) : Color.FromArgb(194, 65, 12); break;
-                case "doc": fill = dark ? Color.FromArgb(21, 49, 68) : Color.FromArgb(224, 242, 254); ink = dark ? Color.FromArgb(125, 211, 252) : Color.FromArgb(3, 105, 161); break;
-                case "app": fill = dark ? Color.FromArgb(22, 51, 34) : Color.FromArgb(220, 252, 231); ink = dark ? Color.FromArgb(134, 239, 172) : Color.FromArgb(21, 128, 61); break;
-                default: fill = Sky; ink = OnPrimaryContainer; break;
+                case "image": fill = dark ? Color.FromArgb(190, 38, 106) : Color.FromArgb(219, 39, 119); break;
+                case "video": fill = dark ? Color.FromArgb(110, 56, 206) : Color.FromArgb(124, 58, 237); break;
+                case "audio": fill = dark ? Color.FromArgb(17, 122, 115) : Color.FromArgb(15, 139, 130); break;
+                case "archive": fill = dark ? Color.FromArgb(164, 78, 14) : Color.FromArgb(180, 83, 9); break;
+                case "doc": fill = dark ? Color.FromArgb(36, 88, 205) : Color.FromArgb(37, 99, 235); break;
+                case "app": fill = dark ? Color.FromArgb(22, 114, 58) : Color.FromArgb(21, 128, 61); break;
+                default: fill = dark ? Color.FromArgb(84, 98, 119) : Color.FromArgb(100, 116, 139); break;
             }
+            ink = Color.White;
         }
-        private static readonly Font BadgeFont = new Font("Microsoft YaHei UI", 8F, FontStyle.Bold);
-        private static readonly Font CompactBadgeFont = new Font("Microsoft YaHei UI", 7F, FontStyle.Bold);
-        // 统一文件格式徽章：按扩展名着色并显示格式缩写，无法归类扩展名时回退文件线框图标；传输中可叠加进度环。
-        internal static void DrawFileBadge(Graphics g, Rectangle bounds, string fileName, float scale, bool dimmed = false, bool active = false, int percent = 0)
+        // 取自 Section 字体：系统缺少雅黑时随 Font 的替代字体回退，不会在静态初始化时抛异常。
+        private static readonly FontFamily BadgeFamily = Section.FontFamily;
+        // 传输列表与访客页的格式徽章：传输中在文件页上叠加进度环，格式缩写保留在环内。
+        internal static void DrawFileBadge(Graphics g, Rectangle bounds, string fileName, bool dimmed = false, bool active = false, int percent = 0)
         {
+            DrawFilePage(g, bounds, fileName, dimmed, active ? percent : -1, null);
+        }
+        // 统一文件格式图标：右上折角的文件页，按格式着色并写白色格式缩写；无扩展名时画三条正文线。
+        // progress>=0 时叠加进度环；glyph 不为空时以发送/取消/下载符号代替格式缩写。
+        // 几何按 44 单位网格从 bounds 换算，与 Android FileBadge 一致；已结束的文件用浅灰页面和弱化文字。
+        internal static void DrawFilePage(Graphics g, Rectangle bounds, string fileName, bool dimmed, int progress, string glyph)
+        {
+            float size = Math.Min(bounds.Width, bounds.Height);
+            if (size <= 0) return;
+            float u = size / 44F, cx = bounds.X + bounds.Width / 2F, top = bounds.Y + (bounds.Height - size) / 2F, cy = top + 25.5F * u;
+            RectangleF page = new RectangleF(cx - 17F * u, top + u, 34F * u, 42F * u);
             Color fill, ink;
-            if (dimmed)
+            if (dimmed) { fill = Ice; ink = Muted; }
+            else FileKindColors(FileKind(fileName), out fill, out ink);
+            SmoothingMode smoothing = g.SmoothingMode; g.SmoothingMode = SmoothingMode.AntiAlias;
+            try
             {
-                fill = Ice;
-                ink = Muted;
+                float radius = 5F * u, fold = 11F * u, inner = 2.5F * u;
+                using (GraphicsPath body = new GraphicsPath())
+                {
+                    body.AddLine(page.Left + radius, page.Top, page.Right - fold, page.Top);
+                    body.AddLine(page.Right - fold, page.Top, page.Right, page.Top + fold);
+                    body.AddArc(page.Right - 2 * radius, page.Bottom - 2 * radius, 2 * radius, 2 * radius, 0, 90);
+                    body.AddArc(page.Left, page.Bottom - 2 * radius, 2 * radius, 2 * radius, 90, 90);
+                    body.AddArc(page.Left, page.Top, 2 * radius, 2 * radius, 180, 90);
+                    body.CloseFigure();
+                    using (SolidBrush brush = new SolidBrush(fill)) g.FillPath(brush, body);
+                    if (dimmed) using (Pen edge = new Pen(Color.FromArgb(56, ink), Math.Max(1F, u))) g.DrawPath(edge, body);
+                }
+                using (GraphicsPath flap = new GraphicsPath())
+                {
+                    flap.AddLine(page.Right - fold, page.Top, page.Right - fold, page.Top + fold - inner);
+                    flap.AddArc(page.Right - fold, page.Top + fold - 2 * inner, 2 * inner, 2 * inner, 180, -90);
+                    flap.AddLine(page.Right - fold + inner, page.Top + fold, page.Right, page.Top + fold);
+                    flap.CloseFigure();
+                    using (SolidBrush brush = new SolidBrush(Blend(ink, fill, dimmed ? .22F : .30F))) g.FillPath(brush, flap);
+                }
+                if (progress >= 0)
+                {
+                    float r = 13F * u; RectangleF ring = new RectangleF(cx - r, cy - r, 2 * r, 2 * r);
+                    using (Pen track = new Pen(Color.FromArgb(80, ink), 2.2F * u)) g.DrawEllipse(track, ring);
+                    using (Pen done = new Pen(ink, 2.2F * u) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawArc(done, ring, -90, 360F * Math.Max(3, Math.Min(100, progress)) / 100F);
+                }
+                if (!String.IsNullOrEmpty(glyph))
+                {
+                    float box = (progress >= 0 ? 16F : 20F) * u;
+                    Glyph(g, glyph, new RectangleF(cx - box / 2F, cy - box / 2F, box, box), ink);
+                    return;
+                }
+                string ext = FileExtensionLabel(fileName);
+                if (ext.Length > 0)
+                {
+                    // 格式缩写按字形轮廓填充：小字号下仍保持粗体字重，也不会像 ClearType 那样在饱和底色上镶彩边。
+                    // 基线按大写字母高度约 0.7em 对齐到内容中心。
+                    float em = (ext.Length > 3 ? 9.6F : 11F) * u * (progress >= 0 ? (ext.Length > 3 ? .78F : .88F) : 1F);
+                    float ascent = em * BadgeFamily.GetCellAscent(FontStyle.Bold) / BadgeFamily.GetEmHeight(FontStyle.Bold);
+                    using (StringFormat format = (StringFormat)StringFormat.GenericTypographic.Clone())
+                    using (GraphicsPath label = new GraphicsPath())
+                    using (SolidBrush brush = new SolidBrush(ink))
+                    {
+                        format.Alignment = StringAlignment.Center; format.FormatFlags |= StringFormatFlags.NoWrap;
+                        label.AddString(ext, BadgeFamily, (int)FontStyle.Bold, em, new RectangleF(page.Left - 4F * u, cy + .35F * em - ascent, page.Width + 8F * u, em * 2F), format);
+                        g.FillPath(brush, label);
+                    }
+                }
+                else if (progress < 0)
+                {
+                    using (Pen lines = new Pen(Color.FromArgb(dimmed ? 150 : 225, ink), 2.2F * u) { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                    {
+                        float x = cx - 9F * u;
+                        g.DrawLine(lines, x, top + 20F * u, x + 18F * u, top + 20F * u);
+                        g.DrawLine(lines, x, top + 26F * u, x + 18F * u, top + 26F * u);
+                        g.DrawLine(lines, x, top + 32F * u, x + 11F * u, top + 32F * u);
+                    }
+                }
             }
-            else
+            finally { g.SmoothingMode = smoothing; }
+        }
+        // 设置页色板圆点：单色为强调色；baseColor 不为空时左上半为壁纸底色、右下半为强调色（主题预设）。
+        // 细描边保证浅色壁纸在浅色按钮上可辨；marked 时在圆内画白色对勾表示当前选中。
+        internal static void DrawSwatch(Graphics g, RectangleF dot, Color accent, Color baseColor, bool marked, float scale)
+        {
+            SmoothingMode smoothing = g.SmoothingMode; g.SmoothingMode = SmoothingMode.AntiAlias;
+            try
             {
-                FileKindColors(FileKind(fileName), out fill, out ink);
+                using (GraphicsPath circle = new GraphicsPath())
+                {
+                    circle.AddEllipse(dot);
+                    using (SolidBrush brush = new SolidBrush(baseColor.IsEmpty ? accent : baseColor)) g.FillPath(brush, circle);
+                    if (!baseColor.IsEmpty)
+                    {
+                        GraphicsState clip = g.Save(); g.SetClip(circle, CombineMode.Intersect);
+                        using (SolidBrush brush = new SolidBrush(accent)) g.FillPolygon(brush, new[] { new PointF(dot.Right + 1, dot.Top - 1), new PointF(dot.Right + 1, dot.Bottom + 1), new PointF(dot.Left - 1, dot.Bottom + 1) });
+                        g.Restore(clip);
+                    }
+                }
+                using (Pen edge = new Pen(Dark ? Color.FromArgb(56, 255, 255, 255) : Color.FromArgb(36, 0, 0, 0), Math.Max(1F, scale))) g.DrawEllipse(edge, RectangleF.Inflate(dot, -.5F * scale, -.5F * scale));
+                if (marked)
+                    using (Pen check = new Pen(Color.White, 1.8F * scale) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                        g.DrawLines(check, new[] { new PointF(dot.Left + dot.Width * .28F, dot.Top + dot.Height * .52F), new PointF(dot.Left + dot.Width * .44F, dot.Top + dot.Height * .68F), new PointF(dot.Left + dot.Width * .72F, dot.Top + dot.Height * .36F) });
             }
-            using (GraphicsPath path = RoundedF(bounds, 10F * scale))
-            using (SolidBrush brush = new SolidBrush(fill))
-                g.FillPath(brush, path);
-            if (active)
-            {
-                RectangleF ring = RectangleF.Inflate(bounds, -4F * scale, -4F * scale);
-                using (Pen track = new Pen(Color.FromArgb(72, ink), 2F * scale)) g.DrawEllipse(track, ring);
-                float sweep = 360F * Math.Max(4, Math.Min(100, percent)) / 100F;
-                using (Pen progress = new Pen(ink, 2F * scale) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawArc(progress, ring, -90, sweep);
-            }
-            string ext = FileExtensionLabel(fileName);
-            if (ext.Length > 0)
-            {
-                Font font = ext.Length > 3 ? CompactBadgeFont : BadgeFont;
-                TextRenderer.DrawText(g, ext, font, bounds, ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
-            }
-            else
-            {
-                int inset = (int)Math.Round(9 * scale);
-                Glyph(g, "file", Rectangle.Inflate(bounds, -inset, -inset), ink);
-            }
+            finally { g.SmoothingMode = smoothing; }
         }
         public static Bitmap Avatar(int size) { return Avatar(size, "Q"); }
         public static Bitmap Avatar(int size, string name)
@@ -672,6 +746,9 @@ namespace FeiqLight
         public int Badge;
         // 窗口关闭键等特殊悬停色与可选圆角边框；为空时按底色自动加深、不画外框。
         public Color HoverBack = Color.Empty, HoverFore = Color.Empty, Border = Color.Empty;
+        // 设置页色板：Swatch 不为空时在文字左侧画色点并与文字整体居中；SwatchBase 为预设的壁纸底色，SwatchMarked 画选中对勾。
+        public Color Swatch = Color.Empty, SwatchBase = Color.Empty;
+        public bool SwatchMarked;
         private readonly Tween hover, press;
         private Point ripple;
         private double rippleStart = -100000, rippleEnd = -100000;
@@ -778,6 +855,16 @@ namespace FeiqLight
                 return;
             }
             Rectangle text = new Rectangle(1, 1, Math.Max(2, Width - 2), Math.Max(2, Height - 2));
+            if (!Swatch.IsEmpty)
+            {
+                TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
+                int dot = (int)Math.Round(16 * scale), gap = (int)Math.Round(8 * scale), margin = (int)Math.Round(8 * scale);
+                int labelWidth = Math.Min(TextRenderer.MeasureText(g, Text, Font, Size.Empty, flags).Width, Math.Max(1, Width - margin * 2 - dot - gap));
+                int left = Math.Max(margin, (Width - dot - gap - labelWidth) / 2);
+                Theme.DrawSwatch(g, new RectangleF(left, (Height - dot) / 2F, dot, dot), Swatch, SwatchBase, SwatchMarked, scale);
+                TextRenderer.DrawText(g, Text, Font, new Rectangle(left + dot + gap, 0, labelWidth, Height), color, flags | TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
+                return;
+            }
             if (Tab && Badge > 0)
             {
                 string count = Badge > 99 ? "99+" : Badge.ToString();

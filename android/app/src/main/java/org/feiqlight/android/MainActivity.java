@@ -308,6 +308,12 @@ public final class MainActivity extends Activity implements ChatService.Observer
         return d;
     }
     private static final int CONTROL_RADIUS=10;
+    // 滚动条与 Windows 覆盖式细滚动条同一观感：5dp 半透明圆角拇指，离右缘 4dp，不占内容宽度。
+    private void themeScrollbar(View view) {
+        view.setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);view.setScrollBarSize(dp(9));
+        if(Build.VERSION.SDK_INT>=29)view.setVerticalScrollbarThumbDrawable(new android.graphics.drawable.InsetDrawable(
+                shape((INK&0xffffff)|0x5c000000,99),0,dp(2),dp(4),dp(2)));
+    }
     private static int blend(int front,int back,float amount){
         return Color.rgb((int)(Color.red(front)*amount+Color.red(back)*(1-amount)),
                 (int)(Color.green(front)*amount+Color.green(back)*(1-amount)),
@@ -1295,7 +1301,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         layout.topMargin=gap;
         bubble.addView(card,layout);
         FileBadge badge=new FileBadge(this,file.name);
-        int[] initialColors=FileBadge.kindColors(file.name,isDarkTheme(),accentSoftColor(),BLUE);
+        int[] initialColors=FileBadge.kindColors(file.name,isDarkTheme());
         badge.bind(FileBadge.FILE,0,initialColors[0],initialColors[1]);
         card.addView(badge,new LinearLayout.LayoutParams(dp(44),dp(44)));
         LinearLayout words=column();
@@ -1328,7 +1334,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         Runnable update=()->{
             if(service!=source||source==null||!selected.equals(peer))return;
             CardState state=cardState(message,file,conversation);
-            int[] colors=state.ended?new int[]{PALE,MUTED}:FileBadge.kindColors(file.name,isDarkTheme(),accentSoftColor(),BLUE);
+            int[] colors=state.ended?new int[]{PALE,MUTED}:FileBadge.kindColors(file.name,isDarkTheme());
             badge.bind(state.active?(message.outgoing?FileBadge.SENDING:FileBadge.RECEIVING):state.receivable?FileBadge.DOWNLOAD:FileBadge.FILE,
                     state.percent,colors[0],colors[1]);
             if(!state.label.contentEquals(label.getText())){
@@ -2489,47 +2495,97 @@ public final class MainActivity extends Activity implements ChatService.Observer
     private void showGuestText(ChatService source,GuestTransfer active) {
         if(service!=source||source.guestTransfer()!=active||!active.active()||!active.allowText)return;
         if(guestTextDialog!=null&&guestTextDialog.isShowing())guestTextDialog.dismiss();
+        float density=getResources().getDisplayMetrics().density;
         LinearLayout box=column();
-        EditText draft=formField(box,"发布给访客","");draft.setContentDescription("发送给访客的纯文本");
-        draft.setSingleLine(false);draft.setMinLines(3);draft.setMaxLines(6);draft.setGravity(Gravity.TOP);
+        TextView summary=text("收到 0 / 64 条 · 已发布 0 / 64 条",12,MUTED);summary.setPadding(dp(4),0,dp(4),dp(8));box.addView(summary);
+        // 双方文本按会话内先后排成一条对话：访客在左、本机发布在右，气泡轮廓与主聊天一致。
+        LinearLayout thread=column();thread.setPadding(dp(10),dp(10),dp(10),dp(12));
+        TextView empty=text("还没有文本\n访客发来的显示在左侧，你发布的显示在右侧",13,MUTED);
+        empty.setGravity(Gravity.CENTER);empty.setLineSpacing(dp(4),1f);empty.setPadding(dp(12),0,dp(12),0);
+        thread.addView(empty,new LinearLayout.LayoutParams(-1,-1));
+        ScrollView conversation=new ScrollView(this) { @Override protected void onMeasure(int width,int height) {
+            // 对话区固定高度，条目增减不让面板跳动；键盘或横屏放不下时由整张面板滚动。
+            int visible=root!=null&&root.getHeight()>0?root.getHeight():getResources().getDisplayMetrics().heightPixels;
+            super.onMeasure(width,View.MeasureSpec.makeMeasureSpec(Math.max(dp(168),(int)(visible*.42f)),View.MeasureSpec.EXACTLY));
+        } };
+        conversation.setFillViewport(true);conversation.setBackground(shape(PALE,14));conversation.setClipToOutline(true);
+        conversation.setNestedScrollingEnabled(true);conversation.setContentDescription("文本对话");themeScrollbar(conversation);
+        conversation.addView(thread);box.addView(conversation,new LinearLayout.LayoutParams(-1,-2));
+        EditText draft=new EditText(this);configureInput(draft);
+        draft.setTextSize(16);draft.setTextColor(INK);draft.setHint("输入要发布给访客的纯文本");draft.setHintTextColor(MUTED);
+        draft.setPadding(dp(15),dp(10),dp(15),dp(10));draft.setBackground(shape(PALE,CONTROL_RADIUS));draft.setMinHeight(dp(48));
+        draft.setContentDescription("发送给访客的纯文本");
+        draft.setSingleLine(false);draft.setMinLines(2);draft.setMaxLines(5);draft.setGravity(Gravity.TOP|Gravity.START);
         draft.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
         draft.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        LinearLayout.LayoutParams draftParams=new LinearLayout.LayoutParams(-1,-2);draftParams.topMargin=dp(12);box.addView(draft,draftParams);
         LinearLayout sendRow=row();sendRow.setPadding(0,dp(8),0,0);
-        TextView status=text("会话结束自动清空",12,MUTED);sendRow.addView(status,weight());
+        TextView status=text("仅本次会话可见，结束自动清空",12,MUTED);status.setPadding(dp(4),0,0,0);sendRow.addView(status,weight());
         Button send=button("发布给访客",true);
         send.setTextSize(14);send.setMinimumWidth(0);send.setMinWidth(0);send.setMinimumHeight(0);send.setMinHeight(dp(38));send.setPadding(dp(14),dp(6),dp(14),dp(6));
         LinearLayout.LayoutParams sendParams=new LinearLayout.LayoutParams(-2,-2);sendParams.leftMargin=dp(8);
         sendRow.addView(send,sendParams);box.addView(sendRow,new LinearLayout.LayoutParams(-1,-2));
-        TextView summary=text("收到 0 条 · 已发布 0 条",12,MUTED);summary.setPadding(0,dp(10),0,dp(6));box.addView(summary);
-        TextView receivedTitle=text("收到的文本",13,MUTED);receivedTitle.setTypeface(null,Typeface.BOLD);box.addView(receivedTitle);
-        LinearLayout received=column();box.addView(received);
-        TextView publishedTitle=text("已发布给访客",13,MUTED);publishedTitle.setTypeface(null,Typeface.BOLD);publishedTitle.setPadding(0,dp(10),0,0);box.addView(publishedTitle);
-        LinearLayout published=column();box.addView(published);
         Dialog dialog=sheet("文本互传",box,null,null);guestTextDialog=dialog;
-        Handler handler=new Handler(Looper.getMainLooper());int[] shown={0,0};
-        Runnable clear=()->{draft.setText("");received.removeAllViews();published.removeAllViews();summary.setText("会话已结束");status.setText("");};
-        java.util.function.BiConsumer<LinearLayout,GuestTransfer.TextEntry> append=(list,entry)->{
-            LinearLayout card=column();card.setPadding(dp(12),dp(10),dp(12),dp(8));card.setBackground(shape(PALE,CONTROL_RADIUS));
-            TextView content=text(entry.text,14,INK);content.setTextIsSelectable(true);card.addView(content);
-            Button copy=button("复制文本",false);
+        Handler handler=new Handler(Looper.getMainLooper());int[] shown={0,0};boolean[] stick={true},filled={false};
+        // 每条对话行：组首显示「访客/我 · 时间」，同一方 3 分钟内连续的归为一组，组尾画尾角。
+        class Line {
+            GuestTransfer.TextEntry entry;boolean own;LinearLayout block,bubble;TextView stamp;
+            boolean joins(Line previous){return previous.own==own&&Math.abs(entry.time-previous.entry.time)<180_000L;}
+        }
+        List<Line> lines=new ArrayList<>();SimpleDateFormat clock=new SimpleDateFormat("HH:mm",Locale.getDefault());
+        Runnable clear=()->{draft.setText("");lines.clear();while(thread.getChildCount()>1)thread.removeViewAt(1);empty.setVisibility(View.VISIBLE);summary.setText("会话已结束");status.setText("");};
+        Runnable regroup=()->{
+            empty.setVisibility(lines.isEmpty()?View.VISIBLE:View.GONE);
+            for(int i=0;i<lines.size();i++){
+                Line line=lines.get(i);
+                boolean first=i==0||!line.joins(lines.get(i-1)),last=i==lines.size()-1||!lines.get(i+1).joins(line);
+                line.stamp.setVisibility(first?View.VISIBLE:View.GONE);
+                ((LinearLayout.LayoutParams)line.block.getLayoutParams()).topMargin=i==0?0:first?dp(12):dp(3);
+                line.bubble.setBackground(new BubbleDrawable(line.own?OUTGOING:SURFACE,bubbleShadow(),density,line.own,first,last));
+                line.bubble.setPadding(dp(line.own?14:21),dp(8),dp(line.own?21:14),dp(3));
+            }
+            thread.requestLayout();
+        };
+        java.util.function.BiConsumer<GuestTransfer.TextEntry,Boolean> append=(entry,own)->{
+            Line line=new Line();line.entry=entry;line.own=own;
+            line.block=column();line.block.setGravity(own?Gravity.END:Gravity.START);
+            line.stamp=text((own?"我":"访客")+" · "+clock.format(new Date(entry.time)),11.5f,MUTED);
+            line.stamp.setPadding(own?0:dp(11),0,own?dp(11):0,dp(4));line.block.addView(line.stamp,new LinearLayout.LayoutParams(-2,-2));
+            line.bubble=column();
+            TextView content=text(MessageText.normalizeLineBreaks(entry.text),15,INK);content.setTextIsSelectable(true);content.setLineSpacing(dp(2),1f);
+            // 竖向 LinearLayout 默认子项铺满宽度，会让气泡按「复制」按钮收窄并截断正文；正文显式按内容宽度测量。
+            line.bubble.addView(content,new LinearLayout.LayoutParams(-2,-2));
+            Button copy=button("复制",false);copy.setContentDescription(own?"复制我发布的文本":"复制访客文本");
             copy.setTextSize(12.5f);copy.setTextColor(BLUE);
-            copy.setMinimumWidth(0);copy.setMinWidth(0);copy.setMinimumHeight(0);copy.setMinHeight(dp(32));copy.setPadding(dp(11),dp(4),dp(11),dp(4));
-            copy.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(BUBBLE),shape(OUTGOING,8),null));
+            copy.setMinimumWidth(0);copy.setMinWidth(0);copy.setMinimumHeight(0);copy.setMinHeight(dp(30));copy.setPadding(dp(10),dp(2),dp(10),dp(2));
+            copy.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf((BLUE&0xffffff)|0x2e000000),null,shape(Color.WHITE,8)));
             copy.setOnClickListener(v->{
                 if(guestTextDialog!=dialog||service!=source||source.guestTransfer()!=active||!active.active()){clear.run();dialog.dismiss();return;}
                 copyText("文本",entry.text);
             });
-            LinearLayout.LayoutParams copyParams=new LinearLayout.LayoutParams(-2,-2);copyParams.topMargin=dp(8);copyParams.gravity=Gravity.END;
-            card.addView(copy,copyParams);
-            LinearLayout.LayoutParams params=new LinearLayout.LayoutParams(-1,-2);params.topMargin=dp(6);list.addView(card,params);
+            LinearLayout.LayoutParams copyParams=new LinearLayout.LayoutParams(-2,-2);copyParams.topMargin=dp(2);copyParams.gravity=Gravity.END;
+            line.bubble.addView(copy,copyParams);
+            LinearLayout.LayoutParams bubbleParams=new LinearLayout.LayoutParams(-2,-2);
+            if(own)bubbleParams.leftMargin=dp(44);else bubbleParams.rightMargin=dp(44);
+            line.block.addView(line.bubble,bubbleParams);
+            // 两个方向各自轮询；偶发跨方向迟到的条目按会话内先后插回原位。
+            int at=lines.size();while(at>0&&lines.get(at-1).entry.order>entry.order)at--;
+            lines.add(at,line);thread.addView(line.block,at+1,new LinearLayout.LayoutParams(-1,-2));
         };
         Runnable refresh=new Runnable() {
             @Override public void run() {
                 if(!dialog.isShowing()||isDestroyed())return;
                 if(guestTextDialog!=dialog||service!=source||source.guestTransfer()!=active||!active.active()){clear.run();dialog.dismiss();return;}
                 List<GuestTransfer.TextEntry> inbox=active.texts(false),outbox=active.texts(true);
-                for(int i=shown[0];i<inbox.size();i++)append.accept(received,inbox.get(i));
-                for(int i=shown[1];i<outbox.size();i++)append.accept(published,outbox.get(i));
+                if(inbox.size()>shown[0]||outbox.size()>shown[1]){
+                    // 首次填充与本机刚发布时跳到最新；正在看旧文本时新到条目不抢滚动位置。
+                    boolean follow=stick[0]||!filled[0]||conversation.getScrollY()+conversation.getHeight()>=thread.getHeight()-dp(48);
+                    for(int i=shown[0];i<inbox.size();i++)append.accept(inbox.get(i),false);
+                    for(int i=shown[1];i<outbox.size();i++)append.accept(outbox.get(i),true);
+                    regroup.run();stick[0]=false;
+                    boolean animate=filled[0];filled[0]=true;
+                    if(follow)conversation.post(()->{if(animate)conversation.smoothScrollTo(0,thread.getHeight());else conversation.scrollTo(0,thread.getHeight());});
+                }
                 shown[0]=inbox.size();shown[1]=outbox.size();summary.setText("收到 "+shown[0]+" / 64 条 · 已发布 "+shown[1]+" / 64 条");
                 handler.postDelayed(this,250);
             }
@@ -2537,7 +2593,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         Runnable ended=()->handler.post(()->{clear.run();if(dialog.isShowing())dialog.dismiss();});active.textEnded=ended;
         send.setOnClickListener(v->{
             if(guestTextDialog!=dialog||service!=source||source.guestTransfer()!=active||!active.active()){clear.run();dialog.dismiss();return;}
-            try{active.publishText(draft.getText().toString());draft.setText("");status.setText("已发布给本次会话的访客");status.setTextColor(MUTED);}
+            try{active.publishText(draft.getText().toString());draft.setText("");stick[0]=true;status.setText("已发布给本次会话的访客");status.setTextColor(MUTED);}
             catch(java.io.IOException error){status.setText(error.getMessage());status.setTextColor(0xffd24e54);}
         });
         draft.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
@@ -3019,8 +3075,15 @@ public final class MainActivity extends Activity implements ChatService.Observer
         RadioGroup accent=settingChoices(6);accent.setContentDescription("主题颜色");
         String selectedAccent=initialAccent;
         String[] keys={"blue","green","purple","amber","rose","slate"},names={"经典蓝","青绿色","紫罗兰","琥珀金","绯樱粉","墨韵灰"};
+        // 主题色选项在文字左侧画对应强调色圆点，选中项叠加白色勾选；圆点随夜间开关切到对应明暗色值。
+        Swatch[] accentSwatches=new Swatch[keys.length];
+        int swatchEdge=DARK?0x38ffffff:0x24000000;
         for(int i=0;i<keys.length;i++){
-            RadioButton choice=new RadioButton(this);
+            Swatch swatch=new Swatch(dp(18),dp(8)).edge(swatchEdge);
+            accentSwatches[i]=swatch;
+            RadioButton choice=new RadioButton(this){
+                @Override protected void onDraw(Canvas canvas){super.onDraw(canvas);swatch.draw(canvas,this,isChecked());}
+            };
             choice.setId(View.generateViewId());
             choice.setTag(keys[i]);
             choice.setText(names[i]);
@@ -3031,18 +3094,18 @@ public final class MainActivity extends Activity implements ChatService.Observer
             choice.setMinHeight(dp(48));
             choice.setButtonDrawable(null);
             choice.setGravity(Gravity.CENTER);
-            choice.setPadding(dp(4),0,dp(4),0);
+            choice.setPadding(dp(4)+swatch.reserve(),0,dp(4),0);
             accent.addView(choice,choiceSpacing(i,keys.length));
             if(keys[i].equals(selectedAccent))accent.check(choice.getId());
         }
         accent.setOnCheckedChangeListener((groupView,checked)->{for(int i=0;i<groupView.getChildCount();i++){
             View choice=groupView.getChildAt(i);
-            choice.setBackground(shape(choice.getId()==checked?BUBBLE:SURFACE,CONTROL_RADIUS));
+            choice.setBackground(shape(choice.getId()==checked?BUBBLE:PALE,CONTROL_RADIUS));
         }
         });
         for(int i=0;i<accent.getChildCount();i++){
             View choice=accent.getChildAt(i);
-            choice.setBackground(shape(choice.getId()==accent.getCheckedRadioButtonId()?BUBBLE:SURFACE,CONTROL_RADIUS));
+            choice.setBackground(shape(choice.getId()==accent.getCheckedRadioButtonId()?BUBBLE:PALE,CONTROL_RADIUS));
         }
         TextView colorHeading=text("主题颜色",14,INK);box.addView(colorHeading,settingSpacing(12,0));
         box.addView(accent,settingSpacing(8,20));
@@ -3065,6 +3128,10 @@ public final class MainActivity extends Activity implements ChatService.Observer
             sampleOut.setBackground(shape(blend(p[0],p[1],dark.isChecked()?.42f:.15f),CONTROL_RADIUS));
             sampleIn.setTextColor(p[2]);
             sampleOut.setTextColor(p[2]);
+            for(int i=0;i<accentSwatches.length;i++){
+                accentSwatches[i].accent(palette(keys[i],dark.isChecked())[0]);
+                accent.getChildAt(i).invalidate();
+            }
         };
         dark.setOnCheckedChangeListener((buttonView,checked)->updatePreview.run());
         follow.setOnCheckedChangeListener((buttonView,checked)->{
@@ -3136,7 +3203,13 @@ public final class MainActivity extends Activity implements ChatService.Observer
             box.addView(presetRow,box.indexOfChild(preview)+1+lineIndex,new LinearLayout.LayoutParams(-1,-2));
             for(int columnIndex=0;columnIndex<2;columnIndex++){
                 int preset=lineIndex*2+columnIndex;
-                Button pick=button(presetNames[preset],false);
+                // 预设按钮左侧为斜分色块：左上取该预设的聊天背景，右下取强调色，文字保持不变。
+                int[] presetPalette=palette(keys[presetAccentIndex[preset]],presetDark[preset]);
+                Swatch presetSwatch=new Swatch(dp(16),dp(8)).split(wall(presetPalette),presetPalette[0]).edge(swatchEdge);
+                Button pick=styleButton(new Button(this){
+                    @Override protected void onDraw(Canvas canvas){super.onDraw(canvas);presetSwatch.draw(canvas,this,false);}
+                },presetNames[preset],false);
+                pick.setPadding(dp(12)+presetSwatch.reserve(),dp(10),dp(12),dp(10));
                 LinearLayout.LayoutParams pp=weight();
                 pp.setMargins(columnIndex==0?0:dp(6),0,columnIndex==0?dp(6):0,dp(12));
                 presetRow.addView(pick,pp);
@@ -3332,8 +3405,8 @@ public final class MainActivity extends Activity implements ChatService.Observer
             choice.setBackground(shape(checked?BUBBLE:PALE,CONTROL_RADIUS));
         }
     }
-    private Button button(String label,boolean primary) {
-        Button button=new Button(this);
+    private Button button(String label,boolean primary) {return styleButton(new Button(this),label,primary);}
+    private Button styleButton(Button button,String label,boolean primary) {
         button.setText(label);
         button.setTextSize(15);
         button.setAllCaps(false);
@@ -3409,10 +3482,29 @@ public final class MainActivity extends Activity implements ChatService.Observer
         toggle.setMinHeight(dp(48));
         toggle.setPadding(0,dp(8),0,dp(8));
         toggle.setChecked(checked);
-        int[][] states={new int[]{android.R.attr.state_checked},new int[]{}};
-        toggle.setThumbTintList(new android.content.res.ColorStateList(states,new int[]{BLUE,blend(INK,SURFACE,.18f)}));
-        toggle.setTrackTintList(new android.content.res.ColorStateList(states,new int[]{blend(BLUE,SURFACE,.3f),
-                blend(INK,SURFACE,.12f)}));
+        // 与 Windows ToggleSwitch 同一外观：38×22 胶囊轨道，关闭取次要文字淡色、开启取强调色，禁用时向底色减半；
+        // 白色 16dp 滑块留 3dp 边距，下方 0.6dp 浅投影。
+        int off=blend(MUTED,SURFACE,isDarkTheme()?.45f:.38f);
+        GradientDrawable track=new GradientDrawable();
+        track.setCornerRadius(dp(11));
+        track.setSize(dp(38),dp(22));
+        track.setColor(new android.content.res.ColorStateList(new int[][]{
+                new int[]{-android.R.attr.state_enabled,android.R.attr.state_checked},
+                new int[]{-android.R.attr.state_enabled},new int[]{android.R.attr.state_checked},new int[]{}},
+                new int[]{blend(BLUE,SURFACE,.5f),blend(off,SURFACE,.5f),BLUE,off}));
+        android.graphics.drawable.LayerDrawable trackFrame=new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{track});
+        trackFrame.setPadding(dp(3),0,dp(3),0);
+        GradientDrawable shadow=new GradientDrawable(),knob=new GradientDrawable();
+        shadow.setShape(GradientDrawable.OVAL);shadow.setColor(0x28000000);shadow.setSize(dp(16),dp(16));
+        knob.setShape(GradientDrawable.OVAL);knob.setColor(Color.WHITE);knob.setSize(dp(16),dp(16));
+        android.graphics.drawable.LayerDrawable thumb=new android.graphics.drawable.LayerDrawable(new android.graphics.drawable.Drawable[]{shadow,knob});
+        int lift=Math.max(1,dp(.6f));
+        thumb.setLayerInset(0,0,dp(3)+lift,0,dp(3)-lift);
+        thumb.setLayerInset(1,0,dp(3),0,dp(3));
+        toggle.setThumbDrawable(thumb);
+        toggle.setTrackDrawable(trackFrame);
+        toggle.setSwitchMinWidth(dp(38));
+        toggle.refreshDrawableState();
         return toggle;
     }
     private void configureInput(EditText input) {
@@ -3523,7 +3615,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
             pages[page].addView(field);
         }
         ScrollView scroller=new ScrollView(this);
-        scroller.setFillViewport(false);
+        scroller.setFillViewport(false);themeScrollbar(scroller);
         LinearLayout inset=column();
         inset.setPadding(dp(22),dp(16),dp(22),dp(24));
         inset.addView(content,new LinearLayout.LayoutParams(-1,-2));
@@ -3651,7 +3743,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
             if(View.MeasureSpec.getMode(height)!=View.MeasureSpec.UNSPECIFIED) cap=Math.min(cap,
                     View.MeasureSpec.getSize(height));
             super.onMeasure(width,View.MeasureSpec.makeMeasureSpec(cap,View.MeasureSpec.AT_MOST));
-        } }; scroller.setFillViewport(false); scroller.addView(box);
+        } }; scroller.setFillViewport(false); themeScrollbar(scroller); scroller.addView(box);
         dialog.setContentView(scroller);
         Window window=dialog.getWindow();
         if(window!=null) {
@@ -3858,7 +3950,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         LinearLayout infoRow=row();infoRow.setPadding(dp(12),dp(12),dp(12),dp(12));infoRow.setBackground(shape(PALE,CONTROL_RADIUS));
         TextView label=text(file.name,15,INK);label.setTypeface(null,Typeface.BOLD);
         FileBadge.TileDrawable tile=new FileBadge.TileDrawable(dp(36));tile.setBounds(0,0,dp(36),dp(36));
-        tile.bind(file.name,DARK,false,PALE,MUTED,BUBBLE,BLUE);
+        tile.bind(file.name,DARK,false,PALE,MUTED);
         label.setCompoundDrawables(tile,null,null,null);label.setCompoundDrawablePadding(dp(10));
         infoRow.addView(label,weight());
         TextView fileSize=text(size(file.size),12,MUTED);

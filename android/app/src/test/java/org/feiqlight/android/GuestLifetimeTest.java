@@ -113,8 +113,18 @@ public final class GuestLifetimeTest {
                         Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300));assertEquals(1,server.texts(true).size());assertEquals(1,server.texts(false).size());assertEquals("",draft.getText().toString());
                         assertEquals("剪贴板保持原样",clipboard.getPrimaryClip().getItemAt(0).getText().toString());
                         assertTrue(views(textDialog.getWindow().getDecorView()).stream().anyMatch(v->v instanceof TextView&&"访客收件纯文本".contentEquals(((TextView)v).getText())));
-                        button(textDialog,"复制文本").performClick();assertEquals("访客收件纯文本",clipboard.getPrimaryClip().getItemAt(0).getText().toString());
-                        screenshot(textDialog,"android-guest-text-"+(dark?"dark":"light"));draft.setText("结束要清空的草稿");
+                        View visitorCopy=views(textDialog.getWindow().getDecorView()).stream().filter(v->v instanceof Button&&"复制访客文本".contentEquals(v.getContentDescription()==null?"":v.getContentDescription())).findFirst().orElseThrow();
+                        visitorCopy.performClick();assertEquals("访客收件纯文本",clipboard.getPrimaryClip().getItemAt(0).getText().toString());
+                        screenshot(textDialog,"android-guest-text-"+(dark?"dark":"light"));
+                        List<View> textViews=views(textDialog.getWindow().getDecorView());
+                        TextView visitorText=(TextView)textViews.stream().filter(v->v instanceof TextView&&!(v instanceof Button)&&"访客收件纯文本".contentEquals(((TextView)v).getText())).findFirst().orElseThrow();
+                        TextView hostText=(TextView)textViews.stream().filter(v->v instanceof TextView&&!(v instanceof EditText)&&((TextView)v).getText().toString().startsWith("主机 中文")).findFirst().orElseThrow();
+                        assertEquals("短文本不应被气泡挤成多行",1,visitorText.getLineCount());
+                        for(TextView content:new TextView[]{visitorText,hostText})assertTrue("气泡正文不能被截断",content.getHeight()>=content.getLayout().getHeight());
+                        View visitorBubble=(View)visitorText.getParent(),hostBubble=(View)hostText.getParent();int[] left=new int[2],right=new int[2];
+                        visitorBubble.getLocationInWindow(left);hostBubble.getLocationInWindow(right);
+                        assertTrue("访客文本靠左、本机发布靠右",left[0]<right[0]&&left[0]+visitorBubble.getWidth()<right[0]+hostBubble.getWidth());
+                        draft.setText("结束要清空的草稿");
                         service.stopGuest();Shadows.shadowOf(Looper.getMainLooper()).idle();assertFalse(textDialog.isShowing());assertEquals("",draft.getText().toString());assertTrue(server.texts(true).isEmpty());assertTrue(server.texts(false).isEmpty());
                         button(textDialog,"发布给访客").performClick();assertTrue("迟到点击不能发布",server.texts(true).isEmpty());
                     } finally {if(oldClipboard!=null)clipboard.setPrimaryClip(oldClipboard);else clipboard.clearPrimaryClip();}

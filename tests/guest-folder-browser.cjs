@@ -78,11 +78,15 @@ function archiveEntries(file){
     const nestedZip=await download(`[data-directory="${nested.id}"] .download`,'nested-folder');
     check('download nested directory keeps selected directory name',nestedZip.size===1&&sha(nestedZip.get('子目录/特殊 +&%#😀.txt'))===sha(expected.get('分享资料 中文 English/子目录/特殊 +&%#😀.txt')));
     check('archive downloads use native links without fetch or xhr',archiveRequests.every(type=>!['fetch','xhr'].includes(type))&&await page.evaluate(()=>window.fqArchiveFetches.length===0));
-    check('text transfer panel visible and host text rendered safely without XSS',await page.locator('#text-transfer').isVisible()&&await page.waitForFunction(()=>document.querySelectorAll('#text-received .text-entry').length===1).then(()=>true)&&await page.evaluate(()=>!window.fqTextXss&&document.querySelector('#text-received pre').textContent.includes('<img src=x onerror=window.fqTextXss=1>')));
+    check('text transfer panel visible and host text rendered safely without XSS',await page.locator('#text-transfer').isVisible()&&await page.waitForFunction(()=>document.querySelectorAll('#text-thread .text-entry.peer').length===1).then(()=>true)&&await page.evaluate(()=>!window.fqTextXss&&document.querySelector('#text-thread .text-entry.peer pre').textContent.includes('<img src=x onerror=window.fqTextXss=1>')));
     await page.locator('#text-draft').fill('访客网页发送 <script>window.fqTextXss=2</script> 中文 😀');
     await page.locator('#text-send').click();
-    await page.waitForFunction(()=>document.querySelectorAll('#text-sent .text-entry').length===1);
-    check('guest text posted to host inbox and shown as plain text',await page.evaluate(()=>!window.fqTextXss&&document.querySelector('#text-sent pre').textContent.includes('<script>window.fqTextXss=2</script>')));
+    await page.waitForFunction(()=>document.querySelectorAll('#text-thread .text-entry.me').length===1);
+    check('guest text posted to host inbox and shown as plain text',await page.evaluate(()=>!window.fqTextXss&&document.querySelector('#text-thread .text-entry.me pre').textContent.includes('<script>window.fqTextXss=2</script>')));
+    check('text thread keeps peer on the left and own text on the right',await page.evaluate(()=>{
+      const thread=document.getElementById('text-thread').getBoundingClientRect(),peer=document.querySelector('#text-thread .text-entry.peer .text-bubble').getBoundingClientRect(),me=document.querySelector('#text-thread .text-entry.me .text-bubble').getBoundingClientRect();
+      return peer.left-thread.left<24&&thread.right-me.right<24&&peer.right<me.right&&[...document.querySelectorAll('#text-thread .text-entry')].map(entry=>entry.classList.contains('me')?'me':'peer').join()==='peer,me';
+    }));
     const treeGroup=page.locator('.directory-group').first();
     const treeToggle=treeGroup.locator('> .directory .tree-toggle');
     const treeChildren=treeGroup.locator('> .directory-children');
@@ -133,6 +137,8 @@ function archiveEntries(file){
       check(`readable saved meta status ${dark}`,await contrast('#uploads .meta.done')>=4.5);
       check(`readable upload summary bytes ${dark}`,await contrast('#upload-bytes')>=4.5);
       check(`readable text success status ${dark}`,await contrast('#text-status.info')>=4.5);
+      for(const selector of ['#text-thread .text-entry.peer pre','#text-thread .text-entry.me pre','#text-thread .text-stamp','#text-thread .text-entry.peer .text-copy','#text-thread .text-entry.me .text-copy'])check(`readable text thread ${selector}/${dark}`,await contrast(selector)>=4.5);
+      await page.locator('#text-thread .text-entry.me .text-copy').hover();check(`readable hovered text copy ${dark}`,await contrast('#text-thread .text-entry.me .text-copy')>=4.5);await page.mouse.move(0,0);
       await page.evaluate(()=>{const el=document.getElementById('message');el.textContent='链接已复制到剪贴板';el.className='info';});
       check(`readable success info banner ${dark}`,await contrast('#message.info')>=4.5);
       await page.locator('#qr-toggle').click();

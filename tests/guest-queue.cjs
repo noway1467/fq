@@ -236,15 +236,27 @@ async function run(name, test) {
     search.element('download-search').value='english';search.element('download-search').oninput();assert.ok(search.element('count').textContent.startsWith('1 / 3'));
     search.element('download-search').value='missing';search.element('download-search').oninput();assert.equal(search.element('downloads').children[0].textContent,'未找到匹配的文件');pass('名称与相对路径搜索临时展开祖先，清词恢复折叠');
   } finally { await search.dispose(); }
+  const texts=(page,side)=>page.element('text-thread').children.filter(entry=>entry.dataset.side===side).map(entry=>entry.children.find(child=>child.className==='text-bubble').children[0]);
   const text=browser(60,false,{text:true,hostTexts:[{seq:1,text:'<img src=x onerror=alert(1)>\n中文 English 😀'}]});
   try {
     await tick();assert.equal(text.element('text-transfer').hidden,false);
-    assert.equal(text.element('text-received').children[0].children[0].textContent,'<img src=x onerror=alert(1)>\n中文 English 😀');assert.equal(text.element('text-received').children[0].children[0].children.length,0);
+    assert.equal(texts(text,'peer')[0].textContent,'<img src=x onerror=alert(1)>\n中文 English 😀');assert.equal(texts(text,'peer')[0].children.length,0);
     text.element('text-draft').value='😀'.repeat(1024)+'x';await text.element('text-send').onclick();assert.equal(text.textPosts.length,0);
     text.element('text-draft').value='\0\0';await text.element('text-send').onclick();assert.equal(text.textPosts.length,0);
     text.element('text-draft').value='访客 <svg onload=alert(1)> 中文';await text.element('text-send').onclick();assert.equal(text.textPosts[0].url,'/api/text');assert.equal(text.textPosts[0].body.text,'访客 <svg onload=alert(1)> 中文');assert.equal(text.textPosts[0].headers['X-FQ-Guest'],'a'.repeat(64));
-    assert.equal(text.element('text-sent').children[0].children[0].children.length,0);text.expire();await tick();assert.equal(text.element('text-received').children.length,0);assert.equal(text.element('text-sent').children.length,0);assert.equal(text.element('text-draft').value,'');pass('文本纯文本渲染、正文投递、UTF8限制和到期清空');
+    assert.equal(texts(text,'me')[0].children.length,0);assert.deepEqual(text.element('text-thread').children.map(entry=>entry.dataset.side),['peer','me']);
+    assert.ok(text.element('text-thread').children.every(entry=>/^(对方|我) · \d\d:\d\d$/.test(entry.children[0].textContent)));text.expire();await tick();assert.equal(text.element('text-thread').children.length,0);assert.equal(text.element('text-draft').value,'');pass('文本纯文本渲染、正文投递、UTF8限制和到期清空');
   } finally { await text.dispose(); }
+  const grouped=browser(60,false,{text:true,hostTexts:[{seq:1,text:'甲'},{seq:2,text:'乙'}]});
+  try {
+    await tick();const thread=grouped.element('text-thread').children;
+    assert.deepEqual(thread.map(entry=>entry.className),['text-entry peer continued','text-entry peer joined']);
+    assert.equal(thread[0].children[0].className,'text-stamp');assert.equal(thread[1].children[0].className,'text-bubble');
+    grouped.element('text-draft').value='丙';await grouped.element('text-send').onclick();
+    assert.equal(thread[2].className,'text-entry me');assert.ok(thread[2].children[0].textContent.startsWith('我 · '));
+    assert.deepEqual(texts(grouped,'peer').map(item=>item.textContent),['甲','乙']);assert.deepEqual(texts(grouped,'me').map(item=>item.textContent),['丙']);
+    pass('文本对话按先后排列，同一方连续文本归组');
+  } finally { await grouped.dispose(); }
   for(const direction of ['poll','post']) {
     const late=browser(1,false,{text:true,delayTextPoll:direction==='poll',delayTextPost:direction==='post'});
     try {
@@ -252,7 +264,7 @@ async function run(name, test) {
       if(direction==='post'){late.element('text-draft').value='迟到发送';posting=late.element('text-send').onclick();await tick();}
       late.expire();
       if(direction==='poll')late.resolveTextPoll({items:[{seq:1,text:'迟到发布'}],last:1});else late.resolveTextPost();
-      if(posting)await posting;await tick();assert.equal(late.element('text-received').children.length,0);assert.equal(late.element('text-sent').children.length,0);assert.equal(late.element('text-status').textContent,'');assert.equal(late.element('text-transfer').hidden,true);pass('文本结束后迟到 '+direction+' 回调不能恢复内容');
+      if(posting)await posting;await tick();assert.equal(late.element('text-thread').children.length,0);assert.equal(late.element('text-status').textContent,'');assert.equal(late.element('text-transfer').hidden,true);pass('文本结束后迟到 '+direction+' 回调不能恢复内容');
     } finally { await late.dispose(); }
   }
   for(const legacyCancel of [false,true]) {
@@ -273,7 +285,7 @@ async function run(name, test) {
     assert.equal(retryPoll.element('text-transfer').hidden,false);
     retryPoll.advance(2500);await tick();
     assert.equal(retryPoll.element('text-draft').value,'仍在编辑');
-    assert.equal(retryPoll.element('text-received').children[0].children[0].textContent,'恢复后的文本');
+    assert.equal(texts(retryPoll,'peer')[0].textContent,'恢复后的文本');
     pass('一次轮询503退避后恢复且保留草稿');
   } finally {await retryPoll.dispose();}
   const ambiguousPost=browser(60,false,{text:true,failTextPost:true});

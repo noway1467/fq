@@ -57,12 +57,18 @@ public class GroupBViewsTest {
         for(int index=0;index<days.length;index++)assertEquals(expected[index],ConversationAdapter.rowTime(today.minusDays(days[index]).atTime(8,5).atZone(zone).toInstant().toEpochMilli(),today,zone));
         assertEquals("",ConversationAdapter.rowTime(0,today,zone));
     }
-    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) public void reusedTileDrawsThinOutlineAndOnlyActiveProgressArc(){
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) public void reusedTileDrawsFoldedPageAndOnlyActiveProgressArc(){
         Bitmap bitmap=Bitmap.createBitmap(88,88,Bitmap.Config.ARGB_8888);Canvas canvas=new Canvas(bitmap);FileBadge.TileDrawable tile=new FileBadge.TileDrawable(88);tile.setBounds(0,0,88,88);
         try{
-            tile.bind("a.txt",false,false,0,0,0,0);tile.draw(canvas);int fill=bitmap.getPixel(44,5),outline=bitmap.getPixel(44,1);assertNotEquals(fill,outline);assertEquals(fill,bitmap.getPixel(77,44));
-            tile.bind("a.txt",false,false,0,0,0,0,50);tile.draw(canvas);assertNotEquals(fill,bitmap.getPixel(78,44));assertNotEquals(bitmap.getPixel(10,44),bitmap.getPixel(78,44));
-            tile.bind("a.txt",false,false,0,0,0,0);tile.draw(canvas);assertEquals(fill,bitmap.getPixel(78,44));
+            // 88 像素即 44 单位网格的两倍：页面 x 10..78、y 2..86，折角占右上 22 像素，进度环圆心 (44,51)、半径 26。
+            int fill=FileBadge.kindColors("a.txt",false)[0];
+            tile.bind("a.txt",false,false,0,0);tile.draw(canvas);
+            assertEquals(fill,bitmap.getPixel(14,44));assertEquals(fill,bitmap.getPixel(70,51));
+            assertNotEquals(fill,bitmap.getPixel(60,18));assertEquals(255,Color.alpha(bitmap.getPixel(60,18)));
+            assertEquals(0,Color.alpha(bitmap.getPixel(76,4)));
+            tile.bind("a.txt",false,false,0,0,50);tile.draw(canvas);assertEquals(Color.WHITE,bitmap.getPixel(70,51));assertNotEquals(fill,bitmap.getPixel(18,51));assertNotEquals(bitmap.getPixel(18,51),bitmap.getPixel(70,51));
+            tile.bind("a.txt",false,false,0,0);tile.draw(canvas);assertEquals(fill,bitmap.getPixel(70,51));
+            tile.bind("a.txt",false,true,0xfff1f4f7,0xff738392);tile.draw(canvas);assertEquals(0xfff1f4f7,bitmap.getPixel(14,44));
         }finally{bitmap.recycle();}
     }
 }

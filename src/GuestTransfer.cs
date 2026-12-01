@@ -36,7 +36,10 @@ namespace FeiqLight
         {
             internal readonly int Sequence;
             internal readonly string Text;
-            internal TextEntry(int sequence,string text) { Sequence=sequence;Text=text; }
+            // 仅供本机小窗按双方实际先后排成对话并显示时间；不进入 /api/text 响应，也不落盘。
+            internal readonly long Order;
+            internal readonly DateTime Time;
+            internal TextEntry(int sequence,string text,long order) { Sequence=sequence;Text=text;Order=order;Time=DateTime.Now; }
         }
         private readonly Dictionary<string,Download> downloads=new Dictionary<string,Download>();
         private readonly Dictionary<string,DownloadDirectory> directories=new Dictionary<string,DownloadDirectory>();
@@ -52,7 +55,7 @@ namespace FeiqLight
         private readonly List<TextEntry> publishedTexts=new List<TextEntry>();
         private readonly List<TextEntry> receivedTexts=new List<TextEntry>();
         private int publishedTextBytes,receivedTextBytes;
-        private long nextPublishedText,nextReceivedText;
+        private long nextPublishedText,nextReceivedText,textOrder;
         private bool textsEnded;
         internal event Action TextEnded;
         internal const int TextByteLimit=4096,TextCountLimit=64,TextSessionByteLimit=128*1024;
@@ -237,7 +240,7 @@ namespace FeiqLight
             if(entries.Count>=TextCountLimit||bytes>TextSessionByteLimit-total)throw new ToolsHttp.HttpError(409,"本方向已达 64 条或 128 KiB 文本上限，请重新开启会话。");
             long now=lifetime.ElapsedMilliseconds;
             if(now<next)throw new ToolsHttp.HttpError(429,"发送过于频繁，请稍等片刻再发送（每 250 毫秒最多一条）。");
-            entries.Add(new TextEntry(entries.Count+1,text));total+=bytes;next=now+TextIntervalMilliseconds;
+            entries.Add(new TextEntry(entries.Count+1,text,++textOrder));total+=bytes;next=now+TextIntervalMilliseconds;
         }
         private void HandleText(ToolsHttp.Request request,ToolsHttp.Response response)
         {

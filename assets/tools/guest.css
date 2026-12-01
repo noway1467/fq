@@ -695,11 +695,57 @@ h2 {
 
 .text-body { padding: 12px 14px 14px; }
 .text-actions { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 8px; }
-.text-body h3 { margin: 12px 0 6px; font-size: 12.5px; color: var(--muted); font-weight: 600; }
-.text-empty { padding: 6px 0; color: var(--muted); font-size: 12px; }
-.text-entry { padding: 10px 12px; margin-bottom: 8px; background: var(--card); border: 1px solid var(--line); border-radius: 10px; }
-.text-entry pre { margin: 0 0 8px; font: inherit; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
-.text-entry button { min-height: 28px; padding: 3px 10px; font-size: 12px; border-radius: 7px; }
+/* 文本对话：对方在左、自己在右，组首标出发送方与时间；靠尾角一侧用小圆角区分方向。 */
+.text-thread {
+  display: flex;
+  flex-direction: column;
+  min-height: 160px;
+  max-height: min(52vh, 440px);
+  margin-bottom: 10px;
+  padding: 12px 10px 12px 12px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--muted) 45%, transparent) transparent;
+}
+.text-thread::-webkit-scrollbar { width: 9px; }
+.text-thread::-webkit-scrollbar-thumb { background: color-mix(in srgb, var(--muted) 45%, transparent); border: 2px solid transparent; border-radius: 99px; background-clip: padding-box; }
+.text-thread::-webkit-scrollbar-track { background: transparent; }
+.text-empty { margin: auto; padding: 18px 12px; color: var(--muted); font-size: 12.5px; line-height: 1.7; text-align: center; }
+.text-entry { display: flex; flex: none; flex-direction: column; align-items: flex-start; margin-top: 12px; }
+.text-entry:first-child { margin-top: 0; }
+.text-entry.me { align-items: flex-end; }
+.text-entry.joined { margin-top: 3px; }
+.text-stamp { margin: 0 8px 4px; color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.text-bubble {
+  max-width: min(82%, 560px);
+  padding: 8px 12px 3px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px 16px 16px 5px;
+  box-shadow: 0 1px 1px rgba(15, 29, 48, 0.05);
+}
+.text-entry.me .text-bubble { background: var(--tint); border-color: var(--tint-border); border-radius: 16px 16px 5px 16px; }
+.text-entry.peer.joined .text-bubble { border-top-left-radius: 7px; }
+.text-entry.peer.continued .text-bubble { border-bottom-left-radius: 7px; }
+.text-entry.me.joined .text-bubble { border-top-right-radius: 7px; }
+.text-entry.me.continued .text-bubble { border-bottom-right-radius: 7px; }
+.text-bubble pre { margin: 0; font: inherit; font-size: 14.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+button.text-copy {
+  display: flex;
+  margin: 1px -7px 0 auto;
+  min-height: 26px;
+  padding: 2px 8px;
+  font-size: 12px;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--action-ink);
+}
+.text-entry.peer button.text-copy:hover { background: color-mix(in srgb, var(--action-ink) 10%, var(--surface)); }
+.text-entry.me button.text-copy:hover { background: color-mix(in srgb, var(--action-ink) 12%, var(--tint)); }
 #text-status { margin-top: 6px; font-size: 12px; color: var(--danger); }
 #text-status.info { color: var(--green); }
 

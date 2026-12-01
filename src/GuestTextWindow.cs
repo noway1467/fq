@@ -38,36 +38,68 @@ namespace FeiqLight
             {
                 AccessibleName="会话文本列表";AccessibleRole=AccessibleRole.List;TabStop=true;
             }
+            private const TextFormatFlags BodyFlags=TextFormatFlags.WordBreak|TextFormatFlags.TextBoxControl|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding;
+            private readonly List<Rectangle> stamps=new List<Rectangle>();
+            private readonly List<bool> firsts=new List<bool>(),lasts=new List<bool>();
             private static string DisplayText(Item item)
             {
                 return MessageText.NormalizeLineBreaks(item.Entry.Text).Replace("\0","␀");
             }
+            // 同一方 3 分钟内的连续文本归为一组：组首标出发送方与时间，组尾画出尾角，与主聊天气泡同一轮廓。
+            private static bool Joined(Item previous,Item next)
+            {
+                return previous!=null&&previous.Published==next.Published&&Math.Abs((next.Entry.Time-previous.Entry.Time).TotalMinutes)<3;
+            }
+            private static string Stamp(Item item) { return (item.Published?"我":"访客")+" · "+item.Entry.Time.ToString("HH:mm"); }
+            internal bool AtLatest { get { return -AutoScrollPosition.Y>=MaxScroll-Dp(24); } }
+            internal void ScrollToLatest() { SmoothTo(MaxScroll); }
+            // 双方队列各自编号；按会话内先后合并成一条对话。偶发跨队列迟到的条目插回原位，选中项不变；
+            // 原本停在最新处才跟随新文本，正在翻看旧文本时不抢位置。
+            internal void Merge(IEnumerable<Item> added)
+            {
+                Item selected=SelectedItem;bool follow=AtLatest;
+                List<Item> ordered=Items.Concat(added).OrderBy(item=>item.Entry.Order).ToList();
+                Items.Clear();Items.AddRange(ordered);
+                if(selected!=null)selectedIndex=Items.IndexOf(selected);
+                Rebuild();
+                if(follow)ScrollToLatest();
+            }
             internal void Rebuild()
             {
                 if(!IsHandleCreated||ClientSize.Width<40)return;
-                rows.Clear();
+                rows.Clear();stamps.Clear();firsts.Clear();lasts.Clear();
                 using(Graphics g=CreateGraphics()) {
                     float scale=g.DpiX/96F;
-                    int gap=(int)Math.Round(10*scale),pad=(int)Math.Round(12*scale);
-                    int width=Math.Max(40,ClientSize.Width-(int)Math.Round(18*scale));
-                    int top=0;
-                    foreach(Item item in Items) {
-                        int textHeight=TextRenderer.MeasureText(g,DisplayText(item),Theme.Body,new Size(Math.Max(20,width-pad*2),100000),TextFormatFlags.WordBreak|TextFormatFlags.TextBoxControl|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding).Height;
-                        int height=pad*2+(int)Math.Round(24*scale)+Math.Max(Theme.Body.Height,textHeight);
-                        rows.Add(new Rectangle(0,top,width,height));top+=height+gap;
+                    Func<double,int> dp=value=>(int)Math.Round(value*scale);
+                    // 右侧留出覆盖滚动条的位置；气泡最宽占可用宽度约 78%，对侧留白区分双方。
+                    int tail=dp(7),padX=dp(12),padY=dp(8),edge=dp(4),gutter=dp(12);
+                    int lane=Math.Max(dp(80),ClientSize.Width-edge-gutter);
+                    int textMax=Math.Max(dp(24),(int)Math.Round(lane*.78)-tail-padX*2);
+                    int top=dp(6);
+                    for(int index=0;index<Items.Count;index++) {
+                        Item item=Items[index];
+                        bool first=!Joined(index>0?Items[index-1]:null,item),last=index==Items.Count-1||!Joined(item,Items[index+1]);
+                        if(index>0)top+=first?dp(14):dp(3);
+                        Rectangle stamp=Rectangle.Empty;
+                        if(first){stamp=new Rectangle(edge+tail+dp(4),top,Math.Max(dp(20),lane-tail*2-dp(8)),Theme.Small.Height);top+=Theme.Small.Height+dp(4);}
+                        Size text=TextRenderer.MeasureText(g,DisplayText(item),Theme.Body,new Size(textMax,100000),BodyFlags);
+                        int width=Math.Max(dp(40),Math.Min(textMax,text.Width)+padX*2),height=Math.Max(Theme.Body.Height,text.Height)+padY*2;
+                        rows.Add(new Rectangle(item.Published?edge+lane-tail-width:edge+tail,top,width,height));
+                        stamps.Add(stamp);firsts.Add(first);lasts.Add(last);top+=height;
                     }
-                    AutoScrollMinSize=new Size(ClientSize.Width,Math.Max(0,top-gap));
+                    AutoScrollMinSize=new Size(ClientSize.Width,Items.Count==0?0:top+dp(8));
                 }
                 Invalidate();
             }
             internal void Clear()
             {
-                Items.Clear();rows.Clear();SelectedIndex=-1;AutoScrollMinSize=Size.Empty;AutoScrollPosition=Point.Empty;Invalidate();
+                Items.Clear();rows.Clear();stamps.Clear();firsts.Clear();lasts.Clear();SelectedIndex=-1;AutoScrollMinSize=Size.Empty;AutoScrollPosition=Point.Empty;Invalidate();
             }
             internal void ShowSelection()
             {
                 if(selectedIndex<0||selectedIndex>=rows.Count)return;
-                Rectangle row=rows[selectedIndex];int top=-AutoScrollPosition.Y;
+                Rectangle row=rows[selectedIndex];if(!stamps[selectedIndex].IsEmpty)row=Rectangle.Union(row,stamps[selectedIndex]);
+                int top=-AutoScrollPosition.Y;
                 if(row.Top<top)AutoScrollPosition=new Point(0,row.Top);
                 else if(row.Bottom>top+Height)AutoScrollPosition=new Point(0,Math.Max(row.Top,row.Bottom-Height));
             }
@@ -77,22 +109,24 @@ namespace FeiqLight
             {
                 Graphics g=e.Graphics;g.Clear(BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;
                 if(Items.Count==0) {
-                    TextRenderer.DrawText(g,"等待访客发送文本\n也可在下方发布给访客",Theme.Body,ClientRectangle,Theme.Muted,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix);
+                    TextRenderer.DrawText(g,"还没有文本\n访客发来的显示在左侧，你发布的显示在右侧",Theme.Body,Rectangle.Inflate(ClientRectangle,-Dp(16),0),Theme.Muted,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix);
                     return;
                 }
-                float scale=g.DpiX/96F;int pad=(int)Math.Round(12*scale),heading=(int)Math.Round(24*scale);
+                float scale=g.DpiX/96F,big=Theme.BubbleRadius*scale,small=6*scale,tail=7*scale;
+                int padX=(int)Math.Round(12*scale),padY=(int)Math.Round(8*scale);
                 for(int index=0;index<rows.Count;index++) {
-                    Rectangle row=rows[index];row.Offset(0,-ScrollOffset);
-                    if(row.Bottom<0||row.Top>Height)continue;
-                    Item item=Items[index];Color fill=item.Published?Theme.Ice:Theme.SurfaceContainerLow;
-                    using(GraphicsPath path=Theme.Rounded(row,Math.Max(4,(int)Math.Round(8*scale)))) {
-                        using(var brush=new SolidBrush(fill))g.FillPath(brush,path);
-                        if(index==selectedIndex)using(var pen=new Pen(Theme.Blue,Math.Max(1,scale)))g.DrawPath(pen,path);
+                    Rectangle body=rows[index];body.Offset(0,-ScrollOffset);
+                    Rectangle stamp=stamps[index];if(!stamp.IsEmpty)stamp.Offset(0,-ScrollOffset);
+                    if(body.Bottom<0||(stamp.IsEmpty?body.Top:stamp.Top)>Height)continue;
+                    Item item=Items[index];bool mine=item.Published;
+                    if(!stamp.IsEmpty)TextRenderer.DrawText(g,Stamp(item),Theme.Small,stamp,Theme.Muted,TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|(mine?TextFormatFlags.Right:TextFormatFlags.Left));
+                    // 访客在左、本机发布在右；配色沿用主聊天的发出气泡，收到的一侧用浅灰面与白底区分。
+                    using(GraphicsPath path=BubbleHistory.BubbleShape(body,big,firsts[index]?big:small,small,lasts[index]?tail:0,mine)) {
+                        using(var brush=new SolidBrush(mine?Theme.Outgoing:Theme.SurfaceContainerHigh))g.FillPath(brush,path);
+                        if(index==selectedIndex)using(var pen=new Pen(Theme.Blue,Math.Max(1.5F,1.5F*scale)))g.DrawPath(pen,path);
                     }
-                    Rectangle title=new Rectangle(row.Left+pad,row.Top+pad,row.Width-pad*2,heading);
-                    TextRenderer.DrawText(g,item.Published?"我已发布":"访客发来",Theme.Small,title,Theme.Muted,TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding);
-                    Rectangle text=new Rectangle(title.Left,title.Bottom,title.Width,Math.Max(1,row.Bottom-title.Bottom-pad));
-                    TextRenderer.DrawText(g,DisplayText(item),Theme.Body,text,Theme.Ink,TextFormatFlags.WordBreak|TextFormatFlags.TextBoxControl|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding);
+                    Rectangle text=Rectangle.FromLTRB(body.Left+padX,body.Top+padY,body.Right-padX,body.Bottom-padY);
+                    TextRenderer.DrawText(g,DisplayText(item),Theme.Body,text,Theme.Ink,BodyFlags);
                 }
                 DrawScrollbar(g);
             }
@@ -128,7 +162,7 @@ namespace FeiqLight
         private readonly Label textSize=Theme.Label("0 / 4096 UTF-8 字节",Theme.Small,Theme.Muted);
         private readonly RoundedPanel inputShell=new RoundedPanel{Radius=8,Border=Color.Empty};
         private readonly ChatEditor draft=new ChatEditor{BorderStyle=BorderStyle.None,ScrollBars=RichTextBoxScrollBars.None,DetectUrls=false,MaxLength=4096,Placeholder="输入或手动粘贴文本…",AccessibleName="发送给访客的纯文本"};
-        private readonly Label status=Theme.Label("点击文本卡片可复制",Theme.Small,Theme.Muted);
+        private readonly Label status=Theme.Label("点击气泡选中后可复制",Theme.Small,Theme.Muted);
         private readonly Button send,copy;
         private readonly Timer timer=new Timer{Interval=250};
         private readonly ToolTip tips=new ToolTip();
@@ -138,8 +172,8 @@ namespace FeiqLight
         internal GuestTextWindow(GuestTransfer session,Func<bool> current)
         {
             this.session=session;this.current=current;
-            Text="文本互传";ClientSize=new Size(560,560);MinimumSize=new Size(440,480);UseSecondaryChrome();
-            privacy.AutoEllipsis=true;status.AutoEllipsis=true;textSize.TextAlign=ContentAlignment.MiddleRight;
+            Text="文本互传";ClientSize=new Size(560,620);MinimumSize=new Size(440,480);UseSecondaryChrome();
+            privacy.AutoEllipsis=true;status.AutoEllipsis=true;status.TextAlign=ContentAlignment.MiddleLeft;textSize.TextAlign=ContentAlignment.MiddleRight;
             historyShell.Controls.Add(history);composer.Controls.Add(draftLabel);composer.Controls.Add(textSize);composer.Controls.Add(inputShell);
             draft.Dock=DockStyle.Fill;draft.Font=Theme.Body;inputShell.Controls.Add(draft);
             inputShell.MouseDown+=delegate{draft.Focus();};inputShell.MouseWheel+=(sender,e)=>draft.ScrollByWheel(e.Delta);
@@ -170,12 +204,14 @@ namespace FeiqLight
                 send.Bounds=new Rectangle(body.Width-pad-sendWidth,body.Height-pad-buttonHeight,sendWidth,buttonHeight);
                 copy.Bounds=new Rectangle(send.Left-buttonGap-copyWidth,send.Top,copyWidth,buttonHeight);
             }
-            status.Bounds=new Rectangle(pad,send.Top-(int)Math.Round(28*scale),width,(int)Math.Round(24*scale));
-            int composerHeight=Math.Max((int)Math.Round(108*scale),Math.Min((int)Math.Round(154*scale),(int)Math.Round(body.Height*.30)));
-            composer.Bounds=new Rectangle(pad,status.Top-gap-composerHeight,width,composerHeight);
+            // 状态提示与按钮同排单行显示，省出的高度留给对话区；过长时省略，完整内容见悬停提示。
+            int statusHeight=Theme.Small.Height+(int)Math.Round(4*scale);
+            status.Bounds=new Rectangle(pad,send.Top+(buttonHeight-statusHeight)/2,Math.Max(40,copy.Left-buttonGap-pad),statusHeight);
+            int composerHeight=Math.Max((int)Math.Round(100*scale),Math.Min((int)Math.Round(140*scale),(int)Math.Round(body.Height*.26)));
+            composer.Bounds=new Rectangle(pad,send.Top-gap-composerHeight,width,composerHeight);
             historyShell.Bounds=new Rectangle(pad,privacy.Bottom+gap,width,Math.Max(60,composer.Top-gap-privacy.Bottom-gap));
-            int inner=(int)Math.Round(12*scale);
-            history.Bounds=new Rectangle(inner,inner,Math.Max(20,historyShell.Width-inner*2),Math.Max(20,historyShell.Height-inner*2));
+            int inner=(int)Math.Round(12*scale),rim=(int)Math.Round(6*scale);
+            history.Bounds=new Rectangle(rim,rim,Math.Max(20,historyShell.Width-rim*2),Math.Max(20,historyShell.Height-rim*2));
             draftLabel.Bounds=new Rectangle(inner,inner,Math.Max(80,composer.Width/2-inner),heading);
             textSize.Bounds=new Rectangle(composer.Width/2,inner,Math.Max(80,composer.Width/2-inner),heading);
             inputShell.Padding=new Padding(inner,(int)Math.Round(8*scale),inner,(int)Math.Round(8*scale));
@@ -188,9 +224,10 @@ namespace FeiqLight
             if(!current()){ClearAndClose();return;}
             GuestTransfer.TextEntry[] received=session.Texts(false),published=session.Texts(true);
             if(received.Length!=receivedCount||published.Length!=publishedCount) {
-                foreach(var entry in received.Skip(receivedCount))history.Items.Add(new Item{Entry=entry});
-                foreach(var entry in published.Skip(publishedCount))history.Items.Add(new Item{Entry=entry,Published=true});
-                history.Rebuild();receivedCount=received.Length;publishedCount=published.Length;
+                var added=new List<Item>();
+                foreach(var entry in received.Skip(receivedCount))added.Add(new Item{Entry=entry});
+                foreach(var entry in published.Skip(publishedCount))added.Add(new Item{Entry=entry,Published=true});
+                history.Merge(added);receivedCount=received.Length;publishedCount=published.Length;
                 if(history.SelectedIndex<0&&history.Items.Count>0)history.SelectedIndex=0;
             }
             summary.Text="收到 "+receivedCount+" / 64 条 · 已发布 "+publishedCount+" / 64 条";
@@ -199,7 +236,7 @@ namespace FeiqLight
         {
             if(!current()){ClearAndClose();return;}
             if(draft.IsComposing)return;
-            try{session.PublishText(draft.Text);statusError=false;draft.Clear();status.Text="已发布给本次会话的访客";RefreshTexts();history.SelectedIndex=history.Items.FindLastIndex(item=>item.Published);history.ShowSelection();draft.Focus();}
+            try{session.PublishText(draft.Text);statusError=false;draft.Clear();status.Text="已发布给本次会话的访客";RefreshTexts();history.SelectedIndex=history.Items.FindLastIndex(item=>item.Published);history.ScrollToLatest();draft.Focus();}
             catch(ToolsHttp.HttpError error){statusError=true;status.Text=error.Message;}
             tips.SetToolTip(status,status.Text);ApplyColors();
         }

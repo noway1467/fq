@@ -28,7 +28,9 @@ final class GuestTransfer implements AutoCloseable {
     static final class TextEntry {
         final int sequence;
         final String text;
-        TextEntry(int sequence,String text){this.sequence=sequence;this.text=text;}
+        /** 仅供本机底部面板按双方实际先后排成对话并显示时间；不进入 /api/text 响应，也不落盘。 */
+        final long order,time;
+        TextEntry(int sequence,String text,long order){this.sequence=sequence;this.text=text;this.order=order;this.time=System.currentTimeMillis();}
     }
     static final int TEXT_BYTE_LIMIT=4096,TEXT_COUNT_LIMIT=64,TEXT_SESSION_BYTE_LIMIT=128*1024,TEXT_INTERVAL_MILLISECONDS=250;
     static final long UPLOAD_QUOTA=100L*1024*1024*1024;
@@ -58,7 +60,7 @@ final class GuestTransfer implements AutoCloseable {
     final boolean allowText;
     private final List<TextEntry> publishedTexts=new ArrayList<>(),receivedTexts=new ArrayList<>();
     private int publishedTextBytes,receivedTextBytes;
-    private long nextPublishedText,nextReceivedText;
+    private long nextPublishedText,nextReceivedText,textOrder;
     private boolean textsEnded;
     volatile Runnable textEnded=()->{};
     private final ToolsHttp http;
@@ -237,7 +239,7 @@ final class GuestTransfer implements AutoCloseable {
         if(entries.size()>=TEXT_COUNT_LIMIT||bytes>TEXT_SESSION_BYTE_LIMIT-total)throw new ToolsHttp.Failure(409,"本方向已达 64 条或 128 KiB 文本上限，请重新开启会话");
         long now=System.nanoTime(),next=published?nextPublishedText:nextReceivedText;
         if(now<next)throw new ToolsHttp.Failure(429,"发送过于频繁，请稍等片刻再发送（每 250 毫秒最多一条）");
-        entries.add(new TextEntry(entries.size()+1,text));
+        entries.add(new TextEntry(entries.size()+1,text,++textOrder));
         if(published){publishedTextBytes+=bytes;nextPublishedText=now+TimeUnit.MILLISECONDS.toNanos(TEXT_INTERVAL_MILLISECONDS);}
         else{receivedTextBytes+=bytes;nextReceivedText=now+TimeUnit.MILLISECONDS.toNanos(TEXT_INTERVAL_MILLISECONDS);}
     }

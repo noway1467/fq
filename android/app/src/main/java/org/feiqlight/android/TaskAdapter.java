@@ -281,7 +281,7 @@ final class TaskAdapter extends BaseAdapter {
         ImageView icon=box.findViewWithTag("task-icon");
         boolean dimmed=MainActivity.taskEnded(state)&&!MainActivity.taskComplete(state);
         int percent=MainActivity.taskComplete(state)?100:state.equals("本机文件已删除")||p==null?0:p.percent;
-        ((FileBadge.TileDrawable)icon.getDrawable()).bind(item.file.name,host.isDarkTheme(),dimmed,host.PALE,host.MUTED,host.accentSoftColor(),host.BLUE,MainActivity.taskActive(state)?Math.max(0,percent):-1);
+        ((FileBadge.TileDrawable)icon.getDrawable()).bind(item.file.name,host.isDarkTheme(),dimmed,host.PALE,host.MUTED,MainActivity.taskActive(state)?Math.max(0,percent):-1);
         ((TextView)box.findViewWithTag("task-meta")).setText((item.message.outgoing?"发送给 ":"来自 ")
                 +(item.guestFile!=null?"浏览器访客":contact==null?"已移除的设备":contact.displayName())
                 +" · "+MainActivity.size(item.file.size)+(time.isEmpty()?"":" · "+time));

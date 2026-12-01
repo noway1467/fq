@@ -642,7 +642,7 @@ namespace FeiqLight
                 if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,Rectangle.Inflate(area,-3,-3),Theme.Blue,fill);
             }
         }
-        private readonly Panel body = new Panel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Surface, Padding = new Padding(0, 0, 0, 8) };
+        private readonly OverlayScrollPanel body = new OverlayScrollPanel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Surface, Padding = new Padding(0, 0, 0, 8) };
         private Label pageTitle;
         private string backgroundMode, backgroundPath;
         private int backgroundVersion;
@@ -729,7 +729,7 @@ namespace FeiqLight
             TableLayoutPanel accent = new TableLayoutPanel { ColumnCount = 3, RowCount = 2, Height = 104, AccessibleName = "主题颜色", Margin = new Padding(0, 4, 0, 10) };
             for (int r = 0; r < 2; r++) accent.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
             Button[] choices = new Button[accentKeys.Length];
-            Action refreshAccent = delegate { for (int i = 0; i < choices.Length; i++) { choices[i].Text = (i == accentIndex ? "✓ " : "") + accentNames[i]; choices[i].BackColor = i == accentIndex ? Theme.Sky : Theme.Ice; choices[i].ForeColor = i == accentIndex ? Theme.Blue : Theme.Ink; choices[i].Invalidate(); } };
+            Action refreshAccent = delegate { for (int i = 0; i < choices.Length; i++) { RoundedButton choice = (RoundedButton)choices[i]; choice.Text = accentNames[i]; choice.Swatch = Theme.Hex(Theme.PaletteHex(dark.Checked, accentKeys[i])[0]); choice.SwatchMarked = i == accentIndex; choice.BackColor = i == accentIndex ? Theme.Sky : Theme.Ice; choice.ForeColor = i == accentIndex ? Theme.Blue : Theme.Ink; choice.Invalidate(); } };
             for (int i = 0; i < 3; i++) accent.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F / 3));
             for (int i = 0; i < choices.Length; i++)
             {
@@ -749,8 +749,7 @@ namespace FeiqLight
             preview.Paint+=delegate(object sender,PaintEventArgs e){
                 string[] hex=Theme.PaletteHex(dark.Checked,accentKeys[accentIndex]);
                 Color blue=Theme.Hex(hex[0]),surface=Theme.Hex(hex[1]),ink=Theme.Hex(hex[2]);
-                Color w0=Theme.Hex(hex[6]),w1=Theme.Hex(hex[7]),w2=Theme.Hex(hex[8]),w3=Theme.Hex(hex[9]);
-                Color wall=Color.FromArgb((w0.R+w1.R+w2.R+w3.R)/4,(w0.G+w1.G+w2.G+w3.G)/4,(w0.B+w1.B+w2.B+w3.B)/4);
+                Color wall=PaletteWall(hex);
                 using(GraphicsPath frame=Theme.Rounded(new Rectangle(0,0,preview.Width-1,preview.Height-1),Theme.ControlRadius))using(SolidBrush b=new SolidBrush(wall))e.Graphics.FillPath(b,frame);
                 using(Font font=new Font(Theme.Body.FontFamily,messageSize)) {
                 Rectangle left,right; PreviewBounds(e.Graphics,preview.ClientSize,font,out left,out right);
@@ -766,7 +765,7 @@ namespace FeiqLight
             string[] presetAccents={"blue","green","amber","rose","blue","green","purple","slate"};
             bool[] presetDark={false,false,false,false,true,true,true,true};
             string[] presetPatterns={"orbits","lines","aurora","orbits","orbits","lines","aurora","grid"};
-            for(int i=0;i<presetNames.Length;i++){int choice=i;Button pick=Theme.Button(presetNames[i],delegate {follow.Checked=false;dark.Checked=presetDark[choice];accentIndex=Math.Max(0,Array.IndexOf(accentKeys,presetAccents[choice]));SelectBackground(presetPatterns[choice]);refreshAccent();preview.Invalidate();},false);pick.Dock=DockStyle.Fill;pick.Margin=new Padding(i%2==0?0:6,0,i%2==0?6:0,12);presets.Controls.Add(pick,i%2,i/2);}appearance.Controls.Add(presets,0,1);
+            for(int i=0;i<presetNames.Length;i++){int choice=i;Button pick=Theme.Button(presetNames[i],delegate {follow.Checked=false;dark.Checked=presetDark[choice];accentIndex=Math.Max(0,Array.IndexOf(accentKeys,presetAccents[choice]));SelectBackground(presetPatterns[choice]);refreshAccent();preview.Invalidate();},false);string[] presetHex=Theme.PaletteHex(presetDark[i],presetAccents[i]);((RoundedButton)pick).Swatch=Theme.Hex(presetHex[0]);((RoundedButton)pick).SwatchBase=PaletteWall(presetHex);pick.Dock=DockStyle.Fill;pick.Margin=new Padding(i%2==0?0:6,0,i%2==0?6:0,12);presets.Controls.Add(pick,i%2,i/2);}appearance.Controls.Add(presets,0,1);
             Label sizeLabel=Theme.Label("聊天字号 · "+messageSize+" pt",Theme.Body,Theme.Ink);sizeLabel.Dock=DockStyle.Fill;sizeLabel.Margin=new Padding(0,4,0,0);appearance.Controls.Add(sizeLabel,0,2);
             ThemedSlider sizeSlider=new ThemedSlider {Minimum=9,Maximum=18,Value=messageSize,Dock=DockStyle.Fill,AccessibleName="聊天字号",BackColor=Theme.Surface};sizeSlider.ValueChanged+=delegate {messageSize=sizeSlider.Value;sizeLabel.Text="聊天字号 · "+messageSize+" pt";preview.Invalidate();};appearance.Controls.Add(sizeSlider,0,3);
             TableLayoutPanel patterns=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=5,RowCount=1,Margin=new Padding(0,2,0,10)};
@@ -781,7 +780,7 @@ namespace FeiqLight
                     await ImportBackgroundAsync(chosen,System.Threading.Tasks.Task.Run(delegate {using(Bitmap validated=ChatWallpaper.Load(chosen)){}}));
                 } else Activate();
             },false);image.AutoEllipsis=true;image.Dock=DockStyle.Fill;image.Margin=new Padding(0,0,0,10);refreshPattern();appearance.Controls.Add(image,0,5);body.Controls.Add(appearance);
-            dark.CheckedChanged+=delegate {preview.Invalidate();};foreach(Button choice in choices)choice.Click+=delegate{preview.Invalidate();};
+            dark.CheckedChanged+=delegate {refreshAccent();preview.Invalidate();};foreach(Button choice in choices)choice.Click+=delegate{preview.Invalidate();};
             // 错误提示独占一行；空 Label 也会遮住兄弟控件，不能与按钮使用重叠坐标。
             Label error = Theme.Label("", Theme.Small, Theme.Danger); error.Dock = DockStyle.Fill; error.AutoEllipsis = true; error.Visible = false; error.AccessibleName = "设置错误"; footer.Controls.Add(error);
             connectionPort.TextChanged += delegate { if(error.Text.StartsWith("端口",StringComparison.Ordinal))error.Text=""; };
@@ -859,7 +858,8 @@ namespace FeiqLight
             for(int i=0;i<tabs.Length;i++) {
                 int index=i;
                 tabs[i]=new SettingsTabButton {Text=tabNames[i],Icon=tabIcons[i],AccessibleName="设置标签："+tabNames[i]};
-                tabs[i].SetBounds(0, 18+i*46, nav.Width, 42);
+                // 让出最右 1 像素，导航与内容区之间的分隔线不被标签按钮遮断。
+                tabs[i].SetBounds(0, 18+i*46, nav.Width-1, 42);
                 tabs[i].Click+=delegate {SelectTab(index);};
                 tabs[i].KeyDown+=delegate(object sender,KeyEventArgs e){if(e.KeyCode==Keys.Left||e.KeyCode==Keys.Right||e.KeyCode==Keys.Up||e.KeyCode==Keys.Down){int step=e.KeyCode==Keys.Right||e.KeyCode==Keys.Down?1:3;int next=(selectedTab+step)%4;SelectTab(next);tabs[next].Focus();e.Handled=true;}};
                 nav.Controls.Add(tabs[i]);
@@ -881,7 +881,14 @@ namespace FeiqLight
                 }
             };
             body.SizeChanged += delegate { fit(); }; fit();SelectTab((int)initialPage);
-            Theme.ThemeScrollbars(body);
+            // 系统滚动条换成右缘覆盖式细滚动条；内容宽度仍预留系统滚动条宽度，覆盖层落在这段空白上。
+            body.AttachRail();
+        }
+        // 预览底色取壁纸四个取色点的平均值；主题预设色板的底色半圆同样使用该色。
+        private static Color PaletteWall(string[] hex)
+        {
+            Color w0=Theme.Hex(hex[6]),w1=Theme.Hex(hex[7]),w2=Theme.Hex(hex[8]),w3=Theme.Hex(hex[9]);
+            return Color.FromArgb((w0.R+w1.R+w2.R+w3.R)/4,(w0.G+w1.G+w2.G+w3.G)/4,(w0.B+w1.B+w2.B+w3.B)/4);
         }
         internal static void PreviewBounds(Graphics graphics, Size area, Font font, out Rectangle left, out Rectangle right)
         {

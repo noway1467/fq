@@ -211,7 +211,11 @@ namespace FeiqLight.Tests
                         var file=new FileTransferState{Name="交付 English."+extensions[i],Size=8192,Percent=47,Status=mode==0?"已保存":mode==1?"待接收 · 点击接收":"接收中",LocalPath=mode==0?"saved":null};
                         var record=new ChatRecord{Outgoing=mode==2,Transfers=new[]{file}};
                         draw.Invoke(history,new object[]{graphics,area,record,file,Theme.Muted,back});Color fill,ink;Theme.FileKindColors(Theme.FileKind(file.Name),out fill,out ink);colors.Add(fill.ToArgb());
-                        Check(image.GetPixel(area.Left+2,area.Top+30).ToArgb()==fill.ToArgb(),"聊天徽章没有使用格式底色："+extensions[i]+" mode="+mode);
+                        // 折角文件页：页面左侧取格式底色，右上折角比底色浅，被折去的角露出气泡底色。
+                        float u=(int)Math.Round(44*history.DeviceDpi/96F)/44F;int top=area.Top+(area.Height-(int)Math.Round(44*u))/2;
+                        Color page=image.GetPixel(area.Left+(int)Math.Ceiling(5*u)+1,top+(int)(22*u));Check(page.ToArgb()==fill.ToArgb(),"聊天徽章没有使用格式底色："+extensions[i]+" mode="+mode+" 实际 "+page+" 期望 "+fill);
+                        Check(image.GetPixel(area.Left+(int)(30.5F*u),top+(int)(9*u)).ToArgb()!=fill.ToArgb(),"聊天徽章缺少折角："+extensions[i]+" mode="+mode);
+                        Check(image.GetPixel(area.Left+(int)(38*u),top+(int)(2*u)).ToArgb()==back.ToArgb(),"聊天徽章折去的角没有露出气泡底色："+extensions[i]+" mode="+mode);
                     }
                     Check(colors.Count==6,"六类格式配色未区分");image.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"chat-badges-"+(dark?"dark":"light")+".png"),ImageFormat.Png);
                 }

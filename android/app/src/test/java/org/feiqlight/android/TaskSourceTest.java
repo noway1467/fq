@@ -129,7 +129,8 @@ public final class TaskSourceTest {
             invoke(f.activity,"showMenu",new Class<?>[]{View.class},field(f.activity,"root"));
             View menu=ShadowDialog.getLatestDialog().getWindow().getDecorView();assertNull(findButton(menu,"传输任务"));assertNull(findButton(menu,"刷新"));ShadowDialog.getLatestDialog().dismiss();
             ViewGroup toolbar=(ViewGroup)field(f.activity,"toolbar");View tasks=findDescription(toolbar,"传输任务");assertNotNull(tasks);
-            assertEquals(2,toolbar.indexOfChild(tasks));assertEquals(Math.round(48*f.activity.getResources().getDisplayMetrics().density),tasks.getLayoutParams().width);
+            View guestEntry=findDescription(toolbar,"临时浏览器传输");assertNotNull(guestEntry);
+            assertEquals(toolbar.indexOfChild(guestEntry)+1,toolbar.indexOfChild(tasks));assertEquals(toolbar.getChildCount()-2,toolbar.indexOfChild(tasks));assertEquals(Math.round(48*f.activity.getResources().getDisplayMetrics().density),tasks.getLayoutParams().width);
             assertTrue(tasks.performClick());settle(f.service);
             assertEquals("",field(f.adapter(),"selectedSource"));assertEquals(View.VISIBLE,f.input().getVisibility());
         }

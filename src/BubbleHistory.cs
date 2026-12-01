@@ -443,7 +443,6 @@ namespace FeiqLight
         private int Caption { get { return Dp(20); } }
         private int stampHeight, stampDpi;
         private int StampHeight { get { if (stampDpi != DeviceDpi || stampHeight == 0) { stampDpi = DeviceDpi; stampHeight = TextRenderer.MeasureText("08:00", Theme.Small, Size.Empty, Tight).Height; } return stampHeight; } }
-        private static readonly Font ExtensionFont = new Font("Microsoft YaHei UI", 8F, FontStyle.Bold), CompactExtensionFont = new Font("Microsoft YaHei UI", 7F, FontStyle.Bold);
         private static string StampTime(ChatRecord r) { return r.Time == default(DateTime) ? "" : r.Time.ToString("HH:mm"); }
         private int StampWidth(ChatRecord r)
         {
@@ -660,7 +659,7 @@ namespace FeiqLight
                     using (var fill = new SolidBrush(Theme.Outgoing)) graphics.FillPath(fill, path);
                     int size = Dp(38);
                     var badge = new Rectangle(card.Left + Dp(12), card.Top + (card.Height - size) / 2, size, size);
-                    Theme.DrawFileBadge(graphics, badge, entry.Name, DpiScale);
+                    Theme.DrawFileBadge(graphics, badge, entry.Name);
                     int left = badge.Right + Dp(10), width = Math.Max(1, card.Right - left - Dp(entry.Cancel == null ? 10 : 82));
                     if (entry.Cancel != null)
                     {
@@ -802,29 +801,8 @@ namespace FeiqLight
             int circle = Dp(44); Rectangle icon = new Rectangle(area.X, area.Y + (area.Height - circle) / 2, circle, circle);
             string status = EffectiveStatus(record, file);
             bool active = FileTransferState.ActiveStage(status), ended = status == "本机文件已删除" || record.Outgoing && status == "文件已删除或不可用" || !active && !Receivable(record, file) && !HasAvailableLocalFile(record, file) && !record.Outgoing;
-            Color fill, ink;
-            Theme.FileKindColors(Theme.FileKind(file.Name), out fill, out ink);
-            if (ended) { fill = Theme.Ice; ink = Theme.Muted; }
-            using (GraphicsPath shape = Theme.RoundedF(icon, 10F * DpiScale))
-            {
-                using (SolidBrush b = new SolidBrush(fill)) g.FillPath(b, shape);
-                using (Pen border = new Pen(Color.FromArgb(64, ink), DpiScale)) g.DrawPath(border, shape);
-            }
-            if (active)
-            {
-                RectangleF ring = RectangleF.Inflate(icon, -Dp(5), -Dp(5));
-                using (Pen track = new Pen(Color.FromArgb(72, ink), 2.2F * DpiScale)) g.DrawEllipse(track, ring);
-                float sweep = 360F * Math.Max(2, file.DisplayPercent) / 100F;
-                using (Pen done = new Pen(ink, 2.2F * DpiScale) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawArc(done, ring, -90, sweep);
-                Theme.Glyph(g, record.Outgoing ? "arrow-up" : "close", Rectangle.Inflate(icon, -Dp(14), -Dp(14)), ink);
-            }
-            else if (Receivable(record, file)) Theme.Glyph(g, "download", Rectangle.Inflate(icon, -Dp(11), -Dp(11)), ink);
-            else
-            {
-                string extension = Theme.FileExtensionLabel(file.Name);
-                if (extension.Length > 0) TextRenderer.DrawText(g, extension, extension.Length > 3 ? CompactExtensionFont : ExtensionFont, icon, ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | Tight);
-                else Theme.Glyph(g, "file", Rectangle.Inflate(icon, -Dp(12), -Dp(12)), ink);
-            }
+            string glyph = active ? (record.Outgoing ? "arrow-up" : "close") : Receivable(record, file) ? "download" : null;
+            Theme.DrawFilePage(g, icon, file.Name, ended, active ? file.DisplayPercent : -1, glyph);
             int left = icon.Right + Dp(10), width = Math.Max(Dp(20), area.Right - left);
             Rectangle name = new Rectangle(left, area.Y + Dp(7), width, Dp(20));
             if (highlightText.Length > 0)

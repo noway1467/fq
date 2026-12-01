@@ -889,7 +889,7 @@ namespace FeiqLight
             }
 
             Rectangle badge = new Rectangle(e.Bounds.Left + (int)Math.Round(8 * scale), e.Bounds.Top + (e.Bounds.Height - (int)Math.Round(36 * scale)) / 2, (int)Math.Round(36 * scale), (int)Math.Round(36 * scale));
-            Theme.DrawFileBadge(e.Graphics, badge, entry.Name, scale);
+            Theme.DrawFileBadge(e.Graphics, badge, entry.Name);
 
             int sizeWidth = (int)(74 * scale);
             int textLeft = (int)(badge.Right + 12F * scale);

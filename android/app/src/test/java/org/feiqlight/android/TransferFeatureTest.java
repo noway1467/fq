@@ -78,7 +78,7 @@ public final class TransferFeatureTest {
                     }
                     LinearLayout badges=activity.column();badges.setBackgroundColor(activity.SURFACE);Set<Integer> fills=new HashSet<>();
                     for(String extension:new String[]{"png","mp4","mp3","zip","pdf","apk","unknown"}) {
-                        int[] colors=FileBadge.kindColors("sample."+extension,dark,activity.accentSoftColor(),activity.BLUE);fills.add(colors[0]);
+                        int[] colors=FileBadge.kindColors("sample."+extension,dark);fills.add(colors[0]);assertEquals(Color.WHITE,colors[1]);
                         LinearLayout row=activity.row();row.setBackgroundColor(fills.size()%2==0?(Integer)field(activity,"OUTGOING"):activity.SURFACE);row.setPadding(activity.dp(8),activity.dp(6),activity.dp(8),activity.dp(6));
                         for(int mode:new int[]{FileBadge.FILE,FileBadge.DOWNLOAD,FileBadge.SENDING,FileBadge.RECEIVING}) {
                             FileBadge badge=new FileBadge(activity,"sample."+extension);badge.bind(mode,47,colors[0],colors[1]);

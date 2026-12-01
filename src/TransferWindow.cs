@@ -278,7 +278,7 @@ namespace FeiqLight
             }
             int x=e.Bounds.Left+(int)(12*s),y=e.Bounds.Top+(int)(12*s),icon=(int)(42*s),left=x+icon+(int)(14*s),width=e.Bounds.Right-left-(int)(20*s);
             bool dimmed=item.Ended&&!item.Complete;
-            Theme.DrawFileBadge(g,new Rectangle(x,e.Bounds.Top+(e.Bounds.Height-icon)/2-(item.Ended?0:(int)(3*s)),icon,icon),item.File.Name,s,dimmed,item.Active,item.DisplayPercent);
+            Theme.DrawFileBadge(g,new Rectangle(x,e.Bounds.Top+(e.Bounds.Height-icon)/2-(item.Ended?0:(int)(3*s)),icon,icon),item.File.Name,dimmed,item.Active,item.DisplayPercent);
             var flags=TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.VerticalCenter;
             TextRenderer.DrawText(g,item.File.Name,Theme.Strong,new Rectangle(left,y,width,(int)(24*s)),selected?Theme.OnPrimaryContainer:Theme.Ink,flags);
             // 给大小和时间保留完整尾部，超长联系人名称单独省略，避免日期随整行省略消失。

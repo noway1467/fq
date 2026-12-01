@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace FeiqLight
@@ -398,6 +399,188 @@ namespace FeiqLight
             base.WndProc(ref message);
             const int wmPaint = 0x000F, wmSize = 0x0005, lbSetTopIndex = 0x0197;
             if (message.Msg == wmPaint || message.Msg == wmSize || message.Msg == lbSetTopIndex) SyncRail();
+        }
+    }
+
+    // 承载普通子控件的自动滚动面板：布局、AutoScrollPosition 与 ScrollControlIntoView 仍由 ScrollableControl 负责，
+    // 只是不画系统滚动条，改在右缘叠加与列表相同的细滚动条（滚动时出现、静止约一秒淡出，悬停变粗，可拖动或点击翻页）。
+    // 滚动条画在同级的覆盖层上，随面板移动缩放；页面内容右侧需自留约 14dp 空白，避免被覆盖层遮挡。
+    public class OverlayScrollPanel : Panel
+    {
+        private const int WsVScroll = 0x00200000, WsHScroll = 0x00100000, GwlStyle = -16;
+        private Rail rail;
+
+        [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] private static extern int GetWindowLong(IntPtr window, int index);
+        [DllImport("user32.dll", EntryPoint = "SetWindowLongW")] private static extern int SetWindowLong(IntPtr window, int index, int value);
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                CreateParams cp = base.CreateParams;
+                cp.Style &= ~(WsVScroll | WsHScroll);
+                return cp;
+            }
+        }
+        private int Dp(int value) { return (int)Math.Round(value * DeviceDpi / 96.0); }
+        private int Content { get { return VerticalScroll.Visible ? DisplayRectangle.Height + Padding.Vertical : ClientSize.Height; } }
+        private int MaxScroll { get { return Math.Max(0, Content - ClientSize.Height); } }
+        private int Offset { get { return Math.Max(0, Math.Min(MaxScroll, -AutoScrollPosition.Y)); } }
+        // 加入父容器后调用一次；覆盖层是面板的同级控件并置于最上层。
+        internal void AttachRail()
+        {
+            if (Parent == null) return;
+            if (rail == null) rail = new Rail(this);
+            if (rail.Parent != Parent) Parent.Controls.Add(rail);
+            rail.BringToFront();
+            PlaceRail();
+        }
+        private void PlaceRail()
+        {
+            if (rail == null || rail.IsDisposed || rail.Parent != Parent) return;
+            int width = Dp(14);
+            rail.Bounds = new Rectangle(Right - width, Top, width, Height);
+            SyncRail();
+        }
+        private void SyncRail()
+        {
+            if (rail == null || rail.IsDisposed || !IsHandleCreated) return;
+            bool needed = Visible && MaxScroll > 0 && ClientSize.Height > Dp(16);
+            if (rail.Visible != needed) rail.Visible = needed;
+            if (needed) rail.Sync();
+        }
+        private void ScrollTo(double y)
+        {
+            int next = (int)Math.Round(Math.Max(0, Math.Min(MaxScroll, y)));
+            if (next != Offset) AutoScrollPosition = new Point(-AutoScrollPosition.X, next);
+            SyncRail();
+        }
+        protected override void OnLocationChanged(EventArgs e) { base.OnLocationChanged(e); PlaceRail(); }
+        protected override void OnSizeChanged(EventArgs e) { base.OnSizeChanged(e); PlaceRail(); }
+        protected override void OnVisibleChanged(EventArgs e) { base.OnVisibleChanged(e); SyncRail(); }
+        protected override void OnLayout(LayoutEventArgs e) { base.OnLayout(e); SyncRail(); }
+        protected override void OnBackColorChanged(EventArgs e) { base.OnBackColorChanged(e); if (rail != null) rail.Invalidate(); }
+        protected override void OnMouseWheel(MouseEventArgs e) { base.OnMouseWheel(e); SyncRail(); }
+        protected override void Dispose(bool disposing)
+        {
+            // 父容器整体释放时由其逐个释放覆盖层；此处只处理面板单独释放，避免在父容器遍历子控件期间改动集合。
+            if (disposing && rail != null && !rail.IsDisposed)
+            {
+                Control host = rail.Parent;
+                if (host == null || (!host.Disposing && !host.IsDisposed)) rail.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+        protected override void WndProc(ref Message message)
+        {
+            const int wmNcCalcSize = 0x0083, wmPaint = 0x000F, wmSize = 0x0005, wmVScroll = 0x0115;
+            // ScrollableControl 设置滚动范围时系统会重新加上滚动条样式；在计算非客户区前移除，系统滚动条不占宽度也不绘制。
+            if (message.Msg == wmNcCalcSize)
+            {
+                int style = GetWindowLong(message.HWnd, GwlStyle);
+                if ((style & (WsVScroll | WsHScroll)) != 0) SetWindowLong(message.HWnd, GwlStyle, style & ~(WsVScroll | WsHScroll));
+            }
+            base.WndProc(ref message);
+            if (message.Msg == wmPaint || message.Msg == wmSize || message.Msg == wmVScroll) SyncRail();
+        }
+
+        private sealed class Rail : Control
+        {
+            private readonly OverlayScrollPanel panel;
+            private readonly ScrollbarFade fade;
+            private bool hover, dragging;
+            private int dragY, dragOffset;
+            private int offset = -1, content, viewport;
+
+            internal Rail(OverlayScrollPanel panel)
+            {
+                this.panel = panel;
+                fade = new ScrollbarFade(Invalidate);
+                SetStyle(ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.AllPaintingInWmPaint | ControlStyles.Opaque | ControlStyles.ResizeRedraw, true);
+                SetStyle(ControlStyles.Selectable, false);
+                Visible = false; TabStop = false;
+                AccessibleRole = AccessibleRole.ScrollBar; AccessibleName = "垂直滚动条";
+            }
+            internal void Sync()
+            {
+                int nextOffset = panel.Offset, nextContent = panel.Content, nextViewport = panel.ClientSize.Height;
+                if (nextOffset == offset && nextContent == content && nextViewport == viewport) return;
+                offset = nextOffset; content = nextContent; viewport = nextViewport;
+                ShowThumb();
+                Invalidate();
+            }
+            private void ShowThumb() { fade.Show(hover || dragging); }
+            private int TrackHeight { get { return Math.Max(1, Height - 2 * panel.Dp(4)); } }
+            private int MaxOffset { get { return Math.Max(1, content - viewport); } }
+            private Rectangle Thumb()
+            {
+                int height = Math.Min(TrackHeight, Math.Max(panel.Dp(36), (int)((double)TrackHeight * viewport / Math.Max(1, content))));
+                int position = Math.Max(0, Math.Min(MaxOffset, offset));
+                int y = panel.Dp(4) + (int)Math.Round((TrackHeight - height) * ((double)position / MaxOffset));
+                int width = panel.Dp(hover || dragging ? 8 : 5);
+                return new Rectangle(Width - panel.Dp(4) - width, y, width, height);
+            }
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                e.Graphics.Clear(panel.BackColor);
+                if (fade.Opacity > 0)
+                {
+                    Rectangle thumb = Thumb();
+                    e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                    using (GraphicsPath path = Theme.Rounded(thumb, thumb.Width / 2))
+                    using (SolidBrush brush = new SolidBrush(Color.FromArgb((int)(fade.Opacity * (hover || dragging ? 150 : 100)), Theme.ScrollThumb)))
+                        e.Graphics.FillPath(brush, path);
+                }
+                base.OnPaint(e);
+            }
+            private void SetHover(bool value)
+            {
+                if (hover == value) return;
+                hover = value; ShowThumb(); Invalidate();
+            }
+            protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); SetHover(true); }
+            protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); SetHover(false); }
+            protected override void OnMouseDown(MouseEventArgs e)
+            {
+                base.OnMouseDown(e);
+                if (e.Button != MouseButtons.Left) return;
+                Rectangle thumb = Thumb();
+                if (e.Y >= thumb.Top && e.Y < thumb.Bottom) { dragOffset = offset; dragY = e.Y; dragging = true; Capture = true; ShowThumb(); Invalidate(); }
+                else panel.ScrollTo(offset + (e.Y < thumb.Top ? -1 : 1) * viewport * .9);
+            }
+            protected override void OnMouseMove(MouseEventArgs e)
+            {
+                base.OnMouseMove(e);
+                if (!dragging) return;
+                int travel = TrackHeight - Thumb().Height;
+                if (travel > 0) panel.ScrollTo(dragOffset + (e.Y - dragY) * ((double)MaxOffset / travel));
+            }
+            protected override void OnMouseUp(MouseEventArgs e)
+            {
+                base.OnMouseUp(e);
+                if (e.Button != MouseButtons.Left || !dragging) return;
+                dragging = false; Capture = false; hover = ClientRectangle.Contains(e.Location); ShowThumb(); Invalidate();
+            }
+            protected override void OnMouseCaptureChanged(EventArgs e)
+            {
+                if (!Capture && dragging) { dragging = hover = false; ShowThumb(); Invalidate(); }
+                base.OnMouseCaptureChanged(e);
+            }
+            protected override void OnMouseWheel(MouseEventArgs e)
+            {
+                panel.OnMouseWheel(e);
+                var handled = e as HandledMouseEventArgs;
+                if (handled != null) handled.Handled = true;
+            }
+            protected override void OnVisibleChanged(EventArgs e)
+            {
+                base.OnVisibleChanged(e);
+                if (Visible) return;
+                dragging = hover = false; offset = -1;
+                if (Capture) Capture = false;
+                fade.Hide();
+            }
+            protected override void Dispose(bool disposing) { if (disposing) fade.Dispose(); base.Dispose(disposing); }
         }
     }
 }
