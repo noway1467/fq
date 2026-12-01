@@ -13,7 +13,7 @@
 
 - **即时聊天**：自动发现局域网设备，也可手动添加；支持文字、表情、图片，超长文本自动转 TXT。
 - **消息与记录**：支持送达确认、重发、转发、批量删除、置顶备注，以及消息和文件名搜索定位。
-- **文件与文件夹**：电脑与手机互传并保留目录，支持断点续传、SHA-256 校验和同名避让；聊天与任务列表统一六类格式彩色徽章，支持按需开启「断网/重启自动重试收发」，批量上限可调整。
+- **文件与文件夹**：电脑与手机互传并保留目录，支持断点续传、SHA-256 校验和同名避让；支持按需开启「断网/重启自动重试收发」，批量上限可调整。
 - **传输任务**：按来源、状态和关键词筛选；聊天和任务列表显示每个文件的百分比，区分传完、正在校验和对方已保存。支持暂停、续传、取消、右侧快捷操作和定位原消息。
 - **临时浏览器传输**：扫码互传文件夹与纯文本，支持 ZIP 下载、搜索和上传总进度；链接默认 1 小时，文本结束即清（HTTP 明文，仅限可信局域网）。
 - **系统集成与清理**：支持 Windows 拖拽、右键发送与 Android 系统分享；接收文件保留单份，可在设置中清理。
@@ -42,5 +42,7 @@ Windows 使用 .NET Framework 4.8，Android 使用 JDK 17 与 Android SDK 36；�
 执行 `pwsh -NoProfile -File build.ps1` 或 `pwsh -NoProfile -File build-android.ps1` 构建对应端，追加 `-Test` 运行回归。
 
 Windows 安装包命名为 `FeiQ-<版本号>.exe`，本地 `dist`、便携包和 Release 保持一致。
+
+开发与维护说明见 [项目文档](docs/README.md)，包含设计边界、配置与数据、开发验证、协议和文档维护规范。
 
 本项目源码以 [MIT 许可证](LICENSE) 发布。表情与头像素材来自 [Twemoji](https://github.com/jdecked/twemoji)（[CC BY 4.0](docs/Twemoji-LICENSE-GRAPHICS.txt)）；二维码使用内置 [Project Nayuki QR Code generator](https://www.nayuki.io/page/qr-code-generator-library)（MIT）。
