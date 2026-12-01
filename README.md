@@ -4,16 +4,13 @@
 
 <h1>飞Q</h1>
 
-<p>轻量级 Windows 与 Android 局域网聊天、文件互传、共享与远程控制工具，支持电脑与手机自由互通，无需注册账号或服务器。</p>
+<p>轻量级 Windows 与 Android 局域网聊天及文件传输工具，支持电脑与手机自由互通，无需注册账号或服务器。</p>
 
 <p>
   <a href="https://github.com/noway1467/fq/releases/latest"><img src="https://img.shields.io/github/v/release/noway1467/fq?label=Release&color=3390EC" alt="GitHub Release"></a>
   <a href="https://github.com/noway1467/fq/releases"><img src="https://img.shields.io/badge/Platform-Windows%20%7C%20Android-4B647D" alt="Platform"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/noway1467/fq?label=License&color=229974" alt="License"></a>
-  <br>
-  <a href="https://github.com/noway1467/fq/releases"><img src="https://img.shields.io/github/downloads/noway1467/fq/total?label=Downloads&logo=github&color=229974" alt="Downloads"></a>
-  <a href="https://github.com/noway1467/fq/stargazers"><img src="https://img.shields.io/github/stars/noway1467/fq?label=Stars&logo=github&color=D97706" alt="Stars"></a>
   <a href="docs/协议.md"><img src="https://img.shields.io/badge/Protocol-TLS%201.2-3390EC" alt="TLS 1.2"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/noway1467/fq?label=License&color=229974" alt="License"></a>
 </p>
 
 </div>
