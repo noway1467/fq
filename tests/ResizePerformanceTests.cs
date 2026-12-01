@@ -19,6 +19,8 @@ namespace FeiqLight.Tests
         private static int passed, failed;
         private static string output, label;
         [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr window,int message,IntPtr wparam,IntPtr lparam);
+        [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr window,int index);
+        [DllImport("user32.dll")] private static extern int SetWindowLong(IntPtr window,int index,int value);
         private static IEnumerable<Control> All(Control parent) { yield return parent; foreach(Control child in parent.Controls) foreach(Control nested in All(child)) yield return nested; }
         private static void Check(bool value,string message) { if(!value)throw new Exception(message); }
         private static void Run(string name,Action action) { try {action();passed++;Console.WriteLine("PASS "+name);} catch(Exception error) {failed++;Console.WriteLine("FAIL "+name+": "+error);} }
@@ -61,9 +63,201 @@ namespace FeiqLight.Tests
             foreach(PaintProbe probe in probes)probe.Dispose();
             Render(window,name);
         }
-        private static void Mouse(Control control,int message,Point screen)
+        private static void Mouse(Control control,int message,Point screen,bool pressed = true)
         {
-            Point point=control.PointToClient(screen);SendMessage(control.Handle,message,new IntPtr(message==0x202?0:1),new IntPtr(unchecked((point.Y<<16)|(point.X&65535))));
+            Point point=control.PointToClient(screen);SendMessage(control.Handle,message,new IntPtr(message==0x202||!pressed?0:1),new IntPtr(unchecked((point.Y<<16)|(point.X&65535))));
+        }
+        private sealed class ResizeStateWindow : ModernWindow
+        {
+            internal int FullInvalidations, Paints, CreatedHandles;
+            internal uint StyleRefreshFlags { get; private set; }
+            private bool destroyingTestHandle;
+            [StructLayout(LayoutKind.Sequential)] private struct WindowPosition
+            {
+                internal IntPtr Window, InsertAfter;
+                internal int X, Y, Width, Height;
+                internal uint Flags;
+            }
+            protected override void OnInvalidated(InvalidateEventArgs e) { if(e.InvalidRect==ClientRectangle)FullInvalidations++;base.OnInvalidated(e); }
+            protected override void OnPaint(PaintEventArgs e) { Paints++;base.OnPaint(e); }
+            protected override void OnHandleCreated(EventArgs e) { CreatedHandles++;base.OnHandleCreated(e); }
+            protected override void OnMouseCaptureChanged(EventArgs e) { if(!destroyingTestHandle)base.OnMouseCaptureChanged(e); }
+            protected override void WndProc(ref Message message)
+            {
+                if(message.Msg==0x0047) {
+                    WindowPosition position=(WindowPosition)Marshal.PtrToStructure(message.LParam,typeof(WindowPosition));
+                    if((position.Flags&0x0020)!=0)StyleRefreshFlags=position.Flags;
+                }
+                base.WndProc(ref message);
+            }
+            internal void DeactivateForTest() { OnDeactivate(EventArgs.Empty); }
+            internal void PressResizeForTest(Point point) { OnMouseDown(new MouseEventArgs(MouseButtons.Left,1,point.X,point.Y,0)); }
+            internal void DestroyForTest()
+            {
+                // 句柄兜底不能依赖另一次失捕获通知；模拟销毁时该通知未送达的路径。
+                destroyingTestHandle=true;
+                try { DestroyHandle(); } finally { destroyingTestHandle=false; }
+            }
+            internal void ResetPaintCounts() { FullInvalidations=Paints=0;StyleRefreshFlags=0; }
+        }
+        private static object ResizeField(ModernWindow window,string name)
+        {
+            return typeof(ModernWindow).GetField(name,BindingFlags.Instance|BindingFlags.NonPublic).GetValue(window);
+        }
+        private static Point BeginResize(ModernWindow window)
+        {
+            Point start=window.PointToScreen(new Point(window.ClientSize.Width-2,window.ClientSize.Height-2));
+            Mouse(window,0x0201,start);
+            Check(window.Capture&&ModernWindow.IsResizing(window),"未取得缩放捕获");
+            return start;
+        }
+        private static void QueueTestResize(ModernWindow window,Point start)
+        {
+            // 固定为尚未到帧间隔，避免测试宿主耗时决定是否进入待执行分支。
+            typeof(ModernWindow).GetField("resizeFrameAt",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(window,Motion.Now+1000);
+            Mouse(window,0x0200,new Point(start.X+20,start.Y+10));
+            Check((bool)ResizeField(window,"resizePending"),"未排入延迟缩放");
+        }
+        private static void ResizeCaptureAcquisition()
+        {
+            using(ResizeStateWindow window=new ResizeStateWindow {ClientSize=new Size(680,480)})
+            using(Button holder=new Button {Text="捕获占用",Location=new Point(20,20)}) {
+                window.Surface.Controls.Add(holder);window.Show();Pump(20);holder.Capture=true;
+                Check(holder.Capture,"捕获占用夹具失败");
+                bool destroyed=false,composedBeforeCapture=false;
+                holder.MouseCaptureChanged+=delegate {
+                    if(holder.Capture||destroyed)return;
+                    destroyed=true;composedBeforeCapture=(GetWindowLong(window.Handle,-20)&0x02000000)!=0;
+                    // 捕获转交同步通知原持有者；通知期间销毁目标句柄，取得捕获的调用返回后已无法继续拖动。
+                    window.DestroyForTest();
+                };
+                // 原生 WM_LBUTTONDOWN 会在分发前自动捕获；直接调用回调才能核验其自身的捕获顺序和失败分支。
+                window.PressResizeForTest(new Point(window.ClientSize.Width-2,window.ClientSize.Height-2));
+                Check(destroyed&&!window.Capture,"未模拟取得捕获时目标句柄销毁");
+                Check(!composedBeforeCapture,"取得捕获之前已启用缩放合成");
+                Check(!ModernWindow.IsResizing(window)&&!(bool)ResizeField(window,"composedResize"),"捕获失败残留缩放状态");
+                holder.Capture=false;window.Close();
+            }
+        }
+        private static void ResizeCompositionCleanup()
+        {
+            using(ResizeStateWindow window=new ResizeStateWindow {ClientSize=new Size(680,480)}) {
+                window.Show();Pump(20);Point start=BeginResize(window);
+                Check((GetWindowLong(window.Handle,-20)&0x02000000)!=0&&(bool)ResizeField(window,"composedResize"),"拖动期间未启用本次合成");
+                int style=GetWindowLong(window.Handle,-20)|0x00000010;
+                SetWindowLong(window.Handle,-20,style);window.ResetPaintCounts();
+                Mouse(window,0x0202,start);
+                Check(!window.Capture&&!ModernWindow.IsResizing(window)&&!(bool)ResizeField(window,"composedResize"),"松手未复位缩放状态");
+                Check(GetWindowLong(window.Handle,-20)==(style&~0x02000000),"撤销合成覆盖了其他扩展样式");
+                Console.WriteLine("RESIZE CLEANUP invalidate="+window.FullInvalidations+" paint="+window.Paints+" flags=0x"+window.StyleRefreshFlags.ToString("X"));
+                Check(window.FullInvalidations==1&&window.Paints==1,"松手重复重绘：invalidate="+window.FullInvalidations+" paint="+window.Paints);
+                Check((window.StyleRefreshFlags&0x0037)==0x0037,"撤销合成未轻量刷新样式缓存");
+                SetWindowLong(window.Handle,-20,GetWindowLong(window.Handle,-20)|0x02000000);
+                start=BeginResize(window);Mouse(window,0x0202,start);
+                Check((GetWindowLong(window.Handle,-20)&0x02000000)!=0&&!(bool)ResizeField(window,"composedResize"),"撤销了本次未添加的合成位");
+                window.Close();
+            }
+        }
+        private static void ResizeDeactivationCleanup()
+        {
+            using(ResizeStateWindow window=new ResizeStateWindow {ClientSize=new Size(680,480)}) {
+                window.Show();Pump(20);Point start=BeginResize(window);QueueTestResize(window,start);
+                Size size=window.Size;window.ResetPaintCounts();window.DeactivateForTest();
+                Check(!window.Capture&&!ModernWindow.IsResizing(window)&&!(bool)ResizeField(window,"composedResize"),"失活残留捕获或合成状态");
+                Check(!(bool)ResizeField(window,"resizePending")&&!((System.Windows.Forms.Timer)ResizeField(window,"resizeTimer")).Enabled,"失活未取消待执行缩放");
+                Check((GetWindowLong(window.Handle,-20)&0x02000000)==0,"失活未撤销合成样式");
+                Check(window.FullInvalidations==1,"失活重复重绘："+window.FullInvalidations);
+                window.ResetPaintCounts();window.DeactivateForTest();Pump(40);
+                Check(window.Size==size&&window.FullInvalidations==0,"重复失活又执行缩放或全量重绘");window.Close();
+            }
+        }
+        private static void ResizeHandleDestructionCleanup()
+        {
+            using(ResizeStateWindow window=new ResizeStateWindow {ClientSize=new Size(680,480)}) {
+                window.Show();Pump(20);Point start=BeginResize(window);QueueTestResize(window,start);
+                int created=window.CreatedHandles;window.DestroyForTest();
+                Check(!window.IsHandleCreated&&window.CreatedHandles==created,"销毁清理意外重建了窗口句柄");
+                Check(!ModernWindow.IsResizing(window)&&!(bool)ResizeField(window,"composedResize"),"销毁句柄后残留缩放状态");
+                Check(!(bool)ResizeField(window,"resizePending")&&!((System.Windows.Forms.Timer)ResizeField(window,"resizeTimer")).Enabled,"销毁句柄后仍有待执行缩放");
+            }
+        }
+        private static void SliderCaptureCleanup()
+        {
+            foreach(bool dark in new[]{false,true}) {
+                Theme.Configure(dark,"blue");
+                using(ModernWindow window=new ModernWindow {ClientSize=new Size(680,480)})
+                using(ThemedSlider slider=new ThemedSlider {Minimum=0,Maximum=100,Value=20,Width=300,Location=new Point(24,30)})
+                using(Button holder=new Button {Text="抢占捕获",Location=new Point(24,100)}) {
+                    window.Surface.Controls.Add(slider);window.Surface.Controls.Add(holder);window.Show();Pump(20);
+                    Check(typeof(ThemedSlider).BaseType==typeof(TrackBar),"滑杆丢失 TrackBar 契约");
+                    foreach(bool steal in new[]{false,true}) {
+                        Mouse(slider,0x0201,slider.PointToScreen(new Point(70,slider.Height/2)));
+                        Check(slider.Capture,"滑杆未取得拖动捕获");
+                        Mouse(slider,0x0200,slider.PointToScreen(new Point(220,slider.Height/2)));
+                        Check(slider.Value>60,"滑杆拖动未改值");
+                        if(steal)holder.Capture=true;else slider.Capture=false;
+                        Check(!slider.Capture,"未释放滑杆捕获");
+                        int value=slider.Value,changes=0;EventHandler changed=delegate {changes++;};slider.ValueChanged+=changed;
+                        Mouse(slider,0x0200,slider.PointToScreen(new Point(285,slider.Height/2)),false);
+                        slider.ValueChanged-=changed;
+                        Check(slider.Value==value&&changes==0,"失捕获后的无按键移动仍改值");holder.Capture=false;
+                    }
+                    Mouse(slider,0x0201,slider.PointToScreen(new Point(50,slider.Height/2)));
+                    Mouse(slider,0x0202,slider.PointToScreen(new Point(50,slider.Height/2)));
+                    int final=slider.Value;Mouse(slider,0x0200,slider.PointToScreen(new Point(285,slider.Height/2)),false);
+                    Check(final<30&&slider.Value==final,"重新拖动或松手后的状态错误");Render(window,"slider-capture-"+dark);window.Close();
+                }
+            }
+        }
+        private static void WallpaperScales()
+        {
+            float[] scales={0F,-1F,Single.NaN,Single.PositiveInfinity,Single.NegativeInfinity,Single.Epsilon,Single.MaxValue};
+            int cases=0;
+            foreach(bool dark in new[]{false,true}) {
+                Theme.Configure(dark,"blue");
+                foreach(string pattern in new[]{"lines","orbits","grid","aurora"}) for(int index=0;index<scales.Length;index++) {
+                    float scale=scales[index];
+                    float expected=scale==Single.Epsilon?.25F:scale==Single.MaxValue?8F:1F;
+                    Console.WriteLine("WALLPAPER "+dark+" "+pattern+" scale="+scale.ToString("R",CultureInfo.InvariantCulture));
+                    using(Bitmap reference=ChatWallpaper.Render(new Size(96+index,64),pattern,null,expected))
+                    using(Bitmap actual=ChatWallpaper.Render(reference.Size,pattern,null,scale)) {
+                        for(int y=0;y<actual.Height;y++)for(int x=0;x<actual.Width;x++)Check(actual.GetPixel(x,y)==reference.GetPixel(x,y),"Render 未使用安全缩放："+pattern+"/"+scale);
+                        // 每种输入用不同宽度并先画拖动帧，确保命中直接绘制分支；随后再核验缓存绘制。
+                        foreach(bool resizing in new[]{true,false})using(Bitmap drawn=new Bitmap(reference.Width+24,88))using(Graphics graphics=Graphics.FromImage(drawn)) {
+                            graphics.Clear(Color.Magenta);ChatWallpaper.Draw(graphics,new Rectangle(new Point(12,12),reference.Size),pattern,null,scale,resizing);
+                            Check(drawn.GetPixel(0,0)==Color.FromArgb(Color.Magenta.ToArgb()),"Draw 超出目标区域");
+                            for(int y=0;y<reference.Height;y++)for(int x=0;x<reference.Width;x++)Check(drawn.GetPixel(x+12,y+12)==reference.GetPixel(x,y),"Draw 未使用安全缩放："+pattern+"/"+scale+"/"+resizing);
+                            cases++;
+                        }
+                        cases++;
+                        if(scale==0F)actual.Save(Path.Combine(output,label+"-wallpaper-safe-"+pattern+"-"+dark+".png"),ImageFormat.Png);
+                    }
+                    if(pattern=="orbits")Check(((Bitmap)typeof(ChatWallpaper).GetField("doodleTile",BindingFlags.Static|BindingFlags.NonPublic).GetValue(null)).Width>=64,"涂鸦平铺 cell 小于 16");
+                }
+            }
+            Console.WriteLine("WALLPAPER CASES: "+cases);
+        }
+        private static void WallpaperScaleSafety()
+        {
+            // 旧实现的零步长会死循环；独立测试进程设时限，避免卡住整个回归入口。
+            var start=new ProcessStartInfo(Application.ExecutablePath,"\""+output+"\" \""+output+"\" "+label+" wallpaper-worker") {
+                UseShellExecute=false,CreateNoWindow=true,WindowStyle=ProcessWindowStyle.Hidden,RedirectStandardOutput=true,RedirectStandardError=true,
+                StandardOutputEncoding=System.Text.Encoding.UTF8,StandardErrorEncoding=System.Text.Encoding.UTF8
+            };
+            using(Process worker=Process.Start(start)) {
+                var text=worker.StandardOutput.ReadToEndAsync();var error=worker.StandardError.ReadToEndAsync();
+                if(!worker.WaitForExit(15000)) {worker.Kill();worker.WaitForExit();Console.Write(text.Result);throw new Exception("壁纸渲染超过 15 秒，已结束本轮测试进程");}
+                Console.Write(text.Result);Check(worker.ExitCode==0,"壁纸安全渲染失败："+error.Result);
+            }
+        }
+        private static void RunStabilityTests()
+        {
+            Run("缩放捕获失败不启用合成",ResizeCaptureAcquisition);
+            Run("缩放合成仅撤销本次样式且松手不重复重绘",ResizeCompositionCleanup);
+            Run("失活清除缩放捕获、合成与待执行帧",ResizeDeactivationCleanup);
+            Run("销毁句柄清除缩放状态且不重建句柄",ResizeHandleDestructionCleanup);
+            Run("滑杆失捕获后的无按键移动不改值",SliderCaptureCleanup);
+            Run("壁纸非法与极端 scale 的渲染、缓存和拖动入口",WallpaperScaleSafety);
         }
         // 保留原逐字算法作对照，核验优化后的换行、组合字符、链接和高亮位置。
         private static List<MessageLayout.Run> Reference(string text,Font font,int maxWidth,string query,out Size size)
@@ -103,8 +297,13 @@ namespace FeiqLight.Tests
         }
         [STAThread] public static int Main(string[] args)
         {
+            Console.OutputEncoding=new System.Text.UTF8Encoding(false);
             string root=Path.GetFullPath(args[0]);output=Path.GetFullPath(args[1]);label=args[2];
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);Theme.Configure(false,"rose");
+            if(args.Length>3&&(args[3]=="stability"||args[3]=="wallpaper-worker")) {
+                if(args[3]=="wallpaper-worker")Run("壁纸 scale 渲染矩阵",WallpaperScales);else RunStabilityTests();
+                Console.WriteLine("RESIZE STABILITY: "+passed+" passed, "+failed+" failed");return failed==0?0:1;
+            }
             LocalStore store=new LocalStore(root);Peer peer=new Peer {Endpoint=new IPEndPoint(IPAddress.Loopback,24879),Login="resize",Nickname="中文 English 缩放测试"};
             using(LanService node=new LanService(new AppSettings {Notifications=false,CloseToTray=false,AutoReceiveFiles=false,ChatBackground="orbits"},24878,true,"resize-performance"))using(MainForm main=new MainForm(node,store)) {
                 main.Show();main.OpenChat(peer);main.Size=new Size(1020,720);
@@ -117,6 +316,7 @@ namespace FeiqLight.Tests
             }
             using(MessageTextDialog dialog=new MessageTextDialog(String.Join("\n",Records(150).Select(record=>record.Text)))){Measure(dialog,"full-text");dialog.Close();}
             if(args.Length>3&&args[3]=="measure")return 0;
+            if(args.Length<=3||args[3]!="related")RunStabilityTests();
             Run("缓存重排与逐字参考算法一致",()=>{
                 foreach(string text in new[]{"", "中文 English 😀 https://example.test/long-path?x=12&size=400\n第二行", "xx ABCabc 😊\nabc", "组合 e\u0301 👨‍👩‍👧‍👦 🇨🇳 中文\r\n末尾\n", "汉字\tEnglish\t emoji 😄", "العربية हिन्दी ไทย AV fi office 12345",new string('长',220)+" 😀", "https://example.test/😀a/longlink 中文 https://second.test/abc"}) CheckLayout(text,"abc");
             });

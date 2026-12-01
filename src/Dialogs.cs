@@ -590,9 +590,12 @@ namespace FeiqLight
     {
         private readonly Font titleFont = new Font(Theme.Body.FontFamily,15F,FontStyle.Bold);
         private readonly string[] tabNames={"通用","外观","文件","诊断"};
+        private readonly string[] tabSubtitles={"个人资料、网络端口与窗口行为","明暗主题、配色预设与聊天背景","自动接收、发送额度与本地存储","故障日志记录与本机运行信息"};
         private readonly string[] tabIcons={"person","palette","folder","pulse"};
         private readonly FlowLayoutPanel[] pages=new FlowLayoutPanel[4];
         private readonly SettingsTabButton[] tabs=new SettingsTabButton[4];
+        private readonly System.Collections.Generic.List<RoundedInput> outlinedInputs = new System.Collections.Generic.List<RoundedInput>();
+        private readonly System.Collections.Generic.List<RoundedButton> actionButtons = new System.Collections.Generic.List<RoundedButton>();
         private int selectedTab;
         private TextBox mainHotkeyInput;
         private Keys mainHotkey;
@@ -611,6 +614,7 @@ namespace FeiqLight
             selectedTab=index;body.SuspendLayout();body.AutoScrollPosition=Point.Empty;
             for(int i=0;i<pages.Length;i++){pages[i].Visible=i==index;tabs[i].Active=i==index;tabs[i].AccessibleDescription=i==index?"当前标签":"切换标签";tabs[i].Invalidate();}
             if(pageTitle!=null)pageTitle.Text=tabNames[index];
+            if(pageSubtitle!=null)pageSubtitle.Text=tabSubtitles[index];
             body.ResumeLayout(true);
         }
         protected override bool ProcessCmdKey(ref Message msg,Keys keyData) {
@@ -622,27 +626,46 @@ namespace FeiqLight
             if(keyData==(Keys.Control|Keys.Tab)||keyData==(Keys.Control|Keys.Shift|Keys.Tab)){int next=(selectedTab+((keyData&Keys.Shift)!=0?3:1))%4;SelectTab(next);tabs[next].Focus();return true;}
             return base.ProcessCmdKey(ref msg,keyData);
         }
-        // 侧栏导航项：图标 + 文字；选中项为与内容卡片同色的浮起底块，左侧强调色短竖条标示当前分类；方向键在标签之间移动。
+        // 侧栏导航项：图标 + 文字；选中项为与内容卡片同色的浮起胶囊，左侧强调色指示条标示当前分类；方向键在标签之间移动。
         private sealed class SettingsTabButton : Button {
             public bool Active;
             public string Icon = "";
             private readonly Tween hover;
-            public SettingsTabButton(){FlatStyle=FlatStyle.Flat;FlatAppearance.BorderSize=0;BackColor=Theme.Canvas;Font=Theme.Body;AccessibleRole=AccessibleRole.PageTab;TextAlign=ContentAlignment.MiddleLeft;SetStyle(ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.AllPaintingInWmPaint,true);hover=new Tween(this,140,0);}
+            public SettingsTabButton(){FlatStyle=FlatStyle.Flat;FlatAppearance.BorderSize=0;BackColor=Theme.Canvas;Font=Theme.Body;AccessibleRole=AccessibleRole.PageTab;TextAlign=ContentAlignment.MiddleLeft;Cursor=Cursors.Hand;SetStyle(ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.AllPaintingInWmPaint,true);hover=new Tween(this,140,0);}
             protected override void OnMouseEnter(EventArgs e){hover.Set(1);base.OnMouseEnter(e);}
             protected override void OnMouseLeave(EventArgs e){hover.Set(0);base.OnMouseLeave(e);}
             protected override bool IsInputKey(Keys keyData){Keys key=keyData&Keys.KeyCode;return key==Keys.Left||key==Keys.Right||key==Keys.Up||key==Keys.Down||base.IsInputKey(keyData);}
             protected override void OnPaint(PaintEventArgs e){
                 Graphics g=e.Graphics; g.Clear(BackColor); g.SmoothingMode=SmoothingMode.AntiAlias; float scale=g.DpiX/96F;
-                RectangleF area=new RectangleF(8*scale,3*scale,Width-16*scale,Height-6*scale);
-                float radius=8*scale;
-                Color fill=Active?Theme.Surface:Motion.Mix(BackColor,Theme.Blend(Theme.Ink,BackColor,Theme.Dark?.07F:.05F),hover.Value);
-                if(Active&&!Theme.Dark){RectangleF drop=area;drop.Offset(0,scale);using(GraphicsPath shade=Theme.RoundedF(drop,radius))using(SolidBrush b=new SolidBrush(Color.FromArgb(20,Color.Black)))g.FillPath(b,shade);}
-                if(fill.ToArgb()!=BackColor.ToArgb())using(GraphicsPath path=Theme.RoundedF(area,radius))using(SolidBrush b=new SolidBrush(fill))g.FillPath(b,path);
-                if(Active){float bar=Math.Max(3F,(float)Math.Round(3*scale)),tall=16*scale;using(GraphicsPath mark=Theme.RoundedF(new RectangleF(area.Left+2*scale,area.Top+(area.Height-tall)/2F,bar,tall),bar/2F))using(SolidBrush b=new SolidBrush(Theme.Blue))g.FillPath(b,mark);}
-                int icon=(int)(19*scale); Theme.Glyph(g,Icon,new Rectangle((int)(22*scale),(Height-icon)/2,icon,icon),Active?Theme.Blue:Theme.Muted);
-                TextRenderer.DrawText(g,Text,Active?Theme.Strong:Font,new Rectangle((int)(52*scale),0,Width-(int)(58*scale),Height),Theme.Ink,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
-                if(Focused&&ShowFocusCues)ControlPaint.DrawFocusRectangle(g,Rectangle.Inflate(Rectangle.Round(area),-3,-3),Theme.Blue,fill);
+                RectangleF area=new RectangleF(12*scale,3*scale,Width-24*scale,Height-6*scale);
+                float radius=10*scale;
+                Color fill=Active?Theme.Surface:Motion.Mix(BackColor,Theme.Blend(Theme.Ink,BackColor,Theme.Dark?.07F:.045F),hover.Value);
+                if(Active&&!Theme.Dark){
+                    RectangleF drop=area;drop.Offset(0,scale);
+                    using(GraphicsPath shade=Theme.RoundedF(drop,radius))using(SolidBrush b=new SolidBrush(Color.FromArgb(14,20,32,48)))g.FillPath(b,shade);
+                }
+                if(fill.ToArgb()!=BackColor.ToArgb()){
+                    using(GraphicsPath path=Theme.RoundedF(area,radius)){
+                        using(SolidBrush b=new SolidBrush(fill))g.FillPath(b,path);
+                        if(Active)using(Pen rim=new Pen(Theme.Dark?Color.FromArgb(24,Color.White):Color.FromArgb(14,20,32,48),1F))g.DrawPath(rim,path);
+                    }
+                }
+                if(Active){float bar=Math.Max(3F,(float)Math.Round(3*scale)),tall=16*scale;using(GraphicsPath mark=Theme.RoundedF(new RectangleF(area.Left+2.5F*scale,area.Top+(area.Height-tall)/2F,bar,tall),bar/2F))using(SolidBrush b=new SolidBrush(Theme.Blue))g.FillPath(b,mark);}
+                int icon=(int)(18*scale);
+                Color iconColor=Active?Theme.Blue:Motion.Mix(Theme.Muted,Theme.Ink,hover.Value*.55);
+                Color textColor=Active?Theme.Ink:Motion.Mix(Theme.Blend(Theme.Ink,Theme.Muted,.78F),Theme.Ink,hover.Value);
+                Theme.Glyph(g,Icon,new Rectangle((int)(26*scale),(Height-icon)/2,icon,icon),iconColor);
+                TextRenderer.DrawText(g,Text,Active?Theme.Strong:Font,new Rectangle((int)(54*scale),0,Width-(int)(66*scale),Height),textColor,TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis|TextFormatFlags.NoPrefix);
+                if(Focused&&ShowFocusCues){
+                    using(Pen ring=new Pen(Theme.Blend(Theme.Blue,fill,.75F),Math.Max(1.5F,2*scale)))
+                    using(GraphicsPath focus=Theme.RoundedF(RectangleF.Inflate(area,-1.5F*scale,-1.5F*scale),Math.Max(2F,radius-1.5F*scale)))
+                        g.DrawPath(ring,focus);
+                }
             }
+        }
+        // 双缓冲主题预览画布，拖动字号滑杆或切换配色时不闪烁。
+        private sealed class BufferedPreviewPanel : Panel {
+            public BufferedPreviewPanel() { DoubleBuffered = true; ResizeRedraw = true; BackColor = Theme.Surface; }
         }
         // 设置分类页：每个小标题下的设置项画在同一张圆角卡片上，与页面底色区分层次，不用分隔线。
         // 卡片按组内首末控件的位置和外边距绘制，组内控件保持原有父子关系（滚动与定位仍由 body 负责）。
@@ -657,41 +680,59 @@ namespace FeiqLight
                     Control first=card[0],last=card[card.Count-1];
                     RectangleF face=RectangleF.FromLTRB(Padding.Left,first.Top-first.Margin.Top,Width-Padding.Right,last.Bottom+last.Margin.Bottom);
                     if(face.Width<radius*2||face.Height<radius*2)continue;
-                    if(Theme.Dark){RectangleF rim=RectangleF.Inflate(face,1,1);using(GraphicsPath edge=Theme.RoundedF(rim,radius+1))using(SolidBrush b=new SolidBrush(Color.FromArgb(18,Color.White)))g.FillPath(b,edge);}
-                    else{RectangleF drop=face;drop.Offset(0,scale);drop.Inflate(.5F,.5F);using(GraphicsPath shade=Theme.RoundedF(drop,radius))using(SolidBrush b=new SolidBrush(Color.FromArgb(16,20,32,48)))g.FillPath(b,shade);}
-                    using(GraphicsPath path=Theme.RoundedF(face,radius))using(SolidBrush b=new SolidBrush(Theme.Surface))g.FillPath(b,path);
+                    if(!Theme.Dark){
+                        RectangleF far=face;far.Offset(0,2*scale);far.Inflate(.5F,.5F);
+                        using(GraphicsPath shade=Theme.RoundedF(far,radius))using(SolidBrush b=new SolidBrush(Color.FromArgb(6,20,32,48)))g.FillPath(b,shade);
+                        RectangleF near=face;near.Offset(0,scale);
+                        using(GraphicsPath shade=Theme.RoundedF(near,radius))using(SolidBrush b=new SolidBrush(Color.FromArgb(11,20,32,48)))g.FillPath(b,shade);
+                    }
+                    using(GraphicsPath path=Theme.RoundedF(face,radius)){
+                        using(SolidBrush b=new SolidBrush(Theme.Surface))g.FillPath(b,path);
+                        using(Pen rim=new Pen(Theme.Dark?Color.FromArgb(24,Color.White):Color.FromArgb(14,20,32,48),1F))g.DrawPath(rim,path);
+                    }
                 }
             }
         }
         private readonly OverlayScrollPanel body = new OverlayScrollPanel { Dock = DockStyle.Fill, AutoScroll = true, BackColor = Theme.Canvas, Padding = new Padding(0, 0, 0, 8) };
-        private Label pageTitle;
+        private Label pageTitle, pageSubtitle;
+        private Panel previewPanel;
         private string backgroundMode, backgroundPath;
         private int backgroundVersion;
         private Button image, save;
-        private Action refreshPattern;
+        private Action refreshPattern, refreshPresets, applyDynamicRoles;
+        private Action onThemeChanged;
         public AppSettings Value { get; private set; }
         public SettingsDialog(AppSettings current, string dataPath, int port, bool startupAvailable = false, bool startupEnabled = false, SettingsPage initialPage = SettingsPage.General, Func<IWin32Window, System.Threading.Tasks.Task> cleanReceived = null, Func<Keys, string> applyHotkey = null)
         {
-            Text = "设置"; ClientSize = new Size(720, 720); ResizeWindow = false; MinimumSize = new Size(560, 500); StartPosition = FormStartPosition.CenterParent;
-            // 标题栏以下统一为页面底色：导航、页标题和操作栏在底色上，设置项放在卡片里，形成“底色 → 卡片 → 控件”三层。
+            Text = "设置"; ClientSize = new Size(740, 720); ResizeWindow = false; UseUnifiedChrome(Theme.Canvas); MinimumSize = new Size(560, 500); StartPosition = FormStartPosition.CenterParent;
+            // 全窗统一使用柔和画布底色：顶栏、侧栏、页标题与操作栏连成一体，设置项承托在卡片上，形成“画布 → 卡片 → 控件”三层。
             Panel footer = new Panel { Dock = DockStyle.Bottom, Height = 72, Padding = new Padding(24, 12, 24, 16), BackColor = Theme.Canvas, AccessibleName = "设置操作栏" };
-            footer.Paint += delegate(object sender, PaintEventArgs e) { using (Pen pen = new Pen(Theme.OutlineVariant)) e.Graphics.DrawLine(pen, 0, 0, footer.Width, 0); };
-            Panel nav = new Panel { Dock = DockStyle.Left, Width = 186, BackColor = Theme.Canvas };
-            pageTitle = Theme.Label("通用", titleFont, Theme.Ink); pageTitle.SetBounds(206, 16, 400, 34); pageTitle.Parent = null;
-            Panel header = new Panel { Dock = DockStyle.Top, Height = 58, BackColor = Theme.Canvas };
-            pageTitle.Dock = DockStyle.Fill; pageTitle.Padding = new Padding(22, 12, 0, 0); header.Controls.Add(pageTitle);
+            Panel nav = new Panel { Dock = DockStyle.Left, Width = 192, BackColor = Theme.Canvas };
+            nav.Paint += delegate(object sender, PaintEventArgs e) { using (Pen pen = new Pen(Color.FromArgb(Theme.Dark ? 24 : 18, Theme.Ink))) e.Graphics.DrawLine(pen, nav.Width - 1, 0, nav.Width - 1, nav.Height); };
+            pageTitle = Theme.Label("通用", titleFont, Theme.Ink);
+            pageSubtitle = Theme.Label(tabSubtitles[0], Theme.Small, Theme.Muted);
+            Panel header = new Panel { Dock = DockStyle.Top, Height = 74, BackColor = Theme.Canvas, Padding = new Padding(22, 10, 22, 6) };
+            pageTitle.Dock = DockStyle.Top; pageTitle.Height = 32;
+            pageSubtitle.Dock = DockStyle.Top; pageSubtitle.Height = 20;
+            header.Controls.Add(pageSubtitle); header.Controls.Add(pageTitle);
             Surface.Controls.Add(body); Surface.Controls.Add(header); Surface.Controls.Add(footer); Surface.Controls.Add(nav);
             string avatarValue = Protocol.NormalizeAvatar(current.Avatar) ?? "default";
             string avatarIdentity = "device:" + current.DeviceId;
-            PictureBox avatarPreview = new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, Image = Theme.ContactAvatar(64, avatarIdentity, false, avatarValue), AccessibleName = "个人头像" };
+            PictureBox avatarPreview = new PictureBox { Dock = DockStyle.Fill, SizeMode = PictureBoxSizeMode.Zoom, Image = Theme.ContactAvatar(64, avatarIdentity, false, avatarValue), AccessibleName = "个人头像", BackColor = Theme.Surface };
             avatarPreview.Disposed += delegate { if(avatarPreview.Image != null) avatarPreview.Image.Dispose(); };
-            TableLayoutPanel avatarRow = new TableLayoutPanel { Top = -1, Height = 76, ColumnCount = 2, RowCount = 1, AccessibleName = "个人头像设置", BackColor = Theme.Surface };
-            avatarRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 88)); avatarRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); avatarRow.Controls.Add(avatarPreview, 0, 0);
+            TableLayoutPanel avatarRow = new TableLayoutPanel { Top = -1, Height = 82, ColumnCount = 2, RowCount = 1, AccessibleName = "个人头像设置", BackColor = Theme.Surface };
+            avatarRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 84)); avatarRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); avatarRow.Controls.Add(avatarPreview, 0, 0);
+            TableLayoutPanel avatarMeta = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, BackColor = Theme.Surface, Margin = new Padding(12, 6, 0, 4) };
+            avatarMeta.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            avatarMeta.RowStyles.Add(new RowStyle(SizeType.AutoSize)); avatarMeta.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             Button avatarButton = Theme.Button("更换头像…", delegate {
                 using(AvatarPickerDialog picker = new AvatarPickerDialog(avatarValue, avatarIdentity)) if(picker.ShowDialog(this) == DialogResult.OK) {
                     avatarValue = picker.SelectedValue; Image old = avatarPreview.Image; avatarPreview.Image = Theme.ContactAvatar(64, avatarIdentity, false, avatarValue); old.Dispose();
                 }
-            }, false); avatarButton.Width = 118; avatarButton.Anchor = AnchorStyles.Left; StyleAction(avatarButton); avatarRow.Controls.Add(avatarButton, 1, 0); body.Controls.Add(avatarRow);
+            }, false); avatarButton.Width = 118; avatarButton.Anchor = AnchorStyles.Left; avatarButton.Margin = new Padding(0, 2, 0, 6); StyleAction(avatarButton);
+            Label avatarHint = Theme.Label("显示在联系人列表与聊天气泡中", Theme.Small, Theme.Muted); avatarHint.Dock = DockStyle.Fill; avatarHint.TextAlign = ContentAlignment.TopLeft; avatarHint.AutoEllipsis = true; avatarHint.Margin = Padding.Empty;
+            avatarMeta.Controls.Add(avatarButton, 0, 0); avatarMeta.Controls.Add(avatarHint, 0, 1);
+            avatarRow.Controls.Add(avatarMeta, 1, 0); body.Controls.Add(avatarRow);
             TextBox name = Input("昵称", current.Nickname, 8, 32), group = Input("部门", current.Group, 80, 32);
             TextBox connectionPort = Input("端口", current.Port.ToString(System.Globalization.CultureInfo.InvariantCulture), 152, 5);
             Label portHint = Theme.Label("当前监听 " + port + "，修改后重启飞Q生效，范围 1024–65535。", Theme.Small, Theme.Muted);
@@ -740,7 +781,7 @@ namespace FeiqLight
             Label info = Theme.Label("端口 " + port + " · 资料目录 " + dataPath, Theme.Small, Theme.Muted); info.SetBounds(26, 532, 458, 40); info.AutoEllipsis = true; body.Controls.Add(info);
             ToggleSwitch dark=new ToggleSwitch { Text="夜间模式",AccessibleName="夜间模式",Checked=current.DarkMode,BackColor=Theme.Surface }; dark.SetBounds(26,590,458,42);body.Controls.Add(dark);
             ToggleSwitch follow=new ToggleSwitch { Text="跟随系统主题",AccessibleName="跟随系统切换",Checked=current.FollowSystemTheme,BackColor=Theme.Surface };follow.Top=290;body.Controls.Add(follow);
-            Action followTheme=delegate {dark.Enabled=!follow.Checked;if(follow.Checked)dark.Checked=Theme.SystemDark;};follow.CheckedChanged+=delegate {followTheme();};followTheme();
+            Action followTheme=delegate {dark.Enabled=!follow.Checked;if(follow.Checked)dark.Checked=Theme.SystemDark;};follow.CheckedChanged+=delegate {followTheme();if(refreshPresets!=null)refreshPresets();if(previewPanel!=null)previewPanel.Invalidate();};followTheme();
             string[] accentKeys = { "blue", "green", "purple", "amber", "rose", "slate" };
             string[] accentNames = { "经典蓝", "青绿色", "紫罗兰", "琥珀金", "绯樱粉", "墨韵灰" };
             int accentIndex = Math.Max(0, Array.IndexOf(accentKeys, Theme.NormalizeAccent(current.Accent)));
@@ -756,41 +797,61 @@ namespace FeiqLight
             for (int i = 0; i < choices.Length; i++)
             {
                 int index = i;
-                choices[i] = Theme.Button(accentNames[i], delegate { accentIndex = index; refreshAccent(); }, false);
+                choices[i] = Theme.Button(accentNames[i], delegate { accentIndex = index; refreshAccent(); if (refreshPresets != null) refreshPresets(); }, false);
                 choices[i].AccessibleName = accentNames[i];
                 choices[i].Dock = DockStyle.Fill; choices[i].Margin = new Padding(3, 5, 3, 5); accent.Controls.Add(choices[i], i % 3, i / 3);
             }
             refreshAccent(); accent.Top = 638; body.Controls.Add(accent);
             backgroundMode=current.ChatBackground??"orbits"; backgroundPath=current.BackgroundImage??"";
             int messageSize=Math.Max(9,Math.Min(18,current.ChatFontSize));
-            refreshPattern=delegate {};
-            TableLayoutPanel appearance=new TableLayoutPanel {ColumnCount=1,RowCount=6,Height=552,Top=292,AccessibleName="聊天外观",BackColor=Theme.Surface};
+            refreshPattern=delegate {}; refreshPresets=delegate {};
+            TableLayoutPanel appearance=new TableLayoutPanel {ColumnCount=1,RowCount=6,Height=548,Top=292,AccessibleName="聊天外观",BackColor=Theme.Surface};
             appearance.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-            foreach(int height in new[]{128,216,36,52,58,62})appearance.RowStyles.Add(new RowStyle(SizeType.Absolute,height));
-            Panel preview=new Panel {Dock=DockStyle.Fill,Margin=new Padding(0,0,0,18),AccessibleName="主题预览"};appearance.Controls.Add(preview,0,0);
+            foreach(int height in new[]{134,218,34,48,56,58})appearance.RowStyles.Add(new RowStyle(SizeType.Absolute,height));
+            Panel preview=new BufferedPreviewPanel {Dock=DockStyle.Fill,Margin=new Padding(0,0,0,16),AccessibleName="主题预览"};previewPanel=preview;appearance.Controls.Add(preview,0,0);
             preview.Paint+=delegate(object sender,PaintEventArgs e){
+                Graphics g=e.Graphics; g.SmoothingMode=SmoothingMode.AntiAlias; float scale=g.DpiX/96F;
                 string[] hex=Theme.PaletteHex(dark.Checked,accentKeys[accentIndex]);
                 Color blue=Theme.Hex(hex[0]),surface=Theme.Hex(hex[1]),ink=Theme.Hex(hex[2]);
-                Color wall=PaletteWall(hex);
-                using(GraphicsPath frame=Theme.Rounded(new Rectangle(0,0,preview.Width-1,preview.Height-1),Theme.ControlRadius))using(SolidBrush b=new SolidBrush(wall))e.Graphics.FillPath(b,frame);
-                using(Font font=new Font(Theme.Body.FontFamily,messageSize)) {
-                Rectangle left,right; PreviewBounds(e.Graphics,preview.ClientSize,font,out left,out right);
-                using(System.Drawing.Drawing2D.GraphicsPath path=Theme.Rounded(left,10))using(SolidBrush b=new SolidBrush(surface))e.Graphics.FillPath(b,path);
-                using(System.Drawing.Drawing2D.GraphicsPath path=Theme.Rounded(right,10))using(SolidBrush b=new SolidBrush(Theme.Blend(blue,surface,dark.Checked?.42F:.15F)))e.Graphics.FillPath(b,path);
-                TextFormatFlags flags=TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix;
-                TextRenderer.DrawText(e.Graphics,"今天也保持联系",font,left,ink,flags);TextRenderer.DrawText(e.Graphics,"消息与输入字号预览",font,right,ink,flags);}
+                RectangleF rect=new RectangleF(.5F,.5F,Math.Max(2,preview.Width-1),Math.Max(2,preview.Height-1));
+                float r=Math.Min(12*scale,Math.Min(rect.Width,rect.Height)/2F);
+                using(GraphicsPath frame=Theme.RoundedF(rect,r)){
+                    PaintPreviewBackdrop(g,frame,rect,hex,dark.Checked,backgroundMode,scale);
+                    using(Font font=new Font(Theme.Body.FontFamily,messageSize)) {
+                        Rectangle left,right; PreviewBounds(g,preview.ClientSize,font,out left,out right);
+                        Rectangle leftDrop=left; leftDrop.Offset(0,Math.Max(1,(int)Math.Round(scale)));
+                        Rectangle rightDrop=right; rightDrop.Offset(0,Math.Max(1,(int)Math.Round(scale)));
+                        using(SolidBrush shadow=new SolidBrush(Color.FromArgb(dark.Checked?36:14,Color.Black))){
+                            using(GraphicsPath p=Theme.Rounded(leftDrop,10))g.FillPath(shadow,p);
+                            using(GraphicsPath p=Theme.Rounded(rightDrop,10))g.FillPath(shadow,p);
+                        }
+                        using(GraphicsPath path=Theme.Rounded(left,10))using(SolidBrush b=new SolidBrush(surface))g.FillPath(b,path);
+                        using(GraphicsPath path=Theme.Rounded(right,10))using(SolidBrush b=new SolidBrush(Theme.Blend(blue,surface,dark.Checked?.42F:.15F)))g.FillPath(b,path);
+                        TextFormatFlags flags=TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix;
+                        TextRenderer.DrawText(g,"今天也保持联系",font,left,ink,flags);TextRenderer.DrawText(g,"消息与输入字号预览",font,right,ink,flags);
+                    }
+                    using(Pen outline=new Pen(dark.Checked?Color.FromArgb(30,Color.White):Color.FromArgb(24,20,32,48),1F))g.DrawPath(outline,frame);
+                }
             };
-            TableLayoutPanel presets=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=2,RowCount=4,Margin=new Padding(0,0,0,6)};
+            TableLayoutPanel presets=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=2,RowCount=4,Margin=new Padding(0,0,0,6),BackColor=Theme.Surface};
             for(int i=0;i<2;i++)presets.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
             for(int i=0;i<4;i++)presets.RowStyles.Add(new RowStyle(SizeType.Percent,25));
             string[] presetNames={"晴空 · 经典","薄荷 · 日间","暖阳 · 日间","绯樱 · 日间","深海 · 夜间","森幽 · 夜间","暮紫 · 夜间","石墨 · 夜间"};
             string[] presetAccents={"blue","green","amber","rose","blue","green","purple","slate"};
             bool[] presetDark={false,false,false,false,true,true,true,true};
             string[] presetPatterns={"orbits","lines","aurora","orbits","orbits","lines","aurora","grid"};
-            for(int i=0;i<presetNames.Length;i++){int choice=i;Button pick=Theme.Button(presetNames[i],delegate {follow.Checked=false;dark.Checked=presetDark[choice];accentIndex=Math.Max(0,Array.IndexOf(accentKeys,presetAccents[choice]));SelectBackground(presetPatterns[choice]);refreshAccent();preview.Invalidate();},false);string[] presetHex=Theme.PaletteHex(presetDark[i],presetAccents[i]);((RoundedButton)pick).Swatch=Theme.Hex(presetHex[0]);((RoundedButton)pick).SwatchBase=PaletteWall(presetHex);StyleChoice(pick,false);pick.Dock=DockStyle.Fill;pick.Margin=new Padding(i%2==0?0:6,0,i%2==0?6:0,12);presets.Controls.Add(pick,i%2,i/2);}appearance.Controls.Add(presets,0,1);
+            Button[] presetButtons=new Button[presetNames.Length];
+            refreshPresets=delegate {
+                string activeAccent=accentKeys[accentIndex];
+                for(int j=0;j<presetButtons.Length;j++) {
+                    bool matched=!follow.Checked && dark.Checked==presetDark[j] && activeAccent==presetAccents[j] && backgroundMode==presetPatterns[j];
+                    StyleChoice(presetButtons[j],matched);
+                }
+            };
+            for(int i=0;i<presetNames.Length;i++){int choice=i;Button pick=Theme.Button(presetNames[i],delegate {follow.Checked=false;dark.Checked=presetDark[choice];accentIndex=Math.Max(0,Array.IndexOf(accentKeys,presetAccents[choice]));SelectBackground(presetPatterns[choice]);refreshAccent();refreshPresets();preview.Invalidate();},false);string[] presetHex=Theme.PaletteHex(presetDark[i],presetAccents[i]);((RoundedButton)pick).Swatch=Theme.Hex(presetHex[0]);((RoundedButton)pick).SwatchBase=PaletteWall(presetHex);pick.Dock=DockStyle.Fill;pick.Margin=new Padding(i%2==0?0:6,0,i%2==0?6:0,12);presetButtons[i]=pick;presets.Controls.Add(pick,i%2,i/2);}appearance.Controls.Add(presets,0,1);
             Label sizeLabel=Theme.Label("聊天字号 · "+messageSize+" pt",Theme.Body,Theme.Ink);sizeLabel.Dock=DockStyle.Fill;sizeLabel.Margin=new Padding(0,4,0,0);appearance.Controls.Add(sizeLabel,0,2);
             ThemedSlider sizeSlider=new ThemedSlider {Minimum=9,Maximum=18,Value=messageSize,Dock=DockStyle.Fill,AccessibleName="聊天字号",BackColor=Theme.Surface};sizeSlider.ValueChanged+=delegate {messageSize=sizeSlider.Value;sizeLabel.Text="聊天字号 · "+messageSize+" pt";preview.Invalidate();};appearance.Controls.Add(sizeSlider,0,3);
-            TableLayoutPanel patterns=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=5,RowCount=1,Margin=new Padding(0,2,0,10)};
+            TableLayoutPanel patterns=new TableLayoutPanel {Dock=DockStyle.Fill,ColumnCount=5,RowCount=1,Margin=new Padding(0,2,0,10),BackColor=Theme.Surface};
             string[] patternNames={"纯色","星环","流线","网格","极光"},patternKeys={"none","orbits","lines","grid","aurora"};
             Button[] patternButtons=new Button[patternKeys.Length];
             refreshPattern=delegate {for(int j=0;j<patternKeys.Length;j++){patternButtons[j].Text=(backgroundMode==patternKeys[j]?"✓ ":"")+patternNames[j];StyleChoice(patternButtons[j],backgroundMode==patternKeys[j]);}if(image!=null){image.Text=backgroundMode=="image"?"背景图片 · "+System.IO.Path.GetFileName(backgroundPath):"选择背景图片…";StyleChoice(image,backgroundMode=="image");}};
@@ -801,18 +862,31 @@ namespace FeiqLight
                     string chosen=picker.FileName;
                     await ImportBackgroundAsync(chosen,System.Threading.Tasks.Task.Run(delegate {using(Bitmap validated=ChatWallpaper.Load(chosen)){}}));
                 } else Activate();
-            },false);image.AutoEllipsis=true;image.Dock=DockStyle.Fill;image.Margin=new Padding(0,0,0,10);refreshPattern();appearance.Controls.Add(image,0,5);body.Controls.Add(appearance);
-            dark.CheckedChanged+=delegate {refreshAccent();preview.Invalidate();};foreach(Button choice in choices)choice.Click+=delegate{preview.Invalidate();};
-            // 错误提示独占一行；空 Label 也会遮住兄弟控件，不能与按钮使用重叠坐标。
-            Label error = Theme.Label("", Theme.Small, Theme.Danger); error.Dock = DockStyle.Fill; error.AutoEllipsis = true; error.Visible = false; error.AccessibleName = "设置错误"; footer.Controls.Add(error);
+            },false);image.AutoEllipsis=true;image.Dock=DockStyle.Fill;image.Margin=new Padding(0,0,0,8);refreshPattern();refreshPresets();appearance.Controls.Add(image,0,5);body.Controls.Add(appearance);
+            dark.CheckedChanged+=delegate {refreshAccent();refreshPresets();preview.Invalidate();};foreach(Button choice in choices)choice.Click+=delegate{preview.Invalidate();};
+            // 错误提示独占一行并以柔和浅红胶囊呈现；空 Label 也会遮住兄弟控件，不能与按钮使用重叠坐标。
+            Label error = Theme.Label("", Theme.Small, Theme.DangerInk); error.Dock = DockStyle.Fill; error.Padding = new Padding(10, 2, 10, 2); error.AutoEllipsis = true; error.Visible = false; error.AccessibleName = "设置错误"; footer.Controls.Add(error);
+            footer.Paint += delegate(object sender, PaintEventArgs e) {
+                using (Pen pen = new Pen(Color.FromArgb(Theme.Dark ? 24 : 18, Theme.Ink))) e.Graphics.DrawLine(pen, 0, 0, footer.Width, 0);
+                if (error.Visible && error.Width > 8 && error.Height > 8) {
+                    e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+                    RectangleF pill = RectangleF.Inflate(error.Bounds, 0, -2);
+                    if (pill.Width > 8 && pill.Height > 8)
+                        using (GraphicsPath path = Theme.RoundedF(pill, 8)) {
+                            using (SolidBrush b = new SolidBrush(Theme.DangerSurface)) e.Graphics.FillPath(b, path);
+                            using (Pen rim = new Pen(Color.FromArgb(Theme.Dark ? 72 : 46, Theme.Danger), 1F)) e.Graphics.DrawPath(rim, path);
+                        }
+                }
+            };
             connectionPort.TextChanged += delegate { if(error.Text.StartsWith("端口",StringComparison.Ordinal))error.Text=""; };
-            FlowLayoutPanel actionRow = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 40, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Margin = Padding.Empty };
+            FlowLayoutPanel actionRow = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 40, FlowDirection = FlowDirection.RightToLeft, WrapContents = false, Margin = Padding.Empty, BackColor = Theme.Canvas };
             footer.Controls.Add(actionRow);
             error.TextChanged += delegate {
                 error.Visible = error.Text.Length > 0;
                 float scale = actionRow.Height / 40F;
-                int detail = TextRenderer.MeasureText(error.Text, error.Font, new Size(Math.Max(1, footer.Width - footer.Padding.Horizontal), 0), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height;
-                footer.Height = actionRow.Height + footer.Padding.Vertical + (error.Visible ? Math.Max((int)(32 * scale), detail + (int)(8 * scale)) : (int)(4 * scale));
+                int detail = TextRenderer.MeasureText(error.Text, error.Font, new Size(Math.Max(1, footer.Width - footer.Padding.Horizontal - 20), 0), TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height;
+                footer.Height = actionRow.Height + footer.Padding.Vertical + (error.Visible ? Math.Max((int)(36 * scale), detail + (int)(14 * scale)) : (int)(4 * scale));
+                footer.Invalidate();
             };
             Button cancel = Theme.Button("取消", delegate { DialogResult = DialogResult.Cancel; }, false); cancel.Size = new Size(90, 38); StyleAction(cancel); CancelButton = cancel;
             save = Theme.Button("保存", delegate
@@ -831,12 +905,12 @@ namespace FeiqLight
                 try
                 {
                     string path = ReceiveStorage.Folder(folder.Text); ReceiveStorage.ValidateWritable(path);
-                    Value = new AppSettings { Port = selectedPort, Avatar = avatarValue, Nickname = Protocol.Field(name.Text.Trim()), Group = String.IsNullOrWhiteSpace(group.Text) ? "我的局域网" : Protocol.Field(group.Text.Trim()), Signature = current.Signature, CloseToTray = close.Checked, StartWithWindows = startup.Checked, Notifications = notifications.Checked,DiagnosticsEnabled = diagnostics.Checked, AutoSendDroppedFiles=autoDrop.Checked, AutoReceiveFiles = auto.Checked, AutoRetryTransfers = autoRetry.Checked, ReceiveFolder = path, ChatFontSize=messageSize,ChatBackground=backgroundMode,BackgroundImage=backgroundPath,DarkMode=dark.Checked, FollowSystemTheme=follow.Checked, Accent=accentKeys[accentIndex] };
-                    Value.MainWindowHotkey = (int)mainHotkey;
+                    AppSettings candidate = new AppSettings { Port = selectedPort, Avatar = avatarValue, Nickname = Protocol.Field(name.Text.Trim()), Group = String.IsNullOrWhiteSpace(group.Text) ? "我的局域网" : Protocol.Field(group.Text.Trim()), Signature = current.Signature, CloseToTray = close.Checked, StartWithWindows = startup.Checked, Notifications = notifications.Checked,DiagnosticsEnabled = diagnostics.Checked, AutoSendDroppedFiles=autoDrop.Checked, AutoReceiveFiles = auto.Checked, AutoRetryTransfers = autoRetry.Checked, ReceiveFolder = path, ChatFontSize=messageSize,ChatBackground=backgroundMode,BackgroundImage=backgroundPath,DarkMode=dark.Checked, FollowSystemTheme=follow.Checked, Accent=accentKeys[accentIndex],
+                        BatchFileLimit = selectedBatch, PendingFileLimit = selectedPending, MainWindowHotkey = (int)mainHotkey };
                     string hotkeyError = applyHotkey == null ? null : applyHotkey(mainHotkey);
                     if (hotkeyError != null) { error.Text = hotkeyError; SelectTab(0); mainHotkeyInput.Focus(); return; }
+                    Value = candidate;
                     DialogResult = DialogResult.OK;
-                    Value.BatchFileLimit=selectedBatch;Value.PendingFileLimit=selectedPending;
                 }
                 catch (Exception e) { error.Text = "保存目录不可用：" + e.Message; SelectTab(2); folder.Focus(); }
             }, true); save.Size = new Size(92, 38); save.Margin = Padding.Empty; ((RoundedButton)save).Radius = 8; ((RoundedButton)save).Raised = true; cancel.Margin = new Padding(0, 0, 10, 0); actionRow.Controls.Add(save); actionRow.Controls.Add(cancel); AcceptButton = save;
@@ -845,12 +919,12 @@ namespace FeiqLight
             Control[] fields = body.Controls.Cast<Control>().OrderBy(c => c.Top).ToArray();
             body.Controls.Clear();
             for(int i=0;i<pages.Length;i++) {
-                pages[i]=new SettingsCardPage {FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Padding=new Padding(20,4,20,24),Visible=false,AccessibleName="设置内容："+tabNames[i],BackColor=Theme.Canvas};
+                pages[i]=new SettingsCardPage {FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Padding=new Padding(22,4,22,26),Visible=false,AccessibleName="设置内容："+tabNames[i],BackColor=Theme.Canvas};
                 body.Controls.Add(pages[i]);
             }
             // 卡片内控件左右统一内缩；首末控件按自身留白补足上下内边距（开关上下自带留白，输入框四周留有聚焦光晕）。
-            const int cardInset = 16, inputHalo = 3;
-            Func<Control, int> cardPad = c => c is ToggleSwitch ? 6 : c is RoundedInputBase || c.Controls.OfType<RoundedInputBase>().Any() ? 14 - inputHalo : 14;
+            const int cardInset = 18, inputHalo = 3;
+            Func<Control, int> cardPad = c => c is ToggleSwitch ? 8 : c is RoundedInputBase || c.Controls.OfType<RoundedInputBase>().Any() ? 16 - inputHalo : 16;
             int page=0;
             foreach (Control field in fields)
             {
@@ -860,7 +934,7 @@ namespace FeiqLight
                 Control row = field;
                 if (field == browse)
                 {
-                    TableLayoutPanel actions = new TableLayoutPanel { ColumnCount = 2, RowCount = 1, Height = 40, Margin = new Padding(cardInset, 2, cardInset, 6), BackColor = Theme.Surface };
+                    TableLayoutPanel actions = new TableLayoutPanel { ColumnCount = 2, RowCount = 1, Height = 40, Margin = new Padding(cardInset, 4, cardInset, 6), BackColor = Theme.Surface };
                     actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50)); actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
                     browse.Dock = reset.Dock = DockStyle.Fill;
                     browse.Margin = new Padding(0, 0, 6, 0); reset.Margin = new Padding(6, 0, 0, 0); actions.Controls.Add(browse, 0, 0); actions.Controls.Add(reset, 1, 0); row = actions;
@@ -874,9 +948,9 @@ namespace FeiqLight
                 }
                 else
                 {
-                    string section = field == fields[0] ? "个人资料" : field is Label && field.Text == "端口" ? "连接" : field == close ? "消息与窗口" : field == auto ? "文件接收" : field == clearReceived ? "存储管理" : field == autoDrop ? "文件发送" : field == dark ? "聊天外观" : field == diagnostics ? "故障诊断" : field == info ? "本机信息" : null;
+                    string section = field == fields[0] ? "个人资料" : field is Label && field.Text == "端口" ? "连接" : field == close ? "消息与窗口" : field == auto ? "文件接收" : field == clearReceived ? "存储管理" : field == autoDrop ? "文件发送" : field == dark ? "主题与配色" : field == appearance ? "预览与背景" : field == diagnostics ? "故障诊断" : field == info ? "本机信息" : null;
                     if (section != null) {
-                        Label heading = Theme.Label(section, Theme.Section, Theme.Ink); heading.Height = 24; heading.Margin = new Padding(4, layout.Controls.Count>0?20:0, 4, 8); layout.Controls.Add(heading);
+                        Label heading = Theme.Label(section, Theme.Section, Theme.Muted); heading.Height = 22; heading.Margin = new Padding(4, layout.Controls.Count>0?22:2, 4, 8); layout.Controls.Add(heading);
                         layout.Cards.Add(new System.Collections.Generic.List<Control>());
                     }
                     if(field is Label && field != info && field != cleanHint && field != portHint) field.Height=20;
@@ -886,7 +960,7 @@ namespace FeiqLight
                     if (field is RoundedInputBase) field.Margin = new Padding(cardInset - inputHalo, 0, cardInset - inputHalo, 6 - inputHalo);
                     else if (field.Controls.OfType<RoundedInputBase>().Any()) field.Margin = new Padding(cardInset - inputHalo, 0, cardInset, 6 - inputHalo);
                     // 主题色按钮各自带 3 像素外边距，整组外扩同样宽度，按钮外缘与下方预览、预设对齐。
-                    else if (field == accent) field.Margin = new Padding(cardInset - 3, 0, cardInset - 3, 6);
+                    else if (field == accent) field.Margin = new Padding(cardInset - 3, 2, cardInset - 3, 6);
                     // 直接放在页面里的圆角按钮会用页面底色清角；套一层卡片色容器，圆角外露出的是卡片而不是页面底色。
                     if (field == clearReceived) { Panel holder = new Panel { Height = field.Height, Margin = field.Margin, BackColor = Theme.Surface }; field.Dock = DockStyle.Fill; field.Margin = Padding.Empty; holder.Controls.Add(field); row = holder; }
                 }
@@ -898,16 +972,30 @@ namespace FeiqLight
                     first.Margin = new Padding(first.Margin.Left, cardPad(first), first.Margin.Right, first.Margin.Bottom);
                     last.Margin = new Padding(last.Margin.Left, last.Margin.Top, last.Margin.Right, cardPad(last));
                 }
-            // 侧栏：4 个分类自上而下排列，与内容区之间靠底色和卡片区分，不画分隔线。
+            // 侧栏：4 个分类自上而下排列，右侧细线与底栏顶线自然交汇。
             for(int i=0;i<tabs.Length;i++) {
                 int index=i;
                 tabs[i]=new SettingsTabButton {Text=tabNames[i],Icon=tabIcons[i],AccessibleName="设置标签："+tabNames[i]};
-                tabs[i].SetBounds(0, 18+i*46, nav.Width, 42);
+                tabs[i].SetBounds(0, 14+i*48, nav.Width-1, 44);
                 tabs[i].Click+=delegate {SelectTab(index);};
                 tabs[i].KeyDown+=delegate(object sender,KeyEventArgs e){if(e.KeyCode==Keys.Left||e.KeyCode==Keys.Right||e.KeyCode==Keys.Up||e.KeyCode==Keys.Down){int step=e.KeyCode==Keys.Right||e.KeyCode==Keys.Down?1:3;int next=(selectedTab+step)%4;SelectTab(next);tabs[next].Focus();e.Handled=true;}};
                 nav.Controls.Add(tabs[i]);
             }
-            Label navFooter=Theme.Label("飞Q 设置",Theme.Small,Theme.Muted); navFooter.SetBounds(20, nav.Height-34, nav.Width-30, 22); navFooter.Anchor=AnchorStyles.Left|AnchorStyles.Bottom; nav.Controls.Add(navFooter);
+            string appVersion = typeof(SettingsDialog).Assembly.GetName().Version.ToString(3);
+            Label navFooter=Theme.Label("飞Q 设置 · " + appVersion,Theme.Small,Theme.Muted); navFooter.SetBounds(22, nav.Height-36, nav.Width-34, 22); navFooter.Anchor=AnchorStyles.Left|AnchorStyles.Bottom; nav.Controls.Add(navFooter);
+            applyDynamicRoles = delegate {
+                if (IsDisposed) return;
+                Color inputBack = Theme.Dark ? Theme.Canvas : Theme.SurfaceContainerLow;
+                foreach (RoundedInput box in outlinedInputs) { box.Input.BackColor = inputBack; box.Invalidate(); }
+                Color actionBack = Theme.Dark ? Theme.SurfaceContainerLow : Theme.Surface;
+                foreach (RoundedButton btn in actionButtons) { btn.BackColor = actionBack; btn.ForeColor = Theme.Ink; btn.Border = Theme.OutlineVariant; btn.Invalidate(); }
+                refreshAccent(); refreshPresets(); refreshPattern();
+                nav.Invalidate(); footer.Invalidate(); preview.Invalidate();
+                foreach (FlowLayoutPanel layout in pages) layout.Invalidate();
+            };
+            onThemeChanged = delegate { applyDynamicRoles(); };
+            Theme.Changed += onThemeChanged;
+            applyDynamicRoles();
             Action fit = delegate {
                 foreach(FlowLayoutPanel layout in pages) {
                     layout.SuspendLayout();
@@ -921,6 +1009,7 @@ namespace FeiqLight
                             field.Height = TextRenderer.MeasureText(field.Text, field.Font, new Size(width, Int32.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix).Height + 4;
                     }
                     layout.ResumeLayout(true);
+                    layout.Invalidate();
                 }
             };
             body.SizeChanged += delegate { fit(); }; fit();SelectTab((int)initialPage);
@@ -932,6 +1021,80 @@ namespace FeiqLight
         {
             Color w0=Theme.Hex(hex[6]),w1=Theme.Hex(hex[7]),w2=Theme.Hex(hex[8]),w3=Theme.Hex(hex[9]);
             return Color.FromArgb((w0.R+w1.R+w2.R+w3.R)/4,(w0.G+w1.G+w2.G+w3.G)/4,(w0.B+w1.B+w2.B+w3.B)/4);
+        }
+        // 局部绘制预览背景与轻量底纹，不修改全局 Theme，避免污染主窗口或其他已开页面。
+        private static void PaintPreviewBackdrop(Graphics g, GraphicsPath clipPath, RectangleF rect, string[] hex, bool previewDark, string pattern, float scale)
+        {
+            Color wall = PaletteWall(hex), c0 = Theme.Hex(hex[6]), c1 = Theme.Hex(hex[7]), c2 = Theme.Hex(hex[8]), c3 = Theme.Hex(hex[9]), blue = Theme.Hex(hex[0]);
+            GraphicsState state = g.Save();
+            try
+            {
+                g.SetClip(clipPath, CombineMode.Intersect);
+                if (pattern == "none")
+                {
+                    using (SolidBrush b = new SolidBrush(wall)) g.FillRectangle(b, rect);
+                    return;
+                }
+                using (LinearGradientBrush grad = new LinearGradientBrush(rect, c0, c3, 35F))
+                {
+                    ColorBlend blend = new ColorBlend { Colors = new[] { c0, c1, c2, c3 }, Positions = new[] { 0F, .36F, .68F, 1F } };
+                    grad.InterpolationColors = blend;
+                    g.FillRectangle(grad, rect);
+                }
+                Color motif = previewDark ? Color.FromArgb(26, 255, 255, 255) : Color.FromArgb(28, Theme.Blend(Color.Black, blue, .55F));
+                if (pattern == "lines")
+                {
+                    using (Pen pen = new Pen(motif, Math.Max(1F, 1.2F * scale)))
+                    {
+                        float gap = 22 * scale;
+                        for (int row = 0; row * gap < rect.Height + gap; row++)
+                        {
+                            PointF[] pts = new PointF[16];
+                            for (int i = 0; i < pts.Length; i++)
+                            {
+                                float t = (float)i / (pts.Length - 1);
+                                float x = rect.Left + t * rect.Width;
+                                float y = rect.Top + row * gap + (float)Math.Sin(t * Math.PI * 2.5 + row * .8) * 6 * scale;
+                                pts[i] = new PointF(x, y);
+                            }
+                            g.DrawCurve(pen, pts, .5F);
+                        }
+                    }
+                }
+                else if (pattern == "grid")
+                {
+                    float cell = Math.Max(16F, 22 * scale);
+                    using (Pen pen = new Pen(motif, Math.Max(1F, scale)))
+                    {
+                        for (float x = rect.Left + cell; x < rect.Right; x += cell) g.DrawLine(pen, x, rect.Top, x, rect.Bottom);
+                        for (float y = rect.Top + cell; y < rect.Bottom; y += cell) g.DrawLine(pen, rect.Left, y, rect.Right, y);
+                    }
+                }
+                else if (pattern == "aurora")
+                {
+                    using (SolidBrush glow0 = new SolidBrush(Color.FromArgb(previewDark ? 42 : 48, c1)))
+                    using (SolidBrush glow1 = new SolidBrush(Color.FromArgb(previewDark ? 36 : 42, c3)))
+                    using (Pen ring = new Pen(motif, Math.Max(1F, 1.2F * scale)))
+                    {
+                        g.FillEllipse(glow0, rect.Left - rect.Width * .1F, rect.Top - rect.Height * .2F, rect.Width * .68F, rect.Height * .85F);
+                        g.FillEllipse(glow1, rect.Left + rect.Width * .42F, rect.Top + rect.Height * .25F, rect.Width * .72F, rect.Height * .88F);
+                        g.DrawEllipse(ring, rect.Left + rect.Width * .04F, rect.Top + rect.Height * .08F, rect.Width * .62F, rect.Height * .78F);
+                    }
+                }
+                else if (pattern == "orbits")
+                {
+                    using (Pen ring = new Pen(motif, Math.Max(1F, 1.15F * scale)))
+                    using (SolidBrush dot = new SolidBrush(motif))
+                    {
+                        g.DrawEllipse(ring, rect.Left + 18 * scale, rect.Top - 22 * scale, 74 * scale, 74 * scale);
+                        g.DrawEllipse(ring, rect.Right - 96 * scale, rect.Bottom - 56 * scale, 82 * scale, 82 * scale);
+                        g.FillEllipse(dot, rect.Left + 74 * scale, rect.Top + 18 * scale, 4 * scale, 4 * scale);
+                        g.FillEllipse(dot, rect.Right - 36 * scale, rect.Top + 26 * scale, 4.5F * scale, 4.5F * scale);
+                        g.FillEllipse(dot, rect.Left + 26 * scale, rect.Bottom - 22 * scale, 3.5F * scale, 3.5F * scale);
+                    }
+                }
+            }
+            finally { g.Restore(state); }
         }
         internal static void PreviewBounds(Graphics graphics, Size area, Font font, out Rectangle left, out Rectangle right)
         {
@@ -945,10 +1108,20 @@ namespace FeiqLight
             left = new Rectangle(inset,top,width,height);
             right = new Rectangle(area.Width - inset - width,top + height + gap,width,height);
         }
-        protected override void Dispose(bool disposing) { if(disposing)titleFont.Dispose();base.Dispose(disposing); }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                if (onThemeChanged != null) { Theme.Changed -= onThemeChanged; onThemeChanged = null; }
+                titleFont.Dispose();
+            }
+            base.Dispose(disposing);
+        }
         private void SelectBackground(string pattern)
         {
             backgroundVersion++; backgroundMode=pattern; image.Enabled=save.Enabled=true; refreshPattern();
+            if (refreshPresets != null) refreshPresets();
+            if (previewPanel != null) previewPanel.Invalidate();
         }
         private bool CurrentBackground(int version) { return !IsDisposed && !Disposing && Visible && backgroundVersion==version; }
         internal async System.Threading.Tasks.Task ImportBackgroundAsync(string path,System.Threading.Tasks.Task validation)
@@ -962,25 +1135,27 @@ namespace FeiqLight
                 if(CurrentBackground(version)) using(NoticeDialog notice=new NoticeDialog("无法使用图片",error.Message)) notice.ShowDialog(this);
             }
             finally {
-                if(CurrentBackground(version)) { image.Enabled=save.Enabled=true; refreshPattern(); }
+                if(CurrentBackground(version)) { image.Enabled=save.Enabled=true; refreshPattern(); if (refreshPresets != null) refreshPresets(); if (previewPanel != null) previewPanel.Invalidate(); }
             }
         }
         protected override void OnLoad(EventArgs e) { base.OnLoad(e); Height = Math.Min(Height, Screen.FromControl(this).WorkingArea.Height - 24); }
         private TextBox Input(string title, string value, int y, int max)
         {
             Label label = Theme.Label(title, Theme.Small, Theme.Muted); label.SetBounds(26, y, 458, 24); body.Controls.Add(label);
-            // 描边输入框：高度含上下各约 3 像素的聚焦光晕，可见外框仍约 40 像素。
-            RoundedInput input = new RoundedInput { Outlined = true }; input.SetBounds(26, y + 28, 458, 46); input.Input.BackColor = Theme.SurfaceContainerLow; input.Input.Text = value; input.Input.MaxLength = max; input.Input.AccessibleName = title; body.Controls.Add(input); return input.Input;
+            // 描边输入框：高度含上下各约 3 像素的聚焦光晕，可见外框仍约 40 像素；深色用 Canvas 营造内凹槽，浅色用 SurfaceContainerLow。
+            RoundedInput input = new RoundedInput { Outlined = true }; input.SetBounds(26, y + 28, 458, 46); input.Input.BackColor = Theme.Dark ? Theme.Canvas : Theme.SurfaceContainerLow; input.Input.Text = value; input.Input.MaxLength = max; input.Input.AccessibleName = title; outlinedInputs.Add(input); body.Controls.Add(input); return input.Input;
         }
-        // 设置页操作按钮：卡片色底、细边框和底缘投影；可选项（主题色、预设、背景）为细边框卡片，选中时浅强调色底配强调色边框。
-        private static void StyleAction(Button button)
+        // 设置页操作按钮：浅色为纯白细边框加底缘投影，深色为微凸容器底色，与内凹输入框形成直观对比。
+        private void StyleAction(Button button)
         {
-            DialogLayout.StyleSecondary(button); RoundedButton rounded = button as RoundedButton; if (rounded != null) rounded.Raised = true;
+            DialogLayout.StyleSecondary(button); RoundedButton rounded = button as RoundedButton;
+            if (rounded != null) { rounded.Raised = true; rounded.BackColor = Theme.Dark ? Theme.SurfaceContainerLow : Theme.Surface; actionButtons.Add(rounded); }
         }
         private static void StyleChoice(Button button, bool selected)
         {
             RoundedButton rounded = button as RoundedButton; if (rounded == null) return;
-            rounded.BackColor = selected ? Theme.Sky : Theme.Surface; rounded.ForeColor = selected ? Theme.Blue : Theme.Ink;
+            rounded.BackColor = selected ? Theme.Sky : (Theme.Dark ? Theme.SurfaceContainerLow : Theme.Surface);
+            rounded.ForeColor = selected ? Theme.OnPrimaryContainer : Theme.Ink;
             rounded.Border = selected ? Theme.Blue : Theme.OutlineVariant; rounded.Radius = 8; rounded.Invalidate();
         }
     }

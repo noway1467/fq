@@ -383,6 +383,56 @@ namespace FeiqLight.Tests
                 Check(dialog.Value != null && dialog.Value.MainWindowHotkey == 0, "损坏的快捷键阻止保存其他设置");
             }
         }
+        private static void SettingsHotkeyFailureAtomicity()
+        {
+            foreach(bool dark in new[]{false,true}) {
+                Theme.Configure(dark,"blue");
+                string folder=Path.Combine(root,"hotkey-atomic-"+dark);
+                var settings=new AppSettings {Nickname="原昵称",ReceiveFolder=Path.Combine(folder,"received"),MainWindowHotkey=(int)(Keys.Control|Keys.Alt|Keys.F9),BatchFileLimit=200,PendingFileLimit=300};
+                SettingsDialog dialog=null;AppSettings duringApply=null;int attempts=0;
+                using(dialog=new SettingsDialog(settings,folder,2425,applyHotkey:keys=>{attempts++;duringApply=dialog.Value;return "快捷键已被其他程序占用";})) {
+                    dialog.Show();Application.DoEvents();
+                    All(dialog).OfType<TextBox>().Single(control=>control.AccessibleName=="昵称").Text="失败时的候选昵称";
+                    All(dialog).OfType<TextBox>().Single(control=>control.AccessibleName=="单批文件上限（100–50000）").Text="400";
+                    All(dialog).OfType<Button>().Single(button=>button.Text=="保存").PerformClick();
+                    Check(attempts==1&&duringApply==null&&dialog.Value==null,"热键失败暴露了未提交候选配置");
+                    Check(dialog.DialogResult==DialogResult.None&&dialog.Visible,"热键失败关闭了设置窗口");
+                    Check(All(dialog).Single(control=>control.AccessibleName=="设置错误").Text.Contains("占用"),"冲突提示丢失");
+                    All(dialog).OfType<Button>().Single(button=>button.Text=="取消").PerformClick();
+                    Check(dialog.Value==null&&dialog.DialogResult==DialogResult.Cancel,"失败后取消仍留下候选配置");dialog.Close();
+                }
+                Check(settings.Nickname=="原昵称"&&settings.BatchFileLimit==200&&settings.PendingFileLimit==300,"失败或取消修改了原设置");
+            }
+        }
+        private static void SettingsHotkeyRetryAtomicity()
+        {
+            foreach(bool dark in new[]{false,true}) {
+                Theme.Configure(dark,"blue");string folder=Path.Combine(root,"hotkey-retry-"+dark);
+                var settings=new AppSettings {Nickname="原昵称",ReceiveFolder=Path.Combine(folder,"received"),MainWindowHotkey=(int)(Keys.Control|Keys.Alt|Keys.F10),BatchFileLimit=200,PendingFileLimit=300};
+                SettingsDialog dialog=null;int attempts=0;bool unpublished=true;AppSettings closing=null;Exception failure=null;
+                using(dialog=new SettingsDialog(settings,folder,2425,applyHotkey:keys=>{attempts++;unpublished&=dialog.Value==null;return attempts==1?"快捷键已被其他程序占用":null;}))
+                using(var timer=new Timer {Interval=40}) {
+                    dialog.FormClosing+=delegate {if(dialog.DialogResult==DialogResult.OK)closing=dialog.Value;};
+                    timer.Tick+=delegate {
+                        timer.Stop();
+                        try {
+                            Button save=All(dialog).OfType<Button>().Single(button=>button.Text=="保存");save.PerformClick();
+                            Check(dialog.Value==null&&dialog.DialogResult==DialogResult.None,"首次冲突已提交设置");
+                            All(dialog).OfType<TextBox>().Single(control=>control.AccessibleName=="昵称").Text="重试后保存";
+                            All(dialog).OfType<TextBox>().Single(control=>control.AccessibleName=="单批文件上限（100–50000）").Text="500";
+                            All(dialog).OfType<TextBox>().Single(control=>control.AccessibleName=="待处理文件上限（100–50000）").Text="700";
+                            save.PerformClick();
+                            Check(dialog.DialogResult==DialogResult.OK,"第二次热键成功仍未提交："+All(dialog).Single(control=>control.AccessibleName=="设置错误").Text);
+                        } catch(Exception error) {failure=error;dialog.DialogResult=DialogResult.Cancel;}
+                    };
+                    timer.Start();DialogResult result=dialog.ShowDialog();
+                    if(failure!=null)throw failure;
+                    Check(result==DialogResult.OK&&attempts==2&&unpublished,"热键验证之前发布了 Value");
+                    Check(closing!=null&&ReferenceEquals(closing,dialog.Value)&&closing.Nickname=="重试后保存"&&closing.BatchFileLimit==500&&closing.PendingFileLimit==700&&closing.MainWindowHotkey==settings.MainWindowHotkey,"关闭时的候选配置不完整或仍是失败的旧值");
+                    Check(settings.Nickname=="原昵称"&&settings.BatchFileLimit==200,"成功提交修改了传入的设置对象");
+                }
+            }
+        }
         private static void StartupUpgradeEdges()
         {
             string folder = Path.Combine(root, "startup-upgrade"), links = Path.Combine(folder, "links");
@@ -451,6 +501,8 @@ namespace FeiqLight.Tests
             Run("主窗口快捷键与诊断默认值", MainHotkeyRegression);
             Run("关联菜单首次位置", RelatedMenuPlacement);
             Run("快捷键真实录入、启动冲突与保存回滚", MainHotkeyEdges);
+            Run("设置热键失败后取消不暴露候选配置", SettingsHotkeyFailureAtomicity);
+            Run("设置热键冲突后重试提交完整候选配置", SettingsHotkeyRetryAtomicity);
             Run("升级自启动与发送到入口保护", StartupUpgradeEdges);
             Run("准备头像、取消热区和手动重发边界",()=>{
                 var failedRecord=new ChatRecord{Outgoing=true,State="发送失败"};Check(failedRecord.CanRetryManually,"发送失败没有手动重发入口");

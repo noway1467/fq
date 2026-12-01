@@ -80,7 +80,7 @@ namespace FeiqLight
             Online=dark?Color.FromArgb(88,196,104):Color.FromArgb(60,179,79);
             SurfaceContainerLow=dark?Blend(Ice,Surface,.46F):Blend(Ice,Surface,.52F);
             SurfaceContainerHigh=dark?Blend(Ink,Line,.08F):Blend(Line,Surface,.78F);
-            Canvas=dark?Blend(Color.Black,Surface,.28F):Blend(Line,Ice,.45F);
+            Canvas=dark?Blend(Color.Black,Surface,.28F):Blend(Ice,Surface,.70F);
             OutlineVariant=dark?Blend(Ink,Line,.10F):Blend(Ink,Line,.04F);
             OnPrimaryContainer=dark?Blend(Color.White,Blue,.32F):Blend(Ink,Blue,.58F);
             DangerSurface=Blend(Danger,Surface,dark?.18F:.09F);
@@ -827,8 +827,10 @@ namespace FeiqLight
                 if (fill.ToArgb() != back.ToArgb() || drop > 0) using (SolidBrush b = new SolidBrush(fill)) g.FillPath(b, path);
                 if (!Tab && !Border.IsEmpty)
                 {
+                    bool accentBorder = Border.ToArgb() == Theme.Blue.ToArgb();
                     Color stroke = Enabled ? Motion.Mix(Border, Theme.Blend(Theme.Ink, Border, Theme.Dark ? .18F : .12F), h) : Theme.Blend(Border, back, .55F);
-                    using (Pen edge = new Pen(stroke, 1F)) g.DrawPath(edge, path);
+                    float width = accentBorder ? Math.Max(1.25F, 1.35F * scale) : 1F;
+                    using (Pen edge = new Pen(stroke, width)) g.DrawPath(edge, path);
                 }
                 double since = Motion.Now - rippleStart;
                 if (!PlainHover && since >= 0 && since < 100000 && (pressed || Motion.Now - rippleEnd < 220))
@@ -966,16 +968,16 @@ namespace FeiqLight
         internal static int HaloWidth(float scale) { return Math.Max(2, (int)Math.Round(3 * scale)); }
         private void PaintOutlined(Graphics g, float scale, double f)
         {
-            int halo = HaloWidth(scale); float stroke = Math.Max(1F, (float)Math.Round(scale));
+            int halo = HaloWidth(scale); float stroke = Math.Max(1F, (float)Math.Round(scale)) + (float)(0.4 * scale * f);
             RectangleF box = new RectangleF(halo + stroke / 2F, halo + stroke / 2F, Width - halo * 2 - stroke, Height - halo * 2 - stroke);
             if (box.Width < 4 || box.Height < 4) return;
             float radius = Math.Min(8 * scale, Math.Min(box.Width, box.Height) / 2F);
-            Color rest = Theme.Blend(Theme.Ink, Input.BackColor, Theme.Dark ? .16F : .15F), hovered = Theme.Blend(Theme.Ink, Input.BackColor, Theme.Dark ? .28F : .30F);
+            Color rest = Theme.Blend(Theme.Ink, Input.BackColor, Theme.Dark ? .15F : .11F), hovered = Theme.Blend(Theme.Ink, Input.BackColor, Theme.Dark ? .28F : .24F);
             Color edge = Enabled ? Motion.Mix(Motion.Mix(rest, hovered, hover.Value), Theme.Blue, f) : Theme.Blend(rest, BackColor, .5F);
             if (f > 0 && Enabled)
             {
                 RectangleF ring = RectangleF.Inflate(box, halo, halo);
-                using (GraphicsPath glow = Theme.RoundedF(ring, radius + halo)) using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(f * (Theme.Dark ? 96 : 64)), Theme.Blue))) g.FillPath(b, glow);
+                using (GraphicsPath glow = Theme.RoundedF(ring, radius + halo)) using (SolidBrush b = new SolidBrush(Color.FromArgb((int)(f * (Theme.Dark ? 84 : 52)), Theme.Blue))) g.FillPath(b, glow);
             }
             using (GraphicsPath path = Theme.RoundedF(box, radius))
             {
@@ -1021,9 +1023,13 @@ namespace FeiqLight
             RectangleF track = new RectangleF(Width - w - 2 * scale, top + Math.Min(title.Height, block) / 2F - h / 2F, w, h);
             if (detail.Height == 0) track.Y = (Height - h) / 2F;
             track.Y = Math.Max(3 * scale, Math.Min(Height - h - 3 * scale, track.Y));
-            Color off = Theme.Blend(Theme.Muted, BackColor, Theme.Dark ? .45F : .38F), on = Theme.Blue;
+            Color off = Theme.Blend(Theme.Muted, BackColor, Theme.Dark ? .48F : .36F), on = Theme.Blue;
             Color fill = Motion.Mix(off, on, k); if (!Enabled) fill = Theme.Blend(fill, BackColor, .5F); else if (hover.Value > 0) fill = Motion.Mix(fill, Theme.Blend(Theme.Ink, fill, .12F), hover.Value * .6);
-            using (GraphicsPath path = Theme.RoundedF(track, h / 2F)) using (SolidBrush b = new SolidBrush(fill)) g.FillPath(b, path);
+            using (GraphicsPath path = Theme.RoundedF(track, h / 2F))
+            {
+                using (SolidBrush b = new SolidBrush(fill)) g.FillPath(b, path);
+                if (k < .95) using (Pen rim = new Pen(Color.FromArgb((int)((1 - k) * (Theme.Dark ? 36 : 22)), Theme.Ink), 1F)) g.DrawPath(rim, path);
+            }
             float dot = h - 6 * scale, x = track.Left + 3 * scale + (float)((track.Width - dot - 6 * scale) * k);
             using (SolidBrush shadow = new SolidBrush(Color.FromArgb(40, 0, 0, 0))) g.FillEllipse(shadow, x, track.Top + 3.6F * scale, dot, dot);
             using (SolidBrush b = new SolidBrush(Color.White)) g.FillEllipse(b, x, track.Top + 3 * scale, dot, dot);
@@ -1043,6 +1049,7 @@ namespace FeiqLight
         protected override void OnMouseDown(MouseEventArgs e) { base.OnMouseDown(e); if (e.Button != MouseButtons.Left) return; Focus(); dragging = true; Capture = true; Value = ValueAt(e.X); }
         protected override void OnMouseMove(MouseEventArgs e) { base.OnMouseMove(e); if (dragging) Value = ValueAt(e.X); }
         protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); dragging = false; Capture = false; }
+        protected override void OnMouseCaptureChanged(EventArgs e) { if (!Capture) dragging = false; base.OnMouseCaptureChanged(e); }
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics; g.Clear(BackColor); g.SmoothingMode = SmoothingMode.AntiAlias; float scale = g.DpiX / 96F;
@@ -1140,6 +1147,27 @@ namespace FeiqLight
             chrome.Paint+=delegate(object sender,PaintEventArgs e){using(Pen line=new Pen(Theme.Line))e.Graphics.DrawLine(line,0,chrome.Height-1,chrome.Width,chrome.Height-1);};
             Invalidate();
         }
+        // 一体化标题栏：供设置窗口等与画布同底色的对话框使用，消除顶栏与侧栏/内容底色割裂；其他窗口不受影响。
+        protected void UseUnifiedChrome(Color back)
+        {
+            chrome.Height = 40;
+            chrome.BackColor = back;
+            caption.Font = Theme.Small;
+            caption.ForeColor = Theme.Muted;
+            caption.Padding = new Padding(18, 0, 0, 0);
+            Control actions = chrome.GetControlFromPosition(1, 0);
+            if (actions != null) { actions.BackColor = back; actions.Padding = new Padding(10, 4, 8, 4); }
+            if (closeButton != null)
+            {
+                RoundedButton close = (RoundedButton)closeButton;
+                close.BackColor = back;
+                close.Size = new Size(32, 32);
+                close.Radius = 8;
+                close.HoverBack = Theme.Hover;
+                close.HoverFore = Theme.Ink;
+            }
+            Invalidate();
+        }
         private bool resizeWindow = true;
         public bool ResizeWindow
         {
@@ -1210,6 +1238,11 @@ namespace FeiqLight
             base.OnHandleCreated(e);
             UpdateResizePadding();
             Theme.WindowShadow(Handle);
+        }
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            CancelPendingResize(); manualResize = ResizeEdges.None; composedResize = false;
+            base.OnHandleDestroyed(e);
         }
         protected override void SetVisibleCore(bool value)
         {
@@ -1289,22 +1322,26 @@ namespace FeiqLight
             if (edge != ResizeEdges.None) {
                 manualResize = edge; manualResizeOrigin = PointToScreen(e.Location); manualResizeBounds = Bounds;
                 CancelPendingResize(); resizeFrameAt = Motion.Now - 16;
+                Capture = true;
+                if (!Capture) { manualResize = ResizeEdges.None; return; }
                 ComposeWhileResizing(true);
-                Capture = true; Cursor.Current = ResizeCursor(edge); return;
+                Cursor.Current = ResizeCursor(edge); return;
             }
             base.OnMouseDown(e);
         }
         private bool composedResize;
         // 拖动边框期间临时给顶层窗口加 WS_EX_COMPOSITED：子控件移动不再把旧像素直接拷到屏幕上、等父容器稍后补画，
         // 整窗按自底向上顺序画进离屏缓冲后一次呈现，发送键不会出现半截残影，输入框描边也不会被尚未重画的区域盖住。
-        // 只在拖动期间启用，松手、丢失捕获、隐藏或改变窗口状态时立即撤销，常态仍不改变原生编辑器与输入法的呈现方式。
+        // 只在拖动期间启用，松手、丢失捕获、失活、隐藏或改变窗口状态时立即撤销，常态仍不改变原生编辑器与输入法的呈现方式。
         private void ComposeWhileResizing(bool enable)
         {
             if (!IsHandleCreated || composedResize == enable) return;
             int style = GetWindowLong(Handle, -20);
+            // 已有的合成位不归本次缩放所有，收尾时不能撤销它。
             if (enable && (style & 0x02000000) != 0) return;
             composedResize = enable;
             SetWindowLong(Handle, -20, enable ? style | 0x02000000 : style & ~0x02000000);
+            if (!enable) SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020);
         }
         protected override void OnMouseMove(MouseEventArgs e)
         {
@@ -1324,8 +1361,8 @@ namespace FeiqLight
             if (manualResize == ResizeEdges.None) {
                 base.OnMouseUp(e); return;
             }
-            CancelPendingResize(); ResizeTo(PointToScreen(e.Location)); manualResize = ResizeEdges.None; Capture = false;
-            ComposeWhileResizing(false); Invalidate(true); RedrawLayout(this);
+            CancelPendingResize(); ResizeTo(PointToScreen(e.Location)); manualResize = ResizeEdges.None; ComposeWhileResizing(false);
+            Capture = false; Invalidate(true); RedrawLayout(this);
             Cursor.Current = ResizeCursor(ResizeEdgeAt(PointToClient(Cursor.Position)));
         }
         protected override void OnMouseCaptureChanged(EventArgs e)
@@ -1336,6 +1373,14 @@ namespace FeiqLight
                 if (wasResizing || composedResize) { ComposeWhileResizing(false); Invalidate(true); RedrawLayout(this); }
             }
             base.OnMouseCaptureChanged(e);
+        }
+        protected override void OnDeactivate(EventArgs e)
+        {
+            if (manualResize != ResizeEdges.None || composedResize) {
+                CancelPendingResize(); manualResize = ResizeEdges.None; ComposeWhileResizing(false);
+                Capture = false; Cursor.Current = Cursors.Default; Invalidate(true); RedrawLayout(this);
+            }
+            base.OnDeactivate(e);
         }
         protected override void WndProc(ref Message m)
         {
@@ -1367,6 +1412,7 @@ namespace FeiqLight
         [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool RedrawWindow(IntPtr window, IntPtr rect, IntPtr region, uint flags);
         [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr window, int index);
         [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern int SetWindowLong(IntPtr window, int index, int value);
+        [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
     }
     public sealed class SkyPanel : Panel
     {

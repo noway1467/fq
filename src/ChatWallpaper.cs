@@ -35,9 +35,15 @@ namespace FeiqLight
         private sealed class Rendered { internal Bitmap Image; internal string Key; internal long Used; }
         private static readonly List<Rendered> rendered=new List<Rendered>();
         private static long useCounter;
+        private static float NormalizeScale(float scale)
+        {
+            if(Single.IsNaN(scale)||Single.IsInfinity(scale)||scale<=0F)return 1F;
+            return Math.Max(.25F,Math.Min(8F,scale));
+        }
         internal static void Draw(Graphics g,Rectangle area,string pattern,Asset image,float scale,bool resizing = false)
         {
             if(area.Width<=0||area.Height<=0)return;
+            scale=NormalizeScale(scale);
             string style=pattern+"|"+Theme.Version+"|"+scale+"|"+(image==null?"":image.Key);
             string key=area.Width+"x"+area.Height+"|"+style;
             Rendered hit=null;foreach(Rendered item in rendered)if(item.Key==key){hit=item;break;}
@@ -65,6 +71,8 @@ namespace FeiqLight
         // 缓存位图与拖动中的直接绘制共用同一套几何：图案从区域左上角起铺，尺寸不变时两者逐像素位置一致。
         private static void Paint(Graphics g,Rectangle area,string pattern,Image image,float scale,bool fast)
         {
+            // Render 和拖动中的绘制共用入口；零或非有限步长会让波纹循环无法结束。
+            scale=NormalizeScale(scale);
             GraphicsState state=g.Save();
             try {
                 g.SetClip(area,CombineMode.Intersect);g.TranslateTransform(area.X,area.Y);area=new Rectangle(Point.Empty,area.Size);
@@ -122,7 +130,7 @@ namespace FeiqLight
         {
             string key=Theme.Version+"|"+scale.ToString("R");
             if(doodleTile!=null&&doodleKey==key)return doodleTile;
-            int cell=(int)Math.Round(78*scale),columns=4,rows=4,tile=cell*columns;
+            int cell=Math.Max(16,(int)Math.Round(78*scale)),columns=4,rows=4,tile=cell*columns;
             Bitmap pattern=new Bitmap(tile,tile,PixelFormat.Format32bppPArgb);
             using(Graphics p=Graphics.FromImage(pattern)) {
                 p.SmoothingMode=SmoothingMode.AntiAlias;Random random=new Random(20261027);Color ink=PatternColor(30);
