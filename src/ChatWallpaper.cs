@@ -32,7 +32,7 @@ namespace FeiqLight
             }
         }
         // 渲染结果按尺寸、图案、主题版本缓存：同一窗口的多个会话、滚动与动画帧只做一次位图拷贝。
-        private sealed class Rendered { internal Bitmap Image; internal string Key, Style; internal long Used; }
+        private sealed class Rendered { internal Bitmap Image; internal string Key; internal long Used; }
         private static readonly List<Rendered> rendered=new List<Rendered>();
         private static long useCounter;
         internal static void Draw(Graphics g,Rectangle area,string pattern,Asset image,float scale,bool resizing = false)
@@ -42,21 +42,14 @@ namespace FeiqLight
             string key=area.Width+"x"+area.Height+"|"+style;
             Rendered hit=null;foreach(Rendered item in rendered)if(item.Key==key){hit=item;break;}
             if(hit==null&&resizing) {
-                foreach(Rendered item in rendered)if(item.Style==style&&(hit==null||item.Used>hit.Used))hit=item;
-                if(hit!=null) {
-                    // 拖动时只复用背景，正文仍按实际尺寸排版；松手后生成最终尺寸的清晰背景。
-                    hit.Used=++useCounter;GraphicsState state=g.Save();
-                    g.InterpolationMode=InterpolationMode.Bilinear;g.PixelOffsetMode=PixelOffsetMode.Half;
-                    using(ImageAttributes attributes=new ImageAttributes()) {
-                        attributes.SetWrapMode(WrapMode.TileFlipXY);
-                        g.DrawImage(hit.Image,area,0,0,hit.Image.Width,hit.Image.Height,GraphicsUnit.Pixel,attributes);
-                    }
-                    g.Restore(state);return;
-                }
+                // 拖动边框时按当前尺寸直接绘制，不再拉伸旧尺寸缓存：图案保持原大小与位置，不会每帧放大缩小、松手再跳回。
+                // 渐变与图片改用双线性插值、涂鸦平铺块复用缓存；松手后生成最终尺寸的高质量缓存。
+                Paint(g,area,pattern,image==null?null:image.Image,scale,true);
+                return;
             }
             if(hit==null) {
                 // 先记使用序号再淘汰，刚插入的条目不会被当成最久未用而当场释放。
-                hit=new Rendered {Key=key,Style=style,Image=Render(area.Size,pattern,image==null?null:image.Image,scale),Used=++useCounter};rendered.Add(hit);
+                hit=new Rendered {Key=key,Image=Render(area.Size,pattern,image==null?null:image.Image,scale),Used=++useCounter};rendered.Add(hit);
                 // 最多保留四份（多显示器、历史窗口与主窗口），按最久未用淘汰。
                 while(rendered.Count>4){Rendered oldest=rendered[0];foreach(Rendered item in rendered)if(item.Used<oldest.Used)oldest=item;rendered.Remove(oldest);if(!Object.ReferenceEquals(oldest,hit))oldest.Image.Dispose();}
             }
@@ -66,29 +59,40 @@ namespace FeiqLight
         internal static Bitmap Render(Size size,string pattern,Image image,float scale)
         {
             Bitmap result=new Bitmap(Math.Max(1,size.Width),Math.Max(1,size.Height),PixelFormat.Format32bppPArgb);
-            using(Graphics g=Graphics.FromImage(result)) {
-                Rectangle area=new Rectangle(Point.Empty,result.Size);
+            using(Graphics g=Graphics.FromImage(result))Paint(g,new Rectangle(Point.Empty,result.Size),pattern,image,scale,false);
+            return result;
+        }
+        // 缓存位图与拖动中的直接绘制共用同一套几何：图案从区域左上角起铺，尺寸不变时两者逐像素位置一致。
+        private static void Paint(Graphics g,Rectangle area,string pattern,Image image,float scale,bool fast)
+        {
+            GraphicsState state=g.Save();
+            try {
+                g.SetClip(area,CombineMode.Intersect);g.TranslateTransform(area.X,area.Y);area=new Rectangle(Point.Empty,area.Size);
                 if(pattern=="image"&&image!=null) {
-                    g.InterpolationMode=InterpolationMode.HighQualityBicubic;
+                    g.InterpolationMode=fast?InterpolationMode.Bilinear:InterpolationMode.HighQualityBicubic;
                     double ratio=Math.Max((double)area.Width/image.Width,(double)area.Height/image.Height);
                     int w=(int)Math.Ceiling(image.Width*ratio),h=(int)Math.Ceiling(image.Height*ratio);
                     g.DrawImage(image,new Rectangle((area.Width-w)/2,(area.Height-h)/2,w,h));
                     using(SolidBrush veil=new SolidBrush(Color.FromArgb(Theme.Dark?90:55,Theme.Wallpaper)))g.FillRectangle(veil,area);
-                    return result;
+                    return;
                 }
-                if(pattern=="none") {using(SolidBrush solid=new SolidBrush(Theme.Wallpaper))g.FillRectangle(solid,area);return result;}
+                if(pattern=="none") {using(SolidBrush solid=new SolidBrush(Theme.Wallpaper))g.FillRectangle(solid,area);return;}
                 Gradient(g,area);
                 if(pattern=="lines")Waves(g,area,scale);else if(pattern=="grid")Grid(g,area,scale);else if(pattern=="aurora")Aurora(g,area,scale);else Doodles(g,area,scale);
-            }
-            return result;
+            } finally {g.Restore(state);}
         }
         // 四色自由渐变：低分辨率逐点混色后双三次放大，柔和且与窗口尺寸无关。
         private static readonly PointF[] Anchors={new PointF(.80F,.10F),new PointF(.30F,.28F),new PointF(.18F,.92F),new PointF(.70F,.74F)};
+        private static Bitmap gradientSmall;
+        private static string gradientKey;
         private static void Gradient(Graphics g,Rectangle area)
         {
             const int w=40,h=52;Color[] colors=Theme.WallpaperColors;
-            using(Bitmap small=new Bitmap(w,h,PixelFormat.Format32bppArgb)) {
-                float aspect=(float)area.Width/Math.Max(1,area.Height);
+            float aspect=(float)area.Width/Math.Max(1,area.Height);
+            // 采样图只随配色和宽高比变化；同比例的重绘直接复用，不重复逐点混色。
+            string key=Theme.Version+"|"+aspect.ToString("R");
+            if(gradientSmall==null||gradientKey!=key) {
+                Bitmap small=new Bitmap(w,h,PixelFormat.Format32bppArgb);
                 for(int y=0;y<h;y++)for(int x=0;x<w;x++) {
                     float u=(x+.5F)/w,v=(y+.5F)/h;double r=0,gr=0,b=0,total=0;
                     for(int i=0;i<4;i++) {
@@ -98,38 +102,52 @@ namespace FeiqLight
                     }
                     small.SetPixel(x,y,Color.FromArgb((int)(r/total),(int)(gr/total),(int)(b/total)));
                 }
-                g.InterpolationMode=InterpolationMode.HighQualityBicubic;g.PixelOffsetMode=PixelOffsetMode.HighQuality;
-                using(ImageAttributes attributes=new ImageAttributes()) {
-                    attributes.SetWrapMode(WrapMode.TileFlipXY);
-                    g.DrawImage(small,area,0,0,w,h,GraphicsUnit.Pixel,attributes);
-                }
+                if(gradientSmall!=null)gradientSmall.Dispose();
+                gradientSmall=small;gradientKey=key;
+            }
+            // GDI+ 大倍率放大时双三次反而比双线性快（约 6ms 对 18ms，760×600），拖动与静止共用同一模式，松手不跳色。
+            g.InterpolationMode=InterpolationMode.HighQualityBicubic;g.PixelOffsetMode=PixelOffsetMode.HighQuality;
+            using(ImageAttributes attributes=new ImageAttributes()) {
+                attributes.SetWrapMode(WrapMode.TileFlipXY);
+                g.DrawImage(gradientSmall,area,0,0,w,h,GraphicsUnit.Pixel,attributes);
             }
         }
         private static Color PatternColor(int alpha) { return Theme.Dark?Color.FromArgb(alpha*2/3,255,255,255):Color.FromArgb(alpha,Theme.Blend(Color.Black,Theme.Blue,.55F)); }
         // 涂鸦图案：固定种子的抖动网格平铺，聊天、文件、纸飞机等局域网主题线稿，每块可无缝拼接。
         private static readonly string[] Shapes={"chat","send","heart","file","smile","star","clip","cloud","image","music","bell","coffee","folder","sparkle","pin","monitor"};
+        private static Bitmap doodleTile;
+        private static string doodleKey;
+        // 平铺块只随配色与缩放比例变化，缓存后拖动边框的每帧只做一次纹理填充。
+        private static Bitmap DoodleTile(float scale)
+        {
+            string key=Theme.Version+"|"+scale.ToString("R");
+            if(doodleTile!=null&&doodleKey==key)return doodleTile;
+            int cell=(int)Math.Round(78*scale),columns=4,rows=4,tile=cell*columns;
+            Bitmap pattern=new Bitmap(tile,tile,PixelFormat.Format32bppPArgb);
+            using(Graphics p=Graphics.FromImage(pattern)) {
+                p.SmoothingMode=SmoothingMode.AntiAlias;Random random=new Random(20261027);Color ink=PatternColor(30);
+                for(int row=0;row<rows;row++)for(int column=0;column<columns;column++) {
+                    int index=(row*columns+column+row*3)%Shapes.Length;float size=(float)((26+random.NextDouble()*10)*scale);
+                    float x=column*cell+(cell-size)/2F+(float)((random.NextDouble()-.5)*cell*.34),y=row*cell+(cell-size)/2F+(float)((random.NextDouble()-.5)*cell*.34);
+                    if(row%2==1)x+=cell/2F;if(x+size>tile)x-=tile;
+                    float angle=(float)((random.NextDouble()-.5)*50);
+                    for(int wrap=0;wrap<2;wrap++) {
+                        float ox=wrap==0?x:x+tile;if(wrap==1&&x>=0)break;
+                        GraphicsState state=p.Save();p.TranslateTransform(ox+size/2,y+size/2);p.RotateTransform(angle);
+                        Theme.Glyph(p,Shapes[index],new RectangleF(-size/2,-size/2,size,size),ink);p.Restore(state);
+                    }
+                    // 小点缀填补空隙，避免图案呈规则方阵。
+                    using(SolidBrush dot=new SolidBrush(PatternColor(24))) {float d=(float)(3.2*scale);p.FillEllipse(dot,column*cell+(float)(random.NextDouble()*cell*.8),row*cell+(float)(random.NextDouble()*cell*.8),d,d);}
+                }
+            }
+            if(doodleTile!=null)doodleTile.Dispose();
+            doodleTile=pattern;doodleKey=key;return pattern;
+        }
         private static void Doodles(Graphics g,Rectangle area,float scale)
         {
-            int cell=(int)Math.Round(78*scale),columns=4,rows=4,tile=cell*columns;
-            using(Bitmap pattern=new Bitmap(tile,tile,PixelFormat.Format32bppPArgb)) {
-                using(Graphics p=Graphics.FromImage(pattern)) {
-                    p.SmoothingMode=SmoothingMode.AntiAlias;Random random=new Random(20261027);Color ink=PatternColor(30);
-                    for(int row=0;row<rows;row++)for(int column=0;column<columns;column++) {
-                        int index=(row*columns+column+row*3)%Shapes.Length;float size=(float)((26+random.NextDouble()*10)*scale);
-                        float x=column*cell+(cell-size)/2F+(float)((random.NextDouble()-.5)*cell*.34),y=row*cell+(cell-size)/2F+(float)((random.NextDouble()-.5)*cell*.34);
-                        if(row%2==1)x+=cell/2F;if(x+size>tile)x-=tile;
-                        float angle=(float)((random.NextDouble()-.5)*50);
-                        for(int wrap=0;wrap<2;wrap++) {
-                            float ox=wrap==0?x:x+tile;if(wrap==1&&x>=0)break;
-                            GraphicsState state=p.Save();p.TranslateTransform(ox+size/2,y+size/2);p.RotateTransform(angle);
-                            Theme.Glyph(p,Shapes[index],new RectangleF(-size/2,-size/2,size,size),ink);p.Restore(state);
-                        }
-                        // 小点缀填补空隙，避免图案呈规则方阵。
-                        using(SolidBrush dot=new SolidBrush(PatternColor(24))) {float d=(float)(3.2*scale);p.FillEllipse(dot,column*cell+(float)(random.NextDouble()*cell*.8),row*cell+(float)(random.NextDouble()*cell*.8),d,d);}
-                    }
-                }
-                using(TextureBrush brush=new TextureBrush(pattern,WrapMode.Tile))g.FillRectangle(brush,area);
-            }
+            // 平铺块与目标像素一一对齐，按整像素直接拷贝；沿用渐变设置的高质量像素偏移会让 GDI+ 逐点重采样，760×600 约慢 30 倍。
+            g.PixelOffsetMode=PixelOffsetMode.Default;g.InterpolationMode=InterpolationMode.NearestNeighbor;
+            using(TextureBrush brush=new TextureBrush(DoodleTile(scale),WrapMode.Tile))g.FillRectangle(brush,area);
         }
         private static void Waves(Graphics g,Rectangle area,float scale)
         {

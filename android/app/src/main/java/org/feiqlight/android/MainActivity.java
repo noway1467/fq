@@ -3044,7 +3044,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         Switch autoRetry=settingSwitch("断网/重启自动重试收发",receivedStorage.autoRetry());
         autoRetry.setContentDescription("自动重试收发");
         box.addView(autoRetry,new LinearLayout.LayoutParams(-1,-2));
-        box.addView(text("断网恢复、联系人上线或重启后自动续传未完成接收，并重发网络未确认消息（手动暂停、取消、拒绝及未信任项除外）。",12,MUTED),settingSpacing(0,8));
+        box.addView(text("断网恢复、联系人上线或重启后自动续传未完成接收。",12,MUTED),settingSpacing(0,8));
         folderLabel=text(receivedStorage.folderLabel(),13,MUTED);
         folderLabel.setPadding(0,dp(10),0,dp(10));
         folderLabel.setContentDescription("文件保存目录");

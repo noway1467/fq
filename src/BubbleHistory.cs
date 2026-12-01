@@ -446,11 +446,20 @@ namespace FeiqLight
         private static string StampTime(ChatRecord r) { return r.Time == default(DateTime) ? "" : r.Time.ToString("HH:mm"); }
         private int StampWidth(ChatRecord r)
         {
-            string label = StatusLabel(r), time = StampTime(r);
+            string label = StatusLabel(r), time = StampTime(r); bool glyph = StatusGlyph(r).Length > 0;
+            // 拖动边框时每帧都要重排全部消息；时间与状态文字只有少数几种，按字体与 DPI 缓存宽度，避免逐条重复测量。
+            if (!ReferenceEquals(stampFont, Theme.Small) || stampWidthDpi != DeviceDpi) { stampWidths.Clear(); stampFont = Theme.Small; stampWidthDpi = DeviceDpi; }
+            string key = label + "\u0001" + time + (glyph ? "\u0001g" : "");
+            int width; if (stampWidths.TryGetValue(key, out width)) return width;
             if (label.Length > 0)
-                return (time.Length > 0 ? TextRenderer.MeasureText(time, Theme.Small, Size.Empty, Tight).Width + Dp(7) : 0) + Dp(10) + TextRenderer.MeasureText(label, Theme.Small, Size.Empty, Tight).Width;
-            return TextRenderer.MeasureText(time, Theme.Small, Size.Empty, Tight).Width + (StatusGlyph(r).Length > 0 ? Dp(19) : 0);
+                width = (time.Length > 0 ? TextRenderer.MeasureText(time, Theme.Small, Size.Empty, Tight).Width + Dp(7) : 0) + Dp(10) + TextRenderer.MeasureText(label, Theme.Small, Size.Empty, Tight).Width;
+            else width = TextRenderer.MeasureText(time, Theme.Small, Size.Empty, Tight).Width + (glyph ? Dp(19) : 0);
+            if (stampWidths.Count >= 4096) stampWidths.Clear();
+            stampWidths[key] = width; return width;
         }
+        private readonly Dictionary<string, int> stampWidths = new Dictionary<string, int>();
+        private Font stampFont;
+        private int stampWidthDpi;
         private static string StatusLabel(ChatRecord r) { return r.Outgoing && (r.State ?? "").Contains("取消") ? "已取消发送" : ""; }
         // 状态图标只表达本机能确认的事实：时钟=等待 ACK，单勾=对方程序已收到（不是已读），红色感叹号=未确认送达。
         private static string StatusGlyph(ChatRecord r)

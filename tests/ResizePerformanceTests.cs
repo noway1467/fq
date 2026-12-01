@@ -151,6 +151,10 @@ namespace FeiqLight.Tests
                 } finally {Application.RemoveMessageFilter(filter);}
             });
             Run("聊天缩放保留阅读锚点、草稿和清晰终态背景",()=>{
+                // 与“停住鼠标补齐最后一帧”相同，泵消息期间丢弃真实桌面指针投递的移动；
+                // 否则拖动捕获中会混入真实光标位置，窗口瞬间缩到最小再弹回，锚点随之变化，结果取决于测试机光标和窗口落点。
+                var filter=new SyntheticDragFilter();Application.AddMessageFilter(filter);
+                try {
                 foreach(bool dark in new[]{false,true}) {
                     Theme.Configure(dark,"rose");LocalStore data=new LocalStore(Path.Combine(root,"reading-"+dark));
                     using(LanService node=new LanService(new AppSettings {Notifications=false,CloseToTray=false,ChatBackground="orbits"},24878,true,"reading"))using(MainForm main=new MainForm(node,data)) {
@@ -167,6 +171,7 @@ namespace FeiqLight.Tests
                         Render(main,"drag-final-"+dark);main.WindowState=FormWindowState.Maximized;Pump(30);main.WindowState=FormWindowState.Normal;Pump(30);main.ExitApplication();
                     }
                 }
+                } finally {Application.RemoveMessageFilter(filter);}
             });
             Console.WriteLine("RESIZE PERFORMANCE: "+passed+" passed, "+failed+" failed");return failed==0?0:1;
         }
