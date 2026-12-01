@@ -7,6 +7,7 @@ using System.Net.Sockets;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Threading;
+using System.Windows.Forms;
 using FeiqLight;
 
 internal static class StartupSmoke
@@ -32,6 +33,7 @@ internal static class StartupSmoke
     private static int Main(string[] args)
     {
         Console.OutputEncoding=Encoding.UTF8;
+        Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
         string executable=Path.GetFullPath(args[0]),data=Path.GetFullPath(args[1]);
         string root=Path.Combine(data,"startup-"+Guid.NewGuid().ToString("N").Substring(0,12));
         Process process=null,duplicate=null;
@@ -41,8 +43,22 @@ internal static class StartupSmoke
             int port=FeiqLight.Tests.LoopbackPorts.Chat();
             LocalStore store=new LocalStore(Path.Combine(root,"资料 with spaces"));
             AppSettings settings=new AppSettings { Port=port,Nickname="自启动真实烟测",CloseToTray=false,Notifications=false,ReceiveFolder=Path.Combine(root,"received") };
+            string oldExecutable=Path.Combine(root,"FeiQ-previous.exe");
+            File.Copy(args.Length>2?Path.GetFullPath(args[2]):executable,oldExecutable);
+            WindowsStartup oldStartup=new WindowsStartup(Path.Combine(root,"startup-links"),oldExecutable,store.Root,port,true);
+            settings.StartWithWindows=true;settings.DarkMode=true;settings.Accent="slate";settings.AutoReceiveFiles=false;settings.BatchFileLimit=321;settings.GuestLifetimeMinutes=180;
+            oldStartup.SaveSettings(store,store.LoadSettings(),settings);
+            File.Delete(oldExecutable);
             WindowsStartup startup=new WindowsStartup(Path.Combine(root,"startup-links"),executable,store.Root,port,true);
-            startup.SaveSettings(store,settings,new AppSettings { Port=port,Nickname=settings.Nickname,CloseToTray=false,Notifications=false,StartWithWindows=true,ReceiveFolder=settings.ReceiveFolder });
+            Require(!startup.IsEnabled,"迁移前快捷方式已经指向新包，夹具无效");
+            byte[] originalSettings=File.ReadAllBytes(Path.Combine(store.Root,"settings.json"));
+            using(LanService network=new LanService(store.LoadSettings(),port,true,"startup-upgrade"))
+            using(MainForm main=new MainForm(network,store,startup,true))
+            {
+                Require(startup.IsEnabled,"首次运行新版未自动迁移旧快捷方式");
+                Require(originalSettings.SequenceEqual(File.ReadAllBytes(Path.Combine(store.Root,"settings.json"))),"快捷方式迁移重写了原配置");
+            }
+            Console.WriteLine("PASS 升级自动迁移自启动：旧包已移除、链接指向新包、原配置字节不变");
             int originalPort=port;
             for(int launch=0;launch<2;launch++)
             {
@@ -71,6 +87,8 @@ internal static class StartupSmoke
                     Require(!process.HasExited,"重复启动影响了原实例");
                 }
                 Close(process);process.Dispose();process=null;duplicate.Dispose();duplicate=null;
+                AppSettings retained=store.LoadSettings();
+                Require(retained.StartWithWindows&&retained.DarkMode&&retained.Accent=="slate"&&!retained.AutoReceiveFiles&&retained.BatchFileLimit==321&&retained.GuestLifetimeMinutes==180,"新版启动后丢失原配置");
                 Console.WriteLine("PASS "+(launch==0?"真实快捷方式使用保存端口":"更换保存端口后兼容旧快捷方式参数")+"："+port);
             }
             startup.SetEnabled(false);Require(!File.Exists(startup.ShortcutPath),"关闭后启动项仍存在");

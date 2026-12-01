@@ -33,7 +33,7 @@ try {
     if(Test-Path -LiteralPath "$sandbox\test-results.txt") { Copy-Item -LiteralPath "$sandbox\test-results.txt" -Destination "$root\build\package-regression-results.txt" -Force }
     if ($testCode -ne 0) { throw '包内程序回归测试失败' }
     $startupTest = Join-Path $sandbox 'StartupSmoke.exe'
-    & $compiler /nologo /utf8output /warn:4 /warnaserror+ /target:exe "/out:$startupTest" "/r:$extracted" /r:System.dll /r:System.Core.dll "/win32manifest:$root\src\app.manifest" "$PSScriptRoot\LoopbackPorts.cs" "$PSScriptRoot\StartupSmoke.cs"
+    & $compiler /nologo /utf8output /warn:4 /warnaserror+ /target:exe "/out:$startupTest" "/r:$extracted" /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll "/win32manifest:$root\src\app.manifest" "$PSScriptRoot\LoopbackPorts.cs" "$PSScriptRoot\StartupSmoke.cs"
     if ($LASTEXITCODE -ne 0) { throw '自启动烟测入口编译失败' }
     & $startupTest $extracted (Join-Path $root 'build\test-data')
     if ($LASTEXITCODE -ne 0) { throw '包内 EXE 自启动烟测失败' }

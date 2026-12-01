@@ -26,6 +26,7 @@
 ## 使用
 
 1. 从 [GitHub Releases](https://github.com/noway1467/fq/releases) 下载对应包（Windows 需 .NET Framework 4.8，Android 需 8.0 及以上），更新直接覆盖安装即可保留配置与记录。
+   Windows 更新后先运行一次新 EXE，已开启的自启动和已安装的“发送到飞Q”入口会更新到新路径；Android 直接覆盖安装，不必卸载。
 2. 接入同一 Wi-Fi、以太网、热点或 USB 共享，Windows 运行 EXE、Android 点“连接”；首次连接新版设备在两端核对配对码后信任。
 3. 安卓开启 VPN 提示「广播受限」时，点右上角「＋」输入对方局域网 IPv4；顶栏可直达「传输任务」，会话列表下拉可刷新联系人。
 4. Windows 聊天输入框按 `Enter` 发送、`Shift+Enter` 换行，左下可添加表情和文件。拖入文件默认只加入待发附件；开启「拖入文件自动发送」后可连续拖入，每批独立排队，不会夹带草稿。

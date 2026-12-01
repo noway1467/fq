@@ -359,6 +359,7 @@ public sealed class MainForm : ModernWindow
         private bool exiting, started, automaticReceiving;
         private bool windowLoaded;
         private readonly WindowsStartup startup;
+        private string startupFailure;
         private bool startInTray;
         private int peersRefreshQueued;
         private readonly Timer windowSaveTimer = new Timer { Interval = 500 };
@@ -450,6 +451,12 @@ public sealed class MainForm : ModernWindow
             {
                 mainHotkeyFailure = SetMainWindowHotkey((Keys)network.Settings.MainWindowHotkey);
                 if (mainHotkeyFailure != null) status.Text = mainHotkeyFailure;
+            }
+            if (startup != null && network.Settings.StartWithWindows)
+            {
+                // 交付 EXE 带版本号；用户原来开启过自启动时，首次运行新版就迁移快捷方式，不能等再次保存设置。
+                try { startup.SetEnabled(true); }
+                catch (Exception error) { startupFailure = "开机自启动更新失败：" + error.Message; status.Text = startupFailure; }
             }
         }
         private void SystemThemeChanged(object sender, Microsoft.Win32.UserPreferenceChangedEventArgs e) { Ui(ApplySystemTheme); }
@@ -967,7 +974,7 @@ public sealed class MainForm : ModernWindow
             contacts.EmptyHint = searching ? "换个昵称、备注或消息关键词试试" : "同一局域网内启动飞Q的设备会自动出现";
             contacts.SetItems(rows); foreach(ChatForm chat in chats.Values)if(!chat.IsDisposed)chat.RefreshPeer();
             NotifyTransfersChanged();
-            if (started && persisted && refresh.Enabled) status.Text = mainHotkeyFailure ?? (all.Count(p => p.Online) + " 人在线 · " + contacts.Items.Count + " 个会话");
+            if (started && persisted && refresh.Enabled) status.Text = startupFailure ?? mainHotkeyFailure ?? (all.Count(p => p.Online) + " 人在线 · " + contacts.Items.Count + " 个会话");
         }
         internal void ShowConversationMenu(Peer peer)
         {
@@ -1034,7 +1041,7 @@ public sealed class MainForm : ModernWindow
                 if (IsDisposed || Disposing || exiting) return;
                 RefreshPeers();
                 // 联系人快照未变时也结束刷新提示，但保留期间出现的实际错误。
-                if (status.Text == "正在刷新") status.Text = mainHotkeyFailure ?? (network.Peers.Count(p => !p.Hidden && p.Online) + " 人在线 · " + contacts.Items.Count + " 个会话");
+                if (status.Text == "正在刷新") status.Text = startupFailure ?? mainHotkeyFailure ?? (network.Peers.Count(p => !p.Hidden && p.Online) + " 人在线 · " + contacts.Items.Count + " 个会话");
             }
             catch (Exception e) { if (!IsDisposed && !Disposing && !exiting) status.Text = "刷新失败：" + e.Message; }
             finally { if (!IsDisposed && !Disposing) refresh.Enabled = true; }
@@ -1051,8 +1058,8 @@ public sealed class MainForm : ModernWindow
         }
         internal void OpenSettings(SettingsPage page = SettingsPage.General)
         {
-            bool enabled = false, startupAvailable = startup != null;
-            try { enabled = startup != null && startup.IsEnabled; }
+            bool enabled = network.Settings.StartWithWindows, startupAvailable = startup != null;
+            try { enabled = enabled || startup != null && startup.IsEnabled; }
             catch (Exception e) { startupAvailable = false; status.Text = "启动项读取失败，其他设置仍可保存：" + e.Message; }
             bool restoreFront = Visible && WindowState != FormWindowState.Minimized;
             AppSettings previous = network.Settings;
@@ -1083,7 +1090,7 @@ public sealed class MainForm : ModernWindow
             next.DeviceId = previous.DeviceId;
             try
             {
-                if (startupAvailable) startup.SaveSettings(store, previous, next);
+                if (startupAvailable) { startup.SaveSettings(store, previous, next); startupFailure = null; }
                 else store.SaveSettings(next);
                 network.Settings = next;
                 bool nextDark = next.FollowSystemTheme ? Theme.SystemDark : next.DarkMode;

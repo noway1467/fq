@@ -74,6 +74,11 @@ namespace FeiqLight
                             }
                             main.NetworkStarted();
                             main.Shown += delegate { main.NetworkStarted(); };
+                            if (!loopback)
+                            {
+                                try { WindowsShare.Install(Environment.GetFolderPath(Environment.SpecialFolder.SendTo), Application.ExecutablePath, store.Root, port, true); }
+                                catch (Exception error) { main.FileReceiveStatus("发送到入口更新失败：" + error.Message); }
+                            }
                             Application.Run(main);
                         }
                         instance.ReleaseMutex();

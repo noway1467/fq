@@ -383,6 +383,64 @@ namespace FeiqLight.Tests
                 Check(dialog.Value != null && dialog.Value.MainWindowHotkey == 0, "损坏的快捷键阻止保存其他设置");
             }
         }
+        private static void StartupUpgradeEdges()
+        {
+            string folder = Path.Combine(root, "startup-upgrade"), links = Path.Combine(folder, "links");
+            var store = new LocalStore(Path.Combine(folder, "profile"));
+            var settings = new AppSettings { CloseToTray = false, Notifications = false, StartWithWindows = true, ReceiveFolder = Path.Combine(folder, "received"), DarkMode = true, Accent = "slate", GuestLifetimeMinutes = 120 };
+            Directory.CreateDirectory(links); store.SaveSettings(settings);
+            var startup = new WindowsStartup(links, Application.ExecutablePath, store.Root, 35493, true);
+            byte[] foreign = System.Text.Encoding.UTF8.GetBytes("外部同名快捷方式");
+            File.WriteAllBytes(startup.ShortcutPath, foreign);
+            using (var network = new LanService(settings, 35493, true, "startup-upgrade"))
+            using (var main = new MainForm(network, store, startup))
+            {
+                main.Show(); main.NetworkStarted(); Application.DoEvents();
+                Check(((Label)Field(main, "status")).Text.Contains("开机自启动更新失败"), "迁移失败被在线状态覆盖");
+                Check(File.ReadAllBytes(startup.ShortcutPath).SequenceEqual(foreign), "覆盖外部启动项");
+                bool displayed = false;
+                using (var timer = new Timer { Interval = 50 })
+                {
+                    timer.Tick += delegate {
+                        var dialog = Application.OpenForms.OfType<SettingsDialog>().FirstOrDefault();
+                        if (dialog == null) return;
+                        timer.Stop(); displayed = All(dialog).OfType<ToggleSwitch>().Single(control => control.AccessibleName == "开机自启动").Checked;
+                        dialog.DialogResult = DialogResult.Cancel;
+                    };
+                    timer.Start(); main.OpenSettings();
+                }
+                Check(displayed && store.LoadSettings().StartWithWindows, "迁移失败丢失原开启意愿");
+                main.ExitApplication();
+            }
+            File.Delete(startup.ShortcutPath);
+            settings.StartWithWindows = false;
+            using (var network = new LanService(settings, 35493, true, "startup-disabled"))
+            using (var main = new MainForm(network, store, startup))
+                Check(!File.Exists(startup.ShortcutPath), "原来关闭却自动创建了启动项");
+            string sends = Directory.CreateDirectory(Path.Combine(folder, "send-to")).FullName;
+            string oldExe = Path.Combine(folder, "FeiQ-old.exe"), newExe = Application.ExecutablePath;
+            File.Copy(newExe, oldExe);
+            WindowsShare.Install(sends, newExe, store.Root, 35493, true);
+            string sendLink = Path.Combine(sends, "飞Q.lnk");
+            Check(!File.Exists(sendLink), "未安装发送到入口却自动创建");
+            WindowsShare.Install(sends, oldExe, store.Root, 35493);
+            File.Delete(oldExe);
+            WindowsShare.Install(sends, newExe, store.Root, 35494, true);
+            object shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", true)), link = null;
+            try
+            {
+                link = shell.GetType().InvokeMember("CreateShortcut", BindingFlags.InvokeMethod, null, shell, new object[] { sendLink });
+                string target = (string)link.GetType().InvokeMember("TargetPath", BindingFlags.GetProperty, null, link, null);
+                string arguments = (string)link.GetType().InvokeMember("Arguments", BindingFlags.GetProperty, null, link, null);
+                Check(String.Equals(target, newExe, StringComparison.OrdinalIgnoreCase) && arguments.EndsWith("--port 35494 --send"), "发送到未迁移路径/端口");
+            }
+            finally { if (link != null) Marshal.FinalReleaseComObject(link); Marshal.FinalReleaseComObject(shell); }
+            byte[] migrated = File.ReadAllBytes(sendLink);
+            WindowsShare.Install(sends, newExe, Path.Combine(folder, "other-profile"), 35495, true);
+            Check(migrated.SequenceEqual(File.ReadAllBytes(sendLink)), "迁移覆盖了其他资料目录的入口");
+            WindowsShare.Install(sends, newExe, store.Root, 35494, true);
+            Check(migrated.SequenceEqual(File.ReadAllBytes(sendLink)), "重复启动不必要地重写快捷方式");
+        }
         [STAThread] public static int Main(string[] args)
         {
             root = Path.GetFullPath(args[0]); output = Path.GetFullPath(args[1]); Directory.CreateDirectory(root); Directory.CreateDirectory(output);
@@ -393,6 +451,7 @@ namespace FeiqLight.Tests
             Run("主窗口快捷键与诊断默认值", MainHotkeyRegression);
             Run("关联菜单首次位置", RelatedMenuPlacement);
             Run("快捷键真实录入、启动冲突与保存回滚", MainHotkeyEdges);
+            Run("升级自启动与发送到入口保护", StartupUpgradeEdges);
             Run("准备头像、取消热区和手动重发边界",()=>{
                 var failedRecord=new ChatRecord{Outgoing=true,State="发送失败"};Check(failedRecord.CanRetryManually,"发送失败没有手动重发入口");
                 failedRecord.State="已取消发送";Check(!failedRecord.CanRetryManually,"取消消息不应显示重发入口");

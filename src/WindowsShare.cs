@@ -24,14 +24,27 @@ namespace FeiqLight
             try{if(new FileInfo(path).Length>16*1024*1024)throw new IOException("分享列表过大。");string[] files=new JavaScriptSerializer{MaxJsonLength=16*1024*1024}.Deserialize<string[]>(File.ReadAllText(path,Encoding.UTF8));if(files==null||files.Length>AppSettings.MaxFileLimit||files.Any(p=>!Path.IsPathRooted(p)))throw new IOException("分享列表无效。");return files;}
             finally{File.Delete(path);}
         }
-        internal static void Install(string folder,string executable,string root,int port)
+        internal static void Install(string folder,string executable,string root,int port,bool updateExisting=false)
         {
             string path=Path.Combine(folder,"飞Q.lnk");object shell=null,link=null;
+            if(updateExisting&&!File.Exists(path))return;
+            string profileArgument="--profile \""+Path.GetFullPath(root).TrimEnd('\\')+"\"";
+            string arguments=profileArgument+" --port "+port+" --send";
             try {
                 shell=Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell",true));link=shell.GetType().InvokeMember("CreateShortcut",BindingFlags.InvokeMethod,null,shell,new object[]{path});
-                if(File.Exists(path)&&!Object.Equals(link.GetType().InvokeMember("Description",BindingFlags.GetProperty,null,link,null),"FeiqLight system share"))throw new IOException("同名快捷方式不属于飞Q，未覆盖。");
+                Func<string,string> get=name=>(string)link.GetType().InvokeMember(name,BindingFlags.GetProperty,null,link,null);
+                if(File.Exists(path)&&get("Description")!="FeiqLight system share") {
+                    if(updateExisting)return;
+                    throw new IOException("同名快捷方式不属于飞Q，未覆盖。");
+                }
+                if(updateExisting) {
+                    // 发送到入口由用户主动安装；升级只迁移同一资料目录已有的入口，不抢占其他实例。
+                    string previousArguments=get("Arguments");
+                    if(!previousArguments.StartsWith(profileArgument+" --port ",StringComparison.OrdinalIgnoreCase)||!previousArguments.EndsWith(" --send",StringComparison.Ordinal))return;
+                    if(String.Equals(get("TargetPath"),Path.GetFullPath(executable),StringComparison.OrdinalIgnoreCase)&&previousArguments==arguments)return;
+                }
                 Action<string,string> set=(name,value)=>link.GetType().InvokeMember(name,BindingFlags.SetProperty,null,link,new object[]{value});
-                set("TargetPath",Path.GetFullPath(executable));set("Arguments","--profile \""+Path.GetFullPath(root).TrimEnd('\\')+"\" --port "+port+" --send");set("Description","FeiqLight system share");link.GetType().InvokeMember("Save",BindingFlags.InvokeMethod,null,link,null);
+                set("TargetPath",Path.GetFullPath(executable));set("Arguments",arguments);set("Description","FeiqLight system share");link.GetType().InvokeMember("Save",BindingFlags.InvokeMethod,null,link,null);
             }finally{if(link!=null)Marshal.FinalReleaseComObject(link);if(shell!=null)Marshal.FinalReleaseComObject(shell);}
         }
     }
