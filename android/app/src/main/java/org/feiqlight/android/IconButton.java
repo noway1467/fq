@@ -35,6 +35,11 @@ final class IconButton extends View {
         else if(kind.equals("search")) { canvas.drawCircle(10,10,6,p);canvas.drawLine(14.5f,14.5f,21,21,p); }
         else if(kind.equals("close")) { canvas.drawLine(5,5,19,19,p); canvas.drawLine(19,5,5,19,p); }
         else if(kind.equals("add")) { canvas.drawLine(12,3,12,21,p); canvas.drawLine(3,12,21,12,p); }
+        else if(kind.equals("link")) {
+            canvas.rotate(-45,12,12);
+            canvas.drawRoundRect(2.5f,8.8f,13,15.2f,3.2f,3.2f,p);
+            canvas.drawRoundRect(11,8.8f,21.5f,15.2f,3.2f,3.2f,p);
+        }
         else if(kind.equals("back")) {
             path.moveTo(12,4);
             path.lineTo(4,12);

@@ -19,12 +19,13 @@ namespace FeiqLight.Tests
     {
         private static string root,output;
         private static int passed,failed;
+        private static bool headerOnly;
         [DllImport("user32.dll")] private static extern bool PrintWindow(IntPtr window,IntPtr dc,uint flags);
         [DllImport("kernel32.dll",CharSet=CharSet.Unicode,SetLastError=true)]
         [return:MarshalAs(UnmanagedType.I1)] private static extern bool CreateSymbolicLink(string link,string target,int flags);
         private static void SaveSnapshot(Form form,string name){form.Refresh();Application.DoEvents();Thread.Sleep(80);using(var image=new Bitmap(form.Width,form.Height)){using(Graphics g=Graphics.FromImage(image)){IntPtr dc=g.GetHdc();try{Check(PrintWindow(form.Handle,dc,2),"窗口渲染失败："+name);}finally{g.ReleaseHdc(dc);}}image.Save(Path.Combine(output,name+".png"),System.Drawing.Imaging.ImageFormat.Png);}}
         private static void Check(bool value,string message){if(!value)throw new Exception(message);}
-        private static void Run(string name,Action test){try{test();passed++;Console.WriteLine("PASS "+name);}catch(Exception e){failed++;Console.WriteLine("FAIL "+name+" "+e);}}
+        private static void Run(string name,Action test){if(headerOnly&&!name.StartsWith("聊天顶部"))return;try{test();passed++;Console.WriteLine("PASS "+name);}catch(Exception e){failed++;Console.WriteLine("FAIL "+name+" "+e);}}
         private static int FreePort() { return FeiqLight.Tests.LoopbackPorts.Chat(); }
         private static void Wait(Func<bool> condition,string message){for(int i=0;i<800;i++){if(condition())return;Thread.Sleep(10);}throw new Exception(message);}
         private sealed class Reply
@@ -551,6 +552,7 @@ namespace FeiqLight.Tests
             // 使 await 之后的界面代码落到线程池。固定安装一份，保持与正式程序相同的线程模型。
             
             root=Path.GetFullPath(args[0]);output=Path.GetFullPath(args[1]);Directory.CreateDirectory(root);Directory.CreateDirectory(output);
+            headerOnly = args.Length > 2 && args[2] == "chat-header";
             if (args.Length > 2 && args[2] == "local-files")
             {
                 Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException); Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false); WindowsFormsSynchronizationContext.AutoInstall = false; SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
@@ -865,19 +867,43 @@ namespace FeiqLight.Tests
                     using(var network=new LanService(settings,FreePort(),true,"chat-transfer"))using(var main=new MainForm(network,store))
                     {
                         main.Show();main.OpenChat(network.Peers.Single());ChatForm chat=main.ActiveChat;Application.DoEvents();
-                        string[] names={"传输任务","聊天记录","会话菜单"};Button[] buttons=names.Select(name=>Controls(chat).OfType<Button>().Single(button=>button.AccessibleName==name)).ToArray();
-                        TableLayoutPanel head=Field<TableLayoutPanel>(chat,"head");Check(head.ColumnCount==5,"顶部栏列数未更新");Check(!Controls(chat).Any(control=>control.AccessibleName=="收到的文件"||control.AccessibleName=="收到的文件列表"),"聊天页仍保留收到文件按钮或抽屉");
+                        string[] names={"临时浏览器传输","传输任务","聊天记录","会话菜单"};Button[] buttons=names.Select(name=>Controls(chat).OfType<Button>().Single(button=>button.AccessibleName==name)).ToArray();
+                        TableLayoutPanel head=Field<TableLayoutPanel>(chat,"head");Check(head.ColumnCount==6,"顶部栏列数未更新");Check(!Controls(chat).Any(control=>control.AccessibleName=="收到的文件"||control.AccessibleName=="收到的文件列表"),"聊天页仍保留收到文件按钮或抽屉");
                         for(int i=0;i<buttons.Length;i++){Check(head.GetColumn(buttons[i])==i+2,"顶部按钮顺序错误");Check(Field<ToolTip>(chat,"headTips").GetToolTip(buttons[i])==names[i],"顶部按钮缺少提示");}
-                        Check(((RoundedButton)buttons[0]).Glyph=="transfer"&&Theme.MenuGlyph("传输任务…")=="transfer"&&Theme.MenuGlyph("临时浏览器传输…")=="link","传输或访客菜单图标未匹配");
+                        Check(((RoundedButton)buttons[0]).Glyph=="link"&&((RoundedButton)buttons[1]).Glyph=="transfer"&&Theme.MenuGlyph("传输任务…")=="transfer"&&Theme.MenuGlyph("临时浏览器传输…")=="link","传输或访客菜单图标未匹配");
                         foreach(int width in new[]{1120,720})
                         {
                             main.ClientSize=new Size(width,680);Application.DoEvents();
                             foreach(Button button in buttons)Check(button.Visible&&button.Width>0&&head.ClientRectangle.Contains(button.Bounds),"窄窗顶部按钮溢出或隐藏："+button.AccessibleName);
                             using(var image=new Bitmap(head.Width,head.Height)){head.DrawToBitmap(image,new Rectangle(Point.Empty,head.Size));image.Save(Path.Combine(output,"chat-header-"+(dark?"dark":"light")+"-"+width+".png"));}
                         }
-                        buttons[0].PerformClick();Application.DoEvents();TransferWindow window=Field<TransferWindow>(main,"transferWindow");Check(window!=null&&window.Visible,"聊天传输按钮未打开任务窗口");
-                        window.WindowState=FormWindowState.Minimized;buttons[0].PerformClick();Check(Object.ReferenceEquals(window,Field<TransferWindow>(main,"transferWindow"))&&window.WindowState==FormWindowState.Normal,"重复点击未恢复已有传输窗口");
-                        window.Close();main.ExitApplication();
+                        buttons[0].PerformClick();Application.DoEvents();GuestWindow guest=Field<GuestWindow>(main,"guestWindow");Check(guest!=null&&guest.Visible,"临时浏览器入口未打开");
+                        object picker=Field<object>(guest,"addressPicker");
+                        picker.GetType().GetMethod("SetItems",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(picker,new object[]{new[]{"127.0.0.1","127.0.0.2"}});
+                        Rectangle addressBounds=Rectangle.Empty;
+                        for(int attempt=0;attempt<2;attempt++){
+                            picker.GetType().GetMethod("OpenMenu",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(picker,null);Application.DoEvents();
+                            ContextMenuStrip addressMenu=Field<ContextMenuStrip>(picker,"menu");Check(addressMenu.Visible,"地址菜单未打开");
+                            if(attempt==0)addressBounds=addressMenu.Bounds;else Check(addressBounds==addressMenu.Bounds,"地址菜单首次位置不一致");addressMenu.Close();
+                        }
+                        guest.Hide();
+                        string saved=Path.Combine(store.Root,"菜单文件.txt");File.WriteAllText(saved,"内容");
+                        main.TrackTransfer(new ChatRecord{PeerId=network.Peers.Single().Id,Packet=1234,Sender="菜单测试",Time=DateTime.Now,Transfers=new[]{new FileTransferState{Id=1,Name="菜单文件.txt",Size=6,Status="已保存",LocalPath=saved}}});
+                        buttons[1].PerformClick();Application.DoEvents();TransferWindow window=Field<TransferWindow>(main,"transferWindow");Check(window!=null&&window.Visible,"聊天传输按钮未打开任务窗口");
+                        window.WindowState=FormWindowState.Minimized;buttons[1].PerformClick();Check(Object.ReferenceEquals(window,Field<TransferWindow>(main,"transferWindow"))&&window.WindowState==FormWindowState.Normal,"重复点击未恢复已有传输窗口");
+                        Rectangle actionBounds=Rectangle.Empty;
+                        for(int attempt=0;attempt<2;attempt++){
+                            typeof(TransferWindow).GetMethod("ShowActions",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(window,null);Application.DoEvents();
+                            ContextMenuStrip actions=Field<ContextMenuStrip>(window,"menu");Check(actions.Visible,"传输操作菜单未打开");
+                            if(attempt==0)actionBounds=actions.Bounds;else Check(actionBounds==actions.Bounds,"传输操作菜单首次位置不一致");actions.Close();
+                        }
+                        window.Close();main.CloseChat(chat);Application.DoEvents();
+                        Panel home=Field<Panel>(main,"homeHeader");Check(home.Visible,"关闭聊天后主页入口丢失");
+                        Button homeGuest=home.Controls.OfType<Button>().Single(button=>button.AccessibleName=="临时浏览器传输"),homeTransfers=home.Controls.OfType<Button>().Single(button=>button.AccessibleName=="传输任务");
+                        Check(homeGuest.Right<=homeTransfers.Left,"主页临时传输入口不在任务左边");homeGuest.PerformClick();Check(guest.Visible,"空会话主页入口失效");guest.Hide();
+                        Controls(main).OfType<Button>().Single(button=>button.AccessibleName=="菜单").PerformClick();ContextMenuStrip mainMenu=Field<ContextMenuStrip>(main,"mainMenu");
+                        Check(!mainMenu.Items.Cast<ToolStripItem>().Any(item=>item.Text.StartsWith("临时浏览器传输")||item.Text.StartsWith("连接诊断")),"侧栏仍有已移除入口");mainMenu.Close();
+                        SaveSnapshot(main,"home-header-"+(dark?"dark":"light"));main.ExitApplication();
                     }
                 }
             });

@@ -439,6 +439,11 @@ public final class MainActivity extends Activity implements ChatService.Observer
         subtitle.setSingleLine();
         subtitle.setEllipsize(TextUtils.TruncateAt.END);
         headings.addView(title); headings.addView(subtitle); toolbar.addView(headings,weight());
+        if(selected.isEmpty()) {
+            IconButton guest=new IconButton(this,"link","临时浏览器传输",MUTED);
+            toolbar.addView(guest,new LinearLayout.LayoutParams(dp(48),dp(48)));
+            guest.setOnClickListener(v->showGuest());
+        }
         // 主页与聊天页顶栏都有传输任务入口：主页默认「全部」，聊天页默认当前联系人。
         IconButton transfers=new IconButton(this,"transfer","传输任务",MUTED);
         toolbar.addView(transfers,new LinearLayout.LayoutParams(dp(48),dp(48)));
@@ -1650,12 +1655,11 @@ public final class MainActivity extends Activity implements ChatService.Observer
             if(lastRemote.getBooleanExtra("phone",false))openPhone(remembered);else openTools(remembered,true);
         });
         // 传输任务已移到主页顶栏；刷新改为会话列表下拉，菜单不再重复提供。
-        String[] labels={"临时浏览器传输","添加联系人","共享本机文件夹","允许控制本机","已移除的联系人","设置","关于",service!=null&&
+        String[] labels={"添加联系人","共享本机文件夹","允许控制本机","已移除的联系人","设置","关于",service!=null&&
                 service.canDisconnect()?"断开":"连接"};
         for(String label:labels) {
             fileAction(options,dialog,label,()->{
-                if(label.equals("临时浏览器传输"))showGuest();
-                else if(label.equals("允许控制本机"))startActivity(new Intent(this,PhoneRemoteActivity.class));
+                if(label.equals("允许控制本机"))startActivity(new Intent(this,PhoneRemoteActivity.class));
                 else if(label.equals("共享本机文件夹")) sharing();
                 else if(label.equals("已移除的联系人")) hiddenConversations();
                 else if(label.equals("设置")) settings();

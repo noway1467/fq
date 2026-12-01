@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
 namespace FeiqLight
@@ -33,7 +34,80 @@ public sealed class MainForm : ModernWindow
         private readonly Label status = Theme.Label("连接中", Theme.Small, Theme.Muted);
         private readonly RoundedButton refresh;
         private readonly ChatHost chatHost = new ChatHost { Dock = DockStyle.Fill, BackColor = Theme.Wallpaper };
+        private readonly Panel homeHeader = new Panel { Dock = DockStyle.Top, Height = 74, Padding = new Padding(16, 8, 12, 8), BackColor = Theme.Surface };
+        private readonly ToolTip homeTips = new ToolTip();
         private readonly NotifyIcon tray;
+        private Keys registeredMainHotkey;
+        private string mainHotkeyFailure;
+        private int mainHotkeyId = 942;
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool UnregisterHotKey(IntPtr window, int id);
+        internal static bool ValidMainWindowHotkey(Keys keys)
+        {
+            if (keys == Keys.None) return true;
+            Keys key = keys & Keys.KeyCode;
+            return (keys & ~(Keys.KeyCode | Keys.Control | Keys.Alt | Keys.Shift)) == 0 &&
+                (keys & (Keys.Control | Keys.Alt)) != 0 && Enum.IsDefined(typeof(Keys), key) &&
+                key >= Keys.Back && (int)key <= 254 && key != Keys.ShiftKey && key != Keys.ControlKey && key != Keys.Menu &&
+                key != Keys.LShiftKey && key != Keys.RShiftKey && key != Keys.LControlKey && key != Keys.RControlKey &&
+                key != Keys.LMenu && key != Keys.RMenu && key != Keys.LWin && key != Keys.RWin &&
+                key != Keys.F12 && key != Keys.ProcessKey && key != Keys.Packet &&
+                !(key == Keys.Delete && (keys & (Keys.Control | Keys.Alt)) == (Keys.Control | Keys.Alt));
+        }
+        internal string SetMainWindowHotkey(Keys keys)
+        {
+            if (!ValidMainWindowHotkey(keys)) return "快捷键须包含 Ctrl 或 Alt；不可使用 F12 或 Ctrl+Alt+Delete";
+            if (keys == registeredMainHotkey) { mainHotkeyFailure = null; return null; }
+            int nextId = mainHotkeyId == 942 ? 943 : 942;
+            uint modifiers = 0x4000;
+            if ((keys & Keys.Alt) != 0) modifiers |= 1;
+            if ((keys & Keys.Control) != 0) modifiers |= 2;
+            if ((keys & Keys.Shift) != 0) modifiers |= 4;
+            if (keys != Keys.None && !RegisterHotKey(Handle, nextId, modifiers, (uint)(keys & Keys.KeyCode)))
+            {
+                int error = Marshal.GetLastWin32Error();
+                return error == 1409 ? "快捷键已被其他程序占用，请更换组合键" : "快捷键注册失败（Windows 错误 " + error + "）";
+            }
+            // 先取得新组合，再释放旧组合，注册冲突不会丢失原来的快捷键。
+            if (registeredMainHotkey != Keys.None && !UnregisterHotKey(Handle, mainHotkeyId))
+            {
+                int error = Marshal.GetLastWin32Error();
+                if (keys != Keys.None) UnregisterHotKey(Handle, nextId);
+                return "原快捷键释放失败（Windows 错误 " + error + "）";
+            }
+            registeredMainHotkey = keys;
+            mainHotkeyFailure = null;
+            mainHotkeyId = nextId;
+            return null;
+        }
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            if (network != null)
+            {
+                mainHotkeyFailure = SetMainWindowHotkey((Keys)network.Settings.MainWindowHotkey);
+                if (mainHotkeyFailure != null) status.Text = mainHotkeyFailure;
+            }
+        }
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            if (registeredMainHotkey != Keys.None) UnregisterHotKey(Handle, mainHotkeyId);
+            registeredMainHotkey = Keys.None;
+            base.OnHandleDestroyed(e);
+        }
+        protected override void WndProc(ref Message message)
+        {
+            if (message.Msg == 0x0312 && message.WParam.ToInt32() == mainHotkeyId && registeredMainHotkey != Keys.None)
+            {
+                Restore();
+                if (ActiveChat != null && Enabled) ActiveChat.FocusEditor();
+                message.Result = IntPtr.Zero;
+                return;
+            }
+            base.WndProc(ref message);
+        }
         private readonly TabStrip tabs = new TabStrip { Dock = DockStyle.Fill, Padding = new Padding(14, 0, 8, 0), Margin = Padding.Empty };
         private ContextMenuStrip mainMenu, conversationMenu;
         private ToolStripMenuItem nightItem;
@@ -48,7 +122,7 @@ public sealed class MainForm : ModernWindow
             var file=new FileTransferState { Id=0,Name=name,Size=new FileInfo(path).Length,Percent=100,Status="已保存",LocalPath=path };
             TrySave(new ChatRecord { Packet=++guestPacket,PeerId="browser-guests",Sender="浏览器访客",Time=DateTime.Now,Text="[文件] "+name,State="已保存",HasAttachments=true,AttachmentNames=new[]{name},LocalFiles=new[]{path},Transfers=new[]{file} });
         }
-        private void OpenGuest()
+        internal void OpenGuest()
         {
             try
             {
@@ -351,6 +425,14 @@ public sealed class MainForm : ModernWindow
             RoundedButton settings = (RoundedButton)Theme.IconButton("settings", "设置", delegate { OpenSettings(); }, false); settings.PlainHover = true; settings.Dock = DockStyle.Right; settings.Size = new Size(40, 40); settings.Margin = new Padding(0, 0, 4, 0); footer.Controls.Add(settings);
             sidebar.Controls.Add(footer, 0, 3);
             chatHost.Hint = "选择联系人开始聊天";
+            Button homeTransfers = Theme.IconButton("transfer", "传输任务", delegate { OpenTransfers(); }, false);
+            Button homeGuest = Theme.IconButton("link", "临时浏览器传输", delegate { OpenGuest(); }, false);
+            foreach (Button button in new[] { homeGuest, homeTransfers })
+            {
+                button.Dock = DockStyle.Right; button.Width = 44; button.Margin = Padding.Empty;
+                homeHeader.Controls.Add(button); homeTips.SetToolTip(button, button.AccessibleName);
+            }
+            chatHost.Controls.Add(homeHeader);
             tray = new NotifyIcon { Icon = Theme.TrayIcon, Text = "飞Q", Visible = true };
             ContextMenuStrip trayMenu = Theme.Menu(120); trayMenu.Items.Add("打开", null, delegate { Restore(); }); trayMenu.Items.Add("设置", null, delegate { OpenSettings(); }); trayMenu.Items.Add("退出", null, delegate { Ui(ExitApplication); }); tray.ContextMenuStrip = trayMenu;
             // NotifyIcon 在 Opening 之前按菜单当前尺寸计算弹出位置，先排好版，首次右键也从鼠标处向上展开。
@@ -363,6 +445,12 @@ public sealed class MainForm : ModernWindow
             shareTimer.Tick+=delegate {if(!started||!network.Peers.Any(p=>p.Online))return;try{string[] files=WindowsShare.Take(store.Root);if(files==null)return;Show();WindowState=FormWindowState.Normal;Activate();using(ForwardDialog dialog=new ForwardDialog(network.Peers.Where(p=>p.Online).ToArray(),files.Length))if(dialog.ShowDialog(this)==DialogResult.OK){OpenChat(dialog.Target);ActiveChat.QueueSharedFiles(files);}}catch(Exception e){OnError("系统分享未完成："+e.Message);}};shareTimer.Start();
             Theme.Changed += ApplyWallpaper;
             Microsoft.Win32.SystemEvents.UserPreferenceChanged += SystemThemeChanged;
+            // ModernWindow 可能在基类构造时创建句柄，此时 network 尚未赋值。
+            if (IsHandleCreated)
+            {
+                mainHotkeyFailure = SetMainWindowHotkey((Keys)network.Settings.MainWindowHotkey);
+                if (mainHotkeyFailure != null) status.Text = mainHotkeyFailure;
+            }
         }
         private void SystemThemeChanged(object sender, Microsoft.Win32.UserPreferenceChangedEventArgs e) { Ui(ApplySystemTheme); }
         private void ApplySystemTheme() {
@@ -838,6 +926,7 @@ public sealed class MainForm : ModernWindow
         {
             peer.Hidden=false; ChatForm chat = GetOrCreateChat(peer);
             if (ActiveChat != null && ActiveChat != chat) { ActiveChat.SaveDraft(); ActiveChat.Hide(); } ActiveChat = chat;
+            homeHeader.Hide();
             chat.RefreshPeer(); chat.Show(); chat.BringToFront(); chat.FocusEditor(); unread.Remove(peer.Id); contacts.SelectedId = peer.Id; chatHost.Invalidate(); RefreshPeers(); contacts.Invalidate();
             chat.RefreshLocalFilesAsync();
         }
@@ -860,7 +949,7 @@ public sealed class MainForm : ModernWindow
             catch (Exception e) { FileReceiveStatus("自动接收失败：" + e.GetBaseException().Message); }
             finally { automaticReceiving = false; }
         }
-        internal void CloseChat(ChatForm chat) { chat.SaveDraft(); chat.Hide(); if (ActiveChat == chat) { ActiveChat = null; contacts.SelectedId = null; chatHost.Invalidate(); contacts.Invalidate(); } }
+        internal void CloseChat(ChatForm chat) { chat.SaveDraft(); chat.Hide(); if (ActiveChat == chat) { ActiveChat = null; homeHeader.Show(); contacts.SelectedId = null; chatHost.Invalidate(); contacts.Invalidate(); } }
         private void RefreshFilters() { tabs.Active = filter; for (int i = 0; i < filters.Count; i++) { filters[i].Active = i == filter; filters[i].Invalidate(); } }
         private void RefreshPeers()
         {
@@ -878,7 +967,7 @@ public sealed class MainForm : ModernWindow
             contacts.EmptyHint = searching ? "换个昵称、备注或消息关键词试试" : "同一局域网内启动飞Q的设备会自动出现";
             contacts.SetItems(rows); foreach(ChatForm chat in chats.Values)if(!chat.IsDisposed)chat.RefreshPeer();
             NotifyTransfersChanged();
-            if (started && persisted && refresh.Enabled) status.Text = all.Count(p => p.Online) + " 人在线 · " + contacts.Items.Count + " 个会话";
+            if (started && persisted && refresh.Enabled) status.Text = mainHotkeyFailure ?? (all.Count(p => p.Online) + " 人在线 · " + contacts.Items.Count + " 个会话");
         }
         internal void ShowConversationMenu(Peer peer)
         {
@@ -901,6 +990,7 @@ public sealed class MainForm : ModernWindow
             });
             conversationMenu.Items.Add("清空聊天记录…",null,delegate { DeleteConversation(peer,true); });
             conversationMenu.Items.Add("删除联系人…",null,delegate { DeleteConversation(peer,false); });
+            Theme.StyleMenu(conversationMenu); conversationMenu.PerformLayout();
             conversationMenu.Show(Cursor.Position);
         }
         private void EditConversation(Peer peer)
@@ -944,7 +1034,7 @@ public sealed class MainForm : ModernWindow
                 if (IsDisposed || Disposing || exiting) return;
                 RefreshPeers();
                 // 联系人快照未变时也结束刷新提示，但保留期间出现的实际错误。
-                if (status.Text == "正在刷新") status.Text = network.Peers.Count(p => !p.Hidden && p.Online) + " 人在线 · " + contacts.Items.Count + " 个会话";
+                if (status.Text == "正在刷新") status.Text = mainHotkeyFailure ?? (network.Peers.Count(p => !p.Hidden && p.Online) + " 人在线 · " + contacts.Items.Count + " 个会话");
             }
             catch (Exception e) { if (!IsDisposed && !Disposing && !exiting) status.Text = "刷新失败：" + e.Message; }
             finally { if (!IsDisposed && !Disposing) refresh.Enabled = true; }
@@ -967,10 +1057,16 @@ public sealed class MainForm : ModernWindow
             bool restoreFront = Visible && WindowState != FormWindowState.Minimized;
             AppSettings previous = network.Settings;
             AppSettings next = null;
-            using (SettingsDialog dialog = new SettingsDialog(previous, store.Root, network.Port, startupAvailable, enabled, page, CleanReceivedFiles))
+            // 编辑时释放本窗快捷键，使用户能重新录入同一组合；取消或保存失败恢复原设置。
+            string hotkeyError = SetMainWindowHotkey(Keys.None);
+            if (hotkeyError != null) { status.Text = hotkeyError; return; }
+            using (SettingsDialog dialog = new SettingsDialog(previous, store.Root, network.Port, startupAvailable, enabled, page, CleanReceivedFiles, SetMainWindowHotkey))
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK)
                 {
+                    hotkeyError = SetMainWindowHotkey((Keys)previous.MainWindowHotkey);
+                    mainHotkeyFailure = hotkeyError;
+                    if (hotkeyError != null) status.Text = hotkeyError;
                     if (restoreFront && !IsDisposed) Activate();
                     return;
                 }
@@ -1005,7 +1101,12 @@ public sealed class MainForm : ModernWindow
                 ReceiveAutomatically();
                 if (next.AutoRetryTransfers && !previous.AutoRetryTransfers) { networkRecoveryEpoch++; TriggerAutoRetry(); }
             }
-            catch (Exception e) { status.Text = "设置保存失败：" + e.Message; }
+            catch (Exception e)
+            {
+                hotkeyError = SetMainWindowHotkey((Keys)network.Settings.MainWindowHotkey);
+                mainHotkeyFailure = hotkeyError;
+                status.Text = "设置保存失败：" + e.Message + (hotkeyError == null ? "" : "；" + hotkeyError);
+            }
         }
         internal void OpenShared(Peer peer)
         {
@@ -1065,9 +1166,7 @@ public sealed class MainForm : ModernWindow
                 mainMenu.Items.Add("设置", null, delegate { OpenSettings(); });
                 mainMenu.Items.Add("共享与远控…", null, delegate { OpenTools(); });
                 mainMenu.Items.Add("传输任务…", null, delegate { OpenTransfers(); });
-                mainMenu.Items.Add("临时浏览器传输…",null,delegate {OpenGuest();});
                 mainMenu.Items.Add("添加到 Windows 发送到菜单…",null,delegate {try{WindowsShare.Install(Environment.GetFolderPath(Environment.SpecialFolder.SendTo),Application.ExecutablePath,store.Root,network.Port);using(NoticeDialog notice=new NoticeDialog("已添加","资源管理器右键文件 → 发送到 → 飞Q。选择联系人后再确认发送。"))notice.ShowDialog(this);}catch(Exception e){OnError(e.Message);}});
-                mainMenu.Items.Add("连接诊断…",null,delegate {using(NoticeDialog notice=new NoticeDialog("连接诊断",network.NetworkStatus+"\n\n聊天 UDP/TCP 监听已启动；共享与远控需主动开启。\n未发现设备时：核对同一网段、防火墙、路由器客户端隔离和 VPN 允许局域网设置。可使用添加联系人输入 IPv4:端口。"))notice.ShowDialog(this);});
                 mainMenu.Items.Add("已移除的联系人…", null,delegate {using(ForwardDialog dialog=new ForwardDialog(network.Peers.Where(p=>p.Hidden).ToArray(),-1))if(dialog.ShowDialog(this)==DialogResult.OK)OpenChat(dialog.Target);});
                 mainMenu.Items.Add("关于", null, delegate { using (AboutDialog dialog = new AboutDialog()) dialog.ShowDialog(this); });
                 mainMenu.Items.Add(new ToolStripSeparator());
@@ -1079,6 +1178,7 @@ public sealed class MainForm : ModernWindow
                     nightItem.Checked = Theme.Dark;
                 };
             }
+            Theme.StyleMenu(mainMenu); mainMenu.PerformLayout();
             mainMenu.Show((Control)sender, new Point(0, ((Control)sender).Height));
         }
         // 菜单里的夜间开关与设置页共用同一持久化字段，切换后立即重绘并保留当前强调色。
@@ -1169,6 +1269,7 @@ public sealed class MainForm : ModernWindow
                 network.NetworkReset-=OnNetworkReset;foreach(ToolsGateway gateway in gateways)gateway.Dispose();gateways.Clear();
                 network.ConnectionInterrupted -= OnConnectionInterrupted;
                 shareTimer.Stop();shareTimer.Dispose();
+                homeTips.Dispose();
                 if (toolsWindow != null) toolsWindow.Dispose();
                 if (transferWindow != null) transferWindow.Dispose();
                 if (guestWindow != null) guestWindow.Dispose();

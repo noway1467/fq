@@ -134,6 +134,7 @@ namespace FeiqLight
                     menu.Items.Add(item);
                 }
                 menu.MinimumSize = new Size(Math.Max(140, Width), 0);
+                Theme.StyleMenu(menu); menu.PerformLayout();
                 menu.Show(this, new Point(0, Height + 2));
             }
 

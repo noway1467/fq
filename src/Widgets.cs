@@ -171,7 +171,7 @@ namespace FeiqLight
             using (GraphicsPath path = Theme.Rounded(pill, pill.Height / 2)) using (SolidBrush b = new SolidBrush(Theme.ServiceFill)) e.Graphics.FillPath(b, path);
             TextRenderer.DrawText(e.Graphics, Hint, Theme.Body, pill, Color.White, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         }
-        private bool HasVisibleChild() { foreach (Control child in Controls) if (child.Visible) return true; return false; }
+        private bool HasVisibleChild() { foreach (Control child in Controls) if (child is ChatForm && child.Visible) return true; return false; }
     }
     // 主菜单顶部的个人资料条目：头像、昵称与本机地址，点击进入设置。
     public sealed class ProfileMenuItem : ToolStripMenuItem

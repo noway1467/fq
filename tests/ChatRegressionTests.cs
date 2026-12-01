@@ -20,6 +20,9 @@ namespace FeiqLight.Tests
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wparam, string text);
         [DllImport("user32.dll")] private static extern bool GetKeyboardState(byte[] keys);
         [DllImport("user32.dll")] private static extern bool SetKeyboardState(byte[] keys);
+        [DllImport("user32.dll")] private static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
+        [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr window, int id);
+        [DllImport("user32.dll")] private static extern void keybd_event(byte key, byte scan, uint flags, UIntPtr extra);
         [StructLayout(LayoutKind.Sequential)] private struct GetTextOptions { internal uint Bytes, Flags, CodePage; internal IntPtr DefaultChar, UsedDefaultChar; }
         [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr SendMessage(IntPtr window, int message, ref GetTextOptions options, System.Text.StringBuilder text);
         private static void Check(bool value, string message) { if (!value) throw new Exception(message); }
@@ -145,12 +148,251 @@ namespace FeiqLight.Tests
             }
             Theme.Configure(false, "blue");
         }
+        private static void FirstContextMenuPlacement()
+        {
+            foreach (bool dark in new[] { false, true })
+            using (var host = new Form { StartPosition = FormStartPosition.Manual, Bounds = new Rectangle(80, 80, 650, 600) })
+            using (var history = new BubbleHistory { Dock = DockStyle.Fill })
+            {
+                Theme.Change(dark, "blue");
+                history.DeleteRequested += selectedRecords => { };
+                history.ForwardRequested += record => { };
+                host.Top = Math.Max(0, Screen.PrimaryScreen.WorkingArea.Bottom - 650);
+                host.Controls.Add(history); host.Show(); Application.DoEvents();
+                string file = Path.Combine(root, "菜单 中文 English.txt"); File.WriteAllText(file, "菜单回归");
+                var records = new[] {
+                    new ChatRecord { Text = "首次右键 中文 English", Time = DateTime.Now },
+                    new ChatRecord { Text = "附件", Time = DateTime.Now, HasAttachments = true, LocalFiles = new[] { file } },
+                    new ChatRecord { Text = "", Time = DateTime.Now },
+                    new ChatRecord { Text = new string('长', 400), Time = DateTime.Now }
+                };
+                history.SetRecords(records);
+                Point anchor = history.PointToScreen(new Point(260, history.ClientSize.Height - 40));
+                foreach (int index in new[] { 0, 1, 2, 3, 0, 1 })
+                {
+                    history.GetType().GetField("selected", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(history, index);
+                    Rectangle first = Rectangle.Empty;
+                    for (int attempt = 0; attempt < 2; attempt++)
+                    {
+                        SendMessage(history.Handle, 0x007B, history.Handle, new IntPtr((anchor.Y << 16) | (anchor.X & 0xFFFF)));
+                        Application.DoEvents();
+                        ContextMenuStrip menu = history.ContextMenuStrip;
+                        Check(menu.Visible, "右键菜单未打开");
+                        Console.WriteLine("MENU record=" + index + " attempt=" + attempt + " anchor=" + anchor + " bounds=" + menu.Bounds);
+                        if (attempt == 0) first = menu.Bounds;
+                        else Check(first == menu.Bounds, "首次菜单与第二次位置或尺寸不同：" + first + " / " + menu.Bounds);
+                        using (Bitmap image = Render(menu)) image.Save(Path.Combine(output, "context-menu-" + dark + "-" + index + "-" + attempt + ".png"));
+                        menu.Close();
+                    }
+                    if (index == 3) history.BeginSelection();
+                }
+                host.Close();
+            }
+        }
+        private static void MainHotkeyRegression()
+        {
+            Keys hotkey = Keys.Control | Keys.Alt | Keys.F9;
+            Check(MainForm.ValidMainWindowHotkey(hotkey) && !MainForm.ValidMainWindowHotkey(Keys.A) &&
+                !MainForm.ValidMainWindowHotkey(Keys.Control | Keys.Alt | Keys.F12) &&
+                !MainForm.ValidMainWindowHotkey(Keys.Control | Keys.Alt | Keys.Delete) &&
+                !MainForm.ValidMainWindowHotkey(Keys.Control | Keys.KeyCode), "快捷键校验边界错误");
+            var store = new LocalStore(Path.Combine(root, "hotkey"));
+            AppSettings settings = store.LoadSettings();
+            Check(settings.MainWindowHotkey == 0 && !settings.DiagnosticsEnabled, "缺字段默认值错误");
+            settings.ReceiveFolder = Path.Combine(store.Root, "received"); settings.Notifications = false;
+            Directory.CreateDirectory(settings.ReceiveFolder);
+            foreach (bool dark in new[] { false, true })
+            {
+            Theme.Change(dark, "blue");
+            using (var dialog = new SettingsDialog(settings, store.Root, 2425))
+            {
+                dialog.Show(); Application.DoEvents();
+                TextBox input = All(dialog).OfType<TextBox>().Single(control => control.AccessibleName == "打开主窗口快捷键");
+                input.Focus();
+                Message message = Message.Create(input.Handle, 0x100, IntPtr.Zero, IntPtr.Zero);
+                typeof(SettingsDialog).GetMethod("ProcessCmdKey", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(dialog, new object[] { message, hotkey });
+                Check(input.Text.Contains("F9"), "组合键录入未显示");
+                using (Bitmap image = Render(dialog)) image.Save(Path.Combine(output, "hotkey-settings-" + dark + ".png"));
+                All(dialog).OfType<Button>().Single(button => button.Text == "保存").PerformClick();
+                Check(dialog.Value.MainWindowHotkey == (int)hotkey && !dialog.Value.DiagnosticsEnabled, "设置未保存或误开启诊断");
+                settings = dialog.Value; store.SaveSettings(settings);
+            }
+            }
+            settings = store.LoadSettings();
+            Check(settings.MainWindowHotkey == (int)hotkey, "重启丢失快捷键");
+            using (var network = new LanService(settings, 24498, true, "hotkey"))
+            using (var main = new MainForm(network, store))
+            using (var other = new Form { Text = "快捷键回归焦点窗口" })
+            {
+                main.Show(); other.Show(); Application.DoEvents();
+                Check((Keys)Field(main, "registeredMainHotkey") == hotkey, "启动未注册快捷键");
+                Check(RegisterHotKey(other.Handle, 1201, 3, (uint)Keys.F10), "冲突测试组合被占用");
+                try { Check(main.SetMainWindowHotkey(Keys.Control | Keys.Alt | Keys.F10) != null && (Keys)Field(main, "registeredMainHotkey") == hotkey, "注册冲突未保留旧组合"); }
+                finally { UnregisterHotKey(other.Handle, 1201); }
+                foreach (bool hidden in new[] { true, false })
+                {
+                    if (hidden) main.Hide(); else main.WindowState = FormWindowState.Minimized;
+                    other.Activate(); Application.DoEvents();
+                    keybd_event((byte)Keys.ControlKey, 0, 0, UIntPtr.Zero); keybd_event((byte)Keys.Menu, 0, 0, UIntPtr.Zero);
+                    try { keybd_event((byte)Keys.F9, 0, 0, UIntPtr.Zero); keybd_event((byte)Keys.F9, 0, 2, UIntPtr.Zero); }
+                    finally { keybd_event((byte)Keys.Menu, 0, 2, UIntPtr.Zero); keybd_event((byte)Keys.ControlKey, 0, 2, UIntPtr.Zero); }
+                    var clock = Stopwatch.StartNew();
+                    while ((!main.Visible || main.WindowState == FormWindowState.Minimized) && clock.ElapsedMilliseconds < 1500) { Application.DoEvents(); System.Threading.Thread.Sleep(10); }
+                    Check(main.Visible && main.WindowState != FormWindowState.Minimized, "真实快捷键未恢复隐藏/最小化主窗");
+                }
+                Check(main.SetMainWindowHotkey(Keys.None) == null, "清除失败");
+                Check(RegisterHotKey(other.Handle, 1202, 3, (uint)Keys.F9), "清除后未释放组合"); UnregisterHotKey(other.Handle, 1202);
+                Check(main.SetMainWindowHotkey(hotkey) == null, "恢复组合失败");
+                using (var timer = new Timer { Interval = 50 })
+                {
+                    timer.Tick += delegate {
+                        SettingsDialog dialog = Application.OpenForms.OfType<SettingsDialog>().FirstOrDefault();
+                        if (dialog == null) return;
+                        timer.Stop();
+                        Check((Keys)Field(main, "registeredMainHotkey") == Keys.None, "设置录入时未释放快捷键");
+                        dialog.DialogResult = DialogResult.Cancel;
+                    };
+                    timer.Start(); main.OpenSettings();
+                }
+                Check((Keys)Field(main, "registeredMainHotkey") == hotkey, "取消设置未恢复快捷键");
+                using (var timer = new Timer { Interval = 50 })
+                {
+                    timer.Tick += delegate {
+                        SettingsDialog dialog = Application.OpenForms.OfType<SettingsDialog>().FirstOrDefault();
+                        if (dialog == null) return;
+                        timer.Stop();
+                        All(dialog).OfType<TextBox>().Single(control => control.AccessibleName == "昵称").Text = "修改其他设置";
+                        All(dialog).OfType<Button>().Single(button => button.Text == "保存").PerformClick();
+                    };
+                    timer.Start(); main.OpenSettings();
+                }
+                Check(store.LoadSettings().MainWindowHotkey == (int)hotkey && (Keys)Field(main, "registeredMainHotkey") == hotkey, "保存其他设置覆盖快捷键");
+                main.ExitApplication(); Application.DoEvents();
+                Check(RegisterHotKey(other.Handle, 1203, 3, (uint)Keys.F9), "退出后未释放组合"); UnregisterHotKey(other.Handle, 1203);
+            }
+        }
+        private static void RelatedMenuPlacement()
+        {
+            var store = new LocalStore(Path.Combine(root, "other-menus"));
+            var settings = new AppSettings { CloseToTray = false, Notifications = false,
+                Conversations = new[] { new SavedConversation { Endpoint = "127.0.0.1:35497", Login = "menus", Nickname = "菜单测试" } } };
+            using (var network = new LanService(settings, 35496, true, "menus"))
+            using (var main = new MainForm(network, store))
+            {
+                main.Show(); main.OpenChat(network.Peers.Single()); Application.DoEvents();
+                Button button = All(main.ActiveChat).OfType<Button>().Single(control => control.AccessibleName == "会话菜单");
+                button.PerformClick(); Application.DoEvents();
+                var menu = (ContextMenuStrip)Field(main.ActiveChat, "chatMenu");
+                Rectangle first = menu.Bounds; menu.Close();
+                button.PerformClick(); Application.DoEvents();
+                Check(menu.Bounds == first, "会话菜单首次位置/尺寸不一致：" + first + " / " + menu.Bounds); menu.Close();
+                foreach (string name in new[] { "mainMenu", "conversationMenu" })
+                {
+                    Rectangle original = Rectangle.Empty;
+                    for (int attempt = 0; attempt < 2; attempt++)
+                    {
+                        if (name == "mainMenu") All(main).OfType<Button>().Single(control => control.AccessibleName == "菜单").PerformClick();
+                        else main.ShowConversationMenu(network.Peers.Single());
+                        Application.DoEvents();
+                        var popup = (ContextMenuStrip)Field(main, name);
+                        if (attempt == 0) original = popup.Bounds;
+                        else Check(popup.Bounds == original, name + " 首次位置不一致");
+                        popup.Close();
+                    }
+                }
+                TextBox input = All(main).OfType<TextBox>().Single(control => control.AccessibleName == "查找联系人");
+                Point anchor = input.PointToScreen(new Point(input.Width - 4, 4));
+                SendMessage(input.Handle, 0x007B, input.Handle, new IntPtr((anchor.Y << 16) | (anchor.X & 0xFFFF)));
+                Application.DoEvents(); Rectangle inputFirst = input.ContextMenuStrip.Bounds; input.ContextMenuStrip.Close();
+                SendMessage(input.Handle, 0x007B, input.Handle, new IntPtr((anchor.Y << 16) | (anchor.X & 0xFFFF)));
+                Application.DoEvents(); Check(input.ContextMenuStrip.Bounds == inputFirst, "输入框菜单首次位置不一致"); input.ContextMenuStrip.Close();
+                main.ExitApplication();
+            }
+        }
+        private static void MainHotkeyEdges()
+        {
+            Keys original = Keys.Control | Keys.Alt | Keys.F9, replacement = Keys.Control | Keys.Alt | Keys.F10;
+            var store = new LocalStore(Path.Combine(root, "hotkey-edges"));
+            var settings = new AppSettings { MainWindowHotkey = (int)original, DiagnosticsEnabled = true,
+                Notifications = false, CloseToTray = false, ReceiveFolder = Path.Combine(store.Root, "received") };
+            Directory.CreateDirectory(settings.ReceiveFolder); store.SaveSettings(settings);
+            using (var holder = new Form())
+            {
+                holder.Show();
+                Check(RegisterHotKey(holder.Handle, 1301, 3, (uint)Keys.F9), "测试组合已被外部占用");
+                try
+                {
+                    using (var network = new LanService(settings, 35495, true, "hotkey-conflict"))
+                    using (var main = new MainForm(network, store))
+                    {
+                        main.Show(); main.NetworkStarted(); Application.DoEvents();
+                        Check(((Label)Field(main, "status")).Text.Contains("快捷键"), "启动冲突被在线人数覆盖");
+                        main.ExitApplication();
+                    }
+                }
+                finally { UnregisterHotKey(holder.Handle, 1301); }
+            }
+            using (var network = new LanService(settings, 35495, true, "hotkey-edges"))
+            using (var main = new MainForm(network, store))
+            {
+                main.Show(); Application.DoEvents();
+                Action<Action<SettingsDialog>> edit = action => {
+                    Exception failure = null;
+                    using (var timer = new Timer { Interval = 60 })
+                    {
+                        timer.Tick += delegate {
+                            var dialog = Application.OpenForms.OfType<SettingsDialog>().FirstOrDefault();
+                            if (dialog == null) return;
+                            timer.Stop();
+                            try { action(dialog); }
+                            catch (Exception error) { failure = error; dialog.DialogResult = DialogResult.Cancel; }
+                        };
+                        timer.Start(); main.OpenSettings();
+                    }
+                    if (failure != null) throw failure;
+                };
+                edit(dialog => {
+                    var input = All(dialog).OfType<TextBox>().Single(control => control.AccessibleName == "打开主窗口快捷键");
+                    dialog.Activate(); input.Focus(); Application.DoEvents();
+                    Check(input.Focused, "快捷键输入框没有取得焦点");
+                    SendKeys.SendWait("^%{F10}"); Application.DoEvents();
+                    Check(input.Text.Contains("F10") && input.Text.Contains("Ctrl") && input.Text.Contains("Alt"), "真实按键录入未保留组合：" + input.Text + " focus=" + input.Focused);
+                    All(dialog).OfType<Button>().Single(button => button.Text == "保存").PerformClick();
+                });
+                Check(network.Settings.MainWindowHotkey == (int)replacement && store.LoadSettings().DiagnosticsEnabled, "替换快捷键丢失设置");
+                using (var blockedFile = new FileStream(Path.Combine(store.Root, "settings.json.tmp"), FileMode.Create, FileAccess.ReadWrite, FileShare.None))
+                {
+                    edit(dialog => {
+                        All(dialog).OfType<Button>().Single(button => button.AccessibleName == "清除主窗口快捷键").PerformClick();
+                        All(dialog).OfType<Button>().Single(button => button.Text == "保存").PerformClick();
+                    });
+                    Check((Keys)Field(main, "registeredMainHotkey") == replacement && store.LoadSettings().MainWindowHotkey == (int)replacement, "写盘失败未恢复原快捷键");
+                }
+                edit(dialog => {
+                    All(dialog).OfType<Button>().Single(button => button.AccessibleName == "清除主窗口快捷键").PerformClick();
+                    All(dialog).OfType<Button>().Single(button => button.Text == "保存").PerformClick();
+                });
+                Check(store.LoadSettings().MainWindowHotkey == 0 && (Keys)Field(main, "registeredMainHotkey") == Keys.None, "清除未写盘或未释放");
+                main.ExitApplication();
+            }
+            settings.MainWindowHotkey = Int32.MaxValue;
+            using (var dialog = new SettingsDialog(settings, store.Root, 2425))
+            {
+                dialog.Show(); Application.DoEvents();
+                All(dialog).OfType<Button>().Single(button => button.Text == "保存").PerformClick();
+                Check(dialog.Value != null && dialog.Value.MainWindowHotkey == 0, "损坏的快捷键阻止保存其他设置");
+            }
+        }
         [STAThread] public static int Main(string[] args)
         {
             root = Path.GetFullPath(args[0]); output = Path.GetFullPath(args[1]); Directory.CreateDirectory(root); Directory.CreateDirectory(output);
             selectedTest = args.Length > 2 ? args[2] : null;
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
             Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
+            Run("首次气泡右键菜单定位", FirstContextMenuPlacement);
+            Run("主窗口快捷键与诊断默认值", MainHotkeyRegression);
+            Run("关联菜单首次位置", RelatedMenuPlacement);
+            Run("快捷键真实录入、启动冲突与保存回滚", MainHotkeyEdges);
             Run("准备头像、取消热区和手动重发边界",()=>{
                 var failedRecord=new ChatRecord{Outgoing=true,State="发送失败"};Check(failedRecord.CanRetryManually,"发送失败没有手动重发入口");
                 failedRecord.State="已取消发送";Check(!failedRecord.CanRetryManually,"取消消息不应显示重发入口");

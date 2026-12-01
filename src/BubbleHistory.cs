@@ -187,6 +187,7 @@ namespace FeiqLight
         internal ChatRecord[] SelectedMessages { get { return records.Where(marked.Contains).ToArray(); } }
         internal bool HasSelectedReceivedFiles { get { return marked.Any(r=>r.HasReceivedAttachments); } }
         public int TextLength { get { return Text.Length; } }
+        private readonly Action prepareContextMenu;
         public BubbleHistory()
         {
             TabStop = true; BackColor = Theme.Wallpaper;
@@ -232,11 +233,11 @@ namespace FeiqLight
             ToolStripItem rejectFiles = menu.Items.Add("拒绝这批文件", null, delegate { if (SelectedRecord != null && RejectFilesRequested != null) RejectFilesRequested(SelectedRecord); }); rejectFiles.ForeColor = Theme.Danger;
             ToolStripMenuItem deleteFile=new ToolStripMenuItem("删除本机文件");menu.Items.Add(deleteFile);
             deleteFile.Click+=delegate {var target=deleteFile.Tag as Tuple<ChatRecord,string>;if(target!=null&&DeleteFileRequested!=null)DeleteFileRequested(target.Item1,target.Item2);};
-            menu.Opening += delegate(object sender, System.ComponentModel.CancelEventArgs e)
+            prepareContextMenu = delegate
             {
                 ChatRecord record = SelectedRecord;
                 // 未选中气泡时不弹出全是禁用项的空菜单。
-                if (record == null) { e.Cancel = true; return; }
+                if (record == null) return;
                 forward.Enabled = ForwardRequested != null;
                 full.Enabled = !String.IsNullOrEmpty(record.DisplayText());
                 selectMode.Text = multiSelectMode ? "退出多选" : "选择多条消息";
@@ -273,7 +274,7 @@ namespace FeiqLight
                     int id = file.Id; receiveAgain.DropDownItems.Add(Protocol.Prefix(file.Name, 48).Replace("&", "&&"), null, delegate { FileRequested(record, id); });
                 }
                 rejectFiles.Visible = !record.Outgoing && !multiSelectMode && RejectFilesRequested != null && CanRejectFiles != null && CanRejectFiles(record);
-                retryGroup.Visible = retry.Visible || cancelSend.Visible || receiveAgain.Visible || rejectFiles.Visible;
+                retryGroup.Visible = retry.Available || cancelSend.Available || receiveAgain.Available || rejectFiles.Available;
                 deleteFile.Visible=DeleteFileRequested!=null&&!record.Outgoing&&!multiSelectMode&&paths.Length>0;
                 foreach(ToolStripItem child in deleteFile.DropDownItems.Cast<ToolStripItem>().ToArray())child.Dispose();deleteFile.DropDownItems.Clear();
                 deleteFile.Tag=paths.Length==1?Tuple.Create(record,paths[0]):null;
@@ -289,8 +290,21 @@ namespace FeiqLight
                     if(caption.Length<name.Length) caption += "…";
                     ToolStripItem item = folder.DropDownItems.Add(caption.Replace("&", "&&"), null, delegate { OpenLocalFile(record, file, false, true); }); item.ToolTipText = file;
                 }
+                Theme.StyleMenu(menu);
+                menu.PerformLayout();
+            };
+            menu.Opening += delegate(object sender, System.ComponentModel.CancelEventArgs e)
+            {
+                if (SelectedRecord == null) { e.Cancel = true; return; }
+                prepareContextMenu();
             };
             ContextMenuStrip = menu;
+        }
+        protected override void WndProc(ref Message message)
+        {
+            // WinForms 在 Opening 前按旧尺寸钳制坐标；必须先更新可见项，首次及跨消息弹出才不会用上一次的高度。
+            if (message.Msg == 0x007B && prepareContextMenu != null) prepareContextMenu();
+            base.WndProc(ref message);
         }
         private ChatRecord SelectedRecord { get { return selected >= 0 && selected < records.Count ? records[selected] : null; } }
         internal int MarkedCount { get { return marked.Count; } }
@@ -1000,7 +1014,7 @@ namespace FeiqLight
                 pressedAction=delegate {RecordActivated(target);};Invalidate();return;
             }
             var retry = retryHits.FirstOrDefault(item => item.Item1.Contains(e.Location));
-            if (retry != null && !multiSelectMode && ModifierKeys == Keys.None) { ClearTextSelection(); selected = retry.Item2; Invalidate(); ContextMenuStrip.Show(this, e.Location); return; }
+            if (retry != null && !multiSelectMode && ModifierKeys == Keys.None) { ClearTextSelection(); selected = retry.Item2; Invalidate(); prepareContextMenu(); ContextMenuStrip.Show(this, e.Location); return; }
             int hit = HitBubble(e.Location);
             // 在已有文字选区的同一气泡内右键弹出菜单时保留选区，方便直接「复制所选文字」。
             if (!(e.Button == MouseButtons.Right && hit >= 0 && HasTextSelection && textSelectionRecord == records[hit])) ClearTextSelection();

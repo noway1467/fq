@@ -36,6 +36,7 @@ namespace FeiqLight
         public string Signature { get; set; }
         public bool CloseToTray { get; set; }
         public bool StartWithWindows { get; set; }
+        public int MainWindowHotkey { get; set; }
         public bool Notifications { get; set; }
         public bool DiagnosticsEnabled { get; set; }
         public bool DarkMode { get; set; }
@@ -62,7 +63,7 @@ namespace FeiqLight
             Nickname = Environment.UserName; Group = "我的局域网";
             Signature = "在同一个局域网，简单聊一聊。";
             CloseToTray = true; Notifications = true; AutoReceiveFiles = true; ReceiveFolder = DefaultReceiveFolder;
-            StartWithWindows = false; AutoRetryTransfers = false; AutoSendDroppedFiles = false; ChatFontSize=10; ChatBackground="orbits"; BackgroundImage="";
+            StartWithWindows = false; MainWindowHotkey = 0; DiagnosticsEnabled = false; AutoRetryTransfers = false; AutoSendDroppedFiles = false; ChatFontSize=10; ChatBackground="orbits"; BackgroundImage="";
             KnownPeers = new string[0];
             Conversations = new SavedConversation[0];
             SidebarWidth = 336;

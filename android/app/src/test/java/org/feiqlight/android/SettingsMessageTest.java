@@ -26,6 +26,37 @@ import static org.robolectric.Shadows.shadowOf;
 @Config(sdk=35,qualifiers="w360dp-h800dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public final class SettingsMessageTest {
+    @Test public void homeGuestEntryAndDiagnosticsDefaultsSurviveSettingsSave() throws Exception {
+        Context context=RuntimeEnvironment.getApplication();
+        SharedPreferences prefs=context.getSharedPreferences("settings",0);
+        prefs.edit().putBoolean("auto_connect",false).putBoolean("connection_enabled",false).remove("diagnostics").commit();
+        new Diagnostics(context).record(Diagnostics.Event.Connecting);
+        assertFalse(new File(context.getFilesDir(),"diagnostics/events.log").exists());
+        for(boolean dark:new boolean[]{false,true}) {
+            prefs.edit().putBoolean("dark_mode",dark).putBoolean("follow_system_theme",false).commit();
+            ServiceController<ChatService> service=Robolectric.buildService(ChatService.class).create();
+            service.get().networkFactory=manager->new LanNetwork(manager,Collections::emptyList);
+            shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(new ComponentName(context,ChatService.class),service.get().onBind(new Intent()));
+            LanNode.Listener quiet=new LanNode.Listener(){public void peersChanged(){}public void error(String message){}public void message(LanNode.Peer peer,LanNode.Message message,boolean update){}};
+            try(LanNode node=new LanNode(TestPorts.chat(),true,"guest-header","host","测试","",quiet);ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()) {
+                MainActivity activity=controller.get();settle(service.get());View decor=activity.getWindow().getDecorView();
+                View guest=views(decor).stream().filter(v->"临时浏览器传输".contentEquals(v.getContentDescription()==null?"":v.getContentDescription())).findFirst().orElseThrow();
+                View tasks=views(decor).stream().filter(v->"传输任务".contentEquals(v.getContentDescription()==null?"":v.getContentDescription())).findFirst().orElseThrow();
+                ViewGroup toolbar=(ViewGroup)tasks.getParent();assertSame(toolbar,guest.getParent());assertEquals(toolbar.indexOfChild(tasks)-1,toolbar.indexOfChild(guest));
+                assertEquals("link",field(guest,"kind"));
+                snapshot(decor,"android-home-guest-"+dark);assertTrue(guest.getRight()<=tasks.getLeft());assertTrue(guest.getWidth()>=activity.dp(48));
+                guest.performClick();assertEquals("请先连接局域网",ShadowToast.getTextOfLatestToast());
+                node.start();Field nodeField=ChatService.class.getDeclaredField("node");nodeField.setAccessible(true);nodeField.set(service.get(),node);
+                guest.performClick();Dialog guestDialog=ShadowDialog.getLatestDialog();assertTrue(guestDialog.isShowing());
+                assertTrue(views(guestDialog.getWindow().getDecorView()).stream().anyMatch(v->v instanceof TextView&&"临时浏览器传输".contentEquals(((TextView)v).getText())));guestDialog.dismiss();
+                invoke(activity,"showMenu",new Class<?>[]{View.class},guest);Dialog menu=ShadowDialog.getLatestDialog();
+                assertFalse(views(menu.getWindow().getDecorView()).stream().anyMatch(v->v instanceof TextView&&"临时浏览器传输".contentEquals(((TextView)v).getText())));menu.dismiss();
+                invoke(activity,"settings",new Class<?>[0]);Dialog settings=ShadowDialog.getLatestDialog();click(settings,"诊断");
+                Switch diagnostic=(Switch)views(settings.getWindow().getDecorView()).stream().filter(v->v instanceof Switch&&"记录故障诊断".contentEquals(((Switch)v).getText())).findFirst().orElseThrow();
+                assertFalse(diagnostic.isChecked());click(settings,"保存");assertFalse(prefs.getBoolean("diagnostics",true));
+            } finally {service.destroy();}
+        }
+    }
     private static int freeChatPort()throws IOException {
         for(int attempt=0;attempt<20;attempt++) {
             try(java.net.DatagramSocket udp=new java.net.DatagramSocket(0,java.net.InetAddress.getLoopbackAddress())) {

@@ -46,9 +46,9 @@ final class MenuIcon extends android.graphics.drawable.Drawable {
             c.drawPath(p,paint);
         }
         else if(label.contains("临时浏览器")) {
-            c.drawCircle(12,12,9,paint);
-            c.drawLine(3,12,21,12,paint);
-            c.drawOval(7.5f,3,16.5f,21,paint);
+            c.rotate(-45,12,12);
+            c.drawRoundRect(2.5f,8.8f,13,15.2f,3.2f,3.2f,paint);
+            c.drawRoundRect(11,8.8f,21.5f,15.2f,3.2f,3.2f,paint);
         }
         else if(label.startsWith("复制")) {
             c.drawRoundRect(8,8,20,21,2,2,paint);

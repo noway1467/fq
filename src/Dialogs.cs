@@ -594,6 +594,19 @@ namespace FeiqLight
         private readonly FlowLayoutPanel[] pages=new FlowLayoutPanel[4];
         private readonly SettingsTabButton[] tabs=new SettingsTabButton[4];
         private int selectedTab;
+        private TextBox mainHotkeyInput;
+        private Keys mainHotkey;
+        private void DisplayMainHotkey()
+        {
+            mainHotkeyInput.Text = mainHotkey == Keys.None ? "未设置" : new KeysConverter().ConvertToString(mainHotkey);
+        }
+        private void RecordMainHotkey(Keys keys)
+        {
+            Keys key = keys & Keys.KeyCode;
+            if (key == Keys.ControlKey || key == Keys.ShiftKey || key == Keys.Menu) return;
+            mainHotkey = keys == Keys.Back || keys == Keys.Delete ? Keys.None : keys;
+            DisplayMainHotkey();
+        }
         private void SelectTab(int index) {
             selectedTab=index;body.SuspendLayout();body.AutoScrollPosition=Point.Empty;
             for(int i=0;i<pages.Length;i++){pages[i].Visible=i==index;tabs[i].Active=i==index;tabs[i].AccessibleDescription=i==index?"当前标签":"切换标签";tabs[i].Invalidate();}
@@ -601,6 +614,11 @@ namespace FeiqLight
             body.ResumeLayout(true);
         }
         protected override bool ProcessCmdKey(ref Message msg,Keys keyData) {
+            if (mainHotkeyInput != null && mainHotkeyInput.Focused && keyData != Keys.Tab && keyData != (Keys.Shift | Keys.Tab) && keyData != Keys.Escape)
+            {
+                RecordMainHotkey(keyData);
+                return true;
+            }
             if(keyData==(Keys.Control|Keys.Tab)||keyData==(Keys.Control|Keys.Shift|Keys.Tab)){int next=(selectedTab+((keyData&Keys.Shift)!=0?3:1))%4;SelectTab(next);tabs[next].Focus();return true;}
             return base.ProcessCmdKey(ref msg,keyData);
         }
@@ -631,7 +649,7 @@ namespace FeiqLight
         private Button image, save;
         private Action refreshPattern;
         public AppSettings Value { get; private set; }
-        public SettingsDialog(AppSettings current, string dataPath, int port, bool startupAvailable = false, bool startupEnabled = false, SettingsPage initialPage = SettingsPage.General, Func<IWin32Window, System.Threading.Tasks.Task> cleanReceived = null)
+        public SettingsDialog(AppSettings current, string dataPath, int port, bool startupAvailable = false, bool startupEnabled = false, SettingsPage initialPage = SettingsPage.General, Func<IWin32Window, System.Threading.Tasks.Task> cleanReceived = null, Func<Keys, string> applyHotkey = null)
         {
             Text = "设置"; ClientSize = new Size(720, 720); ResizeWindow = false; MinimumSize = new Size(560, 500); StartPosition = FormStartPosition.CenterParent;
             Panel footer = new Panel { Dock = DockStyle.Bottom, Height = 72, Padding = new Padding(24, 12, 24, 16), BackColor = Theme.Surface, AccessibleName = "设置操作栏" };
@@ -660,6 +678,21 @@ namespace FeiqLight
             ToggleSwitch close = new ToggleSwitch { Text = "关闭时收起到托盘", Checked = current.CloseToTray, BackColor = Theme.Surface }; close.SetBounds(26, 232, 458, 42); body.Controls.Add(close);
             ToggleSwitch notifications = new ToggleSwitch { Text = "新消息气泡通知", Checked = current.Notifications, BackColor = Theme.Surface }; notifications.SetBounds(26, 274, 458, 42); body.Controls.Add(notifications);
             ToggleSwitch startup = new ToggleSwitch { Text = "开机自启动", AccessibleName = "开机自启动", Checked = startupAvailable ? startupEnabled : current.StartWithWindows, Enabled = startupAvailable, BackColor = Theme.Surface }; startup.SetBounds(26, 275, 458, 42); body.Controls.Add(startup);
+            mainHotkey = MainForm.ValidMainWindowHotkey((Keys)current.MainWindowHotkey) ? (Keys)current.MainWindowHotkey : Keys.None;
+            mainHotkeyInput = Input("打开主窗口快捷键", "", 276, 64);
+            mainHotkeyInput.ReadOnly = true; mainHotkeyInput.ShortcutsEnabled = false;
+            mainHotkeyInput.KeyDown += delegate(object sender, KeyEventArgs e) { RecordMainHotkey(e.KeyData); e.SuppressKeyPress = true; };
+            DisplayMainHotkey();
+            Control hotkeyFrame = mainHotkeyInput.Parent;
+            body.Controls.Remove(hotkeyFrame);
+            TableLayoutPanel hotkeyRow = new TableLayoutPanel { Top = 277, Height = 40, ColumnCount = 2, RowCount = 1 };
+            hotkeyRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            hotkeyRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 72));
+            hotkeyFrame.Dock = DockStyle.Fill; hotkeyFrame.Margin = new Padding(0, 0, 8, 0);
+            Button clearHotkey = Theme.Button("清除", delegate { mainHotkey = Keys.None; DisplayMainHotkey(); }, false);
+            clearHotkey.AccessibleName = "清除主窗口快捷键"; clearHotkey.Dock = DockStyle.Fill; clearHotkey.Margin = Padding.Empty;
+            hotkeyRow.Controls.Add(hotkeyFrame, 0, 0); hotkeyRow.Controls.Add(clearHotkey, 1, 0); body.Controls.Add(hotkeyRow);
+            mainHotkeyInput.Enter += delegate { body.ScrollControlIntoView(hotkeyRow); };
             ToggleSwitch auto = new ToggleSwitch { Text = "自动接收文件", AccessibleName = "自动接收文件", Checked = current.AutoReceiveFiles, BackColor = Theme.Surface }; auto.SetBounds(26, 316, 458, 42); body.Controls.Add(auto);
             ToggleSwitch autoRetry = new ToggleSwitch { Text = "断网/重启自动重试收发", AccessibleName = "自动重试收发", Description = "断网恢复、联系人上线或重启后自动续传未完成接收，并重发网络未确认消息（手动暂停、取消、拒绝及未信任项除外）", Checked = current.AutoRetryTransfers, BackColor = Theme.Surface, Top = 358 }; body.Controls.Add(autoRetry);
             ToggleSwitch autoDrop=new ToggleSwitch {Text="拖入文件自动发送",AccessibleName="拖入文件自动发送",Description="仅发本次拖入文件，不夹带草稿或已排队附件",Checked=current.AutoSendDroppedFiles,BackColor=Theme.Surface};autoDrop.SetBounds(26,520,458,52);body.Controls.Add(autoDrop);
@@ -772,10 +805,15 @@ namespace FeiqLight
                 {error.Text="单批文件上限须为 100–50000 的整数";SelectTab(2);batchLimit.Focus();return;}
                 if(!Int32.TryParse(pendingLimit.Text.Trim(),out selectedPending)||selectedPending<AppSettings.MinFileLimit||selectedPending>AppSettings.MaxFileLimit)
                 {error.Text="待处理文件上限须为 100–50000 的整数";SelectTab(2);pendingLimit.Focus();return;}
+                if (!MainForm.ValidMainWindowHotkey(mainHotkey))
+                { error.Text = "快捷键须包含 Ctrl 或 Alt；不可使用 F12 或 Ctrl+Alt+Delete"; SelectTab(0); mainHotkeyInput.Focus(); return; }
                 try
                 {
                     string path = ReceiveStorage.Folder(folder.Text); ReceiveStorage.ValidateWritable(path);
                     Value = new AppSettings { Port = selectedPort, Avatar = avatarValue, Nickname = Protocol.Field(name.Text.Trim()), Group = String.IsNullOrWhiteSpace(group.Text) ? "我的局域网" : Protocol.Field(group.Text.Trim()), Signature = current.Signature, CloseToTray = close.Checked, StartWithWindows = startup.Checked, Notifications = notifications.Checked,DiagnosticsEnabled = diagnostics.Checked, AutoSendDroppedFiles=autoDrop.Checked, AutoReceiveFiles = auto.Checked, AutoRetryTransfers = autoRetry.Checked, ReceiveFolder = path, ChatFontSize=messageSize,ChatBackground=backgroundMode,BackgroundImage=backgroundPath,DarkMode=dark.Checked, FollowSystemTheme=follow.Checked, Accent=accentKeys[accentIndex] };
+                    Value.MainWindowHotkey = (int)mainHotkey;
+                    string hotkeyError = applyHotkey == null ? null : applyHotkey(mainHotkey);
+                    if (hotkeyError != null) { error.Text = hotkeyError; SelectTab(0); mainHotkeyInput.Focus(); return; }
                     DialogResult = DialogResult.OK;
                     Value.BatchFileLimit=selectedBatch;Value.PendingFileLimit=selectedPending;
                 }

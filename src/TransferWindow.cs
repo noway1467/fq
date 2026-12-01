@@ -447,6 +447,7 @@ namespace FeiqLight
             if(main.CanCancelTransfer(item.Record))menu.Items.Add("取消这批发送",null,delegate {try{main.CancelTransfer(item.Record);}catch(Exception error){using(var notice=new NoticeDialog("取消未完成",error.Message))notice.ShowDialog(this);}}).ForeColor=Theme.Danger;
             Point? point=contextPoint;contextPoint=null;
             if(menu.Items.Count==0)return;
+            Theme.StyleMenu(menu); menu.PerformLayout();
             if(point.HasValue)menu.Show(list,point.Value);
             else menu.Show(more,new Point(more.Width,0),ToolStripDropDownDirection.AboveLeft);
         }

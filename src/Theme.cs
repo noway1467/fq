@@ -282,6 +282,7 @@ namespace FeiqLight
                 copy.Enabled = input.SelectionLength > 0; all.Enabled = input.TextLength > 0; paste.Enabled = false;
                 ClipboardAction(delegate { paste.Enabled = !input.ReadOnly && (Clipboard.ContainsText() || (pasteOverride != null && Clipboard.ContainsImage())); });
             };
+            StyleMenu(menu); menu.PerformLayout();
             input.ContextMenuStrip = menu; input.Disposed += delegate { menu.Dispose(); };
         }
         private static void ClipboardAction(Action action)
