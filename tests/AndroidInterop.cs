@@ -66,7 +66,14 @@ public static class AndroidInteropHost
                     }
                     if (message.Record.Text == "0") { if(message.Peer.Avatar!="builtin:5")throw new Exception("Android 内置头像未同步");node.SendMessage(message.Peer, "IDLE_ECHO:0", null); return; }
                     if (message.Record.Text == "REQUEST_AVATAR_IMAGE") { node.Settings.Avatar=avatarImage;node.Refresh();node.SendMessage(message.Peer,"AVATAR_IMAGE_READY",null);return; }
-                    if (message.Record.Text == "VERIFY_AVATAR_IMAGE") { if(message.Peer.Avatar!=avatarImage)throw new Exception("Android 图片头像未同步");node.SendMessage(message.Peer,"AVATAR_IMAGE_OK",null);return; }
+                    if (message.Record.Text == "VERIFY_AVATAR_IMAGE") {
+                        // TLS 资料复核与文本投递分别完成，消息送达时头像广播可能仍在核对。
+                        var wait=System.Diagnostics.Stopwatch.StartNew();
+                        while(!node.Peers.Any(p=>p.Id==message.Peer.Id && p.Avatar==avatarImage) && wait.ElapsedMilliseconds<2000)
+                            await System.Threading.Tasks.Task.Delay(10);
+                        if(!node.Peers.Any(p=>p.Id==message.Peer.Id && p.Avatar==avatarImage))throw new Exception("Android 图片头像未同步");
+                        node.SendMessage(message.Peer,"AVATAR_IMAGE_OK",null);return;
+                    }
                     if (message.Record.Text == "REQUEST_TEXT_FILE") { node.SendContent(message.Peer, "Windows 自动 TXT："+UnicodeText, null, args[1]); return; }
                     if (message.Record.Text == "ANDROID_TXT") {
                         if(message.Files.Count!=1)throw new Exception("缺少 Android TXT 附件");

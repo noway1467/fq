@@ -1,8 +1,10 @@
-﻿$ErrorActionPreference = 'Stop'
+param([switch]$Publish)
+$ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-& "$root\build.ps1" -Test
+& "$root\build.ps1" -Test -Publish:$Publish
 . "$root/tools/windows-package.ps1"
-$package=Get-WindowsPackage -Directory (Join-Path $root 'dist')
+$outputFolder=if($Publish){'dist'}else{'build/out'}
+$package=Get-WindowsPackage -Directory (Join-Path $root $outputFolder)
 if(!$package){throw '未找到 Windows 安装包'}
 New-Item -ItemType Directory -Force -Path "$root\build\archives" | Out-Null
 $version = $package.Version

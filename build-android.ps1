@@ -1,18 +1,22 @@
-﻿param(
+param(
     [string]$SdkRoot = $env:ANDROID_HOME,
     [string]$JavaHome = $env:JAVA_HOME,
     [string]$GradleHome,
-    [string]$OutputDirectory,
+    [ValidateNotNullOrEmpty()][string]$OutputDirectory,
     [string]$TemporaryDirectory,
     [string]$TestOutputDirectory,
+    [switch]$Publish,
     [switch]$Test,
     [switch]$Isolated,
     [switch]$Offline
 )
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-$temporary=if($TemporaryDirectory){[IO.Path]::GetFullPath($TemporaryDirectory)}else{Join-Path $root 'build\tmp'}
-if($TemporaryDirectory -and !$temporary.StartsWith([IO.Path]::GetFullPath((Join-Path $root 'build/tmp')).TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw '临时目录必须位于项目 build/tmp 内'}
+. "$root/tools/build-output.ps1"
+$out=Get-BuildOutputDirectory $root $OutputDirectory $Publish.IsPresent
+$tempRoot=Resolve-BuildDirectory (Join-Path $root 'build/tmp')
+$temporary=if($TemporaryDirectory){Resolve-BuildDirectory $TemporaryDirectory}else{$tempRoot}
+if($TemporaryDirectory -and !$temporary.StartsWith($tempRoot+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw '临时目录必须位于项目 build/tmp 内'}
 New-Item -ItemType Directory -Force -Path $temporary | Out-Null
 $env:TEMP=$temporary; $env:TMP=$temporary; $env:TMPDIR=$temporary
 $env:GRADLE_USER_HOME=Join-Path $root 'build\gradle-home'
@@ -30,8 +34,8 @@ if($IsWindows -and $TemporaryDirectory){
 $appBuild=Join-Path $root 'android/app/build'
 $isolatedStore=$null
 if($Isolated){
-    if(!$TemporaryDirectory -or !$OutputDirectory){throw '隔离构建必须指定临时目录与候选包输出目录。'}
-    if(![IO.Path]::GetFullPath($OutputDirectory).StartsWith([IO.Path]::GetFullPath("$root/build/tmp")+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw '隔离候选包只允许输出到项目 build/tmp 内。'}
+    if(!$TemporaryDirectory){throw '隔离构建必须指定独立临时目录。'}
+    if($OutputDirectory -and !$out.StartsWith((Resolve-BuildDirectory "$root/build/tmp")+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw '隔离构建的自定义候选目录必须位于项目 build/tmp 内。'}
     $originalStore=Join-Path $env:ANDROID_USER_HOME 'debug.keystore'
     if(!(Test-Path -LiteralPath $originalStore -PathType Leaf)){throw 'BLOCKED: 缺少用于验证覆盖升级的原签名。'}
     $env:GRADLE_RO_DEP_CACHE=Join-Path $env:GRADLE_USER_HOME 'caches'
@@ -55,8 +59,8 @@ if($Isolated){
     }
 }
 if($TestOutputDirectory){
-    $testOutput=[IO.Path]::GetFullPath($TestOutputDirectory)
-    if(!$testOutput.StartsWith([IO.Path]::GetFullPath((Join-Path $root 'build')).TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw '测试输出必须位于项目 build 内'}
+    $testOutput=Resolve-BuildDirectory $TestOutputDirectory
+    if(!$testOutput.StartsWith((Resolve-BuildDirectory (Join-Path $root 'build'))+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw '测试输出必须位于项目 build 内'}
     New-Item -ItemType Directory -Force -Path $testOutput | Out-Null
     $env:JAVA_TOOL_OPTIONS+=' -Dfeiq.previewDir="'+$testOutput+'"'
 }
@@ -101,10 +105,10 @@ try {
     foreach ($previous in $previousPackages) { Assert-AndroidUpgrade $previous $candidate }
     if ($previousPackages.Count -gt 0) { Write-Output 'PASS Android 包名、签名及覆盖升级版本检查；无需卸载旧应用。' }
     else { Write-Warning '未找到 dist 中的旧 APK，本次无法验证签名升级兼容。' }
-    $out = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $root 'dist' }; New-Item -ItemType Directory -Force -Path $out | Out-Null
     $metadata = Get-Content -LiteralPath "$appBuild/outputs/apk/preview/output-metadata.json" -Raw | ConvertFrom-Json
     $apk = Join-Path $out ("飞Q-android-" + $metadata.elements[0].versionName + '.apk')
-    Copy-Item -LiteralPath "$appBuild/outputs/apk/preview/app-preview.apk" -Destination $apk -Force
+    $archivePrevious=if($Publish){$previousApks}
+    Install-BuildPackage -Source "$appBuild/outputs/apk/preview/app-preview.apk" -Destination $apk -Previous $archivePrevious -Project $root
     Get-Item -LiteralPath $apk | Select-Object FullName,Length
     Get-FileHash -LiteralPath $apk -Algorithm SHA256
 } finally {

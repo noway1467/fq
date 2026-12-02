@@ -404,6 +404,13 @@ namespace FeiqLight.Tests
                 }
             });
         }
+        private static void SelectHistoryPacket(BubbleHistory history,long packet)
+        {
+            var rows=(List<ChatRecord>)typeof(BubbleHistory).GetField("records",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(history);
+            int index=rows.FindIndex(record=>record.Packet==packet);
+            Check(index>=0,"菜单夹具的附件不在当前记录中");
+            typeof(BubbleHistory).GetField("selected",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(history,index);
+        }
         private static void ReceiveWorkflow(string directory, Action<string, Action> test)
         {
             int senderPort = Port(), receiverPort = Port(); while (senderPort == receiverPort) receiverPort = Port();
@@ -417,11 +424,16 @@ namespace FeiqLight.Tests
                 sender.ConfigureSecurity(Path.Combine(directory,"receive-send-identity"),(name,code)=>true);receiver.ConfigureSecurity(Path.Combine(directory,"receive-identity"),(name,code)=>true);
                 sender.Start(); receiver.Start(); main.Show(); main.NetworkStarted(); sender.Probe(new IPEndPoint(IPAddress.Loopback, receiverPort));
                 Pump(() => sender.Peers.Count == 1 && receiver.Peers.Count == 1, "文件测试发现失败"); Peer peer = receiver.Peers.Single(); ChatForm chat = null;
+                Func<ChatRecord> receiveBatch=()=>{
+                    ChatRecord sent=sender.SendMessage(sender.Peers.Single(),"自动接收测试",new[]{source,empty,source});
+                    Pump(()=>store.History(peer.Id,20).Any(r=>r.Packet==sent.Packet&&r.State=="已保存"),"批量邀请未完成");
+                    return sent;
+                };
                 try
                 {
                     test("自动接收：首次未打开会话、批量/空文件、同名保护与历史路径", () =>
                     {
-                        sender.SendMessage(sender.Peers.Single(), "自动接收测试", new[] { source, empty, source });
+                        receiveBatch();
                         try { Pump(() => Directory.GetFiles(folder).Length == 4 && store.History(peer.Id, 20).Count(r => r.State == "已保存") == 1, "默认自动接收未完成"); }
                         catch (Exception e) { throw new Exception(e.Message + "；文件=" + String.Join(",", Directory.GetFiles(folder).Select(Path.GetFileName)) + "；历史=" + String.Join(",", store.History(peer.Id, 20).Select(r => r.State)) + "；自动=" + receiver.Settings.AutoReceiveFiles); }
                         Check(main.ActiveChat == null && !Application.OpenForms.OfType<NoticeDialog>().Any(), "自动接收打开了会话或授权弹窗");
@@ -433,18 +445,20 @@ namespace FeiqLight.Tests
                         Check(store.History(peer.Id,20).Count==1,"批量普通文件生成了重复完成消息");
                     });
                     test("图片接收：单条邀请原位完成、预览唯一且重新读取历史不重复",()=>{
+                        if(store.History(peer.Id,20).Count==0)receiveBatch();
                         string image=Path.Combine(directory,"单张图片.png");using(Bitmap bitmap=new Bitmap(120,80))using(Graphics g=Graphics.FromImage(bitmap)){g.Clear(Color.Orange);bitmap.Save(image,ImageFormat.Png);}
                         ChatRecord sent=sender.SendMessage(sender.Peers.Single(),"",new[]{image});
                         Pump(()=>store.History(peer.Id,20).Any(r=>r.Packet==sent.Packet&&r.State=="已保存"),"图片未接收完成");
                         List<ChatRecord> rows=new LocalStore(store.Root).History(peer.Id,20);Check(rows.Count==2&&rows.Count(r=>r.Packet==sent.Packet)==1,"单张图片新增了第二条完成消息");
                         ChatRecord saved=rows.Single(r=>r.Packet==sent.Packet);Check(saved.GetLocalFiles().Length==1&&File.ReadAllBytes(image).SequenceEqual(File.ReadAllBytes(saved.GetLocalFiles()[0])),"图片附件重复或字节改变");
-                        main.OpenChat(peer);BubbleHistory history=All(chat).OfType<BubbleHistory>().Single();
+                        main.OpenChat(peer); chat=main.ActiveChat;BubbleHistory history=All(chat).OfType<BubbleHistory>().Single();
                         var visible=(List<ChatRecord>)typeof(BubbleHistory).GetField("records",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(history);Check(visible.Count(r=>r.Packet==sent.Packet)==1&&visible.Count==2,"渲染消息重复");
                         history.Refresh();var previews=(Dictionary<string,Bitmap>)typeof(BubbleHistory).GetField("previews",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(history);
                         Pump(()=>previews.ContainsKey(saved.GetLocalFiles()[0])&&previews[saved.GetLocalFiles()[0]]!=null,"接收图片未生成预览");
                         Render(main,"preview-single-image-received");
                     });
                     test("传输列表绘制：完成移除后的旧索引回调不越界",()=>{
+                        main.OpenChat(peer); chat=main.ActiveChat;
                         Check(chat.PendingFileCount==0,"前置接收尚未完成");
                         using(var window=new TransferWindow(main)) {
                             window.Show();ListBox list=Find<ListBox>(window,"传输任务列表");list.Items.Clear();
@@ -465,6 +479,7 @@ namespace FeiqLight.Tests
                     });
                     test("自动接收失败：无抢焦点弹窗、不无限重试、修正目录后手动重试", () =>
                     {
+                        main.OpenChat(peer); chat=main.ActiveChat;
                         receiver.Settings.ReceiveFolder = source; sender.SendMessage(sender.Peers.Single(), "失败后重试", new[] { source });
                         Pump(() => chat.PendingFileCount == 1 && !chat.HasAutomaticFile, "错误目录未进入可重试状态");
                         Check(!Application.OpenForms.OfType<NoticeDialog>().Any(), "自动失败弹窗阻塞界面");
@@ -473,6 +488,7 @@ namespace FeiqLight.Tests
                     });
                     test("自动接收开关：关闭时等待、设置恢复后处理排队文件、目录持久化", () =>
                     {
+                        main.OpenChat(peer); chat=main.ActiveChat;
                         receiver.Settings.AutoReceiveFiles = false; string nextFolder = Path.Combine(directory, "设置指定目录"); receiver.Settings.ReceiveFolder = nextFolder;
                         sender.SendMessage(sender.Peers.Single(), "需要手动确认", new[] { source }); Pump(() => chat.PendingFileCount == 1, "未保留等待任务");
                         for (int i = 0; i < 10; i++) { Application.DoEvents(); Thread.Sleep(10); } Check(!Directory.Exists(nextFolder), "关闭自动接收后仍下载了文件");
@@ -485,14 +501,21 @@ namespace FeiqLight.Tests
                     });
                     test("文件气泡菜单：接收完成、重新读取历史、复制路径和多个文件入口", () =>
                     {
-                        main.OpenChat(peer); BubbleHistory history = Find<BubbleHistory>(chat, "聊天记录");
-                        typeof(BubbleHistory).GetField("selected", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(history, 0);
+                        // 同时验证多文件邀请的目录子菜单与单文件的复制菜单，两者独立准备。
+                        receiver.Settings.ReceiveFolder=folder;
+                        receiver.Settings.AutoReceiveFiles=true;
+                        ChatRecord multi=receiveBatch();
+                        ChatRecord single=sender.SendMessage(sender.Peers.Single(),"单文件菜单",new[]{source});
+                        Pump(()=>store.History(peer.Id,30).Any(r=>r.Packet==single.Packet&&r.State=="已保存"),"单文件菜单夹具未完成");
+                        main.OpenChat(peer); chat=main.ActiveChat;
+                        BubbleHistory history=Find<BubbleHistory>(chat,"聊天记录");
+                        SelectHistoryPacket(history,multi.Packet);
                         history.ContextMenuStrip.Show(history, new Point(20, 20)); ToolStripMenuItem folderItem = history.ContextMenuStrip.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "打开文件所在目录");
                         Check(folderItem.Visible && folderItem.DropDownItems.Count == 3, "多文件邀请没有目录子菜单"); history.ContextMenuStrip.Close();
                         using (HistoryDialog dialog = new HistoryDialog(new LocalStore(store.Root), peer))
                         {
                             dialog.Show(main); BubbleHistory stored = Find<BubbleHistory>(dialog, "聊天记录");
-                            typeof(BubbleHistory).GetField("selected", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(stored, 1);
+                            SelectHistoryPacket(stored,single.Packet);
                             IDataObject clipboard = Clipboard.GetDataObject();
                             try { stored.ContextMenuStrip.Show(stored, new Point(20, 20)); ClickMenu(stored.ContextMenuStrip, "复制文件路径"); Check(File.Exists(Clipboard.GetText()), "历史右键未复制真实路径"); }
                             finally { if (clipboard != null) Clipboard.SetDataObject(clipboard, true); else Clipboard.Clear(); }
@@ -860,7 +883,7 @@ namespace FeiqLight.Tests
                     using(MainForm main=new MainForm(a,store)) {
                         a.ConfigureSecurity(Path.Combine(folder,"paste-a"),(name,code)=>true);b.ConfigureSecurity(Path.Combine(folder,"paste-b"),(name,code)=>true);a.Start();b.Start();main.Show();main.NetworkStarted();a.Probe(new IPEndPoint(IPAddress.Loopback,b.Port));Pump(()=>a.Peers.Any(p=>p.Login=="paste-b"),"图片节点未发现");Peer peer=a.Peers.Single(p=>p.Login=="paste-b");main.OpenChat(peer);
                         ChatForm chat=main.ActiveChat;RichTextBox editor=Find<RichTextBox>(chat,"消息输入框");editor.Text="保留图片草稿";
-                        using(Bitmap image=new Bitmap(40,30)){using(Graphics g=Graphics.FromImage(image))g.Clear(Color.Coral);Clipboard.SetImage(image);}
+                        using(Bitmap image=new Bitmap(40,30)){using(Graphics g=Graphics.FromImage(image))g.Clear(Color.Coral);Clipboard.SetDataObject(new DataObject(DataFormats.Bitmap,image),true,25,100);}
                         typeof(Control).GetMethod("OnKeyDown",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(editor,new object[]{new KeyEventArgs(Keys.Control|Keys.V)});
                         List<string> queued=(List<string>)typeof(ChatForm).GetField("attachments",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(chat);
                         Check(queued.Count==1&&editor.Text=="保留图片草稿"&&store.History(peer.Id,20).Count==0,"粘贴图片夹带发送或损坏草稿");string removed=queued[0];Check(File.Exists(removed),"图片未落盘");
@@ -871,7 +894,7 @@ namespace FeiqLight.Tests
                         using(Bitmap decoded=new Bitmap(transfer.Result))Check(decoded.Size==new Size(40,30)&&decoded.GetPixel(4,4).ToArgb()==Color.Coral.ToArgb(),"PNG 内容不一致");
                         Check(File.ReadAllBytes(sentPath).SequenceEqual(File.ReadAllBytes(transfer.Result)),"PNG 字节不一致");main.ExitApplication();Check(File.Exists(sentPath),"已发图片随会话退出被删除");
                     }
-                } finally {if(clipboard!=null)Clipboard.SetDataObject(clipboard,true);else Clipboard.Clear();}
+                } finally {if(clipboard!=null)Clipboard.SetDataObject(clipboard,true,25,100);else Clipboard.Clear();}
             });
             test("文件外拖：图片卡片与旧预览命中、FileDrop 数据及无效路径拒绝",()=>{
                 string folder=Path.Combine(directory,"drag-out");Directory.CreateDirectory(folder);string imagePath=Path.Combine(folder,"image.png");using(Bitmap bitmap=new Bitmap(20,20))bitmap.Save(imagePath,ImageFormat.Png);
@@ -1251,6 +1274,8 @@ namespace FeiqLight.Tests
                         Check(All(mainA).OfType<Button>().All(c => c is RoundedButton), "按钮未统一自绘");
                         Render(mainA, "preview-main");
                     });
+                    a.Probe(new IPEndPoint(IPAddress.Loopback,portB));
+                    Pump(()=>Find<ConversationList>(mainA,"会话列表").Items.Count==1 && b.Peers.Any(p=>p.Login=="ui-a"),"设置同步夹具未发现双端节点");
                     test("原生 UI：搜索过滤与恢复", () =>
                     {
                         TextBox search = Find<TextBox>(mainA, "查找联系人"); search.Text = "不存在的联系人";
@@ -1267,6 +1292,9 @@ namespace FeiqLight.Tests
                         Check(!chatA.TopLevel && chatA.Parent != null, "聊天没有嵌入主窗口");
                         mainB.OpenChat(b.Peers.Single(p => p.Login == "ui-a")); chatB = mainB.ActiveChat;
                     });
+                    mainA.OpenChat(a.Peers.Single(p=>p.Login=="ui-b"));
+                    mainB.OpenChat(b.Peers.Single(p=>p.Login=="ui-a"));
+                    chatA=mainA.ActiveChat; chatB=mainB.ActiveChat;
                     if (chatA != null && chatB != null)
                     {
                         test("Emoji 默认头像：双端映射向量、24 枚彩色资源及改名稳定", () =>
@@ -1554,6 +1582,8 @@ namespace FeiqLight.Tests
                     });
                     test("菜单回归：设置反复打开、取消、键盘选择与菜单复用", () =>
                     {
+                        string originalNickname=a.Settings.Nickname;
+                        storeA.SaveSettings(a.Settings);
                         ToolStripDropDown first = null;
                         for (int i = 0; i < 8; i++)
                         {
@@ -1569,7 +1599,7 @@ namespace FeiqLight.Tests
                             }, i % 2 == 1);
                             Check(!first.IsDisposed, "取消设置后菜单被释放");
                         }
-                        Check(storeA.LoadSettings().Nickname == "菜单设置测试", "取消设置仍写入了配置");
+                        Check(storeA.LoadSettings().Nickname == originalNickname, "取消设置仍写入了配置");
                         Find<Button>(mainA, "菜单").PerformClick(); MenuKey(OpenMenu(), Keys.Escape);
                         Check(!first.Visible && !first.IsDisposed, "Esc 没有安全关闭菜单");
                     });
@@ -1897,6 +1927,13 @@ namespace FeiqLight.Tests
                     test("菜单回归：退出释放菜单并保存未确认消息终态", () =>
                     {
                         Peer offline = a.Peers.Single(p => p.Login == "ui-b");
+                        b.Dispose();
+                        ownedMenus.Add(Find<RichTextBox>(chatA,"消息输入框").ContextMenuStrip);
+                        ownedMenus.Add(Find<BubbleHistory>(chatA,"聊天记录").ContextMenuStrip);
+                        ownedMenus.Add(((NotifyIcon)typeof(MainForm).GetField("tray",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(mainA)).ContextMenuStrip);
+                        foreach(Button button in new[]{Find<Button>(mainA,"菜单"),Find<Button>(chatA,"会话菜单"),Find<Button>(chatA,"表情")}) {
+                            button.PerformClick();ToolStripDropDown opened=OpenMenu();ownedMenus.Add(opened);opened.Close();
+                        }
                         Find<RichTextBox>(chatA, "消息输入框").Text = "退出前未收到 ACK"; Find<Button>(chatA, "发送消息").PerformClick();
                         Pump(()=>Find<Button>(chatA,"发送消息").Enabled,"退出前发送动作未结束");
                         Check(storeA.History(offline.Id, 20).Last().State == "等待确认", "退出前状态不正确");

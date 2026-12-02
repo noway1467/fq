@@ -18,6 +18,19 @@ namespace FeiqLight.Tests
         private static int passed;
         private static int failed;
         private static string root;
+        private static int caseNumber;
+        private static readonly string[] temporaryVariables = { "TEMP", "TMP", "TMPDIR", "FEIQ_TEST_DATA_ROOT" };
+        private static void ResetTestEnvironment(string directory, SynchronizationContext context, string[] environment)
+        {
+            Theme.Configure(false, "blue");
+            // 仍有持有者表示用例泄漏；不要清空正在保护写入的集合来掩盖问题。
+            lock (ReceiveStorage.ActivePartials)
+                Assert(ReceiveStorage.ActivePartials.Count == 0, "上一个用例仍在写入接收断点");
+            root = directory;
+            for (int index = 0; index < temporaryVariables.Length; index++)
+                Environment.SetEnvironmentVariable(temporaryVariables[index], environment == null ? directory : environment[index]);
+            SynchronizationContext.SetSynchronizationContext(context);
+        }
         private static readonly List<string> results = new List<string>();
         private static string[] selectedTests;
         private static readonly HashSet<string> matchedTests=new HashSet<string>();
@@ -32,10 +45,25 @@ namespace FeiqLight.Tests
         private static void Run(string name, Action test)
         {
             if(selectedTests.Length>0){if(!selectedTests.Contains(name))return;matchedTests.Add(name);}
-            Stopwatch clock = Stopwatch.StartNew();currentTest=name;int before=uiExceptions;InstallUiExceptionHandler();
-            try { test(); if(uiExceptions==before){passed++;Log("PASS " + name + " (" + clock.ElapsedMilliseconds + " ms)");} }
-            catch (Exception error) { failed++; Log("FAIL " + name + ": " + error); }
-            finally {currentTest="测试初始化/收尾";InstallUiExceptionHandler();}
+            Stopwatch clock = Stopwatch.StartNew();
+            string suiteRoot = root;
+            string directory = Path.Combine(suiteRoot, (++caseNumber).ToString("x"));
+            Directory.CreateDirectory(directory);
+            var context = SynchronizationContext.Current;
+            var environment = temporaryVariables.Select(Environment.GetEnvironmentVariable).ToArray();
+            currentTest = name;
+            int before = uiExceptions;
+            InstallUiExceptionHandler();
+            try {
+                try {
+                    ResetTestEnvironment(directory, context ?? new System.Windows.Forms.WindowsFormsSynchronizationContext(), null);
+                    test();
+                } finally {
+                    ResetTestEnvironment(suiteRoot, context, environment);
+                }
+                if (uiExceptions == before) { passed++; Log("PASS " + name + " (" + clock.ElapsedMilliseconds + " ms)"); }
+            } catch (Exception error) { failed++; Log("FAIL " + name + ": " + error); }
+            finally { currentTest = "测试初始化/收尾"; InstallUiExceptionHandler(); }
         }
         private static void Log(string message) { Console.WriteLine(message); results.Add(message); }
         private static void Wait(Func<bool> condition, string message, int timeout)
@@ -93,7 +121,7 @@ namespace FeiqLight.Tests
             // 包测试的解压路径较深，测试资料仍放工作区 build/test-data，避免测试自身叠出 MAX_PATH。
             string dataRoot=Environment.GetEnvironmentVariable("FEIQ_TEST_DATA_ROOT");
             if(String.IsNullOrWhiteSpace(dataRoot)) dataRoot=Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"test-data");
-            root = Path.Combine(Path.GetFullPath(dataRoot), "FeiqLight-tests-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(root);
+            root = Path.Combine(Path.GetFullPath(dataRoot), "FeiqLight-tests-" + Guid.NewGuid().ToString("N").Substring(0,8)); Directory.CreateDirectory(root);
             try
             {
                 Run("双端共用协议向量核对", ProtocolVectorTests.RunAll);
@@ -482,7 +510,9 @@ namespace FeiqLight.Tests
             using (LanService b = new LanService(new AppSettings { Nickname = "测试乙", Group = "测试组", ReceiveFolder = Path.Combine(root, "bob-received") }, portB, true, "bob"))
             {
                 a.ConfigureSecurity(Path.Combine(root,"alice-security"),(name,code)=>true);b.ConfigureSecurity(Path.Combine(root,"bob-security"),(name,code)=>true);
-                a.Start(); b.Start(); Peer bob = null; Peer alice = null;
+                a.Start(); b.Start();
+                a.Probe(Endpoint(portB)); Wait(() => a.Peers.Count == 1 && b.Peers.Count == 1, "双节点夹具发现超时", 5000);
+                Peer bob = a.Peers[0], alice = b.Peers[0];
                 List<IncomingMessage> inbox = new List<IncomingMessage>(); object inboxGate = new object();
                 b.MessageReceived += message => { lock (inboxGate) inbox.Add(message); };
                 Run("双节点真实 UDP 发现与昵称/分组同步", () =>
@@ -490,7 +520,6 @@ namespace FeiqLight.Tests
                     a.Probe(Endpoint(portB)); Wait(() => a.Peers.Count == 1 && b.Peers.Count == 1, "发现超时", 5000);
                     bob = a.Peers[0]; alice = b.Peers[0]; Assert(bob.Nickname == "测试乙" && alice.Nickname == "测试甲" && bob.Group == "测试组" && bob.Utf8, "发现资料错误");
                 });
-                if (bob == null || alice == null) return;
                 Run("双节点真实中文消息 + ACK 送达确认", () =>
                 {
                     ChatRecord record = a.SendMessage(bob, "中文 / emoji 😊 / 冒号: /\n换行", null);

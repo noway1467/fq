@@ -264,9 +264,18 @@ public final class SmallFileTransfer {
             Socket active;
             synchronized(field(pair.a,"gate")){active=(Socket)((Map<?,?>)field(pair.a,"fileBatchPeers")).keySet().stream().filter(key->!((Socket)key).isClosed()).findFirst().orElseThrow();}
             check(!active.isClosed(),"撤信前批量连接已经关闭");
+            waitFor(()->completed(pair.a)==82,"撤信前 82 件附件未取得保存确认");
             pair.a.security().confirmation=(name,code)->false;long started=System.nanoTime();pair.a.security().forget(B_ID);
             check(active.isClosed()&&System.nanoTime()-started<TimeUnit.SECONDS.toNanos(1),"撤信未立即关闭批量连接");
-            try(var entries=Files.list(received)){check(entries.count()==80&&completed(pair.a)==82,"完成文件被改写或终态退回待处理");}
+            check(offers(pair.a)==0,"撤信后仍保留该指纹的发送授权");
+            byte[] expected=Files.readAllBytes(pair.source);
+            try(var entries=Files.list(received)) {
+                List<Path> saved=new ArrayList<>(entries.toList());
+                check(saved.size()==80,"批量接收文件数量改变");
+                saved.add(root.resolve("fresh.bin"));
+                saved.add(root.resolve("fresh-after-cancel.bin"));
+                for(Path file:saved)check(Arrays.equals(expected,Files.readAllBytes(file)),"撤信改写了已保存的文件");
+            }
         }
     }
     private static void boundary(Path root)throws Exception {

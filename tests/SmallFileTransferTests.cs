@@ -309,10 +309,14 @@ namespace FeiqLight.Tests
                 var batchClients=(IDictionary)Field(pair.A,"fileBatchPeers");TcpClient active;
                 lock(Field(pair.A,"gate"))active=batchClients.Keys.Cast<TcpClient>().First();
                 Check(active.Connected,"撤信前批量连接已经关闭");
+                Wait(()=>Completed(pair.A)==81,"撤信前 81 件附件未取得保存确认");
                 pair.A.Security.ConfirmPeer=(name,code)=>false;
                 Stopwatch timing=Stopwatch.StartNew();pair.A.Security.Forget(BId);
                 Check(!active.Connected&&timing.ElapsedMilliseconds<1000,"撤信未立即关闭批量连接");
-                Check(Directory.GetFiles(received).Length==80&&Completed(pair.A)==81,"完成文件被改写或终态退回待处理");
+                Check(Offers(pair.A)==0,"撤信后仍保留该指纹的发送授权");
+                byte[] expected=File.ReadAllBytes(pair.Source);
+                string[] saved=Directory.GetFiles(received);
+                Check(saved.Length==80&&saved.Concat(new[]{Path.Combine(root,"fresh.bin")}).All(path=>File.ReadAllBytes(path).SequenceEqual(expected)),"撤信改写了已保存的文件");
             }
         }
         private static void Boundary(string root)

@@ -1,8 +1,8 @@
-﻿$ErrorActionPreference = 'Stop'
+$ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 & "$root\build.ps1"
 . "$root/tools/windows-package.ps1"
-$package=Get-WindowsPackage -Directory (Join-Path $root 'dist')
+$package=Get-WindowsPackage -Directory (Join-Path $root 'build/out')
 if(!$package){throw '未找到 Windows 安装包'}
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 New-Item -ItemType Directory -Force -Path "$root\build" | Out-Null

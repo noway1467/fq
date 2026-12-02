@@ -75,28 +75,37 @@ function Write-BenchSource([string]$RelativePath,[string]$Revision) {
                 $text=Replace-BenchPoint $text 'output.write(entry);output.getFD().sync();' 'long benchJournal=SmallFileBenchMetrics.stamp();output.write(entry);output.getFD().sync();SmallFileBenchMetrics.add("completionJournal",benchJournal);'
             }
         }
-        'LanNode.java' {
-            $text=Replace-BenchPoint $text 'if(dataRoot==null)return;' 'if(dataRoot==null)return;long benchSnapshot=SmallFileBenchMetrics.stamp();'
-            $write = if($text.Contains('buffer.toByteArray(),coveredLength);')){'StoredOffers.write(new File(dataRoot,"transfer-offers.dat"),buffer.toByteArray(),coveredLength);'}else{'StoredOffers.write(new File(dataRoot,"transfer-offers.dat"),buffer.toByteArray());'}
-            if($text.Contains('IOException cleanupError='+$write)){$write='IOException cleanupError='+$write}
-            $text=Replace-BenchPoint $text $write ('long benchDisk=SmallFileBenchMetrics.stamp();'+$write+'SmallFileBenchMetrics.add("snapshotDisk",benchDisk);SmallFileBenchMetrics.add("snapshot",benchSnapshot);')
-            $text=Replace-BenchPoint $text 'if(SecureIdentity.readText(socket.getInputStream(),128).equals("STORED\n"+offer.sha256)){' 'if(SecureIdentity.readText(socket.getInputStream(),128).equals("STORED\n"+offer.sha256)){SmallFileBenchMetrics.stored(key);'
-            $connect=[regex]::Match($text,'raw=secureConnect\(peer\.endpoint,s->\{\s*activePd\.directSocket=s;').Value
-            if(!$connect){$connect='raw=secureConnect(peer.endpoint,s->{'}
-            $text=Replace-BenchPoint $text $connect ('long benchConnect=SmallFileBenchMetrics.stamp();'+$connect)
-            $tls=[regex]::Match($text,'directTls=(?:security\.client|authenticatedClient)\(raw,peer\.fingerprint\);').Value
-            $text=Replace-BenchPoint $text $tls ($tls+'SmallFileBenchMetrics.add("fileTls",benchConnect);long benchAuth=SmallFileBenchMetrics.stamp();')
-            $auth=[regex]::Match($text,'Protocol.Packet remote=authenticateSecureClient\(directTls,[^;\r\n]+;').Value
-            $text=Replace-BenchPoint $text $auth ($auth+'SmallFileBenchMetrics.add("fileAuth",benchAuth);')
-            if ($text.Contains('Socket retryRaw=secureConnect(peer.endpoint,s->{')) {
-                $text=Replace-BenchPoint $text 'Socket retryRaw=secureConnect(peer.endpoint,s->{' 'long benchRetry=SmallFileBenchMetrics.stamp();Socket retryRaw=secureConnect(peer.endpoint,s->{'
-                $text=Replace-BenchPoint $text 'SSLSocket retryTls=security.client(retryRaw,peer.fingerprint);' 'SSLSocket retryTls=security.client(retryRaw,peer.fingerprint);SmallFileBenchMetrics.add("fileTls",benchRetry);long benchRetryAuth=SmallFileBenchMetrics.stamp();'
-                $text=Replace-BenchPoint $text 'Protocol.Packet retryRemote=authenticateSecureClient(retryTls,peer.deviceId,peer.fingerprint,peer.name);' 'Protocol.Packet retryRemote=authenticateSecureClient(retryTls,peer.deviceId,peer.fingerprint,peer.name);SmallFileBenchMetrics.add("fileAuth",benchRetryAuth);'
+        {$_ -in @('LanNode.java','LanOfferStore.java','LanFileTransfer.java')} {
+            # 历史基线的插桩点在 LanNode，拆分后的工作树由各协作者承载同一计时点。
+            $legacy=$_ -eq 'LanNode.java' -and $text.Contains('if(dataRoot==null)return;')
+            if($legacy -or $_ -eq 'LanOfferStore.java'){
+                $owner=if($legacy){''}else{'node.'}
+                $start="if(${owner}dataRoot==null)return;"
+                $text=Replace-BenchPoint $text $start ($start+'long benchSnapshot=SmallFileBenchMetrics.stamp();')
+                $write='StoredOffers.write(new File('+$owner+'dataRoot,"transfer-offers.dat"),buffer.toByteArray()'
+                $write+=if($text.Contains('buffer.toByteArray(),coveredLength);')){',coveredLength);'}else{');'}
+                if($text.Contains('IOException cleanupError='+$write)){$write='IOException cleanupError='+$write}
+                $text=Replace-BenchPoint $text $write ('long benchDisk=SmallFileBenchMetrics.stamp();'+$write+'SmallFileBenchMetrics.add("snapshotDisk",benchDisk);SmallFileBenchMetrics.add("snapshot",benchSnapshot);')
             }
-            $text=Replace-BenchPoint $text 'while(bytes.hasRemaining())output.write(bytes);' 'long benchWrite=SmallFileBenchMetrics.stamp();while(bytes.hasRemaining())output.write(bytes);SmallFileBenchMetrics.add("receiveWrite",benchWrite);'
-            $text=Replace-BenchPoint $text 'output.force(true);output.position(0);' 'long benchFlush=SmallFileBenchMetrics.stamp();output.force(true);SmallFileBenchMetrics.add("receiveFlush",benchFlush);long benchHash=SmallFileBenchMetrics.stamp();output.position(0);'
-            $text=Replace-BenchPoint $text 'if(!hash.toString().equals(file.sha256))' 'SmallFileBenchMetrics.add("receiveHash",benchHash);if(!hash.toString().equals(file.sha256))'
-            $text=Replace-BenchPoint $text 'Files.move(part.toPath(),destination.toPath());' 'long benchMove=SmallFileBenchMetrics.stamp();Files.move(part.toPath(),destination.toPath());SmallFileBenchMetrics.add("receiveCommit",benchMove);'
+            if($legacy -or $_ -eq 'LanFileTransfer.java'){
+                $text=Replace-BenchPoint $text 'if(SecureIdentity.readText(socket.getInputStream(),128).equals("STORED\n"+offer.sha256)){' 'if(SecureIdentity.readText(socket.getInputStream(),128).equals("STORED\n"+offer.sha256)){SmallFileBenchMetrics.stored(key);'
+                $connect=[regex]::Match($text,'raw=(?:node\.)?secureConnect\(peer\.endpoint,s->\{\s*activePd\.directSocket=s;').Value
+                if(!$connect){$connect='raw=secureConnect(peer.endpoint,s->{'}
+                $text=Replace-BenchPoint $text $connect ('long benchConnect=SmallFileBenchMetrics.stamp();'+$connect)
+                $tls=[regex]::Match($text,'directTls=(?:security\.client|(?:node\.sessions\.)?authenticatedClient)\(raw,peer\.fingerprint\);').Value
+                $text=Replace-BenchPoint $text $tls ($tls+'SmallFileBenchMetrics.add("fileTls",benchConnect);long benchAuth=SmallFileBenchMetrics.stamp();')
+                $auth=[regex]::Match($text,'Protocol.Packet remote=(?:node\.sessions\.)?authenticateSecureClient\(directTls,[^;\r\n]+;').Value
+                $text=Replace-BenchPoint $text $auth ($auth+'SmallFileBenchMetrics.add("fileAuth",benchAuth);')
+                if ($text.Contains('Socket retryRaw=secureConnect(peer.endpoint,s->{')) {
+                    $text=Replace-BenchPoint $text 'Socket retryRaw=secureConnect(peer.endpoint,s->{' 'long benchRetry=SmallFileBenchMetrics.stamp();Socket retryRaw=secureConnect(peer.endpoint,s->{'
+                    $text=Replace-BenchPoint $text 'SSLSocket retryTls=security.client(retryRaw,peer.fingerprint);' 'SSLSocket retryTls=security.client(retryRaw,peer.fingerprint);SmallFileBenchMetrics.add("fileTls",benchRetry);long benchRetryAuth=SmallFileBenchMetrics.stamp();'
+                    $text=Replace-BenchPoint $text 'Protocol.Packet retryRemote=authenticateSecureClient(retryTls,peer.deviceId,peer.fingerprint,peer.name);' 'Protocol.Packet retryRemote=authenticateSecureClient(retryTls,peer.deviceId,peer.fingerprint,peer.name);SmallFileBenchMetrics.add("fileAuth",benchRetryAuth);'
+                }
+                $text=Replace-BenchPoint $text 'while(bytes.hasRemaining())output.write(bytes);' 'long benchWrite=SmallFileBenchMetrics.stamp();while(bytes.hasRemaining())output.write(bytes);SmallFileBenchMetrics.add("receiveWrite",benchWrite);'
+                $text=Replace-BenchPoint $text 'output.force(true);output.position(0);' 'long benchFlush=SmallFileBenchMetrics.stamp();output.force(true);SmallFileBenchMetrics.add("receiveFlush",benchFlush);long benchHash=SmallFileBenchMetrics.stamp();output.position(0);'
+                $text=Replace-BenchPoint $text 'if(!hash.toString().equals(file.sha256))' 'SmallFileBenchMetrics.add("receiveHash",benchHash);if(!hash.toString().equals(file.sha256))'
+                $text=Replace-BenchPoint $text 'Files.move(part.toPath(),destination.toPath());' 'long benchMove=SmallFileBenchMetrics.stamp();Files.move(part.toPath(),destination.toPath());SmallFileBenchMetrics.add("receiveCommit",benchMove);'
+            }
         }
     }
     $destination=Join-Path $bin ([IO.Path]::GetFileName($RelativePath))
@@ -107,7 +116,13 @@ function Write-BenchSource([string]$RelativePath,[string]$Revision) {
 $windowsFiles=@('src/Protocol.cs','src/Models.cs','src/MessageText.cs','src/RequestInput.cs','src/SecureIdentity.cs','src/LanNetwork.cs','src/SendBatch.cs')
 $windowsFiles+=@(Get-ChildItem -LiteralPath "$root/src" -Filter 'LanService*.cs' -File | ForEach-Object { 'src/'+$_.Name })
 $windowsSources=@($windowsFiles | ForEach-Object { Write-BenchSource $_ $WindowsRevision })
-$androidSources=@(Get-ChildItem -LiteralPath "$root/android/app/src/main/java/org/feiqlight/android/core" -Filter '*.java' -File | ForEach-Object { Write-BenchSource ('android/app/src/main/java/org/feiqlight/android/core/'+$_.Name) $AndroidRevision })
+$corePath='android/app/src/main/java/org/feiqlight/android/core'
+$javaFiles=if($AndroidRevision){
+    $revisionFiles=@(& git -C $root ls-tree -r --name-only $AndroidRevision -- $corePath)
+    if($LASTEXITCODE){throw "无法列出基准版本 Java 源码：$AndroidRevision"}
+    $revisionFiles | Where-Object {$_ -like '*.java'}
+}else{Get-ChildItem -LiteralPath "$root/$corePath" -Filter '*.java' -File | ForEach-Object { "$corePath/"+$_.Name }}
+$androidSources=@($javaFiles | ForEach-Object { Write-BenchSource $_ $AndroidRevision })
 & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /utf8output /optimize+ /warn:4 /warnaserror+ /target:exe /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "/out:$bin/SmallFileBench.exe" @windowsSources (Join-Path $fixtures 'SmallFileBenchMetrics.cs') (Join-Path $fixtures 'SmallFileBench.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Windows 基准夹具编译失败。' }
 & "$JavaHome/bin/javac.exe" -encoding UTF-8 -d $bin @androidSources (Join-Path $fixtures 'SmallFileBenchMetrics.java') (Join-Path $fixtures 'SmallFileBench.java')

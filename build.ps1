@@ -1,13 +1,15 @@
-param([switch]$Test, [string]$OutputDirectory, [string]$TemporaryDirectory)
+param([switch]$Test, [ValidateNotNullOrEmpty()][string]$OutputDirectory, [string]$TemporaryDirectory, [switch]$Publish)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
-$temporary=if($TemporaryDirectory){[IO.Path]::GetFullPath($TemporaryDirectory)}else{Join-Path $root 'build\tmp'}
-if($TemporaryDirectory -and !$temporary.StartsWith([IO.Path]::GetFullPath((Join-Path $root 'build/tmp')).TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw '临时目录必须位于项目 build/tmp 内'}
+. "$root/tools/build-output.ps1"
+$out=Get-BuildOutputDirectory $root $OutputDirectory $Publish.IsPresent
+$tempRoot=Resolve-BuildDirectory (Join-Path $root 'build/tmp')
+$temporary=if($TemporaryDirectory){Resolve-BuildDirectory $TemporaryDirectory}else{$tempRoot}
+if($TemporaryDirectory -and !$temporary.StartsWith($tempRoot+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw '临时目录必须位于项目 build/tmp 内'}
 New-Item -ItemType Directory -Force -Path $temporary | Out-Null
 $env:TEMP=$temporary; $env:TMP=$temporary; $env:TMPDIR=$temporary
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 if (!(Test-Path -LiteralPath $compiler)) { throw '未找到系统 .NET Framework C# 编译器。请安装 .NET Framework 4.8。' }
-$out = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $root 'dist' }
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 . "$root/tools/windows-package.ps1"
 $previousPackage=Get-WindowsPackage -Directory (Join-Path $root 'dist')
@@ -57,7 +59,7 @@ if ($Test) {
     if ($LASTEXITCODE -ne 0) { throw '测试编译失败' }
     $previousTestDataRoot=$env:FEIQ_TEST_DATA_ROOT
     try {
-        if($TemporaryDirectory){$env:FEIQ_TEST_DATA_ROOT=$testOut}
+        $env:FEIQ_TEST_DATA_ROOT=$temporary
         & "$testOut\FeiqLight.Tests.exe"
         if ($LASTEXITCODE -ne 0) { throw '测试未通过' }
     } finally {$env:FEIQ_TEST_DATA_ROOT=$previousTestDataRoot}
@@ -66,13 +68,8 @@ if ($Test) {
     if($LASTEXITCODE){throw '共享与远控测试失败'}
 }
 $destination=Join-Path $out $fileName
-if([IO.Path]::GetFullPath($out) -eq [IO.Path]::GetFullPath((Join-Path $root 'dist')) -and $previousPackage -and $previousPackage.Path -ne $destination){
-    $archive=Join-Path $root ('build/archives/windows-'+$previousPackage.Version+'-'+[Guid]::NewGuid().ToString('N').Substring(0,8))
-    if(!$previousPackage.Path.StartsWith([IO.Path]::GetFullPath((Join-Path $root 'dist'))+'\',[StringComparison]::OrdinalIgnoreCase) -or !$archive.StartsWith([IO.Path]::GetFullPath((Join-Path $root 'build'))+'\',[StringComparison]::OrdinalIgnoreCase)){throw '旧包归档路径越界'}
-    New-Item -ItemType Directory -Path $archive | Out-Null
-    Write-Output ('归档已核对的旧 Windows 安装包：'+$previousPackage.Path+' -> '+$archive)
-    Move-Item -LiteralPath $previousPackage.Path -Destination $archive
-}
-Copy-Item -LiteralPath "$candidate/飞Q.exe" -Destination $destination -Force
+$archivePrevious=if($Publish -and $previousPackage){Get-Item -LiteralPath $previousPackage.Path}
+Install-BuildPackage -Source "$candidate/飞Q.exe" -Destination $destination -Previous $archivePrevious -Project $root
 Remove-Item -LiteralPath "$candidate/飞Q.exe"
+Remove-Item -LiteralPath $candidate
 Get-Item -LiteralPath (Join-Path $out $fileName) | Select-Object FullName,Length

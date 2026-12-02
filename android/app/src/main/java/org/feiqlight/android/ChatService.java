@@ -4,11 +4,9 @@ import android.Manifest;
 import android.app.*;
 import android.content.*;
 import android.content.pm.PackageManager;
-import android.database.Cursor;
 import android.net.*;
 import android.net.wifi.WifiManager;
 import android.os.*;
-import android.provider.OpenableColumns;
 import org.feiqlight.android.core.*;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
@@ -28,8 +26,8 @@ public final class ChatService extends Service {
     }
     public interface Observer { void changed(); void error(String text); default void transfersChanged() { changed(); } default void sent(String peer) { } }
     public final class LocalBinder extends Binder { ChatService service() { return ChatService.this; } }
-    private final Handler main=new Handler(Looper.getMainLooper());
-    private final ExecutorService io=Executors.newSingleThreadExecutor();
+    final Handler main=new Handler(Looper.getMainLooper());
+    final ExecutorService io=Executors.newSingleThreadExecutor();
     private final ExecutorService discovery=Executors.newSingleThreadExecutor();
     private final ExecutorService archive=Executors.newSingleThreadExecutor();
     private final AtomicBoolean refreshQueued=new AtomicBoolean(),refreshAgain=new AtomicBoolean(),publishQueued=new AtomicBoolean();
@@ -38,37 +36,39 @@ public final class ChatService extends Service {
     private final Set<String> retrying=ConcurrentHashMap.newKeySet();
     private final AtomicBoolean busy=new AtomicBoolean();
     // 接收、转发读取与本机删除只互斥同一文件；删除不占用整个传输通道。
-    private final Set<File> receivedFileOperations=ConcurrentHashMap.newKeySet();
-    private static final class QueuedTransfer {
+    final Set<File> receivedFileOperations=ConcurrentHashMap.newKeySet();
+    static final class QueuedTransfer {
         final Runnable start,cleanup;
         QueuedTransfer(Runnable start,Runnable cleanup){this.start=start;this.cleanup=cleanup;}
     }
     private final ArrayDeque<QueuedTransfer> queuedTransfers=new ArrayDeque<>();
+    private final SendPreparationQueue preparations=new SendPreparationQueue(this,queuedTransfers);
     int queuedTransfers(){return queuedTransfers.size();}
-    void cancelQueuedTransfers(){while(!queuedTransfers.isEmpty())queuedTransfers.removeFirst().cleanup.run();changed();}
+    void cancelQueuedTransfers(){preparations.cancelQueued();changed();}
     private final Set<Observer> observers=new HashSet<>();
     private final LocalBinder binder=new LocalBinder();
-    private ChatStore store;
-    private ReceivedStorage storage;
+    ChatStore store;
+    ReceivedStorage storage;
     private final LinkedHashMap<String,ReceiveRequest> waiting=new LinkedHashMap<>();
+    private final ReceiveScheduler receives=new ReceiveScheduler(this,waiting);
     private final java.util.concurrent.atomic.AtomicLong networkRecoveryEpoch=new java.util.concurrent.atomic.AtomicLong();
     private final Map<String,Long> peerOnlineGeneration=new HashMap<>();
     private Set<String> lastOnlinePeers=new HashSet<>();
     private final LinkedHashMap<String,String> autoRetriedReceives=new LinkedHashMap<>(),autoRetriedSends=new LinkedHashMap<>();
     private boolean autoRetryEnabled;
-    private final LinkedHashMap<String,Boolean> canceledIncomingOffers=new LinkedHashMap<>();
-    private boolean incomingOfferCanceled(String peer,long packet) {
+    final LinkedHashMap<String,Boolean> canceledIncomingOffers=new LinkedHashMap<>();
+    boolean incomingOfferCanceled(String peer,long packet) {
         synchronized(canceledIncomingOffers){return canceledIncomingOffers.containsKey(peer+":"+packet);}
     }
-    private volatile boolean disconnecting;
-    private static final class ReceiveRequest {
+    volatile boolean disconnecting;
+    static final class ReceiveRequest {
         final LanNode.Peer peer; final long packet; final Protocol.Attachment file;
         volatile boolean offerCanceled, rejected;
         boolean autoRetry;
         volatile LanNode.Transfer task;
         ReceiveRequest(LanNode.Peer peer,long packet,Protocol.Attachment file) { this.peer=peer; this.packet=packet; this.file=file; }
     }
-    private volatile LanNode node;
+    volatile LanNode node;
     private volatile LanNode startingNode;
     private volatile LanNetwork lanNetwork;
     private final List<ToolsGateway> gateways=new java.util.concurrent.CopyOnWriteArrayList<>();
@@ -143,7 +143,8 @@ public final class ChatService extends Service {
     SharedFactory sharedFactory=(tree,port)->new SharedFiles(this,tree,port,false,lanNetwork);
     private long sharingEpoch;
     private int connectedPort;
-    private volatile boolean stopped, connecting;
+    volatile boolean stopped;
+    private volatile boolean connecting;
     private final Object connectionLock=new Object();
     private volatile long connectionEpoch;
     // 工厂不接受外部 Intent 参数；回归测试可替换为真实回环节点，避免接触用户局域网。
@@ -151,11 +152,11 @@ public final class ChatService extends Service {
         prefs.getString("login",""),"Android",prefs.getString("name",Build.MODEL),prefs.getString("group","我的局域网"),listener);
     java.util.function.Function<ConnectivityManager,LanNetwork> networkFactory=LanNetwork::new;
     private volatile String activePeer="";
-    private volatile LanNode.Transfer transfer;
-    private volatile ReceiveRequest activeReceive;
+    volatile LanNode.Transfer transfer;
+    volatile ReceiveRequest activeReceive;
     private volatile Runnable transferCleanup;
-    private final java.util.concurrent.atomic.AtomicLong transferEpoch=new java.util.concurrent.atomic.AtomicLong();
-    private Diagnostics diagnostics;
+    final java.util.concurrent.atomic.AtomicLong transferEpoch=new java.util.concurrent.atomic.AtomicLong();
+    Diagnostics diagnostics;
     private WifiManager.MulticastLock multicast;
     private WifiManager.WifiLock wifiLock;
     private PowerManager.WakeLock cpuLock;
@@ -163,7 +164,8 @@ public final class ChatService extends Service {
     private ConnectivityManager.NetworkCallback callback;
     private BroadcastReceiver tetherReceiver;
     private List<ChatStore.Conversation> conversations=new ArrayList<>();
-    private String status="未连接", transferStatus="";
+    private String status="未连接";
+    String transferStatus="";
     private volatile String transferOutcome="";
     static final class FileProgress {
         final int percent; final String state; final LanNode.Transfer task;
@@ -180,7 +182,7 @@ public final class ChatService extends Service {
             this.live=live;
         }
     }
-    private final LinkedHashMap<String,FileProgress> fileProgress=new LinkedHashMap<>();
+    final LinkedHashMap<String,FileProgress> fileProgress=new LinkedHashMap<>();
     private final Map<String,FileProgress> replayProgress=new HashMap<>();
     private final Map<String,Boolean> outgoingExists=Collections.synchronizedMap(new LinkedHashMap<String,Boolean>(128,.75f,true){
         @Override protected boolean removeEldestEntry(Map.Entry<String,Boolean> entry){return size()>LanNode.MAX_FILE_LIMIT;}
@@ -203,11 +205,11 @@ public final class ChatService extends Service {
         }
     }
     private boolean transferNotificationQueued;
-    private final Runnable notifyTransfers=()->{transferNotificationQueued=false;for(Observer observer:new ArrayList<>(observers))observer.transfersChanged();};
+    final Runnable notifyTransfers=()->{transferNotificationQueued=false;for(Observer observer:new ArrayList<>(observers))observer.transfersChanged();};
     static String fileKey(String peer,long packet,long file,boolean outgoing) {return peer+"/"+packet+"/"+file+"/"+outgoing;}
     // 曾保存后又删除本机文件、正在重新接收的附件；持久化后重启、暂停续传期间邀请失效也能恢复删除态。
-    private final Set<String> receivedBefore=java.util.concurrent.ConcurrentHashMap.newKeySet();
-    private void rememberReceivedBefore(String key,boolean value) {
+    final Set<String> receivedBefore=java.util.concurrent.ConcurrentHashMap.newKeySet();
+    void rememberReceivedBefore(String key,boolean value) {
         if(!(value?receivedBefore.add(key):receivedBefore.remove(key)))return;
         SharedPreferences.Editor editor=getSharedPreferences("received_before",MODE_PRIVATE).edit();
         if(value)editor.putBoolean(key,true);else editor.remove(key);
@@ -218,10 +220,10 @@ public final class ChatService extends Service {
         String key=fileKey(peer,packet,file,outgoing); FileProgress replay=replayProgress.get(key);
         return replay!=null?replay:fileProgress.get(key);
     }
-    private void fileProgress(String peer,long packet,long file,boolean outgoing,int percent,String state,LanNode.Transfer task) {
+    void fileProgress(String peer,long packet,long file,boolean outgoing,int percent,String state,LanNode.Transfer task) {
         fileProgress(peer,packet,file,outgoing,percent,state,0,task);
     }
-    private void fileProgress(String peer,long packet,long file,boolean outgoing,int percent,String state,double bytesPerSecond,LanNode.Transfer task) {
+    void fileProgress(String peer,long packet,long file,boolean outgoing,int percent,String state,double bytesPerSecond,LanNode.Transfer task) {
         String key=fileKey(peer,packet,file,outgoing);
         FileProgress previous=fileProgress.get(key);
         if(outgoing&&previous!=null&&"对方已校验保存".equals(previous.state)&&!"对方已校验保存".equals(state)&&!TransferStage.replay(state)&&!TransferStage.REPLAY_INTERRUPTED.equals(state))return;
@@ -239,65 +241,10 @@ public final class ChatService extends Service {
         // 限频而非反复延后：连续的大文件进度也必须在传输途中画出来。
         if(!transferNotificationQueued){transferNotificationQueued=true;main.postDelayed(notifyTransfers,60);}
     }
-    private void discardReceiveBatch(ReceiveRequest request) {
-        LanNode current=node;if(current!=null&&request!=null)current.discardFileBatch(request.peer);
-    }
-    void cancelFile(String peer,long packet,long file) {
-        FileProgress p=progress(peer,packet,file,false);
-        if(p!=null&&(wasStored(p.state)||p.state.equals("已拒绝")||p.state.equals("对方已取消发送")))return;
-        waiting.values().removeIf(r->r.peer.id().equals(peer)&&r.packet==packet&&r.file.id==file);
-        ReceiveRequest active=activeReceive;
-        if(active!=null&&active.peer.id().equals(peer)&&active.packet==packet&&active.file.id==file) {
-            LanNode.Transfer task=active.task==null?transfer:active.task;
-            if(task!=null)task.close();
-            discardReceiveBatch(active);
-            return;
-        }
-        if(p!=null&&p.task!=null&&p.task==transfer){p.task.close();return;}
-        queue(()->{
-            try {
-                LanNode.Message message=store.findMessage(peer,packet,false);
-                if(message==null)return;
-                Protocol.Attachment attachment=message.files.stream().filter(item->item.id==file).findFirst().orElse(null);
-                if(attachment==null)return;
-                File target=receivedFile(peer,packet,attachment);
-                if(storage.exists(target)||storage.saved(target)!=null)return;
-                LanNode.Peer source=store.findPeer(peer);
-                if(source==null)return;
-                LanNode.discardPartial(source,packet,attachment,target);
-                main.post(()->{if(!stopped){fileProgress(peer,packet,file,false,0,"已取消 · 点击重试",null);changed();}});
-            } catch(IOException error){fail(error);}
-        });
-    }
-    void pauseFile(String peer,long packet,long file) {
-        FileProgress p=progress(peer,packet,file,false);
-        if(p!=null&&(p.state.equals("已保存")||p.state.equals("已拒绝")||p.state.equals("对方已取消发送")||p.state.equals("本机文件已删除")))return;
-        waiting.values().removeIf(r->r.peer.id().equals(peer)&&r.packet==packet&&r.file.id==file);
-        ReceiveRequest active=activeReceive;
-        if(active!=null&&active.peer.id().equals(peer)&&active.packet==packet&&active.file.id==file) {
-            LanNode.Transfer task=active.task==null?transfer:active.task;
-            if(task!=null)task.pause();
-            discardReceiveBatch(active);
-        } else if(p!=null&&p.task!=null&&p.task==transfer) p.task.pause();
-        else fileProgress(peer,packet,file,false,p==null?0:p.percent,"已暂停",null);
-    }
-    void pauseAllReceives() {
-        ReceiveRequest active=activeReceive;
-        for(ReceiveRequest request:new ArrayList<>(waiting.values()))pauseFile(request.peer.id(),request.packet,request.file.id);
-        if(active!=null)pauseFile(active.peer.id(),active.packet,active.file.id);
-        changed();notifyTransfers.run();
-    }
-    void pauseReceives(List<ChatStore.FileTask> items) {
-        Set<String> selected=new HashSet<>();
-        for(ChatStore.FileTask item:items)if(item.guestFile==null&&!item.message.outgoing)selected.add(fileKey(item.peer,item.message.number,item.file.id,false));
-        ReceiveRequest active=activeReceive;
-        // 先移走选中的排队项；暂停活跃接收后，队列只能继续启动列表外的任务。
-        for(ReceiveRequest request:new ArrayList<>(waiting.values())) {
-            if(selected.contains(fileKey(request.peer.id(),request.packet,request.file.id,false)))pauseFile(request.peer.id(),request.packet,request.file.id);
-        }
-        if(active!=null&&selected.contains(fileKey(active.peer.id(),active.packet,active.file.id,false)))pauseFile(active.peer.id(),active.packet,active.file.id);
-        changed();notifyTransfers.run();
-    }
+    void cancelFile(String peer,long packet,long file) { receives.cancelFile(peer,packet,file); }
+    void pauseFile(String peer,long packet,long file) { receives.pauseFile(peer,packet,file); }
+    void pauseAllReceives() { receives.pauseAllReceives(); }
+    void pauseReceives(List<ChatStore.FileTask> items) { receives.pauseReceives(items); }
     void fileTasks(Consumer<List<ChatStore.FileTask>> result) {
         // 主线程保存进度对象身份；后台慢查询回来时以期间新发布的保存/删除结果为准。
         Map<String,FileProgress> progressBefore=new HashMap<>(fileProgress);
@@ -571,19 +518,14 @@ public final class ChatService extends Service {
         queue(()->{
             boolean inserted=store.message(peer,message,update,peer.id().equals(activePeer));
             if(inserted&&message.outgoing)for(Protocol.Attachment file:message.files)outgoingExists.put(fileKey(peer.id(),message.number,file.id,true),true);
-            if(inserted&&!message.outgoing&&incomingOfferCanceled(peer.id(),message.number))finishIncomingOffer(peer,message.number,"对方已取消发送",null);
+            if(inserted&&!message.outgoing&&incomingOfferCanceled(peer.id(),message.number))receives.finishIncomingOffer(peer,message.number,"对方已取消发送",null);
             else publish();
             if(inserted && !update && message.outgoing)main.post(()->{
                 if(currentConnection(epoch))for(Observer observer:new ArrayList<>(observers))observer.sent(peer.id());
             });
             if(inserted&&!update&&!message.outgoing) main.post(()->{
                 if(!currentConnection(epoch)||disconnecting||incomingOfferCanceled(peer.id(),message.number)) return;
-                for(Protocol.Attachment file:message.files) {
-                    String key=receivedFile(peer,message.number,file).getName();
-                    if(waiting.size()>=SendFiles.limit(getSharedPreferences("settings",MODE_PRIVATE),"pending_file_limit",10000)) { showError("待接收文件已达设置上限，可调大上限后从传输任务继续"); break; }
-                    waiting.putIfAbsent(key,new ReceiveRequest(peer,message.number,file));
-                }
-                drainReceives();
+                receives.enqueue(peer,message);
                 if(!peer.id().equals(activePeer)&&(Build.VERSION.SDK_INT<33||checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)==PackageManager.PERMISSION_GRANTED)) {
                     String sender=conversations.stream().filter(c->c.peer.id().equals(peer.id())).map(ChatStore.Conversation::displayName).findFirst().orElse(peer.name);
                     getSystemService(NotificationManager.class).notify(2,notification("messages",sender,message.files.isEmpty()?"收到一条局域网消息":storage.automatic()?"收到文件，正在自动接收":"收到文件邀请",false));
@@ -678,16 +620,7 @@ public final class ChatService extends Service {
             catch(Exception error){fail(error);main.post(()->{if(!stopped)done.accept(false);});}
         });
     }
-    private void drainReceives() {
-        if(stopped||disconnecting||!online()||busy()||waiting.isEmpty()) return;
-        waiting.values().removeIf(r->incomingOfferCanceled(r.peer.id(),r.packet));
-        ReceiveRequest next=waiting.values().stream().filter(r->{
-            if(receivedFileOperations.contains(receivedFile(r.peer,r.packet,r.file)))return false;
-            FileProgress p=progress(r.peer.id(),r.packet,r.file.id,false);
-            return storage.automatic()||p!=null&&p.state.equals("排队中");
-        }).findFirst().orElse(null);
-        if(next!=null)receive(next.peer,next.packet,next.file,next.autoRetry);
-    }
+    private void drainReceives() { receives.drain(); }
     void observe(Observer o) { observers.add(o); o.changed(); }
     void remove(Observer o) { observers.remove(o); }
     List<ChatStore.Conversation> conversations() { return conversations.stream().filter(c->!c.hidden).collect(java.util.stream.Collectors.toList()); }
@@ -842,16 +775,16 @@ public final class ChatService extends Service {
             } catch(RuntimeException failure){main.post(()->{if(!stopped && current.getAsBoolean())error.accept("读取聊天记录失败："+failure.getMessage());});}
         });
     }
-    private void changed() { if(!notificationQueued){notificationQueued=true;main.postDelayed(notifyChanges,60);} }
+    void changed() { if(!notificationQueued){notificationQueued=true;main.postDelayed(notifyChanges,60);} }
     private void requestPublish() {
         if(stopped||!publishQueued.compareAndSet(false,true))return;
         queue(()->{publishQueued.set(false);publish();});
     }
-    private void queue(Runnable job) {
+    void queue(Runnable job) {
         if (stopped) return;
         try { io.execute(()->{ try { job.run(); } catch (Exception e) { fail(e); } }); } catch (RejectedExecutionException ignored) { }
     }
-    private void publish() {
+    void publish() {
         LanNode current=node; Map<String,LanNode.Peer> live=new HashMap<>();
         if (current!=null) {List<LanNode.Peer> peers=current.peers();store.peers(peers);for(LanNode.Peer p:peers)live.put(p.id(),p);}
         Set<String> onlinePeers=new HashSet<>();boolean newOnline=false;
@@ -945,7 +878,7 @@ public final class ChatService extends Service {
         catch(RejectedExecutionException ignored){
         }
     }
-    private LanNode requireNode() throws IOException {
+    LanNode requireNode() throws IOException {
         LanNode current=node;
         if (current==null||stopped||disconnecting) throw new IOException("请先连接局域网");
         if(!current.networkAvailable())throw new IOException(current.networkStatus());
@@ -1111,25 +1044,24 @@ public final class ChatService extends Service {
         if(cpuLock!=null&&cpuLock.isHeld())cpuLock.release();cpuLock=null;
         if(wifiLock!=null&&wifiLock.isHeld())wifiLock.release();wifiLock=null;
     }
-    void cancelTransfer() { ReceiveRequest active=activeReceive;LanNode.Transfer task=transfer;if(task!=null)task.close();discardReceiveBatch(active); }
+    void cancelTransfer() { ReceiveRequest active=activeReceive;LanNode.Transfer task=transfer;if(task!=null)task.close();receives.discardReceiveBatch(active); }
     private void transferJob(Throwing job) {
         transferJob(job,()->{});
     }
     private boolean transferJob(Throwing job,Runnable finished) {
         return transferJob(job,finished,"文件任务已完成","已取消，可重新操作");
     }
-    private boolean transferJob(Throwing job,Runnable finished,String completion,String cancellation) {
+    boolean transferJob(Throwing job,Runnable finished,String completion,String cancellation) {
         return transferJob(job,finished,completion,cancellation,false);
     }
-    private boolean transferJob(Throwing job,Runnable finished,String completion,String cancellation,boolean allowQueue) {
+    boolean transferJob(Throwing job,Runnable finished,String completion,String cancellation,boolean allowQueue) {
         AtomicBoolean finishedOnce=new AtomicBoolean();
         Runnable cleanup=()->{if(finishedOnce.compareAndSet(false,true)) try {finished.run();} catch(RuntimeException e){fail(e);}};
         if(stopped||disconnecting){cleanup.run();showError("文件服务已停止，请重新连接");return false;}
         if(!busy.compareAndSet(false,true)) {
             // 输入法授权需及时释放，删除/清理也不能延后影响后来收到的文件。
             if(!allowQueue){cleanup.run();showError("已有文件任务，请等待或取消");return false;}
-            if(queuedTransfers.size()>=100){cleanup.run();showError("排队任务已达100项，请先处理已有任务");return false;}
-            queuedTransfers.addLast(new QueuedTransfer(()->transferJob(job,cleanup,completion,cancellation,true),cleanup));changed();return true;
+            return preparations.enqueue(()->transferJob(job,cleanup,completion,cancellation,true),cleanup);
         }
         transferCleanup=cleanup;
         long epoch=transferEpoch.incrementAndGet();
@@ -1149,18 +1081,17 @@ public final class ChatService extends Service {
                     if(!stopped&&transferEpoch.get()==epoch) {
                         transferStatus=outcome;
                         changed();
-                        if(!queuedTransfers.isEmpty())queuedTransfers.removeFirst().start.run();
-                        else drainReceives();
+                        if(!preparations.startNext())drainReceives();
                     }
                 });
             }
         }); return true; } catch(RejectedExecutionException e) { cleanup.run(); transferCleanup=null; transfer=null; busy.set(false); if(!stopped) showError("文件服务已停止，请重新连接"); return false; }
     }
-    private interface Throwing { void run(LanNode.Transfer task) throws Exception; }
-    private static void checkTransfer(LanNode.Transfer task) throws IOException {
+    interface Throwing { void run(LanNode.Transfer task) throws Exception; }
+    static void checkTransfer(LanNode.Transfer task) throws IOException {
         if(task.isCancelled()||Thread.currentThread().isInterrupted()) throw new IOException("文件任务已取消");
     }
-    private File directory(String name) throws IOException {
+    File directory(String name) throws IOException {
         File directory=new File(getFilesDir(),name); if (!directory.isDirectory() && !directory.mkdirs()) throw new IOException("无法创建应用文件目录"); return directory;
     }
     private long remaining(File directory) throws IOException {
@@ -1169,28 +1100,7 @@ public final class ChatService extends Service {
     private void quota(File directory,long extra) throws IOException {
         LanNode.requireSpace(directory,extra);
     }
-    private void preflightCopies(List<Uri> uris,LanNode.Transfer task)throws IOException {
-        long total=0;int known=0;
-        for(Uri uri:uris){checkTransfer(task);try(Cursor cursor=getContentResolver().query(uri,new String[]{OpenableColumns.SIZE},null,null)){
-            if(cursor!=null&&cursor.moveToFirst()){
-                int column=cursor.getColumnIndex(OpenableColumns.SIZE);
-                if(column>=0&&!cursor.isNull(column)){
-                    long size=cursor.getLong(column);
-                    if(size>=0){
-                        if(size>Long.MAX_VALUE-total)throw new IOException("所选文件总大小超出支持范围");
-                        total+=size;
-                        known++;
-                    }
-                }
-            }
-        }}
-        File offers=directory("offers");
-        quota(offers,total);
-        String note="准备 "+uris.size()+" 个文件 · "+String.format(Locale.ROOT,"%.1f MiB",total/1048576.0)+(known<uris.size()?" 起":"")+" · 可用 "+String.format(Locale.ROOT,
-            "%.1f GiB",remaining(offers)/1073741824.0);
-        main.post(()->{if(!stopped&&transfer==task){transferStatus=note;changed();}});
-    }
-    private void cleanStaging() throws IOException {
+    void cleanStaging() throws IOException {
         cleanStaging(node);
         cleanReceivedPartials();
     }
@@ -1210,166 +1120,12 @@ public final class ChatService extends Service {
         long cutoff=System.currentTimeMillis()-TimeUnit.DAYS.toMillis(1);
         if(received!=null)for(File file:received)if(file.getName().endsWith(".part"))LanNode.cleanExpiredPartial(file,cutoff);
     }
-    void sendFile(LanNode.Peer peer,Uri uri) {
-        sendFile(peer,uri,null,()->{});
-    }
+    void sendFile(LanNode.Peer peer,Uri uri) { preparations.sendFile(peer,uri); }
     boolean sendKeyboardImage(LanNode.Peer peer,Uri uri,String mime,Runnable release) {
-        if(!online()||disconnecting) { release.run(); showError("请先连接局域网"); return false; }
-        // 输入法的临时读取授权不进入长期队列，避免候选面板关闭后才使用失效 URI。
-        if(busy()){release.run();showError("请等待当前文件任务完成后再发送输入法图片");return false;}
-        return sendFile(peer,uri,mime,release);
+        return preparations.sendKeyboardImage(peer,uri,mime,release);
     }
-    private boolean sendFile(LanNode.Peer peer,Uri uri,String keyboardMime,Runnable finished) {
-        return sendFiles(peer,Collections.singletonList(uri),keyboardMime,finished);
-    }
-    void sendFiles(LanNode.Peer peer,List<Uri> uris) { sendFiles(peer,uris,null,()->{}); }
-    void sendFolder(LanNode.Peer peer,Uri tree){sendBatch(peer,()->SendFiles.folder(this,tree,SendFiles.batchLimit(this)));}
-    private interface BatchSource {List<SendFiles.Entry> read()throws IOException;}
-    private void sendBatch(LanNode.Peer peer,BatchSource source){
-        transferJob(task->{
-            LanNode current=requireNode();
-            current.verifyPeer(peer,task);
-            List<SendFiles.Entry> entries=source.read();
-            current.checkOfferCapacity(entries.size());
-            preflightCopies(entries.stream().map(e->e.uri).collect(java.util.stream.Collectors.toList()),task);
-            int sent=0;
-            for(int start=0;start<entries.size();start+=20){List<File> copies=new ArrayList<>();Map<String,String> relatives=new HashMap<>();boolean published=false;
-                try {
-                    for(SendFiles.Entry entry:entries.subList(start,Math.min(start+20,entries.size()))){
-                        checkTransfer(task);
-                        String name=entry.relative.substring(entry.relative.lastIndexOf('/')+1);
-                        File dir=new File(directory("offers"),UUID.randomUUID().toString());
-                        if(!dir.mkdir())throw new IOException("无法暂存文件");
-                        File copy=new File(dir,name);
-                        copies.add(copy);
-                        try(InputStream in=getContentResolver().openInputStream(entry.uri);
-                        OutputStream out=new FileOutputStream(copy)){
-                            copy(in,out,task,remaining(dir),"暂存空间不足");
-                        }
-                        relatives.put(copy.getCanonicalPath(),entry.relative);
-                    }
-                    current.awaitSendSlot(task);
-                    current.sendFiles(peer,copies,relatives);
-                    published=true;
-                    sent+=copies.size();
-                    final int done=sent;
-                    main.post(()->{
-                        if(transfer==task){
-                            transferStatus="邀请已发送 "+done+" / "+entries.size();
-                            changed();
-                        }
-                    });
-                }finally{if(!published)for(File copy:copies){Files.deleteIfExists(copy.toPath());Files.deleteIfExists(copy.getParentFile().toPath());}}
-            }
-        },()->{},"全部文件邀请已发送，接收状态见各文件","已取消，已发邀请保留",true);
-    }
-    private boolean sendFiles(LanNode.Peer peer,List<Uri> uris,String keyboardMime,Runnable finished) {
-        int limit=SendFiles.batchLimit(this);
-        if(uris==null||uris.isEmpty()||uris.size()>limit) { finished.run();showError("每批请选择 1–"+limit+" 个文件，可在设置中调整");return false; }
-        List<Uri> batch=new ArrayList<>(new LinkedHashSet<>(uris));
-        return transferJob(task->{
-            LanNode current=requireNode();
-            current.checkOfferCapacity(batch.size());
-            List<File> staged=new ArrayList<>();
-            int published=0;
-            current.verifyPeer(peer,task);
-            if(keyboardMime==null){
-                List<LanNode.Source> direct=new ArrayList<>();
-                boolean stable=true;
-                for(Uri uri:batch)try{
-                    direct.add(new DocumentSource(this,uri));
-                }
-                catch(IOException unavailable){
-                    stable=false;
-                    break;
-                }
-                if(stable){
-                    for(int start=0;start<direct.size();
-                    start+=20){
-                        checkTransfer(task);
-                        current.awaitSendSlot(task);
-                        current.sendSources(peer,direct.subList(start,Math.min(start+20,direct.size())));
-                    }
-                    return;
-                }
-            }
-            cleanStaging();
-            if(keyboardMime==null)preflightCopies(batch,task);
-            try {
-                for(Uri uri:batch) {
-                    int index=staged.size()+1;
-                    main.post(()->{if(!stopped&&transfer==task&&!task.isCancelled()){transferStatus="正在准备发送文件 "+index+" / "+batch.size();changed();}});
-                    if(task.isCancelled()) throw new IOException("已取消发送");
-                    if(uri==null||!"content".equals(uri.getScheme())) throw new IOException("请选择系统文件选择器授权的文件");
-                    String name="文件"; long declared=-1;
-                    try(Cursor c=getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE},null,null)) {
-                        if(c!=null&&c.moveToFirst()) {
-                            int nameColumn=c.getColumnIndex(OpenableColumns.DISPLAY_NAME), sizeColumn=c.getColumnIndex(OpenableColumns.SIZE);
-                            if(nameColumn>=0) name=c.getString(nameColumn);
-                            if(sizeColumn>=0 && !c.isNull(sizeColumn)) declared=c.getLong(sizeColumn);
-                        }
-                    } catch(IllegalArgumentException | UnsupportedOperationException e) {
-                        // 输入法 URI 不一定实现文件选择器的元数据查询；复制仍必须取得真实读取授权。
-                        if(keyboardMime==null) throw e;
-                        name="键盘表情"; declared=-1;
-                    }
-                    if(keyboardMime!=null) {
-                        String extension;
-                        switch(keyboardMime) {
-                            case "image/png": extension=".png";
-                            break;
-                            case "image/jpeg": extension=".jpg";
-                            break;
-                            case "image/gif": extension=".gif";
-                            break;
-                            case "image/webp": extension=".webp";
-                            break;
-                            default: throw new IOException("输入法图片格式不支持");
-                        }
-                        // 输入法可能只给 UUID 或临时名称；为副本补真实 MIME 对应后缀，不改变原始字节。
-                        if(!Protocol.safeName(name)) name="键盘表情";
-                        String lower=name.toLowerCase(Locale.ROOT);
-                        if(!lower.endsWith(extension)&&!(keyboardMime.equals("image/jpeg")&&lower.endsWith(".jpeg"))) name+=extension;
-                        if(!Protocol.safeName(name)) name="键盘表情"+extension;
-                    }
-                    if(!Protocol.safeName(name)) throw new IOException("文件名称不安全或过长，请先重命名");
-                    File offers=directory("offers"); long available=remaining(offers);
-                    if(declared>available) throw new IOException("暂存空间不足，请清理发送缓存或释放设备空间");
-                    File folder=new File(offers,UUID.randomUUID().toString()); if(!folder.mkdir()) throw new IOException("无法暂存文件");
-                    File file=new File(folder,name); staged.add(file);
-                    final String displayName=name;final long declaredSize=declared;
-                    Consumer<Long> copying=bytes->main.post(()->{if(!stopped&&transfer==task&&!task.isCancelled()){
-                        transferStatus="本地准备 "+index+" / "+batch.size()+" · "+displayName+" · "+String.format(Locale.ROOT,"%.1f MiB",
-                            bytes/1048576.0)+(declaredSize>0?" / "+String.format(Locale.ROOT,"%.1f MiB",declaredSize/1048576.0):"")+"（尚未发送）";
-                        changed();
-                    }});
-                        // 不信任提供方上报大小：未知/错误大小同样在每次写入前受剩余容量限制。
-                        try(InputStream input=getContentResolver().openInputStream(uri);
-                        OutputStream output=new BufferedOutputStream(new FileOutputStream(file),65536)) {
-                            copy(input,output,task,available,"暂存空间不足，请清理发送缓存或释放设备空间",copying);
-                        }
-                        if(task.isCancelled()) throw new IOException("已取消发送");
-                }
-            // 暂存完成后分组发送；已经发布的邀请保留，失败后可从对应记录处理。
-            if(task.isCancelled()) throw new IOException("已取消发送");
-            for(int offset=0;offset<staged.size();
-            offset+=20){
-                checkTransfer(task);
-                current.awaitSendSlot(task);
-                int end=Math.min(offset+20,staged.size());
-                current.sendMessage(peer,"",staged.subList(offset,end));
-                published=end;
-            }
-            } finally {
-                if(published<staged.size()) {
-                    IOException cleanupFailure=null;
-                    for(File file:staged.subList(published,staged.size())) try {Files.deleteIfExists(file.toPath());Files.deleteIfExists(file.getParentFile().toPath());}
-                    catch(IOException e) {if(cleanupFailure==null)cleanupFailure=new IOException("发送失败，部分暂存副本未清除，可在设置中清理发送缓存");cleanupFailure.addSuppressed(e);}
-                    if(cleanupFailure!=null)throw cleanupFailure;
-                }
-            }
-        },finished,"","已取消，已发邀请保留；未发文件需重新选择",keyboardMime==null);
-    }
+    void sendFiles(LanNode.Peer peer,List<Uri> uris) { preparations.sendFiles(peer,uris); }
+    void sendFolder(LanNode.Peer peer,Uri tree) { preparations.sendFolder(peer,tree); }
     File receivedFile(LanNode.Peer peer,long packet,Protocol.Attachment file) {
         return receivedFile(peer.id(),packet,file);
     }
@@ -1380,109 +1136,7 @@ public final class ChatService extends Service {
             return new File(new File(getFilesDir(),"received"),key.toString());
         } catch(Exception e) { throw new IllegalStateException(e); }
     }
-    void receive(LanNode.Peer peer,long packet,Protocol.Attachment file) {
-        receive(peer,packet,file,false);
-    }
-    private void receive(LanNode.Peer peer,long packet,Protocol.Attachment file,boolean autoRetry) {
-        if(autoRetry&&(!storage.autoRetry()||node==null||!peer.online||!node.isPeerTrusted(peer)))return;
-        if(incomingOfferCanceled(peer.id(),packet))return;
-        File target=receivedFile(peer,packet,file);
-        if(receivedFileOperations.contains(target)) {
-            ReceiveRequest current=activeReceive;
-            if(current==null||!current.peer.id().equals(peer.id())||current.packet!=packet||current.file.id!=file.id)showError("此文件正在处理，请完成后再接收");
-            return;
-        }
-        String receiveKey=fileKey(peer.id(),packet,file.id,false);FileProgress before=progress(peer.id(),packet,file.id,false);
-        if(before!=null&&wasStored(before.state))rememberReceivedBefore(receiveKey,true);
-        if(busy()) {
-            if(activeReceive!=null&&activeReceive.peer.id().equals(peer.id())&&activeReceive.packet==packet&&activeReceive.file.id==file.id)return;
-            if(waiting.size()>=SendFiles.limit(getSharedPreferences("settings",MODE_PRIVATE),"pending_file_limit",10000)){showError("待接收文件已达设置上限，请处理已有任务或在设置中调大");return;}
-            // 排队进度也会写库；先读取旧终态，避免覆盖后丢失「曾保存」标记。
-            if(before==null)queue(()->{ChatStore.TransferState saved=store.transfer(receiveKey);if(saved!=null&&wasStored(saved.state))rememberReceivedBefore(receiveKey,true);});
-            waiting.put(receivedFile(peer,packet,file).getName(),new ReceiveRequest(peer,packet,file));
-            FileProgress previous=progress(peer.id(),packet,file.id,false);fileProgress(peer.id(),packet,file.id,false,previous==null?0:previous.percent,"排队中",null);return;
-        }
-        if(!receivedFileOperations.add(target)){showError("此文件正在处理，请完成后再接收");return;}
-        waiting.remove(target.getName());
-        ReceiveRequest request=new ReceiveRequest(peer,packet,file);activeReceive=request;
-        transferJob(task->{
-            request.task=task;if(incomingOfferCanceled(peer.id(),packet))request.offerCanceled=true;
-            if(autoRetry)task.requireTrustedPeer();
-            if(request.offerCanceled||request.rejected)task.close();
-            long epoch=transferEpoch.get();
-            java.util.function.BiConsumer<Integer,String> progress=(percent,state)->main.post(()->{
-                if(!stopped&&transferEpoch.get()==epoch&&!request.offerCanceled&&!request.rejected)fileProgress(peer.id(),packet,file.id,false,percent,state,TransferStage.active(state)?task:null);
-            });
-            int[] last={0};
-            try {
-            if(before==null) {
-                ChatStore.TransferState saved=io.submit(()->store.transfer(receiveKey)).get();
-                if(saved!=null&&wasStored(saved.state))rememberReceivedBefore(receiveKey,true);
-            }
-            progress.accept(0,"连接中 · 点击取消");
-            File dir=directory("received");
-            if(!storage.exists(target)) {
-                if(storage.saved(target)!=null)throw new IOException(ReceivedStorage.UNAVAILABLE);
-                long partial=LanNode.partialLength(peer,packet,file,target);
-                quota(dir,file.size-(partial<=file.size?partial:0));
-                requireNode().receiveFile(peer,packet,file,target,task,new LanNode.Progress() {
-                    private boolean verifying;
-                    @Override public void update(int percent) { update(percent,0); }
-                    @Override public void update(int percent,double bytesPerSecond) {
-                        last[0]=percent;
-                        if(verifying)return;
-                        main.post(()->{
-                            if(!stopped&&transferEpoch.get()==epoch&&!request.offerCanceled
-                                &&!request.rejected)fileProgress(peer.id(),packet,file.id,false,percent,"接收中 · 点击取消",bytesPerSecond,task);
-                        });
-                    }
-                    @Override public void stage(String value) { verifying=true;last[0]=100;progress.accept(100,value); }
-                });
-            }
-            progress.accept(100,"保存中 · 点击取消");
-            Uri exported=target.isFile()?storage.save(target,file.name,file.relativePath,task):storage.saved(target);
-            Uri openUri=exported!=null?exported:ReceivedFileProvider.uri(this,target,file.name);
-            main.post(()->{
-                if(stopped||transferEpoch.get()!=epoch||request.offerCanceled||request.rejected)return;
-                fileProgress(peer.id(),packet,file.id,false,100,"已保存",null);
-                FileProgress saved=fileProgress.get(receiveKey);if(saved!=null)saved.openUri=openUri;
-            });rememberReceivedBefore(receiveKey,false);
-            } catch(LanNode.OfferRevokedException e) {
-                if(request.rejected)return;
-                request.offerCanceled=true;offerCanceled(peer,packet);
-            } catch(Exception e) {
-                if(request.offerCanceled||request.rejected)return;
-                progress.accept(target.isFile()?100:task.isPaused()?last[0]:task.isCancelled()?0:last[0],
-                    target.isFile()?"已保存":task.isPaused()?"已暂停":task.isCancelled()?"已取消 · 点击重试":"接收失败 · 点击续传："+e.getMessage());
-                // 保存目录失败时内部完整文件已经是正式文件；网络中断仍只由附件卡片反馈。
-                if(!target.isFile()&&e instanceof IOException){diagnostics.record(Diagnostics.Event.TaskFailed);return;}
-                if(autoRetry){diagnostics.record(Diagnostics.Event.TaskFailed);return;}
-                throw e;
-            }
-        },()->{
-            if(activeReceive==request)activeReceive=null;
-            // 排在保存进度回调之后释放，避免迟到的「已保存」覆盖随后删除的状态。
-            main.post(()->receivedFileOperations.remove(target));
-            if(request.offerCanceled||request.rejected)queue(()->{
-                try {
-                    boolean saved=storage.exists(target),wasBefore=receivedBefore.contains(receiveKey);
-                    if(!saved)LanNode.discardPartial(peer,packet,file,target);
-                    if(request.rejected)rejectIncomingOffer(peer,packet);
-                    else finishIncomingOffer(peer,packet,"对方已取消发送",null);
-                    rememberReceivedBefore(receiveKey,false);
-                    if(saved) {
-                        // 拒绝或取消晚于落盘：文件已保留，被标记拦下的「已保存」终态在此补发，卡片不能停在「保存中」。
-                        main.post(()->{if(!stopped)fileProgress(peer.id(),packet,file.id,false,100,"已保存",null);});
-                    } else if(!request.rejected) {
-                        String ended=wasBefore?"本机文件已删除":"对方已取消发送";
-                        main.post(()->{FileProgress latest=progress(peer.id(),packet,file.id,false);if(!stopped&&(latest==null||!"已保存".equals(latest.state)))fileProgress(peer.id(),packet,file.id,false,0,ended,null);});
-                    }
-                }catch(IOException e){fail(e);}
-            });
-        },"","");
-        // 已有关联消息的任务不再占据输入框上方；复制等无消息任务仍保留公共提示。
-        transferStatus=""; changed();
-    }
+    void receive(LanNode.Peer peer,long packet,Protocol.Attachment file) { receives.receive(peer,packet,file,false); }
     private boolean reserveDeletion(File local) {
         ReceiveRequest pending=waiting.get(local.getName());
         FileProgress progress=pending==null?null:progress(pending.peer.id(),pending.packet,pending.file.id,false);
@@ -1584,23 +1238,7 @@ public final class ChatService extends Service {
             finally {main.post(()->receivedFileOperations.remove(guestFile));}
         });
     }
-    void reject(LanNode.Peer peer,long packet) {
-        waiting.values().removeIf(r->r.peer.id().equals(peer.id())&&r.packet==packet);
-        ReceiveRequest active=activeReceive;
-        if(active!=null&&active.peer.id().equals(peer.id())&&active.packet==packet) {
-            // 接收线程退出并释放句柄后，再在完成回调中清理断点和拒收，避免删除仍在写入的文件。
-            active.rejected=true;LanNode.Transfer task=active.task;if(task!=null)task.close();discardReceiveBatch(active);return;
-        }
-        queue(()->rejectIncomingOffer(peer,packet));
-    }
-    private void rejectIncomingOffer(LanNode.Peer peer,long packet) {
-        finishIncomingOffer(peer,packet,"已拒绝",null);
-        LanNode current=node;
-        if(current==null||stopped||disconnecting) {showError("已本地拒收并清理未完成文件；连接后请重新同步拒收通知");return;}
-        try {current.reject(peer,packet);}
-        catch(IOException e) {showError("已本地拒收；通知无法排队："+e.getMessage());}
-        if(!current.networkAvailable())showError("已本地拒收，待网络恢复后自动同步给对方");
-    }
+    void reject(LanNode.Peer peer,long packet) { receives.reject(peer,packet); }
     private void deleteIncomingPartials(LanNode.Peer peer,LanNode.Message message) throws IOException {
         if(message.outgoing)return;
         for(Protocol.Attachment file:message.files) {
@@ -1608,66 +1246,11 @@ public final class ChatService extends Service {
             if(!storage.exists(target))LanNode.discardPartial(peer,message.number,file,target);
         }
     }
-    void offerCanceled(LanNode.Peer peer,long packet) {
-        synchronized(canceledIncomingOffers) {
-            canceledIncomingOffers.put(peer.id()+":"+packet,true);
-            while(canceledIncomingOffers.size()>2048)canceledIncomingOffers.remove(canceledIncomingOffers.keySet().iterator().next());
-        }
-        ReceiveRequest active=activeReceive;
-        if(active!=null&&active.peer.id().equals(peer.id())&&active.packet==packet) {
-            active.offerCanceled=true;LanNode.Transfer task=active.task;if(task!=null)task.close();
-            discardReceiveBatch(active);
-        } else active=null;
-        ReceiveRequest exiting=active;
-        main.post(()->{if(!stopped){waiting.values().removeIf(r->r.peer.id().equals(peer.id())&&r.packet==packet);changed();}});
-        queue(()->finishIncomingOffer(peer,packet,"对方已取消发送",exiting));
-    }
-    private void finishIncomingOffer(LanNode.Peer peer,long packet,String state,ReceiveRequest exiting) {
-        LanNode.Message message=store.findMessage(peer.id(),packet,false);
-        if(message==null)return;
-        Set<String> stored=new HashSet<>();
-        for(ChatStore.TransferState item:store.transfers(peer.id(),0))if(wasStored(item.state))stored.add(item.key);
-        List<Protocol.Attachment> unfinished=new ArrayList<>();int kept=0;boolean restored=false;
-        for(Protocol.Attachment file:message.files) {
-            File target=receivedFile(peer,packet,file);String key=fileKey(peer.id(),packet,file.id,false);
-            if(storage.exists(target)){rememberReceivedBefore(key,false);kept++;continue;}
-            if(receivedBefore.contains(key)) {
-                // 重新接收途中邀请失效或被拒绝：附件此前保存过，只恢复「本机文件已删除」，不从消息里移除。
-                kept++;
-                if(!stored.contains(key))restored=true;
-                if(exiting==null||exiting.file.id!=file.id) {
-                    try {LanNode.discardPartial(peer,packet,file,target);}
-                    catch(IOException e){showError(state+"；断点清理未完成："+e.getMessage());}
-                    rememberReceivedBefore(key,false);
-                }
-                store.transfer(key,peer.id(),packet,0,"本机文件已删除");
-                main.post(()->{if(!stopped)fileProgress(peer.id(),packet,file.id,false,0,"本机文件已删除",null);});
-                continue;
-            }
-            // 已接收后删除的是本机文件；取消剩余邀请不能再把这条附件历史当成未完成项移除。
-            if(wasStored(message.state)||stored.contains(key)){kept++;continue;}
-            unfinished.add(file);
-            // 活跃线程的 finally 负责释放句柄；完成回调还会用原附件元数据补清一次。
-            if(exiting==null||exiting.file.id!=file.id)
-                try {LanNode.discardPartial(peer,packet,file,target);}
-                catch(IOException e){showError(state+"；断点清理未完成："+e.getMessage());}
-            store.transfer(fileKey(peer.id(),packet,file.id,false),peer.id(),packet,0,state);
-            main.post(()->{if(!stopped)fileProgress(peer.id(),packet,file.id,false,0,state,null);});
-        }
-        if(restored&&unfinished.isEmpty()&&!state.equals("已拒绝"))showError("原邀请已失效，请让对方重新发送");
-        // 整批附件都已保存或保存过时，拒绝不改写消息状态与正文。
-        if(!unfinished.isEmpty()||state.equals("已拒绝")&&kept==0) {
-            message.files.removeAll(unfinished);
-            String marker=state.equals("已拒绝")?"[附件已拒绝]":"[对方已取消发送]";
-            if(!message.text.endsWith(marker))message.text+=(message.text.isEmpty()?"":"\n")+marker;
-            message.state=state;store.message(peer,message,true,true);
-        }
-        publish();
-    }
-    private void copy(InputStream input,OutputStream output,LanNode.Transfer task,long limit,String limitError) throws IOException {
+    void offerCanceled(LanNode.Peer peer,long packet) { receives.offerCanceled(peer,packet); }
+    void copy(InputStream input,OutputStream output,LanNode.Transfer task,long limit,String limitError) throws IOException {
         copy(input,output,task,limit,limitError,null);
     }
-    private void copy(InputStream input,OutputStream output,LanNode.Transfer task,long limit,String limitError,Consumer<Long> progress) throws IOException {
+    void copy(InputStream input,OutputStream output,LanNode.Transfer task,long limit,String limitError,Consumer<Long> progress) throws IOException {
         if(input==null) throw new IOException("无法读取所选文件"); byte[] buffer=new byte[65536]; long total=0; int count;
         long last=System.nanoTime();if(progress!=null)progress.accept(0L);
         while(true) {
@@ -1758,8 +1341,8 @@ public final class ChatService extends Service {
             Usage result=new Usage(count,bytes,0); main.post(()->{ if(!stopped) done.accept(result); });
         },()->{},"","已取消，可重新操作");
     }
-    private void fail(Exception e) { diagnostics.record(Diagnostics.Event.Error);showError(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage()); }
-    private void showError(String text) { main.post(()->{ for(Observer o:new ArrayList<>(observers)) o.error(text); }); }
+    void fail(Exception e) { diagnostics.record(Diagnostics.Event.Error);showError(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage()); }
+    void showError(String text) { main.post(()->{ for(Observer o:new ArrayList<>(observers)) o.error(text); }); }
     @Override public void onDestroy() {
         if(instance==this)instance=null;
         stopGuest();
