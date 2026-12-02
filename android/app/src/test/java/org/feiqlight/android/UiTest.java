@@ -911,6 +911,12 @@ public final class UiTest {
         ActivityController<android.app.Activity> controller=Robolectric.buildActivity(android.app.Activity.class).setup();android.app.Activity context=controller.get();TextView view=new TextView(context);view.setText("看 https://example.com/a?q=1&x=2。和 www.example.org/path，(https://example.net/a(b))");MessageLinks.apply(view,0xff3390ec);
         android.text.Spanned text=(android.text.Spanned)view.getText();android.text.style.ClickableSpan[] spans=text.getSpans(0,text.length(),android.text.style.ClickableSpan.class);assertEquals(3,spans.length);
         spans[0].onClick(view);Intent intent=shadowOf(context).getNextStartedActivity();assertNotNull(intent);assertEquals(Intent.ACTION_VIEW,intent.getAction());assertTrue(intent.hasCategory(Intent.CATEGORY_BROWSABLE));assertEquals("https://example.com/a?q=1&x=2",intent.getDataString());
+        String nested="https://example.org/条目（上）";
+        view.setText("详情（"+nested+"）及（https://example.net/b）");MessageLinks.apply(view,0xff3390ec);
+        text=(android.text.Spanned)view.getText();spans=text.getSpans(0,text.length(),android.text.style.ClickableSpan.class);
+        assertEquals(2,spans.length);spans[0].onClick(view);
+        assertEquals(nested,shadowOf(context).getNextStartedActivity().getDataString());
+        spans[1].onClick(view);assertEquals("https://example.net/b",shadowOf(context).getNextStartedActivity().getDataString());
         assertNull(MessageLinks.normalize("javascript:alert(1)"));assertNull(MessageLinks.normalize("file:///data/private"));assertNull(MessageLinks.normalize("https://user:pass@example.com"));controller.pause().stop().destroy();
     }
     @Test public void aboutDialogLinksToGithubRepository() throws Exception {

@@ -15,9 +15,21 @@ namespace FeiqLight
         public static List<Link> Find(string text)
         {
             List<Link> links=new List<Link>();
-            foreach(Match m in Pattern.Matches(text??"")) {
-                string value=m.Value.TrimEnd('.',',','!','?',';',':','\'','"');
-                while(value.EndsWith(")") && value.Split(')').Length>value.Split('(').Length)value=value.Substring(0,value.Length-1);
+            text=text??"";
+            for(int offset=0;offset<text.Length;) {
+                Match m=Pattern.Match(text,offset);
+                if(!m.Success)break;
+                string value=m.Value;
+                int asciiDepth=0, wideDepth=0, length=0;
+                for (;length<value.Length;length++) {
+                    char c=value[length];
+                    if(c=='(')asciiDepth++;
+                    else if(c=='（')wideDepth++;
+                    else if(c==')') { if(asciiDepth==0)break;asciiDepth--; }
+                    else if(c=='）') { if(wideDepth==0)break;wideDepth--; }
+                }
+                offset=m.Index+length;
+                value=value.Substring(0,length).TrimEnd('.',',','!','?',';',':','\'','"');
                 string url=value.StartsWith("www.",StringComparison.OrdinalIgnoreCase)?"https://"+value:value;Uri uri;
                 if(Uri.TryCreate(url,UriKind.Absolute,out uri)&&(uri.Scheme=="http"||uri.Scheme=="https")&&!String.IsNullOrEmpty(uri.Host)&&String.IsNullOrEmpty(uri.UserInfo))
                     links.Add(new Link {Start=m.Index,Length=value.Length,Url=uri.AbsoluteUri});

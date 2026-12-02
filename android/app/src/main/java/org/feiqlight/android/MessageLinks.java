@@ -21,9 +21,19 @@ final class MessageLinks {
     }
     static void apply(TextView view,int color) {
         String text=view.getText().toString();SpannableString spans=new SpannableString(view.getText());Matcher matcher=URL.matcher(text);boolean found=false;
-        while(matcher.find()) {
-            String value=matcher.group().replaceAll("[.,!?;:'\"]+$","");
-            while(value.endsWith(")")&&value.chars().filter(c->c==')').count()>value.chars().filter(c->c=='(').count())value=value.substring(0,value.length()-1);
+        int offset=0;
+        while(matcher.find(offset)) {
+            String value=matcher.group();
+            int asciiDepth=0,wideDepth=0,length=0;
+            for(;length<value.length();length++){
+                char c=value.charAt(length);
+                if(c=='(')asciiDepth++;
+                else if(c=='（')wideDepth++;
+                else if(c==')'){if(asciiDepth==0)break;asciiDepth--;}
+                else if(c=='）'){if(wideDepth==0)break;wideDepth--;}
+            }
+            offset=matcher.start()+length;
+            value=value.substring(0,length).replaceAll("[.,!?;:'\"]+$","");
             final String url=normalize(value);if(url==null)continue;
             spans.setSpan(new ClickableSpan(){@Override public void onClick(View widget){
                 try {widget.getContext().startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE));}

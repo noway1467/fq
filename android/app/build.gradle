@@ -8,8 +8,8 @@ android {
         applicationId 'org.feiqlight.android'
         minSdk 26
         targetSdk 36
-        versionCode 108
-        versionName '0.9.6'
+        versionCode 109
+        versionName '0.9.7'
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17

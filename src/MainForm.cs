@@ -785,10 +785,15 @@ public sealed class MainForm : ModernWindow
                 if(busy()) {
                     using(NoticeDialog notice=new NoticeDialog("删除未完成","传输已开始，请等待、拒绝或取消发送后再删除。"))notice.ShowDialog(this);return false;
                 }
-                foreach(ChatRecord record in records)if(record.Outgoing){InvalidateRetry(record);network.CancelUndeliveredOutgoing(peer.Id,record.Packet,record.State,false);}
                 HashSet<long> incomingPackets = new HashSet<long>(records.Where(record => !record.Outgoing).Select(record => record.Packet));
-                if (incomingPackets.Count > 0)
-                    foreach (ChatRecord record in store.IncomingAttachments(peer.Id).Where(record => incomingPackets.Contains(record.Packet))) DeleteIncomingPartials(peer, record);
+                var incoming = incomingPackets.Count == 0 ? new List<ChatRecord>() :
+                    store.IncomingAttachments(peer.Id).Where(record => incomingPackets.Contains(record.Packet)).ToList();
+                if(incoming.Any(record=>record.HasWaitingInvitation())) {
+                    using(NoticeDialog notice=new NoticeDialog("请先处理文件","选中的消息含有待接收文件，请先接收或拒绝。"))notice.ShowDialog(this);
+                    return false;
+                }
+                foreach(ChatRecord record in records)if(record.Outgoing){InvalidateRetry(record);network.CancelUndeliveredOutgoing(peer.Id,record.Packet,record.State,false);}
+                foreach (ChatRecord record in incoming) DeleteIncomingPartials(peer, record);
                 // 持久化成功后再更新界面，写入失败时仍保留原选区和消息。
                 store.DeleteRecords(peer.Id, records);
                 foreach(ChatRecord record in records)transferRecords.Remove(TransferKey(record));
@@ -1018,8 +1023,13 @@ public sealed class MainForm : ModernWindow
                 if(dialog.DeleteHistory&&((chat!=null&&(chat.PendingFileCount>0||chat.HasPreparingSends))||network.HasActiveOutgoingTransfer(peer.Id))){using(NoticeDialog notice=new NoticeDialog("请先处理文件","此会话还有待接收、准备发送或传输中的任务。请先完成或处理这些任务，再清空记录。"))notice.ShowDialog(this);return;}
                 try {
                     if(dialog.DeleteHistory){
+                        var incoming=store.IncomingAttachments(peer.Id);
+                        if(incoming.Any(record=>record.HasWaitingInvitation())) {
+                            using(NoticeDialog notice=new NoticeDialog("请先处理文件","此会话还有待接收文件，请先接收或拒绝。"))notice.ShowDialog(this);
+                            return;
+                        }
                         foreach(ChatRecord snapshot in retrySnapshots.Values.Where(value=>value.PeerId==peer.Id).ToArray())InvalidateRetry(snapshot);
-                        network.CancelUndeliveredOutgoingForPeer(peer.Id);foreach(ChatRecord record in store.IncomingAttachments(peer.Id))DeleteIncomingPartials(peer,record);store.ClearHistory(peer.Id);
+                        network.CancelUndeliveredOutgoingForPeer(peer.Id);foreach(ChatRecord record in incoming)DeleteIncomingPartials(peer,record);store.ClearHistory(peer.Id);
                         foreach(string key in transferRecords.Where(item=>item.Value.PeerId==peer.Id).Select(item=>item.Key).ToArray())transferRecords.Remove(key);
                         transferArchiveRevision++;NotifyTransfersChanged();if(chat!=null)chat.ClearHistory();previews.Remove(peer.Id);times.Remove(peer.Id);recent.Remove(peer.Id);
                     }

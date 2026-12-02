@@ -133,6 +133,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
     private LanNode.Message archiveAnchor;
     private Button returnToLatest;
     private boolean shareHandled;
+    private Dialog systemSharePicker;
     private final SecureIdentity.Confirmation securityPrompt=this::confirmSecurity;
     private final Set<Long> displayedOutgoing=new HashSet<>();
     private final List<Runnable> fileProgressViews=new ArrayList<>();
@@ -264,6 +265,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         super.onStop();
     }
     @Override protected void onDestroy() {
+        if(systemSharePicker!=null)systemSharePicker.dismiss();
         if(guestTextDialog!=null)guestTextDialog.dismiss();
         if(tasksDialog!=null)tasksDialog.dismiss();
         avatarLoader.shutdownNow();
@@ -285,7 +287,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         saveDraft();
         state.putString("peer",selected);
         state.putString("picker",pickerPeer);
-        state.putBoolean("share_handled",shareHandled);
+        state.putBoolean("share_handled",shareHandled || systemSharePicker!=null && !systemSharePicker.isShowing());
         super.onSaveInstanceState(state);
     }
     @Override public void onConfigurationChanged(android.content.res.Configuration configuration) {
@@ -764,15 +766,21 @@ public final class MainActivity extends Activity implements ChatService.Observer
         renderPage();
     }
     private void acceptSystemShare(){
-        if(shareHandled||service==null||!service.online())return;
+        if(shareHandled||systemSharePicker!=null||service==null||!service.online())return;
         Intent request=getIntent();
         String action=request.getAction();
         if(!Intent.ACTION_SEND.equals(action)&&!Intent.ACTION_SEND_MULTIPLE.equals(action))return;
         List<ChatStore.Conversation> choices=new ArrayList<>();
         for(ChatStore.Conversation c:service.conversations())if(c.peer.online)choices.add(c);
         if(choices.isEmpty())return;
-        shareHandled=true;LinearLayout box=column();Dialog dialog=sheet("分享到飞Q · 选择联系人",box,null,null);
+        LinearLayout box=column();Dialog dialog=sheet("分享到飞Q · 选择联系人",box,null,null);
+        systemSharePicker=dialog;
+        dialog.setOnDismissListener(d->{
+            systemSharePicker=null;
+            if(!isChangingConfigurations()&&!isDestroyed())shareHandled=true;
+        });
         for(ChatStore.Conversation contact:choices)fileAction(box,dialog,contact.displayName(),()->{
+            shareHandled=true;
             try{
                 ArrayList<Uri> uris=Intent.ACTION_SEND_MULTIPLE.equals(action)?request.getParcelableArrayListExtra(Intent.EXTRA_STREAM):new ArrayList<>();
                 if(uris==null)uris=new ArrayList<>();
@@ -787,7 +795,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
                 CharSequence text=request.getCharSequenceExtra(Intent.EXTRA_TEXT);
                 if(!uris.isEmpty())service.sendFiles(contact.peer,uris);
                 if(text!=null&&!text.toString().trim().isEmpty())service.send(contact.peer,
-                        MessageText.normalizeLineBreaks(text.toString()),success->{});
+                        MessageText.normalizeLineBreaks(text.toString()),false,success->{});
                 open(contact.peer.id());
             }catch(RuntimeException error){error("分享内容无效："+error.getMessage());}
         });
@@ -3044,7 +3052,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         Switch autoRetry=settingSwitch("断网/重启自动重试收发",receivedStorage.autoRetry());
         autoRetry.setContentDescription("自动重试收发");
         box.addView(autoRetry,new LinearLayout.LayoutParams(-1,-2));
-        box.addView(text("断网恢复、联系人上线或重启后自动续传未完成接收。",12,MUTED),settingSpacing(0,8));
+        box.addView(text("开启或恢复连接时，补发历史未确认消息并续传文件。",12,MUTED),settingSpacing(0,8));
         folderLabel=text(receivedStorage.folderLabel(),13,MUTED);
         folderLabel.setPadding(0,dp(10),0,dp(10));
         folderLabel.setContentDescription("文件保存目录");

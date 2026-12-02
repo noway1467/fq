@@ -137,6 +137,59 @@ public final class FileFeaturesTest {
             int before=folders.length;result.clear();String invalid=text+"\ud800";drafts.save(peer.id(),invalid);service.send(peer,invalid,result::add);waitFor(service,()->!result.isEmpty());assertEquals(Collections.singletonList(false),result);assertEquals(invalid,drafts.read(peer.id()));assertEquals(before,Objects.requireNonNull(offers.list()).length);
         } finally {controller.destroy();}
     }
+    @Test public void systemShareRestoresPickerAndPreservesMatchingDraft() throws Exception {
+        ServiceController<ChatService> controller=Robolectric.buildService(ChatService.class).create();
+        ChatService service=controller.get();
+        service.getSharedPreferences("settings",0).edit().putBoolean("auto_connect",false).putBoolean("connection_enabled",false).commit();
+        shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(new ComponentName(service,ChatService.class),service.onBind(new Intent()));
+        LanNode.Listener listener=new LanNode.Listener(){
+            public void peersChanged(){} public void error(String text){}
+            public void message(LanNode.Peer peer,LanNode.Message message,boolean update){service.incoming(peer,message,update);}
+        };
+        try(TlsInbox inbox=new TlsInbox();LanNode sender=new LanNode(port(),true,"share-source","host","分享设备","",listener)){
+            settle(service);set(service,"node",sender);TlsFilePeer.enable(sender);sender.start();sender.probe(inbox.peer.endpoint);
+            waitFor(service,()->!sender.peers().isEmpty()&&!inbox.node.peers().isEmpty());
+            LanNode.Peer peer=sender.peers().get(0);sender.verifyPeer(peer);
+            sender.sendMessage(peer,"联系基线",Collections.emptyList());
+            assertEquals("联系基线",inbox.next().text);
+            waitFor(service,()->service.conversations().stream().anyMatch(item->item.peer.online));
+            String body="报销地址";DraftStore drafts=new DraftStore(service);drafts.save(peer.id(),body);
+            Intent intent=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,body);
+            Bundle state=new Bundle();
+            ActivityController<MainActivity> first=Robolectric.buildActivity(MainActivity.class,intent).setup();
+            settle(service);
+            Dialog original=org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            assertTrue(original.isShowing());assertNotNull(label(original,peer.name));
+            first.pause().saveInstanceState(state).stop().destroy();
+            try(ActivityController<MainActivity> second=Robolectric.buildActivity(MainActivity.class,intent).create(state).start().restoreInstanceState(state).resume().visible()){
+                settle(service);Dialog restored=org.robolectric.shadows.ShadowDialog.getLatestDialog();
+                assertNotSame(original,restored);assertTrue(restored.isShowing());
+                label(restored,peer.name).performClick();
+                assertEquals(body,inbox.next().text);settle(service);
+                assertEquals(body,drafts.read(peer.id()));
+                assertTrue((boolean)field(second.get(),"shareHandled"));
+            }
+        } finally {controller.destroy();}
+    }
+    @Test public void unopenedInboxGuardsSingleDeleteAndClearUntilRejected() throws Exception {
+        ServiceController<ChatService> controller=Robolectric.buildService(ChatService.class).create();
+        ChatService service=controller.get();
+        try {
+            settle(service);
+            LanNode.Peer peer=new LanNode.Peer(LanNode.endpoint("127.0.0.1:32425"),"pending","host","待接收设备","");
+            LanNode.Message invitation=new LanNode.Message();invitation.number=41;invitation.time=1;invitation.state="已收到";invitation.text="";
+            Protocol.Attachment file=new Protocol.Attachment(0,"来件.txt",12,0);file.sha256="a".repeat(64);invitation.files.add(file);
+            ChatStore store=(ChatStore)field(service,"store");
+            ((ExecutorService)field(service,"io")).submit(()->store.message(peer,invitation,false,false)).get();
+            List<Boolean> results=new ArrayList<>();
+            service.deleteMessages(peer.id(),Collections.singletonList(invitation),results::add);settle(service);
+            service.removeConversation(peer.id(),true,false,results::add);settle(service);
+            assertEquals(Arrays.asList(false,false),results);assertEquals(1,store.fileTasks().size());
+            service.reject(peer,invitation.number);settle(service);
+            service.removeConversation(peer.id(),true,false,results::add);settle(service);
+            assertEquals(Arrays.asList(false,false,true),results);assertTrue(store.history(peer.id()).isEmpty());
+        } finally {controller.destroy();}
+    }
     @Test public void multiPickerAcceptsClipOnlyDeduplicatesAndRejectsInvalidItems() {
         Uri a=Uri.parse("content://feiq.documents/a"),b=Uri.parse("content://feiq.documents/b");
         ClipData clip=ClipData.newRawUri("文件",a);clip.addItem(new ClipData.Item(b));clip.addItem(new ClipData.Item(a));

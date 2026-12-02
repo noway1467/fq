@@ -384,6 +384,11 @@ namespace FeiqLight
             return copy;
         }
         [ScriptIgnore] internal bool HasReceivedAttachments { get { return !Outgoing && ((Transfers != null && Transfers.Length > 0) || HasAttachments || GetLocalFiles().Length > 0); } }
+        internal bool HasWaitingInvitation()
+        {
+            return !Outgoing && Transfers != null && Transfers.Any(file => SecureIdentity.ValidFingerprint(file.Sha256) &&
+                String.IsNullOrEmpty(file.LocalPath) && (file.Status == "等待接收" || (file.Status ?? "").StartsWith("待接收",StringComparison.Ordinal)));
+        }
         public string DisplayText()
         {
             string text = Text ?? "";
@@ -461,6 +466,7 @@ namespace FeiqLight
         private readonly Dictionary<string, ChatRecord> activePending = new Dictionary<string, ChatRecord>();
         private readonly Dictionary<string, HashSet<long>> incomingPackets = new Dictionary<string, HashSet<long>>();
         private readonly Dictionary<string, HashSet<string>> deletedRecords = new Dictionary<string, HashSet<string>>();
+        private readonly Dictionary<string, RecentHistory> largeHistories = new Dictionary<string, RecentHistory>();
         private Dictionary<string, ReceivedFileRegistration> receivedFiles;
         private volatile bool preserveUnreadableSettings;
         public string Warning { get; private set; }
@@ -653,6 +659,7 @@ namespace FeiqLight
                         }
                     }
                     File.Replace(temporary, path, null);
+                    largeHistories.Remove(peerId);
                     HashSet<string> deleted;
                     if (deletedRecords.TryGetValue(peerId, out deleted)) deleted.UnionWith(written);
                     foreach(string key in activePending.Where(p=>p.Value.PeerId==peerId&&written.Contains(RecordKey(p.Value))).Select(p=>p.Key).ToArray())activePending.Remove(key);
@@ -883,22 +890,46 @@ namespace FeiqLight
                 return records.Values.Where(record => record.Transfers != null && record.Transfers.Length > 0 || includeUnconfirmed && record.Outgoing).ToList();
             }
         }
+        private sealed class RecentHistory
+        {
+            internal long Offset;
+            internal readonly int Capacity;
+            internal readonly LinkedList<ChatRecord> Rows = new LinkedList<ChatRecord>();
+            private readonly Dictionary<string,LinkedListNode<ChatRecord>> latest = new Dictionary<string,LinkedListNode<ChatRecord>>();
+            private readonly HashSet<long> olderIncoming = new HashSet<long>(), olderOutgoing = new HashSet<long>();
+            internal RecentHistory(int capacity) { Capacity=capacity; }
+            internal void Apply(ChatRecord item)
+            {
+                string key=RecordKey(item);
+                LinkedListNode<ChatRecord> existing;
+                if(latest.TryGetValue(key,out existing)) { existing.Value=item;return; }
+                // 首次出现决定显示位置。旧回执只能更新原气泡，已滑出最近页的编号不能重新入列。
+                if((item.Outgoing?olderOutgoing:olderIncoming).Contains(item.Packet))return;
+                latest.Add(key,Rows.AddLast(item));
+                if(Rows.Count<=Capacity)return;
+                ChatRecord oldest=Rows.First.Value;
+                (oldest.Outgoing?olderOutgoing:olderIncoming).Add(oldest.Packet);
+                latest.Remove(RecordKey(oldest));
+                Rows.RemoveFirst();
+            }
+        }
         public List<ChatRecord> History(string peerId, int limit)
         {
             lock (gate)
             {
                 if (limit < 1 || limit > 10000) throw new ArgumentOutOfRangeException("limit");
-                LinkedList<ChatRecord> result = new LinkedList<ChatRecord>();
-                Dictionary<string, LinkedListNode<ChatRecord>> index = new Dictionary<string, LinkedListNode<ChatRecord>>();
                 string path = HistoryPath(peerId);
-                if (!File.Exists(path)) return result.ToList();
+                if (!File.Exists(path)) return new List<ChatRecord>();
                 HashSet<string> deleted = DeletedKeys(peerId);
-                // 只扫描文件尾部，避免多年聊天记录拖慢打开窗口；原始历史不截断。
+                RecentHistory history;
                 using (FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
                 using (StreamReader reader = new StreamReader(stream, Encoding.UTF8))
                 {
-                    long offset = Math.Max(0, stream.Length - 4 * 1024 * 1024); stream.Position = offset;
-                    if (offset > 0) reader.ReadLine();
+                    bool large=stream.Length>4*1024*1024;
+                    if(!large || !largeHistories.TryGetValue(peerId,out history) || history.Offset>stream.Length || history.Capacity<limit)
+                        history=new RecentHistory(large?Math.Max(500,limit):limit);
+                    // 大历史首次建索引，以后只读新追加的快照。正文仅保留最近页，较早消息只保留编号。
+                    stream.Position=history.Offset;
                     string line;
                     while ((line = reader.ReadLine()) != null)
                     {
@@ -908,16 +939,18 @@ namespace FeiqLight
                             if (item == null || item.PeerId != peerId || item.Text == null || item.Deleted || deleted.Contains(RecordKey(item))) continue;
                             // JavaScriptSerializer 读回的是 UTC；聊天显示统一本地时间，保留同一个时间点。
                             if(item.Time.Kind==DateTimeKind.Utc)item.Time=item.Time.ToLocalTime();
-                            string key = item.Outgoing + ":" + item.Packet;
-                            LinkedListNode<ChatRecord> old;
-                            if (index.TryGetValue(key, out old)) old.Value = item;
-                            else index[key] = result.AddLast(item);
-                            if (result.Count > limit) { ChatRecord first = result.First.Value; index.Remove(first.Outgoing + ":" + first.Packet); result.RemoveFirst(); }
+                            history.Apply(item);
                         }
                         catch (ArgumentException) { /* 中断写入的一行不能使其余历史不可读。 */ }
                         catch (InvalidOperationException) { }
                     }
+                    history.Offset=stream.Position;
+                    if(large) {
+                        if(largeHistories.Count>=4 && !largeHistories.ContainsKey(peerId))largeHistories.Remove(largeHistories.Keys.First());
+                        largeHistories[peerId]=history;
+                    }
                 }
+                var result=history.Rows.Skip(Math.Max(0,history.Rows.Count-limit)).Select(item=>item.Snapshot()).ToList();
                 // 只恢复不属于当前进程的等待记录；仍在重试的消息不能被误判为失败。
                 foreach (ChatRecord record in result)
                     if (record.Outgoing && record.State == "等待确认" && !activePending.ContainsKey(record.PeerId + "/" + record.Packet))

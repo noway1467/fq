@@ -179,6 +179,9 @@ namespace FeiqLight.Tests
                 Run("网页链接：多链接、中文标点、www、查询串与危险协议隔离", () => {
                     var links=MessageLinks.Find("看 https://example.com/a?q=1&x=2。以及 www.example.org/path，(https://example.net/a(b))");
                     Assert(links.Count==3,"链接数量不正确");Assert(links[0].Url=="https://example.com/a?q=1&x=2"&&links[1].Url.StartsWith("https://www.example.org/"),"链接或查询参数丢失");
+                    const string nested="https://example.org/条目（上）";
+                    var wrapped=MessageLinks.Find("详情（"+nested+"）及（https://example.net/b）");
+                    Assert(wrapped.Count==2 && Uri.UnescapeDataString(wrapped[0].Url)==nested && wrapped[0].Length==nested.Length && wrapped[1].Url=="https://example.net/b","中文外括号或相邻链接解析错误");
                     Assert(links[2].Url.EndsWith("a(b)"),"括号截断错误");Assert(MessageLinks.Find("javascript:alert(1) file:///C:/abc ftp://host/path https://user:pass@example.org").Count==0,"危险协议或凭证地址被识别");
                 });
                 Run("开机启动：旧配置默认关闭、真实快捷方式创建/更新/删除与幂等", () =>
@@ -363,6 +366,26 @@ namespace FeiqLight.Tests
                     Assert(length>4*1024*1024,"未覆盖历史尾部窗口");store=new LocalStore(folder);
                     Assert(!store.AppendIncoming(old)&&new FileInfo(history).Length==length,"较早重复邀请被追加");
                     Assert(store.AppendIncoming(new ChatRecord {PeerId="peer",Packet=9,Text="新入站",Time=DateTime.Now}),"坏尾行阻断合法新消息");
+                });
+                Run("旧附件回执不能挤走近期消息或复活已删除记录", () =>
+                {
+                    var store=new LocalStore(Path.Combine(root,"receipt-order"));
+                    const string peer="receipt-order";
+                    var first=new ChatRecord {PeerId=peer,Packet=1,Outgoing=true,Time=DateTime.Now,Text="附件",
+                        State="已送达",Transfers=new[]{new FileTransferState {Id=0,Name="附件.txt",Status="等待对方接收"}}};
+                    store.Append(first);
+                    string body=new string('文',2900);
+                    for(int i=2;i<=520;i++)store.Append(new ChatRecord {PeerId=peer,Packet=i,Text=body,Time=first.Time,State="已收到"});
+                    var reopened=new LocalStore(store.Root);
+                    Assert(reopened.History(peer,150).First().Packet==371,"大历史首次读取选错最近页");
+                    first.Transfers[0].Status="对方已校验保存";reopened.Append(first);
+                    var recent=reopened.History(peer,150);
+                    Assert(recent.Count==150 && recent.First().Packet==371 && recent.Last().Packet==520,"旧附件回执改变最近页");
+                    ChatRecord last=recent.Last();last.Text="界面尚未写入的编辑";
+                    Assert(reopened.History(peer,1).Single().Text==body,"未保存编辑污染了历史缓存");
+                    reopened.DeleteRecords(peer,new[]{last});
+                    Assert(reopened.History(peer,1).Single().Packet==519,"删除后仍命中旧缓存");
+                    Assert(reopened.History(peer,520).First().Transfers[0].Status=="对方已校验保存","扩大读取范围时丢失旧附件状态");
                 });
                 Run("聊天历史写入、送达更新去重、尾部恢复", () =>
                 {

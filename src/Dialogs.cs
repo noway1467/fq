@@ -753,7 +753,7 @@ namespace FeiqLight
             hotkeyRow.Controls.Add(hotkeyFrame, 0, 0); hotkeyRow.Controls.Add(clearHotkey, 1, 0); body.Controls.Add(hotkeyRow);
             mainHotkeyInput.Enter += delegate { body.ScrollControlIntoView(hotkeyRow); };
             ToggleSwitch auto = new ToggleSwitch { Text = "自动接收文件", AccessibleName = "自动接收文件", Checked = current.AutoReceiveFiles, BackColor = Theme.Surface }; auto.SetBounds(26, 316, 458, 42); body.Controls.Add(auto);
-            ToggleSwitch autoRetry = new ToggleSwitch { Text = "断网/重启自动重试收发", AccessibleName = "自动重试收发", Description = "断网恢复、联系人上线或重启后自动续传未完成接收", Checked = current.AutoRetryTransfers, BackColor = Theme.Surface, Top = 358 }; body.Controls.Add(autoRetry);
+            ToggleSwitch autoRetry = new ToggleSwitch { Text = "断网/重启自动重试收发", AccessibleName = "自动重试收发", Description = "开启或恢复连接时，补发历史未确认消息并续传文件", Checked = current.AutoRetryTransfers, BackColor = Theme.Surface, Top = 358 }; body.Controls.Add(autoRetry);
             ToggleSwitch autoDrop=new ToggleSwitch {Text="拖入文件自动发送",AccessibleName="拖入文件自动发送",Description="仅发本次拖入文件，不夹带草稿或已排队附件",Checked=current.AutoSendDroppedFiles,BackColor=Theme.Surface};autoDrop.SetBounds(26,520,458,52);body.Controls.Add(autoDrop);
             TextBox batchLimit=Input("单批文件上限（100–50000）",current.BatchFileLimit.ToString(),521,5);
             TextBox pendingLimit=Input("待处理文件上限（100–50000）",current.PendingFileLimit.ToString(),580,5);

@@ -611,6 +611,20 @@ public final class ChatService extends Service {
         }
     }
     void avatarSettingsChanged() { profileSettingsChanged(); }
+    // 首次收到的邀请可能还没有逐附件进度行。重启会清空 waiting，删除前要从数据库核对。
+    private boolean hasWaitingInvitation(String peer,List<LanNode.Message> incoming) {
+        for(LanNode.Message message:incoming) {
+            if(wasStored(message.state)||"已拒绝".equals(message.state)||"对方已取消发送".equals(message.state))continue;
+            for(Protocol.Attachment file:message.files) {
+                if(!SecureIdentity.validFingerprint(file.sha256))continue;
+                ChatStore.TransferState saved=store.transfer(fileKey(peer,message.number,file.id,false));
+                if(saved!=null && !saved.state.startsWith("待接收") && !saved.state.equals("等待接收"))continue;
+                File local=receivedFile(peer,message.number,file);
+                if(!local.isFile() && storage.saved(local)==null)return true;
+            }
+        }
+        return false;
+    }
     void deleteMessages(String peer,List<LanNode.Message> messages,Consumer<Boolean> done) {
         LanNode current=node;
         boolean pending=messages.stream().anyMatch(message->waiting.values().stream().anyMatch(r->!message.outgoing&&r.peer.id().equals(peer)&&r.packet==message.number)
@@ -624,7 +638,12 @@ public final class ChatService extends Service {
         queue(()->{
             try {
                 LanNode active=node;
-                if(selected.stream().anyMatch(message->message.outgoing&&active!=null&&active.hasActiveOutgoingTransfer(peer,message.number))) {
+                List<LanNode.Message> incoming=new ArrayList<>();
+                for(LanNode.Message message:selected)if(!message.outgoing) {
+                    LanNode.Message stored=store.findMessage(peer,message.number,false);
+                    if(stored!=null)incoming.add(stored);
+                }
+                if(hasWaitingInvitation(peer,incoming)||selected.stream().anyMatch(message->message.outgoing&&active!=null&&active.hasActiveOutgoingTransfer(peer,message.number))) {
                     showError("请先完成、拒绝或取消选中消息的文件任务，再删除记录");
                     main.post(()->{
                         if(!stopped)done.accept(false);
@@ -639,10 +658,7 @@ public final class ChatService extends Service {
                     LanNode.cancelStoredOffers(new File(getFilesDir(),"security"),peer,packets);
                 }
                 LanNode.Peer sender=store.findPeer(peer);
-                if(sender!=null)for(LanNode.Message selectedMessage:selected)if(!selectedMessage.outgoing) {
-                    LanNode.Message stored=store.findMessage(peer,selectedMessage.number,false);
-                    if(stored!=null)deleteIncomingPartials(sender,stored);
-                }
+                if(sender!=null)for(LanNode.Message message:incoming)deleteIncomingPartials(sender,message);
                 store.deleteMessages(peer,selected);
                 Set<String> removed=new HashSet<>();
                 for(LanNode.Message message:selected){removed.add(peer+"/"+message.number+"/"+message.outgoing);if(message.outgoing)retrying.remove(peer+"/"+message.number);}
@@ -691,10 +707,15 @@ public final class ChatService extends Service {
             LanNode active=node;
             if(clear&&active!=null&&active.hasActiveOutgoingTransfer(id)){showError("请先完成、拒绝或取消文件任务，再清空记录");main.post(()->done.accept(false));return;}
             if(clear) {
+                List<LanNode.Message> incoming=store.incomingAttachments(id);
+                if(hasWaitingInvitation(id,incoming)) {
+                    showError("请先接收或拒绝待接收的文件，再清空记录");
+                    main.post(()->done.accept(false));return;
+                }
                 List<Long> packets=store.unconfirmedOutgoingPackets(id);
                 if(active!=null)active.cancelUndeliveredOutgoingForPeer(id,packets);else LanNode.cancelStoredOffers(new File(getFilesDir(),"security"),id,packets);
                 LanNode.Peer peer=store.findPeer(id);
-                if(peer!=null)for(LanNode.Message message:store.incomingAttachments(id))deleteIncomingPartials(peer,message);
+                if(peer!=null)for(LanNode.Message message:incoming)deleteIncomingPartials(peer,message);
             }
             store.remove(id,clear,hide);
             if(clear){retrying.removeIf(key->key.startsWith(id+"/"));synchronized(outgoingExists){outgoingExists.keySet().removeIf(key->key.startsWith(id+"/"));}
@@ -931,10 +952,14 @@ public final class ChatService extends Service {
         return current;
     }
     void send(LanNode.Peer peer,String text,Consumer<Boolean> done) {
-        DraftStore drafts=new DraftStore(this); DraftStore.Snapshot sent=drafts.snapshot(peer.id());
+        send(peer,text,true,done);
+    }
+    void send(LanNode.Peer peer,String text,boolean fromEditor,Consumer<Boolean> done) {
+        DraftStore drafts=new DraftStore(this);
+        DraftStore.Snapshot sent=fromEditor?drafts.snapshot(peer.id()):null;
         if(stopped){main.post(()->done.accept(false));return;}
         try {io.execute(()->{ try { sendContent(peer,text,Collections.emptyList()); main.post(()->{
-                if(sent.text.equals(text)) drafts.clearIfUnchanged(peer.id(),sent);
+                if(sent!=null && sent.text.equals(text)) drafts.clearIfUnchanged(peer.id(),sent);
                 changed(); done.accept(true);
             }); }
             catch (Exception e) { fail(e); main.post(()->done.accept(false)); } });}
