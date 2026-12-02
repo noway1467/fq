@@ -91,7 +91,8 @@ namespace FeiqLight
         private readonly HashSet<IPEndPoint> activeTcpProbes = new HashSet<IPEndPoint>();
         private readonly SemaphoreSlim probeConcurrency = new SemaphoreSlim(4, 4);
         private int tcpFallbackScheduled;
-        private static readonly SemaphoreSlim[] receiveLocks = Enumerable.Range(0, 32).Select(i => new SemaphoreSlim(1, 1)).ToArray();
+        private static readonly object receiveLockGate = new object();
+        private static readonly Dictionary<string, ReceiveLease> receiveLocks = new Dictionary<string, ReceiveLease>(StringComparer.OrdinalIgnoreCase);
         private static readonly System.Diagnostics.Stopwatch clock = System.Diagnostics.Stopwatch.StartNew();
         // 静默 6 秒后逐个单播 ENTRY，连续 3 次无回应判离线；网络切换或手动刷新后 2 次无回应即离线。
         internal TimeSpan HeartbeatIdle = TimeSpan.FromSeconds(6), HeartbeatRetry = TimeSpan.FromSeconds(3);
@@ -124,7 +125,7 @@ namespace FeiqLight
         public AppSettings Settings { get; set; }
         public SecureIdentity Security { get; private set; }
         private string dataRoot;
-        private const int CompletedOfferCache = 1000, MaxStoredOffers = AppSettings.MaxFileLimit + CompletedOfferCache + 8, OfferJsonLimit = 64 * 1024 * 1024;
+        private const int CompletedOfferCache = 1000, CanceledOfferCache = 2048, MaxStoredOffers = AppSettings.MaxFileLimit + CompletedOfferCache + CanceledOfferCache + 8, OfferJsonLimit = 64 * 1024 * 1024;
         public sealed class StoredOffer
         {
             public string Key, Path, DeviceId, Fingerprint, Sha256;
@@ -139,6 +140,7 @@ namespace FeiqLight
         public event Action PeersChanged;
         public event Action<IncomingMessage> MessageReceived;
         public event Action<Peer, long> OfferCanceled;
+        public event Action<Peer, long, int> OfferFileCanceled;
         public event Action<ChatRecord> DeliveryChanged;
         public event Action<string> Error;
         public event Action ConnectionInterrupted;

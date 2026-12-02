@@ -79,7 +79,7 @@ namespace FeiqLight
         internal volatile bool CleanupComplete;
         internal Action<string,string> Received;
         internal GuestTransfer(IEnumerable<string> files,string destination,bool allowUpload,bool loopback=false,int lifetimeMinutes=AppSettings.DefaultGuestLifetimeMinutes,bool allowText=false)
-            : this(files.Any()?SendBatch.Expand(files):new List<SendBatch.Item>(),destination,allowUpload,loopback,lifetimeMinutes,allowText) { }
+            : this(files.Any()?SendBatch.Expand(files,StoreZipStream.MaxEntries):new List<SendBatch.Item>(),destination,allowUpload,loopback,lifetimeMinutes,allowText) { }
         internal GuestTransfer(IEnumerable<SendBatch.Item> files,string destination,bool allowUpload,bool loopback=false,int lifetimeMinutes=AppSettings.DefaultGuestLifetimeMinutes,bool allowText=false)
         {
             if(lifetimeMinutes<1||lifetimeMinutes>AppSettings.MaxGuestLifetimeMinutes)throw new ArgumentException("请输入 1–1440 的整数分钟数（最多 24 小时）。");
@@ -90,7 +90,7 @@ namespace FeiqLight
             foreach(SendBatch.Item source in files) {
                 var info=new FileInfo(source.Path);
                 if(!info.Exists||!Protocol.SafeFileName(info.Name)||(info.Attributes&FileAttributes.ReparsePoint)!=0||ReceiveStorage.LinkedDirectory(info.DirectoryName)||source.Relative!=null&&(!Protocol.SafeRelativePath(source.Relative)||source.Relative.Split('/').Last()!=info.Name))throw new IOException("请选择可读取且名称安全的普通文件。");
-                if(downloads.Count>=1000)throw new IOException("单次最多选择 1000 个文件。");
+                if(downloads.Count>=StoreZipStream.MaxEntries)throw new IOException("单次最多选择 5000 个文件。");
                 string id=Guid.NewGuid().ToString("N");
                 var file=new Download{Id=id,Path=info.FullName,Name=info.Name,Relative=source.Relative,Size=info.Length,Modified=info.LastWriteTimeUtc.Ticks};
                 using(var input=new FileStream(file.Path,FileMode.Open,FileAccess.Read,FileShare.Read))file.Identity=ReadHandle(file,input);
@@ -149,8 +149,8 @@ namespace FeiqLight
                     textLimits=new{maxBytes=TextByteLimit,maxEntries=TextCountLimit,maxTotalBytes=TextSessionByteLimit,intervalMilliseconds=TextIntervalMilliseconds},requestIds=true,folders=true,
                     until=Until.ToString("o"),remainingMilliseconds=RemainingMilliseconds,limit=UploadQuota,countLimit=UploadFileLimit
                 };
-                // 1000 个长路径及最多 2000 个入口允许超过默认约 200 万字符；JSON 转义也计入预算。
-                response.Bytes(Encoding.UTF8.GetBytes(new JavaScriptSerializer{MaxJsonLength=32*1024*1024}.Serialize(status)),"application/json; charset=utf-8");return;
+                // 最多两个目录入口对应一个文件，长路径及 JSON 转义均计入有界清单预算。
+                response.Bytes(Encoding.UTF8.GetBytes(new JavaScriptSerializer{MaxJsonLength=StoreZipStream.MaxEntries*32768}.Serialize(status)),"application/json; charset=utf-8");return;
             }
             if((request.Method=="GET"||request.Method=="HEAD")&&request.Path=="/file"){Send(request,response);return;}
             if(request.Method=="GET"&&request.Path=="/archive"){Archive(request,response);return;}

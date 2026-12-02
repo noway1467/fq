@@ -16,6 +16,7 @@ public final class SmallFileTransfer {
     private interface Condition {boolean get()throws Exception;}
     private static void check(boolean value,String reason){if(!value)throw new AssertionError(reason);}
     private static Object field(Object object,String name)throws Exception {Field field=object.getClass().getDeclaredField(name);field.setAccessible(true);return field.get(object);}
+    private static Object idle(LanNode node)throws Exception {synchronized(field(node,"gate")){List<?> pool=(List<?>)field(node,"idleFileConnections");return pool.isEmpty()?null:pool.get(0);}}
     private static void waitFor(Condition condition,String reason)throws Exception {
         long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(10);
         while(!condition.get()){if(System.nanoTime()>=until)throw new AssertionError(reason);Thread.sleep(5);}
@@ -40,6 +41,7 @@ public final class SmallFileTransfer {
         volatile Runnable completionHook;
         volatile java.util.function.BiConsumer<Integer,String> progressHook;
         volatile java.util.function.LongConsumer canceledHook;
+        volatile java.util.function.BiConsumer<Long,Integer> canceledFileHook;
         Pair(Path root)throws Exception {
             this.root=Files.createDirectories(root);source=root.resolve("source.bin");Files.write(source,new byte[]{3,5,7,11});
             LanNode.Listener sender=new LanNode.Listener() {
@@ -49,7 +51,8 @@ public final class SmallFileTransfer {
             };
             a=node(root.resolve("a"),A_ID,true,sender);
             b=node(root.resolve("b"),B_ID,true,new LanNode.Listener(){public void peersChanged(){}public void error(String text){}public void message(LanNode.Peer peer,LanNode.Message message,boolean update){if(!message.outgoing)incoming.add(message);}
-                public void offerCanceled(LanNode.Peer peer,long packet){if(canceledHook!=null)canceledHook.accept(packet);}});
+                public void offerCanceled(LanNode.Peer peer,long packet){if(canceledHook!=null)canceledHook.accept(packet);}
+                public void offerFileCanceled(LanNode.Peer peer,long packet,int file){if(canceledFileHook!=null)canceledFileHook.accept(packet,file);}});
             target=find(a,b,B_ID);a.verifyPeer(target);back=find(b,a,A_ID);
         }
         List<Item> send(int count)throws Exception {
@@ -104,6 +107,15 @@ public final class SmallFileTransfer {
         Path root=Files.createDirectories(Paths.get(args[0]));
         if(args.length>1&&"crash-writer".equals(args[1])){crashWriter(root);System.exit(1);return;}
         String selected=args.length>1?args[1]:"all";
+        if("all".equals(selected)||"cancel-retry".equals(selected)) {
+            for(boolean automatic:new boolean[]{false,true})for(boolean textOnly:new boolean[]{false,true})
+                run((automatic?"自动":"手动")+"原号重试跨重启保留"+(textOnly?"最后一件取消与正文":"单附件取消及剩余编号"),
+                    ()->cancelledRetry(root.resolve("cancel-retry-"+automatic+"-"+textOnly),automatic,textOnly));
+        }
+        if("all".equals(selected)||"m1".equals(selected)) {
+            run("同包单文件取消断流且保留其余四件与完成授权",()->singleFileCancellation(root.resolve("file-cancel")));
+            run("零偏移免重读、续传全量校验与坏断点清理",()->streamingHash(root.resolve("stream-hash")));
+        }
         if("all".equals(selected)||"progress".equals(selected))run("真实续传、再次拉取都从实际断点报告到保存确认",()->progressStages(root.resolve("progress")));
         if("all".equals(selected)||"progress".equals(selected)||"sync".equals(selected)) {
             run("并发落败流不报中断且存活流保存确认必达",()->concurrentStreams(root.resolve("streams")));
@@ -126,6 +138,70 @@ public final class SmallFileTransfer {
         }
         System.out.println("ANDROID SMALL FILE: "+passed+" passed, "+failed+" failed");System.exit(failed==0?0:1);
     }
+    private static void cancelledRetry(Path root,boolean automatic,boolean textOnly)throws Exception {
+        Files.createDirectories(root);Path first=root.resolve("取消的原文件.txt"),second=root.resolve("remaining.txt");
+        Files.writeString(first,"取消的内容");Files.writeString(second,"保留的内容");
+        try(LanNode other=node(root.resolve("b"),B_ID,false,QUIET)) {
+            LanNode.Peer peer=new LanNode.Peer(new InetSocketAddress("127.0.0.1",other.port()),"offline","test","离线接收端","");
+            peer.deviceId=B_ID;peer.fingerprint=other.security().fingerprint;LanNode.Message stale;
+            try(LanNode sender=node(root.resolve("a"),A_ID,true,QUIET)) {
+                sender.security().ensureTrusted(peer.deviceId,peer.fingerprint,peer.name);
+                LanNode.Message record=sender.sendMessage(peer,textOnly?"保留这段正文":"",textOnly?Collections.singletonList(first.toFile()):Arrays.asList(first.toFile(),second.toFile()));
+                stale=record.copy();
+                if(!automatic&&!textOnly) {
+                    Path saved=root.resolve("a/transfer-offers.dat"),blocker=Paths.get(saved+".new");byte[] before=Files.readAllBytes(saved);Files.createDirectory(blocker);boolean rejected=false;
+                    try{sender.cancelOutgoingFile(peer.id(),record.number,0,null,false);}catch(IOException expected){rejected=true;}finally{Files.delete(blocker);}
+                    check(rejected&&sender.canCancelOutgoingFile(peer.id(),record.number,0)&&Arrays.equals(before,Files.readAllBytes(saved)),"撤销写盘失败改变了授权或快照");
+                }
+                check(sender.cancelOutgoingFile(peer.id(),record.number,0,null,false),"无法取消第一件");
+                check(!sender.canCancelOutgoingFile(peer.id(),record.number,0),"取消未撤销授权");
+            }
+            Files.delete(first);stale.localPaths.set(0,null);stale.state="发送失败";
+            try(LanNode restored=node(root.resolve("a"),A_ID,true,QUIET)) {
+                check(!restored.canCancelOutgoingFile(peer.id(),stale.number,0),"重启恢复了已取消授权");
+                LanNode.Message retry=restored.retryMessage(peer,stale,restored.transportEpoch(),automatic,()->true);
+                check(retry.number==stale.number&&retry.time==stale.time&&retry.canceledFileIds.contains(0),"重试改变了消息身份或取消状态");
+                check(!restored.canCancelOutgoingFile(peer.id(),retry.number,0),"重试重新授权了已取消文件");
+                Protocol.Packet packet=Protocol.parse((byte[])field(((Map<?,?>)field(restored,"pending")).get(retry.number),"bytes"));
+                List<Protocol.Attachment> files=Protocol.parseFiles(packet.extra);
+                check((textOnly?files.isEmpty():files.size()==1&&files.get(0).id==1)&&packet.body.equals(textOnly?"保留这段正文":""),"重试报文包含取消项、重排剩余编号或丢失正文");
+                if(!textOnly)check(restored.canCancelOutgoingFile(peer.id(),retry.number,1),"重试遗漏未取消文件");
+                check(!restored.cancelOutgoingFile(peer.id(),retry.number,0,null,false),"重复取消重新登记已结束项");
+            }
+        }
+    }
+    private static void singleFileCancellation(Path root)throws Exception {
+        try(Pair pair=new Pair(root)) {
+            List<Item> files=pair.send(5);Item one=files.get(0),two=files.get(1);
+            List<Integer> notifications=new CopyOnWriteArrayList<>();pair.canceledFileHook=(packet,id)->{try{check(!Thread.holdsLock(field(pair.b,"gate")),"取消回调持有网络锁");notifications.add(id);}catch(Exception error){throw new IllegalStateException(error);}};
+            holdReverseSync(pair.a,B_ID);holdReverseSync(pair.b,A_ID);
+            try(SSLSocket first=fileRequest(pair,one,0,true);SSLSocket second=fileRequest(pair,two,0,true)) {
+                check(pair.a.cancelOutgoingFile(pair.target.id(),two.packet,two.file.id,null,true),"无法取消第二件");
+                waitFor(()->notifications.contains(two.file.id),"单附件取消未送达");
+                second.setSoTimeout(2000);boolean ended=false;try{ended=second.getInputStream().read()<0;}catch(IOException expected){ended=true;}check(ended,"被取消的流仍活跃");
+                SecureIdentity.writeText(first.getOutputStream(),"STORED\n"+one.file.sha256);check("NEXT".equals(SecureIdentity.readText(first.getInputStream(),16)),"兄弟文件边界被取消破坏");
+            }
+            for(int index=2;index<files.size();index++){Item item=files.get(index);pair.b.receiveFile(pair.back,item.packet,item.file,root.resolve("saved-"+index+".bin").toFile(),new LanNode.Transfer(),null);}
+            waitFor(()->completed(pair.a)==4,"兄弟文件保存确认丢失");check(offers(pair.a)==4,"取消移除了其他文件授权");
+            check(!pair.a.cancelOutgoingFile(pair.target.id(),one.packet,one.file.id,null,true),"迟到取消移除了完成授权");
+            File target=root.resolve("revoked.bin").toFile();boolean revoked=false;
+            try{pair.b.receiveFile(pair.back,two.packet,two.file,target,new LanNode.Transfer(),null);}catch(LanNode.OfferRevokedException expected){revoked=true;}
+            check(revoked&&!target.exists()&&!LanNode.partialFile(pair.back,two.packet,two.file,target).exists(),"撤销文件未拒绝或断点残留");
+        }
+    }
+    private static void streamingHash(Path root)throws Exception {
+        try(Pair pair=new Pair(root)) {
+            java.util.concurrent.atomic.AtomicLong read=new java.util.concurrent.atomic.AtomicLong();Field observer=LanNode.class.getDeclaredField("verificationRead");observer.setAccessible(true);observer.set(pair.b,(java.util.function.LongConsumer)read::addAndGet);
+            Item file=pair.send(1).get(0);pair.b.receiveFile(pair.back,file.packet,file.file,root.resolve("first.bin").toFile(),new LanNode.Transfer(),null);check(read.get()==0,"从头接收仍重读");
+            File target=root.resolve("resumed.bin").toFile(),part=LanNode.partialFile(pair.back,file.packet,file.file,target);Files.write(part.toPath(),new byte[]{3,5});List<String> stages=new CopyOnWriteArrayList<>();
+            pair.b.receiveFile(pair.back,file.packet,file.file,target,new LanNode.Transfer(),new LanNode.Progress(){public void update(int value){}public void stage(String value){stages.add(value);}});
+            check(read.get()==file.file.size&&stages.contains("正在校验 100%"),"续传未完整重读或缺进度");
+            File broken=root.resolve("broken.bin").toFile(),bad=LanNode.partialFile(pair.back,file.packet,file.file,broken);Files.write(bad.toPath(),new byte[]{99,5});boolean rejected=false;
+            try{pair.b.receiveFile(pair.back,file.packet,file.file,broken,new LanNode.Transfer(),null);}catch(IOException expected){rejected=true;}check(rejected&&!broken.exists()&&!bad.exists(),"坏断点未检出或清除");
+            Files.write(pair.source,new byte[0]);Item zero=pair.send(1).get(0);read.set(0);pair.b.receiveFile(pair.back,zero.packet,zero.file,root.resolve("empty.bin").toFile(),new LanNode.Transfer(),null);
+            check(read.get()==0&&zero.file.sha256.equals(SecureIdentity.hash(new byte[0])),"空文件摘要或零重读错误");
+        }
+    }
     private static byte[] capability(byte[] hello,String value) {
         byte[] suffix=(value+'\0').getBytes(StandardCharsets.US_ASCII),result=Arrays.copyOf(hello,hello.length+suffix.length);System.arraycopy(suffix,0,result,hello.length,suffix.length);return result;
     }
@@ -135,9 +211,13 @@ public final class SmallFileTransfer {
     }
     private static void sync(LanNode node,LanNode.Peer peer)throws Exception {invoke(node,"syncPeer",new Class<?>[]{LanNode.Peer.class},peer);}
     private static SSLSocket fileRequest(Pair pair,Item item,long offset)throws Exception {
+        return fileRequest(pair,item,offset,false);
+    }
+    private static SSLSocket fileRequest(Pair pair,Item item,long offset,boolean batch)throws Exception {
         Socket raw=new Socket("127.0.0.1",pair.a.port());raw.setSoTimeout(3000);raw.getOutputStream().write(new byte[]{'F','Q','2','\n'});
         SSLSocket tls=pair.b.security().client(raw,pair.a.security().fingerprint);tls.setSoTimeout(3000);
-        SecureIdentity.writeFrame(tls.getOutputStream(),Protocol.encode(0,"wp5-22","test",Protocol.ENTRY|Protocol.UTF8,"","",B_ID,null,pair.b.security().fingerprint));
+        byte[] hello=Protocol.encode(0,"wp5-22","test",Protocol.ENTRY|Protocol.UTF8,"","",B_ID,null,pair.b.security().fingerprint);
+        SecureIdentity.writeFrame(tls.getOutputStream(),batch?capability(hello,"FQBATCH=1"):hello);
         SecureIdentity.readFrame(tls.getInputStream(),4096);SecureIdentity.writeText(tls.getOutputStream(),"YES");check("YES".equals(SecureIdentity.readText(tls.getInputStream(),16)),"认证失败");
         SecureIdentity.writeText(tls.getOutputStream(),"F\n"+pair.b.port());
         SecureIdentity.writeFrame(tls.getOutputStream(),Protocol.encode(1,"wp5-22","test",Protocol.GET_FILE|Protocol.UTF8,Long.toHexString(item.packet)+":"+item.file.id+":"+Long.toHexString(offset)+":",null,B_ID,null,pair.b.security().fingerprint));
@@ -240,7 +320,7 @@ public final class SmallFileTransfer {
             List<Item> files=pair.send(80);Set<Object> clients=new HashSet<>();Path received=Files.createDirectories(root.resolve("received"));
             for(int index=0;index<files.size();index++) {
                 Item item=files.get(index);pair.b.receiveFile(pair.back,item.packet,item.file,received.resolve(index+".bin").toFile(),new LanNode.Transfer(),null);
-                Object channel=field(pair.b,"idleFileConnection");if(channel!=null)clients.add(field(channel,"raw"));
+                Object channel=idle(pair.b);if(channel!=null)clients.add(field(channel,"raw"));
             }
             check(clients.size()==2,"80件没有按64件上限复用为两条连接");
             Item legacy=pair.send(1).get(0);Object legacyOffer;
@@ -259,7 +339,7 @@ public final class SmallFileTransfer {
                 check(denied&&!Files.exists(root.resolve("unauthorized.bin")),"其他已信任设备取得未授权附件");
             }
             Item fresh=pair.send(1).get(0);pair.b.receiveFile(pair.back,fresh.packet,fresh.file,root.resolve("fresh.bin").toFile(),new LanNode.Transfer(),null);
-            Socket idle=(Socket)field(field(pair.b,"idleFileConnection"),"raw");pair.b.discardFileBatch(pair.back);check(idle.isClosed(),"SAF 导出阶段取消未关闭闲置批量连接");
+            Socket socket=(Socket)field(idle(pair.b),"raw");pair.b.discardFileBatch(pair.back);check(socket.isClosed(),"SAF 导出阶段取消未关闭闲置批量连接");
             fresh=pair.send(1).get(0);pair.b.receiveFile(pair.back,fresh.packet,fresh.file,root.resolve("fresh-after-cancel.bin").toFile(),new LanNode.Transfer(),null);
             Socket active;
             synchronized(field(pair.a,"gate")){active=(Socket)((Map<?,?>)field(pair.a,"fileBatchPeers")).keySet().stream().filter(key->!((Socket)key).isClosed()).findFirst().orElseThrow();}
@@ -375,7 +455,7 @@ public final class SmallFileTransfer {
             try {
                 pair.b.receiveFile(pair.back,first.packet,first.file,saved.toFile(),new LanNode.Transfer(),null);
                 check(Arrays.equals(Files.readAllBytes(saved),new byte[]{3,5,7,11}),"远端回执失败丢失正式文件");
-                check(field(pair.b,"idleFileConnection")==null,"日志失败仍发送NEXT并复用连接");check(completed(pair.a)==0,"日志失败却进入完成态");
+                check(idle(pair.b)==null,"日志失败仍发送NEXT并复用连接");check(completed(pair.a)==0,"日志失败却进入完成态");
             }finally{Files.delete(journal);}
             Item second=files.get(1);pair.b.receiveFile(pair.back,second.packet,second.file,root.resolve("second.bin").toFile(),new LanNode.Transfer(),null);
             waitFor(()->completed(pair.a)==2,"故障恢复后新文件或补确认未提交");
@@ -411,13 +491,13 @@ public final class SmallFileTransfer {
             holdReverseSync(pair.a,B_ID);holdReverseSync(pair.b,A_ID);
             Item first=forward.get(0);pair.b.receiveFile(pair.back,first.packet,first.file,root.resolve("forward1.bin").toFile(),new LanNode.Transfer(),null);
             pair.a.receiveFile(pair.target,reverse.number,reverse.files.get(0),root.resolve("back1.bin").toFile(),new LanNode.Transfer(),null);
-            Object forwardRaw=field(field(pair.b,"idleFileConnection"),"raw"),backRaw=field(field(pair.a,"idleFileConnection"),"raw");
+            Object forwardRaw=field(idle(pair.b),"raw"),backRaw=field(idle(pair.a),"raw");
             check(pair.a.cancelOutgoing(pair.target.id(),canceled.packet,null,false),"指定邀请未取消");
             Method release=LanNode.class.getDeclaredMethod("sendReleaseFiles",LanNode.Peer.class,String.class);release.setAccessible(true);release.invoke(pair.a,pair.target,"cancel:"+canceled.packet);
             Item second=forward.get(1);pair.b.receiveFile(pair.back,second.packet,second.file,root.resolve("forward2.bin").toFile(),new LanNode.Transfer(),null);
-            check(forwardRaw==field(field(pair.b,"idleFileConnection"),"raw"),"取消甲中断了无关乙连接");
+            check(forwardRaw==field(idle(pair.b),"raw"),"取消甲中断了无关乙连接");
             pair.a.receiveFile(pair.target,reverse.number,reverse.files.get(1),root.resolve("back2.bin").toFile(),new LanNode.Transfer(),null);
-            check(backRaw==field(field(pair.a,"idleFileConnection"),"raw"),"取消出站误关反向接收");
+            check(backRaw==field(idle(pair.a),"raw"),"取消出站误关反向接收");
             check(Arrays.equals(Files.readAllBytes(root.resolve("forward2.bin")),Files.readAllBytes(pair.source))&&Arrays.equals(Files.readAllBytes(root.resolve("back2.bin")),Files.readAllBytes(pair.source)),"双向内容不符");
         }
     }
@@ -447,14 +527,14 @@ public final class SmallFileTransfer {
             List<Item> files=pair.send(2);Item first=files.get(0),second=files.get(1);
             holdReverseSync(pair.a,B_ID);
             pair.b.receiveFile(pair.back,first.packet,first.file,root.resolve("first.bin").toFile(),new LanNode.Transfer(),null);
-            Object channel=field(pair.b,"idleFileConnection");check(channel!=null,"未预热批量连接");
+            Object channel=idle(pair.b);check(channel!=null,"未预热批量连接");
             ((ScheduledFuture<?>)field(channel,"idleTimeout")).cancel(false);
             ((ServerSocket)field(pair.a,"tcp")).close();
             synchronized(field(pair.a,"gate")){for(Object socket:((Map<?,?>)field(pair.a,"fileBatchPeers")).keySet())((Socket)socket).close();}
             synchronized(field(pair.a,"gate")){((Set<?>)field(pair.a,"activeSyncPeers")).remove(B_ID);}
             pair.b.receiveFile(pair.back,second.packet,second.file,root.resolve("reverse.bin").toFile(),new LanNode.Transfer(),null);
             check(Arrays.equals(Files.readAllBytes(root.resolve("reverse.bin")),Files.readAllBytes(pair.source)),"反向重试内容不符");
-            check(field(pair.b,"idleFileConnection")==null,"反向P被误回收为批量连接");
+            check(idle(pair.b)==null,"反向P被误回收为批量连接");
         }
     }
 }

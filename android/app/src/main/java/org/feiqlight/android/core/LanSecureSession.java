@@ -217,6 +217,7 @@ final class LanSecureSession {
             if(header.length!=2)throw new IOException("安全报文无效");
             int senderPort=Integer.parseInt(header[1]);
             if(senderPort<1024||senderPort>65535)throw new IOException("安全端口无效");
+            if("C".equals(header[0])){SecureIdentity.writeText(socket.getOutputStream(),LanClipboard.receive(node,identity,input));return;}
             Protocol.Packet packet=Protocol.parse(SecureIdentity.readFrame(input,60000));
             if(packet==null||!identity.deviceId.equals(packet.deviceId)||!identity.login.equals(packet.login))throw new IOException("安全报文无效");
             String fingerprint=SecureIdentity.remoteFingerprint(socket);
@@ -419,13 +420,20 @@ final class LanSecureSession {
     }
 
     Protocol.Packet authenticateSecureClient(SSLSocket socket,String id,String fingerprint,String name,boolean sync,boolean requireTrust)throws IOException {
-        socket.setSoTimeout(45000);SecureIdentity.writeFrame(socket.getOutputStream(),sync?secureSyncHello():secureHello());
+        return authenticateSecureClient(socket,id,fingerprint,name,sync,requireTrust,false);
+    }
+    Protocol.Packet authenticateSecureClient(SSLSocket socket,String id,String fingerprint,String name,boolean sync,boolean requireTrust,boolean scanned)throws IOException {
+        int version=scanned?node.security.checkScannedIdentity(id,fingerprint):0;
+        byte[] outgoing=sync?secureSyncHello():secureHello();
+        if(scanned){byte[] flag="FQPAIR=1\0".getBytes(java.nio.charset.StandardCharsets.US_ASCII);byte[] marked=java.util.Arrays.copyOf(outgoing,outgoing.length+flag.length);System.arraycopy(flag,0,marked,outgoing.length,flag.length);outgoing=marked;}
+        socket.setSoTimeout(45000);SecureIdentity.writeFrame(socket.getOutputStream(),outgoing);
         RequestInput hello=new RequestInput(socket);hello.begin(5000);Protocol.Packet remote=Protocol.parse(SecureIdentity.readFrame(hello,Protocol.HELLO_FRAME_BYTES));
         if(remote==null||!id.equals(remote.deviceId)||!fingerprint.equals(remote.fingerprint))throw new IOException("对方设备身份与所选联系人不一致");
-        boolean accepted=requireTrust||sync&&!hasPendingFor(id,fingerprint)?node.security.isTrusted(id,fingerprint):node.security.ensureTrusted(id,fingerprint,name);SecureIdentity.writeText(socket.getOutputStream(),accepted?"YES":"NO");
+        boolean accepted=scanned||(requireTrust||sync&&!hasPendingFor(id,fingerprint)?node.security.isTrusted(id,fingerprint):node.security.ensureTrusted(id,fingerprint,name));SecureIdentity.writeText(socket.getOutputStream(),accepted?"YES":"NO");
         RequestInput response=new RequestInput(socket);
         response.begin(45000);
         if(!accepted||!"YES".equals(SecureIdentity.readText(response,16)))throw new SecureIdentity.TrustException("设备配对未通过，请在两端核对后重试");
+        if(scanned)node.security.trustScanned(id,fingerprint,version);
         return remote;
     }
 
@@ -435,7 +443,7 @@ final class LanSecureSession {
         SecureIdentity.writeFrame(socket.getOutputStream(),secureHello());
         boolean accepted=remote.mode()==Protocol.ABSENCE
             ?(node.security.isTrusted(remote.deviceId,remote.fingerprint)||(hasPendingFor(remote.deviceId,remote.fingerprint)&&node.security.ensureTrusted(remote.deviceId,remote.fingerprint,remote.body)))
-            :node.security.ensureTrusted(remote.deviceId,remote.fingerprint,remote.body);
+            :node.security.ensureTrusted(remote.deviceId,remote.fingerprint,remote.body+" ("+socket.getInetAddress().getHostAddress()+")",remote.scannedPairing);
         RequestInput response=new RequestInput(socket);
         response.begin(45000);
         boolean other="YES".equals(SecureIdentity.readText(response,16));

@@ -92,7 +92,7 @@ public final class GuestArchiveTest {
         try(GuestTransfer server=new GuestTransfer(context,selected,relatives,false,true,null)) {
             JSONObject state=request(server,"/api/guest").json();JSONArray directories=state.getJSONArray("directories");assertEquals(2,directories.length());
             assertEquals(directories.toString(),request(server,"/api/guest").json().getJSONArray("directories").toString());
-            JSONObject capability=state.getJSONObject("archive");assertTrue(capability.getBoolean("enabled"));assertEquals(1000,capability.getInt("maxEntries"));assertEquals(StoreZipWriter.MAX_BYTES,capability.getLong("maxBytes"));
+            JSONObject capability=state.getJSONObject("archive");assertTrue(capability.getBoolean("enabled"));assertEquals(5000,capability.getInt("maxEntries"));assertEquals(StoreZipWriter.MAX_BYTES,capability.getLong("maxBytes"));
             selected.add(new MemorySource("会话后新增.txt",new byte[]{9}));
             Reply all=request(server,"/archive?scope=all");assertEquals(200,all.code);assertTrue(all.headers.contains("Content-Type: application/zip"));assertTrue(all.headers.contains("Content-Length: "+all.body.length));
             Map<String,byte[]> files=decoded(all.body);assertEquals(2,files.size());same(content,files.get("资料 中文/子目录/特殊 +&%#😀.txt"));assertEquals(0,files.get("资料 中文/空文件.txt").length);
@@ -104,16 +104,29 @@ public final class GuestArchiveTest {
             String id=state.getJSONArray("files").getJSONObject(0).getString("id");Reply range=request(server,"/file?id="+id,server.token,"Range: bytes=2-7\r\n");assertEquals(206,range.code);assertArrayEquals(Arrays.copyOfRange(content,2,8),range.body);
         }
     }
-    @Test public void emptyAndZip32SentinelsReturn409JsonBeforeZipHeadersAndOpeningSources()throws Exception {
+    @Test public void emptyAndZip64LimitsReturn409JsonBeforeZipHeadersAndOpeningSources()throws Exception {
         Context context=RuntimeEnvironment.getApplication();
         try(GuestTransfer server=new GuestTransfer(context,Collections.emptyList(),true,true)) {
             Reply reply=request(server,"/archive?scope=all");assertEquals(409,reply.code);assertTrue(reply.json().getString("error").contains("没有"));assertFalse(reply.headers.contains("application/zip"));
         }
-        for(long size:new long[]{StoreZipWriter.ZIP32_SENTINEL,StoreZipWriter.ZIP32_SENTINEL-31,StoreZipWriter.ZIP32_SENTINEL-100}) {
+        for(long size:new long[]{StoreZipWriter.MAX_BYTES,StoreZipWriter.MAX_BYTES+1,Long.MAX_VALUE}) {
             MemorySource source=new MemorySource("a",new byte[0],size);
             try(GuestTransfer server=new GuestTransfer(context,Collections.singletonList(source),false,true)) {
                 Reply reply=request(server,"/archive?scope=all");assertEquals(409,reply.code);assertEquals(StoreZipWriter.LIMIT_MESSAGE,reply.json().getString("error"));assertFalse(reply.headers.contains("application/zip"));assertEquals(0,source.opens.get());
             }
+        }
+    }
+    @Test public void fiveThousandGuestFilesArchiveAndFiveThousandOneRejectsBeforeSourcesOpen()throws Exception {
+        Context context=RuntimeEnvironment.getApplication();List<LanNode.Source> sources=new ArrayList<>();
+        for(int index=0;index<5000;index++)sources.add(new MemorySource(String.format(Locale.ROOT,"%04d.bin",index),new byte[]{(byte)index,(byte)(index>>>8)}));
+        try(GuestTransfer server=new GuestTransfer(context,sources,false,true)) {
+            Reply reply=request(server,"/archive?scope=all");assertEquals(200,reply.code);Map<String,byte[]> files=decoded(reply.body);assertEquals(5000,files.size());
+            for(int index=0;index<5000;index++)assertArrayEquals(new byte[]{(byte)index,(byte)(index>>>8)},files.get(String.format(Locale.ROOT,"%04d.bin",index)));
+        }
+        sources.add(new MemorySource("overflow.bin",new byte[0]));try{new GuestTransfer(context,sources,false,true);fail("5001 个来源没有拒绝");}catch(IOException expected){assertTrue(expected.getMessage().contains("5000"));}
+        MemorySource source=new MemorySource("only.bin",new byte[]{1});try(GuestTransfer server=new GuestTransfer(context,Collections.singletonList(source),false,true)) {
+            Map<String,Object> downloads=(Map<String,Object>)field(server,"downloads");Object entry=downloads.values().iterator().next();for(int index=1;index<5001;index++)downloads.put("fixture-"+index,entry);
+            Reply reply=request(server,"/archive?scope=all");assertEquals(409,reply.code);assertEquals(StoreZipWriter.LIMIT_MESSAGE,reply.json().getString("error"));assertFalse(reply.headers.contains("application/zip"));assertEquals(0,source.opens.get());
         }
     }
     @Test public void longAuthorizedPathsKeepDirectoryMetadataBoundedAndIncludeDescendants()throws Exception {

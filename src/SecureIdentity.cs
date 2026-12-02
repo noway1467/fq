@@ -8,6 +8,7 @@ using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Threading;
 using System.Web.Script.Serialization;
 
 namespace FeiqLight
@@ -57,12 +58,23 @@ namespace FeiqLight
         public static string Hash(byte[] bytes) { using (SHA256 sha = SHA256.Create()) return Hex(sha.ComputeHash(bytes)); }
         public static string HashFile(string path)
         {
+            return HashFile(path, CancellationToken.None, null);
+        }
+        internal static string HashFile(string path,CancellationToken cancellation,Action<long,long,double> progress)
+        {
             using (var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.SequentialScan))
             using (var hash = new SHA256Cng())
             {
-                byte[] buffer = new byte[(int)Math.Max(1, Math.Min(input.Length, 65536))];
-                int count;
-                while ((count = input.Read(buffer, 0, buffer.Length)) > 0) hash.TransformBlock(buffer, 0, count, null, 0);
+                byte[] buffer = new byte[262144];
+                int count;long read=0;var clock=System.Diagnostics.Stopwatch.StartNew();double last=0;TransferRate rate=new TransferRate(0);
+                if(progress!=null)progress(0,input.Length,0);
+                while (true)
+                {
+                    cancellation.ThrowIfCancellationRequested();count=input.Read(buffer,0,buffer.Length);if(count==0)break;
+                    hash.TransformBlock(buffer,0,count,null,0);read+=count;rate.Update(read,clock.Elapsed.TotalMilliseconds);
+                    if(progress!=null&&(clock.Elapsed.TotalMilliseconds-last>=150||read==input.Length)){progress(read,input.Length,rate.BytesPerSecond);last=clock.Elapsed.TotalMilliseconds;}
+                }
+                cancellation.ThrowIfCancellationRequested();
                 hash.TransformFinalBlock(buffer, 0, 0);
                 return Hex(hash.Hash);
             }
@@ -77,13 +89,13 @@ namespace FeiqLight
         public string TrustedFingerprint(string id) { lock (gate) { string value; return id != null && trusted.TryGetValue(id, out value) ? value : null; } }
         public bool IsTrusted(string id, string fingerprint) { return ValidFingerprint(fingerprint) && TrustedFingerprint(id) == fingerprint; }
         public bool IsTrustedFingerprint(string fingerprint) { lock(gate) return ValidFingerprint(fingerprint)&&trusted.ContainsValue(fingerprint); }
-        public bool EnsureTrusted(string id, string fingerprint, string name)
+        public bool EnsureTrusted(string id, string fingerprint, string name,bool scanned=false)
         {
             if(IsTrusted(id,fingerprint))return true;
             if(!System.Threading.Monitor.TryEnter(pairingGate))throw new TrustException("已有设备正在核对身份，请完成后重试。");
-            try{return ConfirmTrust(id,fingerprint,name);}finally{System.Threading.Monitor.Exit(pairingGate);}
+            try{return ConfirmTrust(id,fingerprint,name,scanned);}finally{System.Threading.Monitor.Exit(pairingGate);}
         }
-        private bool ConfirmTrust(string id,string fingerprint,string name)
+        private bool ConfirmTrust(string id,string fingerprint,string name,bool scanned)
         {
             int version;lock(gate)version=revision;
             if (Protocol.NormalizeDeviceId(id) == null || !ValidFingerprint(fingerprint)) throw new IOException("对方安全身份无效。");
@@ -94,16 +106,30 @@ namespace FeiqLight
                 return true;
             }
             Func<string, string, bool> confirm = ConfirmPeer;
-            if (confirm == null || !confirm(name, PairCode(Fingerprint, fingerprint))) return false;
+            if (confirm == null || !confirm(name, (scanned?"QR\n":"")+PairCode(Fingerprint, fingerprint))) return false;
+            TrustScanned(id,fingerprint,version);
+            return true;
+        }
+        internal int CheckScannedIdentity(string id,string fingerprint)
+        {
+            lock(gate){
+                if(Protocol.NormalizeDeviceId(id)!=id||!ValidFingerprint(fingerprint))throw new TrustException("连接码身份无效。");
+                string previous=TrustedFingerprint(id);
+                if(previous!=null&&previous!=fingerprint)throw new TrustException("该设备证书指纹与已保存记录冲突，已阻止覆盖。");
+                return revision;
+            }
+        }
+        internal void TrustScanned(string id,string fingerprint,int version)
+        {
             lock (gate)
             {
+                CheckScannedIdentity(id,fingerprint);
                 if(version!=revision)throw new TrustException("配对期间网络或信任已变化，请重新操作。");
                 if (trusted.ContainsKey(id) && trusted[id] != fingerprint) throw new IOException("配对期间设备身份发生变化。");
                 Dictionary<string, string> next = new Dictionary<string, string>(trusted); next[id] = fingerprint;
                 AtomicBytes(Path.Combine(root, "trusted-devices.json"), Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(next)));
                 trusted = next;
             }
-            return true;
         }
         public string Forget(string id)
         {

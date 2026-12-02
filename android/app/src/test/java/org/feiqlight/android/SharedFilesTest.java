@@ -42,14 +42,15 @@ public final class SharedFilesTest {
         final Map<String,Integer> opens=new ConcurrentHashMap<>();
         final Map<FileDescriptor,File> descriptors=new ConcurrentHashMap<>();
         volatile String sortOrder="unset",slowParent="";
+        volatile long queryMilliseconds;
         volatile int delay;
         volatile Runnable afterOpen;
         volatile String triggerDocument="";
         volatile int triggerOpen;
         @Override public boolean onCreate(){return true;}
-        private Cursor row(String id,String[] columns){
+        private Object[] values(String id,String[] names){
             if(denied)throw new SecurityException("权限已撤销");
-            String[] names=columns==null?new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID}:columns;MatrixCursor cursor=new MatrixCursor(names);Object[] values=new Object[names.length];
+            Object[] values=new Object[names.length];
             Doc doc=documents.get(id);
             for(int i=0;i<names.length;i++){
                 if(names[i].equals(DocumentsContract.Document.COLUMN_DOCUMENT_ID))values[i]=id;
@@ -58,16 +59,21 @@ public final class SharedFilesTest {
                 if(names[i].equals(DocumentsContract.Document.COLUMN_SIZE)){if(doc!=null)values[i]=doc.size;else values[i]=id.equals("video")?file.length():0;}
                 if(names[i].equals(DocumentsContract.Document.COLUMN_LAST_MODIFIED)){if(doc!=null)values[i]=doc.modified;else values[i]=id.equals("video")?file.lastModified():null;}
             }
-            cursor.addRow(values);return cursor;
+            return values;
+        }
+        private Cursor row(String id,String[] columns){
+            String[] names=columns==null?new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID}:columns;MatrixCursor cursor=new MatrixCursor(names);cursor.addRow(values(id,names));return cursor;
         }
         @Override public Cursor queryRoots(String[] columns){return new MatrixCursor(new String[]{DocumentsContract.Root.COLUMN_ROOT_ID});}
         @Override public Cursor queryDocument(String id,String[] columns){return row(id,columns);}
         @Override public Cursor queryChildDocuments(String parent,String[] columns,String sort){
             if(denied)throw new SecurityException("权限已撤销");sortOrder=sort;
+            long started=System.nanoTime();
             if(parent.equals(slowParent))try{Thread.sleep(delay);}catch(InterruptedException error){Thread.currentThread().interrupt();throw new OperationCanceledException();}
             MatrixCursor result=new MatrixCursor(columns);
             List<String> selected=children.getOrDefault(parent,parent.equals("root")?Arrays.asList("video","folder"):Collections.emptyList());
-            for(String id:selected)try(Cursor row=row(id,columns)){row.moveToFirst();Object[] values=new Object[columns.length];for(int i=0;i<values.length;i++)values[i]=row.getType(i)==Cursor.FIELD_TYPE_INTEGER?row.getLong(i):row.getString(i);result.addRow(values);}return result;
+            // 大目录夹具只填一个游标，避免 20000 个中间游标耗掉被测服务的两秒扫描预算。
+            for(String id:selected)result.addRow(values(id,columns));queryMilliseconds=(System.nanoTime()-started)/1000000;return result;
         }
         @Override public boolean isChildDocument(String parent,String child) {
             if(parent.equals("root")&&(child.equals("video")||child.equals("folder")))return true;
@@ -91,7 +97,7 @@ public final class SharedFilesTest {
         Doc(String id,String name,boolean directory,Long size,Long modified){this.id=id;this.name=name;this.directory=directory;this.size=size;this.modified=modified;}
     }
     private static final class Reply {
-        int code;String headers;byte[] body;
+        int code,processing;String headers;byte[] body;
         JSONObject json()throws JSONException{return new JSONObject(new String(body,StandardCharsets.UTF_8));}
     }
     private static Reply request(int port,String path,String cookie,String data,String extra,String method)throws Exception {
@@ -101,8 +107,13 @@ public final class SharedFilesTest {
             if(data!=null)header+="Content-Type: application/json\r\nContent-Length: "+body.length+"\r\n";
             socket.getOutputStream().write((header+"Connection: close\r\n\r\n").getBytes(StandardCharsets.US_ASCII));socket.getOutputStream().write(body);
             ByteArrayOutputStream bytes=new ByteArrayOutputStream();byte[] buffer=new byte[4096];int count;while((count=socket.getInputStream().read(buffer))!=-1)bytes.write(buffer,0,count);
-            byte[] result=bytes.toByteArray();int split=-1;for(int i=0;i+3<result.length;i++)if(result[i]==13&&result[i+1]==10&&result[i+2]==13&&result[i+3]==10){split=i;break;}
-            assertTrue("缺少 HTTP 响应",split>=0);Reply reply=new Reply();reply.headers=new String(result,0,split,StandardCharsets.US_ASCII);reply.code=Integer.parseInt(reply.headers.split(" ")[1]);reply.body=Arrays.copyOfRange(result,split+4,result.length);return reply;
+            byte[] result=bytes.toByteArray();int start=0;Reply reply=new Reply();
+            while(true) {
+                int split=-1;for(int i=start;i+3<result.length;i++)if(result[i]==13&&result[i+1]==10&&result[i+2]==13&&result[i+3]==10){split=i;break;}
+                assertTrue("缺少 HTTP 响应",split>=0);reply.headers=new String(result,start,split-start,StandardCharsets.US_ASCII);reply.code=Integer.parseInt(reply.headers.split(" ")[1]);
+                if(reply.code!=102){reply.body=Arrays.copyOfRange(result,split+4,result.length);return reply;}
+                assertTrue(reply.headers.contains("X-FQ-Archive-Progress: 1"));reply.processing++;start=split+4;
+            }
         }
     }
     private static Reply get(SharedFiles server,String path,String cookie)throws Exception{return request(server.port(),path,cookie,null,"","GET");}
@@ -438,7 +449,7 @@ public final class SharedFilesTest {
                 assertTrue(((Map<?,?>)field(server,"entries")).size()<=10000);assertEquals(((Map<?,?>)field(server,"entries")).size(),((Map<?,?>)field(server,"entryIds")).size());
                 if(page.json().isNull("nextCursor"))break;page=get(server,"/api/list?limit=200&cursor="+page.json().getString("nextCursor"),cookie);
             }
-            assertTrue(names.size()>1000);assertTrue(names.size()<=SharedFiles.LIST_SCAN_LIMIT);
+            System.out.println("METRIC shared_list_fixture_query_ms="+docs.queryMilliseconds+" returned="+names.size());assertTrue(names.size()>1000);assertTrue(names.size()<=SharedFiles.LIST_SCAN_LIMIT);
             assertEquals(Math.min(10000,names.size()+1),((Map<?,?>)field(server,"entries")).size());
             Class<?> entryType=Class.forName(SharedFiles.class.getName()+"$Entry");java.lang.reflect.Constructor<?> create=entryType.getDeclaredConstructor(Uri.class,Uri.class,String.class,long.class,boolean.class);create.setAccessible(true);
             java.lang.reflect.Method remember=SharedFiles.class.getDeclaredMethod("remember",entryType);remember.setAccessible(true);
@@ -476,10 +487,19 @@ public final class SharedFilesTest {
     @Test public void zipBoundsRejectFileCountDirectoryCountDepthCyclesAndUnsafeNames()throws Exception {
         for(String mode:Arrays.asList("files","directories","depth","cycle","unsafe","slash")) {
             docs.documents.clear();docs.children.clear();
-            if(mode.equals("files")||mode.equals("directories"))for(int index=0;index<1001;index++)add("root","n"+index,"n"+index,mode.equals("directories"),0L,null);
+            if(mode.equals("files")||mode.equals("directories"))for(int index=0;index<5001;index++)add("root","n"+index,"n"+index,mode.equals("directories"),0L,null);
             else if(mode.equals("depth")){String parent="root";for(int index=0;index<33;index++){add(parent,"d"+index,"d",true,0L,null);parent="d"+index;}}
             else if(mode.equals("cycle"))docs.children.put("root",Collections.singletonList("root"));else add("root","unsafe",mode.equals("slash")?"分类/说明.txt":"../outside.txt",false,0L,null);
             try(SharedFiles server=new SharedFiles(context,TREE,0,true)){String cookie=login(server),id=get(server,"/api/list?limit=1",cookie).json().getString("id");assertEquals(mode,409,get(server,"/file?id="+id+"&archive=store",cookie).code);}
+        }
+    }
+    @Test public void fiveThousandSharedFilesArchiveWhileLegacyListKeepsItsBoundary()throws Exception {
+        docs.children.put("root",new ArrayList<>());Files.write(docs.file.toPath(),new byte[]{1,2});long modified=docs.file.lastModified();
+        for(int index=0;index<5000;index++)add("root","file"+index,String.format(Locale.ROOT,"%04d.bin",index),false,2L,modified);
+        try(SharedFiles server=new SharedFiles(context,TREE,0,true)) {
+            regularFileStats(server);
+            String cookie=login(server),id=get(server,"/api/list?limit=1",cookie).json().getString("id");assertEquals(409,get(server,"/api/list",cookie).code);Reply reply=request(server.port(),"/file?id="+id+"&archive=store",cookie,null,"X-FQ-Archive-Progress: 1\r\n","GET");assertEquals(200,reply.code);assertTrue("5000 条目预检没有提供进度心跳",reply.processing>0);
+            int count=0;Set<String> names=new HashSet<>();try(ZipInputStream zip=new ZipInputStream(new ByteArrayInputStream(reply.body))){ZipEntry entry;while((entry=zip.getNextEntry())!=null){assertEquals(ZipEntry.STORED,entry.getMethod());assertTrue(names.add(entry.getName()));assertArrayEquals(new byte[]{1,2},zip.readAllBytes());count++;}}assertEquals(5000,count);
         }
     }
     @Test public void removingRootClosesItsSocketAndFileHandleButOtherArchiveCompletes()throws Exception {

@@ -423,6 +423,53 @@ namespace FeiqLight.Tests
                     File.AppendAllText(Directory.GetFiles(store.Root, "history-*.jsonl")[0], "{broken\n");
                     var history = store.History(record.PeerId, 50); Assert(history.Count == 1 && history[0].State == "已送达", "确认状态重复显示或未更新");
                 });
+                Run("历史整理保留首次顺序、分页与删除标记且备份坏行",()=>{
+                    var store=new LocalStore(Path.Combine(root,"compact")){AutomaticHistoryCompaction=false};const string peer="compact-peer";DateTime time=DateTime.Now;
+                    var records=Enumerable.Range(1,150).Select(index=>new ChatRecord{PeerId=peer,Packet=index,Text="中文 English "+index,Time=time,Outgoing=index%2==0,State=index%2==0?"已送达":"已收到",Transfers=index%3==0?new[]{new FileTransferState{Id=0,Name="report-"+index+".pdf",Size=4,Status="待接收"}}:null}).ToArray();
+                    records[10].ReplyPacket=5;records[10].ReplyOutgoing=true;records[10].ReplySender="我";records[10].ReplyPreview="保留引用摘要";
+                    foreach(ChatRecord record in records)store.Append(record);
+                    for(int round=0;round<7;round++)foreach(ChatRecord record in records){if(record.Transfers!=null){record.Transfers[0].Percent=round*10;record.Transfers[0].Status="已暂停";}store.Append(record);}
+                    store.DeleteRecords(peer,records.Take(3));string path=Directory.GetFiles(store.Root,"history-*.jsonl").Single();File.AppendAllText(path,"{broken\n",new UTF8Encoding(false));
+                    var json=new System.Web.Script.Serialization.JavaScriptSerializer();string[] before=store.ReadArchive(peer,"",0,null,CancellationToken.None).Records.Select(json.Serialize).ToArray();string[] older=store.ReadArchive(peer,"",1,null,CancellationToken.None).Records.Select(json.Serialize).ToArray();
+                    byte[] original=File.ReadAllBytes(path);HistoryCompactionResult result=store.CompactHistory(peer);
+                    Assert(result.Conversations==1&&result.BeforeLines>1000&&result.AfterLines==150&&result.BytesReleased>0,"整理未清除冗余快照");
+                    Assert(before.SequenceEqual(store.ReadArchive(peer,"",0,null,CancellationToken.None).Records.Select(json.Serialize))&&older.SequenceEqual(store.ReadArchive(peer,"",1,null,CancellationToken.None).Records.Select(json.Serialize)),"整理改变了分页顺序或字段");
+                    Assert(result.Backup!=null&&File.ReadAllBytes(result.Backup).SequenceEqual(original),"坏行未保留原始备份");store.Append(records[0]);Assert(store.History(peer,200).Count==147,"整理后旧记录复活");
+                    store.ClearHistory(peer);store.Append(new ChatRecord{PeerId=peer,Packet=999,Text="同毫秒的新消息",Time=time,State="已收到"});store.CompactHistory(peer);Assert(store.History(peer,100).Single().Packet==999,"清空标记屏蔽了新消息");
+                });
+                Run("历史整理失败保持原字节且并发追加不丢消息",()=>{
+                    var store=new LocalStore(Path.Combine(root,"compact-atomic")){AutomaticHistoryCompaction=false};const string peer="compact-atomic";
+                    var record=new ChatRecord{PeerId=peer,Packet=1,Text="原消息",State="已收到"};for(int index=0;index<20;index++)store.Append(record);
+                    string path=Directory.GetFiles(store.Root,"history-*.jsonl").Single();byte[] original=File.ReadAllBytes(path);store.CompactionBeforeReplace=_=>{throw new IOException("受控替换失败");};
+                    bool failed=false;try{store.CompactHistory(peer);}catch(IOException){failed=true;}Assert(failed&&File.ReadAllBytes(path).SequenceEqual(original)&&Directory.GetFiles(store.Root,"history-compact-*.tmp").Length==0,"整理失败破坏了原记录或残留临时文件");
+                    using(var entered=new ManualResetEventSlim())using(var release=new ManualResetEventSlim())using(var appending=new ManualResetEventSlim()){
+                        store.CompactionBeforeReplace=_=>{entered.Set();if(!release.Wait(5000))throw new IOException("受控整理未释放");};Task compact=Task.Run(()=>store.CompactHistory(peer));Assert(entered.Wait(5000),"未进入替换前窗口");
+                        Task append=Task.Run(()=>{appending.Set();store.Append(new ChatRecord{PeerId=peer,Packet=2,Text="整理期间追加",State="已收到"});});Assert(appending.Wait(5000)&&!append.IsCompleted,"追加绕过了历史写锁");release.Set();Task.WaitAll(compact,append);store.CompactionBeforeReplace=null;
+                    }
+                    Assert(store.History(peer,100).Select(item=>item.Packet).SequenceEqual(new long[]{1,2}),"整理期间丢失或换序消息");
+                });
+                Run("早到取消与剪贴板接收设置跨重启保留",()=>{
+                    var store=new LocalStore(Path.Combine(root,"cancel-restart"));
+                    Assert(!store.LoadSettings().AllowLanClipboardPush,"旧配置缺键默认开启剪贴板");
+                    store.SaveSettings(new AppSettings{AllowLanClipboardPush=true});
+                    store.SaveIncomingCancellations(new[]{"device:"+new string('a',32)+":19:0"});
+                    var reopened=new LocalStore(store.Root);
+                    Assert(reopened.LoadSettings().AllowLanClipboardPush&&reopened.IncomingCancellations().Single().EndsWith(":19:0"),"重启丢失接收设置或取消键");
+                });
+                Run("全局搜索排除删除隐藏并按分类分页",()=>{
+                    var store=new LocalStore(Path.Combine(root,"global-search")){AutomaticHistoryCompaction=false};var peers=new List<Peer>();
+                    for(int contact=0;contact<5;contact++){
+                        var peer=new Peer{DeviceId=contact.ToString("x32"),Endpoint=Endpoint(32000+contact),Nickname="联系人"+contact,Hidden=contact==4};peers.Add(peer);
+                        for(int index=0;index<120;index++)store.Append(new ChatRecord{PeerId=peer.Id,Packet=index+1,Text="中文 Report https://example.com/a(b)",Time=DateTime.Now,Outgoing=index%2==0,HasAttachments=true,AttachmentNames=new[]{index%2==0?"photo.jpg":"report.pdf"},Transfers=new[]{new FileTransferState{Id=0,Name=index%2==0?"photo.jpg":"report.pdf",Status="待接收",Size=42}}});
+                    }
+                    ChatRecord removed=store.History(peers[0].Id,120).First();store.DeleteRecords(peers[0].Id,new[]{removed});store.ClearHistory(peers[1].Id);
+                    var found=GlobalHistorySearch.Find(store,peers,"report",CancellationToken.None);
+                    Assert(found.Count==3&&found.All(row=>!row.Peer.Hidden)&&found.Single(row=>row.Peer.Id==peers[0].Id).Preview.StartsWith("119 条"),"全局搜索返回已删或隐藏历史");
+                    Assert(store.ReadArchive(peers[2].Id,"",0,null,CancellationToken.None,r=>GlobalHistorySearch.MatchesCategory(r,1)).Total==60,"图片视频分类不准确");
+                    Assert(store.ReadArchive(peers[2].Id,"",1,null,CancellationToken.None,r=>GlobalHistorySearch.MatchesCategory(r,2)).Records.Count==20,"文件分页不准确");
+                    Assert(store.ReadArchive(peers[2].Id,"",0,null,CancellationToken.None,r=>GlobalHistorySearch.MatchesCategory(r,3)).Total==120,"链接规则不一致");
+                    store.Append(removed);Assert(GlobalHistorySearch.Find(store,peers,"report",CancellationToken.None).Single(row=>row.Peer.Id==peers[0].Id).Preview.StartsWith("119 条"),"迟到记录复活已删除消息");
+                });
                 Run("历史中断后再追加：残缺 JSON 和 UTF-8 尾部不吞新记录", () =>
                 {
                     foreach (byte[] broken in new[] { Encoding.UTF8.GetBytes("{\"PeerId\":\"断电中断"), new byte[] { (byte)'{', 0xE4, 0xBD } })
@@ -515,6 +562,50 @@ namespace FeiqLight.Tests
                 Peer bob = a.Peers[0], alice = b.Peers[0];
                 List<IncomingMessage> inbox = new List<IncomingMessage>(); object inboxGate = new object();
                 b.MessageReceived += message => { lock (inboxGate) inbox.Add(message); };
+                Run("TLS 引用方向与手动剪贴板隔离",()=>{
+                    a.VerifyPeer(bob);b.VerifyPeer(alice);
+                    var own=new ChatRecord{PeerId=bob.Id,Packet=73,Outgoing=true,Sender="甲",Text="原消息"};
+                    ChatRecord sent=a.SendReply(bob,"引用自己",new string[0],own);
+                    Wait(()=>{lock(inboxGate)return inbox.Any(m=>m.Record.Packet==sent.Packet);},"引用未到达",5000);
+                    lock(inboxGate){ChatRecord received=inbox.First(m=>m.Record.Packet==sent.Packet).Record;Assert(received.ReplyPacket==73&&!received.ReplyOutgoing,"引用自己在对方视角错误");}
+                    own.Outgoing=false;sent=a.SendReply(bob,"引用对方",new string[0],own);
+                    Wait(()=>{lock(inboxGate)return inbox.Any(m=>m.Record.Packet==sent.Packet);},"第二条引用未到达",5000);
+                    lock(inboxGate)Assert(inbox.First(m=>m.Record.Packet==sent.Packet).Record.ReplyOutgoing,"相同消息号方向混淆");
+                    string clipboard=null;b.ReceiveClipboard=(p,text,authorized)=>{if(!authorized())return "REJECTED";clipboard=text;return "OK";};
+                    Assert(a.PushClipboard(bob,"中文😀\n手动")=="DISABLED"&&clipboard==null,"关闭接收仍写入");
+                    int before;lock(inboxGate)before=inbox.Count;
+                    b.Settings.AllowLanClipboardPush=true;
+                    Assert(a.PushClipboard(bob,"中文😀\n手动")=="OK"&&clipboard=="中文😀\n手动","剪贴板正文未到达");
+                    lock(inboxGate)Assert(before==inbox.Count,"剪贴板进入聊天回调");
+                    foreach(string invalid in new[]{"",new string('a',4001),"nul\0","\ud800"}){
+                        bool rejected=false;try{a.PushClipboard(bob,invalid);}catch(IOException){rejected=true;}Assert(rejected,"非法剪贴板未拒绝");
+                    }
+                    foreach(byte[] invalid in new[]{new byte[0],new byte[]{0},new byte[]{0xc0,0xaf},Encoding.UTF8.GetBytes(new string('a',4001))}) {
+                        using(var client=new TcpClient()) {
+                            client.Connect(bob.Endpoint);client.GetStream().Write(new byte[]{70,81,50,10},0,4);
+                            using(var stream=a.Security.Client(client,bob.Fingerprint)) {
+                                typeof(LanService).GetMethod("AuthenticateSecureClient",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance).Invoke(a,new object[]{stream,bob.DeviceId,bob.Fingerprint,bob.DisplayName,false,true,false});
+                                SecureIdentity.WriteText(stream,"C\n"+a.Port);SecureIdentity.WriteFrame(stream,invalid);
+                                Assert(SecureIdentity.ReadText(stream,32)=="REJECTED"&&clipboard=="中文😀\n手动","接收端未独立拒绝非法剪贴板帧");
+                            }
+                        }
+                    }
+                    b.Settings.AllowLanClipboardPush=false;b.ReceiveClipboard=null;
+                });
+                Run("扫码配对仅扫码方免核对且拒绝指纹篡改",()=>{
+                    a.Security.Forget(bob.DeviceId);b.Security.Forget(alice.DeviceId);int asked=0;
+                    a.Security.ConfirmPeer=(name,code)=>{throw new Exception("扫码方不应弹核对框");};
+                    b.Security.ConfirmPeer=(name,code)=>{Assert(code.StartsWith("QR\n"),"被扫方没有收到扫码确认");asked++;return true;};
+                    try {
+                        var code=new PairingCode{DeviceId=bob.DeviceId,Fingerprint=bob.Fingerprint,Endpoints=new[]{Endpoint(portB)}};
+                        Assert(a.PairFromCode(code)!=null&&asked==1&&a.Security.IsTrusted(bob.DeviceId,bob.Fingerprint)&&b.Security.IsTrusted(alice.DeviceId,alice.Fingerprint),"扫码双向配对未完成");
+                        string pin=code.Fingerprint;code.Fingerprint=(pin[0]=='a'?"b":"a")+pin.Substring(1);
+                        bool conflict=false;try{a.PairFromCode(code);}catch(SecureIdentity.TrustException){conflict=true;}Assert(conflict&&a.Security.TrustedFingerprint(bob.DeviceId)==pin,"扫码覆盖了旧指纹");
+                        a.Security.Forget(bob.DeviceId);bool blocked=false;try{a.PairFromCode(code);}catch(IOException){blocked=true;}Assert(blocked&&a.Security.TrustedFingerprint(bob.DeviceId)==null,"篡改指纹仍写信任");
+                        string valid="feiq://pair/v1?id="+bob.DeviceId+"&fp="+pin+"&ep=192.168.1.8:2425";Assert(PairingCode.Parse(valid).ToString()==valid,"私网连接串未往返");
+                        foreach(string invalid in new[]{valid.Replace("192.168.1.8","8.8.8.8"),valid.Replace("2425","0"),valid+"&other=1",valid.Replace(pin,"bad")}){blocked=false;try{PairingCode.Parse(invalid);}catch(IOException){blocked=true;}Assert(blocked,"非法连接串未拒绝");}
+                    }finally{a.Security.ConfirmPeer=(name,code)=>true;b.Security.ConfirmPeer=(name,code)=>true;}
+                });
                 Run("双节点真实 UDP 发现与昵称/分组同步", () =>
                 {
                     a.Probe(Endpoint(portB)); Wait(() => a.Peers.Count == 1 && b.Peers.Count == 1, "发现超时", 5000);

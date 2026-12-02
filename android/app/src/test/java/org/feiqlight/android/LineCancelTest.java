@@ -111,7 +111,9 @@ public final class LineCancelTest {
             } finally {assertEquals(LEGACY,legacy.text);assertEquals(LEGACY,s.store().findMessage(peer.id(),legacy.number,false).text);}
             invoke(s.activity,"showFullText",new Class<?>[]{String.class},LEGACY);Dialog full=ShadowDialog.getLatestDialog();TextView value=text(full.getWindow().getDecorView(),NORMAL);assertNotNull(value);
             Bitmap fullImage=bitmap(value,500);assertTrue(value.getLineCount()>=6);save(fullImage,"android-legacy-full-text");fullImage.recycle();full.dismiss();
-            invoke(s.activity,"messageActions",new Class<?>[]{LanNode.Message.class,LanNode.Peer.class},legacy,peer);click(ShadowDialog.getLatestDialog(),"复制消息");
+            invoke(s.activity,"messageActions",new Class<?>[]{LanNode.Message.class,LanNode.Peer.class},legacy,peer);
+            Field popupField=MainActivity.class.getDeclaredField("messageActionPopup");popupField.setAccessible(true);android.widget.PopupWindow popup=(android.widget.PopupWindow)popupField.get(s.activity);
+            text(popup.getContentView(),"复制").performClick();
             assertEquals(NORMAL,s.activity.getSystemService(ClipboardManager.class).getPrimaryClip().getItemAt(0).getText().toString());
             Method preview=MainActivity.class.getDeclaredMethod("searchPreview",String.class,String.class);preview.setAccessible(true);
             assertEquals(NORMAL,preview.invoke(null,LEGACY,"定位"));String late="a".repeat(800)+"\u000b尾部命中\r下一行";String found=(String)preview.invoke(null,late,"尾部命中");assertTrue(found.contains("尾部命中\n下一行"));assertFalse(found.contains("\u000b"));
@@ -179,7 +181,10 @@ public final class LineCancelTest {
                 LanNode.Message message=s.store().history(peer.id()).get(0);packet=message.number;
                 s.open(peer.id());assertTrue(s.service.canCancelOutgoing(peer.id(),packet));
                 TextView menu=(TextView)views(s.messages()).stream().filter(v->v.getContentDescription()!=null&&v.getContentDescription().toString().startsWith("消息操作：")).findFirst().orElseThrow();
-                menu.performClick();click(ShadowDialog.getLatestDialog(),"取消发送");
+                menu.performClick();
+                android.widget.PopupWindow popup=(android.widget.PopupWindow)field(s.activity,"messageActionPopup");
+                View cancel=(View)views(popup.getContentView()).stream().filter(v->v instanceof Button&&"取消发送".contentEquals(((Button)v).getText())).findFirst().orElseThrow();
+                cancel.performClick();
                 click(ShadowDialog.getLatestDialog(),"取消发送");s.settle();
                 assertFalse(s.service.canCancelOutgoing(peer.id(),packet));
                 assertEquals("已取消发送",s.store().findMessage(peer.id(),packet,true).state);
@@ -201,8 +206,8 @@ public final class LineCancelTest {
                     save(image,"android-canceled-text-"+(dark?"dark":"light"));image.recycle();
                     assertTrue(stamp.getText().toString().contains("···"));
                     assertNull(text(s.messages(),"发送未确认 · 点击重试"));
-                    stamp.performClick();Dialog actions=ShadowDialog.getLatestDialog();
-                    assertNull(text(actions.getWindow().getDecorView(),"取消发送"));actions.dismiss();
+                    stamp.performClick();android.widget.PopupWindow actions=(android.widget.PopupWindow)field(s.activity,"messageActionPopup");
+                    assertNull(views(actions.getContentView()).stream().filter(v->v instanceof Button&&"取消发送".contentEquals(((Button)v).getText())).findFirst().orElse(null));actions.dismiss();
                 }
 
                 ChatStore.Conversation conversation=s.service.conversations().stream().filter(c->c.peer.id().equals(peer.id())).findFirst().orElseThrow();

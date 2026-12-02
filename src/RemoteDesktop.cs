@@ -22,11 +22,12 @@ namespace FeiqLight
         private readonly object frameGate = new object();
         private static readonly ImageCodecInfo JpegCodec = ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid);
         private Bitmap fullBitmap, scaledBitmap;
-        private byte[] previousPixels, currentPixels;
+        private int[] previousPixels, currentPixels;
+        private readonly Dictionary<Size, Bitmap> tileBitmaps = new Dictionary<Size, Bitmap>();
         private int cachedDisplay = -1, cachedWidth, cachedHeight;
         private uint sequence;
         private bool disposed;
-        private static void EnsureDesktop()
+        internal static void EnsureDesktop()
         {
             IntPtr desktop = OpenInputDesktop(0, false, 1);
             if (desktop == IntPtr.Zero) throw new ToolsHttp.HttpError(409, "桌面已锁定或正在显示系统安全窗口，请在电脑上处理");
@@ -90,16 +91,20 @@ namespace FeiqLight
             lock (frameGate)
             {
                 if (disposed) throw new ObjectDisposedException("RemoteDesktop");
-                int width = bitmap.Width, height = bitmap.Height, rowBytes = width * 4;
+                int width = bitmap.Width, height = bitmap.Height;
                 bool full = since == 0 || since != sequence || display != cachedDisplay || width != cachedWidth || height != cachedHeight;
-                if (currentPixels == null || currentPixels.Length != rowBytes * height)
+                if (width != cachedWidth || height != cachedHeight)
                 {
-                    currentPixels = new byte[rowBytes * height]; previousPixels = new byte[currentPixels.Length]; full = true;
+                    foreach (Bitmap tile in tileBitmaps.Values) tile.Dispose(); tileBitmaps.Clear();
+                }
+                if (currentPixels == null || currentPixels.Length != width * height)
+                {
+                    currentPixels = new int[width * height]; previousPixels = new int[currentPixels.Length]; full = true;
                 }
                 BitmapData pixels = bitmap.LockBits(new Rectangle(0, 0, width, height), ImageLockMode.ReadOnly, PixelFormat.Format32bppRgb);
                 try
                 {
-                    for (int y = 0; y < height; y++) Marshal.Copy(IntPtr.Add(pixels.Scan0, y * pixels.Stride), currentPixels, y * rowBytes, rowBytes);
+                    for (int y = 0; y < height; y++) Marshal.Copy(IntPtr.Add(pixels.Scan0, y * pixels.Stride), currentPixels, y * width, width);
                 }
                 finally { bitmap.UnlockBits(pixels); }
                 List<Rectangle> changed = new List<Rectangle>(); long area = 0;
@@ -111,7 +116,7 @@ namespace FeiqLight
                             Rectangle tile = new Rectangle(x, y, Math.Min(128, width - x), Math.Min(128, height - y));
                             bool dirty = false;
                             for (int row = y; row < tile.Bottom && !dirty; row++)
-                                for (int i = row * rowBytes + x * 4; i < row * rowBytes + tile.Right * 4; i++)
+                                for (int i = row * width + x; i < row * width + tile.Right; i++)
                                     if (currentPixels[i] != previousPixels[i]) { dirty = true; break; }
                             if (dirty) { changed.Add(tile); area += tile.Width * tile.Height; }
                         }
@@ -127,12 +132,23 @@ namespace FeiqLight
                     {
                         byte[] jpeg;
                         if (full) jpeg = EncodeJpeg(bitmap);
-                        else using (Bitmap part = bitmap.Clone(tile, PixelFormat.Format32bppRgb)) jpeg = EncodeJpeg(part);
+                        else
+                        {
+                            Bitmap part;
+                            if (!tileBitmaps.TryGetValue(tile.Size, out part)) { part = new Bitmap(tile.Width, tile.Height, PixelFormat.Format32bppRgb); tileBitmaps.Add(tile.Size, part); }
+                            BitmapData target = part.LockBits(new Rectangle(Point.Empty, tile.Size), ImageLockMode.WriteOnly, PixelFormat.Format32bppRgb);
+                            try
+                            {
+                                for (int row = 0; row < tile.Height; row++) Marshal.Copy(currentPixels, (tile.Y + row) * width + tile.X, IntPtr.Add(target.Scan0, row * target.Stride), tile.Width);
+                            }
+                            finally { part.UnlockBits(target); }
+                            jpeg = EncodeJpeg(part);
+                        }
                         WriteNumber(output, (uint)tile.X, 2); WriteNumber(output, (uint)tile.Y, 2); WriteNumber(output, (uint)tile.Width, 2); WriteNumber(output, (uint)tile.Height, 2); WriteNumber(output, (uint)jpeg.Length, 4);
                         output.Write(jpeg, 0, jpeg.Length);
                     }
                     // 只有全部编码成功后才推进基线；丢帧客户端会用旧序号触发整帧恢复。
-                    if (changed.Count > 0) { byte[] swap = previousPixels; previousPixels = currentPixels; currentPixels = swap; }
+                    if (changed.Count > 0) { int[] swap = previousPixels; previousPixels = currentPixels; currentPixels = swap; }
                     sequence = next; cachedDisplay = display; cachedWidth = width; cachedHeight = height;
                     return output.ToArray();
                 }
@@ -254,6 +270,7 @@ namespace FeiqLight
                 if (disposed) return; disposed = true; Release();
                 if (fullBitmap != null) fullBitmap.Dispose();
                 if (scaledBitmap != null) scaledBitmap.Dispose();
+                foreach (Bitmap tile in tileBitmaps.Values) tile.Dispose(); tileBitmaps.Clear();
                 fullBitmap = scaledBitmap = null; previousPixels = currentPixels = null;
             }
         }

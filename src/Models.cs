@@ -22,6 +22,8 @@ namespace FeiqLight
         private int batchFileLimit = 5000, pendingFileLimit = 10000;
         public int BatchFileLimit { get { return batchFileLimit; } set { batchFileLimit = value >= MinFileLimit && value <= MaxFileLimit ? value : 5000; } }
         public int PendingFileLimit { get { return pendingFileLimit; } set { pendingFileLimit = value >= MinFileLimit && value <= MaxFileLimit ? value : 10000; } }
+        private int concurrentReceiveLimit = 3;
+        public int ConcurrentReceiveLimit { get { return concurrentReceiveLimit; } set { concurrentReceiveLimit = value >= 1 && value <= 6 ? value : 3; } }
         public const int DefaultGuestLifetimeMinutes = 60, MaxGuestLifetimeMinutes = 1440;
         private int guestLifetimeMinutes = DefaultGuestLifetimeMinutes;
         public int GuestLifetimeMinutes
@@ -39,6 +41,7 @@ namespace FeiqLight
         public int MainWindowHotkey { get; set; }
         public bool Notifications { get; set; }
         public bool DiagnosticsEnabled { get; set; }
+        public bool AllowLanClipboardPush { get; set; }
         public bool DarkMode { get; set; }
         public bool FollowSystemTheme { get; set; }
         public string Accent { get; set; }
@@ -376,6 +379,16 @@ namespace FeiqLight
         public string[] AttachmentNames { get; set; }
         public FileTransferState[] Transfers { get; set; }
         public bool Deleted { get; set; }
+        public long ReplyPacket { get; set; }
+        public bool ReplyOutgoing { get; set; }
+        public string ReplySender { get; set; }
+        public string ReplyPreview { get; set; }
+        public string ReplySummary()
+        {
+            string text=DisplayText();
+            if(String.IsNullOrWhiteSpace(text))text=String.Join("、",(Transfers??new FileTransferState[0]).Select(file=>file.Name));
+            return Protocol.Prefix(MessageText.NormalizeLineBreaks(text).Replace('\n',' '),120);
+        }
         internal ChatRecord Snapshot() {
             ChatRecord copy=(ChatRecord)MemberwiseClone();
             if(Transfers!=null)copy.Transfers=Transfers.Select(file=>file.Copy()).ToArray();
@@ -458,7 +471,7 @@ namespace FeiqLight
         public ChatRecord Record;
         public List<Attachment> Files = new List<Attachment>();
     }
-    public sealed class LocalStore
+    public sealed partial class LocalStore
     {
         private readonly object gate = new object();
         public readonly string Root;
@@ -577,11 +590,13 @@ namespace FeiqLight
                 if (DeletedKeys(record.PeerId).Contains(RecordKey(record))) return;
                 RegisterReceivedFiles(record);
                 byte[] bytes = new UTF8Encoding(false).GetBytes(json.Serialize(record) + "\n");
+                long historyBytes;
                 using (FileStream stream = new FileStream(HistoryPath(record.PeerId), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.Read))
                 {
                     // 保留坏尾行原文，仅补记录分隔符；完整但缺换行的末条也能继续读取。
                     if (stream.Length > 0) { stream.Position = stream.Length - 1; int last = stream.ReadByte(); if (last != '\n') stream.WriteByte((byte)'\n'); }
                     stream.Position = stream.Length; stream.Write(bytes, 0, bytes.Length);
+                    historyBytes=stream.Length;
                 }
                 string key = record.PeerId + "/" + record.Packet;
                 HashSet<long> packets;
@@ -591,6 +606,7 @@ namespace FeiqLight
                     if (record.State == "等待确认") activePending[key] = record;
                     else activePending.Remove(key);
                 }
+                if(!compactionChecked.Contains(record.PeerId)) {int appended;compactionAppends.TryGetValue(record.PeerId,out appended);compactionAppends[record.PeerId]=++appended;ScheduleHistoryCompaction(record.PeerId,historyBytes,appended);}
             }
         }
         public void CompletePending()
@@ -930,9 +946,10 @@ namespace FeiqLight
                         history=new RecentHistory(large?Math.Max(500,limit):limit);
                     // 大历史首次建索引，以后只读新追加的快照。正文仅保留最近页，较早消息只保留编号。
                     stream.Position=history.Offset;
-                    string line;
+                    string line;int lines=0;
                     while ((line = reader.ReadLine()) != null)
                     {
+                        lines++;
                         try
                         {
                             ChatRecord item = json.Deserialize<ChatRecord>(line);
@@ -945,6 +962,7 @@ namespace FeiqLight
                         catch (InvalidOperationException) { }
                     }
                     history.Offset=stream.Position;
+                    ScheduleHistoryCompaction(peerId,stream.Length,lines);
                     if(large) {
                         if(largeHistories.Count>=4 && !largeHistories.ContainsKey(peerId))largeHistories.Remove(largeHistories.Keys.First());
                         largeHistories[peerId]=history;
@@ -978,7 +996,7 @@ namespace FeiqLight
             internal int Total, Page;
             internal bool HasNewer;
         }
-        internal ArchivePage ReadArchive(string peerId,string query,int page,ChatRecord target,System.Threading.CancellationToken cancel)
+        internal ArchivePage ReadArchive(string peerId,string query,int page,ChatRecord target,System.Threading.CancellationToken cancel,Func<ChatRecord,bool> filter=null)
         {
             ArchivePage result=new ArchivePage();
             FileStream stream;
@@ -1007,8 +1025,8 @@ namespace FeiqLight
                     if(record.Deleted){entry.Line=-1;continue;}
                     if(entry.Line<0)continue;
                     entry.Line=number;
-                    entry.Matches=query.Length==0||record.Text.IndexOf(query,StringComparison.OrdinalIgnoreCase)>=0||
-                        (record.Transfers??new FileTransferState[0]).Any(file=>(file.Name??"").IndexOf(query,StringComparison.OrdinalIgnoreCase)>=0);
+                    entry.Matches=(query.Length==0||record.Text.IndexOf(query,StringComparison.OrdinalIgnoreCase)>=0||
+                        (record.Transfers??new FileTransferState[0]).Any(file=>(file.Name??"").IndexOf(query,StringComparison.OrdinalIgnoreCase)>=0))&&(filter==null||filter(record));
                     entry.Paths=record.Outgoing?null:record.GetLocalFiles();
                     entry.SavedNotice=record.Sender=="文件" && record.State=="已保存" && record.Text.StartsWith("已保存：",StringComparison.Ordinal);
                 }

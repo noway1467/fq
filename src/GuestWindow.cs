@@ -783,8 +783,8 @@ namespace FeiqLight
                 if (string.IsNullOrWhiteSpace(raw)) { skipped++; continue; }
                 try
                 {
-                    var expanded=SendBatch.Expand(new[]{raw});
-                    if(files.Items.Count+expanded.Count(item=>!existing.Contains(item.Path))>1000){files.EndUpdate();UpdateActions();SetState("单次最多选择 1000 个文件",true);return;}
+                    var expanded=SendBatch.Expand(new[]{raw},StoreZipStream.MaxEntries);
+                    if(files.Items.Count+expanded.Count(item=>!existing.Contains(item.Path))>StoreZipStream.MaxEntries){files.EndUpdate();UpdateActions();SetState("单次最多选择 "+StoreZipStream.MaxEntries+" 个文件",true);return;}
                     foreach(var item in expanded) {
                         FileInfo info=new FileInfo(item.Path);
                         if((ReadAttributes(info)&FileAttributes.ReparsePoint)!=0){skipped++;continue;}

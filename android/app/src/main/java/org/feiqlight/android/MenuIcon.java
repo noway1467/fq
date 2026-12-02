@@ -68,6 +68,17 @@ final class MenuIcon extends android.graphics.drawable.Drawable {
             c.drawPath(p,paint);
             c.drawLine(6,12,21,12,paint);
         }
+        else if(label.contains("引用")) {
+            for(float x:new float[]{4,13}){c.drawRect(x,5,x+6,11,paint);p.moveTo(x+6,11);p.cubicTo(x+6,16,x+3,18,x,18);c.drawPath(p,paint);p.reset();}
+        }
+        else if(label.contains("多选")||label.contains("选择多条")) {
+            c.drawCircle(12,12,9,paint);p.moveTo(7,12);p.lineTo(10.5f,15.5f);p.lineTo(17,8.5f);c.drawPath(p,paint);
+        }
+        else if(label.startsWith("删除")) {
+            c.drawLine(4,6.5f,20,6.5f,paint);p.moveTo(9,6.5f);p.lineTo(9,3.5f);p.lineTo(15,3.5f);p.lineTo(15,6.5f);
+            p.moveTo(6,6.5f);p.lineTo(7,21);p.lineTo(17,21);p.lineTo(18,6.5f);c.drawPath(p,paint);
+            c.drawLine(10,10,10,17,paint);c.drawLine(14,10,14,17,paint);
+        }
         else if(label.contains("目录")||label.contains("位置")||label.contains("共享")||label.contains("文件夹")) {
             p.moveTo(3,6);
             p.lineTo(9,6);
@@ -124,7 +135,7 @@ final class MenuIcon extends android.graphics.drawable.Drawable {
             c.drawArc(4,4,20,20,-50,280,false,paint);
             c.drawLine(12,2,12,12,paint);
         }
-        else if(label.equals("取消发送")||label.startsWith("拒绝")||label.startsWith("删除")) {
+        else if(label.equals("取消发送")||label.startsWith("拒绝")) {
             c.drawLine(5,5,19,19,paint);
             c.drawLine(5,19,19,5,paint);
         }

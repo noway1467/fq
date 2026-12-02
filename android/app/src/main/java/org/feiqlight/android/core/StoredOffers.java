@@ -70,7 +70,7 @@ final class StoredOffers {
         }
     }
 
-    static final int COMPLETED_OFFER_CACHE=1000,MAX_STORED_OFFERS=LanNode.MAX_FILE_LIMIT+COMPLETED_OFFER_CACHE+8;
+    static final int COMPLETED_OFFER_CACHE=1000,CANCELED_OFFER_CACHE=2048,MAX_STORED_OFFERS=LanNode.MAX_FILE_LIMIT+COMPLETED_OFFER_CACHE+CANCELED_OFFER_CACHE+8;
     static boolean isCompletedState(String state){return "已发送（非保存确认）".equals(state)||"对方已校验保存".equals(state);}
 
     static byte[] read(File saved) throws IOException {

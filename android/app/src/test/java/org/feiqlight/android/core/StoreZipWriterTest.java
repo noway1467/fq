@@ -81,16 +81,27 @@ public final class StoreZipWriterTest {
         AtomicInteger opens = new AtomicInteger();
         java.util.function.LongFunction<StoreZipWriter.Entry> sized = size -> new StoreZipWriter.Entry("a",size,MODIFIED,()->{opens.incrementAndGet();throw new IOException("不许打开越界来源");},input->{});
         rejected(()->new StoreZipWriter(Collections.emptyList()));
-        for(long size:new long[]{-1,StoreZipWriter.ZIP32_SENTINEL,Long.MAX_VALUE,StoreZipWriter.ZIP32_SENTINEL-31,StoreZipWriter.ZIP32_SENTINEL-100})
+        for(long size:new long[]{-1,StoreZipWriter.MAX_BYTES,Long.MAX_VALUE,StoreZipWriter.MAX_BYTES-215})
             rejected(()->new StoreZipWriter(Collections.singletonList(sized.apply(size))));
-        assertEquals(StoreZipWriter.MAX_BYTES,new StoreZipWriter(Collections.singletonList(sized.apply(StoreZipWriter.ZIP32_SENTINEL-101))).contentLength());
-        List<StoreZipWriter.Entry> entries=new ArrayList<>();for(int index=0;index<1000;index++)entries.add(entry(index+".txt",new byte[0]));new StoreZipWriter(entries);
+        assertEquals(StoreZipWriter.ZIP32_SENTINEL+216,new StoreZipWriter(Collections.singletonList(sized.apply(StoreZipWriter.ZIP32_SENTINEL))).contentLength());
+        assertEquals(StoreZipWriter.MAX_BYTES,new StoreZipWriter(Collections.singletonList(sized.apply(StoreZipWriter.MAX_BYTES-216))).contentLength());
+        rejected(()->new StoreZipWriter(Arrays.asList(sized.apply(StoreZipWriter.MAX_BYTES/2),sized.apply(StoreZipWriter.MAX_BYTES/2))));
+        List<StoreZipWriter.Entry> entries=new ArrayList<>();for(int index=0;index<5000;index++)entries.add(entry(index+".txt",new byte[0]));new StoreZipWriter(entries);
         List<StoreZipWriter.Entry> deep=new ArrayList<>();String nested=String.join("/",Collections.nCopies(30,"a".repeat(58)));
         for(int index=0;index<1000;index++)deep.add(entry("r"+index+"/"+nested+"/a.txt",new byte[0]));StoreZipWriter planned=new StoreZipWriter(deep);
         assertEquals(1000,planned.paths().size());for(String path:planned.paths())assertTrue(Protocol.safeRelativePath(path));
         entries.add(entry("extra.txt",new byte[0]));rejected(()->new StoreZipWriter(entries));assertEquals(0,opens.get());
         for(String path:new String[]{"../a","/a","a//b","a\\b","C:/a","CON.txt",String.join("/",Collections.nCopies(33,"a")),"a".repeat(241),"bad\ud800"})
             rejected(()->new StoreZipWriter(Collections.singletonList(entry(path,new byte[0]))));
+    }
+    @Test public void fiveThousandSmallFilesDecodeWithExactNamesCrcAndBytes()throws Exception {
+        List<StoreZipWriter.Entry> entries=new ArrayList<>();
+        for(int index=0;index<5000;index++)entries.add(entry(String.format(Locale.ROOT,"%04d.bin",index),new byte[]{(byte)index,(byte)(index>>>8)}));
+        StoreZipWriter writer=new StoreZipWriter(entries);byte[] bytes=encode(writer);
+        try(ZipInputStream input=new ZipInputStream(new ByteArrayInputStream(bytes))) {
+            for(int index=0;index<5000;index++)verifyEntry(input.getNextEntry(),input,writer.paths().get(index),new byte[]{(byte)index,(byte)(index>>>8)});
+            assertNull(input.getNextEntry());
+        }
     }
     @Test public void collisionSuffixKeepsLongNamesWithinSafePathLimits() throws Exception {
         String name="a".repeat(236)+".txt";

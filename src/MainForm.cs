@@ -4,6 +4,7 @@ using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
@@ -317,11 +318,11 @@ public sealed class MainForm : ModernWindow
             if(!chats.TryGetValue(record.PeerId,out chat)||chat.IsDisposed){Peer peer=TransferPeer(record.PeerId);if(peer==null)throw new IOException("联系人已移除，请重新添加后处理文件邀请。");chat=GetOrCreateChat(peer);}
             return chat.RejectTransfer(record);
         }
-        internal bool CanCancelTransfer(ChatRecord record){return record.Outgoing&&network.CanCancelOutgoing(record.PeerId,record.Packet);}
-        internal void CancelTransfer(ChatRecord record)
+        internal bool CanCancelTransfer(ChatRecord record, int fileId){return record.Outgoing&&network.CanCancelOutgoingFile(record.PeerId,record.Packet,fileId);}
+        internal void CancelTransfer(ChatRecord record, int fileId)
         {
-            using(var confirm=new ConfirmDialog("取消发送？","将撤销这批尚未接收的文件邀请；本机原文件和对方已保存的文件保留。","取消发送",true))
-                if(confirm.ShowDialog(this)==DialogResult.OK)network.CancelOutgoing(record.PeerId,record.Packet,record.State,true);
+            using(var confirm=new ConfirmDialog("取消发送此文件？","同批其他文件不受影响，本机原文件保留。","取消此文件",true))
+                if(confirm.ShowDialog(this)==DialogResult.OK)network.CancelOutgoingFile(record.PeerId,record.Packet,fileId,record.State,true);
         }
         internal void OpenTransfers(string sourceId = null)
         {
@@ -357,6 +358,7 @@ public sealed class MainForm : ModernWindow
         private bool toolsRestored;
         private readonly List<RoundedButton> filters = new List<RoundedButton>();
         private bool exiting, started, automaticReceiving;
+        internal readonly ReceiveCoordinator Receives;
         private bool windowLoaded;
         private readonly WindowsStartup startup;
         private string startupFailure;
@@ -368,11 +370,15 @@ public sealed class MainForm : ModernWindow
         private string fingerprint;
         private Peer latestSender;
         public ChatForm ActiveChat { get; private set; }
+        private GlobalHistorySearch globalSearch;
         public MainForm(LanService network, LocalStore store, WindowsStartup startup = null, bool startInTray = false)
         {
             this.startup = startup; this.startInTray = startInTray;
+            Receives = new ReceiveCoordinator(() => network.Settings.ConcurrentReceiveLimit, () => network.Settings.AutoReceiveFiles); Receives.Changed = ReceiveAutomatically;
             diagnostics=new Diagnostics(store.Root,()=>network.Settings.DiagnosticsEnabled);
             this.network = network; this.store = store; Text = "飞Q"; ClientSize = new Size(1120, 760); MinimumSize = new Size(MinimumWindowWidth, MinimumWindowHeight);
+            network.ReceiveClipboard=(peer,text,authorized)=>ClipboardDelivery.Receive(this,peer,text,authorized,FileReceiveStatus);
+            foreach(string key in store.IncomingCancellations()){canceledIncomingOffers.Add(key);canceledIncomingOrder.Enqueue(key);}
             Activated += delegate { if (ActiveChat != null && ActiveChat.Visible) ActiveChat.RefreshLocalFilesAsync(); };
             HashSet<string> restored=new HashSet<string>(network.Peers.Select(p=>p.Id));
             foreach(SavedConversation item in SavedConversation.Normalize(network.Settings.Conversations).OrderByDescending(c=>c.MessageUtcTicks))
@@ -408,7 +414,9 @@ public sealed class MainForm : ModernWindow
             Button add = Theme.IconButton("plus", "添加联系人", delegate { AddPeer(); }, false); add.Dock = DockStyle.Fill; add.Margin = Padding.Empty; top.Controls.Add(add, 2, 0); sidebar.Controls.Add(top, 0, 0);
             string[] names = { "全部", "未读", "在线" };
             for (int i = 0; i < names.Length; i++) { int value = i; RoundedButton button = (RoundedButton)Theme.Button(names[i], delegate { filter = value; RefreshFilters(); RefreshPeers(); }, false); button.Size = new Size(88, 44); button.Margin = Padding.Empty; filters.Add(button); tabs.Add(button); }
-            sidebar.Controls.Add(tabs, 0, 1); contacts.Dock = DockStyle.Fill; contacts.Margin = Padding.Empty; contacts.PeerActivated += OpenChat; contacts.PeerMenuRequested += ShowConversationMenu; sidebar.Controls.Add(contacts, 0, 2);
+            sidebar.Controls.Add(tabs, 0, 1); contacts.Dock = DockStyle.Fill; contacts.Margin = Padding.Empty; contacts.PeerActivated += OpenChat; contacts.PeerMenuRequested += ShowConversationMenu;
+            Panel contactArea=new Panel{Dock=DockStyle.Fill,Margin=Padding.Empty};
+            globalSearch=new GlobalHistorySearch(store,this);contactArea.Controls.Add(contacts);contactArea.Controls.Add(globalSearch);sidebar.Controls.Add(contactArea,0,2);
             Panel footer = new Panel { Dock = DockStyle.Fill, Padding = new Padding(14, 1, 10, 0), Margin = Padding.Empty, BackColor = Theme.Surface };
             footer.Paint += delegate(object sender, PaintEventArgs e)
             {
@@ -439,7 +447,7 @@ public sealed class MainForm : ModernWindow
             // NotifyIcon 在 Opening 之前按菜单当前尺寸计算弹出位置，先排好版，首次右键也从鼠标处向上展开。
             Theme.StyleMenu(trayMenu, 120);
             tray.DoubleClick += delegate { Restore(); }; tray.BalloonTipClicked += delegate { Restore(); if (latestSender != null) OpenChat(latestSender); };
-            network.PeersChanged += OnPeersChanged; network.MessageReceived += OnMessage; network.OfferCanceled += OnOfferCanceled; network.DeliveryChanged += OnDelivery; network.Error += OnError; network.TransferChanged += OnTransfer;
+            network.PeersChanged += OnPeersChanged; network.MessageReceived += OnMessage; network.OfferCanceled += OnOfferCanceled; network.OfferFileCanceled += OnOfferFileCanceled; network.DeliveryChanged += OnDelivery; network.Error += OnError; network.TransferChanged += OnTransfer;
             network.ConnectionInterrupted += OnConnectionInterrupted;
             RefreshFilters();
             ApplyWallpaper();
@@ -642,10 +650,11 @@ public sealed class MainForm : ModernWindow
         private void OnConnectionInterrupted() { diagnostics.Record(DiagnosticEvent.ConnectionInterrupted); }
         internal bool ConfirmSecurity(string name, string code)
         {
+            bool scanned=code.StartsWith("QR\n",StringComparison.Ordinal);if(scanned)code=code.Substring(3);
             if(IsDisposed||Disposing||!IsHandleCreated)return false;
             Func<bool> confirm=()=>{
                 if(IsDisposed||Disposing)return false;
-                using(ConfirmDialog dialog=new ConfirmDialog("核对设备安全身份", "正在与「"+name+"」建立加密连接。\n请核对两台设备的配对码：\n\n"+code+"\n\n只有两端显示一致才点击信任。此设备的信任会保存，可在联系人菜单撤销。", "信任并继续", false))
+                using(ConfirmDialog dialog=new ConfirmDialog(scanned?"扫码配对请求":"核对设备安全身份",scanned?"来自 "+name+" 的扫码配对请求，确认允许连接？\n\n配对码（可选复核）：\n"+code:"正在与「"+name+"」建立加密连接。\n请核对两台设备的配对码：\n\n"+code+"\n\n只有两端显示一致才点击信任。此设备的信任会保存，可在联系人菜单撤销。",scanned?"允许连接":"信任并继续", false))
                 using(Timer timeout=new Timer{Interval=30000}) {
                     timeout.Tick+=delegate {dialog.DialogResult=DialogResult.Cancel;};timeout.Start();return dialog.ShowDialog(this)==DialogResult.OK;
                 }
@@ -655,14 +664,22 @@ public sealed class MainForm : ModernWindow
         private void Remember(Peer peer, ChatRecord record) { recent.Remove(peer.Id); recent.Insert(0, peer.Id); if (recent.Count > 1000) recent.RemoveAt(1000); previews[peer.Id] = (record.Outgoing ? "你：" : "") + record.Text; times[peer.Id] = record.Time; }
         private void OnMessage(IncomingMessage message)
         {
+            if(message.Record.ReplyPacket>0) {
+                ChatRecord reference=new ChatRecord{PeerId=message.Peer.Id,Packet=message.Record.ReplyPacket,Outgoing=message.Record.ReplyOutgoing};
+                ChatRecord original=store.ReadArchive(message.Peer.Id,"",0,reference,System.Threading.CancellationToken.None).Records.FirstOrDefault(record=>record.Packet==reference.Packet&&record.Outgoing==reference.Outgoing);
+                message.Record.ReplySender=original==null?(reference.Outgoing?network.Settings.Nickname:message.Peer.DisplayName):original.Sender;
+                message.Record.ReplyPreview=original==null?"原消息未在本机历史中":original.ReplySummary();
+            }
             Ui(() =>
             {
                 message.Record.Transfers = message.Files.Select(f => new FileTransferState { Id = f.Id, Name = f.Name, Size = f.Size, Modified=f.Modified,Sha256=f.Sha256,RelativePath=f.RelativePath,Status = "待接收 · 点击接收" }).ToArray();
-                bool canceled=canceledIncomingOffers.Contains(message.Peer.Id+":"+message.Record.Packet);
+                bool canceled=IncomingOfferCanceled(message.Peer.Id,message.Record.Packet);
                 if(canceled&&message.Files.Count>0) {
                     message.Record.State="对方已取消发送";
                     foreach(FileTransferState file in message.Record.Transfers)file.Status="对方已取消发送";
                 }
+                else foreach(FileTransferState file in message.Record.Transfers)
+                    if(IncomingOfferCanceled(message.Peer.Id,message.Record.Packet,file.Id))file.Status="对方已取消发送";
                 if (message.Files.Count > 0) { message.Record.HasAttachments = true; message.Record.AttachmentNames = message.Files.Select(f => f.Name).ToArray(); message.Record.Text += (String.IsNullOrEmpty(message.Record.Text) ? "" : "\n") + "[文件] " + String.Join("、", message.Files.Select(f => f.Name)); }
                 // ACK 已由网络层返回；重复邀请不能回退本机状态、增加未读或再次触发自动接收。
                 try { if (!store.AppendIncoming(message.Record)) return; }
@@ -687,10 +704,16 @@ public sealed class MainForm : ModernWindow
             });
         }
         private void OnDelivery(ChatRecord record) { diagnostics.Record(DiagnosticEvent.DeliveryChanged); Ui(() => { TrySave(record); ChatForm chat; if (chats.TryGetValue(record.PeerId, out chat) && !chat.IsDisposed) chat.Delivery(record); }); }
-        private void OnOfferCanceled(Peer peer, long packet)
+        internal bool IncomingOfferCanceled(string peerId,long packet,int? fileId=null)
+        {
+            return canceledIncomingOffers.Contains(peerId+":"+packet)||fileId.HasValue&&canceledIncomingOffers.Contains(peerId+":"+packet+":"+fileId.Value);
+        }
+        private void OnOfferCanceled(Peer peer, long packet) { OnIncomingCanceled(peer,packet,null); }
+        private void OnOfferFileCanceled(Peer peer,long packet,int fileId) { OnIncomingCanceled(peer,packet,fileId); }
+        private void OnIncomingCanceled(Peer peer, long packet, int? fileId)
         {
             Ui(() => {
-                string key=peer.Id+":"+packet;
+                string key=peer.Id+":"+packet+(fileId.HasValue?":"+fileId.Value:"");
                 if(canceledIncomingOffers.Add(key)) {
                     canceledIncomingOrder.Enqueue(key);
                     while(canceledIncomingOrder.Count>2048)canceledIncomingOffers.Remove(canceledIncomingOrder.Dequeue());
@@ -698,39 +721,41 @@ public sealed class MainForm : ModernWindow
                 try
                 {
                     ChatForm chat;
-                    if (chats.TryGetValue(peer.Id, out chat) && !chat.IsDisposed) chat.OfferCanceled(packet);
-                    else foreach (ChatRecord record in store.IncomingAttachments(peer.Id, packet)) CancelIncomingOffer(peer, record, true);
+                    store.SaveIncomingCancellations(canceledIncomingOrder.ToArray());
+                    if (chats.TryGetValue(peer.Id, out chat) && !chat.IsDisposed) chat.OfferCanceled(packet,fileId);
+                    else foreach (ChatRecord record in store.IncomingAttachments(peer.Id, packet)) CancelIncomingOffer(peer, record, true,fileId);
                 }
                 catch (Exception e) { FileReceiveStatus("对方已取消发送；本地处理未完成：" + e.Message); }
             });
         }
-        internal void DeleteIncomingPartials(Peer peer, ChatRecord record)
+        internal void DeleteIncomingPartials(Peer peer, ChatRecord record, int? fileId=null)
         {
             if (record.Outgoing || record.PeerId != peer.Id) return;
             foreach (FileTransferState state in record.Transfers ?? new FileTransferState[0])
             {
+                if(fileId.HasValue&&state.Id!=fileId.Value)continue;
                 if (!String.IsNullOrEmpty(state.LocalPath)||state.Status=="已保存"||state.Status=="本机文件已删除") continue;
                 Attachment file = new Attachment { Id = state.Id, Name = state.Name, Size = state.Size, Modified = state.Modified, Sha256 = state.Sha256, RelativePath = state.RelativePath };
                 LanService.DiscardPartial(peer,record.Packet,file,network.Settings.ReceiveFolder);
             }
         }
-        internal void CancelIncomingOffer(Peer peer, ChatRecord record, bool cleanup)
+        internal void CancelIncomingOffer(Peer peer, ChatRecord record, bool cleanup, int? fileId=null)
         {
-            FileTransferState[] transfers = record.Transfers ?? new FileTransferState[0];
+            FileTransferState[] transfers = (record.Transfers ?? new FileTransferState[0]).Where(f=>!fileId.HasValue||f.Id==fileId.Value).ToArray();
             // 重新接收「本机文件已删除」的附件时邀请失效，只恢复删除态，不把已接收历史改写成对方取消。
             bool expiredOnly = transfers.Any(f => String.IsNullOrEmpty(f.LocalPath) && f.SavedBefore) && !transfers.Any(f => String.IsNullOrEmpty(f.LocalPath) && !f.SavedBefore && f.Status != "本机文件已删除" && f.Status != "已拒绝");
             FileReceiveStatus(expiredOnly ? "原邀请已失效，请让对方重新发送。" : "对方已取消发送；未完成附件不再接收。");
             if (cleanup)
-                try { DeleteIncomingPartials(peer, record); }
+                try { DeleteIncomingPartials(peer, record,fileId); }
                 catch (Exception e) { FileReceiveStatus("对方已取消发送；断点清理未完成：" + e.Message); }
             bool changed = false, restored = false;
             foreach (FileTransferState file in transfers)
             {
-                if (!String.IsNullOrEmpty(file.LocalPath) || file.Status == "本机文件已删除" || file.Status == "已拒绝") continue;
+                if (!String.IsNullOrEmpty(file.LocalPath) || file.Status == "已保存" || file.Status == "本机文件已删除" || file.Status == "已拒绝") continue;
                 if (file.SavedBefore) { file.Percent = 0; file.Status = "本机文件已删除"; file.BytesPerSecond = 0; file.Error = null; file.MarkCurrent(); restored = true; continue; }
                 file.Percent = 0; file.Status = "对方已取消发送"; file.BytesPerSecond = 0; changed = true;
             }
-            if (changed) { record.State = "对方已取消发送"; TrySave(record); }
+            if (changed) { record.State = fileId.HasValue ? ChatForm.ReceivedBatchStatus(record.Transfers) : "对方已取消发送"; TrySave(record); }
             else if (restored) TrySave(record);
         }
         private void OnTransfer(ChatRecord record, int id, int percent, string status, double bytesPerSecond)
@@ -943,23 +968,28 @@ public sealed class MainForm : ModernWindow
             chat.RefreshLocalFilesAsync();
         }
         internal void FileReceiveStatus(string text) { diagnostics.Record(DiagnosticEvent.FileStatus); if (!IsDisposed) status.Text = text; }
-        internal async void ReceiveAutomatically()
+        internal void ReceiveAutomatically()
         {
-            if (automaticReceiving || exiting || !network.Settings.AutoReceiveFiles && !chats.Values.Any(c=>c.HasQueuedFile)) return;
+            if (automaticReceiving || exiting) return;
             automaticReceiving = true;
             try
             {
-                // 全局按序接收，未打开的会话也参与；不为每个邀请启动一个并发下载。
+                Receives.Drain();
                 while (!exiting)
                 {
                     bool automatic=network.Settings.AutoReceiveFiles;
-                    ChatForm next = chats.Values.FirstOrDefault(c => !c.IsDisposed && (automatic?c.HasAutomaticFile:c.HasQueuedFile));
+                    ChatForm next = chats.Values.FirstOrDefault(c => !c.IsDisposed && c.HasQueuedFile) ?? (automatic ? chats.Values.FirstOrDefault(c=>!c.IsDisposed&&c.HasAutomaticFile) : null);
                     if (next == null) break;
-                    if(automatic)await next.ReceiveNextAutomaticAsync();else await next.ReceiveNextQueuedAsync();
+                    ObserveReceive(next.HasQueuedFile ? next.ReceiveNextQueuedAsync() : next.ReceiveNextAutomaticAsync());
                 }
             }
             catch (Exception e) { FileReceiveStatus("自动接收失败：" + e.GetBaseException().Message); }
             finally { automaticReceiving = false; }
+        }
+        private async void ObserveReceive(Task task)
+        {
+            try { await task; }
+            catch(Exception error) { if(!IsDisposed)FileReceiveStatus("接收未完成："+error.GetBaseException().Message); }
         }
         internal void CloseChat(ChatForm chat) { chat.SaveDraft(); chat.Hide(); if (ActiveChat == chat) { ActiveChat = null; homeHeader.Show(); contacts.SelectedId = null; chatHost.Invalidate(); contacts.Invalidate(); } }
         private void RefreshFilters() { tabs.Active = filter; for (int i = 0; i < filters.Count; i++) { filters[i].Active = i == filter; filters[i].Invalidate(); } }
@@ -969,6 +999,7 @@ public sealed class MainForm : ModernWindow
             List<Peer> all = network.Peers.Where(p=>!p.Hidden).ToList(); string query = search.Text.Trim();
             string next = filter + "|" + query + "|" + started + "|" + String.Join("|", all.Select(p => p.Id + p.DisplayName + p.Pinned + p.Online + p.Group + p.Endpoint + p.Host + p.Avatar)) + "|" + String.Join("|", recent) + "|" + String.Join("|", unread.Select(p => p.Key + p.Value)) + "|" + String.Join("|", previews.Values);
             if (next == fingerprint) return; fingerprint = next;
+            if(globalSearch!=null)globalSearch.UpdateQuery(query,all);
             var rows = all.Where(p => filter != 2 || p.Online).Where(p => filter != 1 || (unread.ContainsKey(p.Id) && unread[p.Id] > 0))
                 .Where(p => (p.DisplayName + " " + p.Nickname + " " + p.Group + " " + p.Host + " " + p.Endpoint + " " + (previews.ContainsKey(p.Id) ? previews[p.Id] : "")).IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0)
                 // 手动置顶优先，其余在线优先；同组保留最近消息顺序，不把上线当成新消息。
@@ -1056,9 +1087,18 @@ public sealed class MainForm : ModernWindow
             catch (Exception e) { if (!IsDisposed && !Disposing && !exiting) status.Text = "刷新失败：" + e.Message; }
             finally { if (!IsDisposed && !Disposing) refresh.Enabled = true; }
         }
-        private void AddPeer()
+        private async void AddPeer()
         {
-            if (!started) return; using (AddressDialog dialog = new AddressDialog(network.Port)) if (dialog.ShowDialog(this) == DialogResult.OK) try { network.Probe(dialog.Endpoint); status.Text = "正在查找"; } catch (Exception e) { status.Text = e.Message; }
+            if(!started)return;
+            using(AddressDialog dialog=new AddressDialog(network.Port,network.ConnectionCode)) {
+                if(dialog.ShowDialog(this)!=DialogResult.OK)return;
+                try {
+                    if(dialog.ConnectionString==null){network.Probe(dialog.Endpoint);status.Text="正在查找";return;}
+                    PairingCode code=PairingCode.Parse(dialog.ConnectionString);status.Text="正在验证连接码，请在对方设备允许连接…";
+                    Peer peer=await Task.Run(()=>network.PairFromCode(code));
+                    if(!IsDisposed){status.Text="已完成设备配对";if(peer!=null)OpenChat(peer);}
+                }catch(Exception error){if(!IsDisposed)status.Text=error.GetBaseException().Message;}
+            }
         }
         internal void SetChatFontSize(int size)
         {
@@ -1077,7 +1117,7 @@ public sealed class MainForm : ModernWindow
             // 编辑时释放本窗快捷键，使用户能重新录入同一组合；取消或保存失败恢复原设置。
             string hotkeyError = SetMainWindowHotkey(Keys.None);
             if (hotkeyError != null) { status.Text = hotkeyError; return; }
-            using (SettingsDialog dialog = new SettingsDialog(previous, store.Root, network.Port, startupAvailable, enabled, page, CleanReceivedFiles, SetMainWindowHotkey))
+            using (SettingsDialog dialog = new SettingsDialog(previous, store.Root, network.Port, startupAvailable, enabled, page, CleanReceivedFiles, SetMainWindowHotkey,()=>Task.Run(()=>store.CompactHistories())))
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK)
                 {
@@ -1285,6 +1325,7 @@ public sealed class MainForm : ModernWindow
             {
                 network.NetworkReset-=OnNetworkReset;foreach(ToolsGateway gateway in gateways)gateway.Dispose();gateways.Clear();
                 network.ConnectionInterrupted -= OnConnectionInterrupted;
+                network.OfferFileCanceled -= OnOfferFileCanceled;
                 shareTimer.Stop();shareTimer.Dispose();
                 homeTips.Dispose();
                 if (toolsWindow != null) toolsWindow.Dispose();

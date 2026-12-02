@@ -93,7 +93,7 @@ final class GuestTransfer implements AutoCloseable {
         if(!loopback&&binding==null)throw new IOException("请先连接局域网");
         this.context=context.getApplicationContext();this.allowUpload=allowUpload;this.allowText=allowText;directory=new File(context.getFilesDir(),"received");
         if(allowUpload)Files.createDirectories(directory.toPath());
-        if(sources.size()>1000)throw new IOException("单次最多 1000 个文件");
+        if(sources.size()>StoreZipWriter.MAX_ENTRIES)throw new IOException("单次最多 5000 个文件");
         Map<String,DownloadDirectory> directoryPaths=new HashMap<>();
         for(LanNode.Source source:sources){
             String relative=relatives.get(source.key());if(!Protocol.safeName(source.name())||source.size()<0||relative!=null&&(!Protocol.safeRelativePath(relative)||!relative.endsWith("/"+source.name())))throw new IOException("文件名、目录或大小无效");

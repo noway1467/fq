@@ -17,7 +17,7 @@ namespace FeiqLight
         internal const int ListScanMilliseconds = 2000;
         internal const long ListSnapshotLifetime = 120000;
         private const int SnapshotLimit = 4, SessionScanLimit = 40000, BrowseIdLimit = 10000;
-        private const int ArchiveDirectoryLimit = 1000, ArchiveScanLimit = 10000, ArchiveDepthLimit = 32;
+        private const int ArchiveDirectoryLimit = 5000, ArchiveScanLimit = 10000, ArchiveDepthLimit = 32;
         private sealed class Session
         {
             internal string Token, Address, Mode, Fingerprint;
@@ -55,6 +55,7 @@ namespace FeiqLight
             internal ToolsHttp.Response Response;
             internal Stream Input;
             internal FileSystemWatcher Watcher;
+            internal readonly List<SafeFileHandle> Directories=new List<SafeFileHandle>();
             internal volatile bool Cancelled;
         }
         private sealed class ArchiveFile
@@ -658,7 +659,7 @@ namespace FeiqLight
         }
         private Stream OpenArchiveSource(ArchiveLease archive,ArchiveFile source)
         {
-            CheckArchive(archive);CheckNoLinks(source.Item.Source.Path);
+            CheckArchive(archive);
             FileStream input=new FileStream(source.Item.Source.Path,FileMode.Open,FileAccess.Read,FileShare.Read,65536,FileOptions.SequentialScan);
             try
             {
@@ -675,7 +676,9 @@ namespace FeiqLight
         {
             CheckArchive(archive);
             if(stream==null){using(Stream probe=OpenArchiveSource(archive,source)){}return;}
-            string path=source.Item.Source.Path;CheckNoLinks(path);
+            string path=source.Item.Source.Path;
+            // 祖先目录在枚举时已固定且禁止改名；文件本身仍逐次检查，不能借重解析点替换来源。
+            if((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new ToolsHttp.HttpError(403,"不共享符号链接或目录联接");
             FileInfo info=new FileInfo(path);
             if(!info.Exists||info.Length!=source.Item.Size||info.LastWriteTimeUtc.Ticks!=source.Item.ModifiedTicks)throw new ToolsHttp.HttpError(409,"原文件已变化，请重新下载目录");
             FileStream input=(FileStream)stream;VerifyHandle(input,archive.Target.Root);
@@ -694,15 +697,16 @@ namespace FeiqLight
             int directories=1,scanned=0;Stopwatch scan=Stopwatch.StartNew();
             while(pending.Count>0)
             {
-                ArchiveDirectory directory=pending.Dequeue();CheckArchive(archive);CheckNoLinks(directory.Path);
+                ArchiveDirectory directory=pending.Dequeue();CheckArchive(archive);
+                archive.Directories.AddRange(PinDirectory(directory.Path));
                 foreach(FileSystemInfo info in new DirectoryInfo(directory.Path).EnumerateFileSystemInfos())
                 {
                     string path=info.FullName;
                     CheckArchive(archive);
+                    archive.Response.Processing();
                     if(++scanned>ArchiveScanLimit||scan.ElapsedMilliseconds>5000)throw new ToolsHttp.HttpError(409,"目录遍历超过预算，请分目录下载");
                     FileAttributes attributes=info.Attributes;
                     if((attributes&FileAttributes.ReparsePoint)!=0)throw new ToolsHttp.HttpError(403,"目录包含符号链接或目录联接，不能打包");
-                    CheckNoLinks(path);
                     string relative=(directory.Relative.Length==0?"":directory.Relative+"/")+info.Name;
                     if(!Protocol.SafeRelativePath(relative))throw new ToolsHttp.HttpError(409,"目录中的文件路径不安全或过长，不能打包");
                     if((attributes&FileAttributes.Directory)!=0)
@@ -763,7 +767,7 @@ namespace FeiqLight
                 response.Begin(200,"application/zip",writer.ContentLength,"Accept-Ranges: none\r\nContent-Disposition: attachment; filename*=UTF-8''"+encoded+"\r\n");
                 if(request.Method!="HEAD")writer.Write((bytes,count)=>{CheckArchive(lease);response.Write(bytes,count);},()=>CheckArchive(lease));
             }
-            finally {cancellationWatch.Dispose();lock(gate){archives.Remove(lease);if(lease.Watcher!=null)lease.Watcher.Dispose();if(lease.Input!=null)lease.Input.Dispose();lease.Input=null;}}
+            finally {cancellationWatch.Dispose();lock(gate){archives.Remove(lease);if(lease.Watcher!=null)lease.Watcher.Dispose();if(lease.Input!=null)lease.Input.Dispose();lease.Input=null;}foreach(SafeFileHandle directory in lease.Directories)directory.Dispose();}
         }
         private void FileResponse(ToolsHttp.Request request, ToolsHttp.Response response, Session session)
         {

@@ -27,7 +27,7 @@ final class SharedFiles implements AutoCloseable {
     static final int LIST_SCAN_LIMIT=20000,LIST_SCAN_MILLISECONDS=2000;
     static final long SNAPSHOT_LIFETIME=120000;
     private static final int SNAPSHOT_LIMIT=4,SESSION_SCAN_LIMIT=40000,BROWSE_ID_LIMIT=10000;
-    private static final int ARCHIVE_DIRECTORY_LIMIT=1000,ARCHIVE_DEPTH_LIMIT=32,ARCHIVE_SCAN_LIMIT=10000;
+    private static final int ARCHIVE_DIRECTORY_LIMIT=5000,ARCHIVE_DEPTH_LIMIT=32,ARCHIVE_SCAN_LIMIT=10000;
     private static final String[] DOCUMENT_COLUMNS={DocumentsContract.Document.COLUMN_DOCUMENT_ID,DocumentsContract.Document.COLUMN_DISPLAY_NAME,DocumentsContract.Document.COLUMN_MIME_TYPE,DocumentsContract.Document.COLUMN_SIZE,DocumentsContract.Document.COLUMN_LAST_MODIFIED};
     private static final class Entry {
         final Uri tree,uri;

@@ -18,6 +18,7 @@ namespace FeiqLight
         private const int CompletedOfferFlushCount = 32, CompletedOfferFlushDelay = 250, CompletionJournalLimit = 256 * 1024;
         private int unflushedOfferCompletions;
         private readonly object offerWriter=new object();
+        private readonly Dictionary<string, Offer> canceledOffers = new Dictionary<string, Offer>();
         private bool completionJournalCleanupPending,deliveryDirty;
         private Timer offerFlushTimer;
         private sealed class StoredCompletion
@@ -111,7 +112,7 @@ namespace FeiqLight
             return completed;
         }
 
-        private void SaveOffers(Dictionary<string,Offer> snapshot = null)
+        private void SaveOffers(Dictionary<string,Offer> snapshot = null, Dictionary<string,Offer> cancellations = null)
         {
             if(dataRoot==null)return;
             lock(offerWriter) {
@@ -121,12 +122,21 @@ namespace FeiqLight
                 string journal=Path.Combine(dataRoot,"transfer-offer-completions.log");
                 long coveredLength=File.Exists(journal)?new FileInfo(journal).Length:0;
                 StoredOffer[] saved;
-                lock(gate)saved=(snapshot??offers).Select(o=>new StoredOffer{
-                    Key=o.Key,Path=o.Value.Path,DeviceId=o.Value.DeviceId,Fingerprint=o.Value.Fingerprint,Sha256=o.Value.Sha256,Size=o.Value.Size,
+                Dictionary<string, Offer> retainedCancellations;
+                lock(gate) {
+                    retainedCancellations = (cancellations ?? canceledOffers).Where(item => item.Value.Expires > DateTime.UtcNow)
+                        .OrderBy(item => item.Value.Canceled).ThenByDescending(item => item.Value.Expires).Take(CanceledOfferCache).ToDictionary(item => item.Key, item => item.Value);
+                    saved=(snapshot??offers).Concat(retainedCancellations).Select(o=>new StoredOffer{
+                        Key=o.Key,Path=o.Value.Path,DeviceId=o.Value.DeviceId,Fingerprint=o.Value.Fingerprint,Sha256=o.Value.Sha256,Size=o.Value.Size,
                         ModifiedTicks=o.Value.Modified.Ticks,ExpiresTicks=o.Value.Expires.Ticks,FileId=o.Value.FileId,
                         Record=records.Add(o.Value.Record.Packet)?o.Value.Record.Snapshot():null,
-                        TransferState=o.Value.Stored?"对方已校验保存":o.Value.TransferState,Percent=o.Value.Stored?100:o.Value.Percent
-                }).ToArray();
+                        TransferState=retainedCancellations.ContainsKey(o.Key)?"已取消发送":o.Value.Stored?"对方已校验保存":o.Value.TransferState,Percent=o.Value.Stored?100:o.Value.Percent
+                    }).ToArray();
+                    // 取消标记和剩余邀请同一次提交，崩溃或迟到历史回调都不能恢复该授权。
+                    foreach (ChatRecord record in saved.Where(item => item.Record != null).Select(item => item.Record))
+                        foreach (FileTransferState file in record.Transfers ?? new FileTransferState[0])
+                            if (retainedCancellations.ContainsKey(record.Packet + ":" + file.Id)) file.SetOutgoingProgress(file.Percent, "已取消发送", 0);
+                }
                 byte[] bytes=System.Text.Encoding.UTF8.GetBytes(new System.Web.Script.Serialization.JavaScriptSerializer{MaxJsonLength=OfferJsonLimit}.Serialize(saved));
                 if(bytes.Length>OfferJsonLimit)throw new IOException("文件邀请记录过大，请先处理待发送文件。");
                 string path=Path.Combine(dataRoot,"transfer-offers.json");
@@ -138,6 +148,10 @@ namespace FeiqLight
                         if(attempt>=3||(code!=32&&code!=33&&code!=1175))throw;
                         Thread.Sleep(25*(attempt+1));
                     }
+                }
+                lock (gate) {
+                    canceledOffers.Clear();
+                    foreach (var item in retainedCancellations) canceledOffers.Add(item.Key, item.Value);
                 }
                 // 原子替换已是业务提交点；清理失败只能保留幂等日志，不能让调用方回滚内存授权。
                 completionJournalCleanupPending=false;
@@ -179,6 +193,14 @@ namespace FeiqLight
                 FileTransferState previous=(item.Record.Transfers??new FileTransferState[0]).FirstOrDefault(transfer=>transfer.Id==item.FileId);
                 string transferState=item.TransferState??(previous==null?null:previous.Status);
                 int percent=item.TransferState==null?(previous==null?0:previous.Percent):item.Percent;
+                if (transferState == "已取消发送") {
+                    canceledOffers[item.Key] = new Offer { Record=item.Record, FileId=item.FileId, Path=item.Path, Size=item.Size,
+                        Modified=new DateTime(item.ModifiedTicks,DateTimeKind.Utc), Expires=new DateTime(item.ExpiresTicks,DateTimeKind.Utc),
+                        DeviceId=item.DeviceId, Fingerprint=item.Fingerprint, Sha256=item.Sha256, TransferState=transferState, Percent=percent, Canceled=true };
+                    if (previous != null) previous.SetOutgoingProgress(percent, transferState, 0);
+                    sequence=Math.Max(sequence,item.Record.Packet);
+                    continue;
+                }
                 if(stored){transferState="对方已校验保存";percent=100;}
                 if(previous!=null&&transferState=="对方已校验保存") {
                     previous.Status=transferState;previous.Percent=100;previous.BytesPerSecond=0;previous.MarkCurrent();

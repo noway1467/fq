@@ -27,7 +27,7 @@ final class LanFileTransfer {
     void closeFileConnection(FileConnection channel) {
         if(channel==null)return;
         synchronized(node.gate) {
-            if(node.idleFileConnection==channel)node.idleFileConnection=null;
+            node.idleFileConnections.remove(channel);
             if(channel.idleTimeout!=null)channel.idleTimeout.cancel(false);
             LanNode.closeSocket(channel.raw);LanNode.closeSocket(channel.tls);
             node.releaseConnection(channel.raw);node.fileBatchPeers.remove(channel.raw);
@@ -39,24 +39,27 @@ final class LanFileTransfer {
             List<Socket> sockets=new ArrayList<>();
             for(Map.Entry<Socket,String> entry:node.fileBatchPeers.entrySet())if(deviceId==null||deviceId.equals(entry.getValue()))sockets.add(entry.getKey());
             for(Socket socket:sockets)LanNode.closeSocket(socket);
-            if(node.idleFileConnection!=null&&(deviceId==null||deviceId.equals(node.idleFileConnection.deviceId)))closeFileConnection(node.idleFileConnection);
+            for(FileConnection channel:new ArrayList<>(node.idleFileConnections))if(deviceId==null||deviceId.equals(channel.deviceId))closeFileConnection(channel);
         }
     }
 
     void discardFileBatch(Peer peer) {
-        synchronized(node.gate){if(node.idleFileConnection!=null&&peer.deviceId.equals(node.idleFileConnection.deviceId))closeFileConnection(node.idleFileConnection);}
+        synchronized(node.gate){for(FileConnection channel:new ArrayList<>(node.idleFileConnections))if(peer.deviceId.equals(channel.deviceId))closeFileConnection(channel);}
+    }
+    void discardFileBatch(Transfer task) {
+        if(task==null)return;
+        synchronized(node.gate){FileConnection channel=task.parkedBatch;if(channel!=null&&channel.parkedBy==task&&node.idleFileConnections.contains(channel))closeFileConnection(channel);task.parkedBatch=null;}
     }
 
     FileConnection takeFileConnection(Peer peer) {
         synchronized(node.gate) {
-            FileConnection channel=node.idleFileConnection;
-            if(channel==null)return null;
-            node.idleFileConnection=null;
-            if(node.closed||channel.epoch!=node.transportEpoch||!channel.deviceId.equals(peer.deviceId)||!channel.fingerprint.equals(peer.fingerprint)||
-                !channel.endpoint.equals(peer.endpoint)||channel.raw.isClosed()||channel.tls.isClosed()||!node.security.isTrusted(peer.deviceId,peer.fingerprint)) {
-                closeFileConnection(channel);return null;
+            for(FileConnection channel:new ArrayList<>(node.idleFileConnections)) {
+                if(node.closed||channel.epoch!=node.transportEpoch||channel.raw.isClosed()||channel.tls.isClosed()||!node.security.isTrusted(channel.deviceId,channel.fingerprint)||
+                    System.nanoTime()-channel.idleSince>=TimeUnit.MILLISECONDS.toNanos(LanNode.BATCH_FILE_IDLE_MILLISECONDS)){closeFileConnection(channel);continue;}
+                if(!channel.deviceId.equals(peer.deviceId)||!channel.fingerprint.equals(peer.fingerprint)||!channel.endpoint.equals(peer.endpoint))continue;
+                node.idleFileConnections.remove(channel);channel.parkedBy=null;channel.idleTimeout.cancel(false);return channel;
             }
-            channel.idleTimeout.cancel(false);return channel;
+            return null;
         }
     }
 
@@ -64,10 +67,11 @@ final class LanFileTransfer {
         synchronized(node.gate) {
             if(node.closed||transfer.isCancelled()||channel.files>=LanNode.BATCH_FILE_LIMIT||channel.epoch!=node.transportEpoch||channel.raw.isClosed()||channel.tls.isClosed()||
                 !node.security.isTrusted(channel.deviceId,channel.fingerprint)) {closeFileConnection(channel);return;}
-            if(node.idleFileConnection!=null)closeFileConnection(node.idleFileConnection);
-            node.idleFileConnection=channel;
+            while(node.idleFileConnections.size()>=node.concurrentReceiveLimit)closeFileConnection(node.idleFileConnections.get(0));
+            node.idleFileConnections.add(channel);
+            channel.parkedBy=transfer;transfer.parkedBatch=channel;
             channel.idleSince=System.nanoTime();
-            channel.idleTimeout=node.timer.schedule(()->{synchronized(node.gate){if(node.idleFileConnection==channel&&System.nanoTime()-channel.idleSince>=
+            channel.idleTimeout=node.timer.schedule(()->{synchronized(node.gate){if(node.idleFileConnections.contains(channel)&&System.nanoTime()-channel.idleSince>=
                 TimeUnit.MILLISECONDS.toNanos(LanNode.BATCH_FILE_IDLE_MILLISECONDS))closeFileConnection(channel);}},LanNode.BATCH_FILE_IDLE_MILLISECONDS,TimeUnit.MILLISECONDS);
         }
     }
@@ -201,7 +205,13 @@ final class LanFileTransfer {
             java.nio.channels.FileLock lock=output.tryLock()) {
                 if(lock==null)throw new IOException("同一文件正在接收");owned=true;
                 if(transfer.isCancelled())throw new IOException("已取消传输");
-                long offset=output.size();if(offset>file.size){output.truncate(0);offset=0;}output.position(offset);requireSpace(destination.getAbsoluteFile().getParentFile(),file.size-offset);
+                long offset=output.size();if(offset>file.size){output.truncate(0);offset=0;}output.position(offset);
+                synchronized(node.gate) {
+                    long available=node.receiveAvailableSpace.applyAsLong(destination.getAbsoluteFile().getParentFile());
+                    for(long reserved:node.receiveReservations.values())available-=reserved;
+                    if(file.size-offset>available)throw new IOException("接收空间不足，已计入其他正在接收的文件");
+                    node.receiveReservations.put(part,file.size-offset);
+                }
                 channel=takeFileConnection(peer);
                 borrowedConnection=channel!=null;
                 int receiveEpoch=node.transportEpoch();
@@ -289,20 +299,28 @@ final class LanFileTransfer {
                 if(response.length!=3||!response[0].equals("OK")||!response[1].equals(Long.toString(file.size))||!response[2].equals(file.sha256))throw new IOException("发送方文件信息已变化");
                 if(progress!=null)progress.update((int)(offset*100.0/Math.max(1,file.size)),0);
                 byte[] buffer=new byte[65536];long received=offset;TransferRate rate=new TransferRate(offset);long startedAt=System.nanoTime();
+                java.security.MessageDigest sha;try{sha=java.security.MessageDigest.getInstance("SHA-256");}catch(java.security.NoSuchAlgorithmException e){throw new IllegalStateException(e);}
                 while(received<file.size){
                     if(transfer.isCancelled())throw new IOException("已取消传输");
                     int count=socket.getInputStream().read(buffer,0,(int)Math.min(buffer.length,file.size-received));
                     if(count<0)throw new IOException("传输中断，已保留断点");
                     java.nio.ByteBuffer bytes=java.nio.ByteBuffer.wrap(buffer,0,count);
                     while(bytes.hasRemaining())output.write(bytes);
+                    if(offset==0)sha.update(buffer,0,count);
                     received+=count;
+                    synchronized(node.gate){node.receiveReservations.put(part,file.size-received);}
                     if(rate.update(received,(System.nanoTime()-startedAt)/1000000.0)
                         &&progress!=null)progress.update((int)(received*100.0/Math.max(1,file.size)),rate.bytesPerSecond());
                 }
-                output.force(true);output.position(0);if(progress!=null)progress.stage("正在校验");
-                java.security.MessageDigest sha;try{sha=java.security.MessageDigest.getInstance("SHA-256");}catch(java.security.NoSuchAlgorithmException e){throw new IllegalStateException(e);}
-                java.nio.ByteBuffer bufferView=java.nio.ByteBuffer.wrap(buffer);int count;
-                while((count=output.read(bufferView))>0){if(transfer.isCancelled())throw new IOException("已取消传输");sha.update(buffer,0,count);bufferView.clear();}
+                output.force(true);if(progress!=null)progress.stage("正在校验");
+                if(offset>0) {
+                    output.position(0);java.nio.ByteBuffer bufferView=java.nio.ByteBuffer.wrap(buffer);int count;long checked=0,lastCheck=System.nanoTime();
+                    while((count=output.read(bufferView))>0) {
+                        if(transfer.isCancelled())throw new IOException("已取消传输");sha.update(buffer,0,count);checked+=count;bufferView.clear();
+                        if(node.verificationRead!=null)node.verificationRead.accept(count);
+                        if(progress!=null&&(System.nanoTime()-lastCheck>=TimeUnit.MILLISECONDS.toNanos(250)||checked==file.size)){progress.stage("正在校验 "+(int)(checked*100.0/Math.max(1,file.size))+"%");lastCheck=System.nanoTime();}
+                    }
+                }
                 StringBuilder hash=new StringBuilder();for(byte value:sha.digest())hash.append(String.format(Locale.ROOT,"%02x",value&255));
                 if(!hash.toString().equals(file.sha256)){output.truncate(0);throw new IOException("文件校验失败，已清除错误断点");}
             }
@@ -319,6 +337,7 @@ final class LanFileTransfer {
             }catch(IOException e){node.releaseQueue.queueRelease(peer,"stored:"+packet+":"+file.id+":"+file.sha256);node.listener.error("文件已校验保存，远端确认待自动同步；连接已丢弃");}
             if(progress!=null)progress.update(100);
         } finally {
+            synchronized(node.gate){node.receiveReservations.remove(part);}
             if(nudge!=null)nudge.cancel(false);
             if(pd!=null){synchronized(node.gate){node.pendingDownloads.remove(pd);}pd.done.countDown();}
             if(channel!=null&&reuseConnection)transfer.detach(raw);

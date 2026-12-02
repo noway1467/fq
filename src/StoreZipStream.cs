@@ -9,9 +9,9 @@ namespace FeiqLight
     // Store + Data Descriptor 不被 JDK ZipInputStream 接受；先读 CRC，再定长流式发送。
     internal sealed class StoreZipStream
     {
-        internal const int MaxEntries = 1000;
+        internal const int MaxEntries = 5000;
         internal const long Zip32Sentinel = 0xFFFFFFFFL;
-        internal const long MaxBytes = Zip32Sentinel - 1;
+        internal const long MaxBytes = 1L << 40;
         internal const string LimitMessage = "内容超过单包 ZIP 上限，请分目录或逐件下载。";
 
         internal sealed class Entry
@@ -40,6 +40,10 @@ namespace FeiqLight
             internal long Offset;
             internal ushort Time, Date;
             internal uint Crc;
+            internal bool LargeSize { get { return Source.Size >= Zip32Sentinel; } }
+            internal bool LargeOffset { get { return Offset >= Zip32Sentinel; } }
+            internal int LocalExtraLength { get { return LargeSize ? 20 : 0; } }
+            internal int CentralExtraLength { get { return LargeSize || LargeOffset ? 4 + (LargeSize ? 16 : 0) + (LargeOffset ? 8 : 0) : 0; } }
         }
         private sealed class DirectoryNode
         {
@@ -50,6 +54,7 @@ namespace FeiqLight
 
         private readonly List<PlannedEntry> entries = new List<PlannedEntry>();
         private readonly long centralOffset, centralSize;
+        private readonly bool zip64;
         private readonly byte[] buffer;
         private static readonly uint[] CrcTable = BuildCrcTable();
         private bool prepared;
@@ -61,7 +66,7 @@ namespace FeiqLight
             var selected = new List<Entry>();
             foreach (Entry source in sources)
             {
-                if (selected.Count >= MaxEntries || source.Size < 0 || source.Size >= Zip32Sentinel)
+                if (selected.Count >= MaxEntries || source.Size < 0 || source.Size > MaxBytes)
                     throw new InvalidDataException(LimitMessage);
                 if (!Protocol.SafeRelativePath(source.Path)) throw new InvalidDataException("文件路径不安全，无法打包。");
                 selected.Add(source);
@@ -100,20 +105,26 @@ namespace FeiqLight
                 DateTime modified = source.ModifiedUtc.ToLocalTime();
                 if (modified.Year < 1980) modified = new DateTime(1980, 1, 1);
                 if (modified.Year > 2107) modified = new DateTime(2107, 12, 31, 23, 59, 58);
-                entries.Add(new PlannedEntry {
+                var entry = new PlannedEntry {
                     Source = source, Name = encoded, Offset = offset,
                     Time = (ushort)((modified.Hour << 11) | (modified.Minute << 5) | (modified.Second / 2)),
                     Date = (ushort)(((modified.Year - 1980) << 9) | (modified.Month << 5) | modified.Day)
-                });
-                offset += 30L + encoded.Length + source.Size;
-                directoryBytes += 46L + encoded.Length;
-                if (offset >= Zip32Sentinel) throw new InvalidDataException(LimitMessage);
+                };
+                entries.Add(entry);
+                offset = AddLength(offset, 30L + encoded.Length + entry.LocalExtraLength + source.Size);
+                directoryBytes = AddLength(directoryBytes, 46L + encoded.Length + entry.CentralExtraLength);
             }
             centralOffset = offset;
             centralSize = directoryBytes;
-            ContentLength = offset + directoryBytes + 22;
-            if (ContentLength >= Zip32Sentinel) throw new InvalidDataException(LimitMessage);
+            zip64 = entries.Any(entry => entry.LargeSize || entry.LargeOffset) || centralOffset >= Zip32Sentinel || centralSize >= Zip32Sentinel;
+            ContentLength = AddLength(AddLength(offset, directoryBytes), zip64 ? 98 : 22);
             buffer = new byte[262144];
+        }
+
+        private static long AddLength(long current, long amount)
+        {
+            if (amount < 0 || amount > MaxBytes - current) throw new InvalidDataException(LimitMessage);
+            return current + amount;
         }
 
         private static string Join(string parent, string name) { return parent.Length == 0 ? name : parent + "/" + name; }
@@ -181,12 +192,25 @@ namespace FeiqLight
             }
             // 发生异常直接离开，不能在 finally 中补写会让半包变成完整 ZIP 的尾记录。
             ValidateAll(check);
+            if (zip64)
+            {
+                byte[] extended = new byte[76];
+                Put32(extended, 0, 0x06064b50);
+                Put64(extended, 4, 44);
+                Put16(extended, 12, 45); Put16(extended, 14, 45);
+                Put64(extended, 24, entries.Count); Put64(extended, 32, entries.Count);
+                Put64(extended, 40, centralSize); Put64(extended, 48, centralOffset);
+                Put32(extended, 56, 0x07064b50);
+                Put64(extended, 64, centralOffset + centralSize);
+                Put32(extended, 72, 1);
+                check(); write(extended, extended.Length);
+            }
             byte[] end = new byte[22];
             Put32(end, 0, 0x06054b50);
             Put16(end, 8, (ushort)entries.Count);
             Put16(end, 10, (ushort)entries.Count);
-            Put32(end, 12, (uint)centralSize);
-            Put32(end, 16, (uint)centralOffset);
+            Put32(end, 12, (uint)Math.Min(centralSize, Zip32Sentinel));
+            Put32(end, 16, (uint)Math.Min(centralOffset, Zip32Sentinel));
             check();
             write(end, end.Length);
         }
@@ -223,20 +247,32 @@ namespace FeiqLight
 
         private static byte[] Header(PlannedEntry entry, bool central)
         {
-            byte[] header = new byte[(central ? 46 : 30) + entry.Name.Length];
+            int fixedLength = central ? 46 : 30;
+            int extraLength = central ? entry.CentralExtraLength : entry.LocalExtraLength;
+            byte[] header = new byte[fixedLength + entry.Name.Length + extraLength];
             Put32(header, 0, central ? 0x02014b50U : 0x04034b50U);
             int start = central ? 2 : 0;
-            if (central) Put16(header, 4, 20);
-            Put16(header, 4 + start, 20);
+            ushort version = (ushort)(entry.LargeSize || central && entry.LargeOffset ? 45 : 20);
+            if (central) Put16(header, 4, version);
+            Put16(header, 4 + start, version);
             Put16(header, 6 + start, 0x0800);
             Put16(header, 10 + start, entry.Time);
             Put16(header, 12 + start, entry.Date);
             Put32(header, 14 + start, entry.Crc);
-            Put32(header, 18 + start, (uint)entry.Source.Size);
-            Put32(header, 22 + start, (uint)entry.Source.Size);
+            Put32(header, 18 + start, (uint)Math.Min(entry.Source.Size, Zip32Sentinel));
+            Put32(header, 22 + start, (uint)Math.Min(entry.Source.Size, Zip32Sentinel));
             Put16(header, 26 + start, (ushort)entry.Name.Length);
-            if (central) Put32(header, 42, (uint)entry.Offset);
-            Buffer.BlockCopy(entry.Name, 0, header, central ? 46 : 30, entry.Name.Length);
+            Put16(header, 28 + start, (ushort)extraLength);
+            if (central) Put32(header, 42, (uint)Math.Min(entry.Offset, Zip32Sentinel));
+            Buffer.BlockCopy(entry.Name, 0, header, fixedLength, entry.Name.Length);
+            if (extraLength > 0)
+            {
+                int offset = fixedLength + entry.Name.Length;
+                Put16(header, offset, 1); Put16(header, offset + 2, (ushort)(extraLength - 4)); offset += 4;
+                // ZIP64 字段只为对应哨兵补值，顺序固定为原始大小、压缩大小、局部头偏移。
+                if (entry.LargeSize) { Put64(header, offset, entry.Source.Size); Put64(header, offset + 8, entry.Source.Size); offset += 16; }
+                if (central && entry.LargeOffset) Put64(header, offset, entry.Offset);
+            }
             return header;
         }
 
@@ -248,6 +284,10 @@ namespace FeiqLight
         private static void Put32(byte[] bytes, int offset, uint value)
         {
             for (int index = 0; index < 4; index++) bytes[offset + index] = (byte)(value >> (index * 8));
+        }
+        private static void Put64(byte[] bytes, int offset, long value)
+        {
+            for (int index = 0; index < 8; index++) bytes[offset + index] = (byte)(value >> (index * 8));
         }
         private static uint[] BuildCrcTable()
         {

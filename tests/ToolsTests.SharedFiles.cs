@@ -41,13 +41,19 @@ namespace FeiqLight.Tests
             internal readonly TcpClient Client=new TcpClient();
             internal readonly Reply Reply;
             internal readonly Stream Stream;
-            internal ArchiveConnection(int port,string path,string cookie)
+            internal int ProcessingResponses;
+            internal ArchiveConnection(int port,string path,string cookie,bool progress=false)
             {
                 Client.ReceiveBufferSize=65536;Client.ReceiveTimeout=15000;Client.Connect(IPAddress.Loopback,port);Stream=Client.GetStream();
-                byte[] header=Encoding.ASCII.GetBytes("GET "+path+" HTTP/1.1\r\nHost: 127.0.0.1:"+port+"\r\nCookie: "+cookie+"\r\nConnection: close\r\n\r\n");Stream.Write(header,0,header.Length);
-                var bytes=new List<byte>();int last=0;
-                while(last!=0x0d0a0d0a){int value=Stream.ReadByte();if(value<0)throw new EndOfStreamException("归档响应头提前关闭");bytes.Add((byte)value);last=(last<<8)|value;}
-                string text=Encoding.ASCII.GetString(bytes.ToArray());Reply=new Reply {Code=Int32.Parse(text.Split(' ')[1]),Headers=text};
+                byte[] header=Encoding.ASCII.GetBytes("GET "+path+" HTTP/1.1\r\nHost: 127.0.0.1:"+port+"\r\nCookie: "+cookie+"\r\n"+(progress?"X-FQ-Archive-Progress: 1\r\n":"")+"Connection: close\r\n\r\n");Stream.Write(header,0,header.Length);
+                while(true)
+                {
+                    var bytes=new List<byte>();int last=0;
+                    while(last!=0x0d0a0d0a){int value=Stream.ReadByte();if(value<0)throw new EndOfStreamException("归档响应头提前关闭");bytes.Add((byte)value);last=(last<<8)|value;}
+                    string text=Encoding.ASCII.GetString(bytes.ToArray());int code=Int32.Parse(text.Split(' ')[1]);
+                    if(code!=102){Reply=new Reply {Code=code,Headers=text};break;}
+                    Assert(progress&&text.Contains("X-FQ-Archive-Progress: 1"),"未协商归档进度却收到中间响应");ProcessingResponses++;
+                }
             }
             internal byte[] ReadBody()
             {
@@ -272,9 +278,14 @@ namespace FeiqLight.Tests
                     Reply head=Request(server.Port,path,cookie,null,"","HEAD");Assert(head.Code==200&&head.Body.Length==0&&HeaderLength(head)==zip.Body.Length,"归档 HEAD 不一致");
                 }
             });
+            run("共享 ZIP：5000 文件可归档，旧无分页列表仍拒绝超 1000 项",()=>{
+                string folder=Path.Combine(root,"zip-5000-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);var contents=new Dictionary<string,byte[]>();
+                for(int index=0;index<5000;index++){string name=index.ToString("D4")+".bin";byte[] bytes={(byte)index,(byte)(index>>8)};File.WriteAllBytes(Path.Combine(folder,name),bytes);contents.Add(name,bytes);}
+                using(ToolsService server=new ToolsService(0,true)){server.Share(folder);string cookie=Login(server,"share"),id=(string)Request(server.Port,"/api/list?limit=1",cookie).Json()["id"];Assert(Request(server.Port,"/api/list",cookie).Code==409,"旧无分页列表的 1000 边界被放宽");using(var download=new ArchiveConnection(server.Port,"/file?id="+id+"&archive=store",cookie,true)){byte[] body=download.ReadBody();Assert(download.ProcessingResponses>0,"5000 文件预检没有进度心跳");Assert(download.Reply.Code==200&&body.Length==HeaderLength(download.Reply),"5000 文件上游响应 "+download.Reply.Code+"；长度 "+body.Length+"/"+HeaderLength(download.Reply)+(download.Reply.Code==200?"":"；"+Encoding.UTF8.GetString(body)));VerifySharedZip(body,contents);}}
+            });
             run("共享 ZIP：文件数、目录深度与重解析点拒绝",()=>{
                 string folder=Path.Combine(root,"zip-limit-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
-                for(int index=0;index<1001;index++)using(File.Create(Path.Combine(folder,index.ToString("D4")))){}
+                for(int index=0;index<5001;index++)using(File.Create(Path.Combine(folder,index.ToString("D4")))){}
                 using(ToolsService server=new ToolsService(0,true)){server.Share(folder);string cookie=Login(server,"share"),id=(string)Request(server.Port,"/api/list?limit=1",cookie).Json()["id"];Assert(Request(server.Port,"/file?id="+id+"&archive=store",cookie).Code==409,"ZIP 文件数上限失效");}
                 string deep=Path.Combine(root,"zip-deep-"+Guid.NewGuid().ToString("N")),current=deep;Directory.CreateDirectory(deep);
                 for(int index=0;index<33;index++){current=Path.Combine(current,"d");Directory.CreateDirectory(current);}

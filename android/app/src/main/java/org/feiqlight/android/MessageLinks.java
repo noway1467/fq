@@ -20,7 +20,18 @@ final class MessageLinks {
         return ("http".equalsIgnoreCase(scheme)||"https".equalsIgnoreCase(scheme))&&uri.getHost()!=null&&!uri.getHost().isEmpty()&&uri.getUserInfo()==null?value:null;
     }
     static void apply(TextView view,int color) {
-        String text=view.getText().toString();SpannableString spans=new SpannableString(view.getText());Matcher matcher=URL.matcher(text);boolean found=false;
+        SpannableString spans=new SpannableString(view.getText());java.util.List<Link> links=find(view.getText().toString());
+        for(Link link:links){final String url=link.url;
+            spans.setSpan(new ClickableSpan(){@Override public void onClick(View widget){
+                try {widget.getContext().startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE));}
+                catch(RuntimeException e){Toast.makeText(widget.getContext(),"没有可用浏览器，或系统拒绝打开链接",Toast.LENGTH_LONG).show();}
+            }},link.start,link.end,Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+        if(!links.isEmpty()){view.setText(spans);view.setLinkTextColor(color);view.setMovementMethod(LinkMovementMethod.getInstance());}
+    }
+    static final class Link {final int start,end;final String url;Link(int start,int end,String url){this.start=start;this.end=end;this.url=url;}}
+    static java.util.List<Link> find(String text) {
+        java.util.List<Link> links=new java.util.ArrayList<>();Matcher matcher=URL.matcher(text==null?"":text);
         int offset=0;
         while(matcher.find(offset)) {
             String value=matcher.group();
@@ -35,11 +46,8 @@ final class MessageLinks {
             offset=matcher.start()+length;
             value=value.substring(0,length).replaceAll("[.,!?;:'\"]+$","");
             final String url=normalize(value);if(url==null)continue;
-            spans.setSpan(new ClickableSpan(){@Override public void onClick(View widget){
-                try {widget.getContext().startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE));}
-                catch(RuntimeException e){Toast.makeText(widget.getContext(),"没有可用浏览器，或系统拒绝打开链接",Toast.LENGTH_LONG).show();}
-            }},matcher.start(),matcher.start()+value.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);found=true;
+            links.add(new Link(matcher.start(),matcher.start()+value.length(),url));
         }
-        if(found){view.setText(spans);view.setLinkTextColor(color);view.setMovementMethod(LinkMovementMethod.getInstance());}
+        return links;
     }
 }

@@ -299,11 +299,12 @@ namespace FeiqLight
             using(stream) {
                 RegisterConnectionFingerprint(client,SecureIdentity.RemoteFingerprint(stream));
                 client.ReceiveTimeout=45000;stream.ReadTimeout=45000;client.SendTimeout=45000;stream.WriteTimeout=45000;
-                Packet identity=AuthenticateSecureServer(stream);
+                Packet identity=AuthenticateSecureServer(stream,((IPEndPoint)client.Client.RemoteEndPoint).Address.ToString());
                 if(identity==null)return;
                 RequestInput input=new RequestInput(client,stream);input.Begin(5000);
                 string[] header=SecureIdentity.ReadText(input,128).Split('\n');int senderPort;
                 if(header.Length!=2||!Int32.TryParse(header[1],out senderPort)||senderPort<1024||senderPort>65535)throw new IOException("安全报文端口无效。");
+                if(header[0]=="C"){SecureIdentity.WriteText(stream,AcceptClipboard(identity,input));return;}
                 Packet packet;if(!Protocol.TryParse(SecureIdentity.ReadFrame(input,60000),out packet))throw new IOException("安全报文无效。");
                 string fingerprint=SecureIdentity.RemoteFingerprint(stream);
                 if(packet.DeviceId!=identity.DeviceId||packet.Fingerprint!=fingerprint||packet.Login!=identity.Login)throw new IOException("报文身份与证书不一致。");
@@ -481,17 +482,21 @@ namespace FeiqLight
         public string ForgetSecurity(Peer peer){
             return Security.Forget(peer.DeviceId);
         }
-        private Packet AuthenticateSecureClient(SslStream stream,string id,string fingerprint,string name,bool sync=false,bool requireTrust=false)
+        private Packet AuthenticateSecureClient(SslStream stream,string id,string fingerprint,string name,bool sync=false,bool requireTrust=false,bool scanned=false)
         {
             stream.ReadTimeout=45000;stream.WriteTimeout=15000;
-            SecureIdentity.WriteFrame(stream,sync?SecureSyncHello():SecureHello());Packet remote;
+            int revision=scanned?Security.CheckScannedIdentity(id,fingerprint):0;
+            byte[] hello=sync?SecureSyncHello():SecureHello();
+            if(scanned)hello=hello.Concat(System.Text.Encoding.ASCII.GetBytes("FQPAIR=1\0")).ToArray();
+            SecureIdentity.WriteFrame(stream,hello);Packet remote;
             if(!Protocol.TryParse(SecureIdentity.ReadFrame(new SecureIdentity.Deadline(stream,5000),Protocol.HelloFrameBytes),out remote)||remote.DeviceId!=id
                 ||remote.Fingerprint!=fingerprint)throw new IOException("对方设备身份与所选联系人不一致。");
-            bool accepted=requireTrust||sync&&!HasPendingFor(id,fingerprint)?Security.IsTrusted(id,fingerprint):Security.EnsureTrusted(id,fingerprint,name);SecureIdentity.WriteText(stream,accepted?"YES":"NO");
+            bool accepted=scanned||(requireTrust||sync&&!HasPendingFor(id,fingerprint)?Security.IsTrusted(id,fingerprint):Security.EnsureTrusted(id,fingerprint,name));SecureIdentity.WriteText(stream,accepted?"YES":"NO");
             if(!accepted||SecureIdentity.ReadText(new SecureIdentity.Deadline(stream,45000),16)!="YES")throw new SecureIdentity.TrustException("设备配对未通过，请在两端核对后重试。");
+            if(scanned)Security.TrustScanned(id,fingerprint,revision);
             return remote;
         }
-        private Packet AuthenticateSecureServer(SslStream stream)
+        private Packet AuthenticateSecureServer(SslStream stream,string address)
         {
             Packet remote;
             if(!Protocol.TryParse(SecureIdentity.ReadFrame(new SecureIdentity.Deadline(stream,5000),Protocol.HelloFrameBytes),out remote)||remote.DeviceId==null
@@ -499,7 +504,7 @@ namespace FeiqLight
             SecureIdentity.WriteFrame(stream,SecureHello());
             bool accepted=remote.Mode==Protocol.Absence
                 ?(Security.IsTrusted(remote.DeviceId,remote.Fingerprint)||(HasPendingFor(remote.DeviceId,remote.Fingerprint)&&Security.EnsureTrusted(remote.DeviceId,remote.Fingerprint,remote.Body)))
-                :Security.EnsureTrusted(remote.DeviceId,remote.Fingerprint,remote.Body);
+                :Security.EnsureTrusted(remote.DeviceId,remote.Fingerprint,remote.Body+" ("+address+")",remote.ScannedPairing);
             bool other=SecureIdentity.ReadText(new SecureIdentity.Deadline(stream,45000),16)=="YES";
             SecureIdentity.WriteText(stream,accepted&&other?"YES":"NO");return accepted&&other?remote:null;
         }

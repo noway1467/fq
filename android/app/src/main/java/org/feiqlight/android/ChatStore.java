@@ -33,7 +33,7 @@ final class ChatStore extends SQLiteOpenHelper {
         String displayName() { return baseDisplayName()+nameSuffix(); }
     }
     private static String displayBase(String name,String note) {return note==null||note.trim().isEmpty()?(name==null?"":name):note;}
-    ChatStore(Context context) { super(context,"chat.db",null,9); }
+    ChatStore(Context context) { super(context,"chat.db",null,10); }
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE peers (id TEXT PRIMARY KEY, endpoint TEXT, login TEXT, host TEXT, name TEXT, grp TEXT, preview TEXT DEFAULT '', time INTEGER DEFAULT 0, unread INTEGER DEFAULT 0, utf8 INTEGER DEFAULT 0, note TEXT DEFAULT '', pinned INTEGER DEFAULT 0, hidden INTEGER DEFAULT 0, conversation_number INTEGER NOT NULL DEFAULT 0)");
         db.execSQL("CREATE TABLE messages (id INTEGER PRIMARY KEY, peer TEXT, packet INTEGER, outgoing INTEGER, time INTEGER, text TEXT, state TEXT, files TEXT, local_files TEXT DEFAULT '[]', UNIQUE(peer,packet,outgoing))");
@@ -43,6 +43,8 @@ final class ChatStore extends SQLiteOpenHelper {
         db.execSQL("ALTER TABLE peers ADD COLUMN fingerprint TEXT");
         db.execSQL("CREATE TABLE deleted_messages(peer TEXT NOT NULL, packet INTEGER NOT NULL, outgoing INTEGER NOT NULL, PRIMARY KEY(peer,packet,outgoing))");
         createTransfers(db);
+        createReplies(db);
+        createCancellations(db);
     }
     @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion) {
         if(oldVersion<2) db.execSQL("ALTER TABLE peers ADD COLUMN utf8 INTEGER DEFAULT 0");
@@ -54,9 +56,23 @@ final class ChatStore extends SQLiteOpenHelper {
         if(oldVersion<7 && newVersion>=7) db.execSQL("ALTER TABLE peers ADD COLUMN avatar TEXT");
         if(oldVersion<8 && newVersion>=8) db.execSQL("ALTER TABLE peers ADD COLUMN fingerprint TEXT");
         if(oldVersion<9 && newVersion>=9)createTransfers(db);
+        if(oldVersion<10&&newVersion>=10){createReplies(db);createCancellations(db);}
         if(oldVersion<7 && newVersion>=7) db.execSQL("CREATE TABLE deleted_messages(peer TEXT NOT NULL, packet INTEGER NOT NULL, outgoing INTEGER NOT NULL, PRIMARY KEY(peer,packet,outgoing))");
     }
     private static void createTransfers(SQLiteDatabase db){db.execSQL("CREATE TABLE transfer_states(task TEXT PRIMARY KEY, peer TEXT NOT NULL, packet INTEGER NOT NULL, percent INTEGER NOT NULL, state TEXT NOT NULL, time INTEGER NOT NULL)");}
+    private static void createCancellations(SQLiteDatabase db){db.execSQL("CREATE TABLE incoming_cancellations(id INTEGER PRIMARY KEY AUTOINCREMENT, token TEXT NOT NULL UNIQUE)");}
+    void incomingCancellation(String key) {
+        SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
+        try{db.execSQL("INSERT OR IGNORE INTO incoming_cancellations(token) VALUES(?)",new Object[]{key});
+            db.execSQL("DELETE FROM incoming_cancellations WHERE id NOT IN (SELECT id FROM incoming_cancellations ORDER BY id DESC LIMIT 2048)");db.setTransactionSuccessful();}
+        finally{db.endTransaction();}
+    }
+    List<String> incomingCancellations(){
+        List<String> result=new ArrayList<>();
+        try(Cursor cursor=getReadableDatabase().rawQuery("SELECT token FROM incoming_cancellations ORDER BY id",null)){while(cursor.moveToNext())result.add(cursor.getString(0));}
+        return result;
+    }
+    private static void createReplies(SQLiteDatabase db){db.execSQL("ALTER TABLE messages ADD COLUMN reply_packet INTEGER DEFAULT 0");db.execSQL("ALTER TABLE messages ADD COLUMN reply_outgoing INTEGER DEFAULT 0");db.execSQL("ALTER TABLE messages ADD COLUMN reply_sender TEXT");db.execSQL("ALTER TABLE messages ADD COLUMN reply_preview TEXT");}
     static final class TransferState {final String key,state;final int percent;TransferState(String key,int percent,String state){this.key=key;this.percent=percent;this.state=state;}}
     void transfer(String key,String peer,long packet,int percent,String state){
         // 文件终态属于历史，不能按缓存数量淘汰；迟到进度也不能重新登记已删除的消息。
@@ -102,6 +118,7 @@ final class ChatStore extends SQLiteOpenHelper {
             peer(p); ContentValues v=new ContentValues(); v.put("peer",p.id()); v.put("packet",m.number); v.put("outgoing",m.outgoing?1:0);
             v.put("time",m.time); v.put("text",m.text); v.put("state",m.state); v.put("files",Protocol.files(m.files));
             v.put("local_files",new org.json.JSONArray(m.localPaths).toString());
+            v.put("reply_packet",m.replyPacket);v.put("reply_outgoing",m.replyOutgoing?1:0);v.put("reply_sender",m.replySender);v.put("reply_preview",m.replyPreview);
             // REPLACE 会删除旧行再分配 id，导致同毫秒消息在 ACK 后换序；原位更新保持排序稳定。
             String[] key={p.id(),Long.toString(m.number),m.outgoing?"1":"0"}; boolean inserted;
             if(DatabaseUtils.longForQuery(db,"SELECT COUNT(*) FROM deleted_messages WHERE peer=? AND packet=? AND outgoing=?",key)>0){db.setTransactionSuccessful();return false;}
@@ -177,7 +194,7 @@ final class ChatStore extends SQLiteOpenHelper {
         for(Conversation item:result)item.duplicateName=counts.get(item.baseDisplayName().trim().toLowerCase(Locale.ROOT))>1;
         return result;
     }
-    private static final String MESSAGE_COLUMNS="packet,outgoing,time,text,state,files,local_files,id";
+    private static final String MESSAGE_COLUMNS="packet,outgoing,time,text,state,files,local_files,id,reply_packet,reply_outgoing,reply_sender,reply_preview";
     static final int HISTORY_PAGE_SIZE=100;
     static final class HistoryIndex {
         final long lastId,sourceCount;
@@ -196,6 +213,7 @@ final class ChatStore extends SQLiteOpenHelper {
         LanNode.Message message=new LanNode.Message();
         message.number=cursor.getLong(0);message.outgoing=cursor.getInt(1)!=0;message.time=cursor.getLong(2);
         message.text=cursor.getString(3);message.state=cursor.getString(4);message.files=Protocol.parseStoredFiles(cursor.getString(5));
+        message.replyPacket=cursor.getLong(8);message.replyOutgoing=cursor.getInt(9)!=0;message.replySender=cursor.getString(10);message.replyPreview=cursor.getString(11);
         if(message.outgoing)try {
             org.json.JSONArray paths=new org.json.JSONArray(cursor.getString(6));
             for(int index=0;index<paths.length();index++)message.localPaths.add(paths.getString(index));
@@ -222,7 +240,7 @@ final class ChatStore extends SQLiteOpenHelper {
         Map<String,TransferState> states=new HashMap<>();for(TransferState state:transfers())states.put(state.key,state);
         try(Cursor cursor=getReadableDatabase().rawQuery("SELECT "+MESSAGE_COLUMNS+",peer FROM messages WHERE files<>'' ORDER BY time DESC,id DESC",null)) {
             while(cursor.moveToNext()){
-                LanNode.Message message=messageAt(cursor);String peer=cursor.getString(8);
+                LanNode.Message message=messageAt(cursor);String peer=cursor.getString(12);
                 for(Protocol.Attachment file:message.files){FileTask task=new FileTask(peer,message,file);task.savedProgress=states.get(peer+"/"+message.number+"/"+file.id+"/"+message.outgoing);rows.add(task);}
             }
         }
@@ -282,18 +300,22 @@ final class ChatStore extends SQLiteOpenHelper {
         return rows;
     }
     HistoryPage search(String peer,String query,int wanted,HistoryIndex index,java.util.function.BooleanSupplier current) {
+        return search(peer,query,wanted,index,current,0);
+    }
+    HistoryPage search(String peer,String query,int wanted,HistoryIndex index,java.util.function.BooleanSupplier current,int category) {
         SQLiteDatabase database=getReadableDatabase();
         long lastId=index==null?DatabaseUtils.longForQuery(database,"SELECT coalesce(max(id),0) FROM messages",null):index.lastId;
         String[] scope={peer,Long.toString(lastId)};
         long sourceCount=DatabaseUtils.longForQuery(database,"SELECT count(*) FROM messages WHERE peer=? AND id<=?",scope);
         if(index==null || index.sourceCount!=sourceCount) {
             index=new HistoryIndex(lastId,sourceCount);
-            if(query.isEmpty())index.total=sourceCount;
+            if(query.isEmpty()&&category==0)index.total=sourceCount;
             else {
                 String sql="SELECT id,text,files FROM messages WHERE peer=? AND id<=? ORDER BY time DESC,id DESC";
                 try(Cursor cursor=database.rawQuery(sql,scope)) {
                     while(current.getAsBoolean() && cursor.moveToNext()) {
-                        if(!contains(cursor.getString(1),query) && Protocol.parseStoredFiles(cursor.getString(2)).stream().noneMatch(file->contains(file.name,query)))continue;
+                        List<Protocol.Attachment> files=Protocol.parseStoredFiles(cursor.getString(2));
+                        if(!matchesCategory(cursor.getString(1),files,category)||!contains(cursor.getString(1),query)&&files.stream().noneMatch(file->contains(file.name,query)))continue;
                         int offset=(int)(index.total%HISTORY_PAGE_SIZE);
                         if(offset==0)index.matches.add(new long[HISTORY_PAGE_SIZE]);
                         index.matches.get(index.matches.size()-1)[offset]=cursor.getLong(0);
@@ -309,7 +331,7 @@ final class ChatStore extends SQLiteOpenHelper {
         String select="SELECT "+MESSAGE_COLUMNS+" FROM messages WHERE peer=? AND ";
         String sql;
         List<String> arguments=new ArrayList<>();arguments.add(peer);
-        if(query.isEmpty()) {
+        if(query.isEmpty()&&category==0) {
             sql=select+"id<=? ORDER BY time DESC,id DESC LIMIT ? OFFSET ?";
             arguments.add(scope[1]);arguments.add(Integer.toString(HISTORY_PAGE_SIZE));arguments.add(Long.toString(start));
         } else {
@@ -326,5 +348,34 @@ final class ChatStore extends SQLiteOpenHelper {
     static boolean contains(String value,String query) {
         for(int index=0;index<=value.length()-query.length();index++)if(value.regionMatches(true,index,query,0,query.length()))return true;
         return false;
+    }
+    static boolean matchesCategory(String text,List<Protocol.Attachment> files,int category) {
+        if(category==0)return true;
+        if(category==1)return files.stream().anyMatch(file->MediaPreview.supported(file.name));
+        if(category==2)return !files.isEmpty();
+        return category==3&&!MessageLinks.find(text).isEmpty();
+    }
+    static final class GlobalMatch {
+        final String peer;
+        final LanNode.Message latest;
+        int count;
+        GlobalMatch(String peer,LanNode.Message latest){this.peer=peer;this.latest=latest;}
+    }
+    List<GlobalMatch> searchGlobal(String query,java.util.function.BooleanSupplier current) {
+        Map<String,GlobalMatch> groups=new java.util.LinkedHashMap<>();
+        if(query.isEmpty())return new ArrayList<>();
+        String like="%"+query.replace("\\","\\\\").replace("%","\\%").replace("_","\\_")+"%";
+        String sql="SELECT m."+MESSAGE_COLUMNS.replace(",",",m.")+",m.peer FROM messages m JOIN peers p ON p.id=m.peer "+
+                "WHERE p.hidden=0 AND (m.text LIKE ? ESCAPE '\\' OR m.files LIKE ? ESCAPE '\\') ORDER BY m.time DESC,m.id DESC";
+        try(Cursor cursor=getReadableDatabase().rawQuery(sql,new String[]{like,like})) {
+            while(current.getAsBoolean()&&cursor.moveToNext()) {
+                LanNode.Message message=messageAt(cursor);
+                if(!contains(message.text,query)&&message.files.stream().noneMatch(file->contains(file.name,query)))continue;
+                String peer=cursor.getString(12);GlobalMatch group=groups.get(peer);
+                if(group==null){if(groups.size()>=100)continue;group=new GlobalMatch(peer,message);groups.put(peer,group);}
+                group.count++;
+            }
+        }
+        return new ArrayList<>(groups.values());
     }
 }

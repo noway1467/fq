@@ -51,6 +51,13 @@ namespace FeiqLight.Tests
                 case "field": return Protocol.Field((string)input);
                 case "prefix": return Protocol.Prefix((string)input, (int)Number(test, "length"));
                 case "device": return Protocol.NormalizeDeviceId((string)input);
+                case "reply":
+                    Packet reply;
+                    Protocol.TryParse(Protocol.Encode(1,"a","b",Protocol.SendMessage|Protocol.Utf8,"正文","").Concat(Encoding.UTF8.GetBytes((string)input)).ToArray(),out reply);
+                    return new Dictionary<string,object>{{"body",reply.Body},{"deviceId",reply.ReplyDeviceId},{"packet",reply.ReplyPacket}};
+                case "cancel":
+                    long canceledPacket;int? canceledFile;
+                    return Protocol.TryParseCancellation((string)input,out canceledPacket,out canceledFile) ? new Dictionary<string,object>{{"packet",canceledPacket},{"fileId",canceledFile.HasValue?(object)canceledFile.Value:null}} : null;
                 case "pair": return SecureIdentity.PairCode((string)input, Text(test, "second"));
                 case "avatar": return Protocol.NormalizeAvatar((string)input);
                 case "name": return Protocol.SafeFileName((string)input);

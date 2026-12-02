@@ -15,10 +15,12 @@ namespace FeiqLight
             internal int Epoch, Submitted, Total;
             internal bool WasTrusted, FromEditor, WorkFinished, Abandoned;
             internal string Text, Title, BadgeName;
+            internal string PreparationStatus;
             internal string[] Paths;
             internal string[] OrphanedPaste;
             internal ChatRecord Retry;
             internal ChatRecord RetrySource;
+            internal ChatRecord Reply;
             internal readonly CancellationTokenSource Cancellation = new CancellationTokenSource();
         }
         private const int MaxQueuedSends = 100;
@@ -58,6 +60,7 @@ namespace FeiqLight
             var request = new QueuedSend { Target = target, Epoch = network.TransportEpoch, WasTrusted = network.Security != null && network.Security.IsTrusted(target.DeviceId, target.Fingerprint),
                 Text = text, Paths = paths, FromEditor = fromEditor, Retry = retry==null?null:main.BeginRetry(retry), RetrySource=retry,BadgeName = name ?? title,
                 Title = paths.Length > 1 ? title + " 等 " + paths.Length + " 项" : title };
+            request.Reply=fromEditor?replyTarget:null;
             if (retry != null || start && paths.Length == 0 && !longText) request.Title = null;
             if (showingArchive && request.Title != null) LoadLatest();
             sendQueue.Enqueue(request); UpdatePreparations(true);
@@ -74,6 +77,7 @@ namespace FeiqLight
                 string status = "本地准备中 · 尚未发送";
                 if (entry != sendQueue.Peek()) status = "已排队 · 尚未发送";
                 else if (entry.Submitted > 0) status = "已提交 " + entry.Submitted + " / " + entry.Total + " 个文件，继续准备";
+                if(entry==activeSend&&entry.PreparationStatus!=null)status=entry.PreparationStatus;
                 rows.Add(new BubbleHistory.Preparation { Name = entry.BadgeName, Title = entry.Title, Status = status, Cancel = () => CancelPreparingSend(entry) });
             }
             history.SetPreparations(rows.ToArray(), reveal);
@@ -115,10 +119,14 @@ namespace FeiqLight
                 return;
             }
             Action<ChatRecord,int,int> published = (record, submitted, total) => main.Invoke((Action)(() => PublishSend(request, record, submitted, total)));
+            var preparation=new UiProgress(main,value=>{
+                if(IsDisposed||request!=activeSend||request.Cancellation.IsCancellationRequested)return;
+                request.PreparationStatus=value.Stage+" "+value.Percent+"%"+(value.BytesPerSecond>0?" · "+Theme.SizeText((long)value.BytesPerSecond)+"/s":"");UpdatePreparations(false);
+            });
             if (request.Paths.Length > Protocol.MaxAttachmentsPerMessage || MessageText.AsFile(request.Text) && request.Paths.Length >= Protocol.MaxAttachmentsPerMessage || request.Paths.Any(Directory.Exists))
-                network.SendBatchContent(request.Target, request.Text, request.Paths, store.Root, published, request.Epoch, request.WasTrusted,request.Cancellation.Token);
+                network.SendBatchContent(request.Target, request.Text, request.Paths, store.Root, published, request.Epoch, request.WasTrusted,request.Cancellation.Token,preparation,request.Reply);
             else
-                published(network.SendContent(request.Target, request.Text, request.Paths, store.Root, null, request.Epoch, request.WasTrusted,request.Cancellation.Token), request.Paths.Length, request.Paths.Length);
+                published(network.SendContent(request.Target, request.Text, request.Paths, store.Root, null, request.Epoch, request.WasTrusted,request.Cancellation.Token,preparation,request.Reply), request.Paths.Length, request.Paths.Length);
         }
         private void StartNextSend()
         {
@@ -147,6 +155,7 @@ namespace FeiqLight
                         if (editor.Text == request.Text) editor.Clear();
                         var sentPaths = new HashSet<string>(request.Paths, StringComparer.OrdinalIgnoreCase);
                         attachments.RemoveAll(sentPaths.Contains); SaveDraft(); UpdateQueued();
+                        if(replyTarget==request.Reply)SetReply(null);
                         if (main.ActiveChat == this) editor.Focus();
                     }
                 }

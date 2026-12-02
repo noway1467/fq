@@ -1,0 +1,113 @@
+package org.feiqlight.android;
+
+import android.app.Dialog;
+import android.content.*;
+import android.net.Uri;
+import android.text.TextUtils;
+import android.view.*;
+import android.widget.*;
+import java.util.*;
+import java.util.function.Consumer;
+import org.feiqlight.android.core.*;
+
+final class ConversationBrowser extends Dialog {
+    private final MainActivity host;
+    private final ChatService service;
+    private final ChatStore.Conversation conversation;
+    private final Consumer<LanNode.Message> locate;
+    private final TextView status;
+    private final GridView grid;
+    private final ListView list;
+    private final Button previous,next;
+    private final List<Button> categoryButtons=new ArrayList<>();
+    private final Set<FrameLayout> previewOwners=new HashSet<>();
+    private final List<Entry> entries=new ArrayList<>();
+    private final MediaPreview media;
+    private final BaseAdapter adapter;
+    private int category=1,page=1,pages;
+    private long revision;
+    private boolean closed;
+    private static final class Entry {
+        LanNode.Message message;Protocol.Attachment file;Uri uri;String link,title,detail;
+    }
+    ConversationBrowser(MainActivity host,ChatStore.Conversation conversation,Consumer<LanNode.Message> locate) {
+        super(host);this.host=host;this.service=host.service;this.conversation=conversation;this.locate=locate;media=new MediaPreview(host);
+        requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout frame=host.column();frame.setPadding(host.dp(12),host.dp(12),host.dp(12),host.dp(8));frame.setBackgroundColor(host.SURFACE);
+        LinearLayout heading=host.row();heading.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title=host.text("媒体、文件与链接",18,host.INK);title.setSingleLine();title.setEllipsize(TextUtils.TruncateAt.END);heading.addView(title,new LinearLayout.LayoutParams(0,-2,1));
+        IconButton close=new IconButton(host,"close","关闭媒体浏览",host.MUTED);close.setOnClickListener(v->dismiss());
+        LinearLayout.LayoutParams closeParams=new LinearLayout.LayoutParams(host.dp(48),host.dp(48));closeParams.leftMargin=host.dp(12);heading.addView(close,closeParams);
+        LinearLayout.LayoutParams headingParams=new LinearLayout.LayoutParams(-1,-2);headingParams.bottomMargin=host.dp(12);frame.addView(heading,headingParams);
+        LinearLayout tabs=host.row();String[] labels={"图片/视频","文件","链接"};
+        for(int i=0;i<labels.length;i++){
+            int chosen=i+1;Button tab=host.button(labels[i],i==0);tab.setMinWidth(0);tab.setMinimumWidth(0);tab.setTextSize(14);tab.setPadding(host.dp(6),host.dp(8),host.dp(6),host.dp(8));tab.setSingleLine();tab.setAutoSizeTextTypeUniformWithConfiguration(12,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
+            LinearLayout.LayoutParams slot=new LinearLayout.LayoutParams(0,host.dp(48),1);if(i>0)slot.leftMargin=host.dp(8);
+            tabs.addView(tab,slot);categoryButtons.add(tab);tab.setOnClickListener(v->{category=chosen;page=1;load();});
+        }
+        frame.addView(tabs);status=host.text("正在读取…",12,host.MUTED);status.setPadding(0,host.dp(8),0,host.dp(8));frame.addView(status);
+        android.widget.FrameLayout content=new android.widget.FrameLayout(host);frame.addView(content,new LinearLayout.LayoutParams(-1,0,1));
+        grid=new GridView(host);grid.setNumColumns(2);grid.setHorizontalSpacing(host.dp(8));grid.setVerticalSpacing(host.dp(8));
+        list=new ListView(host);list.setDivider(null);content.addView(grid,new android.widget.FrameLayout.LayoutParams(-1,-1));content.addView(list,new android.widget.FrameLayout.LayoutParams(-1,-1));
+        adapter=new BaseAdapter(){
+            public int getCount(){return entries.size();}public Object getItem(int position){return entries.get(position);}public long getItemId(int position){return position;}
+            public View getView(int position,View recycled,ViewGroup parent){
+                LinearLayout row;
+                if(recycled instanceof LinearLayout)row=(LinearLayout)recycled;
+                else {row=host.column();row.setPadding(host.dp(8),host.dp(8),host.dp(8),host.dp(8));row.setBackgroundColor(host.PALE);FrameLayout preview=new FrameLayout(host);row.addView(preview,new LinearLayout.LayoutParams(-1,host.dp(112)));TextView name=host.text("",14,host.INK),detail=host.text("",12,host.MUTED);name.setMaxLines(2);name.setEllipsize(TextUtils.TruncateAt.END);row.addView(name);row.addView(detail);}
+                Entry entry=entries.get(position);FrameLayout preview=(FrameLayout)row.getChildAt(0);
+                if(row.getTag()!=entry){releasePreview(row);preview.setVisibility(category==1?View.VISIBLE:View.GONE);
+                    if(category==1&&entry.uri!=null&&previewOwners.size()<24){int width=Math.max(host.dp(100),(host.getResources().getDisplayMetrics().widthPixels-host.dp(64))/2);
+                        previewOwners.add(preview);preview.addView(media.thumbnail(entry.uri,entry.file.name,width,()->actions(entry),()->actions(entry)),new FrameLayout.LayoutParams(-1,-1));}
+                    else if(category==1){TextView placeholder=host.text(entry.uri==null?"尚未保存\n点击定位消息":"点击查看媒体",12,host.MUTED);placeholder.setGravity(Gravity.CENTER);preview.addView(placeholder,new FrameLayout.LayoutParams(-1,-1));}
+                    ((TextView)row.getChildAt(1)).setText(entry.title);((TextView)row.getChildAt(2)).setText(entry.detail);row.setTag(entry);
+                }
+                row.setOnClickListener(v->actions(entry));return row;
+            }
+        };grid.setAdapter(adapter);list.setAdapter(adapter);grid.setRecyclerListener(this::releasePreview);list.setRecyclerListener(this::releasePreview);
+        LinearLayout navigation=host.row();previous=host.button("上一页",false);next=host.button("下一页",false);Button refresh=host.button("刷新",false);
+        Button[] actions={previous,refresh,next};
+        for(int i=0;i<actions.length;i++){Button action=actions[i];action.setMinWidth(0);action.setMinimumWidth(0);action.setPadding(host.dp(8),host.dp(8),host.dp(8),host.dp(8));
+            LinearLayout.LayoutParams slot=new LinearLayout.LayoutParams(0,host.dp(48),1);if(i>0)slot.leftMargin=host.dp(8);navigation.addView(action,slot);}
+        LinearLayout.LayoutParams navigationParams=new LinearLayout.LayoutParams(-1,-2);navigationParams.topMargin=host.dp(12);frame.addView(navigation,navigationParams);
+        previous.setOnClickListener(v->{if(page>1){page--;load();}});next.setOnClickListener(v->{if(page<pages){page++;load();}});refresh.setOnClickListener(v->load());
+        setContentView(frame);setOnDismissListener(d->{closed=true;revision++;clearPreviews();media.close();});
+        if(getWindow()!=null){getWindow().setGravity(Gravity.BOTTOM);getWindow().setBackgroundDrawableResource(android.R.color.transparent);}
+    }
+    @Override public void show(){super.show();if(getWindow()!=null)getWindow().setLayout(-1,(int)(host.getResources().getDisplayMetrics().heightPixels*.85f));load();}
+    private void load(){
+        long request=++revision;int wantedCategory=category;clearPreviews();entries.clear();adapter.notifyDataSetChanged();status.setText("正在读取…");previous.setEnabled(false);next.setEnabled(false);previous.setAlpha(.4f);next.setAlpha(.4f);
+        for(int i=0;i<categoryButtons.size();i++){Button tab=categoryButtons.get(i);host.styleButton(tab,tab.getText().toString(),i+1==category);tab.setPadding(host.dp(6),host.dp(8),host.dp(6),host.dp(8));tab.setTextSize(14);tab.setSelected(i+1==category);}
+        grid.setVisibility(category==1?View.VISIBLE:View.GONE);list.setVisibility(category==1?View.GONE:View.VISIBLE);
+        service.browseHistory(conversation.peer.id(),category,page,()->!closed&&revision==request&&host.service==service,found->{
+            List<LanNode.Message> rows=new ArrayList<>(found.history.rows);Collections.reverse(rows);
+            for(LanNode.Message message:rows){
+                if(wantedCategory==3){for(MessageLinks.Link link:MessageLinks.find(message.text)){Entry entry=new Entry();entry.message=message;entry.link=link.url;entry.title=Uri.parse(link.url).getHost();entry.detail=ChatService.replySummary(message);entries.add(entry);}}
+                else for(Protocol.Attachment file:message.files){if(wantedCategory==1&&!MediaPreview.supported(file.name))continue;Entry entry=new Entry();entry.message=message;entry.file=file;entry.title=file.name;
+                    String key=ChatService.fileKey(conversation.peer.id(),message.number,file.id,message.outgoing);entry.uri=found.snapshot.files.get(key);ChatService.FileProgress progress=found.snapshot.progress.get(key);
+                    entry.detail=(message.outgoing?"发送 · ":"接收 · ")+MainActivity.size(file.size)+" · "+(entry.uri!=null?"本机可用":found.snapshot.unavailable.contains(key)?"本机文件不可用":progress==null?message.state:progress.state);entries.add(entry);}
+            }
+            page=found.history.number;pages=found.history.index.pageCount();status.setText(entries.isEmpty()?"此分类暂无记录":found.history.index.total+" 条消息 · 第 "+page+" / "+pages+" 页");adapter.notifyDataSetChanged();grid.setSelection(0);list.setSelection(0);previous.setEnabled(page>1);next.setEnabled(page<pages);
+            previous.setAlpha(page>1?1f:.4f);next.setAlpha(page<pages?1f:.4f);
+        },status::setText);
+    }
+    private void releasePreview(View view){
+        if(!(view instanceof LinearLayout))return;
+        LinearLayout row=(LinearLayout)view;if(row.getChildCount()==0||!(row.getChildAt(0) instanceof FrameLayout))return;
+        FrameLayout preview=(FrameLayout)row.getChildAt(0);previewOwners.remove(preview);
+        for(int i=0;i<preview.getChildCount();i++)MediaPreview.releaseThumbnail(preview.getChildAt(i));
+        preview.removeAllViews();row.setTag(null);
+    }
+    private void clearPreviews(){for(FrameLayout preview:new ArrayList<>(previewOwners))if(preview.getParent() instanceof View)releasePreview((View)preview.getParent());}
+    private void actions(Entry entry){
+        if(closed||!entries.contains(entry))return;
+        List<String> labels=new ArrayList<>();if(entry.uri!=null)labels.add("打开文件");if(entry.link!=null){labels.add("打开链接");labels.add("复制链接");}labels.add("定位到原消息");
+        new android.app.AlertDialog.Builder(host).setTitle(entry.title).setItems(labels.toArray(new String[0]),(dialog,which)->{
+            String action=labels.get(which);
+            if(action.equals("打开文件"))host.openFile(entry.uri,entry.file.name,false);
+            else if(action.equals("打开链接")){try{host.startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(entry.link)).addCategory(Intent.CATEGORY_BROWSABLE));}catch(RuntimeException error){host.error("无法打开浏览器");}}
+            else if(action.equals("复制链接")){android.content.ClipboardManager clipboard=host.getSystemService(android.content.ClipboardManager.class);if(clipboard!=null)clipboard.setPrimaryClip(ClipData.newPlainText("链接",entry.link));}
+            else {dismiss();locate.accept(entry.message);}
+        }).show();
+    }
+}

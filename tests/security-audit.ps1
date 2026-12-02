@@ -31,7 +31,7 @@ if ($Platform -ne 'Android') {
 }
 if ($Platform -ne 'Windows') {
     $core = @(Get-ChildItem -LiteralPath "$projectRoot/android/app/src/main/java/org/feiqlight/android/core" -Filter '*.java' | ForEach-Object FullName)
-    & "$JavaHome/bin/javac.exe" -encoding UTF-8 -d $out @core "$projectRoot/tests/SecurityAudit.java" "$PSScriptRoot/AndroidInterop.java" "$projectRoot/android/app/src/test/java/org/feiqlight/android/TestPorts.java"
+    & "$JavaHome/bin/javac.exe" -encoding UTF-8 -sourcepath "$projectRoot/android/app/src/main/java" -d $out @core "$projectRoot/tests/SecurityAudit.java" "$PSScriptRoot/AndroidInterop.java" "$projectRoot/android/app/src/test/java/org/feiqlight/android/TestPorts.java"
     if ($LASTEXITCODE -ne 0) { throw 'Android 漏洞复现入口编译失败' }
     & "$JavaHome/bin/java.exe" '-Dfile.encoding=UTF-8' -cp $out SecurityAudit (Join-Path $data 'android') $mode
     if ($LASTEXITCODE -ne 0) { throw 'Android 漏洞验证失败' }

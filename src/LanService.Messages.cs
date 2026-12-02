@@ -71,15 +71,19 @@ namespace FeiqLight
                 long messageId;
                 if ((packet.Body ?? "").StartsWith("cancel:", StringComparison.Ordinal))
                 {
-                    if (!Int64.TryParse(packet.Body.Substring(7), NumberStyles.None, CultureInfo.InvariantCulture, out messageId) || messageId <= 0) return;
+                    int? fileId;
+                    if (!Protocol.TryParseCancellation(packet.Body, out messageId, out fileId)) return;
                     Peer sender;
                     lock (gate)
                     {
                         if (!Security.IsTrusted(packet.DeviceId, packet.Fingerprint)) return;
                         sender = peers.Values.FirstOrDefault(p => p.DeviceId == packet.DeviceId && p.Fingerprint == packet.Fingerprint);
                     }
-                    Action<Peer, long> canceled = OfferCanceled;
-                    if (sender != null && canceled != null) canceled(sender, messageId);
+                    if (sender != null)
+                    {
+                        if (fileId.HasValue) { Action<Peer, long, int> canceled = OfferFileCanceled; if (canceled != null) canceled(sender, messageId, fileId.Value); }
+                        else { Action<Peer, long> canceled = OfferCanceled; if (canceled != null) canceled(sender, messageId); }
+                    }
                     return;
                 }
                 if (!Int64.TryParse(packet.Body, out messageId)) return;
@@ -121,6 +125,7 @@ namespace FeiqLight
                     Packet = packet.Number, PeerId = peer.Id, Sender = peer.Nickname, Text = packet.Body, Time = DateTime.Now, Outgoing = false, State = "已收到"
                 }
             };
+            if(packet.ReplyPacket>0&&(packet.ReplyDeviceId==Settings.DeviceId||packet.ReplyDeviceId==peer.DeviceId)){message.Record.ReplyPacket=packet.ReplyPacket;message.Record.ReplyOutgoing=packet.ReplyDeviceId==Settings.DeviceId;}
             if ((packet.Command & Protocol.FileAttach) != 0) message.Files = Protocol.ParseFiles(packet.Extra);
             Action<IncomingMessage> handler = MessageReceived; if (handler != null) handler(message);
         }
@@ -195,6 +200,51 @@ namespace FeiqLight
             return true;
         }
         public bool CancelOutgoing(string peerId,long packet,string knownState=null,bool notify=true) { return CancelOutgoingCore(peerId,packet,knownState,notify,false); }
+        public bool CanCancelOutgoingFile(string peerId, long packet, int fileId)
+        {
+            lock (gate) { Offer offer; return offers.TryGetValue(packet + ":" + fileId, out offer) && offer.Record.PeerId == peerId && !offer.Canceled && !IsOfferCompleted(offer); }
+        }
+        public bool CancelOutgoingFile(string peerId, long packet, int fileId, string knownState = null, bool notify = true)
+        {
+            Offer selected; Pending delivery = null; TcpClient connecting = null; TcpClient[] clients; Peer target; long version; bool ended;
+            lock (offerWriter)
+            {
+                Dictionary<string, Offer> remaining;
+                string key = packet + ":" + fileId;
+                lock (gate)
+                {
+                    if (!offers.TryGetValue(key, out selected) || selected.Record.PeerId != peerId || selected.Canceled || IsOfferCompleted(selected)) return false;
+                    remaining = new Dictionary<string, Offer>(offers); remaining.Remove(key);
+                    Pending candidate;
+                    if (pending.TryGetValue(packet, out candidate) && candidate.Record.PeerId == peerId && !candidate.Canceled && !candidate.Delivered) delivery = candidate;
+                    ended = delivery != null && !remaining.Values.Any(o => o.Record.PeerId == peerId && o.Record.Packet == packet && !o.Canceled) && String.IsNullOrEmpty(delivery.Record.DisplayText());
+                    Peer peer = delivery != null ? delivery.Peer : peers.Values.FirstOrDefault(p => p.Id == peerId);
+                    target = new Peer { DeviceId = selected.DeviceId, Fingerprint = selected.Fingerprint };
+                    if (peer != null && peer.DeviceId == target.DeviceId && peer.Fingerprint == target.Fingerprint) { target.Endpoint = peer.Endpoint; target.Nickname = peer.DisplayName; target.Login = peer.Login; }
+                }
+                // 撤销快照先提交，失败时保持原授权和其他文件的连接。
+                var cancellations = new Dictionary<string, Offer>(canceledOffers);
+                cancellations[key] = selected;
+                SaveOffers(remaining, cancellations);
+                lock (gate)
+                {
+                    offers.Remove(key); selected.Canceled = true; selected.TransferState = "已取消发送"; version = ++selected.ProgressVersion;
+                    FileTransferState state = (selected.Record.Transfers ?? new FileTransferState[0]).FirstOrDefault(file => file.Id == fileId);
+                    if (state != null) state.SetOutgoingProgress(selected.Percent, "已取消发送", 0);
+                    clients = selected.ActiveClients.ToArray(); selected.ActiveClients.Clear(); selected.ActiveStreams.Clear();
+                    if (ended) { delivery.Canceled = true; pending.Remove(packet); connecting = delivery.ConnectingClient; delivery.ConnectingClient = null; delivery.Record.State = "已取消发送"; }
+                }
+            }
+            if (connecting != null) connecting.Close();
+            foreach (TcpClient client in clients) client.Close();
+            if (notify)
+            {
+                Transfer(selected, version, selected.Percent, "已取消发送");
+                if (ended) NotifyDelivery(delivery.Record);
+                QueueRelease(target, "cancel:" + packet.ToString(CultureInfo.InvariantCulture) + ":" + fileId.ToString(CultureInfo.InvariantCulture));
+            }
+            return true;
+        }
         public bool CancelUndeliveredOutgoing(string peerId,long packet,string knownState,bool notify=false) { return CancelOutgoingCore(peerId,packet,knownState,notify,true); }
         public void CancelUndeliveredOutgoingForPeer(string peerId)
         {
@@ -209,10 +259,10 @@ namespace FeiqLight
         {
             return SendContent(peer, text, paths, dataRoot, null, TransportEpoch);
         }
-        internal ChatRecord SendContent(Peer peer, string text, IList<string> paths, string dataRoot, Dictionary<string,string> relatives, int epoch, bool requireTrust = false, CancellationToken cancellation = default(CancellationToken))
+        internal ChatRecord SendContent(Peer peer, string text, IList<string> paths, string dataRoot, Dictionary<string,string> relatives, int epoch, bool requireTrust = false, CancellationToken cancellation = default(CancellationToken), IProgress<TransferProgress> preparation = null,ChatRecord reply=null)
         {
             cancellation.ThrowIfCancellationRequested();
-            if (!MessageText.AsFile(text)) return SendMessage(peer, text, paths, null, relatives, epoch, requireTrust,cancellation);
+            if (!MessageText.AsFile(text)) return SendMessage(peer, text, paths, null, relatives, epoch, requireTrust,cancellation,preparation,reply);
             RequireSecurePeer(peer.DeviceId,peer.Fingerprint);
             if (text.Length > MessageText.InputLimit || text.IndexOf('\0') >= 0) throw new ArgumentException("正文超过 1,048,576 个字符或含有空字符，请直接选择文件发送。");
             if (paths != null && paths.Count >= Protocol.MaxAttachmentsPerMessage) throw new ArgumentException("超长正文需要一个 TXT 附件位置，请最多选择 19 个其他文件。");
@@ -234,7 +284,7 @@ namespace FeiqLight
                 }
                 List<string> files = paths == null ? new List<string>() : new List<string>(paths); files.Add(generated);
                 if (relatives != null) { relatives = new Dictionary<string,string>(relatives, StringComparer.OrdinalIgnoreCase); relatives[generated] = null; }
-                return SendMessage(peer, "长文本已转为 TXT，打开附件查看完整内容。", files, null, relatives, epoch, requireTrust,cancellation);
+                return SendMessage(peer, "长文本已转为 TXT，打开附件查看完整内容。", files, null, relatives, epoch, requireTrust,cancellation,preparation,reply);
             }
             catch { if (created) lock (gate) File.Delete(generated); throw; }
         }
@@ -242,11 +292,12 @@ namespace FeiqLight
         {
             return SendMessage(peer, text, paths, null);
         }
+        public ChatRecord SendReply(Peer peer,string text,IList<string> paths,ChatRecord reference){return SendMessage(peer,text,paths,null,null,null,false,CancellationToken.None,null,reference);}
         public List<ChatRecord> SendBatchContent(Peer peer,string text,IEnumerable<string> paths,string root,Action<ChatRecord,int,int> sent)
         {
             return SendBatchContent(peer, text, paths, root, sent, TransportEpoch);
         }
-        internal List<ChatRecord> SendBatchContent(Peer peer,string text,IEnumerable<string> paths,string root,Action<ChatRecord,int,int> sent,int epoch,bool requireTrust=false,CancellationToken cancellation = default(CancellationToken))
+        internal List<ChatRecord> SendBatchContent(Peer peer,string text,IEnumerable<string> paths,string root,Action<ChatRecord,int,int> sent,int epoch,bool requireTrust=false,CancellationToken cancellation = default(CancellationToken),IProgress<TransferProgress> preparation=null,ChatRecord reply=null)
         {
             int limit=Settings.BatchFileLimit;
             RequireSecurePeer(peer.DeviceId,peer.Fingerprint);
@@ -267,7 +318,7 @@ namespace FeiqLight
                     Thread.Sleep(25);
                 }
                 var batch=expanded.Skip(offset).Take(offset==0&&longText?19:20).ToList();
-                ChatRecord record=SendContent(peer,offset==0?text:"",batch.Select(f=>f.Path).ToArray(),root,batch.ToDictionary(f=>f.Path,f=>f.Relative,StringComparer.OrdinalIgnoreCase),epoch,true,cancellation);
+                ChatRecord record=SendContent(peer,offset==0?text:"",batch.Select(f=>f.Path).ToArray(),root,batch.ToDictionary(f=>f.Path,f=>f.Relative,StringComparer.OrdinalIgnoreCase),epoch,true,cancellation,preparation,offset==0?reply:null);
                 records.Add(record);offset+=batch.Count;sent(record,offset,expanded.Count);
             }
             return records;
@@ -284,10 +335,10 @@ namespace FeiqLight
                     throw new InvalidOperationException("此消息正在发送或已送达。");
             }
             string[] paths=original.Transfers!=null&&original.Transfers.Length>0?original.Transfers.Select(file=>file.LocalPath).ToArray():original.GetLocalFiles();
-            if(paths.Any(String.IsNullOrEmpty))throw new IOException("原附件不可访问，请重新选择文件。");
-            return SendMessage(peer, original.ForwardText(), paths, original,null,epoch,requireTrust);
+            string text = original.Transfers != null && original.Transfers.Length > 0 ? original.DisplayText() : original.ForwardText();
+            return SendMessage(peer, text, paths, original,null,epoch,requireTrust);
         }
-        private ChatRecord SendMessage(Peer peer, string text, IList<string> paths, ChatRecord original,Dictionary<string,string> relatives=null,int? expectedEpoch=null,bool requireTrust=false,CancellationToken cancellation = default(CancellationToken))
+        private ChatRecord SendMessage(Peer peer, string text, IList<string> paths, ChatRecord original,Dictionary<string,string> relatives=null,int? expectedEpoch=null,bool requireTrust=false,CancellationToken cancellation = default(CancellationToken),IProgress<TransferProgress> preparation=null,ChatRecord reply=null)
         {
             int epoch = expectedEpoch ?? TransportEpoch;
             if (String.IsNullOrWhiteSpace(text) && (paths == null || paths.Count == 0)) throw new ArgumentException("请先输入消息或选择文件。");
@@ -299,18 +350,30 @@ namespace FeiqLight
             RequireSecurePeer(delivery.DeviceId,delivery.Fingerprint);
             requireTrust = requireTrust || Security.IsTrusted(delivery.DeviceId, delivery.Fingerprint);
             long number = original == null ? Next() : original.Packet; List<Attachment> files = new List<Attachment>(); Dictionary<string, Offer> additions = new Dictionary<string, Offer>();
+            var canceledFileIds = new HashSet<int>();
+            if (original != null) lock (gate) {
+                foreach (FileTransferState file in original.Transfers ?? new FileTransferState[0]) {
+                    Offer canceled;
+                    if (file.Status == "已取消发送" || canceledOffers.TryGetValue(number + ":" + file.Id, out canceled) && canceled.Record.PeerId == original.PeerId)
+                        canceledFileIds.Add(file.Id);
+                }
+            }
             if (paths != null)
             {
                 int id = 0;
                 foreach (string path in paths)
                 {
                     cancellation.ThrowIfCancellationRequested();
+                    FileTransferState previous=original!=null&&original.Transfers!=null&&id<original.Transfers.Length?original.Transfers[id]:null;
+                    if (previous != null && canceledFileIds.Contains(previous.Id)) { id++; continue; }
+                    if (String.IsNullOrEmpty(path)) throw new IOException("原附件不可访问，请重新选择文件。");
                     FileInfo info = new FileInfo(Path.GetFullPath(path));
                     if (!info.Exists || !Protocol.SafeFileName(info.Name)) throw new IOException("文件不存在、文件名不安全或过长：" + info.Name);
-                    FileTransferState previous=original!=null&&original.Transfers!=null&&id<original.Transfers.Length?original.Transfers[id]:null;
                     Attachment file = new Attachment {
                         Id = previous==null?id:previous.Id, RelativePath=previous==null?null:previous.RelativePath, Name = info.Name, Size = info.Length, Modified = (long)(info.LastWriteTimeUtc - new DateTime(1970, 1, 1)).TotalSeconds,
-                            Sha256=HashOutgoingFile(info.FullName)
+                            Sha256=HashOutgoingFile == (Func<string,string>)SecureIdentity.HashFile ? SecureIdentity.HashFile(info.FullName,cancellation,(read,total,speed)=>{
+                                if(preparation!=null)preparation.Report(new TransferProgress((int)(read*100.0/Math.Max(1,total)),speed,"正在准备"+(paths.Count>1?"（"+(id+1)+"/"+paths.Count+"）":"")));
+                            }) : HashOutgoingFile(info.FullName)
                     };
                     files.Add(file);
                     id++;
@@ -321,14 +384,18 @@ namespace FeiqLight
                     };
                 }
             }
+            if (String.IsNullOrWhiteSpace(text) && files.Count == 0) throw new InvalidOperationException("这条消息的附件已全部取消，无需重发。");
             uint command = Protocol.SendMessage | Protocol.SendCheck | Protocol.Utf8 | (files.Count > 0 ? Protocol.FileAttach : 0);
-            byte[] bytes = Protocol.Encode(number, Login, Host, command, text, files.Count > 0 ? Protocol.FileList(files) : null, Settings.DeviceId,null,Security.Fingerprint);
+            long replyPacket=original!=null?original.ReplyPacket:reply==null?0:reply.Packet;
+            bool replyOutgoing=original!=null?original.ReplyOutgoing:reply!=null&&reply.Outgoing;
+            byte[] bytes = Protocol.EncodeReply(number, Login, Host, command, text, files.Count > 0 ? Protocol.FileList(files) : null, Settings.DeviceId,null,Security.Fingerprint,replyOutgoing?Settings.DeviceId:peer.DeviceId,replyPacket);
             string display = text ?? "";
             if (files.Count > 0) display += (display.Length > 0 ? "\n" : "") + "[文件] " + String.Join("、", files.Select(f => f.Name));
             ChatRecord record = new ChatRecord {
                 Packet = number, PeerId = peer.Id, Sender = Settings.Nickname, Text = display, Time = DateTime.Now, Outgoing = true, State = "等待确认",
-                    LocalFiles = paths == null ? null : paths.Select(Path.GetFullPath).ToArray()
+                    LocalFiles = paths == null ? null : files.Select(file => additions[number + ":" + file.Id].Path).ToArray()
             };
+            record.ReplyPacket=replyPacket;record.ReplyOutgoing=replyOutgoing;record.ReplySender=original!=null?original.ReplySender:reply==null?null:reply.Sender;record.ReplyPreview=original!=null?original.ReplyPreview:reply==null?null:reply.ReplySummary();
             record.HasAttachments = files.Count > 0; record.AttachmentNames = files.Select(f => f.Name).ToArray();
             record.Transfers = files.Select((f,index) => new FileTransferState {
                 Id = f.Id, Name = f.Name, Size = f.Size, Modified=f.Modified,Sha256=f.Sha256,RelativePath=f.RelativePath,Status = "等待对方接收", LocalPath = record.LocalFiles[index]
@@ -336,9 +403,14 @@ namespace FeiqLight
             FileTransferState[] retryTransfers = null;
             if (original != null)
             {
-                if (original.Transfers != null && original.Transfers.Any(old => !files.Any(f => f.Id == old.Id && f.Name == old.Name && f.Size == old.Size && f.Sha256 == old.Sha256)))
+                if (original.Transfers != null && original.Transfers.Any(old => !canceledFileIds.Contains(old.Id) && !files.Any(f => f.Id == old.Id && f.Name == old.Name && f.Size == old.Size && f.Sha256 == old.Sha256)))
                     throw new IOException("原附件已改变，请作为新附件发送。");
-                retryTransfers = record.Transfers; record = original;
+                retryTransfers = original.Transfers == null || original.Transfers.Length == 0 ? record.Transfers : original.Transfers.Select(old => {
+                    FileTransferState fresh = record.Transfers.FirstOrDefault(file => file.Id == old.Id);
+                    if (fresh != null) return fresh;
+                    FileTransferState canceled = old.Copy(); canceled.SetOutgoingProgress(old.Percent, "已取消发送", 0); return canceled;
+                }).ToArray();
+                record = original;
             }
             foreach (Attachment file in files) { Offer offer = additions[number + ":" + file.Id]; offer.Record = record; offer.FileId = file.Id; }
             lock (offerWriter)
@@ -350,6 +422,9 @@ namespace FeiqLight
                 cancellation.ThrowIfCancellationRequested();
                 if (original != null && (original.RetryInvalidated || pending.ContainsKey(original.Packet) || !original.CanRetryManually))
                     throw new InvalidOperationException("此消息正在发送、已取消或已送达。");
+                if (original != null && additions.Any(item => canceledOffers.ContainsKey(item.Key) ||
+                    (original.Transfers ?? new FileTransferState[0]).Any(file => file.Id == item.Value.FileId && file.Status == "已取消发送")))
+                    throw new InvalidOperationException("附件已取消，请重新重试其余内容。");
                 if (pending.Count >= 256) throw new InvalidOperationException("等待送达的消息过多，请等待对方上线后继续。");
                 if(additions.Count!=0){
                     if(original!=null)foreach(var key in additions.Keys.ToArray()){

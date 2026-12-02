@@ -15,6 +15,7 @@ import org.feiqlight.android.core.LanNode.*;
 /** 出站邀请的授权、持久化和保存回执。 */
 final class LanOfferStore {
     private final LanNode node;
+    private final Map<String,Offer> canceledOffers=new HashMap<>();
 
     LanOfferStore(LanNode node) { this.node=node; }
 
@@ -49,6 +50,48 @@ final class LanOfferStore {
     boolean cancelOutgoing(String peerId,long packet)throws IOException{return cancelOutgoing(peerId,packet,null,true);}
 
     boolean cancelOutgoing(String peerId,long packet,String knownState,boolean notify)throws IOException{return cancelOutgoingInternal(peerId,packet,knownState,notify,false);}
+
+    boolean canCancelOutgoingFile(String peerId,long packet,int fileId) {
+        synchronized(node.gate) {
+            Offer offer=node.offers.get(packet+":"+fileId);
+            return offer!=null&&offer.peer.id().equals(peerId)&&!offer.canceled&&!isOfferCompleted(offer);
+        }
+    }
+    boolean cancelOutgoingFile(String peerId,long packet,int fileId,String knownState,boolean notify)throws IOException {
+        Offer selected;Pending delivery;Peer target;Socket connecting=null;List<Socket> sockets;boolean ended;
+        synchronized(StoredOffers.writer) {
+            Map<String,Offer> remaining;String key=packet+":"+fileId;
+            synchronized(node.gate) {
+                selected=node.offers.get(key);
+                if(selected==null||!selected.peer.id().equals(peerId)||selected.canceled||isOfferCompleted(selected))return false;
+                remaining=new HashMap<>(node.offers);remaining.remove(key);
+                Pending candidate=node.pending.get(packet);
+                delivery=candidate!=null&&!candidate.canceled&&!candidate.delivered&&candidate.peer.id().equals(peerId)?candidate:null;
+                ended=delivery!=null&&delivery.message.text.isEmpty()&&remaining.values().stream().noneMatch(o->o.peer.id().equals(peerId)&&o.packet==packet&&!o.canceled);
+                Peer peer=delivery==null?selected.peer:delivery.peer;
+                target=new Peer(peer.endpoint,peer.login,peer.host,peer.name,peer.group);target.conversationId=peer.id();
+                target.deviceId=selected.deviceId;target.fingerprint=selected.fingerprint;
+                if(!Objects.equals(peer.deviceId,target.deviceId)||!Objects.equals(peer.fingerprint,target.fingerprint))target.endpoint=null;
+            }
+            Map<String,Offer> cancellations=new HashMap<>(canceledOffers);cancellations.put(key,selected);
+            saveOffers(remaining,cancellations);
+            synchronized(node.gate) {
+                node.offers.remove(key);selected.canceled=true;selected.state="已取消发送";selected.progressVersion++;
+                if(selected.message!=null)selected.message.canceledFileIds.add(fileId);
+                if(delivery!=null)delivery.message.canceledFileIds.add(fileId);
+                sockets=new ArrayList<>(selected.activeSockets);selected.activeSockets.clear();selected.activeStreams.clear();
+                if(ended){delivery.canceled=true;node.pending.remove(packet);connecting=delivery.connectingSocket;delivery.connectingSocket=null;delivery.message.state="已取消发送";}
+            }
+        }
+        if(connecting!=null)LanNode.closeSocket(connecting);
+        for(Socket socket:sockets)LanNode.closeSocket(socket);
+        if(notify) {
+            node.listener.fileProgress(selected.peer,packet,fileId,selected.percent,"已取消发送",0);
+            if(ended)node.listener.message(delivery.peer,delivery.message.copy(),true);
+            node.releaseQueue.queueRelease(target,"cancel:"+packet+":"+fileId);
+        }
+        return true;
+    }
 
     boolean cancelUndeliveredOutgoing(String peerId,long packet,String state,boolean notify)throws IOException{return cancelOutgoingInternal(peerId,packet,state,notify,true);}
 
@@ -130,11 +173,26 @@ final class LanOfferStore {
     }
 
     String hashSource(Source source)throws IOException {
-        try(InputStream input=source.open(0)){
+        return hashSource(source,null);
+    }
+    String hashSource(Source source,Transfer task)throws IOException {
+        try(InputStream input=source.open(0)){return hashInput(input,source.size(),task);}
+    }
+    private String hashInput(InputStream input,long total,Transfer task)throws IOException {
+        if(task!=null)task.attachInput(input);
+        try {
             java.security.MessageDigest hash=java.security.MessageDigest.getInstance("SHA-256");
-            byte[] buffer=new byte[65536];
-            int count;
-            while((count=input.read(buffer))>=0)hash.update(buffer,0,count);
+            byte[] buffer=new byte[262144];long read=0,started=System.nanoTime(),last=started;TransferRate rate=new TransferRate(0);
+            if(task!=null&&task.preparation!=null)task.preparation.update(0,0);
+            while(true) {
+                if(task!=null&&task.isCancelled())throw new IOException("已取消发送准备");
+                int count=input.read(buffer);if(count<0)break;
+                if(count>total-read)throw new IOException("来源文件在准备期间发生变化");
+                read+=count;hash.update(buffer,0,count);long now=System.nanoTime();rate.update(read,(now-started)/1000000.0);
+                if(task!=null&&task.preparation!=null&&(now-last>=TimeUnit.MILLISECONDS.toNanos(150)||read==total)){task.preparation.update((int)(read*100.0/Math.max(1,total)),rate.bytesPerSecond());last=now;}
+            }
+            if(read!=total)throw new IOException("来源文件在准备期间发生变化");
+            if(task!=null&&task.isCancelled())throw new IOException("已取消发送准备");
             StringBuilder result=new StringBuilder();
             for(byte b:hash.digest())result.append(String.format(Locale.ROOT,"%02x",b&255));
             return result.toString();
@@ -142,6 +200,7 @@ final class LanOfferStore {
         catch(java.security.NoSuchAlgorithmException e){
             throw new IllegalStateException(e);
         }
+        finally {if(task!=null)task.detachInput(input);}
     }
 
     void awaitSendSlot(Transfer task)throws IOException {
@@ -208,11 +267,24 @@ final class LanOfferStore {
     void saveOffers()throws IOException {saveOffers(node.offers);}
 
     void saveOffers(Map<String,Offer> snapshot)throws IOException {
+        saveOffers(snapshot,null);
+    }
+
+    private void saveOffers(Map<String,Offer> snapshot,Map<String,Offer> cancellations)throws IOException {
         if(node.dataRoot==null)return;
         synchronized(StoredOffers.writer){long coveredLength=new File(node.dataRoot,"transfer-offer-completions.log").length();
         if(node.offersPersistingClosed)return;
-        List<SnapshotRow> rows;long wall=System.currentTimeMillis(),monotonic=System.nanoTime();
-        synchronized(node.gate){rows=new ArrayList<>(snapshot.size());for(Offer offer:snapshot.values())rows.add(new SnapshotRow(offer,wall,monotonic));}
+        List<SnapshotRow> rows;Map<String,Offer> retainedCancellations=new HashMap<>();long wall=System.currentTimeMillis(),monotonic=System.nanoTime();
+        synchronized(node.gate){
+            (cancellations==null?canceledOffers:cancellations).entrySet().stream().filter(entry->entry.getValue().expires>monotonic)
+                .sorted(Comparator.<Map.Entry<String,Offer>,Boolean>comparing(entry->entry.getValue().canceled)
+                    .thenComparing((first,second)->Long.compare(second.getValue().expires,first.getValue().expires))).limit(StoredOffers.CANCELED_OFFER_CACHE)
+                .forEach(entry->retainedCancellations.put(entry.getKey(),entry.getValue()));
+            rows=new ArrayList<>(snapshot.size()+retainedCancellations.size());
+            for(Offer offer:snapshot.values())rows.add(new SnapshotRow(offer,wall,monotonic,false));
+            // 取消标记与剩余邀请原子提交，恢复时先剔除取消项，再解析文件来源。
+            for(Offer offer:retainedCancellations.values())rows.add(new SnapshotRow(offer,wall,monotonic,true));
+        }
         ByteArrayOutputStream buffer=new ByteArrayOutputStream();try(DataOutputStream out=new DataOutputStream(buffer)) {
             out.writeInt(2);out.writeInt(rows.size());
             for(SnapshotRow row:rows){
@@ -227,6 +299,7 @@ final class LanOfferStore {
             }
         }if(buffer.size()>64*1024*1024)throw new IOException("文件邀请记录过大，请先处理待发送文件");
             IOException cleanupError=StoredOffers.write(new File(node.dataRoot,"transfer-offers.dat"),buffer.toByteArray(),coveredLength);
+            synchronized(node.gate){canceledOffers.clear();canceledOffers.putAll(retainedCancellations);}
             node.completionJournalCleanupPending=cleanupError!=null;
             node.deliveryDirty=false;
             node.unflushedOfferCompletions=0;if(node.offerFlush!=null){node.offerFlush.cancel(false);node.offerFlush=null;}
@@ -241,8 +314,14 @@ final class LanOfferStore {
     void restoreOutgoingStates(Map<String,String> states)throws IOException {
         boolean restored=false;
         synchronized(StoredOffers.writer){synchronized(node.gate){
-            for(Offer offer:node.offers.values()){
+            Iterator<Offer> offers=node.offers.values().iterator();
+            while(offers.hasNext()){
+                Offer offer=offers.next();
                 String state=states.get(offer.peer.id()+"/"+offer.packet+"/"+offer.id+"/true");
+                if("已取消发送".equals(state)&&!isOfferCompleted(offer)){
+                    offers.remove();offer.canceled=true;offer.state=state;
+                    canceledOffers.put(offer.packet+":"+offer.id,offer);restored=true;continue;
+                }
                 if((offer.state==null||offer.state.isEmpty())&&state!=null){
                     offer.state=state;
                     if(StoredOffers.isCompletedState(state))offer.percent=100;
@@ -303,6 +382,13 @@ final class LanOfferStore {
                 }
             }
         }
+        Iterator<Offer> restoredCancellations=node.offers.values().iterator();
+        while(restoredCancellations.hasNext()){
+            Offer offer=restoredCancellations.next();
+            if("已取消发送".equals(offer.state)){
+                restoredCancellations.remove();offer.canceled=true;canceledOffers.put(offer.packet+":"+offer.id,offer);
+            }
+        }
         for(Map.Entry<String,StoredOffers.Completion> entry:completed.entrySet()) {
             Offer offer=node.offers.get(entry.getKey());StoredOffers.Completion completion=entry.getValue();
             if(offer==null||!offer.sha256.equals(completion.sha256)||!offer.deviceId.equals(completion.deviceId)||!offer.fingerprint.equals(completion.fingerprint))continue;
@@ -325,6 +411,12 @@ final class LanOfferStore {
     Message sendFiles(Peer peer,List<File> paths,Map<String,String> relatives)throws IOException{return sendMessage(peer,"",paths,null,relatives);}
 
     Message sendSources(Peer peer,List<Source> sources)throws IOException {
+        return sendSources(peer,sources,null);
+    }
+    Message sendSources(Peer peer,List<Source> sources,Transfer task)throws IOException {
+        return sendSources(peer,sources,task,null);
+    }
+    Message sendSources(Peer peer,List<Source> sources,Transfer task,Message reply)throws IOException {
         int epoch;Pending item;synchronized(node.gate){epoch=node.transportEpoch;item=new Pending(peer);item.requireTrust=node.isPeerTrusted(peer);}
         node.sessions.requireSecurePeer(item.deviceId,item.fingerprint);
         if(sources.isEmpty()||sources.size()>Protocol.MAX_ATTACHMENTS_PER_MESSAGE)throw new IOException("每批请选择 1–20 个文件");
@@ -334,11 +426,13 @@ final class LanOfferStore {
         m.outgoing=true;
         m.text="";
         m.state="等待确认";
+        applyReply(m,peer,reply);
         Map<String,Offer> additions=new HashMap<>();
         for(Source source:sources){
             if(!Protocol.safeName(source.name())||source.size()<0)throw new IOException("文件元数据无效");
             int id=m.files.size();
-            String hash=hashSource(source);
+            if(task!=null&&task.preparation!=null)task.preparation.stage("正在准备"+(sources.size()>1?"（"+(id+1)+"/"+sources.size()+"）":""));
+            String hash=hashSource(source,task);
             Protocol.Attachment file=new Protocol.Attachment(id,source.name(),source.size(),source.modified()/1000);
             file.sha256=hash;
             m.files.add(file);
@@ -360,9 +454,9 @@ final class LanOfferStore {
         }
         item.message=m;
         item.bytes=Protocol.encode(m.number,node.login,node.host,Protocol.MESSAGE|Protocol.CHECK|Protocol.UTF8|Protocol.FILE,"",Protocol.files(m.files),node.deviceId,null,
-            node.security.fingerprint);
+            node.security.fingerprint,m.replyOutgoing?node.deviceId:peer.deviceId,m.replyPacket);
         item.last=System.nanoTime();
-        return publishMessage(item,additions,false,epoch);
+        return publishMessage(item,additions,false,epoch,()->task==null||!task.isCancelled());
     }
 
     boolean sourceUnchanged(Offer o)throws IOException {
@@ -383,10 +477,18 @@ final class LanOfferStore {
         }
         node.sessions.requireSecurePeer(item.deviceId,item.fingerprint);
         Message m=original.copy();m.state="等待确认";
+        synchronized(node.gate){for(Protocol.Attachment file:m.files){
+            Offer canceled=canceledOffers.get(m.number+":"+file.id);
+            if(canceled!=null&&canceled.peer.id().equals(peer.id()))m.canceledFileIds.add(file.id);
+        }}
+        List<Protocol.Attachment> retryFiles=new ArrayList<>();
+        for(Protocol.Attachment file:m.files)if(!m.canceledFileIds.contains(file.id))retryFiles.add(file);
+        if(m.text.trim().isEmpty()&&retryFiles.isEmpty())throw new IOException("这条消息的附件已全部取消，无需重发");
         Map<String,Offer> additions=new HashMap<>();
-        if(m.localPaths.size()!=m.files.size())throw new IOException("原文件不可访问或已改变，请重新选择原文件发送");
+        if(!retryFiles.isEmpty()&&m.localPaths.size()!=m.files.size())throw new IOException("原文件不可访问或已改变，请重新选择原文件发送");
         for(int index=0;index<m.files.size();index++) {
             Protocol.Attachment attachment=m.files.get(index);
+            if(m.canceledFileIds.contains(attachment.id))continue;
             synchronized(node.gate){Offer existing=node.offers.get(m.number+":"+attachment.id);
                 if(isOfferCompleted(existing)&&item.deviceId.equals(existing.deviceId)&&item.fingerprint.equals(existing.fingerprint)&&Objects.equals(attachment.sha256,existing.sha256))continue;}
             String origin=m.localPaths.get(index);Offer offer=new Offer();String hash;
@@ -408,8 +510,8 @@ final class LanOfferStore {
             additions.put(m.number+":"+attachment.id,offer);
         }
         item.message=m;
-        item.bytes=Protocol.encode(m.number,node.login,node.host,Protocol.MESSAGE|Protocol.CHECK|Protocol.UTF8|(m.files.isEmpty()?0:Protocol.FILE),
-            m.text,m.files.isEmpty()?null:Protocol.files(m.files),node.deviceId,null,node.security.fingerprint);
+        item.bytes=Protocol.encode(m.number,node.login,node.host,Protocol.MESSAGE|Protocol.CHECK|Protocol.UTF8|(retryFiles.isEmpty()?0:Protocol.FILE),
+            m.text,retryFiles.isEmpty()?null:Protocol.files(retryFiles),node.deviceId,null,node.security.fingerprint,m.replyOutgoing?node.deviceId:peer.deviceId,m.replyPacket);
         item.last=System.nanoTime();
         return publishMessage(item,additions,true,epoch,valid);
     }
@@ -419,6 +521,12 @@ final class LanOfferStore {
     }
 
     Message sendMessage(Peer peer,String text,List<File> paths,Message original,Map<String,String> relatives) throws IOException {
+        return sendMessage(peer,text,paths,original,relatives,null);
+    }
+    Message sendMessage(Peer peer,String text,List<File> paths,Message original,Map<String,String> relatives,Transfer task) throws IOException {
+        return sendMessage(peer,text,paths,original,relatives,task,null);
+    }
+    Message sendMessage(Peer peer,String text,List<File> paths,Message original,Map<String,String> relatives,Transfer task,Message reply) throws IOException {
         if (text==null) text="";
         if (text.indexOf('\0')>=0 || (text.trim().isEmpty() && paths.isEmpty())) throw new IOException("请输入消息或选择文件");
         if (paths.size()>Protocol.MAX_ATTACHMENTS_PER_MESSAGE) throw new IOException("每次最多发送 20 个文件");
@@ -427,12 +535,14 @@ final class LanOfferStore {
         int epoch;synchronized(node.gate){epoch=node.transportEpoch;item=new Pending(peer);item.requireTrust=node.isPeerTrusted(peer);}
         node.sessions.requireSecurePeer(item.deviceId,item.fingerprint);
         Message m=new Message(); m.number=node.sequence.incrementAndGet(); m.time=System.currentTimeMillis(); m.text=text; m.state="等待确认"; m.outgoing=true;
+        applyReply(m,peer,reply);
         if(original!=null) { m.number=original.number;m.time=original.time; }
         Map<String,Offer> additions=new HashMap<>();
         for (File file:paths) {
             if (!file.isFile() || !Protocol.safeName(file.getName())) throw new IOException("文件不可读、名称不安全或过长");
             int id=m.files.size(); m.files.add(new Protocol.Attachment(id,file.getName(),file.length(),file.lastModified()/1000));
-            String hash=SecureIdentity.hashFile(file);m.files.get(id).sha256=hash;
+            if(task!=null&&task.preparation!=null)task.preparation.stage("正在准备"+(paths.size()>1?"（"+(id+1)+"/"+paths.size()+"）":""));
+            String hash;try(InputStream input=new FileInputStream(file)){hash=hashInput(input,file.length(),task);}m.files.get(id).sha256=hash;
             String relative=relatives.get(file.getCanonicalPath());
             if(relative!=null){
                 if(!Protocol.safeRelativePath(relative))throw new IOException("文件夹相对路径无效");
@@ -451,9 +561,15 @@ final class LanOfferStore {
             o.deviceId=item.deviceId;o.fingerprint=item.fingerprint;o.sha256=hash;
         }
         byte[] bytes=Protocol.encode(m.number,node.login,node.host,Protocol.MESSAGE|Protocol.CHECK|Protocol.UTF8|(paths.isEmpty()?0:Protocol.FILE),text,
-            paths.isEmpty()?null:Protocol.files(m.files),node.deviceId,null,node.security.fingerprint);
+            paths.isEmpty()?null:Protocol.files(m.files),node.deviceId,null,node.security.fingerprint,m.replyOutgoing?node.deviceId:peer.deviceId,m.replyPacket);
         item.message=m;item.bytes=bytes;item.last=System.nanoTime();
-        return publishMessage(item,additions,original!=null,epoch);
+        return publishMessage(item,additions,original!=null,epoch,()->task==null||!task.isCancelled());
+    }
+    private void applyReply(Message message,Peer peer,Message reference) {
+        if(reference==null)return;
+        message.replyPacket=reference.number;message.replyOutgoing=reference.outgoing;message.replySender=reference.outgoing?node.nickname:peer.name;
+        String preview=reference.text==null?"":reference.text;if(preview.trim().isEmpty())preview=String.join("、",reference.files.stream().map(file->file.name).collect(java.util.stream.Collectors.toList()));
+        message.replyPreview=Protocol.prefix(preview.replace('\r',' ').replace('\n',' '),120);
     }
 
     Message publishMessage(Pending item,Map<String,Offer> additions,boolean retry,int epoch)throws IOException {
@@ -469,6 +585,7 @@ final class LanOfferStore {
                 if(!Objects.equals(item.deviceId,item.peer.deviceId)||!Objects.equals(item.fingerprint,item.peer.fingerprint))throw new IOException("联系人身份已变化，未提交发送");
                 if(item.requireTrust&&!node.security.isTrusted(item.deviceId,item.fingerprint))throw new IOException("设备信任已撤销，未提交发送");
                 if(node.pending.containsKey(message.number))throw new IOException("此消息正在发送或已送达");
+                if(retry&&additions.keySet().stream().anyMatch(canceledOffers::containsKey))throw new IOException("附件已取消，请重新重试其余内容");
                 if(node.pending.size()>=256)throw new IOException("等待送达的消息过多，请等待对方上线后继续");
                 if(!additions.isEmpty()){
                     if(retry)additions.entrySet().removeIf(entry->isOfferCompleted(node.offers.get(entry.getKey())));

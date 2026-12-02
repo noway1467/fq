@@ -181,6 +181,14 @@ final class MediaPreview {
         dialog.setContentView(layout);close.setOnClickListener(v->dialog.dismiss());SystemBars.apply(dialog.getWindow(),Color.BLACK,true);return dialog;
     }
     void close() {closed=true;worker.shutdownNow();}
+    static void releaseThumbnail(View view) {
+        if(!(view instanceof FrameLayout))return;
+        FrameLayout frame=(FrameLayout)view;
+        if(frame.getChildCount()==0||!(frame.getChildAt(0) instanceof Picture))return;
+        Picture picture=(Picture)frame.getChildAt(0);Bitmap bitmap=picture.bitmap;
+        picture.setImageBitmap(null);
+        if(bitmap!=null&&!bitmap.isRecycled())bitmap.recycle();
+    }
     static final class ZoomImage extends ImageView {
         private float zoom=1,base=1,x,y,lastX,lastY,lastSpan;
         private int pointers;

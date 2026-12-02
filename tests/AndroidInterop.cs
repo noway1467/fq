@@ -46,11 +46,29 @@ public static class AndroidInteropHost
                 if(rejectControl!=null&&record.Packet==rejectControl.Packet&&state=="对方已拒绝")File.WriteAllText(Path.Combine(args[1],"reject-control-ok"),"OK");
             };
             node.Error+=text=>Console.Error.WriteLine("NOTICE "+text);
-            node.ConfigureSecurity(Path.Combine(args[1],"windows-security"),(name,code)=>true);
+            node.ConfigureSecurity(Path.Combine(args[1],"windows-security"),(name,code)=>{if(code.StartsWith("QR\n"))File.WriteAllText(Path.Combine(args[1],"scan-receiver-ok"),"OK");return true;});
+            string clipboard=null;node.ReceiveClipboard=(peer,text,authorized)=>{if(!authorized())return "REJECTED";clipboard=text;return "OK";};
             node.MessageReceived += async message =>
             {
                 try
                 {
+                    if(message.Record.Text=="SCAN_BACK_PREPARE") {
+                        node.SendMessage(message.Peer,"SCAN_BACK_READY",null);
+                        await System.Threading.Tasks.Task.Run(()=>{var timer=System.Diagnostics.Stopwatch.StartNew();while(!File.Exists(Path.Combine(args[1],"scan-back-go"))&&timer.ElapsedMilliseconds<10000)Thread.Sleep(10);if(!File.Exists(Path.Combine(args[1],"scan-back-go")))throw new Exception("反向扫码未就绪");
+                            node.Security.Forget(message.Peer.DeviceId);node.PairFromCode(new PairingCode{DeviceId=message.Peer.DeviceId,Fingerprint=message.Peer.Fingerprint,Endpoints=new[]{message.Peer.Endpoint}});});
+                        node.SendMessage(message.Peer,"SCAN_BACK_DONE",null);return;
+                    }
+                    if(message.Record.Text.StartsWith("M3_REFERENCE_")) {
+                        bool originalAtWindows=message.Record.Text.EndsWith("PEER");
+                        if(message.Record.ReplyPacket!=777||message.Record.ReplyOutgoing!=originalAtWindows)throw new Exception("Android→Windows 引用方向错误");
+                        node.SendReply(message.Peer,message.Record.Text+"_OK",null,new ChatRecord{PeerId=message.Peer.Id,Packet=777,Outgoing=originalAtWindows,Sender="原发送方",Text="原消息"});return;
+                    }
+                    if(message.Record.Text=="M3_CLIPBOARD_ENABLE") {
+                        node.Settings.AllowLanClipboardPush=true;
+                        string response=await System.Threading.Tasks.Task.Run(()=>node.PushClipboard(message.Peer,"Windows 剪贴板😀\n第二行"));
+                        if(response!="OK")throw new Exception("Windows→Android 剪贴板未写入");node.SendMessage(message.Peer,"M3_CLIPBOARD_READY",null);return;
+                    }
+                    if(message.Record.Text=="M3_CLIPBOARD_CHECK") {if(clipboard!="Android 剪贴板😀\n第二行")throw new Exception("Android→Windows 剪贴板内容不一致");node.SendMessage(message.Peer,"M3_CLIPBOARD_OK",null);return;}
                     if(message.Record.Text=="REQUEST_CANCEL_CONTROL") {cancelControl=node.SendMessage(message.Peer,"CANCEL_CONTROL",new[]{source});return;}
                     if(message.Record.Text=="CANCEL_CONTROL_START") {
                         message.Peer.Endpoint=new IPEndPoint(IPAddress.Loopback,1);

@@ -134,24 +134,30 @@ namespace FeiqLight.Tests
                 var longZip = new StoreZipStream(new[]{Entry(longName,new byte[0]),Entry(longName,new byte[0])});
                 Verify(Encode(longZip),longZip.Paths,new[]{new byte[0],new byte[0]});Check(longZip.Paths.All(Protocol.SafeRelativePath),"长文件名避让破坏路径约束");
             });
-            run("Store ZIP：空清单、1000 项、ZIP32 单文件/中央目录/总长哨兵在读取前校验", () => {
+            run("Store ZIP：空清单、5000 项、1 TiB 总长与溢出在读取前校验", () => {
                 int opens = 0;
                 Func<long,StoreZipStream.Entry> sized = value => new StoreZipStream.Entry("a",value,Modified,()=>{opens++;throw new Exception("不得打开越界来源");},input=>{});
                 Reject<InvalidDataException>(()=>new StoreZipStream(new StoreZipStream.Entry[0]));
                 Reject<InvalidDataException>(()=>new StoreZipStream(new[]{sized(-1)}));
-                Reject<InvalidDataException>(()=>new StoreZipStream(new[]{sized(StoreZipStream.Zip32Sentinel)}));
+                Check(new StoreZipStream(new[]{sized(StoreZipStream.Zip32Sentinel)}).ContentLength==StoreZipStream.Zip32Sentinel+216,"ZIP64 单文件哨兵未按需补全");
                 Reject<InvalidDataException>(()=>new StoreZipStream(new[]{sized(Int64.MaxValue)}));
-                Reject<InvalidDataException>(()=>new StoreZipStream(new[]{sized(StoreZipStream.Zip32Sentinel-30)}));
-                Reject<InvalidDataException>(()=>new StoreZipStream(new[]{sized(StoreZipStream.Zip32Sentinel-100)}));
-                var boundary=new StoreZipStream(new[]{sized(StoreZipStream.Zip32Sentinel-101)});Check(boundary.ContentLength==StoreZipStream.MaxBytes,"最大合法总长被误拒绝");
-                new StoreZipStream(Enumerable.Range(0,1000).Select(index=>Entry(index+".txt",new byte[0])));
+                Reject<InvalidDataException>(()=>new StoreZipStream(new[]{sized(StoreZipStream.MaxBytes)}));
+                Reject<InvalidDataException>(()=>new StoreZipStream(new[]{sized(StoreZipStream.MaxBytes-215)}));
+                var boundary=new StoreZipStream(new[]{sized(StoreZipStream.MaxBytes-216)});Check(boundary.ContentLength==StoreZipStream.MaxBytes,"最大合法总长被误拒绝");
+                Reject<InvalidDataException>(()=>new StoreZipStream(new[]{sized(StoreZipStream.MaxBytes/2),sized(StoreZipStream.MaxBytes/2)}));
+                new StoreZipStream(Enumerable.Range(0,5000).Select(index=>Entry(index+".txt",new byte[0])));
                 string nested=String.Join("/",Enumerable.Repeat(new string('a',58),30));
                 var deep=new StoreZipStream(Enumerable.Range(0,1000).Select(index=>Entry("r"+index+"/"+nested+"/a.txt",new byte[0])));
                 Check(deep.Paths.Length==1000&&deep.Paths.All(Protocol.SafeRelativePath),"深层名称树规划不完整");
-                Reject<InvalidDataException>(()=>new StoreZipStream(Enumerable.Range(0,1001).Select(index=>Entry(index+".txt",new byte[0]))));
+                Reject<InvalidDataException>(()=>new StoreZipStream(Enumerable.Range(0,5001).Select(index=>Entry(index+".txt",new byte[0]))));
                 Check(opens==0,"越界预检读取了来源");
                 foreach(string path in new[]{"../a","/a","a//b","a\\b","C:/a","CON.txt",String.Join("/",Enumerable.Repeat("a",33)),new string('a',241),"bad\ud800"})
                     Reject<InvalidDataException>(()=>new StoreZipStream(new[]{Entry(path,new byte[0])}));
+            });
+            run("Store ZIP：5000 个小文件完整解压并逐件核对 CRC、字节和名称", () => {
+                byte[][] contents=Enumerable.Range(0,5000).Select(index=>new[]{(byte)index,(byte)(index>>8)}).ToArray();
+                var zip=new StoreZipStream(contents.Select((bytes,index)=>Entry(index.ToString("D4")+".bin",bytes)));
+                Verify(Encode(zip),zip.Paths,contents);
             });
             run("Store ZIP：两遍读取同长变更 CRC 不符时断流无 EOCD", () => {
                 byte[] data=Encoding.ASCII.GetBytes("123456789");int opens=0;
@@ -186,7 +192,7 @@ namespace FeiqLight.Tests
             });
             run("访客 ZIP：稳定目录 ID、授权快照、目录下载、中文路径及原 Range 兼容", () => GuestContract(root));
             run("访客目录：1000 个 32 层特殊路径保持可加载，入口不超过 2000 且子树完整", () => GuestMetadata(root));
-            run("访客 ZIP：空分享/ZIP32 越界在 200 响应头前返回 409 JSON", () => GuestLimits(root));
+            run("访客 ZIP：空分享/1 TiB 和 5001 条目越界在 200 响应头前返回 409 JSON", () => GuestLimits(root));
             run("访客 ZIP：同大小同时间替换与打开后句柄离开授权路径被拒绝", () => GuestIdentity(root));
             run("访客 ZIP：源文件变化、到期、停止在写头后断流且无 EOCD", () => GuestInterrupted(root));
             run("访客 ZIP：真实 HTTP 第二个归档受限、计入连接上限、断开后释放名额", () => GuestConcurrency(root));
@@ -231,7 +237,7 @@ namespace FeiqLight.Tests
             using(var server=new GuestTransfer(new[]{folder},Path.Combine(root,"contract-receive"),false,true)) {
                 Reply state=Request(server,"/api/guest",server.Token);var dirs=Directories(state);
                 Check(Directories(Request(server,"/api/guest",server.Token)).Select(dir=>dir["id"]).SequenceEqual(dirs.Select(dir=>dir["id"])),"目录 ID 在会话内不稳定");
-                var capability=(Dictionary<string,object>)Json(state)["archive"];Check((bool)capability["enabled"]&&Convert.ToInt32(capability["maxEntries"])==1000&&Convert.ToInt64(capability["maxBytes"])==StoreZipStream.MaxBytes,"归档能力不符");
+                var capability=(Dictionary<string,object>)Json(state)["archive"];Check((bool)capability["enabled"]&&Convert.ToInt32(capability["maxEntries"])==5000&&Convert.ToInt64(capability["maxBytes"])==StoreZipStream.MaxBytes,"归档能力不符");
                 File.WriteAllText(Path.Combine(folder,"未授权新文件.txt"),"不许打包");
                 Reply all=Request(server,"/archive?scope=all",server.Token);
                 Check(all.Code==200&&all.Headers.Contains("Content-Type: application/zip")&&all.Headers.Contains("Content-Length: "+all.Body.Length+"\r\n"),"归档类型或精确长度不符");
@@ -283,8 +289,14 @@ namespace FeiqLight.Tests
             }
             string path=Path.Combine(root,"limit-source.txt");File.WriteAllText(path,"x");
             using(var server=new GuestTransfer(new[]{path},Path.Combine(root,"limit-receive"),false,true)) {
-                object download=Download(server);download.GetType().GetField("Size",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(download,StoreZipStream.Zip32Sentinel);
-                Reply reply=Request(server,"/archive?scope=all",server.Token);Check(reply.Code==409&&(string)Json(reply)["error"]==StoreZipStream.LimitMessage&&!reply.Headers.Contains("application/zip"),"ZIP32 越界已发 200 ZIP 头或错误不明确");
+                object download=Download(server);download.GetType().GetField("Size",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(download,StoreZipStream.MaxBytes);
+                Reply reply=Request(server,"/archive?scope=all",server.Token);Check(reply.Code==409&&(string)Json(reply)["error"]==StoreZipStream.LimitMessage&&!reply.Headers.Contains("application/zip"),"1 TiB 越界已发 200 ZIP 头或错误不明确");
+            }
+            Reject<IOException>(()=>new GuestTransfer(Enumerable.Range(0,5001).Select(index=>new SendBatch.Item{Path=path}),Path.Combine(root,"limit-count-receive"),false,true));
+            using(var server=new GuestTransfer(new[]{path},Path.Combine(root,"limit-http-count"),false,true)) {
+                var downloads=(System.Collections.IDictionary)typeof(GuestTransfer).GetField("downloads",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(server);object file=Download(server);
+                for(int index=1;index<5001;index++)downloads.Add("fixture-"+index,file);
+                Reply reply=Request(server,"/archive?scope=all",server.Token);Check(reply.Code==409&&(string)Json(reply)["error"]==StoreZipStream.LimitMessage&&!reply.Headers.Contains("application/zip"),"5001 条目在预检前未拒绝");
             }
         }
         private static void GuestIdentity(string root)

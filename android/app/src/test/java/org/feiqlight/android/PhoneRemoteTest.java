@@ -176,21 +176,24 @@ public final class PhoneRemoteTest {
         }
     }
     private static void field(Object target,String name,Object value)throws Exception{java.lang.reflect.Field f=target.getClass().getDeclaredField(name);f.setAccessible(true);f.set(target,value);}
-    @Test public void deltaFrameWaitsWithoutPixelsWakesOnChangeAndHonorsRevocation()throws Exception{
+    @Test @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void deltaFrameWaitsWithoutPixelsWakesOnChangeAndHonorsRevocation()throws Exception{
         org.robolectric.android.controller.ServiceController<PhoneRemoteService> controller=Robolectric.buildService(PhoneRemoteService.class).create();
+        android.graphics.Bitmap bitmap=android.graphics.Bitmap.createBitmap(720,1280,android.graphics.Bitmap.Config.ARGB_8888);bitmap.eraseColor(android.graphics.Color.WHITE);
         try{
-            PhoneRemoteService service=controller.get();field(service,"jpeg",new byte[]{1,2,3});field(service,"frameSeq",7L);field(service,"imageWidth",720);field(service,"imageHeight",1280);
+            PhoneRemoteService service=controller.get();service.publishFrame(bitmap,0,()->true);
             byte[] full=service.captureDelta(0,()->true);java.nio.ByteBuffer header=java.nio.ByteBuffer.wrap(full);
-            assertEquals(0x46514631,header.getInt());assertEquals(1,full[4]);assertEquals(7,header.getInt(8));assertEquals(720,header.getShort(12));assertEquals(1280,header.getShort(14));assertEquals(33,full.length);
-            long start=System.nanoTime();byte[] idle=service.captureDelta(7,()->true);
+            assertEquals(0x46514631,header.getInt());assertEquals(1,full[4]);assertEquals(1,header.getInt(8));assertEquals(720,header.getShort(12));assertEquals(1280,header.getShort(14));assertTrue(full.length>30);
+            long start=System.nanoTime();byte[] idle=service.captureDelta(1,()->true);
             assertEquals(18,idle.length);assertEquals(0,idle[4]);assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)>=275);
-            CompletableFuture<byte[]> waiting=CompletableFuture.supplyAsync(()->{try{return service.captureDelta(7,()->true);}catch(Exception e){throw new CompletionException(e);}});
-            java.lang.reflect.Field framesField=PhoneRemoteService.class.getDeclaredField("frames");framesField.setAccessible(true);Object frames=framesField.get(service);
-            synchronized(frames){field(service,"frameSeq",8L);field(service,"jpeg",new byte[]{4,5,6});frames.notifyAll();}
-            byte[] next=waiting.get(2,TimeUnit.SECONDS);assertEquals(1,next[4]);assertEquals(8,java.nio.ByteBuffer.wrap(next).getInt(8));
-            try{service.captureDelta(8,()->false);fail("撤销后仍交付画面");}catch(org.feiqlight.android.core.ToolsHttp.Failure e){assertEquals(401,e.code);}
-            assertArrayEquals(new byte[]{4,5,6},service.capture());
-        }finally{controller.destroy();}
+            CompletableFuture<byte[]> waiting=CompletableFuture.supplyAsync(()->{try{return service.captureDelta(1,()->true);}catch(Exception e){throw new CompletionException(e);}});
+            android.graphics.Paint black=new android.graphics.Paint();black.setColor(android.graphics.Color.BLACK);new android.graphics.Canvas(bitmap).drawRect(0,0,128,128,black);service.publishFrame(bitmap,0,()->true);
+            byte[] next=waiting.get(2,TimeUnit.SECONDS);assertEquals(2,next[4]);assertEquals(2,java.nio.ByteBuffer.wrap(next).getInt(8));
+            try{service.captureDelta(2,()->false);fail("撤销后仍交付画面");}catch(org.feiqlight.android.core.ToolsHttp.Failure e){assertEquals(401,e.code);}
+            byte[] legacy=service.capture();android.graphics.Bitmap decoded=android.graphics.BitmapFactory.decodeByteArray(legacy,0,legacy.length);assertEquals(android.graphics.Color.BLACK,decoded.getPixel(32,32));decoded.recycle();
+            bitmap.eraseColor(android.graphics.Color.RED);service.publishFrame(bitmap,0,()->false);assertEquals(2,java.nio.ByteBuffer.wrap(service.captureDelta(0,()->true)).getInt(8));
+            PhoneRemoteService.stopActive();try{service.captureDelta(0,()->true);fail("停止后仍交付帧");}catch(org.feiqlight.android.core.ToolsHttp.Failure expected){assertEquals(503,expected.code);}
+        }finally{controller.destroy();bitmap.recycle();}
     }
     @Test public void clipboardWriteRunsOnMainThreadAndCancelledAuthorizationCannotWrite()throws Exception{
         org.robolectric.android.controller.ServiceController<PhoneRemoteService> controller=Robolectric.buildService(PhoneRemoteService.class).create();

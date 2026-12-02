@@ -33,7 +33,10 @@ public final class Protocol {
         public int replyPort;
         public boolean reverseConnections;
         public boolean batchFiles;
+        public boolean scannedPairing;
         public String login, host, body, extra, deviceId, avatar, fingerprint;
+        public String replyDeviceId;
+        public long replyPacket;
         String avatarDigest;
         public int mode() { return command & 255; }
     }
@@ -69,6 +72,22 @@ public final class Protocol {
             if(!hex || !(digit>='a' && digit<='f' || digit>='A' && digit<='F'))return false;
         }
         return true;
+    }
+    public static final class Cancellation {
+        public final long packet;
+        public final Integer fileId;
+        Cancellation(long packet,Integer fileId){this.packet=packet;this.fileId=fileId;}
+    }
+    public static Cancellation parseCancellation(String body) {
+        if(body==null||!body.startsWith("cancel:"))return null;
+        String[] fields=body.substring(7).split(":",-1);
+        if(fields.length<1||fields.length>2||!asciiNumber(fields[0],false))return null;
+        try {
+            long packet=Long.parseLong(fields[0]);if(packet<=0)return null;
+            if(fields.length==1)return new Cancellation(packet,null);
+            if(!asciiNumber(fields[1],false))return null;
+            return new Cancellation(packet,Integer.parseInt(fields[1]));
+        }catch(NumberFormatException invalid){return null;}
     }
     private static byte[] decodeBase64(String text) {
         byte[] bytes=Base64.getDecoder().decode(text);
@@ -106,15 +125,19 @@ public final class Protocol {
         return encode(number,login,host,command,body,extra,deviceId,avatar,null);
     }
     public static byte[] encode(long number, String login, String host, int command, String body, String extra, String deviceId, String avatar,String fingerprint) {
+        return encode(number,login,host,command,body,extra,deviceId,avatar,fingerprint,null,0);
+    }
+    public static byte[] encode(long number,String login,String host,int command,String body,String extra,String deviceId,String avatar,String fingerprint,String replyDeviceId,long replyPacket) {
         if (number < 0 || field(login).length() > MAX_HEADER_FIELD_CHARS || field(host).length() > MAX_HEADER_FIELD_CHARS)
             throw new IllegalArgumentException("无效的报文头");
         if ((body!=null && body.indexOf('\0')>=0) || (extra!=null && extra.indexOf('\0')>=0))
             throw new IllegalArgumentException("消息不能包含空字符");
         String wire="1:"+number+":"+field(login)+":"+field(host)+":"+Integer.toUnsignedString(command)+":"+(body==null?"":body)+"\0";
-        if (extra != null || deviceId != null || avatar!=null) wire+=(extra==null?"":extra)+"\0";
+        if (extra != null || deviceId != null || avatar!=null || replyPacket>0) wire+=(extra==null?"":extra)+"\0";
         if (normalizeDeviceId(deviceId)!=null) wire+="FQID="+normalizeDeviceId(deviceId)+"\0";
         if(avatar!=null) {String normalized=normalizeAvatar(avatar);if(normalized==null)throw new IllegalArgumentException("头像数据无效");wire+="FQAV="+normalized+"\0";}
         if(fingerprint!=null)wire+="FQSEC="+fingerprint+"\0";
+        if(replyPacket>0&&normalizeDeviceId(replyDeviceId)!=null)wire+="FQREPLY="+normalizeDeviceId(replyDeviceId)+":"+replyPacket+"\0";
         byte[] bytes;
         try {
             ByteBuffer encoded=((command & UTF8)!=0 ? StandardCharsets.UTF_8 : GBK).newEncoder().encode(CharBuffer.wrap(wire));
@@ -155,6 +178,12 @@ public final class Protocol {
             }
             for(int i=2;i<content.length;i++)if(content[i].equals("FQREV=1"))p.reverseConnections=true;
             for(int i=2;i<content.length;i++)if(content[i].equals("FQBATCH=1"))p.batchFiles=true;
+            for(int i=2;i<content.length;i++)if(content[i].equals("FQPAIR=1"))p.scannedPairing=true;
+            for(int i=2;i<content.length;i++)if(content[i].startsWith("FQREPLY=")) {
+                String[] reply=content[i].substring(8).split(":",-1);
+                if(reply.length!=2||normalizeDeviceId(reply[0])==null||!asciiNumber(reply[1],false))continue;
+                try{long target=Long.parseLong(reply[1]);if(target>0){p.replyDeviceId=normalizeDeviceId(reply[0]);p.replyPacket=target;}}catch(NumberFormatException invalid){continue;}
+            }
             return p;
         } catch (IllegalArgumentException | IndexOutOfBoundsException | CharacterCodingException e) { return null; }
     }

@@ -41,6 +41,13 @@ public final class ProtocolVectorTest {
             case "field":return Protocol.field(input);
             case "prefix":return Protocol.prefix(input,test.getInt("length"));
             case "device":return Protocol.normalizeDeviceId(input);
+            case "reply":
+                ByteArrayOutputStream replyWire=new ByteArrayOutputStream();replyWire.write(Protocol.encode(1,"a","b",Protocol.MESSAGE|Protocol.UTF8,"正文",""));replyWire.write(input.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                Protocol.Packet reply=Protocol.parse(replyWire.toByteArray());
+                return new JSONObject().put("body",reply.body).put("deviceId",reply.replyDeviceId==null?JSONObject.NULL:reply.replyDeviceId).put("packet",reply.replyPacket);
+            case "cancel":
+                Protocol.Cancellation canceled=Protocol.parseCancellation(input);
+                return canceled==null?null:new JSONObject().put("packet",canceled.packet).put("fileId",canceled.fileId==null?JSONObject.NULL:canceled.fileId);
             case "pair":return SecureIdentity.pairCode(input,test.getString("second"));
             case "avatar":return Protocol.normalizeAvatar(input);
             case "name":return Protocol.safeName(input);

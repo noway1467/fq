@@ -68,18 +68,32 @@ public final class SecureIdentity {
     public void observeRevocation(java.util.function.Consumer<String> observer){revocations.add(observer);}
     public void removeRevocationObserver(java.util.function.Consumer<String> observer){revocations.remove(observer);}
     public boolean ensureTrusted(String id,String value,String name)throws IOException{
+        return ensureTrusted(id,value,name,false);
+    }
+    public boolean ensureTrusted(String id,String value,String name,boolean scanned)throws IOException{
         if(isTrusted(id,value))return true;
         if(!pairingGate.tryLock())throw new TrustException("已有设备正在核对身份，请完成后重试");
-        try{return confirmTrust(id,value,name);}finally{pairingGate.unlock();}
+        try{return confirmTrust(id,value,name,scanned);}finally{pairingGate.unlock();}
     }
-    private boolean confirmTrust(String id,String value,String name)throws IOException{
+    private boolean confirmTrust(String id,String value,String name,boolean scanned)throws IOException{
         int version;synchronized(this){version=revision;}
         if(Protocol.normalizeDeviceId(id)==null||!validFingerprint(value))throw new IOException("对方安全身份无效");
         String previous=trustedFingerprint(id);
         if(previous!=null){if(!previous.equals(value))throw new TrustException("对方设备证书已变化，已停止连接。请先核对身份并清除旧信任");return true;}
-        if(confirmation==null||!confirmation.confirm(name,pairCode(fingerprint,value)))return false;
-        synchronized(this){if(version!=revision)throw new TrustException("配对期间网络或信任已变化，请重新操作");if(trusted.containsKey(id)&&!value.equals(trusted.getProperty(id)))throw new TrustException("配对期间设备身份发生变化");Properties next=new Properties();next.putAll(trusted);next.setProperty(id,value);saveTrusted(next);}
+        if(confirmation==null||!confirmation.confirm(name,(scanned?"QR\n":"")+pairCode(fingerprint,value)))return false;
+        trustScanned(id,value,version);
         return true;
+    }
+    public synchronized int checkScannedIdentity(String id,String value)throws IOException {
+        if(!Objects.equals(Protocol.normalizeDeviceId(id),id)||id==null||!validFingerprint(value))throw new TrustException("连接码身份无效");
+        String previous=trustedFingerprint(id);
+        if(previous!=null&&!previous.equals(value))throw new TrustException("该设备证书指纹与已保存记录冲突，已阻止覆盖");
+        return revision;
+    }
+    synchronized void trustScanned(String id,String value,int version)throws IOException {
+        checkScannedIdentity(id,value);
+        if(version!=revision)throw new TrustException("配对期间网络或信任已变化，请重新操作");
+        Properties next=new Properties();next.putAll(trusted);next.setProperty(id,value);saveTrusted(next);
     }
     public String forget(String id)throws IOException{String value;synchronized(this){revision++;value=trusted.getProperty(id);Properties next=new Properties();next.putAll(trusted);next.remove(id);saveTrusted(next);}if(value!=null)for(java.util.function.Consumer<String> observer:revocations)observer.accept(value);return value;}
     public synchronized void cancelConfirmations(){revision++;}

@@ -15,6 +15,37 @@ import static org.feiqlight.android.ChatService.checkTransfer;
 final class SendPreparationQueue {
     private final ChatService service;
     private final ArrayDeque<ChatService.QueuedTransfer> queued;
+    static final class Preparation {
+        final String id=UUID.randomUUID().toString(),peer,title;
+        final LanNode node;final LanNode.Peer target;final int epoch,items;
+        final boolean trusted;
+        final LanNode.Message reply;
+        volatile LanNode.Transfer task;
+        volatile boolean canceled;
+        String state="本地准备中 · 尚未发送";
+        Preparation(ChatService service,LanNode.Peer target,String title,int items){this.peer=target.id();this.target=target;this.title=title;this.items=items;this.node=service.node;this.epoch=node==null?0:node.transportEpoch();this.trusted=node!=null&&node.isPeerTrusted(target);this.reply=service.replyTarget(peer);}
+    }
+    private final List<Preparation> preparing=new java.util.concurrent.CopyOnWriteArrayList<>();
+    List<Preparation> forPeer(String peer){List<Preparation> result=new ArrayList<>();for(Preparation item:preparing)if(item.peer.equals(peer)&&!item.canceled)result.add(item);return result;}
+    private Preparation begin(LanNode.Peer target,String title,int count){
+        if(preparing.stream().filter(item->item.peer.equals(target.id())).count()>=100){service.showError("此会话准备中的批次已达 100 批，请稍后再发送");return null;}
+        if(preparing.stream().mapToLong(item->item.items).sum()+count>SendFiles.limit(service.getSharedPreferences("settings",0),"pending_file_limit",10000)){service.showError("本地准备队列已达待处理文件上限");return null;}
+        Preparation item=new Preparation(service,target,title,count);preparing.add(item);service.preparationAdded(target.id());return item;
+    }
+    void validate(Preparation item)throws IOException {
+        if(item.canceled||service.node!=item.node||item.node==null||item.node.transportEpoch()!=item.epoch||item.trusted&&!item.node.isPeerTrusted(item.target))throw new IOException("连接或设备身份已变化，未提交的文件请重新发送");
+    }
+    private void finish(Preparation item){service.queue(()->service.main.post(()->{preparing.remove(item);service.changed();}));}
+    void cancel(String id){
+        Preparation item=preparing.stream().filter(value->value.id.equals(id)).findFirst().orElse(null);if(item==null||item.canceled)return;
+        item.canceled=true;if(item.task!=null)item.task.close();
+        for(ChatService.QueuedTransfer entry:new ArrayList<>(queued))if(entry.preparation==item){queued.remove(entry);entry.cleanup.run();}
+        service.changed();
+    }
+    void cancelPeer(String peer){for(Preparation item:preparing)if(item.peer.equals(peer))cancel(item.id);}
+    void cancelActive(){for(Preparation item:preparing)if(item.task!=null)cancel(item.id);}
+    private void state(LanNode.Transfer task,String value){for(Preparation item:preparing)if(item.task==task&&!item.canceled)item.state=value;}
+    private void stage(LanNode.Transfer task,String value){service.main.post(()->{if(!service.stopped&&service.transfer==task&&!task.isCancelled()){state(task,value);service.transferStatus=value;service.changed();}});}
 
     SendPreparationQueue(ChatService service,ArrayDeque<ChatService.QueuedTransfer> queued) {
         this.service=service;
@@ -22,12 +53,15 @@ final class SendPreparationQueue {
     }
 
     boolean enqueue(Runnable start,Runnable cleanup) {
-        if(queued.size()>=100) {
+        return enqueue(start,cleanup,null);
+    }
+    boolean enqueue(Runnable start,Runnable cleanup,Preparation preparation) {
+        if(preparation==null&&queued.size()>=100) {
             cleanup.run();
             service.showError("排队任务已达100项，请先处理已有任务");
             return false;
         }
-        queued.addLast(new ChatService.QueuedTransfer(start,cleanup));
+        queued.addLast(new ChatService.QueuedTransfer(start,cleanup,preparation));
         service.changed();
         return true;
     }
@@ -77,13 +111,16 @@ final class SendPreparationQueue {
         return sendFiles(peer,Collections.singletonList(uri),keyboardMime,finished);
     }
     void sendFiles(LanNode.Peer peer,List<Uri> uris) { sendFiles(peer,uris,null,()->{}); }
-    void sendFolder(LanNode.Peer peer,Uri tree){sendBatch(peer,()->SendFiles.folder(service,tree,SendFiles.batchLimit(service)));}
-    private interface BatchSource {List<SendFiles.Entry> read()throws IOException;}
+    void sendFolder(LanNode.Peer peer,Uri tree){sendBatch(peer,task->SendFiles.folder(service,tree,SendFiles.batchLimit(service),task));}
+    private interface BatchSource {List<SendFiles.Entry> read(LanNode.Transfer task)throws IOException;}
     private void sendBatch(LanNode.Peer peer,BatchSource source){
+        Preparation preparation=begin(peer,"发送文件夹",1);if(preparation==null)return;
         service.transferJob(task->{
             LanNode current=service.requireNode();
+            stage(task,"等待设备身份验证");
             current.verifyPeer(peer,task);
-            List<SendFiles.Entry> entries=source.read();
+            if(task.preparation!=null){task.preparation.stage("正在展开文件夹");task.preparation.update(0);}
+            List<SendFiles.Entry> entries=source.read(task);checkTransfer(task);validate(preparation);
             current.checkOfferCapacity(entries.size());
             preflightCopies(entries.stream().map(e->e.uri).collect(java.util.stream.Collectors.toList()),task);
             int sent=0;
@@ -102,8 +139,9 @@ final class SendPreparationQueue {
                         }
                         relatives.put(copy.getCanonicalPath(),entry.relative);
                     }
-                    current.awaitSendSlot(task);
-                    current.sendFiles(peer,copies,relatives);
+                    stage(task,"等待批量确认空位");current.awaitSendSlot(task);
+                    current.sendFiles(peer,copies,relatives,task,sent==0?preparation.reply:null);
+                    service.main.post(()->service.clearReply(peer.id(),preparation.reply));
                     published=true;
                     sent+=copies.size();
                     final int done=sent;
@@ -115,17 +153,19 @@ final class SendPreparationQueue {
                     });
                 }finally{if(!published)for(File copy:copies){Files.deleteIfExists(copy.toPath());Files.deleteIfExists(copy.getParentFile().toPath());}}
             }
-        },()->{},"全部文件邀请已发送，接收状态见各文件","已取消，已发邀请保留",true);
+        },()->finish(preparation),"全部文件邀请已发送，接收状态见各文件","已取消，已发邀请保留",true,preparation);
     }
     private boolean sendFiles(LanNode.Peer peer,List<Uri> uris,String keyboardMime,Runnable finished) {
         int limit=SendFiles.batchLimit(service);
         if(uris==null||uris.isEmpty()||uris.size()>limit) { finished.run();service.showError("每批请选择 1–"+limit+" 个文件，可在设置中调整");return false; }
         List<Uri> batch=new ArrayList<>(new LinkedHashSet<>(uris));
+        Preparation preparation=begin(peer,"准备发送 "+batch.size()+" 个文件",batch.size());if(preparation==null){finished.run();return false;}
         return service.transferJob(task->{
             LanNode current=service.requireNode();
             current.checkOfferCapacity(batch.size());
             List<File> staged=new ArrayList<>();
             int published=0;
+            stage(task,"等待设备身份验证");
             current.verifyPeer(peer,task);
             if(keyboardMime==null){
                 List<LanNode.Source> direct=new ArrayList<>();
@@ -141,8 +181,9 @@ final class SendPreparationQueue {
                     for(int start=0;start<direct.size();
                     start+=20){
                         checkTransfer(task);
-                        current.awaitSendSlot(task);
-                        current.sendSources(peer,direct.subList(start,Math.min(start+20,direct.size())));
+                        stage(task,"等待批量确认空位");current.awaitSendSlot(task);
+                        current.sendSources(peer,direct.subList(start,Math.min(start+20,direct.size())),task,start==0?preparation.reply:null);
+                        service.main.post(()->service.clearReply(peer.id(),preparation.reply));
                     }
                     return;
                 }
@@ -152,7 +193,7 @@ final class SendPreparationQueue {
             try {
                 for(Uri uri:batch) {
                     int index=staged.size()+1;
-                    service.main.post(()->{if(!service.stopped&&service.transfer==task&&!task.isCancelled()){service.transferStatus="正在准备发送文件 "+index+" / "+batch.size();service.changed();}});
+                    service.main.post(()->{if(!service.stopped&&service.transfer==task&&!task.isCancelled()){service.transferStatus="正在准备发送文件 "+index+" / "+batch.size();state(task,service.transferStatus);service.changed();}});
                     if(task.isCancelled()) throw new IOException("已取消发送");
                     if(uri==null||!"content".equals(uri.getScheme())) throw new IOException("请选择系统文件选择器授权的文件");
                     String name="文件"; long declared=-1;
@@ -195,6 +236,7 @@ final class SendPreparationQueue {
                     Consumer<Long> copying=bytes->service.main.post(()->{if(!service.stopped&&service.transfer==task&&!task.isCancelled()){
                         service.transferStatus="本地准备 "+index+" / "+batch.size()+" · "+displayName+" · "+String.format(Locale.ROOT,"%.1f MiB",
                             bytes/1048576.0)+(declaredSize>0?" / "+String.format(Locale.ROOT,"%.1f MiB",declaredSize/1048576.0):"")+"（尚未发送）";
+                        state(task,service.transferStatus);
                         service.changed();
                     }});
                         // 不信任提供方上报大小：未知/错误大小同样在每次写入前受剩余容量限制。
@@ -209,9 +251,10 @@ final class SendPreparationQueue {
             for(int offset=0;offset<staged.size();
             offset+=20){
                 checkTransfer(task);
-                current.awaitSendSlot(task);
+                stage(task,"等待批量确认空位");current.awaitSendSlot(task);
                 int end=Math.min(offset+20,staged.size());
-                current.sendMessage(peer,"",staged.subList(offset,end));
+                current.sendFiles(peer,staged.subList(offset,end),Collections.emptyMap(),task,offset==0?preparation.reply:null);
+                service.main.post(()->service.clearReply(peer.id(),preparation.reply));
                 published=end;
             }
             } finally {
@@ -222,6 +265,6 @@ final class SendPreparationQueue {
                     if(cleanupFailure!=null)throw cleanupFailure;
                 }
             }
-        },finished,"","已取消，已发邀请保留；未发文件需重新选择",keyboardMime==null);
+        },()->{finish(preparation);finished.run();},"","已取消，已发邀请保留；未发文件需重新选择",keyboardMime==null,preparation);
     }
 }

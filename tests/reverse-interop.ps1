@@ -17,7 +17,7 @@ $sources=@(Get-ChildItem -LiteralPath "$root/src" -Filter '*.cs' | ForEach-Objec
 & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /utf8output /warn:4 /warnaserror+ /target:exe /main:ReverseInterop /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll /r:System.Web.Extensions.dll "/out:$out\ReverseInterop.exe" @sources "$root\tests\ReverseInterop.cs"
 if($LASTEXITCODE -ne 0){throw 'Windows 回连互通编译失败'}
 $core=@(Get-ChildItem -LiteralPath "$root/android/app/src/main/java/org/feiqlight/android/core" -Filter '*.java' | ForEach-Object FullName)
-& "$JavaHome/bin/javac.exe" -encoding UTF-8 -d $out @core "$root/tests/ReverseInterop.java"
+& "$JavaHome/bin/javac.exe" -encoding UTF-8 -sourcepath "$root/android/app/src/main/java" -d $out @core "$root/tests/ReverseInterop.java"
 if($LASTEXITCODE -ne 0){throw 'Android 回连互通编译失败'}
 Add-Type -Path "$PSScriptRoot/LoopbackPorts.cs"
 $a=[FeiqLight.Tests.LoopbackPorts]::WithTools(24000)

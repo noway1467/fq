@@ -392,6 +392,12 @@
     }
   ],
   "packetCases": [
+    {"name":"引用合法","op":"reply","input":"FQREPLY=1234567890abcdef1234567890abcdef:19\u0000","expected":{"body":"正文","deviceId":"1234567890abcdef1234567890abcdef","packet":19}},
+    {"name":"引用扩展混排与最大消息号","op":"reply","input":"FQAV=default\u0000FQREPLY=1234567890abcdef1234567890abcdef:9223372036854775807\u0000FQID=1234567890abcdef1234567890abcdef\u0000","expected":{"body":"正文","deviceId":"1234567890abcdef1234567890abcdef","packet":9223372036854775807}},
+    {"name":"引用全零设备忽略","op":"reply","input":"FQREPLY=00000000000000000000000000000000:2\u0000","expected":{"body":"正文","deviceId":null,"packet":0}},
+    {"name":"引用负消息号忽略","op":"reply","input":"FQREPLY=1234567890abcdef1234567890abcdef:-1\u0000","expected":{"body":"正文","deviceId":null,"packet":0}},
+    {"name":"引用空白消息号忽略","op":"reply","input":"FQREPLY=1234567890abcdef1234567890abcdef: 1\u0000","expected":{"body":"正文","deviceId":null,"packet":0}},
+    {"name":"引用溢出忽略","op":"reply","input":"FQREPLY=1234567890abcdef1234567890abcdef:9223372036854775808\u0000","expected":{"body":"正文","deviceId":null,"packet":0}},
     {
       "name": "中文及组合表情往返",
       "op": "encode",
@@ -882,6 +888,18 @@
     }
   ],
   "wireValidationCases": [
+    { "name": "整包取消兼容", "op": "cancel", "input": "cancel:1", "expected": { "packet": 1, "fileId": null } },
+    { "name": "单文件取消零编号", "op": "cancel", "input": "cancel:123:0", "expected": { "packet": 123, "fileId": 0 } },
+    { "name": "单文件取消最大编号", "op": "cancel", "input": "cancel:9223372036854775807:2147483647", "expected": { "packet": 9223372036854775807, "fileId": 2147483647 } },
+    { "name": "取消零消息号", "op": "cancel", "input": "cancel:0:0", "expected": null },
+    { "name": "取消负文件号", "op": "cancel", "input": "cancel:1:-1", "expected": null },
+    { "name": "取消带符号文件号", "op": "cancel", "input": "cancel:1:+1", "expected": null },
+    { "name": "取消文件号空白", "op": "cancel", "input": "cancel:1: 1", "expected": null },
+    { "name": "取消文件号非数字", "op": "cancel", "input": "cancel:1:a", "expected": null },
+    { "name": "取消文件号溢出", "op": "cancel", "input": "cancel:1:2147483648", "expected": null },
+    { "name": "取消消息号溢出", "op": "cancel", "input": "cancel:9223372036854775808:0", "expected": null },
+    { "name": "取消多余字段", "op": "cancel", "input": "cancel:1:0:2", "expected": null },
+    { "name": "取消缺少文件号", "op": "cancel", "input": "cancel:1:", "expected": null },
     {
       "name": "非规范头像 builtin:01",
       "op": "avatar",

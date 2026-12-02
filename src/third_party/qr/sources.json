@@ -1,0 +1,516 @@
+{
+  "zxing": {
+    "commit": "7777b180d8e878133b5018bd62fa05277a22a5a9",
+    "files": [
+      {
+        "path": "BarcodeFormat.java",
+        "sha256": "60ce1aeaa312e4a796fb9a099218999f0ddd0f0e39a188fced3af8650db71f41"
+      },
+      {
+        "path": "Binarizer.java",
+        "sha256": "dbd12c3af0962ba2eca1f1231a91f63a039e47228e3aab647dcf44dbbfe26ecc"
+      },
+      {
+        "path": "BinaryBitmap.java",
+        "sha256": "7dc4dd3674270da6436f10a50ef048da4fa18265e523cfa8cb72cdda081b2b8d"
+      },
+      {
+        "path": "ChecksumException.java",
+        "sha256": "cc217e6667220612c29ce84dbf339e1ab0abbae022ef305c487f07a4ea01d66c"
+      },
+      {
+        "path": "DecodeHintType.java",
+        "sha256": "7b83b2b6ce3d3c4cacb892ae7a3cf4e607b90d30fd52eeee08bc814a40dea455"
+      },
+      {
+        "path": "EncodeHintType.java",
+        "sha256": "f0a4a607039abebec0bd5a88d61bbd5a17762b4abebe845753be93728a696ee1"
+      },
+      {
+        "path": "FormatException.java",
+        "sha256": "3c0549800bbc60b08c5a685c5df80958031f53e0d4f6cf666f3ce065165f5d0d"
+      },
+      {
+        "path": "InvertedLuminanceSource.java",
+        "sha256": "1c787ab30348dfd0954631866993c57afdb060c1cbafb54263841262c1ec81db"
+      },
+      {
+        "path": "LuminanceSource.java",
+        "sha256": "98a7274dff824c786358cf1e1ae22bc71f80995c10da41d1781d21854b423dcd"
+      },
+      {
+        "path": "NotFoundException.java",
+        "sha256": "6e0367a10bed243d2d92c44092c00f693ea1f8f4252645fc59fe508540adcfb7"
+      },
+      {
+        "path": "PlanarYUVLuminanceSource.java",
+        "sha256": "631a01ec35b4ecb189e7fc176d49b3f1e88322e7d012d9a413b76503c63b8f49"
+      },
+      {
+        "path": "Reader.java",
+        "sha256": "e274b3165d5012176209b6e7a1cac031400136bdee9dde76c58bcb169ea97090"
+      },
+      {
+        "path": "ReaderException.java",
+        "sha256": "b4b275431ecd739714ff65a99e4fa735f9937abefc3d79776058ba9fa2093e53"
+      },
+      {
+        "path": "Result.java",
+        "sha256": "b94e7b9477ea13719d8e968ed03946d6f4d7ced49393668605bb242b07d4f1d7"
+      },
+      {
+        "path": "ResultMetadataType.java",
+        "sha256": "3ea323793b6ea44a98b7c441c592859f6d9b1186ae6431f804c065367eb186e6"
+      },
+      {
+        "path": "ResultPoint.java",
+        "sha256": "39e9de763392fec845de7b09a789c9b901e9a94cfa71a0a3c60a160eb68e4526"
+      },
+      {
+        "path": "ResultPointCallback.java",
+        "sha256": "9b30d8aa9554e820629826055ce7f4d9ccbd7b766c22c87e97403685bb44a198"
+      },
+      {
+        "path": "Writer.java",
+        "sha256": "254c7eb0bc4727f2110cce67d19ea6c3de99d7e65fa2d9b63e55191a71e15049"
+      },
+      {
+        "path": "WriterException.java",
+        "sha256": "d1ad616c3cdaab3ec232c8126f9cede8cb2f0af5b7bb2a4f3b7f9e9de9e46d23"
+      },
+      {
+        "path": "common/BitArray.java",
+        "sha256": "9b7fd3939f551ef8ecad9521d8e342ac606519af9ea1cabf46311950217cae0f"
+      },
+      {
+        "path": "common/BitMatrix.java",
+        "sha256": "db71a0f17a610a84beef6baea2d39a575a961abcbc2a5ac4e58fb4a0470221b6"
+      },
+      {
+        "path": "common/BitSource.java",
+        "sha256": "a8996fd79b26b24e376d1394edeeee9ee8ce2698fe2a3bc2beed2f930e4cebb2"
+      },
+      {
+        "path": "common/CharacterSetECI.java",
+        "sha256": "5f2e9f8b039362cb3f741da129076470cc6b802e9010b615e77feff51ebee72a"
+      },
+      {
+        "path": "common/DecoderResult.java",
+        "sha256": "a60d9316da1ebeb4fa5b697b828e05aa67bb5df0fdaa74f57e828d290e2fb59a"
+      },
+      {
+        "path": "common/DefaultGridSampler.java",
+        "sha256": "dca98a1aa00e7b9038874d3eddadc80c22670c4ad855e75f93515f6bfcce0c29"
+      },
+      {
+        "path": "common/DetectorResult.java",
+        "sha256": "1f1e013596d6a8217c8567f8530a3451b1a0e8bb0c15b0cd28e52539ddcda72a"
+      },
+      {
+        "path": "common/ECIEncoderSet.java",
+        "sha256": "36cdd6f5b6ac872bc04b8d45d3ceacb8361a01b689f8d75b76e15b45263c6bb9"
+      },
+      {
+        "path": "common/GlobalHistogramBinarizer.java",
+        "sha256": "1b11cd505a19811b55434a60208df7f1785190f148316deedf1c0afae34d6911"
+      },
+      {
+        "path": "common/GridSampler.java",
+        "sha256": "4839efa564bbe72b62f996abc26546341f735967dc1de60a3c4578fa381c183b"
+      },
+      {
+        "path": "common/HybridBinarizer.java",
+        "sha256": "bc7a20ffe2b24ce04a5450afd9d8a6468eb2adf94d0f741a3e703bfccd6c6235"
+      },
+      {
+        "path": "common/PerspectiveTransform.java",
+        "sha256": "6e87c74f79a66a05411682995acf2c9ff32f0aea8b7cd01c292f822777c3e783"
+      },
+      {
+        "path": "common/StringUtils.java",
+        "sha256": "c605f0136a8db380cfe768fc084f29734e296bf554a84db40f6e0f192b18756f"
+      },
+      {
+        "path": "common/detector/MathUtils.java",
+        "sha256": "66ca67b7e8bad43298053712233cf1a76d7a34fbb50d86d0808bfbf394a2cb28"
+      },
+      {
+        "path": "common/reedsolomon/GenericGF.java",
+        "sha256": "d935dbd5813f584f0bf0f6f599b7a95cfd9c0f29e180642ec56355b5a61f25a5"
+      },
+      {
+        "path": "common/reedsolomon/GenericGFPoly.java",
+        "sha256": "dfbe7ece83b44476e63b528ea2c6cdcbfe6733a9609c09cb75b6b3a4df5288a4"
+      },
+      {
+        "path": "common/reedsolomon/ReedSolomonDecoder.java",
+        "sha256": "5e45dc7e3042b43cbf4edce17dbad00575210689f9b819f2dd5a7579747cb00e"
+      },
+      {
+        "path": "common/reedsolomon/ReedSolomonEncoder.java",
+        "sha256": "37c84a7766c0bf2d6a1097b3672e5caf24c9ac7f46a6c1facf92e191304b5aab"
+      },
+      {
+        "path": "common/reedsolomon/ReedSolomonException.java",
+        "sha256": "4d5678ed280fb0607b71e47f8944742ec9d5a0f1983c4f8a08699bea40683378"
+      },
+      {
+        "path": "qrcode/QRCodeReader.java",
+        "sha256": "6cbfaf65f0481693fb7af7a759f903fe3200fed635e4fc9ee1758af3ee799d05"
+      },
+      {
+        "path": "qrcode/QRCodeWriter.java",
+        "sha256": "39b56858de5e86c5c3375ff45b322683eb5a57c942dcdf2d5a23fb625adedbaf"
+      },
+      {
+        "path": "qrcode/decoder/BitMatrixParser.java",
+        "sha256": "1e36283bb392d66dc1090dd3fbd334606450db75d0b3aa755fe01d980cba9f62"
+      },
+      {
+        "path": "qrcode/decoder/DataBlock.java",
+        "sha256": "104d9af9ddd42c4bfe0bf2412f4bc090fa125980cd115a15cb4cd9bdc30f90ec"
+      },
+      {
+        "path": "qrcode/decoder/DataMask.java",
+        "sha256": "6d78485f3e523840907d900d094af3dfa37250d78fa94c38aa5078e39ac72e1c"
+      },
+      {
+        "path": "qrcode/decoder/DecodedBitStreamParser.java",
+        "sha256": "36ab239c6c0a68b72d7d9a50d8b728977ef87a0f1a4eee3a2d21d7e01f5d1596"
+      },
+      {
+        "path": "qrcode/decoder/Decoder.java",
+        "sha256": "00b7637d18fce6291d6d8dd443404c01151e321606e8ec0cf3c7eacaafdb0914"
+      },
+      {
+        "path": "qrcode/decoder/ErrorCorrectionLevel.java",
+        "sha256": "eaaf4b86041a77c53c3d9a2b3c8e70e33cb98e529fff44a5fe6257e7c27912ae"
+      },
+      {
+        "path": "qrcode/decoder/FormatInformation.java",
+        "sha256": "f3f0ccf03250b41787a6cceaabe0121c47175b60e52bbbc6502ea5f20db72dda"
+      },
+      {
+        "path": "qrcode/decoder/Mode.java",
+        "sha256": "05ccf6ef212a5ebab33131cf8ab6eca853e34298eca48820bb11459ae6ffae3c"
+      },
+      {
+        "path": "qrcode/decoder/QRCodeDecoderMetaData.java",
+        "sha256": "bdaa6cce6762346cbf7b103ee94e5bb65a56e29c9acbdd43ac70519ac9c9585c"
+      },
+      {
+        "path": "qrcode/decoder/Version.java",
+        "sha256": "99e9583f160fd7bac81e8695eb3a4e45b891a9a52824d71ce263c27d9ad5c6f2"
+      },
+      {
+        "path": "qrcode/detector/AlignmentPattern.java",
+        "sha256": "750b8d9ac5b1b8ab1f32ed784a13382f0545b51aa24a98bb738f3c2ddda5a727"
+      },
+      {
+        "path": "qrcode/detector/AlignmentPatternFinder.java",
+        "sha256": "08db9e2745ea4faea2110107649a95a9a00b9ee9da91c2083890b0bcaba4e118"
+      },
+      {
+        "path": "qrcode/detector/Detector.java",
+        "sha256": "60d2d7a4d459d2e2c59379f05108c6e72e82d74bed751b7c7abf40345fd01b3a"
+      },
+      {
+        "path": "qrcode/detector/FinderPattern.java",
+        "sha256": "65a93d3c2780524145cb4d1c60eb671a4f300ac0f4def88a4a700213579ed4d9"
+      },
+      {
+        "path": "qrcode/detector/FinderPatternFinder.java",
+        "sha256": "88617ea3b4f9dc49d2b959f4de5cb2d37804c46c18fc0795d25d65c551094102"
+      },
+      {
+        "path": "qrcode/detector/FinderPatternInfo.java",
+        "sha256": "9dfa3a88f36a69f8619f7549e2716d74462a3064754ba01f7753417021fa2cd9"
+      },
+      {
+        "path": "qrcode/encoder/BlockPair.java",
+        "sha256": "192a4e358f83a049874ae8e46f04f28a4843885c23f8a2829f3dffdb98cd1045"
+      },
+      {
+        "path": "qrcode/encoder/ByteMatrix.java",
+        "sha256": "6a7e2c2be08fc2855f458fc069274db6f5c0aa1be4edd31f357a164ec388940a"
+      },
+      {
+        "path": "qrcode/encoder/Encoder.java",
+        "sha256": "5e72930fb67acc83a254ce118f593a1f02a3b962605fe2e502244e4042d41fe9"
+      },
+      {
+        "path": "qrcode/encoder/MaskUtil.java",
+        "sha256": "103db6e72d9978eb356f4945900a6cb0332a7330943653d02e8b28e100ef25ce"
+      },
+      {
+        "path": "qrcode/encoder/MatrixUtil.java",
+        "sha256": "d4b9cd44395b63d5d1a938788a532b51659e9192cfc8663deb3f1890cb5966fc"
+      },
+      {
+        "path": "qrcode/encoder/MinimalEncoder.java",
+        "sha256": "bd7a9cef06de2f2e3367782ed341e3fb5c169f085b98985813e084faf9bf4824"
+      },
+      {
+        "path": "qrcode/encoder/QRCode.java",
+        "sha256": "0203518f0d82a792d473419560b919f2210c9a437dd10dca9526d18e4f003d07"
+      }
+    ]
+  },
+  "zxingnet": {
+    "commit": "e701eec9ab19807a0f5b671ce632db659f8a3a13",
+    "files": [
+      {
+        "path": "BarcodeFormat.cs",
+        "sha256": "a05b873988f5360e11699ee411faf33b2e5256e718cadc7b8a8445f6e3332aef"
+      },
+      {
+        "path": "BaseLuminanceSource.cs",
+        "sha256": "21eb92e24cf1fccc8807b4ba077307ee5ae5d86fa135264f6cf650338eb9e962"
+      },
+      {
+        "path": "Binarizer.cs",
+        "sha256": "133a5801d3e2177207aca8b87b131473e49f20fa0c8239b18ce5d03c2d246241"
+      },
+      {
+        "path": "BinaryBitmap.cs",
+        "sha256": "0064863270a93c40a4192e7441cdb3897c9502c5aa52e56da4360db58a387d0e"
+      },
+      {
+        "path": "DecodeHintType.cs",
+        "sha256": "9b9f1171baebe8f3b154251c556383c372f269efa7760e44a614f87850703488"
+      },
+      {
+        "path": "Dimension.cs",
+        "sha256": "25d43496334ed4776d39b6356c91c43a682cf8dd2062f1f479ba1533f9ef2148"
+      },
+      {
+        "path": "EncodeHintType.cs",
+        "sha256": "e811f6aa04126486fd188b2abddd50292dedf825c0886fd21f47ac515dc294e8"
+      },
+      {
+        "path": "FormatException.cs",
+        "sha256": "9b27014d95fdc7b40cff240c615e126104e89ded6a70e3e5e3c2d4b60977d94a"
+      },
+      {
+        "path": "InvertedLuminanceSource.cs",
+        "sha256": "6a68ea436fb25cc6bf087f9c0d1815ecf3302357588b912fe2586cdf679299a6"
+      },
+      {
+        "path": "LuminanceSource.cs",
+        "sha256": "c5a06c5ba05ec89aa62a0d83d86274cf2b62e3cd9c425914c1015a3ffa06886e"
+      },
+      {
+        "path": "RGBLuminanceSource.cs",
+        "sha256": "6c72912bef37cdbcf1c8cf0a583d60e9149cd3cfb592c008b221dbaa4828da6e"
+      },
+      {
+        "path": "Reader.cs",
+        "sha256": "294d144ea2a0545d1a1822596863ec80594153aa3b31abc29cfb3d728e1c161f"
+      },
+      {
+        "path": "ReaderException.cs",
+        "sha256": "dee5753d93aa2ac51c1f7d8b976916d2c73198e42bbf4443edadb6baf86cecf2"
+      },
+      {
+        "path": "Result.cs",
+        "sha256": "3d402707ba65bf4d786454ef9c4987adbe7dc0b948fe15c379e971508b046fbd"
+      },
+      {
+        "path": "ResultMetadataType.cs",
+        "sha256": "5fee8bcb58ce8a26fe92423eafa6facd2b1324618ec156c78e0803a34fbc8d2a"
+      },
+      {
+        "path": "ResultPoint.cs",
+        "sha256": "967cd7aecb0746f44409e4741b1444ef1c1052e4140f8e6bdaf8f417f13ab902"
+      },
+      {
+        "path": "ResultPointCallback.cs",
+        "sha256": "01bfc25405a01ecd1c7b71c07559fc9921ecf6eb5bd39c89089d8686442e4dfa"
+      },
+      {
+        "path": "Writer.cs",
+        "sha256": "0aef9056af4e30e681cf49ccb0d60522de8e654c3e911eed5293f1f74e00883c"
+      },
+      {
+        "path": "WriterException.cs",
+        "sha256": "fc2bc9d5e3acb02bdeec152221f6018b37e51959bd58b19d3bc6bc192e9fffa9"
+      },
+      {
+        "path": "common/BitArray.cs",
+        "sha256": "8d462efbe07fefb5c2f74d5a777df5645c5ac9d5c6cd2dc37c2d7fb81f5815ad"
+      },
+      {
+        "path": "common/BitMatrix.cs",
+        "sha256": "fa3819d2e74bfffce0572fb8bb92637ca6de6060b909a4bbb8cddbee2e8a4274"
+      },
+      {
+        "path": "common/BitSource.cs",
+        "sha256": "773a73ada7d590e1af9fa14a4a2229912d6e8038952c0b508b7c273e80bcf8e4"
+      },
+      {
+        "path": "common/CharacterSetECI.cs",
+        "sha256": "e74d5759e2a87ae93cb8a9725722ad6bc16d4e578ae137157ce34d890d322762"
+      },
+      {
+        "path": "common/DecoderResult.cs",
+        "sha256": "b681bfe043b1e8d6acd15155d7778fea236fdf3e8741be1c34bfd2a57c0435cc"
+      },
+      {
+        "path": "common/DefaultGridSampler.cs",
+        "sha256": "d6f20c53b6c669da323e92bd04e06707b5546a38f53b123554fa6c578ad8ad99"
+      },
+      {
+        "path": "common/DetectorResult.cs",
+        "sha256": "a2eb091ab1363488a020472c47fd40df34fef86a0f66965529289eb19e0137c6"
+      },
+      {
+        "path": "common/ECI.cs",
+        "sha256": "3bfc8400a13c5b8ba46510052f3d797ce8c28bbf07036fdf98d85bc3caab9624"
+      },
+      {
+        "path": "common/ECIEncoderSet.cs",
+        "sha256": "2213d440f755ce97e1d887d064147e70298b4f11b222e90d849e0f4ce6a408f3"
+      },
+      {
+        "path": "common/GlobalHistogramBinarizer.cs",
+        "sha256": "15ccaf42077564e78bfc20e8612bb87c708adf091bf9557e4a3e4233211ba111"
+      },
+      {
+        "path": "common/GridSampler.cs",
+        "sha256": "6353c356df69c6c8268b8de18c0debc0ce1bd45f1a4cfd4dcfab4445ae227fbf"
+      },
+      {
+        "path": "common/HybridBinarizer.cs",
+        "sha256": "1fb343dee612074ce9d7835b99caeef05a00115692188629ee941d183381c80f"
+      },
+      {
+        "path": "common/PerspectiveTransform.cs",
+        "sha256": "aa88d72f54dc5e06e1e4bb5dd8cf0abe512e389c0a0c2ccbf5bf6a37c5d1e4e5"
+      },
+      {
+        "path": "common/StringUtils.cs",
+        "sha256": "ec7aacbb37fc5ebbc724e3a8bfb0bc233dbf72e1ac97b94eff600b596610d67d"
+      },
+      {
+        "path": "common/detector/MathUtils.cs",
+        "sha256": "f1ee983cd53fe15e9f05a59c573327b0456daf6481339b645384d60bec7258f0"
+      },
+      {
+        "path": "common/reedsolomon/GenericGF.cs",
+        "sha256": "00ab128ec65de6e3cfcb905a545e677f503cf3055ca8371cd79be9c33fbfd059"
+      },
+      {
+        "path": "common/reedsolomon/GenericGFPoly.cs",
+        "sha256": "52be5b568a455733e266c8cca7aa768268e8363b07151f8b0c95b5c4e63f22bb"
+      },
+      {
+        "path": "common/reedsolomon/ReedSolomonDecoder.cs",
+        "sha256": "bb80cbb29cb2bf6f0b508b7b67d987522f5f1c49c42eabafcb3d69ca8c46ea59"
+      },
+      {
+        "path": "common/reedsolomon/ReedSolomonEncoder.cs",
+        "sha256": "ba638dceb0f7e395f4e75800e1c51c0defb4486ed937426e0a5ba5c908208075"
+      },
+      {
+        "path": "qrcode/QRCodeReader.cs",
+        "sha256": "5967a2149ddd31eeb688b571c5187096fcbc84f3a1de39973c9ad1754c6060ce"
+      },
+      {
+        "path": "qrcode/QRCodeWriter.cs",
+        "sha256": "8e29d91abe0a03044bd9aa53921c97e0d32118b3308578d425b1840811360de8"
+      },
+      {
+        "path": "qrcode/decoder/BitMatrixParser.cs",
+        "sha256": "2b7f29da556433d39e006b4d6d48cb2e99c1a2bba260c1c713527868fe80c9bc"
+      },
+      {
+        "path": "qrcode/decoder/DataBlock.cs",
+        "sha256": "2767e7fc729ac1935d3e3b3ab5e6fd3e7df821172102d9dd376caf4217bec6af"
+      },
+      {
+        "path": "qrcode/decoder/DataMask.cs",
+        "sha256": "e0d94bd6ae482ec829ff2dbd26060a1ab478c35e9dfc37664fdec283cebdaceb"
+      },
+      {
+        "path": "qrcode/decoder/DecodedBitStreamParser.cs",
+        "sha256": "662bb8c041a13511dbad05da8b656fc35a1543f9ab66beccea10033165674cf9"
+      },
+      {
+        "path": "qrcode/decoder/Decoder.cs",
+        "sha256": "32f057c71fa357e28342a174782ad02948547825fac1a03263c6e8e9f8ec820d"
+      },
+      {
+        "path": "qrcode/decoder/ErrorCorrectionLevel.cs",
+        "sha256": "b50caa1afd3f4cbba907eaa05d3f42116d9004ec3d596b8e2932869f752fdb13"
+      },
+      {
+        "path": "qrcode/decoder/FormatInformation.cs",
+        "sha256": "91263c5723ac3d108ea7d30ca48cd8953120b5617dbe93b2a5dc340c6dcd9705"
+      },
+      {
+        "path": "qrcode/decoder/Mode.cs",
+        "sha256": "8ce416fcba2c34d42e4ca71d32f158e4d47c56adae4612cb6e85217ab174f424"
+      },
+      {
+        "path": "qrcode/decoder/QRCodeDecoderMetaData.cs",
+        "sha256": "7cac8bed6a8f6a48a29029b74e98340885d1f8b90900a52ff42e0b8dacd52f40"
+      },
+      {
+        "path": "qrcode/decoder/Version.cs",
+        "sha256": "61afb5fe8b053e5f10bdbc650b83349b3ba3142bf5decaaab79bd8a73d99a6e7"
+      },
+      {
+        "path": "qrcode/detector/AlignmentPattern.cs",
+        "sha256": "a942c4f9cac9441beabcb51b1ac6003dfdb33ee210b4cf8eaf46a2bebb0b23c8"
+      },
+      {
+        "path": "qrcode/detector/AlignmentPatternFinder.cs",
+        "sha256": "d7e9a490a25ac0e2d38d43b60f798764765ca05543843b71d0ed2892dee01a46"
+      },
+      {
+        "path": "qrcode/detector/Detector.cs",
+        "sha256": "8084b85944b1a4d6a990c9549dc009793682ab5f3a8bab6f5ad1576e6f37156c"
+      },
+      {
+        "path": "qrcode/detector/FinderPattern.cs",
+        "sha256": "9adb06beb2d865566b77e9534d7ffcd6a3e1f27d1f9a4c1a3a610e9fbf933fa7"
+      },
+      {
+        "path": "qrcode/detector/FinderPatternFinder.cs",
+        "sha256": "235eeca315659a5b475b81a74b1785afe8599b667fb64e403da50f7c808b82fe"
+      },
+      {
+        "path": "qrcode/detector/FinderPatternInfo.cs",
+        "sha256": "9933a6ba30ad91ad897f3428ecfbc2dbc3e4f628c608d0bf2d2394a692fc442a"
+      },
+      {
+        "path": "qrcode/encoder/BlockPair.cs",
+        "sha256": "b419768210266f9ce323e600a5764b37908c0077f1af656cfe45babdf17bd1b7"
+      },
+      {
+        "path": "qrcode/encoder/ByteMatrix.cs",
+        "sha256": "c755f434de9ab0904799eef58d57f99fc63c74ab0ad0cc90e2d249ddf051085f"
+      },
+      {
+        "path": "qrcode/encoder/Encoder.cs",
+        "sha256": "19c1cea5af3094a4028d6cc88fd47c742635308aa158e30568a2e8caf0c0a520"
+      },
+      {
+        "path": "qrcode/encoder/MaskUtil.cs",
+        "sha256": "b4a6ee271ca9305cb7bcb8f98706b57932124c387c754904d0d3f7ab24a6a980"
+      },
+      {
+        "path": "qrcode/encoder/MatrixUtil.cs",
+        "sha256": "4a8498b74c86af57c1d7e27bd3f45ae6e61a63010030159327b81e739dc1f282"
+      },
+      {
+        "path": "qrcode/encoder/MinimalEncoder.cs",
+        "sha256": "3719a8016dc743bcc9702df9d07f4db7288bf546c2835c1ebacfecd2eae740fc"
+      },
+      {
+        "path": "qrcode/encoder/QRCode.cs",
+        "sha256": "baf8586b62fb640da2fa4322d4e6e739212f0f167a128c93a06bb357db43940e"
+      }
+    ]
+  }
+}

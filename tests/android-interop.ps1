@@ -17,11 +17,11 @@ if(!$logs.StartsWith([IO.Path]::GetFullPath((Join-Path $root 'build')).TrimEnd('
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 New-Item -ItemType Directory -Force -Path $logs | Out-Null
 $core = @(Get-ChildItem -LiteralPath "$root\android\app\src\main\java\org\feiqlight\android\core" -Filter '*.java' | ForEach-Object FullName)
-& $javac -encoding UTF-8 -d $out @core "$PSScriptRoot\AndroidInterop.java"
+& $javac -encoding UTF-8 -sourcepath "$root/android/app/src/main/java" -d $out @core "$PSScriptRoot\AndroidInterop.java"
 if ($LASTEXITCODE -ne 0) { throw '安卓通信核心编译失败' }
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $service = @(Get-ChildItem -LiteralPath "$root/src" -Filter 'LanService*.cs' -File | ForEach-Object FullName)
-& $csc /nologo /utf8output /target:exe /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "/out:$out\InteropHost.exe" "$root\src\Protocol.cs" "$root\src\Models.cs" "$root\src\MessageText.cs" "$root\src\RequestInput.cs" @service "$root\src\SecureIdentity.cs" "$root\src\LanNetwork.cs" "$root\src\SendBatch.cs" "$PSScriptRoot\AndroidInterop.cs"
+& $csc /nologo /utf8output /target:exe /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "/out:$out\InteropHost.exe" "$root\src\Protocol.cs" "$root\src\Models.cs" "$root\src\HistoryCompaction.cs" "$root\src\MessageText.cs" "$root\src\RequestInput.cs" "$root\src\PairingCode.cs" @service "$root\src\SecureIdentity.cs" "$root\src\LanNetwork.cs" "$root\src\SendBatch.cs" "$PSScriptRoot\AndroidInterop.cs"
 if ($LASTEXITCODE -ne 0) { throw '桌面互通测试入口编译失败' }
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('FeiqLight-interop-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $temp | Out-Null

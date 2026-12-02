@@ -103,7 +103,7 @@ public final class NetworkRecoveryTest {
                 local.receiveFile(remotePeer,offered.number,offered.files.get(0),destination,transfer,null);
                 assertTrue("安全文件接收未执行受限连接回退",route.retryChecks.get()>before);
                 assertNull("完成的单项任务不能继续持有可复用连接的取消权",field(transfer,"socket"));
-                Object channel=field(local,"idleFileConnection");assertNotNull("新端直连应保留有界批量连接",channel);
+                List<?> channels=(List<?>)field(local,"idleFileConnections");assertEquals("新端直连应保留一条可复用连接",1,channels.size());Object channel=channels.get(0);
                 Socket reusable=(Socket)field(channel,"raw");assertFalse("批量连接仍指向第一次源绑定 socket",route.bound.contains(reusable));
                 assertFalse(reusable.isClosed());transfer.close();assertFalse("关闭已完成任务不能取消下一件的连接",reusable.isClosed());
             }

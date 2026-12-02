@@ -20,9 +20,9 @@ $env:TEMP=$temporary; $env:TMP=$temporary; $env:TMPDIR=$temporary
 $env:JAVA_TOOL_OPTIONS='-Djava.io.tmpdir="'+$temporary+'"'
 if (!$JavaHome) { $JavaHome = 'C:/Program Files/Java/jdk-17' }
 $core = @(Get-ChildItem -LiteralPath "$root/android/app/src/main/java/org/feiqlight/android/core" -Filter '*.java' | ForEach-Object FullName)
-& "$JavaHome/bin/javac.exe" -encoding UTF-8 -d $temporary @core $javaTestSource
+& "$JavaHome/bin/javac.exe" -encoding UTF-8 -sourcepath "$root/android/app/src/main/java" -d $temporary @core $javaTestSource
 if ($LASTEXITCODE -ne 0) { throw 'Android 断点互通入口编译失败' }
-$sources = @('Protocol.cs','Models.cs','MessageText.cs','RequestInput.cs','SecureIdentity.cs','LanNetwork.cs','SendBatch.cs') | ForEach-Object { Join-Path "$root/src" $_ }
+$sources = @('Protocol.cs','Models.cs','HistoryCompaction.cs','MessageText.cs','RequestInput.cs','SecureIdentity.cs','LanNetwork.cs','SendBatch.cs') | ForEach-Object { Join-Path "$root/src" $_ }
 $sources += @(Get-ChildItem -LiteralPath "$root/src" -Filter 'LanService*.cs' -File | ForEach-Object FullName)
 & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /utf8output /warn:4 /warnaserror+ /target:exe /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "/out:$temporary/PartialInterop.exe" @sources $windowsTestSource
 if ($LASTEXITCODE -ne 0) { throw 'Windows 断点互通入口编译失败' }

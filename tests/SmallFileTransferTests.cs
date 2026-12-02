@@ -12,6 +12,9 @@ using System.Reflection;
 using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
+using Control = System.Windows.Forms.Control;
+using Application = System.Windows.Forms.Application;
+using WindowsFormsSynchronizationContext = System.Windows.Forms.WindowsFormsSynchronizationContext;
 using FeiqLight;
 
 namespace FeiqLight.Tests
@@ -21,6 +24,7 @@ namespace FeiqLight.Tests
         private const string AId="11111111111111111111111111111111",BId="22222222222222222222222222222222";
         private static int passed,failed;
         private static object Field(object value,string name) { return value.GetType().GetField(name,BindingFlags.Instance|BindingFlags.Public|BindingFlags.NonPublic).GetValue(value); }
+        private static object Idle(LanService node) { lock(Field(node,"gate"))return ((IEnumerable)Field(node,"idleFileConnections")).Cast<object>().FirstOrDefault(); }
         private static void Check(bool value,string reason) { if(!value)throw new Exception(reason); }
         private static void Wait(Func<bool> condition,string reason)
         {
@@ -112,11 +116,26 @@ namespace FeiqLight.Tests
         {
             try {test();passed++;Console.WriteLine("PASS "+name);}catch(Exception error){failed++;Console.WriteLine("FAIL "+name+"："+error);}
         }
+        [STAThread]
         public static int Main(string[] args)
         {
             Console.OutputEncoding=new UTF8Encoding(false);string root=Path.GetFullPath(args[0]);Directory.CreateDirectory(root);
             if(args.Length>1&&args[1]=="crash-writer") {CrashWriter(root);return 1;}
             string selected=args.Length>1?args[1]:"all";
+            if(selected=="all"||selected=="cancel-retry") {
+                Run("旧附件历史的缺失与空状态数组保留原号和完整元数据",()=>LegacyRetry(Path.Combine(root,"legacy-retry")));
+                foreach(bool automatic in new[]{false,true})foreach(bool textOnly in new[]{false,true}) {
+                    bool auto=automatic,body=textOnly;
+                    Run((auto?"自动":"手动")+"原号重试跨重启保留"+(body?"最后一件取消与正文":"单附件取消及剩余编号"),
+                        ()=>CancelledRetry(Path.Combine(root,"cancel-retry-"+auto+"-"+body),auto,body));
+                }
+            }
+            if(selected=="all"||selected=="m1") {
+                Run("同包单文件取消断流且保留其余四件与完成授权",()=>SingleFileCancellation(Path.Combine(root,"file-cancel")));
+                Run("零偏移免重读、续传全量校验与坏断点清理",()=>StreamingHash(Path.Combine(root,"stream-hash")));
+                Run("真实TLS接收默认三路与动态额度自然收敛",()=>DynamicReceives(Path.Combine(root,"coordinator")));
+                Run("并发剩余空间累计预留在第三件写入前拒绝",()=>ConcurrentQuota(Path.Combine(root,"quota")));
+            }
             if(selected=="all"||selected=="progress")Run("真实续传、再次拉取都从实际断点报告到保存确认",()=>ProgressStages(Path.Combine(root,"progress")));
             if(selected=="all"||selected=="progress"||selected=="sync") {
                 Run("并发落败流不报中断且存活流保存确认必达",()=>ConcurrentStreams(Path.Combine(root,"streams")));
@@ -136,6 +155,147 @@ namespace FeiqLight.Tests
                 Run("旧批量连接断开后单次操作经反向P完成",()=>StaleReverse(Path.Combine(root,"stale-reverse")));
             }
             Console.WriteLine("WINDOWS SMALL FILE: "+passed+" passed, "+failed+" failed");return failed==0?0:1;
+        }
+        private static void LegacyRetry(string root)
+        {
+            Directory.CreateDirectory(root);string source=Path.Combine(root,"legacy.txt");File.WriteAllText(source,"旧历史内容");
+            using(var other=Node(Path.Combine(root,"b"),BId,false))
+            using(var sender=Node(Path.Combine(root,"a"),AId)) {
+                var peer=new Peer{DeviceId=BId,Fingerprint=other.Security.Fingerprint,Endpoint=new IPEndPoint(IPAddress.Loopback,other.Port),Login="offline",Nickname="离线接收端"};
+                sender.Security.EnsureTrusted(peer.DeviceId,peer.Fingerprint,peer.Nickname);
+                foreach(bool empty in new[]{false,true}) {
+                    var original=new ChatRecord{PeerId=peer.Id,Packet=empty?900002:900001,Outgoing=true,State="发送失败",Time=DateTime.Now,
+                        Text="[文件] legacy.txt",HasAttachments=true,AttachmentNames=new[]{"legacy.txt"},LocalFiles=new[]{source},Transfers=empty?new FileTransferState[0]:null};
+                    ChatRecord retry=sender.RetryMessage(peer,original);
+                    Check(retry.Packet==original.Packet&&retry.Transfers.Length==1&&retry.Transfers[0].Id==0&&retry.Transfers[0].LocalPath==source&&
+                        retry.Transfers[0].Sha256==SecureIdentity.HashFile(source),"旧历史重试丢失附件状态、路径或摘要");
+                    Check(sender.CanCancelOutgoingFile(peer.Id,retry.Packet,0),"旧历史重试没有建立授权");
+                    sender.CancelOutgoing(peer.Id,retry.Packet,null,false);
+                }
+            }
+        }
+        private static void CancelledRetry(string root,bool automatic,bool textOnly)
+        {
+            Directory.CreateDirectory(root);
+            string first=Path.Combine(root,"取消的原文件.txt"),second=Path.Combine(root,"remaining.txt");
+            File.WriteAllText(first,"取消的内容");File.WriteAllText(second,"保留的内容");
+            using(var other=Node(Path.Combine(root,"b"),BId,false)) {
+                var peer=new Peer{DeviceId=BId,Fingerprint=other.Security.Fingerprint,Endpoint=new IPEndPoint(IPAddress.Loopback,other.Port),Login="offline",Nickname="离线接收端"};
+                ChatRecord stale;
+                using(var sender=Node(Path.Combine(root,"a"),AId)) {
+                    sender.Security.EnsureTrusted(peer.DeviceId,peer.Fingerprint,peer.Nickname);
+                    ChatRecord record=sender.SendMessage(peer,textOnly?"保留这段正文":"",textOnly?new[]{first}:new[]{first,second});
+                    stale=record.Snapshot();
+                    if(!automatic&&!textOnly) {
+                        string saved=Path.Combine(root,"a/transfer-offers.json"),blocker=saved+".new";byte[] before=File.ReadAllBytes(saved);
+                        Directory.CreateDirectory(blocker);bool rejected=false;
+                        try{sender.CancelOutgoingFile(peer.Id,record.Packet,0,null,false);}
+                        catch(IOException){rejected=true;}catch(UnauthorizedAccessException){rejected=true;}
+                        finally{Directory.Delete(blocker);}
+                        Check(rejected&&sender.CanCancelOutgoingFile(peer.Id,record.Packet,0)&&record.Transfers[0].Status==stale.Transfers[0].Status&&File.ReadAllBytes(saved).SequenceEqual(before),"撤销写盘失败改变了授权、历史状态或快照");
+                    }
+                    Check(sender.CancelOutgoingFile(peer.Id,record.Packet,0,null,false),"无法取消第一件");
+                    Check(!sender.CanCancelOutgoingFile(peer.Id,record.Packet,0)&&record.Transfers[0].Status=="已取消发送","取消未同步更新授权及原记录");
+                    if(textOnly)Check(record.State!="已取消发送","取消最后一件附件同时取消了正文");
+                }
+                File.Delete(first);stale.Transfers[0].LocalPath=null;stale.State="发送失败";
+                using(var restored=Node(Path.Combine(root,"a"),AId)) {
+                    Check(!restored.CanCancelOutgoingFile(peer.Id,stale.Packet,0),"重启恢复了已取消授权");
+                    ChatRecord retry=restored.RetryMessage(peer,stale,restored.TransportEpoch,automatic);
+                    Check(retry.Packet==stale.Packet&&retry.Time==stale.Time&&retry.Transfers[0].Status=="已取消发送","重试改变消息身份或取消状态");
+                    Check(!restored.CanCancelOutgoingFile(peer.Id,retry.Packet,0),"重试重新授权了已取消文件");
+                    Packet packet;
+                    lock(Field(restored,"gate"))Check(Protocol.TryParse((byte[])Field(((IDictionary)Field(restored,"pending"))[retry.Packet],"Bytes"),out packet),"重试报文不可解析");
+                    int[] ids=Protocol.ParseFiles(packet.Extra).Select(file=>file.Id).ToArray();
+                    Check(ids.SequenceEqual(textOnly?new int[0]:new[]{1})&&packet.Body==(textOnly?"保留这段正文":""),"重试报文包含取消项、重排剩余编号或丢失正文");
+                    if(!textOnly)Check(restored.CanCancelOutgoingFile(peer.Id,retry.Packet,1),"重试遗漏了未取消文件");
+                    Check(!restored.CancelOutgoingFile(peer.Id,retry.Packet,0,null,false),"重复取消重新登记了已结束项");
+                }
+            }
+        }
+        private static void SingleFileCancellation(string root)
+        {
+            using(var pair=new Pair(root)) {
+                var files=pair.Send(5);var record=pair.A.OutgoingRecord(pair.Target.Id,files[0].Item1);
+                var notifications=new ConcurrentQueue<int>();pair.B.OfferFileCanceled+=(peer,packet,id)=>{Check(!Monitor.IsEntered(Field(pair.B,"gate")),"取消回调仍持有网络锁");notifications.Enqueue(id);};
+                HoldReverseSync(pair.A,BId);HoldReverseSync(pair.B,AId);
+                TcpClient firstClient,secondClient;
+                using(SslStream first=FileRequest(pair,files[0],out firstClient,true))using(firstClient)
+                using(SslStream second=FileRequest(pair,files[1],out secondClient,true))using(secondClient) {
+                    Check(pair.A.CancelOutgoingFile(pair.Target.Id,record.Packet,files[1].Item2.Id),"无法取消第二件");
+                    Wait(()=>notifications.Contains(files[1].Item2.Id),"单附件取消未送达");
+                    bool ended=false;second.ReadTimeout=2000;try{ended=second.ReadByte()<0;}catch(IOException){ended=true;}
+                    Check(ended,"被取消的活动流未关闭");
+                    SecureIdentity.WriteText(first,"STORED\n"+files[0].Item2.Sha256);Check(SecureIdentity.ReadText(first,16)=="NEXT","第一件受单文件取消影响");
+                }
+                for(int index=2;index<files.Count;index++)pair.B.ReceiveFileAsync(pair.Back,record.Packet,files[index].Item2,Path.Combine(root,"saved-"+index+".bin"),null,CancellationToken.None).GetAwaiter().GetResult();
+                Wait(()=>Completed(pair.A)==4,"兄弟文件保存确认丢失");
+                Check(record.State=="已送达"&&Offers(pair.A)==4,"单文件取消覆盖整条消息或其他授权");
+                Check(!pair.A.CancelOutgoingFile(pair.Target.Id,record.Packet,files[0].Item2.Id),"迟到取消移除了已保存授权");
+                string target=Path.Combine(root,"revoked.bin");bool revoked=false;
+                try{pair.B.ReceiveFileAsync(pair.Back,record.Packet,files[1].Item2,target,null,CancellationToken.None).GetAwaiter().GetResult();}catch(OfferRevokedException){revoked=true;}
+                Check(revoked&&!File.Exists(target)&&!File.Exists(LanService.PartialPath(pair.Back,record.Packet,files[1].Item2,target)),"撤销文件未拒绝或断点残留");
+            }
+        }
+        private static void StreamingHash(string root)
+        {
+            using(var pair=new Pair(root)) {
+                long read=0;pair.B.VerificationRead=count=>Interlocked.Add(ref read,count);
+                var file=pair.Send(1).Single();string first=Path.Combine(root,"first.bin");
+                pair.B.ReceiveFileAsync(pair.Back,file.Item1,file.Item2,first,null,CancellationToken.None).GetAwaiter().GetResult();Check(read==0,"从头接收仍重读文件");
+                string resumed=Path.Combine(root,"resumed.bin"),part=LanService.PartialPath(pair.Back,file.Item1,file.Item2,resumed);
+                File.WriteAllBytes(part,File.ReadAllBytes(pair.Source).Take(2).ToArray());var stages=new ConcurrentQueue<string>();
+                pair.B.ReceiveFileAsync(pair.Back,file.Item1,file.Item2,resumed,null,CancellationToken.None,false,new DetailProgress{Changed=value=>stages.Enqueue(value.Stage)}).GetAwaiter().GetResult();
+                Check(read==file.Item2.Size&&stages.Contains("正在校验 100%"),"续传没有完整重读或阶段进度");
+                string broken=Path.Combine(root,"broken.bin"),bad=LanService.PartialPath(pair.Back,file.Item1,file.Item2,broken);File.WriteAllBytes(bad,new byte[]{99,5});
+                bool rejected=false;try{pair.B.ReceiveFileAsync(pair.Back,file.Item1,file.Item2,broken,null,CancellationToken.None).GetAwaiter().GetResult();}catch(IOException){rejected=true;}
+                Check(rejected&&!File.Exists(broken)&&!File.Exists(bad),"篡改断点未检出或未清理");
+                File.WriteAllBytes(pair.Source,new byte[0]);var zero=pair.Send(1).Single();read=0;
+                pair.B.ReceiveFileAsync(pair.Back,zero.Item1,zero.Item2,Path.Combine(root,"empty.bin"),null,CancellationToken.None).GetAwaiter().GetResult();
+                Check(read==0&&zero.Item2.Sha256==SecureIdentity.Hash(new byte[0]),"空文件摘要或零重读错误");
+            }
+        }
+        private sealed class HoldProgress : IProgress<int>,IDisposable
+        {
+            internal readonly ManualResetEventSlim Entered=new ManualResetEventSlim(),Release=new ManualResetEventSlim();
+            public void Report(int value){if(value!=0)return;Entered.Set();if(!Release.Wait(15000))throw new IOException("受控接收未释放");}
+            public void Dispose(){Release.Set();Entered.Dispose();Release.Dispose();}
+        }
+        private static void Pump(Func<bool> condition)
+        {
+            Stopwatch clock=Stopwatch.StartNew();while(!condition()){if(clock.ElapsedMilliseconds>12000)throw new Exception("UI 接收调度未完成");Application.DoEvents();Thread.Sleep(3);}
+        }
+        private static void DynamicReceives(string root)
+        {
+            using(var pair=new Pair(root))using(var control=new Control()) {
+                SynchronizationContext previous=SynchronizationContext.Current;bool install=WindowsFormsSynchronizationContext.AutoInstall;WindowsFormsSynchronizationContext.AutoInstall=false;
+                Check(control.Handle!=IntPtr.Zero,"无法创建 UI 调度句柄");SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+                var files=pair.Send(6);int limit=3;var coordinator=new ReceiveCoordinator(()=>limit);var holds=Enumerable.Range(0,6).Select(_=>new HoldProgress()).ToArray();var tasks=new List<Task>();
+                try {
+                    for(int index=0;index<files.Count;index++){int id=index;tasks.Add(coordinator.Enqueue("file:"+id,()=>pair.B.ReceiveFileAsync(pair.Back,files[id].Item1,files[id].Item2,Path.Combine(root,"file-"+id+".bin"),holds[id],CancellationToken.None),false));}
+                    Pump(()=>holds.Take(3).All(item=>item.Entered.IsSet));Check(coordinator.ActiveCount==3&&!holds[3].Entered.IsSet,"默认没有三路接收和排队保护");
+                    limit=1;coordinator.Drain();Check(coordinator.ActiveCount==3,"调小强杀在途任务");holds[0].Release.Set();holds[1].Release.Set();Pump(()=>coordinator.ActiveCount==1);
+                    limit=4;coordinator.Drain();Pump(()=>holds.Skip(3).All(item=>item.Entered.IsSet));Check(coordinator.ActiveCount==4,"调大没有立即补位");
+                    limit=2;coordinator.Drain();Check(coordinator.ActiveCount==4,"调小中断了在途接收");holds[2].Release.Set();holds[3].Release.Set();Pump(()=>coordinator.ActiveCount==2);
+                    holds[4].Release.Set();holds[5].Release.Set();Pump(()=>tasks.All(task=>task.IsCompleted));Task.WhenAll(tasks).GetAwaiter().GetResult();Check(coordinator.ActiveCount==0,"接收额度未回收");
+                    for(int index=0;index<6;index++)Check(File.ReadAllBytes(Path.Combine(root,"file-"+index+".bin")).SequenceEqual(File.ReadAllBytes(pair.Source)),"并发文件内容不一致");
+                }finally{
+                    foreach(HoldProgress hold in holds)hold.Release.Set();Pump(()=>tasks.All(task=>task.IsCompleted));foreach(HoldProgress hold in holds)hold.Dispose();SynchronizationContext.SetSynchronizationContext(previous);WindowsFormsSynchronizationContext.AutoInstall=install;
+                }
+            }
+        }
+        private static void ConcurrentQuota(string root)
+        {
+            using(var pair=new Pair(root))using(var first=new HoldProgress())using(var second=new HoldProgress()) {
+                var files=pair.Send(3);pair.B.ReceiveAvailableSpace=_=>16L*1024*1024+8;
+                var one=pair.B.ReceiveFileAsync(pair.Back,files[0].Item1,files[0].Item2,Path.Combine(root,"one.bin"),first,CancellationToken.None);
+                var two=pair.B.ReceiveFileAsync(pair.Back,files[1].Item1,files[1].Item2,Path.Combine(root,"two.bin"),second,CancellationToken.None);
+                try{
+                    Check(first.Entered.Wait(5000)&&second.Entered.Wait(5000),"未建立两件空间预留");bool rejected=false;
+                    try{pair.B.ReceiveFileAsync(pair.Back,files[2].Item1,files[2].Item2,Path.Combine(root,"three.bin"),null,CancellationToken.None).GetAwaiter().GetResult();}catch(IOException error){rejected=error.Message.Contains("计入其他");}
+                    Check(rejected&&!File.Exists(Path.Combine(root,"three.bin")),"并发空间未累计或第三件已写入");
+                }finally{first.Release.Set();second.Release.Set();Task.WaitAll(one,two);}
+            }
         }
         private static void ProgressStages(string root)
         {
@@ -171,12 +331,13 @@ namespace FeiqLight.Tests
             try {typeof(LanService).GetMethod(name,BindingFlags.Instance|BindingFlags.NonPublic).Invoke(node,args);}
             catch(TargetInvocationException error){throw error.InnerException;}
         }
-        private static SslStream FileRequest(Pair pair,Tuple<long,Attachment> item,out TcpClient client)
+        private static SslStream FileRequest(Pair pair,Tuple<long,Attachment> item,out TcpClient client,bool batch=false)
         {
             client=new TcpClient();client.Connect(IPAddress.Loopback,pair.A.Port);client.ReceiveTimeout=3000;
             client.GetStream().Write(new byte[]{70,81,50,10},0,4);
             SslStream tls=pair.B.Security.Client(client,pair.A.Security.Fingerprint);tls.ReadTimeout=3000;
-            SecureIdentity.WriteFrame(tls,Protocol.Encode(0,pair.B.Login,pair.B.Host,Protocol.Entry|Protocol.Utf8,"","",BId,null,pair.B.Security.Fingerprint));
+            byte[] hello=Protocol.Encode(0,pair.B.Login,pair.B.Host,Protocol.Entry|Protocol.Utf8,"","",BId,null,pair.B.Security.Fingerprint);
+            SecureIdentity.WriteFrame(tls,batch?hello.Concat(Encoding.ASCII.GetBytes("FQBATCH=1\0")).ToArray():hello);
             SecureIdentity.ReadFrame(tls,4096);SecureIdentity.WriteText(tls,"YES");Check(SecureIdentity.ReadText(tls,16)=="YES","认证失败");
             SecureIdentity.WriteText(tls,"F\n"+pair.B.Port);
             SecureIdentity.WriteFrame(tls,Protocol.Encode(1,pair.B.Login,pair.B.Host,Protocol.GetFile|Protocol.Utf8,item.Item1.ToString("x")+":"+item.Item2.Id.ToString("x")+":0:",null,BId,null,pair.B.Security.Fingerprint));
@@ -284,7 +445,7 @@ namespace FeiqLight.Tests
                 for(int index=0;index<files.Count;index++)
                 {
                     var item=files[index];pair.B.ReceiveFileAsync(pair.Back,item.Item1,item.Item2,Path.Combine(received,index+".bin"),null,CancellationToken.None).GetAwaiter().GetResult();
-                    object channel=Field(pair.B,"idleFileConnection");if(channel!=null)clients.Add(Field(channel,"Client"));
+                    object channel=Idle(pair.B);if(channel!=null)clients.Add(Field(channel,"Client"));
                 }
                 Check(clients.Count==2,"80件没有按64件上限复用为两条连接");
                 var legacy=pair.Send(1)[0];object legacyOffer;
@@ -429,7 +590,7 @@ namespace FeiqLight.Tests
                 try {
                     pair.B.ReceiveFileAsync(pair.Back,files[0].Item1,files[0].Item2,target,null,CancellationToken.None).GetAwaiter().GetResult();
                     Check(File.ReadAllBytes(target).SequenceEqual(new byte[]{3,5,7,11}),"回执失败丢失本地正式文件");
-                    Check(Field(pair.B,"idleFileConnection")==null,"未落盘确认仍发NEXT并复用连接");
+                    Check(Idle(pair.B)==null,"未落盘确认仍发NEXT并复用连接");
                     Check(Completed(pair.A)==0,"写日志失败却已标记完成");
                 }finally{Directory.Delete(journal);}
                 pair.B.ReceiveFileAsync(pair.Back,files[1].Item1,files[1].Item2,Path.Combine(root,"second.bin"),null,CancellationToken.None).GetAwaiter().GetResult();
@@ -448,16 +609,19 @@ namespace FeiqLight.Tests
                 HoldReverseSync(pair.A,BId);HoldReverseSync(pair.B,AId);
                 Task.WaitAll(pair.B.ReceiveFileAsync(pair.Back,forward[0].Item1,forward[0].Item2,Path.Combine(root,"forward1.bin"),null,CancellationToken.None),
                     pair.A.ReceiveFileAsync(pair.Target,incoming.Record.Packet,incoming.Files[0],Path.Combine(root,"back1.bin"),null,CancellationToken.None));
-                object forwardChannel=Field(pair.B,"idleFileConnection"),backChannel=Field(pair.A,"idleFileConnection");
+                object forwardChannel=Idle(pair.B),backChannel=Idle(pair.A);
                 Check(forwardChannel!=null&&backChannel!=null,"夹具预热期间连接已空闲过期：forward="+(forwardChannel!=null)+" reverse="+(backChannel!=null));
                 object forwardClient=Field(forwardChannel,"Client"),backClient=Field(backChannel,"Client");
+                var elapsed=(Stopwatch)typeof(LanService).GetField("clock",BindingFlags.Static|BindingFlags.NonPublic).GetValue(null);
+                Console.WriteLine("DETAIL 取消前批量连接闲置 ms：forward="+(elapsed.Elapsed-(TimeSpan)Field(forwardChannel,"IdleSince")).TotalMilliseconds+" reverse="+(elapsed.Elapsed-(TimeSpan)Field(backChannel,"IdleSince")).TotalMilliseconds);
                 Check(pair.A.CancelOutgoing(pair.Target.Id,cancel.Item1,null,false),"未取消指定邀请");
                 typeof(LanService).GetMethod("SendReleaseFiles",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(pair.A,new object[]{pair.Target,"cancel:"+cancel.Item1});
                 pair.B.ReceiveFileAsync(pair.Back,forward[1].Item1,forward[1].Item2,Path.Combine(root,"forward2.bin"),null,CancellationToken.None).GetAwaiter().GetResult();
-                Check(Field(pair.B,"idleFileConnection")!=null,"取消甲后的乙没有可复用连接");
-                Check(Object.ReferenceEquals(forwardClient,Field(Field(pair.B,"idleFileConnection"),"Client")),"取消甲后乙未沿原连接完成");
+                Check(Idle(pair.B)!=null,"取消甲后的乙没有可复用连接");
+                Check(Object.ReferenceEquals(forwardClient,Field(Idle(pair.B),"Client")),"取消甲后乙未沿原连接完成");
+                Console.WriteLine("DETAIL 反向复用前原连接闲置 ms="+(elapsed.Elapsed-(TimeSpan)Field(backChannel,"IdleSince")).TotalMilliseconds);
                 pair.A.ReceiveFileAsync(pair.Target,incoming.Record.Packet,incoming.Files[1],Path.Combine(root,"back2.bin"),null,CancellationToken.None).GetAwaiter().GetResult();
-                Check(Object.ReferenceEquals(backClient,Field(Field(pair.A,"idleFileConnection"),"Client")),"取消出站甲误关反向接收连接");
+                Check(Object.ReferenceEquals(backClient,Field(Idle(pair.A),"Client")),"取消出站甲误关反向接收连接");
                 Check(File.ReadAllBytes(Path.Combine(root,"forward2.bin")).SequenceEqual(File.ReadAllBytes(pair.Source))&&File.ReadAllBytes(Path.Combine(root,"back2.bin")).SequenceEqual(File.ReadAllBytes(pair.Source)),"正反向内容不符");
                 pair.A.MessageReceived-=reverse.Add;
             }
@@ -468,14 +632,14 @@ namespace FeiqLight.Tests
                 var files=pair.Send(2);
                 HoldReverseSync(pair.A,BId);
                 pair.B.ReceiveFileAsync(pair.Back,files[0].Item1,files[0].Item2,Path.Combine(root,"first.bin"),null,CancellationToken.None).GetAwaiter().GetResult();
-                object channel=Field(pair.B,"idleFileConnection");Check(channel!=null,"未预热批量连接");
+                object channel=Idle(pair.B);Check(channel!=null,"未预热批量连接");
                 ((Timer)Field(channel,"IdleTimer")).Change(Timeout.Infinite,Timeout.Infinite);
                 ((TcpListener)Field(pair.A,"tcp")).Stop();
                 lock(Field(pair.A,"gate"))foreach(TcpClient client in ((IDictionary)Field(pair.A,"fileBatchPeers")).Keys)client.Close();
                 lock(Field(pair.A,"gate"))((HashSet<string>)Field(pair.A,"activeSyncPeers")).Remove(BId);
                 pair.B.ReceiveFileAsync(pair.Back,files[1].Item1,files[1].Item2,Path.Combine(root,"reverse.bin"),null,CancellationToken.None).GetAwaiter().GetResult();
                 Check(File.ReadAllBytes(Path.Combine(root,"reverse.bin")).SequenceEqual(File.ReadAllBytes(pair.Source)),"反向重试内容不符");
-                Check(Field(pair.B,"idleFileConnection")==null,"反向P被误回收为批量连接");
+                Check(Idle(pair.B)==null,"反向P被误回收为批量连接");
                 Check(Directory.GetFiles(root,"reverse*").Length==1,"单次接收产生重复文件");
             }
         }

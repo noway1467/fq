@@ -13,7 +13,6 @@ import android.util.DisplayMetrics;
 import android.view.*;
 import org.feiqlight.android.core.ToolsHttp;
 import org.json.*;
-import java.io.ByteArrayOutputStream;
 import java.util.concurrent.*;
 import java.util.function.BooleanSupplier;
 
@@ -30,11 +29,11 @@ public final class PhoneRemoteService extends Service implements PhoneRemoteAcce
     private volatile PhoneRemoteAccess access;
     private CompletableFuture<Integer> approval;
     private String pendingAddress="";
-    private byte[] jpeg;
+    private final PhoneFrameEncoder encoder=new PhoneFrameEncoder();
     private Bitmap rawBitmap,croppedBitmap;
     private java.nio.ByteBuffer paddedBuffer;
     private int screenWidth,screenHeight,imageWidth,imageHeight,rotation;
-    private long lastFrame,frameSeq;
+    private long lastFrame;
     private volatile boolean stopping;
     private boolean receiverRegistered;
     static PhoneRemoteService active(){PhoneRemoteService service=instance;return service==null||service.stopping?null:service;}
@@ -71,10 +70,10 @@ public final class PhoneRemoteService extends Service implements PhoneRemoteAcce
                     DisplayMetrics metrics=realMetrics();
                     // 单应用投屏坐标不等于整屏触摸坐标，拒绝继续控制，避免点到其他窗口。
                     if(width!=metrics.widthPixels||height!=metrics.heightPixels){stopActive();return;}
-                    rotation=getSystemService(WindowManager.class).getDefaultDisplay().getRotation();resize(width,height);
+                    resize(width,height);
                 }
             },main);
-            DisplayMetrics metrics=realMetrics();rotation=getSystemService(WindowManager.class).getDefaultDisplay().getRotation();resize(metrics.widthPixels,metrics.heightPixels);
+            DisplayMetrics metrics=realMetrics();resize(metrics.widthPixels,metrics.heightPixels);
             access=new PhoneRemoteAccess(this,port,false,this);main.post(heartbeat);
         }catch(Exception e){android.widget.Toast.makeText(this,"手机远控未开启："+e.getMessage(),android.widget.Toast.LENGTH_LONG).show();stopActive();}
         return START_NOT_STICKY;
@@ -83,14 +82,18 @@ public final class PhoneRemoteService extends Service implements PhoneRemoteAcce
     private void resize(int width,int height){
         if(stopping||projection==null)return;
         float scale=Math.min(1f,1280f/Math.max(width,height));int w=Math.max(2,Math.round(width*scale)),h=Math.max(2,Math.round(height*scale));
-        synchronized(frames){if(reader!=null&&screenWidth==width&&screenHeight==height)return;screenWidth=width;screenHeight=height;imageWidth=w;imageHeight=h;jpeg=null;frames.notifyAll();}
-        ImageReader old=reader;reader=ImageReader.newInstance(w,h,PixelFormat.RGBA_8888,2);ImageReader source=reader;
-        reader.setOnImageAvailableListener(value->readFrame(value,source,w,h),captureHandler);
-        if(display==null)display=projection.createVirtualDisplay("飞Q手机远控",w,h,getResources().getDisplayMetrics().densityDpi,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,reader.getSurface(),null,main);
-        else{display.resize(w,h,getResources().getDisplayMetrics().densityDpi);display.setSurface(reader.getSurface());}
+        int orientation=getSystemService(WindowManager.class).getDefaultDisplay().getRotation();ImageReader old,source;
+        synchronized(frames){
+            if(reader!=null&&screenWidth==width&&screenHeight==height&&rotation==orientation)return;
+            source=ImageReader.newInstance(w,h,PixelFormat.RGBA_8888,2);old=reader;reader=source;
+            screenWidth=width;screenHeight=height;imageWidth=w;imageHeight=h;rotation=orientation;encoder.reset();frames.notifyAll();
+        }
+        source.setOnImageAvailableListener(value->readFrame(value,source,w,h,orientation),captureHandler);
+        if(display==null)display=projection.createVirtualDisplay("飞Q手机远控",w,h,getResources().getDisplayMetrics().densityDpi,DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,source.getSurface(),null,main);
+        else{display.resize(w,h,getResources().getDisplayMetrics().densityDpi);display.setSurface(source.getSurface());}
         if(old!=null)old.close();
     }
-    private void readFrame(ImageReader value,ImageReader source,int width,int height){
+    private void readFrame(ImageReader value,ImageReader source,int width,int height,int orientation){
         try(Image image=value.acquireLatestImage()){
             if(image==null||stopping||reader!=source||SystemClock.elapsedRealtime()-lastFrame<100)return;lastFrame=SystemClock.elapsedRealtime();
             Image.Plane plane=image.getPlanes()[0];int padded=plane.getRowStride()/plane.getPixelStride();
@@ -102,30 +105,30 @@ public final class PhoneRemoteService extends Service implements PhoneRemoteAcce
                 paddedBuffer.clear();paddedBuffer.put(buffer);paddedBuffer.rewind();buffer=paddedBuffer;
             }
             rawBitmap.copyPixelsFromBuffer(buffer);new Canvas(croppedBitmap).drawBitmap(rawBitmap,0,0,null);
-            ByteArrayOutputStream output=new ByteArrayOutputStream();if(!croppedBitmap.compress(Bitmap.CompressFormat.JPEG,72,output))throw new IllegalStateException("画面压缩失败");
-            byte[] next=output.toByteArray();
-            synchronized(frames){if(reader==source&&!stopping&&!java.util.Arrays.equals(jpeg,next)){jpeg=next;frameSeq=frameSeq==0xffffffffL?1:frameSeq+1;frames.notifyAll();}}
-        }catch(RuntimeException e){if(reader==source&&!stopping)stopActive();}
+            publishFrame(croppedBitmap,orientation,()->reader==source&&!stopping);
+        }catch(java.io.IOException|RuntimeException e){if(reader==source&&!stopping)stopActive();}
     }
-    @Override public void onConfigurationChanged(android.content.res.Configuration config){super.onConfigurationChanged(config);if(Build.VERSION.SDK_INT<34){DisplayMetrics metrics=realMetrics();resize(metrics.widthPixels,metrics.heightPixels);}rotation=getSystemService(WindowManager.class).getDefaultDisplay().getRotation();}
+    void publishFrame(Bitmap bitmap,int orientation,BooleanSupplier current)throws java.io.IOException {
+        synchronized(frames){if(!stopping&&current.getAsBoolean()&&encoder.update(bitmap,orientation,()->!stopping&&current.getAsBoolean()))frames.notifyAll();}
+    }
+    @Override public void onConfigurationChanged(android.content.res.Configuration config){super.onConfigurationChanged(config);DisplayMetrics metrics=realMetrics();resize(metrics.widthPixels,metrics.heightPixels);}
     @Override public byte[] capture()throws Exception{
-        synchronized(frames){long until=SystemClock.elapsedRealtime()+3000;while(jpeg==null&&!stopping&&SystemClock.elapsedRealtime()<until)frames.wait(Math.max(1,until-SystemClock.elapsedRealtime()));if(stopping||jpeg==null)throw new ToolsHttp.Failure(503,"手机画面尚未就绪");return jpeg;}
+        synchronized(frames){long until=SystemClock.elapsedRealtime()+3000;while(!encoder.ready()&&!stopping&&SystemClock.elapsedRealtime()<until)frames.wait(Math.max(1,until-SystemClock.elapsedRealtime()));if(stopping||!encoder.ready())throw new ToolsHttp.Failure(503,"手机画面尚未就绪");byte[] jpeg=encoder.capture();if(stopping)throw new ToolsHttp.Failure(503,"手机远控已停止");return jpeg;}
     }
     @Override public byte[] captureDelta(long since,BooleanSupplier authorized)throws Exception{
         synchronized(frames){
-            long until=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(jpeg==null?3000:300);
-            while(!stopping&&authorized.getAsBoolean()&&(jpeg==null||since==frameSeq)){
+            long until=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(!encoder.ready()?3000:300);
+            while(!stopping&&authorized.getAsBoolean()&&(!encoder.ready()||since==encoder.sequence())){
                 long left=until-System.nanoTime();if(left<=0)break;
                 // 短等待周期也能及时发现会话撤销，不把旧帧交给下一次连接。
                 frames.wait(Math.max(1,Math.min(75,TimeUnit.NANOSECONDS.toMillis(left))));
             }
             if(!authorized.getAsBoolean())throw new ToolsHttp.Failure(401,"控制已停止");
-            if(stopping||jpeg==null)throw new ToolsHttp.Failure(503,"手机画面尚未就绪");
-            boolean unchanged=since!=0&&since==frameSeq;
-            ByteArrayOutputStream bytes=new ByteArrayOutputStream();java.io.DataOutputStream output=new java.io.DataOutputStream(bytes);
-            output.writeInt(0x46514631);output.writeByte(unchanged?0:1);output.write(new byte[3]);output.writeInt((int)frameSeq);output.writeShort(imageWidth);output.writeShort(imageHeight);output.writeShort(unchanged?0:1);
-            if(!unchanged){output.writeShort(0);output.writeShort(0);output.writeShort(imageWidth);output.writeShort(imageHeight);output.writeInt(jpeg.length);output.write(jpeg);}
-            return bytes.toByteArray();
+            if(stopping||!encoder.ready())throw new ToolsHttp.Failure(503,"手机画面尚未就绪");
+            byte[] bytes=encoder.frame(since);
+            if(!authorized.getAsBoolean())throw new ToolsHttp.Failure(401,"控制已停止");
+            if(stopping)throw new ToolsHttp.Failure(503,"手机远控已停止");
+            return bytes;
         }
     }
     @Override public void clipboard(String text,BooleanSupplier authorized)throws Exception{
@@ -168,7 +171,7 @@ public final class PhoneRemoteService extends Service implements PhoneRemoteAcce
     private void updateNotification(){if(!stopping)getSystemService(NotificationManager.class).notify(41,notification());}
     @Override public void onDestroy(){
         stopping=true;if(instance==this)instance=null;main.removeCallbacksAndMessages(null);answer(false);
-        if(access!=null){access.close();access=null;}synchronized(frames){jpeg=null;frames.notifyAll();}
+        if(access!=null){access.close();access=null;}synchronized(frames){encoder.close();frames.notifyAll();}
         if(display!=null){display.release();display=null;}ImageReader old=reader;reader=null;if(old!=null)old.close();
         if(projection!=null){projection.stop();projection=null;}
         if(captureThread!=null){captureHandler.post(()->{if(rawBitmap!=null)rawBitmap.recycle();if(croppedBitmap!=null)croppedBitmap.recycle();rawBitmap=croppedBitmap=null;paddedBuffer=null;});captureThread.quitSafely();}

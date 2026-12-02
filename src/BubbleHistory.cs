@@ -14,7 +14,7 @@ namespace FeiqLight
     // 同向、五分钟内的连续消息合为一组：组内圆角收窄，只有最后一条带尾角；跨天插入日期胶囊。
     public sealed class BubbleHistory : SmoothScrollView
     {
-        private sealed class Measure { internal string Key, ContentKey; internal MessageLayout Layout; internal Size TextSize; internal Size[] Media; internal bool Solo; internal int TextMax, ContentWidth, Width, Height; }
+        private sealed class Measure { internal string Key, ContentKey; internal MessageLayout Layout; internal Size TextSize; internal Size[] Media; internal bool Solo; internal int TextMax, ContentWidth, Width, Height,ReplyHeight; }
         private sealed class Item { internal string DateLabel; internal Rectangle DateBounds; internal bool First, Last; internal Measure M; }
         private readonly List<ChatRecord> records = new List<ChatRecord>();
         private readonly List<Rectangle> bounds = new List<Rectangle>();
@@ -22,6 +22,9 @@ namespace FeiqLight
         private readonly List<Item> items=new List<Item>();
         internal sealed class Preparation { internal string Name, Title, Status; internal Action Cancel; }
         private readonly List<Tuple<Rectangle,Action>> preparationCancelHits = new List<Tuple<Rectangle,Action>>();
+        private readonly List<Tuple<Rectangle,ChatRecord>> replyHits=new List<Tuple<Rectangle,ChatRecord>>();
+        public event Action<ChatRecord> QuoteRequested;
+        public event Action<ChatRecord> ReplyLocationRequested;
         private Preparation[] preparations = new Preparation[0];
         private Rectangle firstPreparation;
         internal void SetPreparations(Preparation[] next, bool reveal)
@@ -79,6 +82,10 @@ namespace FeiqLight
         private int textSelectionAnchor = -1, textSelectionActive = -1;
         private bool textSelecting, textSelectionPending;
         private int textPressIndex = -1, textPressOffset = -1;
+        private bool floatingTextSelection, longPressHandled;
+        private int draggingTextHandle = -1;
+        private MessageActionPopup messagePopup;
+        private readonly Dictionary<string,ToolStripItem> popupCommands = new Dictionary<string,ToolStripItem>();
         private string wallpaperPattern="none", wallpaperKey="";
         private int wallpaperThemeVersion=-1;
         private ChatWallpaper.Asset wallpaperImage;
@@ -174,6 +181,8 @@ namespace FeiqLight
         public event Action<ChatRecord> RetryRequested;
         public Func<ChatRecord,bool> CanCancelSend;
         public event Action<ChatRecord> CancelSendRequested;
+        public Func<ChatRecord,int,bool> CanCancelFile;
+        public event Action<ChatRecord,int> CancelFileRequested;
         public event Action<bool> AvatarClicked;
         public event Action<ChatRecord> RecordActivated;
         public event Action<ChatRecord> ForwardRequested;
@@ -199,7 +208,13 @@ namespace FeiqLight
                 if (record == null || !Capture || multiSelectMode || DeleteRequested == null) return;
                 int index = records.IndexOf(record); if (index < 0) return;
                 selected = index; pressedAction = null; dragFilePath = null;
-                BeginSelection();
+                textSelecting=false;textSelectionPending=false;
+                MessageLayout layout=items[index].M.Layout;
+                if(layout!=null&&layout.SourceText.Length>0&&!fileHits.Any(hit=>hit.Item1.Contains(dragStart))) {
+                    textSelectionRecord=record;textSelectionAnchor=0;textSelectionActive=layout.SourceText.Length;floatingTextSelection=true;
+                }
+                longPressHandled=true;Capture=false;Invalidate();
+                ShowMessagePopup(record,dragStart);
             };
             ContextMenuStrip menu = Theme.Menu();
             ToolStripItem copy = menu.Items.Add("复制消息", null, delegate { CopySelected(); });
@@ -207,6 +222,7 @@ namespace FeiqLight
             ToolStripItem copyAll = menu.Items.Add("复制整条消息", null, delegate { ChatRecord record = SelectedRecord; if (record != null) CopyText(MessageText.NormalizeLineBreaks(record.Text)); });
             ToolStripItem full = menu.Items.Add("查看全文 / 选段复制", null, delegate { ShowFullText(); });
             ToolStripItem forward = menu.Items.Add("转发…", null, delegate { if (SelectedRecord != null && ForwardRequested != null) ForwardRequested(SelectedRecord); });
+            ToolStripItem quote=menu.Items.Add("引用回复",null,delegate{if(SelectedRecord!=null&&QuoteRequested!=null)QuoteRequested(SelectedRecord);});
             ToolStripMenuItem selectMode = new ToolStripMenuItem("选择多条消息");
             selectMode.Click += delegate { if (multiSelectMode) EndSelection(); else BeginSelection(); };
             menu.Items.Add(selectMode);
@@ -228,17 +244,22 @@ namespace FeiqLight
             menu.Items.Add(retryGroup);
             ToolStripItem retry=menu.Items.Add("重新发送（可能重复）",null,delegate {if(SelectedRecord!=null&&RetryRequested!=null)RetryRequested(SelectedRecord);});
             ToolStripItem cancelSend=menu.Items.Add("取消发送",null,delegate {if(SelectedRecord!=null&&CancelSendRequested!=null)CancelSendRequested(SelectedRecord);});
+            ToolStripMenuItem cancelFile=new ToolStripMenuItem("取消此文件");menu.Items.Add(cancelFile);
+            cancelFile.Click+=delegate {var target=cancelFile.Tag as Tuple<ChatRecord,int>;if(target!=null&&CancelFileRequested!=null)CancelFileRequested(target.Item1,target.Item2);};
             ToolStripMenuItem receiveAgain = new ToolStripMenuItem("重新接收"); menu.Items.Add(receiveAgain);
             receiveAgain.Click += delegate { var target = receiveAgain.Tag as Tuple<ChatRecord, int>; if (target != null && FileRequested != null) FileRequested(target.Item1, target.Item2); };
             ToolStripItem rejectFiles = menu.Items.Add("拒绝这批文件", null, delegate { if (SelectedRecord != null && RejectFilesRequested != null) RejectFilesRequested(SelectedRecord); }); rejectFiles.ForeColor = Theme.Danger;
             ToolStripMenuItem deleteFile=new ToolStripMenuItem("删除本机文件");menu.Items.Add(deleteFile);
             deleteFile.Click+=delegate {var target=deleteFile.Tag as Tuple<ChatRecord,string>;if(target!=null&&DeleteFileRequested!=null)DeleteFileRequested(target.Item1,target.Item2);};
+            popupCommands.Add("复制",copy);popupCommands.Add("转发",forward);popupCommands.Add("引用",quote);
+            popupCommands.Add("删除",delete);popupCommands.Add("多选",selectMode);popupCommands.Add("文件操作",open);
             prepareContextMenu = delegate
             {
                 ChatRecord record = SelectedRecord;
                 // 未选中气泡时不弹出全是禁用项的空菜单。
                 if (record == null) return;
                 forward.Enabled = ForwardRequested != null;
+                quote.Visible=!multiSelectMode&&!record.Deleted&&QuoteRequested!=null;
                 full.Enabled = !String.IsNullOrEmpty(record.DisplayText());
                 selectMode.Text = multiSelectMode ? "退出多选" : "选择多条消息";
                 selectMode.Visible = delete.Visible = DeleteRequested != null;
@@ -248,6 +269,12 @@ namespace FeiqLight
                 deleteFiles.Enabled=marked.Count>0&&HasSelectedReceivedFiles;
                 retry.Visible=RetryRequested!=null&&record.CanRetryManually;
                 cancelSend.Visible=CancelSendRequested!=null&&CanCancelSend!=null&&!multiSelectMode&&record.Outgoing&&CanCancelSend(record);
+                FileTransferState[] cancelable=(record.Transfers??new FileTransferState[0]).Where(file=>CanCancelFile!=null&&CanCancelFile(record,file.Id)).ToArray();
+                cancelSend.Text=cancelable.Length>=2?"取消本条全部未完成文件":"取消发送";
+                cancelFile.Visible=!multiSelectMode&&CancelFileRequested!=null&&cancelable.Length>0;
+                foreach(ToolStripItem child in cancelFile.DropDownItems.Cast<ToolStripItem>().ToArray())child.Dispose();cancelFile.DropDownItems.Clear();
+                cancelFile.Tag=cancelable.Length==1?Tuple.Create(record,cancelable[0].Id):null;
+                if(cancelable.Length>1)foreach(FileTransferState file in cancelable){int id=file.Id;cancelFile.DropDownItems.Add(Protocol.Prefix(file.Name,48).Replace("&","&&"),null,delegate {CancelFileRequested(record,id);});}
                 bool hasTextSel = !multiSelectMode && HasTextSelection && textSelectionRecord == record;
                 copy.Text = hasTextSel ? "复制所选文字" : "复制消息";
                 copy.Enabled = hasTextSel || !String.IsNullOrEmpty(record.Text);
@@ -274,7 +301,7 @@ namespace FeiqLight
                     int id = file.Id; receiveAgain.DropDownItems.Add(Protocol.Prefix(file.Name, 48).Replace("&", "&&"), null, delegate { FileRequested(record, id); });
                 }
                 rejectFiles.Visible = !record.Outgoing && !multiSelectMode && RejectFilesRequested != null && CanRejectFiles != null && CanRejectFiles(record);
-                retryGroup.Visible = retry.Available || cancelSend.Available || receiveAgain.Available || rejectFiles.Available;
+                retryGroup.Visible = retry.Available || cancelSend.Available || cancelFile.Available || receiveAgain.Available || rejectFiles.Available;
                 deleteFile.Visible=DeleteFileRequested!=null&&!record.Outgoing&&!multiSelectMode&&paths.Length>0;
                 foreach(ToolStripItem child in deleteFile.DropDownItems.Cast<ToolStripItem>().ToArray())child.Dispose();deleteFile.DropDownItems.Clear();
                 deleteFile.Tag=paths.Length==1?Tuple.Create(record,paths[0]):null;
@@ -310,7 +337,58 @@ namespace FeiqLight
         internal int MarkedCount { get { return marked.Count; } }
         internal bool HasTextSelection { get { return textSelectionRecord != null && textSelectionAnchor >= 0 && textSelectionActive >= 0 && textSelectionAnchor != textSelectionActive; } }
         internal string SelectedTextValue { get { return SelectedTextSubstring(); } }
-        private void ClearTextSelection() { textSelectionRecord = null; textSelectionAnchor = textSelectionActive = -1; textSelecting = textSelectionPending = false; textPressIndex = textPressOffset = -1; }
+        private void ClearTextSelection() { textSelectionRecord = null; textSelectionAnchor = textSelectionActive = -1; textSelecting = textSelectionPending = floatingTextSelection = false; textPressIndex = textPressOffset = draggingTextHandle = -1; CloseMessagePopup(); }
+        internal MessageActionPopup FloatingMessageMenu { get { return messagePopup; } }
+        private void CloseMessagePopup()
+        {
+            MessageActionPopup popup=messagePopup;messagePopup=null;
+            if(popup!=null&&!popup.IsDisposed){popup.Close();if(!popup.IsDisposed)popup.Dispose();}
+        }
+        private void ShowMessagePopup(ChatRecord record,Point pressedAt)
+        {
+            if(record!=SelectedRecord||record.Deleted)return;
+            CloseMessagePopup();prepareContextMenu();
+            var actions=new List<MessageActionPopup.ActionItem>();
+            foreach(string name in new[]{"复制","转发","引用","删除"}) {
+                ToolStripItem command=popupCommands[name];
+                if(!command.Available)continue;
+                actions.Add(new MessageActionPopup.ActionItem {Text=name,Glyph=name=="复制"?"copy":name=="转发"?"forward":name=="引用"?"quote":"trash",
+                    Enabled=command.Enabled,Danger=name=="删除",Invoke=delegate{if(SelectedRecord==record)command.PerformClick();}});
+            }
+            var pressedFile=fileHits.FirstOrDefault(hit=>hit.Item2==record&&hit.Item1.Contains(pressedAt));
+            FileTransferState file=pressedFile==null?null:(record.Transfers??new FileTransferState[0]).FirstOrDefault(item=>item.Id==pressedFile.Item3);
+            string[] localPaths=record.GetLocalFiles().Concat((record.Transfers??new FileTransferState[0]).Select(item=>item.LocalPath)).Where(path=>!String.IsNullOrEmpty(path)&&!IsMissing(path)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            string filePath=file==null?null:file.LocalPath;
+            bool localFile=!record.Outgoing&&(file!=null?HasAvailableLocalFile(record,file):localPaths.Length>0);
+            if(localFile&&(DeleteFilesRequested!=null||DeleteFileRequested!=null&&(file!=null||localPaths.Length==1)))actions.Add(new MessageActionPopup.ActionItem {
+                Text="删除文件",Glyph="file-delete",Danger=true,Invoke=delegate{
+                    if(SelectedRecord!=record)return;
+                    if(file!=null&&DeleteFileRequested!=null)DeleteFileRequested(record,filePath);
+                    else if(DeleteFilesRequested!=null)DeleteFilesRequested(new[]{record});
+                    else if(localPaths.Length==1&&DeleteFileRequested!=null)DeleteFileRequested(record,localPaths[0]);
+                }
+            });
+            ToolStripItem multiple=popupCommands["多选"];
+            if(multiple.Available)actions.Add(new MessageActionPopup.ActionItem {Text="多选",Glyph="multi-select",Invoke=delegate{if(SelectedRecord==record)multiple.PerformClick();}});
+            if(record.HasAttachments||record.GetLocalFiles().Length>0)actions.Add(new MessageActionPopup.ActionItem {
+                Text="文件操作",Glyph="file",Invoke=delegate{if(SelectedRecord==record){prepareContextMenu();ContextMenuStrip.Show(this,pressedAt);}}
+            });
+            int index=records.IndexOf(record);
+            Rectangle anchor=TextArea(index);
+            if(anchor.IsEmpty){anchor=bounds[index];anchor.Offset(0,-ScrollOffset+Shift);}
+            anchor=Rectangle.Intersect(ClientRectangle,anchor);
+            if(anchor.IsEmpty)return;
+            var popup=new MessageActionPopup(actions,DpiScale);
+            popup.Closed+=delegate(object sender,ToolStripDropDownClosedEventArgs args){
+                if(messagePopup==popup)messagePopup=null;
+                bool outside=args.CloseReason==ToolStripDropDownCloseReason.AppClicked||args.CloseReason==ToolStripDropDownCloseReason.AppFocusChange||args.CloseReason==ToolStripDropDownCloseReason.Keyboard;
+                if(outside&&TextHandleAt(PointToClient(Cursor.Position))<0){ClearTextSelection();Invalidate();}
+                // 原生 ToolStrip 在 Click 返回后还会完成隐藏和重挂窗口，不能在 Closed 中提前释放句柄。
+                if(IsDisposed||!IsHandleCreated)popup.Dispose();
+                else BeginInvoke((MethodInvoker)delegate{if(!popup.IsDisposed)popup.Dispose();});
+            };
+            messagePopup=popup;popup.ShowNear(this,anchor);
+        }
         private string SelectedTextSubstring()
         {
             if (!HasTextSelection) return "";
@@ -503,11 +581,13 @@ namespace FeiqLight
             int stamp = StampWidth(r);
             string contentKey = display + "\u0001" + Font.Name + Font.Size + Font.Style + Font.Unit + "\u0001" + highlightText + "\u0001" + r.State + "\u0001" + stamp + "\u0001" + String.Join("|",paths.Select(p=>{Bitmap image;return p==null?"f":p+(previews.TryGetValue(p,out image)&&image!=null?image.Size.ToString():"pending");})) + "\u0001" + DeviceDpi;
             if (cards) contentKey += "\u0001" + String.Join("|", r.Transfers.Select(file => EffectiveStatus(r, file) + ":" + HasAvailableLocalFile(r, file)));
+            contentKey+="\u0001"+r.ReplyPacket+"/"+r.ReplyOutgoing+"/"+r.ReplySender+"/"+r.ReplyPreview;
             string key = contentKey + "\u0001" + maxBubble;
             Measure m; if (measures.TryGetValue(r, out m) && m.Key == key) return m;
             MessageLayout previous = m != null && m.ContentKey == contentKey ? m.Layout : null;
             m = new Measure { Key = key, ContentKey = contentKey, TextMax = Math.Max(Dp(40), maxBubble - PadX * 2) };
-            m.Solo=display.Length==0&&paths.Length==1&&paths[0]!=null;
+            m.Solo=r.ReplyPacket==0&&display.Length==0&&paths.Length==1&&paths[0]!=null;
+            m.ReplyHeight=r.ReplyPacket>0?Theme.Small.Height*2+Dp(16):0;
             int inset=m.Solo?Dp(3):PadX;
             m.Media=paths.Select(p=>p==null?Size.Empty:MediaSize(p,maxBubble-inset*2,m.Solo)).ToArray();
             if (display.Length > 0)
@@ -518,9 +598,10 @@ namespace FeiqLight
             int content = Math.Max(m.TextSize.Width, stamp);
             if(cards&&r.Transfers.Any(f=>!CardMedia(r,f)))content=Math.Max(content,Dp(240));
             foreach(Size size in m.Media)content=Math.Max(content,size.Width);
+            if(m.ReplyHeight>0)content=Math.Max(content,Dp(220));
             if(m.Solo){m.ContentWidth=m.Media[0].Width;m.Width=m.ContentWidth+inset*2;m.Height=m.Media[0].Height+inset*2;return m;}
             m.ContentWidth = Math.Min(Math.Max(content, Dp(24)), m.TextMax);
-            int height = PadTop + m.TextSize.Height;
+            int height = PadTop + m.TextSize.Height+m.ReplyHeight;
             if (cards) height += (display.Length > 0 ? Dp(6) : Dp(1)) + m.Media.Sum(size => size.IsEmpty ? FileRow : size.Height + Caption + Dp(4)) + Dp(4) * (r.Transfers.Length - 1);
             if(cards&&r.Transfers.Length>1)height+=Dp(20);
             if (media.Length > 0) height += (display.Length > 0 ? Dp(6) : Dp(1)) + m.Media.Sum(size=>size.Height) + Dp(6) * (media.Length - 1);
@@ -631,7 +712,7 @@ namespace FeiqLight
         {
             Graphics g = e.Graphics;
             ChatWallpaper.Draw(g, ClientRectangle, wallpaperPattern, wallpaperImage, DpiScale, ModernWindow.IsResizing(this));
-            mediaHits.Clear(); linkHits.Clear(); fileHits.Clear(); stampHits.Clear(); retryHits.Clear(); avatarHits.Clear();preparationCancelHits.Clear();
+            mediaHits.Clear(); linkHits.Clear(); fileHits.Clear(); stampHits.Clear(); retryHits.Clear(); avatarHits.Clear();preparationCancelHits.Clear();replyHits.Clear();
             g.SmoothingMode = SmoothingMode.AntiAlias; g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
             int dy = -ScrollOffset + Shift, first = FirstVisible(-dy - Math.Max(Dp(48), AvatarSize));
             for (int i = first; i < records.Count && i < bounds.Count; i++)
@@ -645,6 +726,7 @@ namespace FeiqLight
             }
             if (preparations.Length > 0 && firstPreparation.Width > 0) DrawPreparations(g, dy);
             DrawFloatingDate(g, dy);
+            DrawTextHandles(g);
             DrawJump(g);
             DrawScrollbar(g);
         }
@@ -727,6 +809,15 @@ namespace FeiqLight
                 if (checkedMessage) using (Pen border = new Pen(Theme.Blue, Dp(2))) g.DrawPath(border, path);
             }
             Point origin = new Point(r.X + (m.Solo?Dp(3):PadX), r.Y + (m.Solo?Dp(3):PadTop));
+            if(m.ReplyHeight>0) {
+                Rectangle reply=new Rectangle(origin.X,origin.Y,m.ContentWidth,m.ReplyHeight-Dp(6));
+                using(var replyBrush=new SolidBrush(Theme.Blend(Theme.Blue,outgoing?Theme.Outgoing:Theme.Surface,.08F)))g.FillRectangle(replyBrush,reply);
+                using(var line=new SolidBrush(Theme.Blue))g.FillRectangle(line,new Rectangle(reply.X,reply.Y,Dp(3),reply.Height));
+                var flags=Tight|TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine;
+                TextRenderer.DrawText(g,record.ReplySender??"引用消息",Theme.Small,new Rectangle(reply.X+Dp(9),reply.Y+Dp(3),Math.Max(1,reply.Width-Dp(14)),Theme.Small.Height),Theme.Ink,flags);
+                TextRenderer.DrawText(g,record.ReplyPreview??"原消息未在本机历史中",Theme.Small,new Rectangle(reply.X+Dp(9),reply.Y+Theme.Small.Height+Dp(4),Math.Max(1,reply.Width-Dp(14)),Theme.Small.Height),Theme.Ink,flags);
+                replyHits.Add(Tuple.Create(reply,record));origin.Y+=m.ReplyHeight;
+            }
             if (m.Layout != null) m.Layout.Draw(g, origin, Font, linkHits, textSelectedHere ? textSelectionAnchor : -1, textSelectedHere ? textSelectionActive : -1);
             int y = origin.Y + m.TextSize.Height + (m.Solo?0:m.TextSize.Height > 0 ? Dp(6) : Dp(1));
             Color meta = outgoing ? Theme.OutgoingMeta : Theme.Muted, back = outgoing ? Theme.Outgoing : Theme.Surface;
@@ -899,7 +990,7 @@ namespace FeiqLight
         private bool JumpVisible { get { return jump.Target > 0; } }
         protected override void OnScrollChanged()
         {
-            CancelLongPress();
+            CancelLongPress();CloseMessagePopup();
             scrolledAt = Motion.Now; if (MaxScroll - ScrollOffset < Dp(24)) unseen = 0;
             UpdateJump(); Invalidate();
         }
@@ -945,7 +1036,7 @@ namespace FeiqLight
             else selectionAnchor = hit;
             NotifySelection();
         }
-        private Point TextOrigin(int index) { return new Point(bounds[index].X + PadX, bounds[index].Y - ScrollOffset + Shift + PadTop); }
+        private Point TextOrigin(int index) { return new Point(bounds[index].X + PadX, bounds[index].Y - ScrollOffset + Shift + PadTop+items[index].M.ReplyHeight); }
         private Rectangle TextArea(int index)
         {
             if (index < 0 || index >= items.Count || index >= bounds.Count) return Rectangle.Empty;
@@ -975,11 +1066,52 @@ namespace FeiqLight
             Point origin = TextOrigin(index);
             return m.Layout.HitTest(new Point(client.X - origin.X, client.Y - origin.Y));
         }
+        private Rectangle TextHandleCaret(int end)
+        {
+            if(!floatingTextSelection||!HasTextSelection)return Rectangle.Empty;
+            int index=records.IndexOf(textSelectionRecord);if(index<0)return Rectangle.Empty;
+            MessageLayout layout=items[index].M.Layout;if(layout==null)return Rectangle.Empty;
+            int offset=end==0?Math.Min(textSelectionAnchor,textSelectionActive):Math.Max(textSelectionAnchor,textSelectionActive);
+            Rectangle caret=layout.CaretBounds(offset,end!=0);caret.Offset(TextOrigin(index));return caret;
+        }
+        private Rectangle TextHandleBounds(int end)
+        {
+            Rectangle caret=TextHandleCaret(end);if(caret.IsEmpty)return Rectangle.Empty;
+            return new Rectangle(caret.Left-Dp(7),caret.Bottom,Dp(14),Dp(14));
+        }
+        private int TextHandleAt(Point point)
+        {
+            for(int end=0;end<2;end++) {
+                Rectangle bounds=TextHandleBounds(end);
+                if(!bounds.IsEmpty&&Rectangle.Inflate(bounds,Dp(4),Dp(4)).Contains(point))return end;
+            }
+            return -1;
+        }
+        private void DrawTextHandles(Graphics graphics)
+        {
+            if(!floatingTextSelection||!HasTextSelection)return;
+            using(SolidBrush brush=new SolidBrush(Theme.Blue))foreach(int end in new[]{0,1}) {
+                Rectangle caret=TextHandleCaret(end),handle=TextHandleBounds(end);
+                if(caret.IsEmpty||!ClientRectangle.IntersectsWith(handle))continue;
+                graphics.FillRectangle(brush,new Rectangle(caret.Left,caret.Top,Dp(2),caret.Height+Dp(7)));
+                graphics.FillEllipse(brush,handle);
+            }
+        }
         protected override void OnMouseDown(MouseEventArgs e)
         {
-            CancelLongPress();
+            CancelLongPress();longPressHandled=false;
             base.OnMouseDown(e); Focus();
+            int handle=TextHandleAt(e.Location);
+            if(e.Button==MouseButtons.Left&&handle>=0) {
+                CloseMessagePopup();
+                int start=Math.Min(textSelectionAnchor,textSelectionActive),end=Math.Max(textSelectionAnchor,textSelectionActive);
+                textSelectionAnchor=start;textSelectionActive=end;draggingTextHandle=handle;
+                textPressIndex=records.IndexOf(textSelectionRecord);pressedAction=null;dragFilePath=null;Capture=true;return;
+            }
+            CloseMessagePopup();
             if (ScrollbarMouseDown(e)) return;
+            var reply=replyHits.FirstOrDefault(item=>item.Item1.Contains(e.Location));
+            if(reply!=null&&e.Button==MouseButtons.Left&&ReplyLocationRequested!=null){ReplyLocationRequested(reply.Item2);return;}
             pressedAction=null;pressedAvatar=false;dragFilePath=null;fileDragStarted=false;textSelecting=false;textSelectionPending=false;textPressIndex=-1;textPressOffset=-1;
             var preparationCancel = preparations.Length == 0 ? null : preparationCancelHits.FirstOrDefault(entry => entry.Item1.Contains(e.Location));
             if (preparationCancel != null && e.Button == MouseButtons.Left)
@@ -1043,6 +1175,12 @@ namespace FeiqLight
             base.OnMouseUp(e);
             if (ScrollbarMouseUp(e)) return;
             if (e.Button != MouseButtons.Left) return;
+            if(longPressHandled){longPressHandled=false;pressedAction=null;dragFilePath=null;Capture=false;return;}
+            if(draggingTextHandle>=0) {
+                draggingTextHandle=-1;Capture=false;Invalidate();
+                if(HasTextSelection)ShowMessagePopup(textSelectionRecord,e.Location);
+                return;
+            }
             if (textSelecting)
             {
                 if (textPressIndex >= 0 && textPressIndex < records.Count) textSelectionActive = HitTestRecord(textPressIndex, e.Location);
@@ -1059,7 +1197,7 @@ namespace FeiqLight
             if(click&&(!multiSelectMode||avatarClick)&&action!=null)action();
         }
         private void CancelLongPress() { longPress.Stop(); pressedRecord = null; }
-        protected override void OnMouseCaptureChanged(EventArgs e) { base.OnMouseCaptureChanged(e); if (!Capture) { CancelLongPress(); textSelecting = false; textSelectionPending = false; pressedAction = null; pressedAvatar = false; } }
+        protected override void OnMouseCaptureChanged(EventArgs e) { base.OnMouseCaptureChanged(e); if (!Capture) { CancelLongPress(); textSelecting = false; textSelectionPending = false; draggingTextHandle = -1; pressedAction = null; pressedAvatar = false; } }
         private static string ValidDragPath(string path) { return !String.IsNullOrEmpty(path)&&Path.IsPathRooted(path)&&File.Exists(path)?Path.GetFullPath(path):null; }
         private bool MovedPastDragThreshold(Point point) { Size size=SystemInformation.DragSize;return !new Rectangle(dragStart.X-size.Width/2,dragStart.Y-size.Height/2,size.Width,size.Height).Contains(point); }
         internal static DataObject FileDragData(string path) {
@@ -1078,6 +1216,11 @@ namespace FeiqLight
         }
         protected override void OnMouseMove(MouseEventArgs e) {
             base.OnMouseMove(e);
+            if(e.Button==MouseButtons.Left&&draggingTextHandle>=0&&textPressIndex>=0) {
+                int offset=HitTestRecord(textPressIndex,new Point(e.X,e.Y-Dp(8)));
+                if(draggingTextHandle==0)textSelectionAnchor=offset;else textSelectionActive=offset;
+                Invalidate();Cursor=Cursors.IBeam;return;
+            }
             if (pressedRecord != null && MovedPastDragThreshold(e.Location)) CancelLongPress();
             if (ScrollbarMouseMove(e) && e.Button == MouseButtons.Left && dragFilePath == null && !textSelecting && !textSelectionPending) { Cursor = Cursors.Default; return; }
             if (e.Button == MouseButtons.Left && (textSelecting || (textSelectionPending && MovedPastDragThreshold(e.Location))) && textPressIndex >= 0 && textPressIndex < records.Count)
@@ -1115,6 +1258,10 @@ namespace FeiqLight
         protected override void OnFontChanged(EventArgs e) { base.OnFontChanged(e);if(records!=null&&bounds!=null&&textLayouts!=null){Arrange();Invalidate();} }
         protected override void OnKeyDown(KeyEventArgs e)
         {
+            if(e.Control&&e.KeyCode==Keys.A&&floatingTextSelection&&HasTextSelection) {
+                MessageLayout layout=items[records.IndexOf(textSelectionRecord)].M.Layout;
+                textSelectionAnchor=0;textSelectionActive=layout.SourceText.Length;Invalidate();e.Handled=e.SuppressKeyPress=true;return;
+            }
             if(e.KeyCode == Keys.Escape && HasTextSelection) { ClearTextSelection(); Invalidate(); e.Handled = e.SuppressKeyPress = true; return; }
             if(e.KeyCode == Keys.Escape && multiSelectMode) { EndSelection(); e.Handled = e.SuppressKeyPress = true; return; }
             if(e.Control && e.KeyCode == Keys.A && DeleteRequested != null) { SelectAllMessages(); e.Handled = e.SuppressKeyPress = true; return; }
@@ -1138,6 +1285,6 @@ namespace FeiqLight
             if (String.IsNullOrEmpty(text)) return;
             try { Clipboard.SetText(text); } catch (System.Runtime.InteropServices.ExternalException) { System.Media.SystemSounds.Beep.Play(); }
         }
-        protected override void Dispose(bool disposing) { if(disposing) {longPress.Dispose();ChatWallpaper.Release(wallpaperImage);wallpaperImage=null;foreach(Bitmap bitmap in previews.Values) if(bitmap!=null)bitmap.Dispose();previews.Clear();tips.Dispose();} if (disposing && ContextMenuStrip != null) ContextMenuStrip.Dispose(); base.Dispose(disposing); }
+        protected override void Dispose(bool disposing) { if(disposing) {CloseMessagePopup();longPress.Dispose();ChatWallpaper.Release(wallpaperImage);wallpaperImage=null;foreach(Bitmap bitmap in previews.Values) if(bitmap!=null)bitmap.Dispose();previews.Clear();tips.Dispose();} if (disposing && ContextMenuStrip != null) ContextMenuStrip.Dispose(); base.Dispose(disposing); }
     }
 }

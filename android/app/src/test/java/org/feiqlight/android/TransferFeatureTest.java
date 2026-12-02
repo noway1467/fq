@@ -128,8 +128,10 @@ public final class TransferFeatureTest {
             ((ExecutorService)field(service,"io")).submit(()->{}).get(5,TimeUnit.SECONDS);
             service.offerCanceled(peer,901);settle(service);
             assertEquals("对方已取消发送",store.findMessage(peer.id(),901,false).state);assertTrue(((Map<?,?>)field(service,"waiting")).isEmpty());
-            service.receive(peer,901,second.file);assertFalse(service.busy());assertNull(field(service,"activeReceive"));
+            service.receive(peer,901,second.file);assertFalse(service.busy());assertTrue(service.activeReceives.isEmpty());
             for(int i=0;i<2050;i++)service.offerCanceled(peer,10000+i);
+            // 取消键现在必须落盘；预算夹具等待这批真实持久化完成后再检查上限。
+            ((ExecutorService)field(service,"io")).submit(()->{}).get(30,TimeUnit.SECONDS);
             settle(service);assertEquals(2048,((Map<?,?>)field(service,"canceledIncomingOffers")).size());
         } finally {controller.destroy();}
     }
@@ -141,6 +143,7 @@ public final class TransferFeatureTest {
             ChatStore.FileTask item=task(peer.id(),902,"校验.bin",4);service.incoming(peer,item.message,false);settle(service);
             ((Map<?,?>)field(service,"waiting")).clear();LanNode.Transfer transfer=new LanNode.Transfer();setField(service,"transfer",transfer);
             ((java.util.concurrent.atomic.AtomicBoolean)field(service,"busy")).set(true);
+            ChatService.ReceiveRequest active=new ChatService.ReceiveRequest(peer,902,item.file);active.task=transfer;service.activeReceives.put(ChatService.fileKey(peer.id(),902,0,false),active);
             @SuppressWarnings("unchecked") Map<String,ChatService.FileProgress> progress=(Map<String,ChatService.FileProgress>)field(service,"fileProgress");
             for(String state:new String[]{"正在校验",TransferStage.AWAITING_SAVE,"保存中 · 点击取消"}) {
                 progress.put(ChatService.fileKey(peer.id(),902,0,false),new ChatService.FileProgress(100,state,0,transfer));
@@ -150,7 +153,7 @@ public final class TransferFeatureTest {
             progress.put("waiting-save",new ChatService.FileProgress(100,TransferStage.AWAITING_SAVE,0,null));
             progress.put("verifying",new ChatService.FileProgress(100,"正在校验",0,null));
             progress.put("interrupted",new ChatService.FileProgress(50,"传输中断或保存确认未送达",0,null));
-            ((java.util.concurrent.atomic.AtomicBoolean)field(service,"busy")).set(false);setField(service,"transfer",null);service.disconnect();
+            ((java.util.concurrent.atomic.AtomicBoolean)field(service,"busy")).set(false);setField(service,"transfer",null);service.activeReceives.clear();service.disconnect();
             assertEquals("连接已断开",progress.get("waiting-save").state);assertEquals("连接已断开",progress.get("verifying").state);
             assertEquals("传输中断或保存确认未送达",progress.get("interrupted").state);
         } finally {controller.destroy();}
@@ -771,15 +774,16 @@ public final class TransferFeatureTest {
                     ((Dialog)field(activity,"tasksDialog")).dismiss();settle(service);context.getSharedPreferences("settings",0).edit().putBoolean("dark_mode",dark).commit();invokeNoArgs(activity,"rerenderPreservingState");showTasks(activity);settle(service);
                     View view=((Dialog)field(activity,"tasksDialog")).getWindow().getDecorView();measure(view,786,1500);preview(view,"transfers-direct-actions-"+(dark?"dark":"light")+".png",(Integer)field(activity,"SURFACE"));
                 }
+                service.getSharedPreferences("settings",0).edit().putInt("concurrent_receive_limit",1).commit();service.receiveSettingsChanged();
                 throttle.set(true);findButton(taskRow(activity,slow),"接收").performClick();waitUntil(service,()->part.length()>0&&service.busy());
-                LanNode.Transfer running=(LanNode.Transfer)field(service,"transfer");
+                LanNode.Transfer running=service.activeReceives.get(ChatService.fileKey(peer.id(),slow.message.number,slow.file.id,false)).task;
                 service.deleteReceivedFile(peer,saved.message.number,saved.file);settle(service);
-                assertFalse("接收另一个文件时未能单独删除已保存文件",savedLocal.exists());assertTrue(original.isFile());assertSame(running,field(service,"transfer"));assertFalse(running.isCancelled());
+                assertFalse("接收另一个文件时未能单独删除已保存文件",savedLocal.exists());assertTrue(original.isFile());assertSame(running,service.activeReceives.get(ChatService.fileKey(peer.id(),slow.message.number,slow.file.id,false)).task);assertFalse(running.isCancelled());
                 List<ChatService.BatchFileDeleteResult> deletion=new ArrayList<>();
                 service.deleteReceivedFiles(peer.id(),Arrays.asList(deleted.message,slow.message),deletion::add);settle(service);
-                assertEquals(1,deletion.size());assertEquals(1,deletion.get(0).deleted);assertEquals(1,deletion.get(0).skippedBusy);assertFalse(deletedLocal.exists());assertTrue(part.isFile());assertSame(running,field(service,"transfer"));
+                assertEquals(1,deletion.size());assertEquals(1,deletion.get(0).deleted);assertEquals(1,deletion.get(0).skippedBusy);assertFalse(deletedLocal.exists());assertTrue(part.isFile());assertSame(running,service.activeReceives.get(ChatService.fileKey(peer.id(),slow.message.number,slow.file.id,false)).task);
                 File guest=new File(savedLocal.getParentFile(),"a".repeat(64));Files.write(guest.toPath(),new byte[]{1,2});context.getSharedPreferences("guest_received",0).edit().putString(guest.getName(),"访客文件.txt").commit();
-                service.deleteGuestFile(guest);settle(service);assertFalse("传输期间访客文件未删除",guest.exists());assertTrue(context.getSharedPreferences("guest_received",0).contains(guest.getName()));assertSame(running,field(service,"transfer"));
+                service.deleteGuestFile(guest);settle(service);assertFalse("传输期间访客文件未删除",guest.exists());assertTrue(context.getSharedPreferences("guest_received",0).contains(guest.getName()));assertSame(running,service.activeReceives.get(ChatService.fileKey(peer.id(),slow.message.number,slow.file.id,false)).task);
                 ((Dialog)field(activity,"tasksDialog")).dismiss();settle(service);invokeOpen(activity,peer.id());settle(service);invokeMessageSelection(activity,slow.message);((Button)field(activity,"deleteSelectedFiles")).performClick();findButton(ShadowDialog.getLatestDialog().getWindow().getDecorView(),"删除文件").performClick();
                 settle(service);assertTrue(org.robolectric.shadows.ShadowToast.getTextOfLatestToast().contains("1 个正在接收或处理的文件已跳过"));assertEquals(true,field(activity,"selectingMessages"));assertFalse(savedLocal.isFile());assertFalse(running.isCancelled());
                 invokeNoArgs(activity,"endMessageSelection");showTasks(activity);settle(service);row=taskRow(activity,slow);assertNotNull(findButton(row,"暂停"));assertNotNull(findButton(row,"取消"));findButton(row,"暂停").performClick();waitUntil(service,()->!service.busy()&&"已暂停".equals(service.progress(peer.id(),slow.message.number,slow.file.id,false).state));assertTrue("暂停必须保留断点",part.length()>0);
@@ -802,7 +806,7 @@ public final class TransferFeatureTest {
                 LanNode.Message rejected=sender.sendMessage(target,"直接拒收",Collections.singletonList(original));waitUntil(service,()->((ChatStore)uncheckedField(service,"store")).findMessage(peer.id(),rejected.number,false)!=null);ChatStore.FileTask pending=fileTasks(service).stream().filter(item->item.message.number==rejected.number).findFirst().orElseThrow();
                 findButton(taskRow(activity,pending),"拒绝").performClick();findButton(ShadowDialog.getLatestDialog().getWindow().getDecorView(),"拒绝这批文件").performClick();settle(service);assertEquals("已拒绝",service.progress(peer.id(),pending.message.number,pending.file.id,false).state);assertFalse(service.receivedFile(peer,pending.message.number,pending.file).exists());
                 LanNode.Message outbound=receiver.sendMessage(peer,"取消发送",Collections.singletonList(original));waitUntil(service,()->((ChatStore)uncheckedField(service,"store")).findMessage(peer.id(),outbound.number,true)!=null);ChatStore.FileTask outgoing=fileTasks(service).stream().filter(item->item.message.number==outbound.number&&item.message.outgoing).findFirst().orElseThrow();
-                findButton(taskRow(activity,outgoing),"取消发送").performClick();findButton(ShadowDialog.getLatestDialog().getWindow().getDecorView(),"取消发送").performClick();settle(service);assertFalse(receiver.offering(peer.id(),outbound.number,outgoing.file.id));assertTrue(original.isFile());assertEquals(View.GONE,taskRow(activity,outgoing).findViewWithTag("task-actions").getVisibility());
+                findButton(taskRow(activity,outgoing),"取消发送").performClick();findButton(ShadowDialog.getLatestDialog().getWindow().getDecorView(),"取消此文件").performClick();settle(service);assertFalse(receiver.offering(peer.id(),outbound.number,outgoing.file.id));assertTrue(original.isFile());assertEquals(View.GONE,taskRow(activity,outgoing).findViewWithTag("task-actions").getVisibility());
                 assertFalse(errors.toString(),errors.stream().anyMatch(text->text.contains("请先取消当前文件任务")||text.contains("接收失败")||text.contains("文件任务已取消")));
                 ((Dialog)field(activity,"tasksDialog")).dismiss();
             }
@@ -859,7 +863,7 @@ public final class TransferFeatureTest {
             service.receive(peer,item.message.number,item.file);
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(100));
             assertTrue("I/O 队列释放前不应删除文件",local.isFile());
-            assertFalse("重新接收越过了同一文件的删除保护",service.busy());assertNull(field(service,"activeReceive"));assertEquals("重新接收改动了待接收队列",1,((Map<?,?>)field(service,"waiting")).size());
+            assertFalse("重新接收越过了同一文件的删除保护",service.busy());assertTrue(service.activeReceives.isEmpty());assertEquals("重新接收改动了待接收队列",1,((Map<?,?>)field(service,"waiting")).size());
             service.deleteReceivedFile(peer,item.message.number,item.file);
             release.countDown();io.submit(()->{}).get(5,TimeUnit.SECONDS);
             assertFalse(local.exists());

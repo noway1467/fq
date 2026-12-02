@@ -225,6 +225,9 @@ namespace FeiqLight
         public static bool DestructiveMenu(string text) { return text=="退出" || text=="断开" || text.StartsWith("删除") || text.StartsWith("清空") || text.StartsWith("拒绝"); }
         public static string MenuGlyph(string text)
         {
+            if(text.Contains("剪贴板"))return "copy";
+            if(text.Contains("媒体、文件"))return "folder";
+            if(text=="引用回复")return "quote";
             if(text.StartsWith("复制文件路径")) return "link";
             if(text.StartsWith("复制")) return "copy";
             if(text=="剪切") return "cut";
@@ -362,6 +365,10 @@ namespace FeiqLight
                     case "file": g.DrawLines(p, new[] { new PointF(13.5F, 3), new PointF(7, 3), new PointF(5.5F, 4.5F), new PointF(5.5F, 19.5F), new PointF(7, 21), new PointF(17, 21), new PointF(18.5F, 19.5F), new PointF(18.5F, 8), new PointF(13.5F, 3), new PointF(13.5F, 8), new PointF(18.5F, 8) }); break;
                     case "doc": g.DrawLine(p, 5, 6, 19, 6); g.DrawLine(p, 5, 10, 19, 10); g.DrawLine(p, 5, 14, 19, 14); g.DrawLine(p, 5, 18, 13, 18); break;
                     case "copy": using (GraphicsPath front = RoundedF(new RectangleF(8.5F, 8.5F, 11.5F, 12.5F), 2.2F)) g.DrawPath(p, front); g.DrawLines(p, new[] { new PointF(15.5F, 5), new PointF(15.5F, 4.8F), new PointF(14, 3.3F), new PointF(5.5F, 3.3F), new PointF(4, 4.8F), new PointF(4, 14.5F), new PointF(5.5F, 16), new PointF(5.8F, 16) }); break;
+                    case "quote":
+                        foreach(float x in new[]{4F,13F}){g.DrawRectangle(p,x,5,6,6);g.DrawBezier(p,x+6,11,x+6,16,x+3,18,x,18);} break;
+                    case "multi-select": g.DrawEllipse(p,3,3,18,18);g.DrawLines(p,new[]{new PointF(7,12),new PointF(10.5F,15.5F),new PointF(17,8.5F)});break;
+                    case "file-delete": g.DrawLines(p,new[]{new PointF(13,3),new PointF(5,3),new PointF(5,21),new PointF(19,21),new PointF(19,9),new PointF(13,3),new PointF(13,9),new PointF(19,9)});g.DrawLine(p,9,12,15,18);g.DrawLine(p,9,18,15,12);break;
                     case "cut": g.DrawEllipse(p, 3.5F, 14, 6, 6); g.DrawEllipse(p, 14.5F, 14, 6, 6); g.DrawLine(p, 8.2F, 15.2F, 18.5F, 3.5F); g.DrawLine(p, 15.8F, 15.2F, 5.5F, 3.5F); break;
                     case "paste": using (GraphicsPath board = RoundedF(new RectangleF(5, 5, 14, 16.5F), 2)) g.DrawPath(p, board); using (GraphicsPath clip = RoundedF(new RectangleF(9, 2.8F, 6, 4.2F), 1.2F)) g.DrawPath(p, clip); g.DrawLine(p, 9, 12, 15, 12); g.DrawLine(p, 9, 16, 15, 16); break;
                     case "undo": g.DrawArc(p, 5.5F, 7.5F, 14, 12.5F, 205, 285); g.DrawLines(p, new[] { new PointF(4, 4.5F), new PointF(4.3F, 10), new PointF(9.6F, 9.6F) }); break;

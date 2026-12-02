@@ -23,6 +23,43 @@ import static org.robolectric.Shadows.shadowOf;
 @Config(sdk=35, qualifiers="w393dp-h852dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public final class UiTest {
+    @Test public void collaborationReplyBrowserAndGlobalSearchKeepDraftAndReuseRows()throws Exception {
+        for(boolean dark:new boolean[]{false,true}){
+            RuntimeEnvironment.getApplication().getSharedPreferences("settings",0).edit().putBoolean("follow_system_theme",false).putBoolean("dark_mode",dark).putBoolean("auto_connect",false).commit();
+            ServiceController<ChatService> sc=Robolectric.buildService(ChatService.class).create();ChatService service=sc.get();
+            shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(new ComponentName(service,ChatService.class),service.onBind(new Intent()));
+            try(ActivityController<MainActivity> ac=Robolectric.buildActivity(MainActivity.class).setup()) {
+                MainActivity activity=ac.get();settle(service);
+                LanNode.Peer peer=new LanNode.Peer(LanNode.endpoint("127.0.0.1:32425"),"collaboration"+dark,"host","协作 中文 English","");
+                LanNode.Message original=new LanNode.Message();original.number=19;original.time=1;original.text="原消息 中文 English（https://example.com/a(b)）";original.state="已收到";
+                original.files.add(new Protocol.Attachment(0,"photo.jpg",42,1));
+                LanNode.Message reply=new LanNode.Message();reply.number=20;reply.time=2;reply.text="引用回复正文";reply.state="已收到";reply.replyPacket=19;reply.replyPreview="原消息摘要";reply.replySender="联系人";
+                service.io.submit(()->{service.store.message(peer,original,false,false);service.store.message(peer,reply,false,false);service.publish();}).get();settle(service);
+                invoke(activity,"open",String.class,peer.id());settle(service);EditText editor=(EditText)field(activity,"editor");editor.setText("保留草稿 😀\nEnglish\n第三行\n第四行\n第五行");
+                service.setReply(peer.id(),original);settle(service);screenshot(activity,"android-collaboration-"+(dark?"dark":"light"));
+                int thirdLineBottom=editor.getLayout().getLineBottom(2),padding=editor.getCompoundPaddingTop()+editor.getCompoundPaddingBottom();
+                assertTrue("Emoji 字体使第三行被截断",editor.getHeight()-padding>=thirdLineBottom);
+                assertTrue("输入区超过三行实际高度",editor.getHeight()<=thirdLineBottom+padding);assertTrue(editor.getText().toString().endsWith("第五行"));
+                assertTrue(editor.getText().toString().startsWith("保留草稿"));assertEquals(View.VISIBLE,((View)field(activity,"replyBar")).getVisibility());
+                ChatStore.Conversation contact=service.conversations().stream().filter(c->c.peer.id().equals(peer.id())).findFirst().get();
+                ConversationBrowser browser=new ConversationBrowser(activity,contact,message->{});browser.show();settle(service);View decor=browser.getWindow().getDecorView();measure(decor,786,1440,true);
+                assertEquals(1,((GridView)descendants(decor).stream().filter(v->v instanceof GridView).findFirst().get()).getCount());snapshotView(decor,"android-categories-"+(dark?"dark":"light"));
+                Button mediaTab=(Button)descendants(decor).stream().filter(v->v instanceof Button&&"图片/视频".contentEquals(((Button)v).getText())).findFirst().get();
+                LinearLayout tabRow=(LinearLayout)mediaTab.getParent();
+                for(int i=1;i<tabRow.getChildCount();i++)assertTrue("分类按钮没有8dp间隔",tabRow.getChildAt(i).getLeft()-tabRow.getChildAt(i-1).getRight()>=activity.dp(8));
+                Button back=(Button)descendants(decor).stream().filter(v->v instanceof Button&&"上一页".contentEquals(((Button)v).getText())).findFirst().get();LinearLayout footer=(LinearLayout)back.getParent();
+                for(int i=1;i<footer.getChildCount();i++)assertTrue("底部按钮没有8dp间隔",footer.getChildAt(i).getLeft()-footer.getChildAt(i-1).getRight()>=activity.dp(8));
+                measure(decor,640,960,true);snapshotView(decor,"android-categories-compact-"+(dark?"dark":"light"));
+                assertTrue("窄屏分类标题被截断",mediaTab.getPaint().measureText(mediaTab.getText().toString())<=mediaTab.getWidth()-mediaTab.getCompoundPaddingLeft()-mediaTab.getCompoundPaddingRight());
+                Button files=(Button)descendants(decor).stream().filter(v->v instanceof Button&&"文件".contentEquals(((Button)v).getText())).findFirst().get();files.performClick();settle(service);
+                assertEquals(1,((ListView)descendants(decor).stream().filter(v->v instanceof ListView).findFirst().get()).getCount());browser.dismiss();assertTrue(editor.getText().toString().startsWith("保留草稿"));
+                invoke(activity,"open",String.class,"");settle(service);activity.search.setText("English");settle(service);
+                View root=(View)field(activity,"root");measure(root,786,1704,true);ListView matches=(ListView)descendants(root).stream().filter(v->"全局聊天记录搜索".equals(v.getContentDescription())).findFirst().get();assertTrue(matches.getCount()>0);
+                android.widget.ListAdapter adapter=matches.getAdapter();View row=adapter.getView(0,null,matches);for(int i=0;i<100;i++)assertSame(row,adapter.getView(0,row,matches));snapshotView(root,"android-global-search-"+(dark?"dark":"light"));
+                activity.search.setText("没有匹配的词");assertEquals(0,matches.getCount());settle(service);assertEquals(0,matches.getCount());
+            }finally{sc.destroy();}
+        }
+    }
     @Test public void historyScrollReusesRowsAndPreparedHighlightWithoutStaleAttachments()throws Exception {
         ServiceController<ChatService> sc=Robolectric.buildService(ChatService.class).create();ChatService service=sc.get();
         shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(new ComponentName(service,ChatService.class),service.onBind(new Intent()));
@@ -265,7 +302,7 @@ public final class UiTest {
         }
         Map<String,String> names=new HashMap<>();
         try(ChatStore store=new ChatStore(context)) {
-            List<ChatStore.Conversation> all=store.conversations();assertEquals(9,store.getReadableDatabase().getVersion());assertEquals(2,all.stream().map(ChatStore.Conversation::displayName).distinct().count());
+            List<ChatStore.Conversation> all=store.conversations();assertEquals(10,store.getReadableDatabase().getVersion());assertEquals(2,all.stream().map(ChatStore.Conversation::displayName).distinct().count());
             for(ChatStore.Conversation c:all) {assertTrue(c.number>0);names.put(c.peer.id(),c.displayName());assertEquals("历史 #"+c.number,store.history(c.peer.id()).get(0).text);store.peer(c.peer);}
             assertTrue(all.get(0).hidden);assertTrue(all.get(0).pinned);
             LanNode.Peer fresh=new LanNode.Peer(LanNode.endpoint("127.0.0.1:32424"),"fresh","host","phone","");store.peer(fresh);assertEquals(3,store.conversations().stream().filter(c->c.peer.id().equals(fresh.id())).findFirst().get().number);
@@ -370,7 +407,7 @@ public final class UiTest {
                 assertEquals(.5,(double)frames.get(0).getWidth()/frames.get(0).getHeight(),.01);assertEquals(2.5,(double)frames.get(1).getWidth()/frames.get(1).getHeight(),.03);
                 for(View frame:frames) {
                     View bubble=(View)frame.getParent();assertTrue("图片外仍有独立说明/时间留白",bubble.getHeight()-frame.getHeight()<=8*density);
-                    TextView stamp=(TextView)descendants(frame).stream().filter(v->"消息操作：复制、转发、删除、多选".contentEquals(v.getContentDescription()==null?"":v.getContentDescription())).findFirst().get();assertSame(frame,stamp.getParent());assertTrue(stamp.getHeight()>=36*density);assertTrue(stamp.getBottom()<=frame.getHeight());
+                    TextView stamp=(TextView)descendants(frame).stream().filter(v->"消息操作：复制、转发、引用、删除、删除文件、多选".contentEquals(v.getContentDescription()==null?"":v.getContentDescription())).findFirst().get();assertSame(frame,stamp.getParent());assertTrue(stamp.getHeight()>=36*density);assertTrue(stamp.getBottom()<=frame.getHeight());
                 }
                 ScrollView scroll=(ScrollView)field(activity,"scroll");scroll.getViewTreeObserver().dispatchOnPreDraw();scroll.scrollTo(0,100);int before=scroll.getScrollY(),height=frames.get(0).getHeight();
                 ((ExecutorService)field(field(activity,"media"),"worker")).submit(()->{}).get(5,TimeUnit.SECONDS);shadowOf(Looper.getMainLooper()).idle();measure(root,786,1704,true);
@@ -393,8 +430,10 @@ public final class UiTest {
                     progress.invoke(service,peer.id(),rows.get(0).number,0L,true,20,late,0.0,null);
                     assertEquals("对方已校验保存",service.progress(peer.id(),rows.get(0).number,0,true).state);
                 }
-                View stamp=descendants(frames.get(0)).stream().filter(v->"消息操作：复制、转发、删除、多选".contentEquals(v.getContentDescription()==null?"":v.getContentDescription())).findFirst().get();assertTrue(stamp.performClick());android.app.Dialog menu=org.robolectric.shadows.ShadowDialog.getLatestDialog();assertTrue(menu.isShowing());menu.dismiss();
-                ((View)frames.get(1)).performLongClick();awaitFileQuery(activity);menu=org.robolectric.shadows.ShadowDialog.getLatestDialog();assertTrue(menu.isShowing());assertTrue(descendants(menu.getWindow().getDecorView()).stream().anyMatch(v->v instanceof Button&&((Button)v).getText().toString().equals("打开文件")));menu.dismiss();
+                View stamp=descendants(frames.get(0)).stream().filter(v->"消息操作：复制、转发、引用、删除、删除文件、多选".contentEquals(v.getContentDescription()==null?"":v.getContentDescription())).findFirst().get();assertTrue(stamp.performClick());PopupWindow popup=(PopupWindow)field(activity,"messageActionPopup");assertTrue(popup.isShowing());popup.dismiss();
+                ((View)frames.get(1)).performLongClick();popup=(PopupWindow)field(activity,"messageActionPopup");assertTrue(popup.isShowing());
+                Button files=(Button)descendants(popup.getContentView()).stream().filter(v->v instanceof Button&&"文件操作".contentEquals(((Button)v).getText())).findFirst().get();files.performClick();awaitFileQuery(activity);
+                android.app.Dialog menu=org.robolectric.shadows.ShadowDialog.getLatestDialog();assertTrue(menu.isShowing());assertTrue(descendants(menu.getWindow().getDecorView()).stream().anyMatch(v->v instanceof Button&&((Button)v).getText().toString().equals("打开文件")));menu.dismiss();
             }
         } finally {ac.pause().stop().destroy();sc.destroy();}
     }
@@ -892,7 +931,7 @@ public final class UiTest {
             db.execSQL("CREATE TABLE messages (id INTEGER PRIMARY KEY,peer TEXT,packet INTEGER,outgoing INTEGER,time INTEGER,text TEXT,state TEXT,files TEXT,local_files TEXT DEFAULT '[]',UNIQUE(peer,packet,outgoing))");
             db.execSQL("INSERT INTO peers(id,endpoint,login,host,name,grp) VALUES('127.0.0.1:32425/old','127.0.0.1:32425','old','host','旧联系人','')");db.execSQL("INSERT INTO messages(peer,packet,outgoing,time,text,state,files) VALUES('127.0.0.1:32425/old',1,0,1,'升级前消息','已收到','')");db.setVersion(3);
         }
-        try(ChatStore store=new ChatStore(context)){ChatStore.Conversation c=store.conversations().get(0);assertEquals("旧联系人",c.displayName());assertEquals("升级前消息",store.history(c.peer.id()).get(0).text);assertFalse(c.pinned);assertFalse(c.hidden);assertEquals(9,store.getReadableDatabase().getVersion());store.edit(c.peer.id(),"升级后备注",true);assertEquals("升级后备注",store.conversations().get(0).displayName());}
+        try(ChatStore store=new ChatStore(context)){ChatStore.Conversation c=store.conversations().get(0);assertEquals("旧联系人",c.displayName());assertEquals("升级前消息",store.history(c.peer.id()).get(0).text);assertFalse(c.pinned);assertFalse(c.hidden);assertEquals(10,store.getReadableDatabase().getVersion());store.edit(c.peer.id(),"升级后备注",true);assertEquals("升级后备注",store.conversations().get(0).displayName());}
     }
     @Test public void conversationMetadataSurvivesDiscoveryAndClearDoesNotResurrectAck() throws Exception {
         Context context=RuntimeEnvironment.getApplication();
@@ -1000,7 +1039,7 @@ public final class UiTest {
     @Test public void unifiedThemeAndMessageActionsKeepCopyAndForward()throws Exception {
         ServiceController<ChatService> sc=Robolectric.buildService(ChatService.class).create();ChatService service=sc.get();
         shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(new ComponentName(service,ChatService.class),service.onBind(new Intent()));
-        ActivityController<MainActivity> ac=Robolectric.buildActivity(MainActivity.class).create().start().resume().visible();android.app.Dialog dialog=null;
+        ActivityController<MainActivity> ac=Robolectric.buildActivity(MainActivity.class).create().start().resume().visible();PopupWindow popup=null;
         try {
             MainActivity activity=ac.get();Method apply=MainActivity.class.getDeclaredMethod("applyTheme");apply.setAccessible(true);
             Method blend=MainActivity.class.getDeclaredMethod("blend",int.class,int.class,float.class);blend.setAccessible(true);
@@ -1017,11 +1056,11 @@ public final class UiTest {
             }
             activity.getSharedPreferences("settings",0).edit().putBoolean("dark_mode",false).putString("accent","blue").apply();apply.invoke(activity);
             LanNode.Message message=new LanNode.Message();message.text="原文 😊\n不要改写";LanNode.Peer peer=new LanNode.Peer(LanNode.endpoint("127.0.0.1:32425"),"ui","host","来源","测试");
-            Method actions=MainActivity.class.getDeclaredMethod("messageActions",LanNode.Message.class,LanNode.Peer.class);actions.setAccessible(true);actions.invoke(activity,message,peer);dialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();
-            java.util.List<View> views=descendants(dialog.getWindow().getDecorView());assertTrue(views.stream().anyMatch(v->v instanceof Button&&((Button)v).getText().toString().equals("转发…")));
-            dialogScreenshot(dialog,"android-unified-message-actions");Button copy=(Button)views.stream().filter(v->v instanceof Button&&((Button)v).getText().toString().equals("复制消息")).findFirst().get();copy.performClick();
-            assertEquals(message.text,activity.getSystemService(ClipboardManager.class).getPrimaryClip().getItemAt(0).getText().toString());assertFalse(dialog.isShowing());
-        }finally{if(dialog!=null)dialog.dismiss();ac.pause().stop().destroy();sc.destroy();}
+            Method actions=MainActivity.class.getDeclaredMethod("messageActions",LanNode.Message.class,LanNode.Peer.class);actions.setAccessible(true);actions.invoke(activity,message,peer);popup=(PopupWindow)field(activity,"messageActionPopup");
+            java.util.List<View> views=descendants(popup.getContentView());assertTrue(views.stream().anyMatch(v->v instanceof Button&&((Button)v).getText().toString().equals("转发")));
+            measure(popup.getContentView(),popup.getWidth(),popup.getHeight(),true);snapshotView(popup.getContentView(),"android-unified-message-actions");Button copy=(Button)views.stream().filter(v->v instanceof Button&&((Button)v).getText().toString().equals("复制")).findFirst().get();copy.performClick();
+            assertEquals(message.text,activity.getSystemService(ClipboardManager.class).getPrimaryClip().getItemAt(0).getText().toString());assertFalse(popup.isShowing());
+        }finally{if(popup!=null)popup.dismiss();ac.pause().stop().destroy();sc.destroy();}
     }
     @Test public void migratesLegacyPeerEncodingWithoutDroppingData() throws Exception {
         Context context=RuntimeEnvironment.getApplication(); context.deleteDatabase("chat.db");
@@ -1066,7 +1105,7 @@ public final class UiTest {
             ChatStore.Conversation row=new ChatStore.Conversation();row.peer=new LanNode.Peer(LanNode.endpoint("127.0.0.1:32425"),"dupcheck","host","列表不重复","");row.peer.online=true;row.preview="初始预览";
             Field conversations=ChatService.class.getDeclaredField("conversations");conversations.setAccessible(true);conversations.set(service,Arrays.asList(row));
             invoke(activity,"open",String.class,"");settle(service);
-            ViewGroup body=(ViewGroup)field(activity,"body");int initialChildren=body.getChildCount();assertEquals(3,initialChildren);
+            ViewGroup body=(ViewGroup)field(activity,"body");int initialChildren=body.getChildCount();assertEquals(4,initialChildren);
             ListView initialList=(ListView)field(activity,"list");assertNotNull(initialList);
             Method settings=MainActivity.class.getDeclaredMethod("settings");settings.setAccessible(true);
             for(int i=0;i<3;i++) {
@@ -1087,7 +1126,8 @@ public final class UiTest {
                 assertEquals("",field(activity,"selected"));
                 assertEquals("保存资料不应向主体容器重复堆叠列表",initialChildren,body.getChildCount());
                 assertSame("保存头像/昵称后不应重建并叠加列表视图",initialList,field(activity,"list"));
-                assertEquals("主界面不应出现多个列表视图",1L,descendants(body).stream().filter(v->v instanceof ListView).count());
+                assertEquals("会话列表不应重复创建",1L,descendants(body).stream().filter(v->v instanceof ListView&&((ListView)v).getAdapter() instanceof ConversationAdapter).count());
+                assertEquals("全局历史搜索列表不应重复创建",1L,descendants(body).stream().filter(v->"全局聊天记录搜索".equals(v.getContentDescription())).count());
             }
             assertEquals("builtin:15",activity.getSharedPreferences("settings",0).getString("avatar",""));
             assertEquals("主列表改名2",activity.getSharedPreferences("settings",0).getString("name",""));

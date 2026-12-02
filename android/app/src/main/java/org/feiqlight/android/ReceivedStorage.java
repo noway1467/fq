@@ -18,6 +18,7 @@ final class ReceivedStorage {
     static final String TREE="receive_tree", AUTO="auto_receive";
     static final String AUTO_RETRY="auto_retry_transfers";
     static final String UNAVAILABLE="保存目录不可访问，请重新授权";
+    private static final Object creationGate=new Object();
     private final Context context;
     ReceivedStorage(Context context) { this.context=context; }
     SharedPreferences settings() { return context.getSharedPreferences("settings",Context.MODE_PRIVATE); }
@@ -186,7 +187,7 @@ final class ReceivedStorage {
         Uri tree=tree(); if(tree==null) return null;
         checkReceivedFile(file);
         if(!Protocol.safeName(name)) throw new IOException("不安全的文件名");
-        ContentResolver resolver=context.getContentResolver(); Uri created=null;
+        ContentResolver resolver=context.getContentResolver(); Uri created=null;String candidate=name;
         try {
             check(task);Uri old=existingSaved(file);
             if(old!=null) {
@@ -195,6 +196,7 @@ final class ReceivedStorage {
             }
             if(saved(file)!=null)throw new IOException("原保存位置暂时不可读，请恢复目录授权");
             if(!file.isFile())throw new IOException("应用内文件不可用");
+            synchronized(creationGate) {
             check(task); String parent=DocumentsContract.getTreeDocumentId(tree);
             if(relativePath!=null){if(!Protocol.safeRelativePath(relativePath))throw new IOException("目录结构无效");String[] parts=relativePath.split("/");for(int i=0;i<parts.length-1;i++)parent=directory(resolver,tree,parent,parts[i],task);}
             Set<String> names=new HashSet<>(), ids=new HashSet<>();
@@ -203,13 +205,14 @@ final class ReceivedStorage {
                 if(cursor==null) throw new IOException("无法读取保存目录，请重新选择文件夹");
                 while(cursor.moveToNext()) { check(task); ids.add(cursor.getString(0)); names.add(cursor.getString(1).toLowerCase(Locale.ROOT)); if(ids.size()>10000) throw new IOException("目录文件过多，请选择其他文件夹"); }
             }
-            String candidate=name; int dot=name.lastIndexOf('.'); String stem=dot>0?name.substring(0,dot):name, extension=dot>0?name.substring(dot):"";
+            int dot=name.lastIndexOf('.'); String stem=dot>0?name.substring(0,dot):name, extension=dot>0?name.substring(dot):"";
             for(int i=1;names.contains(candidate.toLowerCase(Locale.ROOT));i++) candidate=stem+" ("+i+")"+extension;
             check(task);
             Uri result=DocumentsContract.createDocument(resolver,DocumentsContract.buildDocumentUriUsingTree(tree,parent),mime(name),candidate);
             if(result==null) throw new IOException("无法在所选目录创建文件");
             if(!tree.getAuthority().equals(result.getAuthority())||parent.equals(DocumentsContract.getDocumentId(result))||ids.contains(DocumentsContract.getDocumentId(result))) throw new IOException("文件提供方返回了已有文档，已拒绝覆盖");
             created=result;
+            }
             try(InputStream input=new FileInputStream(file); OutputStream output=resolver.openOutputStream(created,"w")) {
                 if(output==null) throw new IOException("无法写入所选目录"); byte[] buffer=new byte[65536]; int count;
                 while((count=input.read(buffer))!=-1) { check(task); output.write(buffer,0,count); }

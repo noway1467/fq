@@ -17,7 +17,10 @@ namespace FeiqLight
         public string Fingerprint;
         public bool ReverseConnections;
         public bool BatchFiles;
+        public bool ScannedPairing;
         public int ReplyPort;
+        public string ReplyDeviceId;
+        public long ReplyPacket;
         public string Host;
         public uint Command;
         public string Body;
@@ -67,6 +70,18 @@ namespace FeiqLight
             return text.Length != 0 && text.All(ch => ch >= '0' && ch <= '9' || hex &&
                 (ch >= 'a' && ch <= 'f' || ch >= 'A' && ch <= 'F'));
         }
+        public static bool TryParseCancellation(string body, out long packet, out int? fileId)
+        {
+            packet = 0; fileId = null;
+            if (body == null || !body.StartsWith("cancel:", StringComparison.Ordinal)) return false;
+            string[] fields = body.Substring(7).Split(':');
+            if (fields.Length < 1 || fields.Length > 2 || !AsciiNumber(fields[0], false) ||
+                !Int64.TryParse(fields[0], NumberStyles.None, CultureInfo.InvariantCulture, out packet) || packet <= 0) return false;
+            if (fields.Length == 1) return true;
+            int id;
+            if (!AsciiNumber(fields[1], false) || !Int32.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out id)) return false;
+            fileId = id; return true;
+        }
         private static byte[] DecodeBase64(string text)
         {
             byte[] bytes = Convert.FromBase64String(text);
@@ -104,17 +119,22 @@ namespace FeiqLight
         }
         public static byte[] Encode(long number, string login, string host, uint command, string body, string extra, string deviceId = null, string avatar = null, string fingerprint = null)
         {
+            return EncodeReply(number,login,host,command,body,extra,deviceId,avatar,fingerprint,null,0);
+        }
+        public static byte[] EncodeReply(long number,string login,string host,uint command,string body,string extra,string deviceId,string avatar,string fingerprint,string replyDeviceId,long replyPacket)
+        {
             if (number < 0 || Field(login).Length > MaxHeaderFieldChars || Field(host).Length > MaxHeaderFieldChars) throw new ArgumentException("无效的报文头。");
             if ((body ?? "").IndexOf('\0') >= 0 || (extra ?? "").IndexOf('\0') >= 0) throw new ArgumentException("消息不能包含空字符。");
             Encoding encoding = (command & Utf8) != 0 ? StrictUtf8 : StrictLegacy;
             string wire = "1:" + number.ToString(CultureInfo.InvariantCulture) + ":" + Field(login) + ":" + Field(host) + ":" + command.ToString(CultureInfo.InvariantCulture) + ":" + (body ?? "") + "\0";
-            if (extra != null || deviceId != null || avatar != null) wire += (extra ?? "") + "\0";
+            if (extra != null || deviceId != null || avatar != null || replyPacket>0) wire += (extra ?? "") + "\0";
             if (NormalizeDeviceId(deviceId) != null) wire += "FQID=" + NormalizeDeviceId(deviceId) + "\0";
             if(avatar != null) {
                 string normalized = NormalizeAvatar(avatar); if(normalized == null) throw new ArgumentException("头像数据无效。");
                 wire += "FQAV=" + normalized + "\0";
             }
             if (fingerprint != null) wire += "FQSEC=" + fingerprint + "\0";
+            if(replyPacket>0&&NormalizeDeviceId(replyDeviceId)!=null)wire+="FQREPLY="+NormalizeDeviceId(replyDeviceId)+":"+replyPacket.ToString(CultureInfo.InvariantCulture)+"\0";
             byte[] result;
             try { result = encoding.GetBytes(wire); }
             catch (EncoderFallbackException) { throw new ArgumentException((command & Utf8) != 0 ? "文本包含不完整的 Unicode 字符，请重新输入。" : "对方未声明 UTF-8 支持，当前文字或文件名无法无损发送，请刷新联系人或更换内容。"); }
@@ -149,7 +169,19 @@ namespace FeiqLight
             }
             packet.ReverseConnections = body.Skip(2).Contains("FQREV=1");
             packet.BatchFiles = body.Skip(2).Contains("FQBATCH=1");
+            packet.ScannedPairing=body.Skip(2).Contains("FQPAIR=1");
+            foreach(string field in body.Skip(2))if(field.StartsWith("FQREPLY=",StringComparison.Ordinal)) {
+                string[] reply=field.Substring(8).Split(':');long target;
+                if(reply.Length==2&&NormalizeDeviceId(reply[0])!=null&&AsciiNumber(reply[1],false)&&Int64.TryParse(reply[1],NumberStyles.None,CultureInfo.InvariantCulture,out target)&&target>0){packet.ReplyDeviceId=NormalizeDeviceId(reply[0]);packet.ReplyPacket=target;}
+            }
             return packet.Login.Length <= MaxHeaderFieldChars && packet.Host.Length <= MaxHeaderFieldChars;
+        }
+        internal static string ClipboardText(string text)
+        {
+            if(String.IsNullOrEmpty(text)||text.Length>4000||text.IndexOf('\0')>=0)throw new System.IO.IOException("剪贴板文字须为 1 至 4000 字，不能包含空字符。");
+            try{if(StrictUtf8.GetByteCount(text)>12000)throw new System.IO.IOException("剪贴板文字超过 12000 字节，请用文件传输。");}
+            catch(EncoderFallbackException){throw new System.IO.IOException("剪贴板文字编码无效。");}
+            return text;
         }
         public static bool SafeFileName(string name)
         {

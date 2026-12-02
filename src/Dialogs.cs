@@ -438,14 +438,26 @@ namespace FeiqLight
     {
         private readonly TextBox address;
         public IPEndPoint Endpoint { get; private set; }
-        public AddressDialog(int port)
+        public string ConnectionString { get; private set; }
+        public AddressDialog(int port,Func<string> connectionCode=null)
         {
-            Text = "添加联系人"; ResizeWindow = false; ClientSize = new Size(436, 224); MinimumSize = new Size(368, 210); StartPosition = FormStartPosition.CenterParent;
+            Text = "添加联系人"; ResizeWindow = false; ClientSize = new Size(460, 300); MinimumSize = new Size(368, 260); StartPosition = FormStartPosition.CenterParent;
             Panel body = DialogLayout.Body(this);
-            Label label = Theme.Label("对方 IPv4 地址", Theme.Section, Theme.Ink); label.Dock=DockStyle.Top;label.Height=26;body.Controls.Add(label);
+            Label label = Theme.Label("对方 IP 地址或连接码串", Theme.Section, Theme.Ink); label.Dock=DockStyle.Top;label.Height=26;body.Controls.Add(label);
             RoundedInput input = new RoundedInput {Dock=DockStyle.Top,Height=44}; address = input.Input; address.AccessibleName = "好友 IP 地址"; input.Placeholder = "例如 192.168.1.100（默认端口 " + port + "）"; body.Controls.Add(input);input.BringToFront();
             Label error = Theme.Label("", Theme.Small, Theme.Danger); error.Dock=DockStyle.Top;error.Height=28;error.Padding=new Padding(2,6,0,0);error.TextAlign=ContentAlignment.TopLeft;body.Controls.Add(error);error.BringToFront();
-            Button add = Theme.Button("添加", delegate { try { Endpoint = Parse(address.Text, port); DialogResult = DialogResult.OK; } catch (ArgumentException e) { error.Text = e.Message; address.Focus(); } }, true);
+            address.MaxLength=1024;
+            FlowLayoutPanel alternatives=new FlowLayoutPanel{Dock=DockStyle.Top,Height=48,WrapContents=false};body.Controls.Add(alternatives);alternatives.BringToFront();
+            Button image=Theme.Button("从图片识别…",async delegate {
+                using(OpenFileDialog picker=new OpenFileDialog{Filter="二维码图片|*.png;*.jpg;*.jpeg;*.bmp",Title="选择连接二维码图片"}) {
+                    if(picker.ShowDialog(this)!=DialogResult.OK)return;
+                    try{string value=await System.Threading.Tasks.Task.Run(()=>{using(Bitmap bitmap=new Bitmap(picker.FileName))return QrDecoder.Decode(bitmap);});
+                        if(IsDisposed)return;if(value==null)throw new ArgumentException("未找到二维码，请选择清晰的完整图片。");PairingCode.Parse(value);address.Text=value;error.Text="已识别，点击添加完成配对。";
+                    }catch(Exception failure){if(!IsDisposed)error.Text=failure.GetBaseException().Message;}
+                }
+            },false);image.Width=142;alternatives.Controls.Add(image);
+            if(connectionCode!=null){Button own=Theme.Button("我的连接二维码",delegate{try{using(var dialog=new ConnectionCodeDialog(connectionCode()))dialog.ShowDialog(this);}catch(Exception failure){error.Text=failure.Message;}},false);own.Width=162;alternatives.Controls.Add(own);}
+            Button add = Theme.Button("添加", delegate { try { if(address.Text.StartsWith("feiq://",StringComparison.Ordinal)){ConnectionString=PairingCode.Parse(address.Text).ToString();}else Endpoint = Parse(address.Text, port); DialogResult = DialogResult.OK; } catch (Exception e) { error.Text = e.Message; address.Focus(); } }, true);
             Button cancel=Theme.Button("取消",delegate {DialogResult=DialogResult.Cancel;},false);DialogLayout.Actions(this,add,cancel);Shown+=delegate {address.Focus();};
         }
         public static IPEndPoint Parse(string text, int defaultPort = 2425)
@@ -702,7 +714,7 @@ namespace FeiqLight
         private Action refreshPattern, refreshPresets, applyDynamicRoles;
         private Action onThemeChanged;
         public AppSettings Value { get; private set; }
-        public SettingsDialog(AppSettings current, string dataPath, int port, bool startupAvailable = false, bool startupEnabled = false, SettingsPage initialPage = SettingsPage.General, Func<IWin32Window, System.Threading.Tasks.Task> cleanReceived = null, Func<Keys, string> applyHotkey = null)
+        public SettingsDialog(AppSettings current, string dataPath, int port, bool startupAvailable = false, bool startupEnabled = false, SettingsPage initialPage = SettingsPage.General, Func<IWin32Window, System.Threading.Tasks.Task> cleanReceived = null, Func<Keys, string> applyHotkey = null, Func<System.Threading.Tasks.Task<HistoryCompactionResult>> compactHistory=null)
         {
             Text = "设置"; ClientSize = new Size(740, 720); ResizeWindow = false; UseUnifiedChrome(Theme.Canvas); MinimumSize = new Size(560, 500); StartPosition = FormStartPosition.CenterParent;
             // 全窗统一使用柔和画布底色：顶栏、侧栏、页标题与操作栏连成一体，设置项承托在卡片上，形成“画布 → 卡片 → 控件”三层。
@@ -735,6 +747,8 @@ namespace FeiqLight
             portHint.Top = 220; portHint.Height = 50; body.Controls.Add(portHint);
             ToggleSwitch close = new ToggleSwitch { Text = "关闭时收起到托盘", Checked = current.CloseToTray, BackColor = Theme.Surface }; close.SetBounds(26, 232, 458, 42); body.Controls.Add(close);
             ToggleSwitch notifications = new ToggleSwitch { Text = "新消息气泡通知", Checked = current.Notifications, BackColor = Theme.Surface }; notifications.SetBounds(26, 274, 458, 42); body.Controls.Add(notifications);
+            ToggleSwitch clipboardPush=new ToggleSwitch {Text="允许已信任设备推送文本到本机剪贴板",Description="仅接收手动推送的纯文本，不自动同步，不留历史记录。",Checked=current.AllowLanClipboardPush,BackColor=Theme.Surface};
+            clipboardPush.SetBounds(26,278,458,64);body.Controls.Add(clipboardPush);
             ToggleSwitch startup = new ToggleSwitch { Text = "开机自启动", AccessibleName = "开机自启动", Checked = startupAvailable ? startupEnabled : current.StartWithWindows, Enabled = startupAvailable, BackColor = Theme.Surface }; startup.SetBounds(26, 275, 458, 42); body.Controls.Add(startup);
             mainHotkey = MainForm.ValidMainWindowHotkey((Keys)current.MainWindowHotkey) ? (Keys)current.MainWindowHotkey : Keys.None;
             mainHotkeyInput = Input("打开主窗口快捷键", "", 276, 64);
@@ -757,6 +771,8 @@ namespace FeiqLight
             ToggleSwitch autoDrop=new ToggleSwitch {Text="拖入文件自动发送",AccessibleName="拖入文件自动发送",Description="仅发本次拖入文件，不夹带草稿或已排队附件",Checked=current.AutoSendDroppedFiles,BackColor=Theme.Surface};autoDrop.SetBounds(26,520,458,52);body.Controls.Add(autoDrop);
             TextBox batchLimit=Input("单批文件上限（100–50000）",current.BatchFileLimit.ToString(),521,5);
             TextBox pendingLimit=Input("待处理文件上限（100–50000）",current.PendingFileLimit.ToString(),580,5);
+            TextBox concurrentLimit=Input("同时接收文件数（1–6）",current.ConcurrentReceiveLimit.ToString(),620,1);
+            Label concurrentHint=Theme.Label("大小文件共用额度；调小后，正在接收的文件继续完成。",Theme.Small,Theme.Muted);concurrentHint.Top=695;concurrentHint.Height=40;concurrentHint.AutoSize=false;body.Controls.Add(concurrentHint);
             TextBox folder = Input("文件保存文件夹", current.ReceiveFolder ?? AppSettings.DefaultReceiveFolder, 404, 240); folder.Parent.Width = 350;
             Button browse = Theme.Button("选择文件夹", delegate
             {
@@ -766,14 +782,23 @@ namespace FeiqLight
             Button reset = Theme.Button("恢复默认目录", delegate { folder.Text = AppSettings.DefaultReceiveFolder; }, false); reset.SetBounds(26, 486, 146, 36); StyleAction(reset); body.Controls.Add(reset);
             Button clearReceived = Theme.Button("清理已接收文件", null, false);
             clearReceived.AccessibleName = "清理已接收文件"; clearReceived.Enabled = cleanReceived != null;
-            clearReceived.SetBounds(26, 650, 180, 40); StyleAction(clearReceived); body.Controls.Add(clearReceived);
+            clearReceived.SetBounds(26, 740, 180, 40); StyleAction(clearReceived); body.Controls.Add(clearReceived);
             clearReceived.Click += async delegate {
                 clearReceived.Enabled = false;
                 try { await cleanReceived(this); }
                 finally { if (!IsDisposed) clearReceived.Enabled = true; }
             };
             Label cleanHint = Theme.Label("仅清理飞Q登记的接收文件（含以前目录）；保留其他文件。", Theme.Small, Theme.Muted);
-            cleanHint.Top = 651; cleanHint.Height = 54; cleanHint.AutoSize = false; body.Controls.Add(cleanHint);
+            cleanHint.Top = 741; cleanHint.Height = 54; cleanHint.AutoSize = false; body.Controls.Add(cleanHint);
+            Button compactButton=Theme.Button("整理聊天记录索引",null,false);compactButton.Top=820;compactButton.Height=40;compactButton.Enabled=compactHistory!=null;StyleAction(compactButton);body.Controls.Add(compactButton);
+            compactButton.Click+=async delegate {
+                compactButton.Enabled=false;
+                try {
+                    HistoryCompactionResult result=await compactHistory();
+                    if(!IsDisposed)using(var notice=new NoticeDialog("聊天记录整理完成","已整理 "+result.Conversations+" 个会话，释放 "+Theme.SizeText(result.BytesReleased)+"。消息顺序与删除标记已保留。"+(result.Backup==null?"":"\n原始坏行已保留在资料目录的恢复备份中。")))notice.ShowDialog(this);
+                }catch(Exception failure){if(!IsDisposed)using(var notice=new NoticeDialog("整理未完成",failure.Message))notice.ShowDialog(this);}
+                finally{if(!IsDisposed)compactButton.Enabled=true;}
+            };
             Label info = Theme.Label("端口 " + port + " · 资料目录 " + dataPath, Theme.Small, Theme.Muted); info.SetBounds(26, 532, 458, 40); info.AutoEllipsis = true; body.Controls.Add(info);
             ToggleSwitch dark=new ToggleSwitch { Text="夜间模式",AccessibleName="夜间模式",Checked=current.DarkMode,BackColor=Theme.Surface }; dark.SetBounds(26,590,458,42);body.Controls.Add(dark);
             ToggleSwitch follow=new ToggleSwitch { Text="跟随系统主题",AccessibleName="跟随系统切换",Checked=current.FollowSystemTheme,BackColor=Theme.Surface };follow.Top=290;body.Controls.Add(follow);
@@ -896,13 +921,16 @@ namespace FeiqLight
                 {error.Text="单批文件上限须为 100–50000 的整数";SelectTab(2);batchLimit.Focus();return;}
                 if(!Int32.TryParse(pendingLimit.Text.Trim(),out selectedPending)||selectedPending<AppSettings.MinFileLimit||selectedPending>AppSettings.MaxFileLimit)
                 {error.Text="待处理文件上限须为 100–50000 的整数";SelectTab(2);pendingLimit.Focus();return;}
+                int selectedConcurrent;
+                if(!Int32.TryParse(concurrentLimit.Text.Trim(),System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out selectedConcurrent)||selectedConcurrent<1||selectedConcurrent>6)
+                {error.Text="同时接收文件数须为 1–6 的整数";SelectTab(2);concurrentLimit.Focus();return;}
                 if (!MainForm.ValidMainWindowHotkey(mainHotkey))
                 { error.Text = "快捷键须包含 Ctrl 或 Alt；不可使用 F12 或 Ctrl+Alt+Delete"; SelectTab(0); mainHotkeyInput.Focus(); return; }
                 try
                 {
                     string path = ReceiveStorage.Folder(folder.Text); ReceiveStorage.ValidateWritable(path);
                     AppSettings candidate = new AppSettings { Port = selectedPort, Avatar = avatarValue, Nickname = Protocol.Field(name.Text.Trim()), Group = String.IsNullOrWhiteSpace(group.Text) ? "我的局域网" : Protocol.Field(group.Text.Trim()), Signature = current.Signature, CloseToTray = close.Checked, StartWithWindows = startup.Checked, Notifications = notifications.Checked,DiagnosticsEnabled = diagnostics.Checked, AutoSendDroppedFiles=autoDrop.Checked, AutoReceiveFiles = auto.Checked, AutoRetryTransfers = autoRetry.Checked, ReceiveFolder = path, ChatFontSize=messageSize,ChatBackground=backgroundMode,BackgroundImage=backgroundPath,DarkMode=dark.Checked, FollowSystemTheme=follow.Checked, Accent=accentKeys[accentIndex],
-                        BatchFileLimit = selectedBatch, PendingFileLimit = selectedPending, MainWindowHotkey = (int)mainHotkey };
+                        BatchFileLimit = selectedBatch, PendingFileLimit = selectedPending, ConcurrentReceiveLimit = selectedConcurrent, MainWindowHotkey = (int)mainHotkey,AllowLanClipboardPush=clipboardPush.Checked };
                     string hotkeyError = applyHotkey == null ? null : applyHotkey(mainHotkey);
                     if (hotkeyError != null) { error.Text = hotkeyError; SelectTab(0); mainHotkeyInput.Focus(); return; }
                     Value = candidate;
@@ -949,7 +977,7 @@ namespace FeiqLight
                         Label heading = Theme.Label(section, Theme.Section, Theme.Muted); heading.Height = 22; heading.Margin = new Padding(4, layout.Controls.Count>0?22:2, 4, 8); layout.Controls.Add(heading);
                         layout.Cards.Add(new System.Collections.Generic.List<Control>());
                     }
-                    if(field is Label && field != info && field != cleanHint && field != portHint) field.Height=20;
+                    if(field is Label && field != info && field != cleanHint && field != portHint && field != concurrentHint) field.Height=20;
                     if(field is ToggleSwitch) field.Height=((ToggleSwitch)field).PreferredHeightFor(458);
                     field.Margin = new Padding(cardInset, 0, cardInset, field is Label ? 2 : 6);
                     // 描边输入框四周含聚焦光晕：外边距扣掉光晕宽度，可见外框与标签文字、按钮左右对齐，上下间距与其它设置项一致。
@@ -958,7 +986,7 @@ namespace FeiqLight
                     // 主题色按钮各自带 3 像素外边距，整组外扩同样宽度，按钮外缘与下方预览、预设对齐。
                     else if (field == accent) field.Margin = new Padding(cardInset - 3, 2, cardInset - 3, 6);
                     // 直接放在页面里的圆角按钮会用页面底色清角；套一层卡片色容器，圆角外露出的是卡片而不是页面底色。
-                    if (field == clearReceived) { Panel holder = new Panel { Height = field.Height, Margin = field.Margin, BackColor = Theme.Surface }; field.Dock = DockStyle.Fill; field.Margin = Padding.Empty; holder.Controls.Add(field); row = holder; }
+                    if (field == clearReceived || field == compactButton) { Panel holder = new Panel { Height = field.Height, Margin = field.Margin, BackColor = Theme.Surface }; field.Dock = DockStyle.Fill; field.Margin = Padding.Empty; holder.Controls.Add(field); row = holder; }
                 }
                 layout.Controls.Add(row); layout.Cards[layout.Cards.Count - 1].Add(row);
             }
@@ -1001,7 +1029,7 @@ namespace FeiqLight
                         field.Width = width;
                         ToggleSwitch toggle = field as ToggleSwitch;
                         if(toggle != null) field.Height = toggle.PreferredHeightFor(width);
-                        else if(field == info || field == cleanHint || field == portHint)
+                        else if(field == info || field == cleanHint || field == portHint || field == concurrentHint)
                             field.Height = TextRenderer.MeasureText(field.Text, field.Font, new Size(width, Int32.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix).Height + 4;
                     }
                     layout.ResumeLayout(true);
@@ -1159,13 +1187,14 @@ namespace FeiqLight
     {
         internal ChatRecord LocatedRecord { get; private set; }
         private System.Threading.CancellationTokenSource reading;
-        public HistoryDialog(LocalStore store, Peer peer, MainForm main = null)
+        public HistoryDialog(LocalStore store, Peer peer, MainForm main = null,string initialQuery="",bool categories=false)
         {
             Text = "聊天记录 · " + peer.DisplayName; UseSecondaryChrome();ShowInTaskbar=false; ClientSize = new Size(760, 720); MinimumSize = new Size(520, 460); StartPosition = FormStartPosition.CenterParent;
             Surface.BackColor = Theme.Wallpaper;
             Panel top = new Panel { Dock = DockStyle.Top, Height = 106, Padding = new Padding(22, 10, 22, 12), BackColor = Theme.Surface };
             Label summary=Theme.Label("",Theme.Small,Theme.Muted);summary.Dock=DockStyle.Bottom;summary.Height=26;summary.AccessibleName="聊天记录搜索结果";top.Controls.Add(summary);
             SearchBox input = new SearchBox { Dock = DockStyle.Fill }; input.Input.AccessibleName = "搜索聊天记录"; input.Input.MaxLength=200;input.Placeholder = "搜索消息或文件名"; top.Controls.Add(input);input.BringToFront();
+            input.Input.Text=initialQuery;
             BubbleHistory body = new BubbleHistory { Dock = DockStyle.Fill, Margin = new Padding(10), BackColor = Theme.Wallpaper, RecordLimit=500, CharacterLimit=Int32.MaxValue };
             if (main != null)
             {
@@ -1177,11 +1206,15 @@ namespace FeiqLight
             }
             body.RecordActivated += delegate(ChatRecord record) {LocatedRecord=record;DialogResult=DialogResult.OK;};
             Panel frame = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10, 0, 10, 10), BackColor = Theme.Wallpaper }; frame.Controls.Add(body); Surface.Controls.Add(frame); Surface.Controls.Add(top);
+            int category=categories?1:0;
+            MediaBrowserGrid mediaGrid=new MediaBrowserGrid{Visible=false};frame.Controls.Add(mediaGrid);
+            FlowLayoutPanel categoryTabs=new FlowLayoutPanel{Dock=DockStyle.Top,Height=54,Padding=new Padding(16,8,16,8),BackColor=Theme.Surface,Visible=categories};Surface.Controls.Add(categoryTabs);categoryTabs.BringToFront();
             Panel pageBar=new Panel {Dock=DockStyle.Bottom, Height=54, Padding=new Padding(18,9,18,9), Visible=false, BackColor=Theme.Surface};
             pageBar.Paint+=delegate(object sender,PaintEventArgs e){using(Pen line=new Pen(Theme.Line))e.Graphics.DrawLine(line,0,0,pageBar.Width,0);};
             FlowLayoutPanel pages=new FlowLayoutPanel {Dock=DockStyle.Fill, Padding=Padding.Empty, Margin=Padding.Empty, WrapContents=false, BackColor=Theme.Surface};
             FlowLayoutPanel numbers=new FlowLayoutPanel {AutoSize=true,WrapContents=false,Margin=Padding.Empty,BackColor=Theme.Surface};pages.Controls.Add(numbers);
             int page=0,totalPages=0;Action render=null;
+            if(categories){Text="媒体、文件与链接 · "+peer.DisplayName;string[] names={"图片 / 视频","文件","链接"};for(int index=0;index<names.Length;index++){int selected=index+1;Button tab=Theme.Button(names[index],delegate{category=selected;page=0;render();},index==0);tab.Width=120;tab.Margin=new Padding(0,0,8,0);categoryTabs.Controls.Add(tab);}}
             RoundedInput destinationShell=new RoundedInput {Width=74,Height=34,Padding=new Padding(10,0,10,0),Margin=new Padding(10,1,6,0)};
             TextBox destination=destinationShell.Input;destination.Text="1";destination.MaxLength=6;destination.TextAlign=HorizontalAlignment.Center;destination.AccessibleName="跳转页码";destinationShell.Placeholder="页码";
             Action jump=delegate {
@@ -1196,14 +1229,29 @@ namespace FeiqLight
                 if(reading!=null)reading.Cancel();
                 var request=new System.Threading.CancellationTokenSource();reading=request;
                 string query=input.Input.Text;int wanted=page;pageBar.Enabled=false;
+                for(int index=0;index<categoryTabs.Controls.Count;index++){Control tab=categoryTabs.Controls[index];tab.BackColor=index+1==category?Theme.Blue:Theme.Ice;tab.ForeColor=index+1==category?Color.White:Theme.Ink;}
                 try {
                     LocalStore.ArchivePage found;
                     if(store.LargeHistory(peer.Id)) {
                         summary.Text="正在读取聊天记录…";body.SetRecords(new ChatRecord[0],query);
-                        found=await System.Threading.Tasks.Task.Run(()=>store.ReadArchive(peer.Id,query,wanted,null,request.Token),request.Token);
-                    } else found=store.ReadArchive(peer.Id,query,wanted,null,request.Token);
+                        found=await System.Threading.Tasks.Task.Run(()=>store.ReadArchive(peer.Id,query,wanted,null,request.Token,record=>GlobalHistorySearch.MatchesCategory(record,category)),request.Token);
+                    } else found=store.ReadArchive(peer.Id,query,wanted,null,request.Token,record=>GlobalHistorySearch.MatchesCategory(record,category));
                     if(request.IsCancellationRequested || IsDisposed)return;
                     page=found.Page;body.SetRecords(found.Records,query);
+                    body.Visible=category!=1;mediaGrid.Visible=category==1;
+                    while(mediaGrid.Controls.Count>0)mediaGrid.Controls[0].Dispose();
+                    if(category==1) {
+                        foreach(ChatRecord record in found.Records.AsEnumerable().Reverse()) {
+                            FileTransferState[] mediaFiles=(record.Transfers??new FileTransferState[0]).Where(file=>MediaPreview.Supported(file.Name)).ToArray();
+                            Panel tile=new Panel{Width=164,Height=178,Margin=new Padding(6),BackColor=Theme.Surface};
+                            Label caption=Theme.Label((mediaFiles.Length==0?record.ReplySummary():mediaFiles[0].Name)+(mediaFiles.Length>1?"（共 "+mediaFiles.Length+" 项）":""),Theme.Small,Theme.Ink);caption.Dock=DockStyle.Bottom;caption.Height=40;caption.AutoEllipsis=true;tile.Controls.Add(caption);
+                            PictureBox picture=new PictureBox{Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Theme.SurfaceContainerLow,Cursor=Cursors.Hand,AccessibleName="定位媒体消息"};tile.Controls.Add(picture);
+                            picture.Disposed+=delegate{if(picture.Image!=null)picture.Image.Dispose();};
+                            Action locate=()=>{LocatedRecord=record;DialogResult=DialogResult.OK;};picture.Click+=delegate{locate();};caption.Click+=delegate{locate();};mediaGrid.Controls.Add(tile);
+                            string path=mediaFiles.Select(file=>file.LocalPath).FirstOrDefault(value=>!String.IsNullOrEmpty(value));
+                            mediaGrid.Register(picture,path);
+                        }
+                    }
                     if (main != null) main.CheckLocalFilesAsync(found.Records);
                     totalPages=found.Total==0?0:(found.Total-1)/LocalStore.ArchivePage.Size+1;
                     while(numbers.Controls.Count>0)numbers.Controls[0].Dispose();

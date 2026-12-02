@@ -222,6 +222,27 @@ namespace FeiqLight
                 return localX-prevW<nextW-localX?hit.Owner.SourceStarts[low]:hit.Owner.SourceEnds[low];
             }
         }
+        internal Rectangle CaretBounds(int offset, bool trailing)
+        {
+            offset=Math.Max(0,Math.Min(SourceText.Length,offset));
+            for(int index=0;index<Runs.Count;index++)
+            {
+                Run run=Runs[index];
+                if(offset<run.SourceStart||offset>run.SourceEnd)continue;
+                if(!trailing&&offset==run.SourceEnd&&index+1<Runs.Count&&Runs[index+1].SourceStart==offset&&Runs[index+1].Bounds.Y>run.Bounds.Y)continue;
+                int x=run.Bounds.Left;
+                if(run.Emoji||run.Owner==null)x=offset==run.SourceStart?run.Bounds.Left:run.Bounds.Right;
+                else {
+                    int element=run.ElementStart;
+                    while(element<run.ElementEnd&&run.Owner.SourceStarts[element]<offset)element++;
+                    x+=run.Owner.MeasureExact(null,font,run.ElementStart,element);
+                }
+                return new Rectangle(x,run.Bounds.Y,1,LineHeight);
+            }
+            int line=0;
+            while(line+1<LineStarts.Count&&LineStarts[line+1]<=offset)line++;
+            return new Rectangle(0,line*LineHeight,1,LineHeight);
+        }
         internal void Draw(Graphics graphics,Point origin,Font font,List<Tuple<Rectangle,string>> hits)
         {
             Draw(graphics,origin,font,hits,-1,-1);

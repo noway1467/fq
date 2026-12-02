@@ -339,7 +339,7 @@ namespace FeiqLight
                 if (action.Text != actionText) action.Text = actionText;
                 if (action.Enabled != actionEnabled) action.Enabled = actionEnabled;
                 string secondaryText=null;
-                if(item.Record.Outgoing&&main.CanCancelTransfer(item.Record))secondaryText="取消发送";
+                if(item.Record.Outgoing&&main.CanCancelTransfer(item.Record,item.File.Id))secondaryText="取消发送";
                 else if(local)secondaryText="打开文件";
                 else if(!item.Record.Outgoing&&!item.Ended)secondaryText=receiving?"取消接收":"拒绝";
                 secondaryVisible=secondaryText!=null;
@@ -385,7 +385,7 @@ namespace FeiqLight
             Item item=list.SelectedItem as Item;if(item==null||taskOperationPending)return;
             try
             {
-                if(item.Record.Outgoing&&main.CanCancelTransfer(item.Record))main.CancelTransfer(item.Record);
+                if(item.Record.Outgoing&&main.CanCancelTransfer(item.Record,item.File.Id))main.CancelTransfer(item.Record,item.File.Id);
                 else if(secondary.Text == "打开文件")OpenLocalFile(item,false);
                 else if(!item.Record.Outgoing&&!item.Ended)await RunTaskOperation(item,!main.ReceivingTask(item.Record,item.File.Id));
             }
@@ -444,7 +444,7 @@ namespace FeiqLight
             }
             else if(!item.Record.Outgoing&&item.State=="本机文件已删除"&&item.Record.PeerId!="browser-guests")menu.Items.Add("重新接收",null,delegate {RunTransferAction(item,false);});
             if(item.Record.PeerId!="browser-guests")menu.Items.Add("查看所在会话",null,async delegate {try{await ShowConversation(item);}catch(Exception error){if(IsDisposed||Disposing)main.FileReceiveStatus("无法定位："+error.Message);else using(var notice=new NoticeDialog("无法定位",error.Message))notice.ShowDialog(this);}});
-            if(main.CanCancelTransfer(item.Record))menu.Items.Add("取消这批发送",null,delegate {try{main.CancelTransfer(item.Record);}catch(Exception error){using(var notice=new NoticeDialog("取消未完成",error.Message))notice.ShowDialog(this);}}).ForeColor=Theme.Danger;
+            if(main.CanCancelTransfer(item.Record,item.File.Id))menu.Items.Add("取消此文件",null,delegate {try{main.CancelTransfer(item.Record,item.File.Id);}catch(Exception error){using(var notice=new NoticeDialog("取消未完成",error.Message))notice.ShowDialog(this);}}).ForeColor=Theme.Danger;
             Point? point=contextPoint;contextPoint=null;
             if(menu.Items.Count==0)return;
             Theme.StyleMenu(menu); menu.PerformLayout();

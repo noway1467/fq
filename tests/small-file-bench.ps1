@@ -114,14 +114,22 @@ function Write-BenchSource([string]$RelativePath,[string]$Revision) {
 }
 
 $windowsFiles=@('src/Protocol.cs','src/Models.cs','src/MessageText.cs','src/RequestInput.cs','src/SecureIdentity.cs','src/LanNetwork.cs','src/SendBatch.cs')
-$windowsFiles+=@(Get-ChildItem -LiteralPath "$root/src" -Filter 'LanService*.cs' -File | ForEach-Object { 'src/'+$_.Name })
+if($WindowsRevision){
+    $revisionSources=@(& git -C $root ls-tree -r --name-only $WindowsRevision -- src)
+    if($LASTEXITCODE){throw "无法列出基准版本 Windows 源码：$WindowsRevision"}
+    $windowsFiles+=@($revisionSources | Where-Object {$_ -like 'src/LanService*.cs' -or $_ -eq 'src/HistoryCompaction.cs'})
+}else{
+    $windowsFiles+='src/HistoryCompaction.cs'
+    $windowsFiles+=@(Get-ChildItem -LiteralPath "$root/src" -Filter 'LanService*.cs' -File | ForEach-Object { 'src/'+$_.Name })
+}
 $windowsSources=@($windowsFiles | ForEach-Object { Write-BenchSource $_ $WindowsRevision })
 $corePath='android/app/src/main/java/org/feiqlight/android/core'
+$qrPath='android/app/src/main/java/com/google/zxing'
 $javaFiles=if($AndroidRevision){
-    $revisionFiles=@(& git -C $root ls-tree -r --name-only $AndroidRevision -- $corePath)
+    $revisionFiles=@(& git -C $root ls-tree -r --name-only $AndroidRevision -- $corePath $qrPath)
     if($LASTEXITCODE){throw "无法列出基准版本 Java 源码：$AndroidRevision"}
     $revisionFiles | Where-Object {$_ -like '*.java'}
-}else{Get-ChildItem -LiteralPath "$root/$corePath" -Filter '*.java' -File | ForEach-Object { "$corePath/"+$_.Name }}
+}else{Get-ChildItem -LiteralPath "$root/$corePath" -Filter '*.java' -File | ForEach-Object { "$corePath/"+$_.Name };Get-ChildItem -LiteralPath "$root/$qrPath" -Filter '*.java' -File -Recurse | ForEach-Object {[IO.Path]::GetRelativePath($root,$_.FullName)}}
 $androidSources=@($javaFiles | ForEach-Object { Write-BenchSource $_ $AndroidRevision })
 & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /utf8output /optimize+ /warn:4 /warnaserror+ /target:exe /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "/out:$bin/SmallFileBench.exe" @windowsSources (Join-Path $fixtures 'SmallFileBenchMetrics.cs') (Join-Path $fixtures 'SmallFileBench.cs')
 if ($LASTEXITCODE -ne 0) { throw 'Windows 基准夹具编译失败。' }

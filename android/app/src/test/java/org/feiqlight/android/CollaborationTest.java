@@ -1,0 +1,95 @@
+package org.feiqlight.android;
+
+import android.app.*;
+import android.content.*;
+import android.database.sqlite.SQLiteDatabase;
+import android.os.Looper;
+import org.feiqlight.android.core.*;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.*;
+import org.robolectric.annotation.Config;
+import org.robolectric.android.controller.ServiceController;
+import java.io.*;
+import java.time.Duration;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.BooleanSupplier;
+import static org.junit.Assert.*;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk=35)
+@org.robolectric.annotation.ConscryptMode(org.robolectric.annotation.ConscryptMode.Mode.OFF)
+public class CollaborationTest {
+    private static LanNode.Listener listener(List<LanNode.Message> inbox){return new LanNode.Listener(){
+        public void peersChanged(){}public void error(String text){}
+        public void message(LanNode.Peer peer,LanNode.Message message,boolean update){if(!update)inbox.add(message);}
+    };}
+    private static void waitFor(BooleanSupplier condition)throws Exception {
+        long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(10);
+        while(!condition.getAsBoolean()&&System.nanoTime()<until){Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(30));Thread.sleep(10);}
+        assertTrue("等待目标状态超时",condition.getAsBoolean());
+    }
+    @Test public void tlsRepliesKeepDirectionAndClipboardNeverEntersHistory()throws Exception {
+        List<LanNode.Message> inbox=new CopyOnWriteArrayList<>();
+        try(LanNode a=new LanNode(TestPorts.chat(),true,"a","test","甲","",listener(new CopyOnWriteArrayList<>()));
+            LanNode b=new LanNode(TestPorts.chat(),true,"b","test","乙","",listener(inbox))){
+            TlsFilePeer.enable(a);TlsFilePeer.enable(b);a.start();b.start();a.probe(LanNode.endpoint("127.0.0.1:"+b.port()));
+            waitFor(()->a.peers().size()==1&&b.peers().size()==1);LanNode.Peer peer=a.peers().get(0);a.verifyPeer(peer);
+            LanNode.Message reference=new LanNode.Message();reference.number=73;reference.outgoing=true;reference.text="原消息";
+            a.sendReply(peer,"引用自己",Collections.emptyList(),reference,null);waitFor(()->inbox.size()==1);
+            assertEquals(73,inbox.get(0).replyPacket);assertFalse(inbox.get(0).replyOutgoing);
+            reference.outgoing=false;a.sendReply(peer,"引用对方",Collections.emptyList(),reference,null);waitFor(()->inbox.size()==2);
+            assertEquals(73,inbox.get(1).replyPacket);assertTrue(inbox.get(1).replyOutgoing);
+            List<String> clipboard=new ArrayList<>();b.clipboardReceiver=(sender,text,authorized)->{if(!authorized.getAsBoolean())return "REJECTED";clipboard.add(text);return "OK";};
+            assertEquals("DISABLED",LanClipboard.push(a,peer,"中文😀\n多行"));assertTrue(clipboard.isEmpty());
+            b.allowClipboardPush=true;assertEquals("OK",LanClipboard.push(a,peer,"中文😀\n多行"));assertEquals(List.of("中文😀\n多行"),clipboard);
+            assertEquals(2,inbox.size());
+            for(String invalid:new String[]{"","a".repeat(4001),"nul\0","\ud800"}){
+                try{LanClipboard.push(a,peer,invalid);fail("非法文本未拒绝");}catch(IOException expected){}
+            }
+            assertEquals(1,clipboard.size());a.security().forget(peer.deviceId);
+            try{LanClipboard.push(a,peer,"撤信后");fail("未信任设备仍可推送");}catch(IOException expected){}
+        }
+    }
+    @Test public void versionNineMigrationPreservesMessagesAndReplyFields()throws Exception {
+        Context context=RuntimeEnvironment.getApplication();File path=context.getDatabasePath("chat.db");path.getParentFile().mkdirs();
+        try(SQLiteDatabase old=SQLiteDatabase.openOrCreateDatabase(path,null)) {
+            old.execSQL("CREATE TABLE messages(id INTEGER PRIMARY KEY,peer TEXT,packet INTEGER,outgoing INTEGER,time INTEGER,text TEXT,state TEXT,files TEXT,local_files TEXT DEFAULT '[]')");
+            old.execSQL("INSERT INTO messages(peer,packet,outgoing,time,text,state,files) VALUES('peer',7,0,1,'旧消息','已收到','')");old.setVersion(9);
+        }
+        try(ChatStore store=new ChatStore(context)){
+            LanNode.Message original=store.findMessage("peer",7,false);assertEquals("旧消息",original.text);assertEquals(0,original.replyPacket);
+            assertEquals(10,store.getReadableDatabase().getVersion());
+            store.getWritableDatabase().execSQL("UPDATE messages SET reply_packet=7,reply_outgoing=1,reply_sender='我',reply_preview='原摘要' WHERE packet=7");
+            store.incomingCancellation("peer:8:0");
+        }
+        try(ChatStore reopened=new ChatStore(context)){
+            LanNode.Message result=reopened.findMessage("peer",7,false);assertEquals(7,result.replyPacket);assertTrue(result.replyOutgoing);assertEquals("原摘要",result.replyPreview);
+            assertEquals(List.of("peer:8:0"),reopened.incomingCancellations());
+        }
+    }
+    @Test public void earlyCancellationSurvivesServiceRestart()throws Exception {
+        ServiceController<ChatService> first=Robolectric.buildService(ChatService.class).create();ChatService service=first.get();
+        service.io.submit(()->service.store.incomingCancellation("device:"+"a".repeat(32)+":900:0")).get();first.destroy();
+        ServiceController<ChatService> next=Robolectric.buildService(ChatService.class).create();
+        try{next.get().io.submit(()->{}).get();assertTrue(next.get().incomingOfferCanceled("device:"+"a".repeat(32),900,0));assertFalse(next.get().incomingOfferCanceled("device:"+"a".repeat(32),900,1));}
+        finally{next.destroy();}
+    }
+    @Test public void clipboardInboxUsesForegroundAndExpiredCallbackCannotWrite()throws Exception {
+        ServiceController<ChatService> controller=Robolectric.buildService(ChatService.class).create();ChatService service=controller.get();
+        try {
+            service.getSharedPreferences("settings",0).edit().putBoolean("allow_lan_clipboard_push",true).commit();
+            service.observe(new ChatService.Observer(){public void changed(){}public void error(String text){}public boolean foreground(){return true;}});
+            LanNode.Peer peer=new LanNode.Peer(LanNode.endpoint("127.0.0.1:31000"),"peer","host","发送方","");
+            ClipboardManager clipboard=service.getSystemService(ClipboardManager.class);clipboard.setPrimaryClip(ClipData.newPlainText("baseline","原内容"));
+            CompletableFuture<String> allowed=CompletableFuture.supplyAsync(()->service.clipboardInbox.receive(peer,"新文本😀",()->true));
+            waitFor(allowed::isDone);assertEquals("OK",allowed.get());assertEquals("新文本😀",clipboard.getPrimaryClip().getItemAt(0).getText().toString());
+            CompletableFuture<String> delayed=CompletableFuture.supplyAsync(()->service.clipboardInbox.receive(peer,"超时文本",()->true));
+            assertEquals("REJECTED",delayed.get(6,TimeUnit.SECONDS));Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertEquals("新文本😀",clipboard.getPrimaryClip().getItemAt(0).getText().toString());
+            CompletableFuture<String> revoked=CompletableFuture.supplyAsync(()->service.clipboardInbox.receive(peer,"撤权文本",()->false));waitFor(revoked::isDone);
+            assertEquals("REJECTED",revoked.get());assertEquals("新文本😀",clipboard.getPrimaryClip().getItemAt(0).getText().toString());
+        }finally{controller.destroy();}
+    }
+}

@@ -41,7 +41,7 @@ public final class TaskSourceTest {
         final ExecutorService io;
         Fixture()throws Exception {
             Context context=RuntimeEnvironment.getApplication();
-            context.getSharedPreferences("settings",0).edit().putBoolean("auto_connect",false).putBoolean("connection_enabled",false).putBoolean(ReceivedStorage.AUTO,false).commit();
+            context.getSharedPreferences("settings",0).edit().putBoolean("auto_connect",false).putBoolean("connection_enabled",false).putBoolean(ReceivedStorage.AUTO,false).putInt("concurrent_receive_limit",1).commit();
             serviceController=Robolectric.buildService(ChatService.class).create();service=serviceController.get();
             service.networkFactory=manager->new LanNetwork(manager,Collections::emptyList);
             settle(service);store=(ChatStore)field(service,"store");io=(ExecutorService)field(service,"io");
@@ -76,7 +76,7 @@ public final class TaskSourceTest {
         @Override public void close()throws Exception {
             Dialog latest=ShadowDialog.getLatestDialog();if(latest!=null&&latest.isShowing())latest.dismiss();
             Dialog tasks=dialog();if(tasks!=null)tasks.dismiss();activityController.close();serviceController.destroy();
-            for(String executor:new String[]{"io","discovery","archive","transferWorker"})assertTrue("测试队列未退出："+executor,((ExecutorService)field(service,executor)).awaitTermination(5,TimeUnit.SECONDS));
+            for(String executor:new String[]{"io","discovery","archive","transferWorker","receiveWorker"})assertTrue("测试队列未退出："+executor,((ExecutorService)field(service,executor)).awaitTermination(5,TimeUnit.SECONDS));
         }
     }
 
@@ -341,7 +341,11 @@ public final class TaskSourceTest {
     @SuppressWarnings("unchecked") private static Map<String,Object> waiting(ChatService service)throws Exception {return (Map<String,Object>)field(service,"waiting");}
     private static Object request(LanNode.Peer peer,ChatStore.FileTask item)throws Exception {Class<?> type=Class.forName(ChatService.class.getName()+"$ReceiveRequest");Constructor<?> constructor=type.getDeclaredConstructor(LanNode.Peer.class,long.class,Protocol.Attachment.class);constructor.setAccessible(true);return constructor.newInstance(peer,item.message.number,item.file);}
     private static Object enqueue(ChatService service,LanNode.Peer peer,ChatStore.FileTask item)throws Exception {Object request=request(peer,item);waiting(service).put(service.receivedFile(item.peer,item.message.number,item.file).getName(),request);return request;}
-    private static void setActive(ChatService service,LanNode.Peer peer,ChatStore.FileTask item,LanNode.Transfer task)throws Exception {Object request=request(peer,item);setField(request,"task",task);setField(service,"activeReceive",request);setField(service,"transfer",task);((AtomicBoolean)field(service,"busy")).set(true);progress(service).put(ChatService.fileKey(item.peer,item.message.number,item.file.id,false),new ChatService.FileProgress(25,"接收中",task));}
+    private static void setActive(ChatService service,LanNode.Peer peer,ChatStore.FileTask item,LanNode.Transfer task)throws Exception {
+        ChatService.ReceiveRequest request=(ChatService.ReceiveRequest)request(peer,item);request.task=task;
+        String key=ChatService.fileKey(item.peer,item.message.number,item.file.id,false);service.activeReceives.put(key,request);
+        progress(service).put(key,new ChatService.FileProgress(25,"接收中",task));
+    }
     private static LanNode.Listener quiet(){return new LanNode.Listener(){public void peersChanged(){}public void error(String text){}public void message(LanNode.Peer peer,LanNode.Message message,boolean update){}};}
     private static Object field(Object target,String name)throws Exception {Field field=target.getClass().getDeclaredField(name);field.setAccessible(true);return field.get(target);}
     private static void setField(Object target,String name,Object value)throws Exception {Field field=target.getClass().getDeclaredField(name);field.setAccessible(true);field.set(target,value);}

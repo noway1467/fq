@@ -8,9 +8,9 @@ import java.util.zip.CRC32;
 
 /** Store 不使用 Data Descriptor，先读取 CRC，兼容 ZipInputStream 且无需临时 ZIP。 */
 public final class StoreZipWriter {
-    public static final int MAX_ENTRIES = 1000;
+    public static final int MAX_ENTRIES = 5000;
     public static final long ZIP32_SENTINEL = 0xFFFFFFFFL;
-    public static final long MAX_BYTES = ZIP32_SENTINEL - 1;
+    public static final long MAX_BYTES = 1L << 40;
     public static final String LIMIT_MESSAGE = "内容超过单包 ZIP 上限，请分目录或逐件下载";
 
     public interface Opener { InputStream open() throws IOException; }
@@ -40,6 +40,10 @@ public final class StoreZipWriter {
         final long offset;
         final int time, date;
         long crc;
+        boolean largeSize() { return source.size >= ZIP32_SENTINEL; }
+        boolean largeOffset() { return offset >= ZIP32_SENTINEL; }
+        int localExtraLength() { return largeSize() ? 20 : 0; }
+        int centralExtraLength() { return largeSize() || largeOffset() ? 4 + (largeSize() ? 16 : 0) + (largeOffset() ? 8 : 0) : 0; }
 
         PlannedEntry(Entry source, String path, long offset) {
             this.source = source;
@@ -60,13 +64,14 @@ public final class StoreZipWriter {
 
     private final List<PlannedEntry> entries = new ArrayList<>();
     private final long centralOffset, centralSize, contentLength;
+    private final boolean zip64;
     private final byte[] buffer;
     private boolean prepared;
 
     public StoreZipWriter(Iterable<Entry> sources) throws IOException {
         List<Entry> selected = new ArrayList<>();
         for (Entry source : sources) {
-            if (selected.size() >= MAX_ENTRIES || source.size < 0 || source.size >= ZIP32_SENTINEL)
+            if (selected.size() >= MAX_ENTRIES || source.size < 0 || source.size > MAX_BYTES)
                 throw new IOException(LIMIT_MESSAGE);
             if (!Protocol.safeRelativePath(source.path)) throw new IOException("文件路径不安全，无法打包");
             selected.add(source);
@@ -100,15 +105,19 @@ public final class StoreZipWriter {
             String path = join(parent, unique(parent, parts[parts.length - 1], false, node.names));
             PlannedEntry entry = new PlannedEntry(source, path, offset);
             entries.add(entry);
-            offset += 30L + entry.name.length + source.size;
-            directoryBytes += 46L + entry.name.length;
-            if (offset >= ZIP32_SENTINEL) throw new IOException(LIMIT_MESSAGE);
+            offset = addLength(offset, 30L + entry.name.length + entry.localExtraLength() + source.size);
+            directoryBytes = addLength(directoryBytes, 46L + entry.name.length + entry.centralExtraLength());
         }
         centralOffset = offset;
         centralSize = directoryBytes;
-        contentLength = offset + directoryBytes + 22;
-        if (contentLength >= ZIP32_SENTINEL) throw new IOException(LIMIT_MESSAGE);
+        zip64 = entries.stream().anyMatch(entry -> entry.largeSize() || entry.largeOffset()) || centralOffset >= ZIP32_SENTINEL || centralSize >= ZIP32_SENTINEL;
+        contentLength = addLength(addLength(offset, directoryBytes), zip64 ? 98 : 22);
         buffer = new byte[262144];
+    }
+
+    private static long addLength(long current, long amount) throws IOException {
+        if (amount < 0 || amount > MAX_BYTES - current) throw new IOException(LIMIT_MESSAGE);
+        return current + amount;
     }
 
     public long contentLength() { return contentLength; }
@@ -175,12 +184,21 @@ public final class StoreZipWriter {
         }
         // 发生异常直接离开，不能在 finally 中补写会让半包变成完整 ZIP 的尾记录。
         validateAll(check);
+        if (zip64) {
+            byte[] extended = new byte[76];
+            put32(extended, 0, 0x06064b50); put64(extended, 4, 44);
+            put16(extended, 12, 45); put16(extended, 14, 45);
+            put64(extended, 24, entries.size()); put64(extended, 32, entries.size());
+            put64(extended, 40, centralSize); put64(extended, 48, centralOffset);
+            put32(extended, 56, 0x07064b50); put64(extended, 64, centralOffset + centralSize); put32(extended, 72, 1);
+            check.check(); output.write(extended, extended.length);
+        }
         byte[] end = new byte[22];
         put32(end, 0, 0x06054b50);
         put16(end, 8, entries.size());
         put16(end, 10, entries.size());
-        put32(end, 12, centralSize);
-        put32(end, 16, centralOffset);
+        put32(end, 12, Math.min(centralSize, ZIP32_SENTINEL));
+        put32(end, 16, Math.min(centralOffset, ZIP32_SENTINEL));
         check.check();
         output.write(end, end.length);
     }
@@ -213,20 +231,31 @@ public final class StoreZipWriter {
     }
 
     private static byte[] header(PlannedEntry entry, boolean central) {
-        byte[] header = new byte[(central ? 46 : 30) + entry.name.length];
+        int fixedLength = central ? 46 : 30;
+        int extraLength = central ? entry.centralExtraLength() : entry.localExtraLength();
+        byte[] header = new byte[fixedLength + entry.name.length + extraLength];
         put32(header, 0, central ? 0x02014b50 : 0x04034b50);
         int start = central ? 2 : 0;
-        if (central) put16(header, 4, 20);
-        put16(header, 4 + start, 20);
+        int version = entry.largeSize() || central && entry.largeOffset() ? 45 : 20;
+        if (central) put16(header, 4, version);
+        put16(header, 4 + start, version);
         put16(header, 6 + start, 0x0800);
         put16(header, 10 + start, entry.time);
         put16(header, 12 + start, entry.date);
         put32(header, 14 + start, entry.crc);
-        put32(header, 18 + start, entry.source.size);
-        put32(header, 22 + start, entry.source.size);
+        put32(header, 18 + start, Math.min(entry.source.size, ZIP32_SENTINEL));
+        put32(header, 22 + start, Math.min(entry.source.size, ZIP32_SENTINEL));
         put16(header, 26 + start, entry.name.length);
-        if (central) put32(header, 42, entry.offset);
-        System.arraycopy(entry.name, 0, header, central ? 46 : 30, entry.name.length);
+        put16(header, 28 + start, extraLength);
+        if (central) put32(header, 42, Math.min(entry.offset, ZIP32_SENTINEL));
+        System.arraycopy(entry.name, 0, header, fixedLength, entry.name.length);
+        if (extraLength > 0) {
+            int offset = fixedLength + entry.name.length;
+            put16(header, offset, 1); put16(header, offset + 2, extraLength - 4); offset += 4;
+            // 只为对应哨兵补值，顺序固定为原始大小、压缩大小、局部头偏移。
+            if (entry.largeSize()) { put64(header, offset, entry.source.size); put64(header, offset + 8, entry.source.size); offset += 16; }
+            if (central && entry.largeOffset()) put64(header, offset, entry.offset);
+        }
         return header;
     }
 
@@ -236,5 +265,8 @@ public final class StoreZipWriter {
     }
     private static void put32(byte[] bytes, int offset, long value) {
         for (int index = 0; index < 4; index++) bytes[offset + index] = (byte)(value >>> (index * 8));
+    }
+    private static void put64(byte[] bytes, int offset, long value) {
+        for (int index = 0; index < 8; index++) bytes[offset + index] = (byte)(value >>> (index * 8));
     }
 }

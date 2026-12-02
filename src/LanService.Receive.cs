@@ -26,14 +26,17 @@ namespace FeiqLight
             internal TimeSpan IdleSince;
             internal Timer IdleTimer;
         }
-        private FileConnection idleFileConnection;
+        private readonly List<FileConnection> idleFileConnections = new List<FileConnection>();
+        internal Action<long> VerificationRead = null;
+        internal Func<string,long> ReceiveAvailableSpace = path => new DriveInfo(Path.GetPathRoot(path)).AvailableFreeSpace;
+        private readonly Dictionary<string,long> receiveReservations = new Dictionary<string,long>();
         private readonly Dictionary<TcpClient,string> fileBatchPeers = new Dictionary<TcpClient,string>();
 
         private FileConnection CreateFileConnection(TcpClient client, SslStream stream, Peer peer)
         {
             FileConnection channel=new FileConnection{Client=client,Stream=stream,DeviceId=peer.DeviceId,Fingerprint=peer.Fingerprint,
                 Endpoint=(IPEndPoint)client.Client.RemoteEndPoint,Epoch=TransportEpoch};
-            channel.IdleTimer=new Timer(_=>{lock(gate)if(idleFileConnection==channel&&
+            channel.IdleTimer=new Timer(_=>{lock(gate)if(idleFileConnections.Contains(channel)&&
                 (clock.Elapsed-channel.IdleSince).TotalMilliseconds>=BatchFileIdleMilliseconds)CloseFileConnection(channel);},null,Timeout.Infinite,Timeout.Infinite);
             lock(gate)fileBatchPeers[client]=peer.DeviceId;
             return channel;
@@ -44,7 +47,7 @@ namespace FeiqLight
             if (channel == null) return;
             lock (gate)
             {
-                if (idleFileConnection == channel) idleFileConnection = null;
+                idleFileConnections.Remove(channel);
                 if (channel.IdleTimer != null) channel.IdleTimer.Dispose();
                 channel.Client.Close();
                 try { channel.Stream.Dispose(); } catch (IOException) { }
@@ -56,21 +59,21 @@ namespace FeiqLight
             lock (gate)
             {
                 foreach (TcpClient client in fileBatchPeers.Where(item => deviceId == null || item.Value == deviceId).Select(item => item.Key).ToList()) client.Close();
-                if (idleFileConnection != null && (deviceId == null || idleFileConnection.DeviceId == deviceId)) CloseFileConnection(idleFileConnection);
+                foreach(FileConnection channel in idleFileConnections.Where(c=>deviceId==null||c.DeviceId==deviceId).ToArray())CloseFileConnection(channel);
             }
         }
         private FileConnection TakeFileConnection(Peer peer)
         {
             lock (gate)
             {
-                FileConnection channel = idleFileConnection;
-                if (channel == null) return null;
-                idleFileConnection = null;
-                if (disposed || channel.Epoch != transportEpoch || channel.DeviceId != peer.DeviceId || channel.Fingerprint != peer.Fingerprint ||
-                    !channel.Endpoint.Equals(peer.Endpoint) || !channel.Client.Connected || !Security.IsTrusted(peer.DeviceId, peer.Fingerprint))
-                { CloseFileConnection(channel); return null; }
-                channel.IdleTimer.Change(Timeout.Infinite, Timeout.Infinite);
-                return channel;
+                foreach(FileConnection channel in idleFileConnections.ToArray())
+                {
+                    if(disposed||channel.Epoch!=transportEpoch||!channel.Client.Connected||!Security.IsTrusted(channel.DeviceId,channel.Fingerprint)||
+                        (clock.Elapsed-channel.IdleSince).TotalMilliseconds>=BatchFileIdleMilliseconds){CloseFileConnection(channel);continue;}
+                    if(channel.DeviceId!=peer.DeviceId||channel.Fingerprint!=peer.Fingerprint||!channel.Endpoint.Equals(peer.Endpoint))continue;
+                    idleFileConnections.Remove(channel);channel.IdleTimer.Change(Timeout.Infinite,Timeout.Infinite);return channel;
+                }
+                return null;
             }
         }
         private void ReturnFileConnection(FileConnection channel, CancellationToken cancel)
@@ -79,8 +82,8 @@ namespace FeiqLight
             {
                 if (disposed || cancel.IsCancellationRequested || channel.Files >= BatchFileLimit || channel.Epoch != transportEpoch ||
                     !channel.Client.Connected || !Security.IsTrusted(channel.DeviceId, channel.Fingerprint)) { CloseFileConnection(channel); return; }
-                if (idleFileConnection != null) CloseFileConnection(idleFileConnection);
-                idleFileConnection = channel;
+                while(idleFileConnections.Count>=Settings.ConcurrentReceiveLimit)CloseFileConnection(idleFileConnections[0]);
+                idleFileConnections.Add(channel);
                 channel.IdleSince=clock.Elapsed;
                 channel.IdleTimer.Change(BatchFileIdleMilliseconds, Timeout.Infinite);
             }
@@ -118,16 +121,32 @@ namespace FeiqLight
             using (SHA256 sha = SHA256.Create())
                 return Path.Combine(Path.GetDirectoryName(path), ".feiq-" + BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(identity))).Replace("-", "") + ".part");
         }
-        private static SemaphoreSlim ReceiveLock(string path) { return receiveLocks[(Path.GetFullPath(path).ToUpperInvariant().GetHashCode()&Int32.MaxValue)%receiveLocks.Length]; }
+        private sealed class ReceiveLease : IDisposable
+        {
+            internal readonly SemaphoreSlim Semaphore = new SemaphoreSlim(1,1);
+            internal string Key;
+            internal int Users;
+            internal void ReleaseUser()
+            {
+                lock(receiveLockGate)if(--Users==0){receiveLocks.Remove(Key);Semaphore.Dispose();}
+            }
+            public void Dispose() { ReleaseUser(); }
+        }
+        private static ReceiveLease ReceiveLock(string path)
+        {
+            string key=Path.GetFullPath(path);
+            lock(receiveLockGate){ReceiveLease target;if(!receiveLocks.TryGetValue(key,out target)){target=new ReceiveLease{Key=key};receiveLocks.Add(key,target);}target.Users++;return target;}
+        }
         internal static void DiscardPartial(Peer peer,long packet,Attachment file,string root,IEnumerable<string> registered=null) {
             string path=SendBatch.DestinationPath(root,file);
-            SemaphoreSlim target=ReceiveLock(path);
-            if(!target.Wait(0))throw new IOException("接收任务尚未释放断点。");
+            using(ReceiveLease target=ReceiveLock(PartialPath(peer,packet,file,path))) {
+            if(!target.Semaphore.Wait(0))throw new IOException("接收任务尚未释放断点。");
             try {
                 ReceiveStorage.DeletePartialAndEmptyParents(root,PartialPath(peer,packet,file,path),file.RelativePath);
                 if(!String.IsNullOrEmpty(peer.Host))ReceiveStorage.DeletePartialAndEmptyParents(root,LegacyPartial(peer,packet,file,path),file.RelativePath);
                 if(registered!=null)foreach(string part in registered)ReceiveStorage.DeletePartialAndEmptyParents(root,part,file.RelativePath);
-            } finally {target.Release();}
+            } finally {target.Semaphore.Release();}
+            }
         }
         private string ReceiveSecureFile(Peer peer,long packet,Attachment file,string destination,IProgress<int> progress,CancellationToken cancel,bool rename,
             IProgress<TransferProgress> details,Func<bool> keepPartial,bool requireTrust)
@@ -141,7 +160,9 @@ namespace FeiqLight
             TcpClient connection=null;
             SslStream directStream=null;
             PendingDownload pd=null;
-            SemaphoreSlim targetLock=ReceiveLock(path);targetLock.Wait(cancel);
+            ReceiveLease targetLock=ReceiveLock(part);
+            try { targetLock.Semaphore.Wait(cancel); }
+            catch { targetLock.Dispose();throw; }
             string legacy=String.IsNullOrEmpty(peer.Host)?null:LegacyPartial(peer,packet,file,path);
             lock(ReceiveStorage.ActivePartials){ReceiveStorage.ActivePartials.Add(part);if(legacy!=null)ReceiveStorage.ActivePartials.Add(legacy);}
             CancellationTokenRegistration activeCancellation=cancel.Register(()=>{
@@ -160,6 +181,12 @@ namespace FeiqLight
                 using(FileStream output=new FileStream(part,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None)) {
                     owned=true;if((File.GetAttributes(part)&FileAttributes.ReparsePoint)!=0)throw new IOException("断点文件不能是链接。");
                     if(output.Length>file.Size)output.SetLength(0);long offset=output.Length;output.Position=offset;
+                    lock(gate) {
+                        long available=ReceiveAvailableSpace(path)-16L*1024*1024;
+                        foreach(var reservation in receiveReservations)if(String.Equals(Path.GetPathRoot(reservation.Key),Path.GetPathRoot(part),StringComparison.OrdinalIgnoreCase))available-=reservation.Value;
+                        if(file.Size-offset>available)throw new IOException("接收空间不足，已计入其他正在接收的文件。");
+                        receiveReservations[part]=file.Size-offset;
+                    }
                     channel=TakeFileConnection(peer);
                     borrowedConnection=channel!=null;
                     int receiveEpoch=TransportEpoch;
@@ -241,12 +268,15 @@ namespace FeiqLight
                         if(progress!=null)progress.Report(initialPercent);
                         if(details!=null)details.Report(new TransferProgress(initialPercent,0));
                         byte[] buffer=new byte[65536];long received=offset;TransferRate rate=new TransferRate(offset);var timer=System.Diagnostics.Stopwatch.StartNew();
+                        using(SHA256 sha=SHA256.Create()) {
                         while(received<file.Size){
                             cancel.ThrowIfCancellationRequested();
                             int count=stream.Read(buffer,0,(int)Math.Min(buffer.Length,file.Size-received));
                             if(count==0)throw new IOException("传输中断，已保留断点。");
                             output.Write(buffer,0,count);
+                            if(offset==0)sha.TransformBlock(buffer,0,count,null,0);
                             received+=count;
+                            lock(gate)receiveReservations[part]=file.Size-received;
                             bool sampled=rate.Update(received,timer.Elapsed.TotalMilliseconds);
                             if(sampled){
                                 int percent=(int)(received*100.0/Math.Max(1,file.Size));
@@ -254,16 +284,22 @@ namespace FeiqLight
                                 if(details!=null)details.Report(new TransferProgress(percent,rate.BytesPerSecond));
                             }
                         }
-                        output.Flush(true);output.Position=0;if(details!=null)details.Report(new TransferProgress(100,0,"正在校验"));
-                        string hash;using(SHA256 sha=SHA256.Create()) {
-                            int count;while((count=output.Read(buffer,0,buffer.Length))>0){cancel.ThrowIfCancellationRequested();sha.TransformBlock(buffer,0,count,buffer,0);}
-                            sha.TransformFinalBlock(buffer,0,0);hash=BitConverter.ToString(sha.Hash).Replace("-","").ToLowerInvariant();
+                        output.Flush(true);if(details!=null)details.Report(new TransferProgress(100,0,"正在校验"));
+                        if(offset>0) {
+                            output.Position=0;int count;long checkedBytes=0;timer.Restart();
+                            while((count=output.Read(buffer,0,buffer.Length))>0) {
+                                cancel.ThrowIfCancellationRequested();sha.TransformBlock(buffer,0,count,null,0);checkedBytes+=count;
+                                if(VerificationRead!=null)VerificationRead(count);
+                                if(details!=null&&(timer.ElapsedMilliseconds>=250||checkedBytes==file.Size)){details.Report(new TransferProgress(100,0,"正在校验 "+(int)(checkedBytes*100.0/Math.Max(1,file.Size))+"%"));timer.Restart();}
+                            }
                         }
+                        sha.TransformFinalBlock(buffer,0,0);string hash=BitConverter.ToString(sha.Hash).Replace("-","").ToLowerInvariant();
                         if(hash!=file.Sha256){output.SetLength(0);throw new IOException("文件校验失败，已清除错误断点，请重新接收。");}
+                        }
                     }
                 }
                 cancel.ThrowIfCancellationRequested();string original=path;int suffix=0;
-                while(true){
+                lock(ReceiveStorage.ActivePartials)while(true){
                     try{
                         File.Move(part,path);
                         break;
@@ -289,6 +325,7 @@ namespace FeiqLight
             } catch(Exception){if(cancel.IsCancellationRequested)throw new OperationCanceledException(cancel);throw;}
             finally {
                 activeCancellation.Dispose();
+                lock(gate)receiveReservations.Remove(part);
                 if(pd!=null){lock(gate)pendingDownloads.Remove(pd);pd.Done.Set();}
                 if(channel!=null) {
                     if(reuseConnection)ReturnFileConnection(channel,cancel);else CloseFileConnection(channel);
@@ -302,7 +339,7 @@ namespace FeiqLight
                 }
                 finally{
                     lock(ReceiveStorage.ActivePartials){ReceiveStorage.ActivePartials.Remove(part);if(legacy!=null)ReceiveStorage.ActivePartials.Remove(legacy);}
-                    targetLock.Release();
+                    targetLock.Semaphore.Release();targetLock.Dispose();
                 }
             }
         }

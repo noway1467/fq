@@ -426,7 +426,13 @@ namespace FeiqLight.Tests
                 Pump(() => sender.Peers.Count == 1 && receiver.Peers.Count == 1, "文件测试发现失败"); Peer peer = receiver.Peers.Single(); ChatForm chat = null;
                 Func<ChatRecord> receiveBatch=()=>{
                     ChatRecord sent=sender.SendMessage(sender.Peers.Single(),"自动接收测试",new[]{source,empty,source});
-                    Pump(()=>store.History(peer.Id,20).Any(r=>r.Packet==sent.Packet&&r.State=="已保存"),"批量邀请未完成");
+                    try { Pump(()=>store.History(peer.Id,20).Any(r=>r.Packet==sent.Packet&&r.State=="已保存"),"批量邀请未完成"); }
+                    catch(Exception error) {
+                        ChatRecord received=store.History(peer.Id,20).FirstOrDefault(record=>record.Packet==sent.Packet);
+                        string state=received==null?"未入库":received.State;
+                        string files=received==null?"":String.Join("；",received.Transfers.Select(file=>file.Id+"="+file.Status+"，保存路径="+!String.IsNullOrEmpty(file.LocalPath)));
+                        throw new Exception(error.Message+"；消息="+state+"；附件="+files,error);
+                    }
                     return sent;
                 };
                 try
@@ -570,20 +576,57 @@ namespace FeiqLight.Tests
                 }
                 Theme.Change(false, "blue");
             });
-            test("长按消息：空白处触发多选、松手不取消、移动和换会话取消长按", () => {
-                using(Form form = new Form { ClientSize = new Size(600, 440) }) using(BubbleHistory history = new BubbleHistory { Dock = DockStyle.Fill }) {
-                    form.Controls.Add(history); form.Show(); history.DeleteRequested += delegate { };
-                    ChatRecord record = new ChatRecord { PeerId = "hold", Packet = 1, Text = "长按空白 English", Time = DateTime.Now };
-                    history.SetRecords(new[] { record }); history.Refresh();
-                    var bounds = (List<Rectangle>)typeof(BubbleHistory).GetField("bounds", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(history);
-                    Point point = new Point(bounds[0].Left + 18, bounds[0].Bottom - 8);
-                    Action<string,Point> mouse = (method, at) => typeof(BubbleHistory).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic).Invoke(history, new object[] { new MouseEventArgs(MouseButtons.Left, 1, at.X, at.Y, 0) });
-                    Action wait = () => { Stopwatch clock = Stopwatch.StartNew(); while(clock.ElapsedMilliseconds < 650) { Application.DoEvents(); Thread.Sleep(10); } };
-                    mouse("OnMouseDown", point); mouse("OnMouseUp", point); wait(); Check(!history.SelectionMode, "短按进入了多选");
-                    mouse("OnMouseDown", point); Pump(() => history.SelectionMode, "长按空白没有进入多选"); mouse("OnMouseUp", point); Check(history.SelectionCount == 1, "长按松手取消了选中"); Render(form, "preview-long-press-selection");
-                    history.EndSelection(); mouse("OnMouseDown", point); mouse("OnMouseMove", new Point(point.X + 40, point.Y)); wait(); mouse("OnMouseUp", point); Check(!history.SelectionMode, "移动后仍触发长按");
-                    mouse("OnMouseDown", point); history.SetRecords(new[] { new ChatRecord { PeerId = "other", Packet = 2, Text = "新会话", Time = DateTime.Now } }); wait(); Check(!history.SelectionMode, "旧长按影响了新会话"); mouse("OnMouseUp", point); form.Close();
-                }
+            test("长按消息：悬浮菜单、选字手柄、复制引用转发删除及多选入口", () => {
+                IDataObject clipboard=Clipboard.GetDataObject();Point previousCursor=Cursor.Position,lastCursor=previousCursor;
+                try {
+                    foreach(bool dark in new[]{false,true})using(Form form=new Form{ClientSize=new Size(620,470)})using(BubbleHistory history=new BubbleHistory{Dock=DockStyle.Fill}) {
+                        Theme.Configure(dark,"blue");form.Controls.Add(history);form.Show();form.Activate();
+                        ChatRecord deleted=null;int quoted=0,forwarded=0;string deletedFile=null;
+                        history.DeleteRequested+=rows=>deleted=rows.Single();history.QuoteRequested+=targetRecord=>quoted++;history.ForwardRequested+=targetRecord=>forwarded++;
+                        history.DeleteFileRequested+=(targetRecord,path)=>deletedFile=path;
+                        var record=new ChatRecord{PeerId="hold",Packet=1,Text="长按选字 English 😀\n第二行可以部分复制",Time=DateTime.Now};
+                        history.SetRecords(new[]{record});history.Refresh();
+                        var bounds=(List<Rectangle>)typeof(BubbleHistory).GetField("bounds",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(history);
+                        Point point=new Point(bounds[0].Left+18,bounds[0].Bottom-8);
+                        Action<string,Point> mouse=(method,at)=>{
+                            if(method=="OnMouseDown") {lastCursor=history.PointToScreen(at);Cursor.Position=lastCursor;Application.DoEvents();Check(Cursor.Position==lastCursor,"桌面光标未移动到测试位置");}
+                            typeof(BubbleHistory).GetMethod(method,BindingFlags.Instance|BindingFlags.NonPublic).Invoke(history,new object[]{new MouseEventArgs(MouseButtons.Left,1,at.X,at.Y,0)});
+                        };
+                        Action wait=()=>{Stopwatch clock=Stopwatch.StartNew();while(clock.ElapsedMilliseconds<650){Application.DoEvents();Thread.Sleep(10);}};
+                        Action hold=()=>{mouse("OnMouseDown",point);Pump(()=>history.FloatingMessageMenu!=null&&history.FloatingMessageMenu.Visible,"长按没有打开悬浮菜单");mouse("OnMouseUp",point);};
+                        Action<string> click=label=>history.FloatingMessageMenu.Items.Cast<ToolStripItem>().Single(item=>item.Text==label).PerformClick();
+                        mouse("OnMouseDown",point);mouse("OnMouseUp",point);wait();Check(history.FloatingMessageMenu==null&&!history.SelectionMode,"短按打开菜单或多选");
+                        hold();Check(!history.SelectionMode&&history.HasTextSelection&&history.SelectedTextValue==record.Text,"长按没有选中正文或直接进入多选");
+                        Check(history.FloatingMessageMenu.Items.Cast<ToolStripItem>().Select(item=>item.Text).SequenceEqual(new[]{"复制","转发","引用","删除","多选"}),"文本悬浮菜单操作不完整或出现无文件删除入口");
+                        ToolStripItem[] cells=history.FloatingMessageMenu.Items.Cast<ToolStripItem>().ToArray();
+                        for(int index=0;index<cells.Length;index++) {
+                            Check(history.FloatingMessageMenu.ClientRectangle.Contains(cells[index].Bounds),"菜单动作超出弹层边界");
+                            for(int other=index+1;other<cells.Length;other++)Check(!cells[index].Bounds.IntersectsWith(cells[other].Bounds),"菜单动作格子发生重叠");
+                        }
+                        Render(form,"preview-longpress-text-"+(dark?"dark":"light"));
+                        using(Bitmap menu=new Bitmap(history.FloatingMessageMenu.Width,history.FloatingMessageMenu.Height)){history.FloatingMessageMenu.DrawToBitmap(menu,new Rectangle(Point.Empty,menu.Size));menu.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"preview-longpress-menu-"+(dark?"dark":"light")+".png"),ImageFormat.Png);}
+                        click("复制");Check(Clipboard.GetText()==record.Text,"长按复制没有保留中文、换行和 Emoji");
+                        Rectangle handle=(Rectangle)typeof(BubbleHistory).GetMethod("TextHandleBounds",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(history,new object[]{0});
+                        var items=(System.Collections.IList)typeof(BubbleHistory).GetField("items",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(history);
+                        object measure=items[0].GetType().GetField("M",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(items[0]);
+                        MessageLayout layout=(MessageLayout)measure.GetType().GetField("Layout",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(measure);
+                        Point origin=(Point)typeof(BubbleHistory).GetMethod("TextOrigin",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(history,new object[]{0});
+                        Rectangle caret=layout.CaretBounds(4,false);Point target=new Point(origin.X+caret.X,origin.Y+caret.Y+layout.LineHeight/2+8);
+                        mouse("OnMouseDown",new Point(handle.Left+handle.Width/2,handle.Top+handle.Height/2));mouse("OnMouseMove",target);mouse("OnMouseUp",target);
+                        Check(history.SelectedTextValue==record.Text.Substring(4)&&history.FloatingMessageMenu!=null,"拖动选字手柄没有精确更新选区或恢复菜单");
+                        click("复制");Check(Clipboard.GetText()==record.Text.Substring(4),"复制没有使用当前局部选区");
+                        hold();click("引用");hold();click("转发");Check(quoted==1&&forwarded==1,"悬浮菜单没有复用引用和转发操作");
+                        hold();click("多选");Check(history.SelectionMode&&history.SelectionCount==1&&!history.HasTextSelection,"菜单多选没有独立进入批量选择");history.EndSelection();
+                        hold();click("删除");Check(deleted==record,"菜单删除没有指向当前消息");
+                        mouse("OnMouseDown",point);mouse("OnMouseMove",new Point(point.X+40,point.Y));wait();mouse("OnMouseUp",point);Check(history.FloatingMessageMenu==null&&!history.SelectionMode,"移动后仍触发长按");
+                        mouse("OnMouseDown",point);history.SetRecords(new[]{new ChatRecord{PeerId="other",Packet=2,Text="新会话",Time=DateTime.Now}});wait();Check(history.FloatingMessageMenu==null&&!history.HasTextSelection,"旧长按或菜单影响新会话");mouse("OnMouseUp",point);
+                        string folder=Path.Combine(directory,"longpress-"+dark);Directory.CreateDirectory(folder);string file=Path.Combine(folder,"received.txt");File.WriteAllText(file,"接收副本");
+                        var attachment=new ChatRecord{PeerId="hold",Packet=3,Text="[文件] received.txt",Time=DateTime.Now,HasAttachments=true,LocalFiles=new[]{file},Transfers=new[]{new FileTransferState{Id=0,Name="received.txt",Size=12,LocalPath=file,Status="已保存"}}};
+                        history.SetRecords(new[]{attachment});history.Refresh();point=new Point(bounds[0].Left+22,bounds[0].Bottom-8);hold();
+                        Check(history.FloatingMessageMenu.Items.Cast<ToolStripItem>().Any(item=>item.Text=="删除文件"&&item.Enabled),"接收文件缺少删除文件入口");click("删除文件");Check(deletedFile==file&&File.Exists(file),"菜单文件删除没有复用当前文件回调或提前删除原件");
+                        form.Close();
+                    }
+                } finally {if(Cursor.Position==lastCursor)Cursor.Position=previousCursor;if(clipboard!=null)Clipboard.SetDataObject(clipboard,true,10,100);else Clipboard.Clear();Theme.Configure(false,"blue");}
             });
             test("顶部头像资料：保存昵称、取消、清空恢复、部门可选与重启保留", () => {
                 LocalStore store = new LocalStore(Path.Combine(directory, "contact-profile"));
@@ -868,8 +911,97 @@ namespace FeiqLight.Tests
                 }
             });
         }
+        private static void QueuedReceiveRegression(string directory)
+        {
+            foreach (bool dark in new[] { false, true })
+            {
+                Theme.Configure(dark, "blue");
+                string folder = Path.Combine(directory, "receive-queue-" + dark);
+                var store = new LocalStore(folder);
+                var settings = new AppSettings { Notifications=false, CloseToTray=false, AutoReceiveFiles=true,
+                    ConcurrentReceiveLimit=1, ReceiveFolder=Path.Combine(folder, "received") };
+                using (var node = new LanService(settings, Port(), true, "receive-queue"))
+                using (var main = new MainForm(node, store))
+                {
+                    node.ConfigureSecurity(folder, (name, code) => true);
+                    main.ShowInTaskbar=false; main.Opacity=0; main.Show();
+                    ((NotifyIcon)typeof(MainForm).GetField("tray", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(main)).Visible=false;
+                    var peer = new Peer { DeviceId=new string('a',32), Fingerprint=new string('b',64), Login="queue",
+                        Nickname="排队检查 中文 English", Endpoint=new IPEndPoint(IPAddress.Loopback,Port()) };
+                    var held = new TaskCompletionSource<bool>();
+                    Task holder = main.Receives.Enqueue("held", () => held.Task, true);
+                    try
+                    {
+                        main.OpenChat(peer); ChatForm chat=main.ActiveChat;
+                        var record = new ChatRecord { PeerId=peer.Id, Packet=41, Sender=peer.Nickname, Time=DateTime.Now,
+                            Text="[文件] 取消.txt、manual.txt、长文件名 中文 English.txt", State="已收到", HasAttachments=true,
+                            Transfers=new[]{"取消.txt","manual.txt","长文件名 中文 English.txt"}.Select((name,id)=>new FileTransferState {
+                                Id=id, Name=name, Size=1, Sha256=new string('c',64), Status="待接收 · 点击接收"
+                            }).ToArray() };
+                        store.Append(record); main.TrackTransfer(record); chat.Append(record);
+                        var incoming = new IncomingMessage { Peer=peer, Record=record };
+                        incoming.Files.AddRange(record.Transfers.Select(file=>new Attachment { Id=file.Id, Name=file.Name, Size=file.Size, Sha256=file.Sha256 }));
+                        Directory.CreateDirectory(settings.ReceiveFolder);
+                        string partial=LanService.PartialPath(peer,record.Packet,incoming.Files[0],Path.Combine(settings.ReceiveFolder,incoming.Files[0].Name));
+                        File.WriteAllBytes(partial,new byte[]{1});
+                        chat.AddAttachments(incoming);
+                        Check(!chat.TaskReceiving(record.Packet,0)&&record.Transfers.All(file=>file.Status=="排队中"),"测试文件没有进入真实聊天等待队列");
+                        Task canceled=chat.CancelReceiveTask(record,0);
+                        Pump(()=>canceled.IsCompleted,"排队取消没有完成");canceled.GetAwaiter().GetResult();
+                        Check(!File.Exists(partial)&&record.Transfers[0].Status=="已取消 · 点击重试","排队取消未清理断点或回写终态");
+                        Check(store.History(peer.Id,20).Single(row=>row.Packet==record.Packet).Transfers[0].Status=="已取消 · 点击重试","取消终态未持久化");
+                        int started=0;
+                        node.ReceiveAvailableSpace=path=>{Interlocked.Increment(ref started);throw new IOException("测试在文件连接前阻止写入");};
+                        settings.AutoReceiveFiles=false;main.ReceiveAutomatically();held.SetResult(true);
+                        Pump(()=>holder.IsCompleted&&main.Receives.ActiveCount==0,"占用接收槽位未归还");
+                        Check(started==0&&record.Transfers[1].Status=="排队中"&&record.Transfers[2].Status=="排队中","关闭自动接收后启动了等待中的自动任务");
+                        Render(main,"preview-receive-queue-"+(dark?"dark":"light"));
+                        chat.QueueTask(record,1);
+                        Pump(()=>started==1&&main.Receives.ActiveCount==0,"手动接管已有自动等待项没有启动");
+                        Check(record.Transfers[2].Status=="排队中","手动接管同时启动了其他自动任务");
+                        var fresh = new ChatRecord { PeerId=peer.Id, Packet=42, Sender=peer.Nickname, Time=DateTime.Now, Text="[文件] fresh.txt", State="已收到", HasAttachments=true,
+                            Transfers=new[]{new FileTransferState { Id=0, Name="fresh.txt", Size=1, Sha256=new string('c',64), Status="待接收 · 点击接收" }} };
+                        store.Append(fresh);main.TrackTransfer(fresh);chat.Append(fresh);
+                        chat.AddAttachments(new IncomingMessage { Peer=peer, Record=fresh, Files=new List<Attachment>{new Attachment { Id=0, Name="fresh.txt", Size=1, Sha256=new string('c',64) }} });
+                        chat.QueueTask(fresh,0);
+                        Pump(()=>started==2&&main.Receives.ActiveCount==0,"关闭自动接收后新手动排队任务没有启动");
+                        settings.AutoReceiveFiles=true;main.ReceiveAutomatically();
+                        Pump(()=>started==3&&main.Receives.ActiveCount==0,"重新开启自动接收没有恢复原等待项");
+                        main.ReceiveAutomatically();Application.DoEvents();
+                        Check(started==3&&record.Transfers[0].Status=="已取消 · 点击重试","重复调度重收了取消项或重复启动了文件");
+                    }
+                    finally { held.TrySetResult(true); main.ExitApplication(); }
+                }
+            }
+        }
         public static void Run(string directory, Action<string, Action> test)
         {
+            test("接收排队：取消终态、自动开关、手动接管与恢复",()=>QueuedReceiveRegression(directory));
+            test("协作界面：引用草稿、分类二维码及手动并发补位",()=>{
+                foreach(bool dark in new[]{false,true}) {
+                    Theme.Configure(dark,"blue");string folder=Path.Combine(directory,"collaboration-"+dark);var store=new LocalStore(folder);
+                    using(var node=new LanService(new AppSettings{Notifications=false,CloseToTray=false,AutoReceiveFiles=false},Port(),true,"collaboration"))
+                    using(var main=new MainForm(node,store)) {
+                        node.ConfigureSecurity(folder,(name,code)=>true);node.Start();main.Show();main.NetworkStarted();
+                        Peer peer=new Peer{DeviceId=new string('a',32),Nickname="长联系人 中文 English",Endpoint=new IPEndPoint(IPAddress.Loopback,Port()),Fingerprint=new string('b',64)};
+                        var record=new ChatRecord{PeerId=peer.Id,Packet=19,Text="原消息 中文 English https://example.com/a(b)",Sender="联系人",Time=DateTime.Now,State="已收到"};store.Append(record);
+                        main.OpenChat(peer);ChatForm chat=main.ActiveChat;RichTextBox editor=Find<RichTextBox>(chat,"消息输入框");editor.Text="未发草稿\n第二行\n第三行\n第四行\n第五行";
+                        typeof(ChatForm).GetMethod("SetReply",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(chat,new object[]{record});Application.DoEvents();
+                        Control shell=editor.Parent;Control compose=(Control)typeof(ChatForm).GetField("compose",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(chat);
+                        Check(compose.Bottom==shell.ClientSize.Height-shell.Padding.Bottom,"引用条切换后输入卡片没有重新布局");
+                        int threeLines=editor.GetPositionFromCharIndex(editor.GetFirstCharIndexFromLine(3)).Y-editor.GetPositionFromCharIndex(0).Y;
+                        Check(editor.Height<=threeLines+2&&editor.Text.EndsWith("第五行"),"输入区未限制三行或截断草稿");
+                        Check(editor.Text.StartsWith("未发草稿")&&All(chat).Any(c=>c.Visible&&c.AccessibleName=="引用回复预览"),"引用条未显示或清空草稿");Render(main,"preview-collaboration-"+(dark?"dark":"light"));
+                        Find<Button>(chat,"取消引用回复").PerformClick();Check(editor.Text.StartsWith("未发草稿"),"取消引用清空了草稿");
+                        using(var qr=new ConnectionCodeDialog("feiq://pair/v1?id="+new string('a',32)+"&fp="+new string('b',64)+"&ep=192.168.1.8:2425")){qr.Show(main);Application.DoEvents();Render(qr,"preview-connection-code-"+(dark?"dark":"light"));qr.Close();}
+                        using(var browser=new HistoryDialog(store,peer,main,"",true)){browser.Show(main);Application.DoEvents();Render(browser,"preview-categories-empty-"+(dark?"dark":"light"));browser.Close();}
+                        node.Settings.ConcurrentReceiveLimit=1;var first=new TaskCompletionSource<bool>();bool second=false;var coordinator=main.Receives;
+                        Task a=coordinator.Enqueue("a",()=>first.Task,true),b=coordinator.Enqueue("b",()=>{second=true;return Task.FromResult(true);},true);
+                        Check(!second,"测试队列未等待");node.Settings.ConcurrentReceiveLimit=6;main.ReceiveAutomatically();Pump(()=>second,"关闭自动接收时调大并发没有补位");first.SetResult(true);Pump(()=>a.IsCompleted&&b.IsCompleted,"协调器未收尾");
+                        main.ExitApplication();
+                    }
+                }
+            });
             test("自动重试：默认值、设置回显、未打开会话断点恢复及原号幂等重发",()=>AutoRetryRegression(directory));
             test("聊天文件徽章：六类格式浅深配色及各传输状态渲染",()=>BadgeRegression(directory));
             test("文件夹准备：连接等待可取消、原文件草稿保留及按钮恢复",()=>CancelFolderPreparation(directory));
@@ -1072,7 +1204,7 @@ namespace FeiqLight.Tests
                         }
                     };
                     menuAction("设置备注",true);Check(a.DisplayName=="产品负责人"&&a.Nickname=="项目讨论","备注改动了对方身份或未生效");menuAction("置顶",false);
-                    ConversationList contacts=All(main).OfType<ConversationList>().Single();Check(contacts.Items[0].Peer.Id==a.Id&&a.Pinned,"置顶排序未生效");Check(store.LoadSettings().Conversations.Single(c=>c.Login=="a").Note=="产品负责人","备注没有持久化");Render(main,"preview-conversation-links");
+                    ConversationList contacts=All(main).OfType<ConversationList>().Single(c=>c.AccessibleName=="会话列表");Check(contacts.Items[0].Peer.Id==a.Id&&a.Pinned,"置顶排序未生效");Check(store.LoadSettings().Conversations.Single(c=>c.Login=="a").Note=="产品负责人","备注没有持久化");Render(main,"preview-conversation-links");
                     menuAction("删除联系人",false);Check(a.Hidden&&contacts.Items.All(c=>c.Peer.Id!=a.Id),"移除后仍显示");Check(store.History(a.Id,10).Count==1,"仅移除列表误删记录");main.OpenChat(a);Application.DoEvents();Check(!a.Hidden&&main.ActiveChat!=null,"恢复入口失败");
                     menuAction("清空聊天记录",false);Check(store.History(a.Id,10).Count==0&&store.History(b.Id,10).Count==1,"清空影响其他会话");Check(All(main.ActiveChat).OfType<BubbleHistory>().Single().TextLength==0,"清空没有刷新聊天画面");
                     store.Append(new ChatRecord {PeerId=a.Id,Packet=3,Text="删除连同记录",Time=DateTime.Now.AddSeconds(1),Sender="测试",State="已收到"});deleteWithHistory=true;menuAction("删除联系人",false);Check(a.Hidden&&store.History(a.Id,10).Count==0,"删除联系人并清空记录失败");main.ExitApplication();
@@ -1374,7 +1506,7 @@ namespace FeiqLight.Tests
                                 foreach(bool dark in new[]{false,true}) {
                                     Theme.Change(dark,"blue");Find<Button>(chatA,"会话菜单").PerformClick();ContextMenuStrip menu=(ContextMenuStrip)OpenMenu();
                                     var actions=menu.Items.OfType<ToolStripMenuItem>().ToArray();var glyphs=actions.Select(i=>Theme.MenuGlyph(i.Text)).ToArray();
-                                    Check(glyphs.Length==9&&glyphs.All(s=>s.Length>0&&s!="more"),"聊天菜单图标缺失");Check(actions.Any(i=>i.Text=="发送文件夹…"&&Theme.MenuGlyph(i.Text)=="folder"),"缺少发送文件夹入口或图标");
+                                    Check(glyphs.Length==11&&glyphs.All(s=>s.Length>0&&s!="more"),"聊天菜单图标缺失");Check(actions.Any(i=>i.Text=="发送文件夹…"&&Theme.MenuGlyph(i.Text)=="folder"),"缺少发送文件夹入口或图标");
                                     Check(actions.Any(i=>i.Text=="浏览共享文件…"&&Theme.MenuGlyph(i.Text)=="folder"),"缺少共享文件入口或图标");
                                     Check(actions.Any(i=>i.Text=="控制 Android 手机…"&&Theme.MenuGlyph(i.Text)=="monitor"),"缺少手机远控入口或图标");
                                     Check(menu.Items.OfType<ToolStripSeparator>().Count()==2&&menu.Width>=220,"菜单分组或宽度未生效");CheckMenuText(menu,"preview-chat-menu-text-"+(dark?"dark":"light"));
@@ -1399,7 +1531,13 @@ namespace FeiqLight.Tests
                         test("输入菜单：复制、剪切、纯文本粘贴、全选、删除、撤销与菜单复用", () =>
                         {
                             RichTextBox editor = Find<RichTextBox>(chatA, "消息输入框"); ContextMenuStrip menu = editor.ContextMenuStrip; Check(menu != null, "输入框未配置菜单"); ownedMenus.Add(menu);
-                            IDataObject clipboard = Clipboard.GetDataObject();
+                            IDataObject originalClipboard=Clipboard.GetDataObject();DataObject clipboard=null;
+                            // IDataObject 可能是其他进程的延迟渲染对象；先取出各格式，不能覆盖后再回读失效的 COM 来源。
+                            if(originalClipboard!=null){clipboard=new DataObject();foreach(string format in originalClipboard.GetFormats(false)){
+                                object value=originalClipboard.GetData(format,false);MemoryStream bytes=value as MemoryStream;
+                                if(bytes!=null)value=new MemoryStream(bytes.ToArray());
+                                if(value!=null)clipboard.SetData(format,false,value);
+                            }}
                             try
                             {
                                 editor.Text = "剪切文本"; editor.Select(0, 2); menu.Show(editor, new Point(2, 2)); CheckMenuText(menu, "preview-edit-menu"); ClickMenu(menu, "复制"); Check(Clipboard.GetText() == "剪切", "复制选区失败");

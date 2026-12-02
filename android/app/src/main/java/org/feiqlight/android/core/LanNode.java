@@ -41,11 +41,15 @@ public final class LanNode implements AutoCloseable {
         public long number, time;
         public String text, state;
         public boolean outgoing;
+        public long replyPacket;
+        public boolean replyOutgoing;
+        public String replySender,replyPreview;
         public List<Protocol.Attachment> files=new ArrayList<>();
         // 仅本机发送流程填写，绝不编码进网络报文。
         public List<String> localPaths=new ArrayList<>();
+        public Set<Integer> canceledFileIds=new HashSet<>();
         public Message copy() {
-            Message m=new Message(); m.number=number; m.time=time; m.text=text; m.state=state; m.outgoing=outgoing; m.files=new ArrayList<>(files); m.localPaths=new ArrayList<>(localPaths); return m;
+            Message m=new Message(); m.number=number; m.time=time; m.text=text; m.state=state; m.outgoing=outgoing; m.files=new ArrayList<>(files); m.localPaths=new ArrayList<>(localPaths);m.canceledFileIds=new HashSet<>(canceledFileIds);m.replyPacket=replyPacket;m.replyOutgoing=replyOutgoing;m.replySender=replySender;m.replyPreview=replyPreview;return m;
         }
     }
     public interface Listener {
@@ -55,6 +59,7 @@ public final class LanNode implements AutoCloseable {
         default void networkStateChanged(boolean available,String reason) { }
         default void networkReset() { }
         default void offerCanceled(Peer peer,long packet) { }
+        default void offerFileCanceled(Peer peer,long packet,int fileId) { }
         default void fileProgress(Peer peer,long packet,long file,int percent,String state) { }
         default void fileProgress(Peer peer,long packet,long file,int percent,String state,double bytesPerSecond) { fileProgress(peer,packet,file,percent,state); }
     }
@@ -73,6 +78,8 @@ public final class LanNode implements AutoCloseable {
         default void changed() { }
     }
     volatile SocketBinding socketBinding;
+    public volatile boolean allowClipboardPush;
+    public volatile LanClipboard.Receiver clipboardReceiver;
     public void setSocketBinding(SocketBinding binding) { if(started) throw new IllegalStateException("需在启动前设置网络"); socketBinding=binding; }
     private final AtomicBoolean networkDirty=new AtomicBoolean();
     private volatile long fastRefreshUntil;
@@ -106,6 +113,9 @@ public final class LanNode implements AutoCloseable {
         private volatile boolean cancelled;
         private volatile boolean paused;
         private volatile Socket socket;
+        private Closeable preparingInput;
+        public Progress preparation;
+        FileConnection parkedBatch;
         ConnectCancellation connecting;
         boolean requireTrust;
         public void requireTrustedPeer(){requireTrust=true;}
@@ -116,7 +126,9 @@ public final class LanNode implements AutoCloseable {
             if (cancelled) { value.close(); throw new IOException("已取消传输"); } socket=value;
         }
         synchronized void detach(Socket value) {if(socket==value)socket=null;}
-        @Override public synchronized void close() { cancelled=true;if(connecting!=null)connecting.close(); if (socket!=null) try { socket.close(); } catch (IOException ignored) { } }
+        public synchronized void attachInput(Closeable input)throws IOException {if(cancelled){input.close();throw new IOException("已取消传输");}preparingInput=input;}
+        public synchronized void detachInput(Closeable input){if(preparingInput==input)preparingInput=null;}
+        @Override public synchronized void close() { cancelled=true;if(connecting!=null)connecting.close(); if (socket!=null) try { socket.close(); } catch (IOException ignored) { } if(preparingInput!=null)try{preparingInput.close();}catch(IOException ignored){} }
     }
     static final class Pending {
         final Peer peer;
@@ -176,12 +188,19 @@ public final class LanNode implements AutoCloseable {
         int epoch,files;
         long idleSince;
         ScheduledFuture<?> idleTimeout;
+        Transfer parkedBy;
     }
-    FileConnection idleFileConnection;
+    final List<FileConnection> idleFileConnections=new ArrayList<>();
+    volatile int concurrentReceiveLimit=3;
+    java.util.function.LongConsumer verificationRead;
+    java.util.function.ToLongFunction<File> receiveAvailableSpace=LanFileTransfer::availableSpace;
+    final Map<File,Long> receiveReservations=new HashMap<>();
+    public void setConcurrentReceiveLimit(int value){concurrentReceiveLimit=value>=1&&value<=6?value:3;}
     final Map<Socket,String> fileBatchPeers=new HashMap<>();
 
     /** 接收服务在 SAF 导出阶段取消时，网络步骤虽已完成，当前批量连接仍须立即丢弃。 */
     public void discardFileBatch(Peer peer) { fileTransfer.discardFileBatch(peer); }
+    public void discardFileBatch(Transfer task) {fileTransfer.discardFileBatch(task);}
 
     final Set<String> activeSyncPeers=new HashSet<>();
     final Set<String> queuedIdleSync=new HashSet<>();
@@ -250,6 +269,8 @@ public final class LanNode implements AutoCloseable {
     public boolean hasActiveOutgoingTransfer(String peerId,long packet) { return offerStore.hasActiveOutgoingTransfer(peerId, packet); }
     public boolean hasActiveOutgoingTransfer(String peerId) { return offerStore.hasActiveOutgoingTransfer(peerId); }
     public boolean canCancelOutgoing(String peerId,long packet) { return offerStore.canCancelOutgoing(peerId, packet); }
+    public boolean canCancelOutgoingFile(String peerId,long packet,int fileId) { return offerStore.canCancelOutgoingFile(peerId,packet,fileId); }
+    public boolean cancelOutgoingFile(String peerId,long packet,int fileId,String knownState,boolean notify)throws IOException { return offerStore.cancelOutgoingFile(peerId,packet,fileId,knownState,notify); }
     public boolean hasUndeliveredOutgoing(String peerId,long packet,String state) { return offerStore.hasUndeliveredOutgoing(peerId, packet, state); }
     public boolean cancelOutgoing(String peerId,long packet)throws IOException { return offerStore.cancelOutgoing(peerId, packet); }
     public boolean cancelOutgoing(String peerId,long packet,String knownState,boolean notify)throws IOException { return offerStore.cancelOutgoing(peerId, packet, knownState, notify); }
@@ -288,8 +309,8 @@ public final class LanNode implements AutoCloseable {
                 if(isOfferCompleted(offer))continue;
                 offer.state="设备信任已撤销，已停止发送";int percent=offer.percent;notices.add(()->listener.fileProgress(offer.peer,offer.packet,offer.id,percent,"设备信任已撤销，已停止发送",0));
             }
-            if(idleFileConnection!=null&&fingerprint.equals(idleFileConnection.fingerprint)) {
-                FileConnection idle=idleFileConnection;idleFileConnection=null;if(idle.idleTimeout!=null)idle.idleTimeout.cancel(false);
+            for(FileConnection idle:new ArrayList<>(idleFileConnections))if(fingerprint.equals(idle.fingerprint)) {
+                idleFileConnections.remove(idle);if(idle.idleTimeout!=null)idle.idleTimeout.cancel(false);
                 closing.add(idle.raw);closing.add(idle.tls);fileBatchPeers.remove(idle.raw);releaseConnection(idle.raw);
             }
             Iterator<ReverseRequest> requests=reverseRequests.values().iterator();
@@ -356,12 +377,12 @@ public final class LanNode implements AutoCloseable {
     static final class SnapshotRow {
         final long packet,size,modified,expires;final int id,percent;
         final String origin,device,fingerprint,sha,address,login,host,name,group,peer,state,messageState;
-        SnapshotRow(Offer offer,long wall,long monotonic) {
+        SnapshotRow(Offer offer,long wall,long monotonic,boolean canceled) {
             packet=offer.packet;id=(int)offer.id;origin=offer.storedOrigin;size=offer.size;modified=offer.modified;
             expires=wall+TimeUnit.NANOSECONDS.toMillis(offer.expires-monotonic);device=offer.deviceId;fingerprint=offer.fingerprint;sha=offer.sha256;
             InetSocketAddress endpoint=offer.peer.endpoint;address=endpoint.getAddress().getHostAddress()+":"+endpoint.getPort();login=offer.peer.login;
             host=offer.peer.host;name=offer.peer.name;group=offer.peer.group;peer=offer.peer.id();
-            state=offer.stored?"对方已校验保存":offer.state;percent=offer.stored?100:offer.percent;messageState=offer.message==null?offer.storedMessageState:offer.message.state;
+            state=canceled?"已取消发送":offer.stored?"对方已校验保存":offer.state;percent=offer.stored?100:offer.percent;messageState=offer.message==null?offer.storedMessageState:offer.message.state;
         }
     }
 
@@ -647,15 +668,17 @@ public final class LanNode implements AutoCloseable {
     }
     void handle(Protocol.Packet p,InetSocketAddress from,boolean secure) throws IOException {
         if(secure&&p.mode()==Protocol.RELEASE&&p.body.startsWith("cancel:")) {
-            long packet;
-            try {String value=p.body.substring(7);if(value.isEmpty()||!value.chars().allMatch(c->c>='0'&&c<='9'))return;packet=Long.parseLong(value);if(packet<=0)return;}
-            catch(NumberFormatException ignored){return;}
+            Protocol.Cancellation cancellation=Protocol.parseCancellation(p.body);
+            if(cancellation==null)return;
             Peer sender=null;
             synchronized(gate) {
                 if(closed||!security.isTrusted(p.deviceId,p.fingerprint))return;
                 for(Peer peer:peers.values())if(Objects.equals(peer.deviceId,p.deviceId)&&Objects.equals(peer.fingerprint,p.fingerprint)){sender=peer;break;}
             }
-            if(sender!=null)listener.offerCanceled(sender,packet);
+            if(sender!=null) {
+                if(cancellation.fileId==null)listener.offerCanceled(sender,cancellation.packet);
+                else listener.offerFileCanceled(sender,cancellation.packet,cancellation.fileId);
+            }
             return;
         }
         if(closed)return;
@@ -709,6 +732,7 @@ public final class LanNode implements AutoCloseable {
             if (seen.size()>=8192) seen.remove(seen.keySet().iterator().next());
             seen.put(key,System.nanoTime());
             Message m=new Message(); m.number=p.number; m.time=System.currentTimeMillis(); m.text=p.body; m.state="已收到";
+            if(p.replyPacket>0&&(Objects.equals(p.replyDeviceId,deviceId)||Objects.equals(p.replyDeviceId,peer.deviceId))){m.replyPacket=p.replyPacket;m.replyOutgoing=Objects.equals(p.replyDeviceId,deviceId);}
             if ((p.command&Protocol.FILE)!=0) m.files=Protocol.parseFiles(p.extra);
             listener.message(peer,m,false);
         }
@@ -716,8 +740,13 @@ public final class LanNode implements AutoCloseable {
     public Message sendMessage(Peer peer,String text,List<File> paths) throws IOException {
         return sendMessage(peer,text,paths,null);
     }
+    public Message sendReply(Peer peer,String text,List<File> paths,Message reference,Transfer task)throws IOException {return offerStore.sendMessage(peer,text,paths,null,Collections.emptyMap(),task,reference);}
     public Message sendFiles(Peer peer,List<File> paths,Map<String,String> relatives)throws IOException { return offerStore.sendFiles(peer, paths, relatives); }
+    public Message sendFiles(Peer peer,List<File> paths,Map<String,String> relatives,Transfer task)throws IOException {return offerStore.sendMessage(peer,"",paths,null,relatives,task);}
+    public Message sendFiles(Peer peer,List<File> paths,Map<String,String> relatives,Transfer task,Message reply)throws IOException {return offerStore.sendMessage(peer,"",paths,null,relatives,task,reply);}
     public Message sendSources(Peer peer,List<Source> sources)throws IOException { return offerStore.sendSources(peer, sources); }
+    public Message sendSources(Peer peer,List<Source> sources,Transfer task)throws IOException {return offerStore.sendSources(peer,sources,task);}
+    public Message sendSources(Peer peer,List<Source> sources,Transfer task,Message reply)throws IOException {return offerStore.sendSources(peer,sources,task,reply);}
 
     public Message retryMessage(Peer peer,Message original) throws IOException {
         return retryMessage(peer,original,transportEpoch(),false);

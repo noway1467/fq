@@ -1,0 +1,65 @@
+package org.feiqlight.android;
+
+import android.app.*;
+import android.content.*;
+import android.net.Uri;
+import android.os.Looper;
+import android.text.Spanned;
+import android.text.style.BackgroundColorSpan;
+import android.view.View;
+import android.widget.*;
+import java.lang.reflect.*;
+import java.time.Duration;
+import java.util.*;
+import java.util.concurrent.*;
+import org.feiqlight.android.core.*;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.*;
+import org.robolectric.annotation.Config;
+import org.robolectric.android.controller.*;
+import static org.junit.Assert.*;
+import static org.robolectric.Shadows.shadowOf;
+
+@RunWith(RobolectricTestRunner.class) @Config(sdk=35)
+public class CollaborationReviewTest {
+    private static Object get(Object target,String name)throws Exception {Field f=target.getClass().getDeclaredField(name);f.setAccessible(true);return f.get(target);}
+    private static void put(Object target,String name,Object value)throws Exception {Field f=target.getClass().getDeclaredField(name);f.setAccessible(true);f.set(target,value);}
+    private static LanNode.Peer peer()throws Exception{return new LanNode.Peer(LanNode.endpoint("127.0.0.1:32000"),"review","host","审查设备","");}
+    @Test public void unicodeHighlightUsesOriginalTextOffsets()throws Exception {
+        ServiceController<ChatService> sc=Robolectric.buildService(ChatService.class).create();ChatService service=sc.get();
+        shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(new ComponentName(service,ChatService.class),service.onBind(new Intent()));
+        ActivityController<MainActivity> ac=Robolectric.buildActivity(MainActivity.class).create();MainActivity host=ac.get();host.service=service;
+        try {
+            LanNode.Peer peer=peer();LanNode.Message message=new LanNode.Message();message.number=1;message.time=1;message.text="İx";message.state="已收到";
+            service.io.submit(()->{service.store.message(peer,message,false,false);service.publish();}).get(10,TimeUnit.SECONDS);shadowOf(Looper.getMainLooper()).idle();
+            GlobalSearchPanel panel=new GlobalSearchPanel(host);panel.queryChanged("x");shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));service.io.submit(()->{}).get();shadowOf(Looper.getMainLooper()).idle();
+            List<?> summaries=(List<?>)get(panel,"summaries");assertEquals(1,summaries.size());Spanned summary=(Spanned)summaries.get(0);
+            BackgroundColorSpan[] spans=summary.getSpans(0,summary.length(),BackgroundColorSpan.class);assertEquals(1,spans.length);
+            assertEquals("x",summary.subSequence(summary.getSpanStart(spans[0]),summary.getSpanEnd(spans[0])).toString());
+        }finally{ac.destroy();sc.destroy();}
+    }
+    @Test public void recycledMediaRowsReturnPreviewBudgetAndNeverGoBlank()throws Exception {
+        ServiceController<ChatService> sc=Robolectric.buildService(ChatService.class).create();
+        shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(new ComponentName(sc.get(),ChatService.class),sc.get().onBind(new Intent()));
+        ActivityController<MainActivity> ac=Robolectric.buildActivity(MainActivity.class).create();MainActivity host=ac.get();host.service=sc.get();
+        ChatStore.Conversation conversation=new ChatStore.Conversation();conversation.peer=peer();ConversationBrowser browser=new ConversationBrowser(host,conversation,m->{});
+        try {
+            @SuppressWarnings("unchecked") List<Object> entries=(List<Object>)get(browser,"entries");Class<?> type=Class.forName("org.feiqlight.android.ConversationBrowser$Entry");Constructor<?> ctor=type.getDeclaredConstructor();ctor.setAccessible(true);
+            for(int i=0;i<30;i++){Object entry=ctor.newInstance();Protocol.Attachment file=new Protocol.Attachment(i,"image-"+i+".png",1,1);put(entry,"file",file);put(entry,"uri",Uri.parse("content://missing-fixture/"+i));put(entry,"title",file.name);put(entry,"detail","测试");entries.add(entry);}
+            BaseAdapter adapter=(BaseAdapter)get(browser,"adapter");View row=null;LinearLayout parent=new LinearLayout(host);
+            for(int i=0;i<30;i++){row=adapter.getView(i,row,parent);assertEquals(1,((FrameLayout)((LinearLayout)row).getChildAt(0)).getChildCount());assertTrue(((Set<?>)get(browser,"previewOwners")).size()<=24);}
+            row=adapter.getView(0,row,parent);assertEquals(1,((FrameLayout)((LinearLayout)row).getChildAt(0)).getChildCount());assertEquals(1,((Set<?>)get(browser,"previewOwners")).size());
+        }finally{((MediaPreview)get(browser,"media")).close();ac.destroy();sc.destroy();}
+    }
+    @Test public void blockedMessageChannelRejectsClipboardNotification()throws Exception {
+        ServiceController<ChatService> sc=Robolectric.buildService(ChatService.class).create();ChatService service=sc.get();
+        try {
+            shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+            service.getSharedPreferences("settings",0).edit().putBoolean("allow_lan_clipboard_push",true).commit();
+            NotificationManager manager=service.getSystemService(NotificationManager.class);manager.createNotificationChannel(new NotificationChannel("messages","消息",NotificationManager.IMPORTANCE_NONE));assertTrue(manager.areNotificationsEnabled());
+            Method notify=ClipboardInbox.class.getDeclaredMethod("notifyPending",LanNode.Peer.class,String.class,java.util.function.BooleanSupplier.class);notify.setAccessible(true);
+            assertEquals(false,notify.invoke(service.clipboardInbox,peer(),"测试文本",(java.util.function.BooleanSupplier)()->true));assertNull(get(service.clipboardInbox,"pendingText"));
+        }finally{sc.destroy();}
+    }
+}

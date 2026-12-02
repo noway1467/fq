@@ -25,7 +25,8 @@ public final class AndroidInterop {
         };
         try(LanNode node=new LanNode(port,true,"android-test","JVM-Android-Core","安卓测试😀","互通验证",listener)) {
             node.setDeviceId("0123456789abcdef0123456789abcdef");
-            node.configureSecurity(root.resolve("android-security").toFile(),(name,code)->true);
+            java.util.concurrent.atomic.AtomicInteger manualPrompts=new java.util.concurrent.atomic.AtomicInteger(),scanPrompts=new java.util.concurrent.atomic.AtomicInteger();
+            node.configureSecurity(root.resolve("android-security").toFile(),(name,code)->{if(code.startsWith("QR\n"))scanPrompts.incrementAndGet();else manualPrompts.incrementAndGet();return true;});
             node.setAvatar("builtin:5");
             node.start();verifyPlaintextBoundary(node);if(!incoming.isEmpty()||!updates.isEmpty())throw new AssertionError("明文业务进入消息状态");
             node.probe(LanNode.endpoint("127.0.0.1:"+windows)); LanNode.Peer peer=null;
@@ -35,7 +36,28 @@ public final class AndroidInterop {
             if(!peer.name.equals("Windows 测试👩🏽‍💻")) throw new AssertionError("Windows 昵称乱码");
             if(!"builtin:15".equals(peer.avatar))throw new AssertionError("Windows 内置头像未同步");
             // 人工身份核对不属于已连接后的空闲消息延迟；先完成首次 TLS 配对。
-            node.verifyPeer(peer);
+            var codeConstructor=PairingCode.class.getDeclaredConstructor(String.class,String.class,List.class);codeConstructor.setAccessible(true);
+            PairingCode code=codeConstructor.newInstance(peer.deviceId,peer.fingerprint,Collections.singletonList(peer.endpoint));code.connect(node);
+            if(manualPrompts.get()!=0||!Files.exists(root.resolve("scan-receiver-ok")))throw new AssertionError("Android扫码未免核对或Windows未收到确认");
+            node.sendMessage(peer,"SCAN_BACK_PREPARE",Collections.emptyList());LanNode.Message scanReady=incoming.poll(10,TimeUnit.SECONDS);updates.poll(10,TimeUnit.SECONDS);
+            if(scanReady==null||!scanReady.text.equals("SCAN_BACK_READY"))throw new AssertionError("反向扫码准备失败");
+            node.security().forget(peer.deviceId);Files.writeString(root.resolve("scan-back-go"),"OK");
+            LanNode.Message scanDone=incoming.poll(15,TimeUnit.SECONDS);if(scanDone==null||!scanDone.text.equals("SCAN_BACK_DONE")||scanPrompts.get()!=1)throw new AssertionError("Windows扫码Android确认失败");
+            for(boolean own:new boolean[]{true,false}) {
+                LanNode.Message reference=new LanNode.Message();reference.number=777;reference.outgoing=own;reference.text="原消息";
+                String text=own?"M3_REFERENCE_SELF":"M3_REFERENCE_PEER";node.sendReply(peer,text,Collections.emptyList(),reference,null);
+                LanNode.Message quote=incoming.poll(5,TimeUnit.SECONDS);updates.poll(5,TimeUnit.SECONDS);
+                if(quote==null||!quote.text.equals(text+"_OK")||quote.replyPacket!=777||quote.replyOutgoing!=own)throw new AssertionError("双向引用消息号或方向不一致");
+            }
+            if(!"DISABLED".equals(LanClipboard.push(node,peer,"默认关闭")))throw new AssertionError("Windows剪贴板默认未关闭");
+            java.util.concurrent.atomic.AtomicReference<String> clipboard=new java.util.concurrent.atomic.AtomicReference<>();node.allowClipboardPush=true;
+            node.clipboardReceiver=(sender,text,authorized)->{if(!authorized.getAsBoolean())return "REJECTED";clipboard.set(text);return "OK";};
+            node.sendMessage(peer,"M3_CLIPBOARD_ENABLE",Collections.emptyList());LanNode.Message clipboardReady=incoming.poll(5,TimeUnit.SECONDS);updates.poll(5,TimeUnit.SECONDS);
+            if(clipboardReady==null||!clipboardReady.text.equals("M3_CLIPBOARD_READY")||!"Windows 剪贴板😀\n第二行".equals(clipboard.get()))throw new AssertionError("Windows→Android剪贴板失败");
+            if(!"OK".equals(LanClipboard.push(node,peer,"Android 剪贴板😀\n第二行")))throw new AssertionError("Android→Windows剪贴板失败");
+            node.sendMessage(peer,"M3_CLIPBOARD_CHECK",Collections.emptyList());LanNode.Message clipboardDone=incoming.poll(5,TimeUnit.SECONDS);updates.poll(5,TimeUnit.SECONDS);
+            if(clipboardDone==null||!clipboardDone.text.equals("M3_CLIPBOARD_OK"))throw new AssertionError("Windows未验证剪贴板");
+            System.out.println("COLLABORATION_INTEROP PASS: 双向扫码确认、同号不同方向引用、默认关闭与双向中文Emoji剪贴板");
             for(int i=0;i<5;i++) {
                 Thread.sleep(150);long started=System.nanoTime();node.sendMessage(peer,"0",Collections.emptyList());
                 LanNode.Message echo=incoming.poll(2,TimeUnit.SECONDS),confirm=updates.poll(2,TimeUnit.SECONDS);
