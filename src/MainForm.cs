@@ -285,7 +285,12 @@ public sealed class MainForm : ModernWindow
         private int transferArchiveRevision;
         private static string TransferKey(ChatRecord record) { return record.PeerId + "/" + record.Packet + "/" + record.Outgoing; }
         private void NotifyTransfersChanged() { if (transferWindow != null && !transferWindow.IsDisposed) transferWindow.NotifyRecordsChanged(); }
-        internal void TrackTransfer(ChatRecord record) { if(record.Transfers!=null&&record.Transfers.Length>0){transferRecords[TransferKey(record)]=record;NotifyTransfersChanged();} }
+        internal void TrackTransfer(ChatRecord record) {
+            store.FilterDeletedAttachments(record);
+            if(!record.Deleted&&record.Transfers!=null&&record.Transfers.Length>0)transferRecords[TransferKey(record)]=record;
+            else transferRecords.Remove(TransferKey(record));
+            NotifyTransfersChanged();
+        }
         internal ChatRecord[] TransferRecords { get { return transferRecords.Values.ToArray(); } }
         internal Peer TransferPeer(string id) { return network.Peers.FirstOrDefault(p=>p.Id==id); }
         internal async System.Threading.Tasks.Task LoadTransfers()
@@ -311,12 +316,12 @@ public sealed class MainForm : ModernWindow
             if(!chats.TryGetValue(record.PeerId,out chat)||chat.IsDisposed){Peer peer=TransferPeer(record.PeerId);if(peer==null)throw new IOException("联系人已移除，请重新添加后处理断点。");chat=GetOrCreateChat(peer);}
             return chat.CancelReceiveTask(record,fileId);
         }
-        internal System.Threading.Tasks.Task RejectTransfer(ChatRecord record)
+        internal System.Threading.Tasks.Task RejectTransfer(ChatRecord record,int? fileId=null)
         {
             if(record.Outgoing)return System.Threading.Tasks.Task.FromResult(false);
             ChatForm chat;
             if(!chats.TryGetValue(record.PeerId,out chat)||chat.IsDisposed){Peer peer=TransferPeer(record.PeerId);if(peer==null)throw new IOException("联系人已移除，请重新添加后处理文件邀请。");chat=GetOrCreateChat(peer);}
-            return chat.RejectTransfer(record);
+            return chat.RejectTransfer(record,fileId);
         }
         internal bool CanCancelTransfer(ChatRecord record, int fileId){return record.Outgoing&&network.CanCancelOutgoingFile(record.PeerId,record.Packet,fileId);}
         internal void CancelTransfer(ChatRecord record, int fileId)
@@ -843,6 +848,32 @@ public sealed class MainForm : ModernWindow
             }
             catch(Exception error) { using(NoticeDialog notice = new NoticeDialog("删除未完成", error.Message)) notice.ShowDialog(this); return false; }
         }
+        internal async void DeleteAttachmentRecord(Peer peer,ChatRecord record,int fileId)
+        {
+            record=CurrentTransferRecord(record);
+            FileTransferState file=(record.Transfers??new FileTransferState[0]).FirstOrDefault(item=>item.Id==fileId);
+            if(record.PeerId!=peer.Id||file==null||record.Deleted)return;
+            using(var confirm=new ConfirmDialog("删除此附件记录？",file.Name+"\n将停止此附件尚未完成的传输并移除记录。同批其他附件、正文和本机文件保留。","删除记录",true))
+                if(confirm.ShowDialog(this)!=DialogResult.OK)return;
+            try {
+                if(!InvokeRequired&&System.Threading.SynchronizationContext.Current==null)System.Threading.SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+                if(record.Outgoing)network.CancelOutgoingFile(peer.Id,record.Packet,fileId,record.State,true);
+                else {
+                    ChatForm receiving=GetOrCreateChat(peer);
+                    if(receiving.CanRejectFiles(record,fileId))await receiving.RejectTransfer(record,fileId);
+                }
+                if(IsDisposed)return;
+                record=CurrentTransferRecord(record);InvalidateRetry(record);
+                store.DeleteAttachmentRecord(record,fileId);TrackTransfer(record);transferArchiveRevision++;
+                ChatForm chat;if(chats.TryGetValue(peer.Id,out chat)&&!chat.IsDisposed) {
+                    if(record.Deleted)chat.RemoveMessages(new[]{record});else chat.Delivery(record);
+                }
+                ChatRecord last=store.History(peer.Id,1).LastOrDefault();
+                if(last==null){previews.Remove(peer.Id);times.Remove(peer.Id);recent.Remove(peer.Id);}
+                else {previews[peer.Id]=(last.Outgoing?"你：":"")+last.Text;times[peer.Id]=last.Time;}
+                fingerprint=null;RefreshPeers();FileReceiveStatus("已删除此附件记录，本机文件保留。");
+            }catch(Exception error){if(!IsDisposed)using(var notice=new NoticeDialog("删除未完成",error.Message))notice.ShowDialog(this);}
+        }
         internal void DeleteReceivedFile(Peer peer,ChatRecord record,string path)
         {
             if(record.PeerId!=peer.Id||record.Outgoing)return;
@@ -1128,7 +1159,7 @@ public sealed class MainForm : ModernWindow
             // 编辑时释放本窗快捷键，使用户能重新录入同一组合；取消或保存失败恢复原设置。
             string hotkeyError = SetMainWindowHotkey(Keys.None);
             if (hotkeyError != null) { status.Text = hotkeyError; return; }
-            using (SettingsDialog dialog = new SettingsDialog(previous, store.Root, network.Port, startupAvailable, enabled, page, CleanReceivedFiles, SetMainWindowHotkey,()=>Task.Run(()=>store.CompactHistories())))
+            using (SettingsDialog dialog = new SettingsDialog(previous, store.Root, network.Port, startupAvailable, enabled, page, CleanReceivedFiles, SetMainWindowHotkey,()=>Task.Run(()=>store.CompactHistories()),owner=>{using(var manager=new HistoryStorageDialog(store,network,RefreshImportedHistory))manager.ShowDialog(owner);}))
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK)
                 {
@@ -1177,6 +1208,14 @@ public sealed class MainForm : ModernWindow
                 mainHotkeyFailure = hotkeyError;
                 status.Text = "设置保存失败：" + e.Message + (hotkeyError == null ? "" : "；" + hotkeyError);
             }
+        }
+        private void RefreshImportedHistory() {
+            network.RestoreHistoryContacts(store.ImportedConversations());
+            foreach(Peer peer in network.Peers){ChatRecord last=store.History(peer.Id,1).LastOrDefault();if(last!=null)Remember(peer,last);}
+            // 导入只新增历史；在途记录由原任务持有，不能清空任务表导致当前进度消失。
+            transferArchiveRevision++;NotifyTransfersChanged();
+            foreach(ChatForm chat in chats.Values)if(!chat.IsDisposed)chat.RefreshHistory();
+            fingerprint=null;RefreshPeers();
         }
         internal void OpenShared(Peer peer)
         {

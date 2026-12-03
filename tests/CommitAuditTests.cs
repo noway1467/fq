@@ -337,6 +337,44 @@ namespace FeiqLight.Tests
             string picture=Path.Combine(root,"头像与背景.png");
             using(Bitmap image=new Bitmap(128,96)) { using(Graphics g=Graphics.FromImage(image))g.Clear(Color.SeaGreen);image.Save(picture,ImageFormat.Png); }
             string avatar=EmojiAvatars.FromLocalImage(picture);
+            Run("历史迁移与备份：校验切换、失败回滚、密码免输加密、选择联系人与重复导入",delegate {
+                var store=new LocalStore(Path.Combine(root,"history-source"));var first=new Peer{DeviceId=new string('1',32),Endpoint=new IPEndPoint(IPAddress.Loopback,2425),Login="first",Nickname="中文 English 😀",Avatar="builtin:5"};var second=new Peer{DeviceId=new string('2',32),Endpoint=new IPEndPoint(IPAddress.Loopback,2426),Login="second",Nickname="另一联系人"};
+                string repeated=String.Concat(Enumerable.Repeat("聊天记录 中文 English 😀\n",100));
+                store.Append(new ChatRecord{PeerId=first.Id,Packet=101,Time=DateTime.Now,Text=repeated,Sender="甲",State="已收到"});store.Append(new ChatRecord{PeerId=second.Id,Packet=202,Time=DateTime.Now,Text="另一会话",Sender="乙",State="已收到"});store.SaveDraft(first.Id,"未发送草稿");
+                string original=store.HistoryRoot;store.BeforeHistorySwitch=path=>{throw new IOException("注入切换失败");};bool rejectedMigration=false;try{store.MigrateHistory(Path.Combine(root,"history-failed"));}catch(IOException){rejectedMigration=true;}
+                Check(rejectedMigration&&store.HistoryRoot==original&&new LocalStore(store.Root).History(first.Id,10).Count==1,"失败迁移改了生效目录或损失记录");store.BeforeHistorySwitch=null;
+                string next=store.MigrateHistory(Path.Combine(root,"history-moved"));store.Append(new ChatRecord{PeerId=first.Id,Packet=102,Time=DateTime.Now,Text="迁移后新记录",State="已收到"});
+                var reopened=new LocalStore(store.Root);Check(reopened.HistoryRoot==next&&reopened.History(first.Id,10).Count==2&&reopened.LoadDraft(first.Id)=="未发送草稿"&&Directory.GetFiles(original,"history-*.jsonl").Length==2,"迁移丢失新记录、草稿或原副本");
+                HistoryBackup.Bundle bundle=store.ExportHistory(new[]{first,second});byte[] encoded=HistoryBackup.Encode(bundle);Check(encoded.Length<Encoding.UTF8.GetByteCount(repeated)&&!Encoding.UTF8.GetString(encoded).Contains("English"),"备份未压缩或泄露正文");
+                Check(!encoded.SequenceEqual(HistoryBackup.Encode(bundle)),"不同导出复用了随机量");HistoryBackup.Bundle decoded=HistoryBackup.Decode(encoded);Check(decoded.contacts.Length==2&&decoded.contacts[0].messages.Length==2,"加解密丢记录");
+                byte[] damaged=(byte[])encoded.Clone();damaged[45]^=1;bool rejectedBackup=false;try{HistoryBackup.Decode(damaged);}catch(IOException){rejectedBackup=true;}Check(rejectedBackup,"损坏备份仍被接受");
+                var target=new LocalStore(Path.Combine(root,"history-import"));target.Append(new ChatRecord{PeerId=first.Id,Packet=102,Time=DateTime.Now,Text="本机内容优先",State="已收到"});
+                Check(target.ImportHistory(decoded,new HashSet<string>{first.Id})==1,"选择联系人导入数量错误");Check(target.History(second.Id,10).Count==0&&target.History(first.Id,10).Single(record=>record.Packet==102).Text=="本机内容优先","导入了未选联系人或覆盖本机内容");
+                Check(target.ImportHistory(decoded,new HashSet<string>{first.Id})==0,"重复导入产生重复消息");ChatRecord deleted=target.History(first.Id,10).Single(record=>record.Packet==101);target.DeleteRecords(first.Id,new[]{deleted});Check(target.ImportHistory(decoded,new HashSet<string>{first.Id})==0,"备份复活已删除记录");
+                using(var network=new LanService(new AppSettings{CloseToTray=false,Notifications=false,ReceiveFolder=Path.Combine(target.Root,"received")},FreePort(),true,"history-import"))using(var main=new MainForm(network,target)){
+                    var active=new ChatRecord{PeerId=first.Id,Packet=900,Time=DateTime.Now,Text="在途任务",Transfers=new[]{new FileTransferState{Id=0,Name="active.bin",Size=100,Status="接收中",Percent=25}}};main.TrackTransfer(active);
+                    typeof(MainForm).GetMethod("RefreshImportedHistory",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(main,null);Check(main.TransferRecords.Any(record=>Object.ReferenceEquals(record,active)),"导入刷新清除了在途任务");
+                }
+                foreach(bool dark in new[]{false,true}){Theme.Configure(dark,"blue");using(var dialog=new HistoryContactsDialog(decoded.contacts,true)){
+                    dialog.Show();Application.DoEvents();Check(dialog.Selected.Count==2,"联系人默认全选错误");Button(dialog,"全不选").PerformClick();Check(dialog.Selected.Count==0,"全不选未生效");Button(dialog,"全选").PerformClick();
+                    var list=All(dialog).OfType<ModernListBox>().Single();var counter=All(dialog).OfType<Label>().Single(label=>label.AccessibleName=="已选择联系人数量");
+                    Check(list.ClientRectangle.Contains(list.GetItemRectangle(1)),"联系人末行被截断");Check(counter.Parent.RectangleToScreen(counter.Parent.ClientRectangle).Contains(counter.RectangleToScreen(counter.ClientRectangle)),"已选数量超出父容器");Check(!counter.RectangleToScreen(counter.ClientRectangle).IntersectsWith(list.RectangleToScreen(list.ClientRectangle)),"列表遮挡已选数量");
+                    using(var image=new Bitmap(dialog.Width,dialog.Height)){dialog.DrawToBitmap(image,new Rectangle(Point.Empty,image.Size));image.Save(Path.Combine(root,"history-contacts-"+dark+".png"));}dialog.Close();}}
+                Theme.Configure(false,"blue");
+            });
+            Run("单附件记录删除：保留正文、其他附件与本机文件，迟到回调和重启不复活",delegate {
+                var store=new LocalStore(Path.Combine(root,"attachment-delete"));string first=Path.Combine(store.Root,"first.txt"),second=Path.Combine(store.Root,"second.txt");
+                File.WriteAllText(first,"first");File.WriteAllText(second,"second");
+                var record=new ChatRecord{PeerId="attachment-peer",Packet=77,Time=DateTime.Now,Text="正文 中文 English 😀\n[文件] first.txt、second.txt",HasAttachments=true,AttachmentNames=new[]{"first.txt","second.txt"},LocalFiles=new[]{first,second},Transfers=new[]{new FileTransferState{Id=2,Name="first.txt",LocalPath=first,Size=5,Status="已保存"},new FileTransferState{Id=9,Name="second.txt",LocalPath=second,Size=6,Status="已保存"}}};
+                store.Append(record);ChatRecord stale=record.Snapshot();store.DeleteAttachmentRecord(record,2);
+                Check(record.Transfers.Length==1&&record.Transfers[0].Id==9&&record.DisplayText()=="正文 中文 English 😀"&&File.Exists(first)&&File.Exists(second),"删除附件误改正文、其他附件或本机文件");
+                store=new LocalStore(store.Root);store.Append(stale);
+                ChatRecord restored=store.History(record.PeerId,10).Single();Check(restored.Transfers.Length==1&&restored.Transfers[0].Id==9&&restored.GetLocalFiles().SequenceEqual(new[]{second}),"迟到快照复活附件或路径");
+                store.DeleteAttachmentRecord(restored,9);Check(store.History(record.PeerId,10).Single().Text=="正文 中文 English 😀"&&store.AttachmentHistory(record.PeerId).Count==0,"最后附件删除后正文或任务列表错误");
+                var only=new ChatRecord{PeerId=record.PeerId,Packet=78,Time=DateTime.Now,Text="[文件] first.txt",HasAttachments=true,Transfers=new[]{new FileTransferState{Id=2,Name="first.txt",Status="已拒绝"}}};
+                store.Append(only);ChatRecord old=only.Snapshot();store.DeleteAttachmentRecord(only,2);store=new LocalStore(store.Root);store.Append(old);
+                Check(!store.History(record.PeerId,10).Any(item=>item.Packet==78)&&File.Exists(first),"空附件消息复活或误删本机文件");
+            });
             Run("连接端口：旧配置、验证、保存、明暗渲染及其他设置保留",delegate {
                 var store=new LocalStore(Path.Combine(root,"ports"));
                 File.WriteAllText(Path.Combine(store.Root,"settings.json"),"{\"Nickname\":\"旧配置\",\"Signature\":\"保留旧签名\"}",new UTF8Encoding(false));

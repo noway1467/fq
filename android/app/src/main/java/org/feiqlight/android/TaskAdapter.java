@@ -316,7 +316,7 @@ final class TaskAdapter extends BaseAdapter {
                     case "暂停":case "暂停排队":source.pauseFile(item.peer,item.message.number,item.file.id);break;
                     case "取消":host.requestCancelFile(item);break;
                     case "接收":case "继续接收":source.receive(contact.peer,item.message.number,item.file);break;
-                    case "拒绝":host.requestRejectFiles(contact.peer,item.message.number);break;
+                    case "拒绝":host.requestRejectFile(contact.peer,item.message.number,item.file);break;
                     case "打开":openFileAsync(item,source,button,key,request);break;
                     case "取消发送":host.requestCancelOutgoingTask(item);break;
                 }

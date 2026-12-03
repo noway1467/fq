@@ -19,6 +19,7 @@ import java.util.Locale;
 
 /** 数据库只在 ChatService 的单线程队列使用，避免网络回调与界面写入乱序。 */
 final class ChatStore extends SQLiteOpenHelper {
+    Runnable historyChanged=()->{};
     static final class Conversation {
         LanNode.Peer peer;
         String preview;
@@ -33,7 +34,7 @@ final class ChatStore extends SQLiteOpenHelper {
         String displayName() { return baseDisplayName()+nameSuffix(); }
     }
     private static String displayBase(String name,String note) {return note==null||note.trim().isEmpty()?(name==null?"":name):note;}
-    ChatStore(Context context) { super(context,"chat.db",null,10); }
+    ChatStore(Context context) { super(context,"chat.db",null,11); }
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE peers (id TEXT PRIMARY KEY, endpoint TEXT, login TEXT, host TEXT, name TEXT, grp TEXT, preview TEXT DEFAULT '', time INTEGER DEFAULT 0, unread INTEGER DEFAULT 0, utf8 INTEGER DEFAULT 0, note TEXT DEFAULT '', pinned INTEGER DEFAULT 0, hidden INTEGER DEFAULT 0, conversation_number INTEGER NOT NULL DEFAULT 0)");
         db.execSQL("CREATE TABLE messages (id INTEGER PRIMARY KEY, peer TEXT, packet INTEGER, outgoing INTEGER, time INTEGER, text TEXT, state TEXT, files TEXT, local_files TEXT DEFAULT '[]', UNIQUE(peer,packet,outgoing))");
@@ -45,6 +46,7 @@ final class ChatStore extends SQLiteOpenHelper {
         createTransfers(db);
         createReplies(db);
         createCancellations(db);
+        createDeletedAttachments(db);
     }
     @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion) {
         if(oldVersion<2) db.execSQL("ALTER TABLE peers ADD COLUMN utf8 INTEGER DEFAULT 0");
@@ -57,9 +59,11 @@ final class ChatStore extends SQLiteOpenHelper {
         if(oldVersion<8 && newVersion>=8) db.execSQL("ALTER TABLE peers ADD COLUMN fingerprint TEXT");
         if(oldVersion<9 && newVersion>=9)createTransfers(db);
         if(oldVersion<10&&newVersion>=10){createReplies(db);createCancellations(db);}
+        if(oldVersion<11&&newVersion>=11)createDeletedAttachments(db);
         if(oldVersion<7 && newVersion>=7) db.execSQL("CREATE TABLE deleted_messages(peer TEXT NOT NULL, packet INTEGER NOT NULL, outgoing INTEGER NOT NULL, PRIMARY KEY(peer,packet,outgoing))");
     }
     private static void createTransfers(SQLiteDatabase db){db.execSQL("CREATE TABLE transfer_states(task TEXT PRIMARY KEY, peer TEXT NOT NULL, packet INTEGER NOT NULL, percent INTEGER NOT NULL, state TEXT NOT NULL, time INTEGER NOT NULL)");}
+    private static void createDeletedAttachments(SQLiteDatabase db){db.execSQL("CREATE TABLE deleted_attachments(peer TEXT NOT NULL, packet INTEGER NOT NULL, outgoing INTEGER NOT NULL, file_id INTEGER NOT NULL, PRIMARY KEY(peer,packet,outgoing,file_id))");}
     private static void createCancellations(SQLiteDatabase db){db.execSQL("CREATE TABLE incoming_cancellations(id INTEGER PRIMARY KEY AUTOINCREMENT, token TEXT NOT NULL UNIQUE)");}
     void incomingCancellation(String key) {
         SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
@@ -76,8 +80,8 @@ final class ChatStore extends SQLiteOpenHelper {
     static final class TransferState {final String key,state;final int percent;TransferState(String key,int percent,String state){this.key=key;this.percent=percent;this.state=state;}}
     void transfer(String key,String peer,long packet,int percent,String state){
         // 文件终态属于历史，不能按缓存数量淘汰；迟到进度也不能重新登记已删除的消息。
-        getWritableDatabase().execSQL("INSERT OR REPLACE INTO transfer_states(task,peer,packet,percent,state,time) SELECT ?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM deleted_messages WHERE peer=? AND packet=? AND outgoing=?)",
-            new Object[]{key,peer,packet,percent,state,System.currentTimeMillis(),peer,packet,key.endsWith("/true")?1:0});
+        getWritableDatabase().execSQL("INSERT OR REPLACE INTO transfer_states(task,peer,packet,percent,state,time) SELECT ?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM deleted_messages WHERE peer=? AND packet=? AND outgoing=?) AND NOT EXISTS (SELECT 1 FROM deleted_attachments WHERE peer || '/' || packet || '/' || file_id || '/' || CASE outgoing WHEN 1 THEN 'true' ELSE 'false' END=?)",
+            new Object[]{key,peer,packet,percent,state,System.currentTimeMillis(),peer,packet,key.endsWith("/true")?1:0,key});
     }
     List<TransferState> transfers(){return transfers(null,0);}
     List<TransferState> transfers(String peer,int limit){
@@ -115,6 +119,7 @@ final class ChatStore extends SQLiteOpenHelper {
     boolean message(LanNode.Peer p,LanNode.Message m,boolean update,boolean visible) {
         SQLiteDatabase db=getWritableDatabase(); db.beginTransaction();
         try {
+            filterDeletedAttachments(p.id(),m);
             peer(p); ContentValues v=new ContentValues(); v.put("peer",p.id()); v.put("packet",m.number); v.put("outgoing",m.outgoing?1:0);
             v.put("time",m.time); v.put("text",m.text); v.put("state",m.state); v.put("files",Protocol.files(m.files));
             v.put("local_files",new org.json.JSONArray(m.localPaths).toString());
@@ -139,9 +144,35 @@ final class ChatStore extends SQLiteOpenHelper {
             }
             db.setTransactionSuccessful();
             return inserted;
-        } finally { db.endTransaction(); }
+        } finally { db.endTransaction(); historyChanged.run(); }
     }
     void recoverPending() { getWritableDatabase().execSQL("UPDATE messages SET state='上次退出，未确认送达' WHERE state='等待确认'"); }
+    private void filterDeletedAttachments(String peer,LanNode.Message message) {
+        java.util.Set<Integer> removed=new java.util.HashSet<>();
+        try(Cursor cursor=getReadableDatabase().rawQuery("SELECT file_id FROM deleted_attachments WHERE peer=? AND packet=? AND outgoing=?",new String[]{peer,Long.toString(message.number),message.outgoing?"1":"0"})) {
+            while(cursor.moveToNext())removed.add(cursor.getInt(0));
+        }
+        for(int index=message.files.size()-1;index>=0;index--)if(removed.contains(message.files.get(index).id)) {
+            message.files.remove(index);if(index<message.localPaths.size())message.localPaths.remove(index);
+        }
+    }
+    void deleteAttachmentRecord(String peer,long packet,boolean outgoing,int fileId) {
+        SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
+        try {
+            LanNode.Message message=findMessage(peer,packet,outgoing);
+            if(message==null||message.files.stream().noneMatch(file->file.id==fileId)){db.setTransactionSuccessful();return;}
+            db.execSQL("INSERT OR IGNORE INTO deleted_attachments(peer,packet,outgoing,file_id) VALUES(?,?,?,?)",new Object[]{peer,packet,outgoing?1:0,fileId});
+            filterDeletedAttachments(peer,message);
+            if(message.files.isEmpty()&&message.text.trim().isEmpty())deleteMessages(peer,java.util.Collections.singletonList(message));
+            else {
+                ContentValues values=new ContentValues();values.put("files",Protocol.files(message.files));values.put("local_files",new org.json.JSONArray(message.localPaths).toString());
+                db.update("messages",values,"peer=? AND packet=? AND outgoing=?",new String[]{peer,Long.toString(packet),outgoing?"1":"0"});
+                db.execSQL("UPDATE peers SET preview=? WHERE id=? AND (SELECT id FROM messages WHERE peer=? ORDER BY time DESC,id DESC LIMIT 1)=(SELECT id FROM messages WHERE peer=? AND packet=? AND outgoing=?)",new Object[]{MessageText.normalizeLineBreaks(replyPreview(message)).replace('\n',' '),peer,peer,peer,packet,outgoing?1:0});
+            }
+            db.delete("transfer_states","task=?",new String[]{ChatService.fileKey(peer,packet,fileId,outgoing)});db.setTransactionSuccessful();
+        }finally{db.endTransaction();historyChanged.run();}
+    }
+    private static String replyPreview(LanNode.Message message){return message.text.isEmpty()&&!message.files.isEmpty()?"[文件] "+message.files.get(0).name:message.text;}
     void deleteMessages(String peer,List<LanNode.Message> selected) {
         SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
         try {
@@ -158,11 +189,12 @@ final class ChatStore extends SQLiteOpenHelper {
                 if(last.moveToFirst()){preview=last.getString(0);time=last.getLong(2);List<Protocol.Attachment> files=Protocol.parseStoredFiles(last.getString(1));if(preview.isEmpty()&&!files.isEmpty())preview="[文件] "+files.get(0).name;}
             }
             db.execSQL("UPDATE peers SET preview=?,time=? WHERE id=?",new Object[]{MessageText.normalizeLineBreaks(preview).replace('\n',' '),time,peer});db.setTransactionSuccessful();
-        } finally {db.endTransaction();}
+        } finally {db.endTransaction();historyChanged.run();}
     }
     void read(String id) { getWritableDatabase().execSQL("UPDATE peers SET unread=0 WHERE id=?",new Object[]{id}); }
     void edit(String id,String note,boolean pinned) {
         ContentValues v=new ContentValues();v.put("note",note.trim());v.put("pinned",pinned?1:0);getWritableDatabase().update("peers",v,"id=?",new String[]{id});
+        historyChanged.run();
     }
     void remove(String id,boolean clear,boolean hide) {
         SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
@@ -173,11 +205,15 @@ final class ChatStore extends SQLiteOpenHelper {
                 db.delete("messages","peer=?",new String[]{id});db.delete("transfer_states","peer=?",new String[]{id});db.execSQL("UPDATE peers SET preview='',time=0 WHERE id=?",new Object[]{id});
             }
             db.execSQL("UPDATE peers SET hidden=?,unread=0 WHERE id=?",new Object[]{hide?1:0,id});db.setTransactionSuccessful();
-        } finally {db.endTransaction();}
+        } finally {db.endTransaction();historyChanged.run();}
     }
     List<Conversation> conversations() {
+        return conversations(1000);
+    }
+    List<Conversation> backupConversations(){return conversations(0);}
+    private List<Conversation> conversations(int limit) {
         List<Conversation> result=new ArrayList<>();
-        try (Cursor c=getReadableDatabase().rawQuery("SELECT endpoint,login,host,name,grp,preview,time,unread,utf8,note,pinned,hidden,conversation_number,id,device_id,avatar,fingerprint FROM peers ORDER BY pinned DESC,time DESC,name LIMIT 1000",null)) {
+        try (Cursor c=getReadableDatabase().rawQuery("SELECT endpoint,login,host,name,grp,preview,time,unread,utf8,note,pinned,hidden,conversation_number,id,device_id,avatar,fingerprint FROM peers ORDER BY pinned DESC,time DESC,name"+(limit>0?" LIMIT "+limit:""),null)) {
             while (c.moveToNext()) try {
                 Conversation item=new Conversation(); item.peer=new LanNode.Peer(LanNode.endpoint(c.getString(0)),c.getString(1),c.getString(2),c.getString(3),c.getString(4));
                 item.peer.conversationId=c.getString(13);item.peer.deviceId=Protocol.normalizeDeviceId(c.getString(14));

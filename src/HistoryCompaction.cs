@@ -57,10 +57,10 @@ namespace FeiqLight
                 int redundant=result.BeforeLines-result.AfterLines;
                 if(!force&&!(result.BeforeLines>=500&&redundant>=result.BeforeLines*.4||before>=2L*1024*1024&&redundant>=200))return result;
                 if(redundant==0&&!damaged)return result;
-                string temporary=Path.Combine(Root,"history-compact-"+Guid.NewGuid().ToString("N")+".tmp");
+                string temporary=Path.Combine(HistoryRoot,"history-compact-"+Guid.NewGuid().ToString("N")+".tmp");
                 try
                 {
-                    if(damaged) {result.Backup=Path.Combine(Root,"history-recovery-"+Guid.NewGuid().ToString("N")+".jsonl");File.Copy(path,result.Backup);}
+                    if(damaged) {result.Backup=Path.Combine(HistoryRoot,"history-recovery-"+Guid.NewGuid().ToString("N")+".jsonl");File.Copy(path,result.Backup);}
                     using(FileStream output=new FileStream(temporary,FileMode.CreateNew,FileAccess.Write,FileShare.None))
                     {
                         using(StreamWriter writer=new StreamWriter(output,new UTF8Encoding(false),65536,true))
@@ -80,7 +80,7 @@ namespace FeiqLight
         public HistoryCompactionResult CompactHistories()
         {
             var result=new HistoryCompactionResult();string[] paths;
-            lock(gate)paths=Directory.GetFiles(Root,"history-*.jsonl");
+            lock(gate)paths=Directory.GetFiles(HistoryRoot,"history-*.jsonl");
             foreach(string path in paths)
             {
                 string peerId=null;

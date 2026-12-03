@@ -57,6 +57,7 @@ namespace FeiqLight
                         using (LanService network = new LanService(settings, port, loopback, loopback ? "test-" + port : null))
                         using (MainForm main = new MainForm(network, store, startup, autoStart))
                         {
+                            network.RestoreHistoryContacts(store.ImportedConversations());
                             main.PlainToolsForTests=plainToolsForTests;
                             try
                             {

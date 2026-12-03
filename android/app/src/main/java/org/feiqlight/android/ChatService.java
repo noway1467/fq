@@ -30,6 +30,7 @@ public final class ChatService extends Service {
     final ClipboardInbox clipboardInbox=new ClipboardInbox(this);
     final ClipboardSync clipboardSync=new ClipboardSync(this);
     final ShizukuClipboard shizukuClipboard=new ShizukuClipboard(this);
+    final HistoryMirror historyMirror=new HistoryMirror(this);
     boolean clipboardForeground(){return observers.stream().anyMatch(Observer::foreground);}
     void clipboardSettingsChanged(){LanNode current=node;if(current!=null)current.allowClipboardPush=getSharedPreferences("settings",0).getBoolean("allow_lan_clipboard_push",false);if(current==null||!current.allowClipboardPush)clipboardInbox.clear();}
     void pushClipboard(LanNode.Peer peer,String text) {
@@ -51,7 +52,7 @@ public final class ChatService extends Service {
     }
     final ExecutorService io=Executors.newSingleThreadExecutor();
     private final ExecutorService discovery=Executors.newSingleThreadExecutor();
-    private final ExecutorService archive=Executors.newSingleThreadExecutor();
+    final ExecutorService archive=Executors.newSingleThreadExecutor();
     private final AtomicBoolean refreshQueued=new AtomicBoolean(),refreshAgain=new AtomicBoolean(),publishQueued=new AtomicBoolean();
     private final ExecutorService transferWorker=Executors.newSingleThreadExecutor();
     private final ExecutorService receiveWorker=Executors.newFixedThreadPool(6);
@@ -98,8 +99,9 @@ public final class ChatService extends Service {
     volatile boolean disconnecting;
     static final class ReceiveRequest {
         final LanNode.Peer peer; final long packet; final Protocol.Attachment file;
-        volatile boolean offerCanceled, rejected, connectionInterrupted;
+        volatile boolean offerCanceled, rejected, rejectWholeOffer, connectionInterrupted;
         boolean autoRetry;
+        Runnable afterReject;
         volatile LanNode.Transfer task;
         ReceiveRequest(LanNode.Peer peer,long packet,Protocol.Attachment file) { this.peer=peer; this.packet=packet; this.file=file; }
     }
@@ -404,6 +406,8 @@ public final class ChatService extends Service {
     @Override public void onCreate() {
         super.onCreate();
         store=new ChatStore(this);
+        store.historyChanged=historyMirror::changed;
+        historyMirror.changed();
         storage=new ReceivedStorage(this);
         diagnostics=new Diagnostics(this);
         receivedBefore.addAll(getSharedPreferences("received_before",MODE_PRIVATE).getAll().keySet());
@@ -643,6 +647,27 @@ public final class ChatService extends Service {
             }
         }
         return false;
+    }
+    void deleteAttachmentRecord(LanNode.Peer peer,LanNode.Message message,int fileId) {
+        Runnable remove=()->{
+            store.deleteAttachmentRecord(peer.id(),message.number,message.outgoing,fileId);
+            String key=fileKey(peer.id(),message.number,fileId,message.outgoing);
+            main.post(()->{fileProgress.remove(key);replayProgress.remove(key);outgoingExists.remove(key);notifyTransfers.run();});
+            publish();
+        };
+        if("已导入记录".equals(message.state)){queue(remove);return;}
+        if(!message.outgoing){
+            FileProgress progress=progress(peer.id(),message.number,fileId,false);
+            if(progress!=null&&wasStored(progress.state)&&!activeReceives.containsKey(fileKey(peer.id(),message.number,fileId,false))){queue(remove);return;}
+            receives.reject(peer,message.number,fileId,remove);return;
+        }
+        queue(()->{try {
+            LanNode current=node;
+            ChatStore.TransferState progress=store.transfer(fileKey(peer.id(),message.number,fileId,true));
+            if(current==null&&(progress==null||!Arrays.asList("对方已校验保存","已取消发送","对方已拒绝").contains(progress.state)))throw new IOException("请先连接，再停止此附件的发送并删除记录");
+            if(current!=null)current.cancelOutgoingFile(peer.id(),message.number,fileId,message.state,true);
+            remove.run();
+        }catch(Exception error){fail(error);}});
     }
     void deleteMessages(String peer,List<LanNode.Message> messages,Consumer<Boolean> done) {
         LanNode current=node;
@@ -1010,7 +1035,7 @@ public final class ChatService extends Service {
     private void submitRetry(LanNode.Peer peer,LanNode.Message record,LanNode current,int transport,boolean trusted,java.util.function.BooleanSupplier valid,Consumer<Boolean> done) {
         for(Protocol.Attachment file:record.files){
             ChatStore.TransferState saved=store.transfer(fileKey(peer.id(),record.number,file.id,true));
-            if(saved!=null&&"已取消发送".equals(saved.state))record.canceledFileIds.add(file.id);
+            if(saved!=null&&("已取消发送".equals(saved.state)||"对方已拒绝".equals(saved.state)))record.canceledFileIds.add(file.id);
         }
         String key=peer.id()+"/"+record.number;
         if(!retrying.add(key)){if(done!=null)main.post(()->done.accept(false));return;}
@@ -1372,6 +1397,7 @@ public final class ChatService extends Service {
         });
     }
     void reject(LanNode.Peer peer,long packet) { receives.reject(peer,packet); }
+    void reject(LanNode.Peer peer,long packet,int fileId) { receives.reject(peer,packet,fileId); }
     private void deleteIncomingPartials(LanNode.Peer peer,LanNode.Message message) throws IOException {
         if(message.outgoing)return;
         for(Protocol.Attachment file:message.files) {
@@ -1497,7 +1523,7 @@ public final class ChatService extends Service {
             LanNode starting=startingNode;startingNode=null;
             if(starting!=null)starting.stopListening();
             // 先使全部旧任务失效，再在队列末尾关闭节点/数据库；不能先读取 null 再让排队任务打开端口。
-            io.execute(()->{ try { if(old!=null) old.close(); } finally { try { store.recoverPending(); } finally { store.close(); } } }); io.shutdown();
+            io.execute(()->{ try { if(old!=null) old.close(); } finally { try { store.recoverPending(); } finally { store.close();historyMirror.close(); } } }); io.shutdown();
         }
         waiting.clear(); cancelTransfer();
         releaseNetwork(); main.removeCallbacks(notifyChanges); main.removeCallbacks(notifyTransfers); observers.clear(); retries.shutdownNow();transferWorker.shutdownNow();receiveWorker.shutdownNow();discovery.shutdownNow();archive.shutdownNow();

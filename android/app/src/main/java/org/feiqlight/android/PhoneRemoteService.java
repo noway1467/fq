@@ -69,13 +69,13 @@ public final class PhoneRemoteService extends Service implements PhoneRemoteAcce
                     if(width<=0||height<=0||stopping)return;
                     DisplayMetrics metrics=realMetrics();
                     // 单应用投屏坐标不等于整屏触摸坐标，拒绝继续控制，避免点到其他窗口。
-                    if(width!=metrics.widthPixels||height!=metrics.heightPixels){stopActive();return;}
+                    if(width!=metrics.widthPixels||height!=metrics.heightPixels){android.util.Log.w("FeiQRemote","录屏尺寸与屏幕不一致："+width+"x"+height+" / "+metrics.widthPixels+"x"+metrics.heightPixels);stopActive();return;}
                     resize(width,height);
                 }
             },main);
             DisplayMetrics metrics=realMetrics();resize(metrics.widthPixels,metrics.heightPixels);
             access=new PhoneRemoteAccess(this,port,false,this);main.post(heartbeat);
-        }catch(Exception e){android.widget.Toast.makeText(this,"手机远控未开启："+e.getMessage(),android.widget.Toast.LENGTH_LONG).show();stopActive();}
+        }catch(Exception e){android.util.Log.e("FeiQRemote","手机远控启动失败",e);android.widget.Toast.makeText(this,"手机远控未开启："+e.getMessage(),android.widget.Toast.LENGTH_LONG).show();stopActive();}
         return START_NOT_STICKY;
     }
     @SuppressWarnings("deprecation") private DisplayMetrics realMetrics(){DisplayMetrics metrics=new DisplayMetrics();getSystemService(WindowManager.class).getDefaultDisplay().getRealMetrics(metrics);return metrics;}
@@ -106,7 +106,7 @@ public final class PhoneRemoteService extends Service implements PhoneRemoteAcce
             }
             rawBitmap.copyPixelsFromBuffer(buffer);new Canvas(croppedBitmap).drawBitmap(rawBitmap,0,0,null);
             publishFrame(croppedBitmap,orientation,()->reader==source&&!stopping);
-        }catch(java.io.IOException|RuntimeException e){if(reader==source&&!stopping)stopActive();}
+        }catch(java.io.IOException|RuntimeException e){if(reader==source&&!stopping){android.util.Log.e("FeiQRemote","读取录屏帧失败",e);stopActive();}}
     }
     void publishFrame(Bitmap bitmap,int orientation,BooleanSupplier current)throws java.io.IOException {
         synchronized(frames){if(!stopping&&current.getAsBoolean()&&encoder.update(bitmap,orientation,()->!stopping&&current.getAsBoolean()))frames.notifyAll();}

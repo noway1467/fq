@@ -126,6 +126,7 @@ final class ReceiveScheduler {
             return;
         }
         String receiveKey=fileKey(peer.id(),packet,file.id,false);FileProgress before=service.progress(peer.id(),packet,file.id,false);
+        if(before!=null&&("已拒绝".equals(before.state)||"对方已取消发送".equals(before.state)||"已导入记录".equals(before.state)))return;
         if(before!=null&&wasStored(before.state))service.rememberReceivedBefore(receiveKey,true);
         if(service.activeReceives.size()>=service.concurrentReceiveLimit()) {
             if(service.activeReceives.containsKey(receiveKey))return;
@@ -148,8 +149,11 @@ final class ReceiveScheduler {
             });
             int[] last={0};
             try {
+            LanNode.Message storedMessage=service.io.submit(()->service.store.findMessage(peer.id(),packet,false)).get();
+            if(storedMessage==null||"已导入记录".equals(storedMessage.state)||storedMessage.files.stream().noneMatch(item->item.id==file.id))return;
             if(before==null) {
                 ChatStore.TransferState saved=service.io.submit(()->service.store.transfer(receiveKey)).get();
+                if(saved!=null&&("已拒绝".equals(saved.state)||"对方已取消发送".equals(saved.state)||"已导入记录".equals(saved.state)))return;
                 if(saved!=null&&wasStored(saved.state))service.rememberReceivedBefore(receiveKey,true);
             }
             progress.accept(0,"连接中 · 点击取消");
@@ -199,7 +203,7 @@ final class ReceiveScheduler {
                 try {
                     boolean saved=service.storage.exists(target),wasBefore=service.receivedBefore.contains(receiveKey);
                     if(!saved)LanNode.discardPartial(peer,packet,file,target);
-                    if(request.rejected)rejectIncomingOffer(peer,packet);
+                    if(request.rejected)rejectIncomingOffer(peer,packet,request.rejectWholeOffer?null:file.id);
                     else finishIncomingOffer(peer,packet,"对方已取消发送",null,file.id);
                     service.rememberReceivedBefore(receiveKey,false);
                     if(saved) {
@@ -209,6 +213,7 @@ final class ReceiveScheduler {
                         String ended=wasBefore?"本机文件已删除":"对方已取消发送";
                         service.main.post(()->{FileProgress latest=service.progress(peer.id(),packet,file.id,false);if(!service.stopped&&(latest==null||!"已保存".equals(latest.state)))service.fileProgress(peer.id(),packet,file.id,false,0,ended,null);});
                     }
+                    if(request.afterReject!=null)request.afterReject.run();
                 }catch(IOException e){service.fail(e);}
             });
         });
@@ -216,20 +221,28 @@ final class ReceiveScheduler {
         service.transferStatus=""; service.changed();
     }
     void reject(LanNode.Peer peer,long packet) {
-        waiting.values().removeIf(r->r.peer.id().equals(peer.id())&&r.packet==packet);
+        reject(peer,packet,null);
+    }
+    void reject(LanNode.Peer peer,long packet,Integer fileId) {
+        reject(peer,packet,fileId,null);
+    }
+    void reject(LanNode.Peer peer,long packet,Integer fileId,Runnable done) {
+        waiting.values().removeIf(r->r.peer.id().equals(peer.id())&&r.packet==packet&&(fileId==null||r.file.id==fileId));
         boolean active=false;
-        for(ReceiveRequest request:service.activeReceives.values())if(request.peer.id().equals(peer.id())&&request.packet==packet) {
+        for(ReceiveRequest request:service.activeReceives.values())if(request.peer.id().equals(peer.id())&&request.packet==packet&&(fileId==null||request.file.id==fileId)) {
             // 接收线程退出并释放句柄后，再在完成回调中清理断点和拒收，避免删除仍在写入的文件。
-            active=true;request.rejected=true;LanNode.Transfer task=request.task;if(task!=null)task.close();discardReceiveBatch(request);
+            active=true;request.rejectWholeOffer|=fileId==null;request.rejected=true;
+            if(done!=null)request.afterReject=done;
+            LanNode.Transfer task=request.task;if(task!=null)task.close();discardReceiveBatch(request);
         }
         if(active)return;
-        service.queue(()->rejectIncomingOffer(peer,packet));
+        service.queue(()->{rejectIncomingOffer(peer,packet,fileId);if(done!=null)done.run();});
     }
-    private void rejectIncomingOffer(LanNode.Peer peer,long packet) {
-        finishIncomingOffer(peer,packet,"已拒绝",null);
+    private void rejectIncomingOffer(LanNode.Peer peer,long packet,Integer fileId) {
+        finishIncomingOffer(peer,packet,"已拒绝",null,fileId);
         LanNode current=service.node;
         if(current==null||service.stopped||service.disconnecting) {service.showError("已本地拒收并清理未完成文件；连接后请重新同步拒收通知");return;}
-        try {current.reject(peer,packet);}
+        try {current.reject(peer,packet,fileId);}
         catch(IOException e) {service.showError("已本地拒收；通知无法排队："+e.getMessage());}
         if(!current.networkAvailable())service.showError("已本地拒收，待网络恢复后自动同步给对方");
     }

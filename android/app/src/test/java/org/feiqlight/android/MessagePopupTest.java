@@ -74,7 +74,7 @@ public final class MessagePopupTest {
         for(boolean dark:new boolean[]{false,true})try(Session session=new Session(dark,false)) {
             TextView text=session.text();Mode mode=new Mode(text);PopupWindow popup=session.popup();assertTrue(popup.isShowing());assertEquals(0,mode.menu.size());
             assertFalse((Boolean)field(session.activity,"selectingMessages"));assertEquals(0,text.getSelectionStart());assertEquals(text.length(),text.getSelectionEnd());
-            assertEquals(Arrays.asList("复制","转发","引用","删除","多选"),views(popup.getContentView()).stream().filter(view->view instanceof Button).map(view->((Button)view).getText().toString()).collect(java.util.stream.Collectors.toList()));
+            assertEquals(Arrays.asList("复制","转发","引用","删除消息","多选"),views(popup.getContentView()).stream().filter(view->view instanceof Button).map(view->((Button)view).getText().toString()).collect(java.util.stream.Collectors.toList()));
             measure(popup.getContentView(),popup.getWidth(),popup.getHeight());
             List<View> cells=views(popup.getContentView()).stream().filter(view->view instanceof Button).collect(java.util.stream.Collectors.toList());
             for(int index=0;index<cells.size();index++){Rect first=new Rect();cells.get(index).getHitRect(first);for(int other=index+1;other<cells.size();other++){Rect next=new Rect();cells.get(other).getHitRect(next);assertFalse("菜单动作重叠",Rect.intersects(first,next));}}
@@ -114,18 +114,18 @@ public final class MessagePopupTest {
         try(Session session=new Session(false,false)) {
             Protocol.Attachment file=new Protocol.Attachment(0,"待接收.txt",12,1);session.message.files.add(file);
             invoke(session.activity,"messageActions",new Class<?>[]{LanNode.Message.class,LanNode.Peer.class},session.message,session.peer);
-            PopupWindow popup=session.popup();assertTrue(button(popup,"拒绝接收").isEnabled());
+            PopupWindow popup=session.popup();assertTrue(button(popup,"拒绝这批").isEnabled());
             Rect anchor=new Rect();session.bubble().getGlobalVisibleRect(anchor);
             measure(popup.getContentView(),popup.getWidth(),popup.getHeight());
             WindowManager.LayoutParams position=(WindowManager.LayoutParams)popup.getContentView().getRootView().getLayoutParams();
             int[] origin=new int[2];session.bubble().getRootView().getLocationOnScreen(origin);int top=position.y+origin[1];
             int gap=Math.min(Math.abs(top-anchor.bottom),Math.abs(anchor.top-top-popup.getHeight()));
             assertTrue("菜单距离气泡过远："+gap+"，气泡="+anchor+"，菜单top="+top,gap<=session.activity.dp(8));
-            button(popup,"拒绝接收").performClick();Dialog confirm=org.robolectric.shadows.ShadowDialog.getLatestDialog();assertTrue(confirm.isShowing());
+            button(popup,"拒绝这批").performClick();Dialog confirm=org.robolectric.shadows.ShadowDialog.getLatestDialog();assertTrue(confirm.isShowing());
             assertTrue(views(confirm.getWindow().getDecorView()).stream().anyMatch(view->view instanceof Button&&"拒绝这批文件".contentEquals(((Button)view).getText())));
             confirm.dismiss();session.message.outgoing=true;
             invoke(session.activity,"messageActions",new Class<?>[]{LanNode.Message.class,LanNode.Peer.class},session.message,session.peer);
-            assertFalse(views(session.popup().getContentView()).stream().anyMatch(view->view instanceof Button&&"拒绝接收".contentEquals(((Button)view).getText())));
+            assertFalse(views(session.popup().getContentView()).stream().anyMatch(view->view instanceof Button&&"拒绝这批".contentEquals(((Button)view).getText())));
         }
     }
 }

@@ -86,19 +86,29 @@ namespace FeiqLight
                     }
                     return;
                 }
-                if (!Int64.TryParse(packet.Body, out messageId)) return;
+                int? rejectedFileId=null;
+                if((packet.Body??"").StartsWith("reject:",StringComparison.Ordinal)) {
+                    string[] fields=packet.Body.Substring(7).Split(':');int id;
+                    if(fields.Length!=2||!Int64.TryParse(fields[0],NumberStyles.None,CultureInfo.InvariantCulture,out messageId)||messageId<=0
+                        ||!Int32.TryParse(fields[1],NumberStyles.None,CultureInfo.InvariantCulture,out id)||id<0)return;
+                    rejectedFileId=id;
+                }
+                else if (!Int64.TryParse(packet.Body, out messageId)) return;
                 lock (offerWriter) {
                     List<KeyValuePair<string,Offer>> refused; Dictionary<string,Offer> remaining;
                     lock(gate){refused=offers.Where(pair=>pair.Value.Record.Packet==messageId && pair.Value.DeviceId==packet.DeviceId
-                        && pair.Value.Fingerprint==packet.Fingerprint && !IsOfferCompleted(pair.Value)).ToList();
+                        && pair.Value.Fingerprint==packet.Fingerprint && (!rejectedFileId.HasValue||pair.Value.FileId==rejectedFileId.Value) && !IsOfferCompleted(pair.Value)).ToList();
                     if(refused.Count==0)return;
                     remaining=new Dictionary<string,Offer>(offers);
                     foreach(var entry in refused)remaining.Remove(entry.Key);}
-                    SaveOffers(remaining);
+                    var rejections=new HashSet<string>(refused.Select(entry=>entry.Key));
+                    Dictionary<string,Offer> cancellations;lock(gate)cancellations=new Dictionary<string,Offer>(canceledOffers);
+                    foreach(var entry in refused)cancellations[entry.Key]=entry.Value;
+                    SaveOffers(remaining,cancellations,rejections);
                     foreach(var entry in refused) {
                         Offer offer=entry.Value;
                         TcpClient[] clients;long version;int percent;
-                        lock(gate){offers.Remove(entry.Key);offer.Canceled=true;version=++offer.ProgressVersion;percent=offer.Percent;
+                        lock(gate){offers.Remove(entry.Key);offer.Canceled=true;offer.TransferState="对方已拒绝";version=++offer.ProgressVersion;percent=offer.Percent;
                             clients=offer.ActiveClients.ToArray();offer.ActiveClients.Clear();offer.ActiveStreams.Clear();}
                         foreach(TcpClient client in clients)client.Close();
                         Transfer(offer,version,percent,"对方已拒绝");
@@ -354,7 +364,7 @@ namespace FeiqLight
             if (original != null) lock (gate) {
                 foreach (FileTransferState file in original.Transfers ?? new FileTransferState[0]) {
                     Offer canceled;
-                    if (file.Status == "已取消发送" || canceledOffers.TryGetValue(number + ":" + file.Id, out canceled) && canceled.Record.PeerId == original.PeerId)
+                    if (file.Status == "已取消发送" || file.Status=="对方已拒绝" || canceledOffers.TryGetValue(number + ":" + file.Id, out canceled) && canceled.Record.PeerId == original.PeerId)
                         canceledFileIds.Add(file.Id);
                 }
             }
@@ -408,7 +418,9 @@ namespace FeiqLight
                 retryTransfers = original.Transfers == null || original.Transfers.Length == 0 ? record.Transfers : original.Transfers.Select(old => {
                     FileTransferState fresh = record.Transfers.FirstOrDefault(file => file.Id == old.Id);
                     if (fresh != null) return fresh;
-                    FileTransferState canceled = old.Copy(); canceled.SetOutgoingProgress(old.Percent, "已取消发送", 0); return canceled;
+                    Offer ended;string state=old.Status;
+                    lock(gate)if(canceledOffers.TryGetValue(number+":"+old.Id,out ended))state=ended.TransferState;
+                    FileTransferState canceled = old.Copy(); canceled.SetOutgoingProgress(old.Percent,state=="对方已拒绝"?state:"已取消发送",0); return canceled;
                 }).ToArray();
                 record = original;
             }
@@ -423,7 +435,7 @@ namespace FeiqLight
                 if (original != null && (original.RetryInvalidated || pending.ContainsKey(original.Packet) || !original.CanRetryManually))
                     throw new InvalidOperationException("此消息正在发送、已取消或已送达。");
                 if (original != null && additions.Any(item => canceledOffers.ContainsKey(item.Key) ||
-                    (original.Transfers ?? new FileTransferState[0]).Any(file => file.Id == item.Value.FileId && file.Status == "已取消发送")))
+                    (original.Transfers ?? new FileTransferState[0]).Any(file => file.Id == item.Value.FileId && (file.Status == "已取消发送"||file.Status=="对方已拒绝"))))
                     throw new InvalidOperationException("附件已取消，请重新重试其余内容。");
                 if (pending.Count >= 256) throw new InvalidOperationException("等待送达的消息过多，请等待对方上线后继续。");
                 if(additions.Count!=0){

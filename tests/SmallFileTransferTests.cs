@@ -123,6 +123,7 @@ namespace FeiqLight.Tests
             if(args.Length>1&&args[1]=="crash-writer") {CrashWriter(root);return 1;}
             string selected=args.Length>1?args[1]:"all";
             if(selected=="all"||selected=="cancel-retry") {
+                Run("逐文件拒收：保存项与其他邀请保留，重启重试不重新开放拒收项",()=>RefusedRetry(Path.Combine(root,"refused-retry")));
                 Run("旧附件历史的缺失与空状态数组保留原号和完整元数据",()=>LegacyRetry(Path.Combine(root,"legacy-retry")));
                 foreach(bool automatic in new[]{false,true})foreach(bool textOnly in new[]{false,true}) {
                     bool auto=automatic,body=textOnly;
@@ -155,6 +156,30 @@ namespace FeiqLight.Tests
                 Run("旧批量连接断开后单次操作经反向P完成",()=>StaleReverse(Path.Combine(root,"stale-reverse")));
             }
             Console.WriteLine("WINDOWS SMALL FILE: "+passed+" passed, "+failed+" failed");return failed==0?0:1;
+        }
+        private static void RefusedRetry(string root)
+        {
+            using(var pair=new Pair(root)) {
+                var files=pair.Send(3);
+                ChatRecord original=pair.A.OutgoingRecord(pair.Target.Id,files[0].Item1);
+                ChatRecord stale=original.Snapshot();stale.State="发送失败";
+                pair.B.ReceiveFileAsync(pair.Back,files[0].Item1,files[0].Item2,Path.Combine(root,"saved.bin"),null,CancellationToken.None).GetAwaiter().GetResult();
+                pair.B.RejectFiles(pair.Back,original.Packet,1);
+                Wait(()=>!pair.A.CanCancelOutgoingFile(pair.Target.Id,original.Packet,1),"单文件拒收未撤销授权");
+                Check(pair.A.CanCancelOutgoingFile(pair.Target.Id,original.Packet,2),"单文件拒收撤销了其他附件");
+                string sibling=Path.Combine(root,"sibling.bin");
+                pair.B.ReceiveFileAsync(pair.Back,files[2].Item1,files[2].Item2,sibling,null,CancellationToken.None).GetAwaiter().GetResult();
+                Check(File.ReadAllBytes(sibling).SequenceEqual(File.ReadAllBytes(pair.Source))&&File.Exists(Path.Combine(root,"saved.bin")),"拒收破坏已保存项或剩余文件");
+                pair.A.Dispose();stale.Transfers[1].LocalPath=null;
+                using(var restored=Node(Path.Combine(root,"a"),AId)) {
+                    var offline=new Peer{Endpoint=new IPEndPoint(IPAddress.Loopback,1),DeviceId=pair.Target.DeviceId,Fingerprint=pair.Target.Fingerprint,Login=pair.Target.Login,Host=pair.Target.Host,Nickname=pair.Target.Nickname};
+                    ChatRecord retry=restored.RetryMessage(offline,stale,restored.TransportEpoch,false);
+                    Check(retry.Transfers[1].Status=="对方已拒绝"&&!restored.CanCancelOutgoingFile(offline.Id,retry.Packet,1),"重启重试复活拒收项或误写取消状态");
+                    Packet packet;
+                    lock(Field(restored,"gate"))Check(Protocol.TryParse((byte[])Field(((IDictionary)Field(restored,"pending"))[retry.Packet],"Bytes"),out packet),"重试报文无法解析");
+                    Check(Protocol.ParseFiles(packet.Extra).Select(file=>file.Id).SequenceEqual(new[]{0,2}),"重试报文包含已拒收文件或改变剩余编号");
+                }
+            }
         }
         private static void LegacyRetry(string root)
         {

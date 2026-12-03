@@ -285,7 +285,7 @@ namespace FeiqLight.Tests
                     Check(main.ActiveChat==null&&list.SelectedIndex==0&&secondary.Visible&&secondary.Text=="拒绝"&&Field<Button>(window,"action").Text=="继续接收","默认任务未选中或拒绝次操作缺失");
                     var footer=(TableLayoutPanel)secondary.Parent;Check(footer.ColumnCount==4&&footer.GetColumn(secondary)==2&&footer.GetColumn(more)==3,"次操作未位于主操作和菜单之间");
                     window.ClientSize=new Size(620,560);Application.DoEvents();foreach(Button button in footer.Controls.OfType<Button>().Where(button=>button.Visible))Check(footer.ClientRectangle.Contains(button.Bounds),"窄窗传输操作越界："+button.Text);SaveSnapshot(window,"transfer-refuse-"+(dark?"dark":"light"));
-                    FinishDialogs(()=>secondary.PerformClick(),"拒绝这批文件？","拒绝",()=>store.IncomingAttachments(peer.Id,101).Single().Transfers[0].Status=="已拒绝");
+                    FinishDialogs(()=>secondary.PerformClick(),"拒绝此文件？","拒绝",()=>store.IncomingAttachments(peer.Id,101).Single().Transfers[0].Status=="已拒绝");
                     ChatRecord refused=store.IncomingAttachments(peer.Id,101).Single();Check(refused.State==record.State&&refused.Transfers[1].Status=="已保存"&&refused.Transfers[2].Status=="本机文件已删除"&&File.Exists(saved)&&!File.Exists(rejectedPart)&&!Directory.Exists(Path.GetDirectoryName(rejectedPart)),"未打开会话拒绝误改已存附件或残留断点");
                     typeof(TransferWindow).GetMethod("RefreshRows",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(window,null);
                     RightClickTransfer(list,TransferIndex(list,101,1));ContextMenuStrip menu=Field<ContextMenuStrip>(window,"menu");Check(menu.Visible&&secondary.Text=="打开文件"&&Field<Button>(window,"action").Text=="打开文件位置","已保存文件次操作或右键菜单缺失");
@@ -333,14 +333,15 @@ namespace FeiqLight.Tests
                             Console.WriteLine("DETAIL 传输窗口已选中活跃任务");if(reject)
                             {
                                 RightClickTransfer(list,list.SelectedIndex);ContextMenuStrip menu=Field<ContextMenuStrip>(window,"menu");Check(menu.Items.Cast<ToolStripItem>().Any(item=>item.Text=="暂停并保留断点"),"活跃接收菜单没有暂停操作");
-                                FinishDialogs(()=>menu.Items.Cast<ToolStripItem>().Single(item=>item.Text=="拒绝这批文件").PerformClick(),"拒绝这批文件？","拒绝",()=>!main.ReceivingTask(record,0)&&main.ActiveChat.PendingFileCount==0);menu.Close();
+                                FinishDialogs(()=>menu.Items.Cast<ToolStripItem>().Single(item=>item.Text=="拒绝此文件").PerformClick(),"拒绝此文件？","拒绝",()=>!main.ReceivingTask(record,0)&&main.ActiveChat.PendingFileCount==1);menu.Close();
                             }
                             else
                             {
                                 Field<Button>(window,"secondary").PerformClick();Pump(()=>!main.ReceivingTask(record,0)&&!File.Exists(activePart)&&store.IncomingAttachments(peer.Id,201).Single().Transfers[0].Status=="已取消 · 点击重试","直接取消接收未停止真实下载或清断点");
                             }
                             Console.WriteLine("DETAIL 活跃操作完成");ChatRecord stored=new LocalStore(store.Root).IncomingAttachments(peer.Id,201).Single();Check(!File.Exists(activePart)&&!Directory.Exists(Path.GetDirectoryName(activePart))&&File.ReadAllText(saved)=="keep"&&stored.Transfers[2].Status=="已保存"&&stored.Transfers[3].Status=="本机文件已删除","活跃取消/拒绝误删已保存文件、覆盖终态或残留断点目录");
-                            Check(reject?stored.Transfers[0].Status=="已拒绝"&&stored.Transfers[1].Status=="已拒绝"&&!File.Exists(pausedPart):stored.Transfers[0].Percent==0&&stored.Transfers[1].Status=="已暂停"&&File.Exists(pausedPart)&&main.ActiveChat.PendingFileCount==2,"活跃操作清理范围或持久化状态错误");
+                            Check(stored.Transfers[1].Status=="已暂停"&&File.Exists(pausedPart),"单附件操作误改同批暂停文件");
+                            Check(reject?stored.Transfers[0].Status=="已拒绝"&&main.ActiveChat.PendingFileCount==1:stored.Transfers[0].Percent==0&&main.ActiveChat.PendingFileCount==2,"活跃操作清理范围或持久化状态错误");
                             Check(!Application.OpenForms.OfType<NoticeDialog>().Any()&&!Field<Label>(main,"status").Text.Contains("接收失败"),"正常取消或拒绝出现迟到失败提示");SaveSnapshot(window,"transfer-active-"+(reject?"reject-dark":"cancel-light"));window.Close();main.ExitApplication();
                         }
                     }

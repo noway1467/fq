@@ -271,6 +271,15 @@ final class LanOfferStore {
     }
 
     private void saveOffers(Map<String,Offer> snapshot,Map<String,Offer> cancellations)throws IOException {
+        saveOffers(snapshot,cancellations,Collections.emptySet());
+    }
+    void saveRejections(Map<String,Offer> snapshot,List<Map.Entry<String,Offer>> refused)throws IOException {
+        Map<String,Offer> cancellations; synchronized(node.gate){cancellations=new HashMap<>(canceledOffers);}
+        Set<String> keys=new HashSet<>();
+        for(Map.Entry<String,Offer> entry:refused){cancellations.put(entry.getKey(),entry.getValue());keys.add(entry.getKey());}
+        saveOffers(snapshot,cancellations,keys);
+    }
+    private void saveOffers(Map<String,Offer> snapshot,Map<String,Offer> cancellations,Set<String> rejections)throws IOException {
         if(node.dataRoot==null)return;
         synchronized(StoredOffers.writer){long coveredLength=new File(node.dataRoot,"transfer-offer-completions.log").length();
         if(node.offersPersistingClosed)return;
@@ -281,9 +290,12 @@ final class LanOfferStore {
                     .thenComparing((first,second)->Long.compare(second.getValue().expires,first.getValue().expires))).limit(StoredOffers.CANCELED_OFFER_CACHE)
                 .forEach(entry->retainedCancellations.put(entry.getKey(),entry.getValue()));
             rows=new ArrayList<>(snapshot.size()+retainedCancellations.size());
-            for(Offer offer:snapshot.values())rows.add(new SnapshotRow(offer,wall,monotonic,false));
+            for(Offer offer:snapshot.values())rows.add(new SnapshotRow(offer,wall,monotonic,null));
             // 取消标记与剩余邀请原子提交，恢复时先剔除取消项，再解析文件来源。
-            for(Offer offer:retainedCancellations.values())rows.add(new SnapshotRow(offer,wall,monotonic,true));
+            for(Map.Entry<String,Offer> entry:retainedCancellations.entrySet()) {
+                String state=rejections.contains(entry.getKey())||"对方已拒绝".equals(entry.getValue().state)?"对方已拒绝":"已取消发送";
+                rows.add(new SnapshotRow(entry.getValue(),wall,monotonic,state));
+            }
         }
         ByteArrayOutputStream buffer=new ByteArrayOutputStream();try(DataOutputStream out=new DataOutputStream(buffer)) {
             out.writeInt(2);out.writeInt(rows.size());
@@ -318,7 +330,7 @@ final class LanOfferStore {
             while(offers.hasNext()){
                 Offer offer=offers.next();
                 String state=states.get(offer.peer.id()+"/"+offer.packet+"/"+offer.id+"/true");
-                if("已取消发送".equals(state)&&!isOfferCompleted(offer)){
+                if(("已取消发送".equals(state)||"对方已拒绝".equals(state))&&!isOfferCompleted(offer)){
                     offers.remove();offer.canceled=true;offer.state=state;
                     canceledOffers.put(offer.packet+":"+offer.id,offer);restored=true;continue;
                 }
@@ -385,7 +397,7 @@ final class LanOfferStore {
         Iterator<Offer> restoredCancellations=node.offers.values().iterator();
         while(restoredCancellations.hasNext()){
             Offer offer=restoredCancellations.next();
-            if("已取消发送".equals(offer.state)){
+            if("已取消发送".equals(offer.state)||"对方已拒绝".equals(offer.state)){
                 restoredCancellations.remove();offer.canceled=true;canceledOffers.put(offer.packet+":"+offer.id,offer);
             }
         }

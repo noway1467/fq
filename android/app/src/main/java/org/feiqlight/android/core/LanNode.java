@@ -378,12 +378,12 @@ public final class LanNode implements AutoCloseable {
     static final class SnapshotRow {
         final long packet,size,modified,expires;final int id,percent;
         final String origin,device,fingerprint,sha,address,login,host,name,group,peer,state,messageState;
-        SnapshotRow(Offer offer,long wall,long monotonic,boolean canceled) {
+        SnapshotRow(Offer offer,long wall,long monotonic,String terminalState) {
             packet=offer.packet;id=(int)offer.id;origin=offer.storedOrigin;size=offer.size;modified=offer.modified;
             expires=wall+TimeUnit.NANOSECONDS.toMillis(offer.expires-monotonic);device=offer.deviceId;fingerprint=offer.fingerprint;sha=offer.sha256;
             InetSocketAddress endpoint=offer.peer.endpoint;address=endpoint.getAddress().getHostAddress()+":"+endpoint.getPort();login=offer.peer.login;
             host=offer.peer.host;name=offer.peer.name;group=offer.peer.group;peer=offer.peer.id();
-            state=canceled?"已取消发送":offer.stored?"对方已校验保存":offer.state;percent=offer.stored?100:offer.percent;messageState=offer.message==null?offer.storedMessageState:offer.message.state;
+            state=terminalState!=null?terminalState:offer.stored?"对方已校验保存":offer.state;percent=offer.stored?100:offer.percent;messageState=offer.message==null?offer.storedMessageState:offer.message.state;
         }
     }
 
@@ -699,22 +699,27 @@ public final class LanNode implements AutoCloseable {
                         storeOfferCompletion(offer);
                     return;
                 }
-                long packet;
-                try {packet=Long.parseLong(p.body);}catch(NumberFormatException ignored){return;}
+                long packet;Integer rejectedFileId=null;
+                if(p.body.startsWith("reject:")) {
+                    String[] fields=p.body.substring(7).split(":",-1);
+                    if(fields.length!=2||!fields[0].matches("[0-9]+")||!fields[1].matches("[0-9]+"))return;
+                    try {packet=Long.parseLong(fields[0]);rejectedFileId=Integer.parseInt(fields[1]);}catch(NumberFormatException ignored){return;}
+                    if(packet<=0)return;
+                } else try {packet=Long.parseLong(p.body);}catch(NumberFormatException ignored){return;}
                 List<Map.Entry<String,Offer>> refused=new ArrayList<>();
                 Map<String,Offer> remaining;
                 synchronized(gate){
                 for(Map.Entry<String,Offer> entry:offers.entrySet()) {
                     Offer offer=entry.getValue();
-                    if(offer.packet==packet&&Objects.equals(offer.deviceId,p.deviceId)&&Objects.equals(offer.fingerprint,p.fingerprint)&&!isOfferCompleted(offer))refused.add(entry);
+                    if(offer.packet==packet&&(rejectedFileId==null||offer.id==rejectedFileId)&&Objects.equals(offer.deviceId,p.deviceId)&&Objects.equals(offer.fingerprint,p.fingerprint)&&!isOfferCompleted(offer))refused.add(entry);
                 }
                 if(refused.isEmpty())return;
                 remaining=new HashMap<>(offers);
                 for(Map.Entry<String,Offer> entry:refused)remaining.remove(entry.getKey());}
-                offerStore.saveOffers(remaining);
+                offerStore.saveRejections(remaining,refused);
                 for(Map.Entry<String,Offer> entry:refused) {
                     Offer offer=entry.getValue();List<Socket> sockets;long version;int percent;
-                    synchronized(gate){offers.remove(entry.getKey());offer.canceled=true;version=++offer.progressVersion;percent=offer.percent;
+                    synchronized(gate){offers.remove(entry.getKey());offer.canceled=true;offer.state="对方已拒绝";version=++offer.progressVersion;percent=offer.percent;
                         sockets=new ArrayList<>(offer.activeSockets);offer.activeSockets.clear();offer.activeStreams.clear();}
                     for(Socket socket:sockets)closeSocket(socket);offerStore.progress(offer,version,percent,"对方已拒绝");
                 }
@@ -1056,7 +1061,11 @@ public final class LanNode implements AutoCloseable {
     private void queueRelease(Peer peer,String body) { releaseQueue.queueRelease(peer, body); }
     private void retryReleases() { releaseQueue.retryReleases(); }
 
-    public void reject(Peer peer,long packet) throws IOException {requireSecurePeer(peer);queueRelease(peer,Long.toString(packet));}
+    public void reject(Peer peer,long packet) throws IOException {reject(peer,packet,null);}
+    public void reject(Peer peer,long packet,Integer fileId) throws IOException {
+        if(fileId!=null&&fileId<0)throw new IllegalArgumentException("附件编号无效");
+        requireSecurePeer(peer);queueRelease(peer,fileId==null?Long.toString(packet):"reject:"+packet+":"+fileId);
+    }
     public boolean offering(String peer,long packet,long file) { return offerStore.offering(peer, packet, file); }
     public void revokeOffers() throws IOException { offerStore.revokeOffers(); }
     public boolean isOffered(File file) { return offerStore.isOffered(file); }

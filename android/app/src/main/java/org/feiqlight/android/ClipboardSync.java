@@ -58,7 +58,7 @@ final class ClipboardSync implements AutoCloseable {
         if(keyguard!=null&&keyguard.isKeyguardLocked())return;
         try {
             ClipData clip=clipboard.getPrimaryClip();
-            if(clip==null){pending=null;revision++;attempted.clear();delivered.clear();return;}
+            if(clip==null){acceptText(null);return;}
             CharSequence value=clip.getItemCount()>0?clip.getItemAt(0).getText():null;
             acceptText(value==null?null:value.toString());
         }catch(SecurityException unavailable){ /* 返回拥有焦点的应用窗口后再次检查。 */ }

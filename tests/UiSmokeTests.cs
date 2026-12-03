@@ -597,7 +597,7 @@ namespace FeiqLight.Tests
                         Action<string> click=label=>history.FloatingMessageMenu.Items.Cast<ToolStripItem>().Single(item=>item.Text==label).PerformClick();
                         mouse("OnMouseDown",point);mouse("OnMouseUp",point);wait();Check(history.FloatingMessageMenu==null&&!history.SelectionMode,"短按打开菜单或多选");
                         hold();Check(!history.SelectionMode&&history.HasTextSelection&&history.SelectedTextValue==record.Text,"长按没有选中正文或直接进入多选");
-                        Check(history.FloatingMessageMenu.Items.Cast<ToolStripItem>().Select(item=>item.Text).SequenceEqual(new[]{"复制","转发","引用","删除","多选"}),"文本悬浮菜单操作不完整或出现无文件删除入口");
+                        Check(history.FloatingMessageMenu.Items.Cast<ToolStripItem>().Select(item=>item.Text).SequenceEqual(new[]{"复制","转发","引用","删除消息","多选"}),"文本悬浮菜单操作不完整或出现无文件删除入口");
                         ToolStripItem[] cells=history.FloatingMessageMenu.Items.Cast<ToolStripItem>().ToArray();
                         for(int index=0;index<cells.Length;index++) {
                             Check(history.FloatingMessageMenu.ClientRectangle.Contains(cells[index].Bounds),"菜单动作超出弹层边界");
@@ -617,7 +617,7 @@ namespace FeiqLight.Tests
                         click("复制");Check(Clipboard.GetText()==record.Text.Substring(4),"复制没有使用当前局部选区");
                         hold();click("引用");hold();click("转发");Check(quoted==1&&forwarded==1,"悬浮菜单没有复用引用和转发操作");
                         hold();click("多选");Check(history.SelectionMode&&history.SelectionCount==1&&!history.HasTextSelection,"菜单多选没有独立进入批量选择");history.EndSelection();
-                        hold();click("删除");Check(deleted==record,"菜单删除没有指向当前消息");
+                        hold();click("删除消息");Check(deleted==record,"菜单删除没有指向当前消息");
                         mouse("OnMouseDown",point);mouse("OnMouseMove",new Point(point.X+40,point.Y));wait();mouse("OnMouseUp",point);Check(history.FloatingMessageMenu==null&&!history.SelectionMode,"移动后仍触发长按");
                         mouse("OnMouseDown",point);history.SetRecords(new[]{new ChatRecord{PeerId="other",Packet=2,Text="新会话",Time=DateTime.Now}});wait();Check(history.FloatingMessageMenu==null&&!history.HasTextSelection,"旧长按或菜单影响新会话");mouse("OnMouseUp",point);
                         string folder=Path.Combine(directory,"longpress-"+dark);Directory.CreateDirectory(folder);string file=Path.Combine(folder,"received.txt");File.WriteAllText(file,"接收副本");
@@ -627,7 +627,15 @@ namespace FeiqLight.Tests
                         attachment.LocalFiles=new string[0];attachment.Transfers[0].LocalPath=null;attachment.Transfers[0].Status="待接收";
                         ChatRecord rejected=null;history.CanRejectFiles=targetRecord=>targetRecord==attachment;history.RejectFilesRequested+=targetRecord=>rejected=targetRecord;
                         history.SetRecords(new[]{attachment});history.Refresh();point=new Point(bounds[0].Left+22,bounds[0].Bottom-8);hold();
-                        Check(history.FloatingMessageMenu.Items.Cast<ToolStripItem>().Any(item=>item.Text=="拒绝接收"&&item.Enabled),"拒绝接收没有放入一级悬浮菜单");click("拒绝接收");Check(rejected==attachment,"拒收未复用原回调");
+                        Check(history.FloatingMessageMenu.Items.Cast<ToolStripItem>().Any(item=>item.Text=="拒绝这批"&&item.Enabled),"批次拒收没有明确标明范围");click("拒绝这批");Check(rejected==attachment,"拒收未复用原回调");
+                        int selectedFile=-1,deletedAttachment=-1;
+                        history.CanRejectFile=(targetRecord,id)=>targetRecord==attachment&&id==0;
+                        history.RejectFileRequested+=(targetRecord,id)=>selectedFile=id;
+                        history.DeleteAttachmentRequested+=(targetRecord,id)=>deletedAttachment=id;
+                        var hits=(List<Tuple<Rectangle,ChatRecord,int>>)typeof(BubbleHistory).GetField("fileHits",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(history);
+                        Rectangle card=hits.Single().Item1;point=new Point(card.Left+card.Width/2,card.Top+card.Height/2);hold();
+                        Check(!history.FloatingMessageMenu.Items.Cast<ToolStripItem>().Any(item=>item.Text=="拒绝这批"),"单附件菜单误提供整批拒收");click("拒绝此文件");Check(selectedFile==0,"单文件拒收丢失附件编号");
+                        hold();click("删除记录");Check(deletedAttachment==0,"附件记录删除丢失编号");
                         form.Close();
                     }
                 } finally {if(Cursor.Position==lastCursor)Cursor.Position=previousCursor;if(clipboard!=null)Clipboard.SetDataObject(clipboard,true,10,100);else Clipboard.Clear();Theme.Configure(false,"blue");}

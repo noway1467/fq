@@ -108,6 +108,7 @@ public final class SmallFileTransfer {
         if(args.length>1&&"crash-writer".equals(args[1])){crashWriter(root);System.exit(1);return;}
         String selected=args.length>1?args[1]:"all";
         if("all".equals(selected)||"cancel-retry".equals(selected)) {
+            run("逐文件拒收跨重启重试不重新授权，其他文件继续下载",()->refusedRetry(root.resolve("refused-retry")));
             for(boolean automatic:new boolean[]{false,true})for(boolean textOnly:new boolean[]{false,true})
                 run((automatic?"自动":"手动")+"原号重试跨重启保留"+(textOnly?"最后一件取消与正文":"单附件取消及剩余编号"),
                     ()->cancelledRetry(root.resolve("cancel-retry-"+automatic+"-"+textOnly),automatic,textOnly));
@@ -137,6 +138,24 @@ public final class SmallFileTransfer {
             run("旧批量连接断开后单次操作经反向P完成",()->staleReverse(root.resolve("stale-reverse")));
         }
         System.out.println("ANDROID SMALL FILE: "+passed+" passed, "+failed+" failed");System.exit(failed==0?0:1);
+    }
+    private static void refusedRetry(Path root)throws Exception {
+        try(Pair pair=new Pair(root)) {
+            LanNode.Message original=pair.a.sendMessage(pair.target,"",Collections.nCopies(3,pair.source.toFile()));LanNode.Message stale=original.copy();stale.state="发送失败";
+            LanNode.Message received=pair.incoming.poll(10,TimeUnit.SECONDS);check(received!=null,"拒收测试邀请未到达");waitFor(()->pair.delivered.contains(original.number),"邀请未确认");
+            File saved=root.resolve("saved.bin").toFile();pair.b.receiveFile(pair.back,original.number,received.files.get(0),saved,new LanNode.Transfer(),null);
+            pair.b.reject(pair.back,original.number,1);waitFor(()->!pair.a.offering(pair.target.id(),original.number,1),"单项拒收未撤授权");
+            check(pair.a.offering(pair.target.id(),original.number,2),"拒收误撤其他附件");File sibling=root.resolve("sibling.bin").toFile();pair.b.receiveFile(pair.back,original.number,received.files.get(2),sibling,new LanNode.Transfer(),null);
+            check(saved.isFile()&&Arrays.equals(Files.readAllBytes(pair.source),Files.readAllBytes(sibling.toPath())),"拒收破坏已保存项或剩余文件");
+            pair.a.close();stale.localPaths.set(1,null);
+            try(LanNode restored=node(root.resolve("a"),A_ID,true,QUIET)) {
+                LanNode.Peer offline=new LanNode.Peer(new InetSocketAddress("127.0.0.1",1),pair.target.login,pair.target.host,pair.target.name,pair.target.group);offline.deviceId=pair.target.deviceId;offline.fingerprint=pair.target.fingerprint;
+                LanNode.Message retry=restored.retryMessage(offline,stale,restored.transportEpoch(),false,()->true);
+                check(retry.canceledFileIds.contains(1)&&!restored.offering(offline.id(),retry.number,1),"重启重试重新授权了拒收文件");
+                Protocol.Packet packet=Protocol.parse((byte[])field(((Map<?,?>)field(restored,"pending")).get(retry.number),"bytes"));
+                check(Protocol.parseFiles(packet.extra).stream().map(file->file.id).collect(java.util.stream.Collectors.toList()).equals(Arrays.asList(0,2)),"重试报文包含拒收项或改变原编号");
+            }
+        }
     }
     private static void cancelledRetry(Path root,boolean automatic,boolean textOnly)throws Exception {
         Files.createDirectories(root);Path first=root.resolve("取消的原文件.txt"),second=root.resolve("remaining.txt");

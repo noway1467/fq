@@ -92,9 +92,11 @@ namespace FeiqLight
         {
             DeliverRelease(peer,body,null);
         }
-        public void RejectFiles(Peer peer, long packet)
+        public void RejectFiles(Peer peer, long packet, int? fileId = null)
         {
+            if(fileId.HasValue&&fileId.Value<0)throw new ArgumentOutOfRangeException("fileId");
             string body = packet.ToString(CultureInfo.InvariantCulture);
+            if(fileId.HasValue)body="reject:"+body+":"+fileId.Value.ToString(CultureInfo.InvariantCulture);
             Peer snapshot = new Peer {
                 Endpoint = new IPEndPoint(peer.Endpoint.Address, peer.Endpoint.Port), DeviceId = peer.DeviceId, Fingerprint = peer.Fingerprint, Login = peer.Login,
                 Nickname = peer.DisplayName

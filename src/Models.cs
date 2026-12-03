@@ -381,6 +381,7 @@ namespace FeiqLight
         public bool HasAttachments { get; set; }
         public string[] AttachmentNames { get; set; }
         public FileTransferState[] Transfers { get; set; }
+        public int[] DeletedAttachmentIds { get; set; }
         public bool Deleted { get; set; }
         public long ReplyPacket { get; set; }
         public bool ReplyOutgoing { get; set; }
@@ -397,7 +398,18 @@ namespace FeiqLight
             if(Transfers!=null)copy.Transfers=Transfers.Select(file=>file.Copy()).ToArray();
             if(LocalFiles!=null)copy.LocalFiles=(string[])LocalFiles.Clone();
             if(AttachmentNames!=null)copy.AttachmentNames=(string[])AttachmentNames.Clone();
+            if(DeletedAttachmentIds!=null)copy.DeletedAttachmentIds=(int[])DeletedAttachmentIds.Clone();
             return copy;
+        }
+        internal void RemoveAttachments(HashSet<int> removed)
+        {
+            string body=DisplayText();
+            FileTransferState[] previous=Transfers??new FileTransferState[0];
+            Transfers=previous.Where(file=>!removed.Contains(file.Id)).ToArray();
+            LocalFiles=Transfers.Where(file=>!String.IsNullOrEmpty(file.LocalPath)).Select(file=>file.LocalPath).ToArray();
+            AttachmentNames=Transfers.Select(file=>file.Name).ToArray();HasAttachments=Transfers.Length>0;
+            Text=body+(HasAttachments?(body.Length>0?"\n":"")+"[文件] "+String.Join("、",AttachmentNames):"");
+            DeletedAttachmentIds=removed.OrderBy(id=>id).ToArray();
         }
         [ScriptIgnore] internal bool HasReceivedAttachments { get { return !Outgoing && ((Transfers != null && Transfers.Length > 0) || HasAttachments || GetLocalFiles().Length > 0); } }
         internal bool HasWaitingInvitation()
@@ -482,11 +494,12 @@ namespace FeiqLight
         private readonly Dictionary<string, ChatRecord> activePending = new Dictionary<string, ChatRecord>();
         private readonly Dictionary<string, HashSet<long>> incomingPackets = new Dictionary<string, HashSet<long>>();
         private readonly Dictionary<string, HashSet<string>> deletedRecords = new Dictionary<string, HashSet<string>>();
+        private readonly Dictionary<string, Dictionary<string,HashSet<int>>> deletedAttachments = new Dictionary<string, Dictionary<string,HashSet<int>>>();
         private readonly Dictionary<string, RecentHistory> largeHistories = new Dictionary<string, RecentHistory>();
         private Dictionary<string, ReceivedFileRegistration> receivedFiles;
         private volatile bool preserveUnreadableSettings;
         public string Warning { get; private set; }
-        public LocalStore(string root) { Root = Path.GetFullPath(root); Directory.CreateDirectory(Root); }
+        public LocalStore(string root) { Root = Path.GetFullPath(root); Directory.CreateDirectory(Root); LoadHistoryDirectory(); }
         public AppSettings LoadSettings()
         {
             string path = Path.Combine(Root, "settings.json");
@@ -531,7 +544,8 @@ namespace FeiqLight
             using (SHA256 sha = SHA256.Create())
             {
                 string key = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(peerId))).Replace("-", "");
-                return Path.Combine(Root, "history-" + key + ".jsonl");
+                if(!Directory.Exists(HistoryRoot))throw new IOException("聊天记录目录不可用，请恢复磁盘连接后重试："+HistoryRoot);
+                return Path.Combine(HistoryRoot, "history-" + key + ".jsonl");
             }
         }
         public string LoadDraft(string peerId)
@@ -591,6 +605,7 @@ namespace FeiqLight
             lock (gate)
             {
                 if (DeletedKeys(record.PeerId).Contains(RecordKey(record))) return;
+                FilterDeletedAttachments(record);
                 RegisterReceivedFiles(record);
                 byte[] bytes = new UTF8Encoding(false).GetBytes(json.Serialize(record) + "\n");
                 long historyBytes;
@@ -643,6 +658,53 @@ namespace FeiqLight
             if (keys.Count == 0) return;
             DeleteHistoryRecords(peerId,keys);
         }
+        internal void FilterDeletedAttachments(ChatRecord record)
+        {
+            lock(gate) {
+                if(DeletedKeys(record.PeerId).Contains(RecordKey(record))){record.Deleted=true;return;}
+                HashSet<int> removed;
+                if(DeletedAttachmentKeys(record.PeerId).TryGetValue(RecordKey(record),out removed))record.RemoveAttachments(removed);
+            }
+        }
+        private Dictionary<string,HashSet<int>> DeletedAttachmentKeys(string peerId)
+        {
+            Dictionary<string,HashSet<int>> keys;
+            if(deletedAttachments.TryGetValue(peerId,out keys))return keys;
+            keys=new Dictionary<string,HashSet<int>>();string path=HistoryPath(peerId);
+            if(File.Exists(path))foreach(string line in File.ReadLines(path,Encoding.UTF8)) {
+                if(!line.Contains("\"DeletedAttachmentIds\":["))continue;
+                try {
+                    ChatRecord item=json.Deserialize<ChatRecord>(line);
+                    if(item==null||item.PeerId!=peerId||item.DeletedAttachmentIds==null)continue;
+                    HashSet<int> ids;if(!keys.TryGetValue(RecordKey(item),out ids))keys[RecordKey(item)]=ids=new HashSet<int>();
+                    ids.UnionWith(item.DeletedAttachmentIds);
+                }catch(ArgumentException){}catch(InvalidOperationException){}
+            }
+            if(deletedAttachments.Count>=32)deletedAttachments.Clear();
+            deletedAttachments[peerId]=keys;return keys;
+        }
+        internal void DeleteAttachmentRecord(ChatRecord record,int fileId)
+        {
+            lock(gate) {
+                FilterDeletedAttachments(record);
+                if(record.Deleted||!(record.Transfers??new FileTransferState[0]).Any(file=>file.Id==fileId))return;
+                RegisterReceivedFiles(record);
+                var removed=new HashSet<int>(record.DeletedAttachmentIds??new int[0]);removed.Add(fileId);
+                ChatRecord next=record.Snapshot();next.RemoveAttachments(removed);
+                if(!next.HasAttachments&&String.IsNullOrWhiteSpace(next.Text)) {
+                    DeleteRecords(record.PeerId,new[]{record});record.Deleted=true;
+                } else {
+                    // 完整快照与删除标记一起落盘；失败时不改变当前消息或去重索引。
+                    byte[] bytes=new UTF8Encoding(false).GetBytes(json.Serialize(next)+"\n");
+                    using(FileStream stream=new FileStream(HistoryPath(record.PeerId),FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.Read)) {
+                        if(stream.Length>0){stream.Position=stream.Length-1;if(stream.ReadByte()!='\n')stream.WriteByte((byte)'\n');}
+                        stream.Position=stream.Length;stream.Write(bytes,0,bytes.Length);
+                    }
+                    DeletedAttachmentKeys(record.PeerId)[RecordKey(record)]=removed;
+                }
+                record.RemoveAttachments(removed);largeHistories.Remove(record.PeerId);
+            }
+        }
         private void DeleteHistoryRecords(string peerId,HashSet<string> keys)
         {
             lock (gate)
@@ -652,7 +714,7 @@ namespace FeiqLight
                 // 清空消息仍保留接收文件登记，换目录或重启后也能从设置清理。
                 foreach (ChatRecord record in ReadReceivedHistory(path).Where(r => keys == null || keys.Contains(RecordKey(r)))) RegisterReceivedFiles(record);
                 // 历史文件名含 64 位摘要；追加临时后缀会让原本可用的资料目录超过 Windows 路径上限。
-                string temporary = Path.Combine(Root, "history-delete-" + Guid.NewGuid().ToString("N") + ".tmp");
+                string temporary = Path.Combine(HistoryRoot, "history-delete-" + Guid.NewGuid().ToString("N") + ".tmp");
                 HashSet<string> written = new HashSet<string>();
                 try
                 {
@@ -843,7 +905,7 @@ namespace FeiqLight
             {
                 LoadReceivedFiles();
                 // 只读取本程序的历史登记；绝不扫描默认或自定义接收目录。
-                var records = Directory.EnumerateFiles(Root, "history-*.jsonl").SelectMany(ReadReceivedHistory).ToList();
+                var records = Directory.EnumerateFiles(HistoryRoot, "history-*.jsonl").SelectMany(ReadReceivedHistory).ToList();
                 foreach (ChatRecord record in records) RegisterReceivedFiles(record);
                 var known = new HashSet<string>(records.Select(r => r.PeerId + "/" + r.Packet));
                 foreach (var group in receivedFiles.Values.GroupBy(f => f.PeerId + "/" + f.Packet).Where(g => !known.Contains(g.Key)))
@@ -899,6 +961,7 @@ namespace FeiqLight
                         if (record == null || record.PeerId != peerId || incomingOnly && record.Outgoing || packet.HasValue && record.Packet != packet.Value) continue;
                         if (record.Deleted || deleted.Contains(RecordKey(record))) { records.Remove(RecordKey(record)); continue; }
                         if(record.Transfers!=null&&record.Transfers.Length>0 || includeUnconfirmed&&record.Outgoing)records[RecordKey(record)] = record;
+                        else records.Remove(RecordKey(record));
                     }
                     catch (ArgumentException) { }
                     catch (InvalidOperationException) { }

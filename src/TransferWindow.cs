@@ -37,7 +37,7 @@ namespace FeiqLight
             }
             internal int DisplayPercent { get { return State == "本机文件已删除" || State == "文件已删除或不可用" ? 0 : File.DisplayPercent; } }
             internal bool Complete { get { return State == "已保存" || State == "对方已校验保存"; } }
-            internal bool Ended { get { return Complete || State.Contains("已拒绝") || State.Contains("已取消发送") || State == "本机文件已删除" || State == "文件已删除或不可用"; } }
+            internal bool Ended { get { return Complete || State.Contains("已拒绝") || State.Contains("已取消发送") || State == "本机文件已删除" || State == "文件已删除或不可用" || State=="已导入记录"; } }
             internal bool Active { get { return FileTransferState.ActiveStage(State) && !Ended; } }
             internal bool Queued { get { return !Record.Outgoing && State == "排队中"; } }
             internal string StatusText
@@ -406,9 +406,9 @@ namespace FeiqLight
             {
                 if(reject)
                 {
-                    using(var confirm=new ConfirmDialog("拒绝这批文件？","将拒绝这条消息中尚未保存的附件，并清理接收断点；已保存文件和聊天记录保留。","拒绝",true))
+                    using(var confirm=new ConfirmDialog("拒绝此文件？",item.File.Name+"\n将拒绝此文件并清理它的接收断点，同批其他文件和聊天记录保留。","拒绝",true))
                         if(confirm.ShowDialog(this)!=DialogResult.OK)return;
-                    await main.RejectTransfer(item.Record);
+                    await main.RejectTransfer(item.Record,item.File.Id);
                 }
                 else await main.CancelReceiveTask(item.Record,item.File.Id);
             }
@@ -438,7 +438,7 @@ namespace FeiqLight
                 bool pause = item.Queued || receiving;
                 menu.Items.Add(item.Queued?"暂停排队":receiving?"暂停并保留断点":"继续接收",null,delegate {RunTransferAction(item,pause);});
                 menu.Items.Add("取消接收并清理断点",null,async delegate {await RunTaskOperation(item,false);}).ForeColor=Theme.Danger;
-                menu.Items.Add("拒绝这批文件",null,async delegate {await RunTaskOperation(item,true);}).ForeColor=Theme.Danger;
+                menu.Items.Add("拒绝此文件",null,async delegate {await RunTaskOperation(item,true);}).ForeColor=Theme.Danger;
                 menu.Items.Add("继续当前列表中的接收",null,delegate {foreach(Item pending in list.Items.Cast<Item>().Where(i=>!i.Record.Outgoing&&!i.Ended&&!i.Queued&&!main.ReceivingTask(i.Record,i.File.Id)).ToArray())if(!RunTransferAction(pending,false))break;});
                 menu.Items.Add("暂停当前列表中的接收",null,delegate {foreach(Item pending in list.Items.Cast<Item>().Where(i=>!i.Record.Outgoing&&!i.Ended).ToArray())if(!RunTransferAction(pending,true))break;});
             }

@@ -117,9 +117,9 @@ $windowsFiles=@('src/Protocol.cs','src/Models.cs','src/MessageText.cs','src/Requ
 if($WindowsRevision){
     $revisionSources=@(& git -C $root ls-tree -r --name-only $WindowsRevision -- src)
     if($LASTEXITCODE){throw "无法列出基准版本 Windows 源码：$WindowsRevision"}
-    $windowsFiles+=@($revisionSources | Where-Object {$_ -like 'src/LanService*.cs' -or $_ -eq 'src/HistoryCompaction.cs'})
+    $windowsFiles+=@($revisionSources | Where-Object {$_ -like 'src/LanService*.cs' -or $_ -eq 'src/HistoryCompaction.cs' -or $_ -eq 'src/HistoryBackup.cs' -or $_ -eq 'src/HistoryStorage.cs'})
 }else{
-    $windowsFiles+='src/HistoryCompaction.cs'
+    $windowsFiles+=@('src/HistoryCompaction.cs','src/HistoryBackup.cs','src/HistoryStorage.cs')
     $windowsFiles+=@(Get-ChildItem -LiteralPath "$root/src" -Filter 'LanService*.cs' -File | ForEach-Object { 'src/'+$_.Name })
 }
 $windowsSources=@($windowsFiles | ForEach-Object { Write-BenchSource $_ $WindowsRevision })

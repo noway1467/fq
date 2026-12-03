@@ -28,6 +28,8 @@ public static class AndroidInteropHost
         Console.OutputEncoding = Encoding.UTF8;
         long size = Int64.Parse(args[2]); byte[] bytes = new byte[65536]; for (int i = 0; i < bytes.Length; i++) bytes[i] = (byte)(i * 17 + 3);
         string source = Path.Combine(args[1], "Windows资料😀.bin");
+        var historyBundle=new HistoryBackup.Bundle{contacts=new[]{new HistoryBackup.Contact{id="device:"+new string('3',32),name="历史 中文😀",avatar="builtin:5",messages=new[]{new HistoryBackup.Entry{packet=71,time=1700000000000L,text="跨端压缩加密\nEnglish 😀",files=new[]{new HistoryBackup.FileEntry{id=7,name="附件.txt",size=23}}}}}}};
+        File.WriteAllBytes(Path.Combine(args[1],"windows-history.fqh"),HistoryBackup.Encode(historyBundle));
         string avatarImage;
         using(var image = new System.Drawing.Bitmap(128,128)) using(var graphics = System.Drawing.Graphics.FromImage(image)) using(var encoded = new MemoryStream()) {
             graphics.Clear(System.Drawing.Color.Coral);image.Save(encoded,System.Drawing.Imaging.ImageFormat.Jpeg);File.WriteAllBytes(Path.Combine(args[1],"avatar.jpg"),encoded.ToArray());avatarImage="image:"+Convert.ToBase64String(encoded.ToArray());
@@ -43,7 +45,10 @@ public static class AndroidInteropHost
                     if(state=="对方已校验保存")Interlocked.Exchange(ref savedConfirmation,1);
                     if(state=="传输中断或保存确认未送达")Interlocked.Exchange(ref unexpectedInterruption,1);
                 }
-                if(rejectControl!=null&&record.Packet==rejectControl.Packet&&state=="对方已拒绝")File.WriteAllText(Path.Combine(args[1],"reject-control-ok"),"OK");
+                if(rejectControl!=null&&record.Packet==rejectControl.Packet&&state=="对方已拒绝") {
+                    if(id!=1){error=new Exception("单件拒收误改同批附件");complete.Set();}
+                    else File.WriteAllText(Path.Combine(args[1],"reject-control-ok"),"OK");
+                }
             };
             node.Error+=text=>Console.Error.WriteLine("NOTICE "+text);
             node.ConfigureSecurity(Path.Combine(args[1],"windows-security"),(name,code)=>{if(code.StartsWith("QR\n"))File.WriteAllText(Path.Combine(args[1],"scan-receiver-ok"),"OK");return true;});
@@ -74,13 +79,18 @@ public static class AndroidInteropHost
                         message.Peer.Endpoint=new IPEndPoint(IPAddress.Loopback,1);
                         node.CancelOutgoing(message.Peer.Id,cancelControl.Packet,"未确认送达",true);return;
                     }
-                    if(message.Record.Text=="REQUEST_REJECT_CONTROL") {rejectControl=node.SendMessage(message.Peer,"REJECT_CONTROL",new[]{source,source});return;}
+                    if(message.Record.Text=="REQUEST_REJECT_CONTROL") {rejectControl=node.SendMessage(message.Peer,"REJECT_CONTROL",new[]{source,source,source});return;}
                     if(message.Record.Text=="REJECT_CONTROL_START") {
                         await System.Threading.Tasks.Task.Delay(300);
                         typeof(LanService).GetMethod("SyncPeer",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).Invoke(node,new object[]{message.Peer});return;
                     }
                     if(message.Record.Text=="ANDROID_REJECT_CONTROL") {
-                        message.Peer.Endpoint=new IPEndPoint(IPAddress.Loopback,1);node.RejectFiles(message.Peer,message.Record.Packet);return;
+                        IPEndPoint endpoint=message.Peer.Endpoint;
+                        message.Peer.Endpoint=new IPEndPoint(IPAddress.Loopback,1);node.RejectFiles(message.Peer,message.Record.Packet,message.Files[0].Id);message.Peer.Endpoint=endpoint;
+                        string kept=Path.Combine(args[1],"single-reject-retained.bin");
+                        await node.ReceiveFileAsync(message.Peer,message.Record.Packet,message.Files[1],kept,null,CancellationToken.None);
+                        if(SecureIdentity.HashFile(kept)!=SecureIdentity.HashFile(source))throw new Exception("单件拒收后同批文件内容错误");
+                        node.SendMessage(message.Peer,"SINGLE_REJECT_RETAINED",null);return;
                     }
                     if (message.Record.Text == "0") { if(message.Peer.Avatar!="builtin:5")throw new Exception("Android 内置头像未同步");node.SendMessage(message.Peer, "IDLE_ECHO:0", null); return; }
                     if (message.Record.Text == "REQUEST_AVATAR_IMAGE") { node.Settings.Avatar=avatarImage;node.Refresh();node.SendMessage(message.Peer,"AVATAR_IMAGE_READY",null);return; }
@@ -102,6 +112,9 @@ public static class AndroidInteropHost
                     }
                     if (message.Record.Text == "ANDROID_COMPLETE")
                     {
+                        HistoryBackup.Bundle restored=HistoryBackup.Decode(HistoryBackup.ReadFile(Path.Combine(args[1],"android-history.fqh")));
+                        if(restored.contacts[0].messages[0].text!="跨端压缩加密\nEnglish 😀"||restored.contacts[0].messages[0].files[0].id!=7)throw new Exception("Android→Windows 加密历史格式不兼容");
+                        Console.WriteLine("HISTORY_BACKUP_INTEROP PASS: 双向免密码压缩加密备份，中文、Emoji与附件编号一致");
                         if (!received) throw new Exception("尚未收到安卓文件");
                         if(savedConfirmation==0||unexpectedInterruption!=0)throw new Exception("高频同步时保存确认丢失或误报中断");
                         if(size>64L*1024*1024&&Interlocked.CompareExchange(ref outgoingRate,0,0)==0)throw new Exception("Windows 发送缺少实际速率");

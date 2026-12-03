@@ -163,6 +163,9 @@ namespace FeiqLight
         }
 
         public List<Peer> Peers { get { lock (gate) return peers.Values.OrderByDescending(p => p.Online).ThenBy(p => p.Nickname).ToList(); } }
+        internal void RestoreHistoryContacts(IEnumerable<SavedConversation> contacts) {
+            lock(gate)foreach(SavedConversation contact in SavedConversation.Normalize(contacts))if(!peers.ContainsKey(contact.Id))peers[contact.Id]=contact.OfflinePeer();
+        }
 
         public void Start()
         {

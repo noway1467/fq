@@ -112,7 +112,7 @@ namespace FeiqLight
             return completed;
         }
 
-        private void SaveOffers(Dictionary<string,Offer> snapshot = null, Dictionary<string,Offer> cancellations = null)
+        private void SaveOffers(Dictionary<string,Offer> snapshot = null, Dictionary<string,Offer> cancellations = null, HashSet<string> rejections = null)
         {
             if(dataRoot==null)return;
             lock(offerWriter) {
@@ -130,12 +130,15 @@ namespace FeiqLight
                         Key=o.Key,Path=o.Value.Path,DeviceId=o.Value.DeviceId,Fingerprint=o.Value.Fingerprint,Sha256=o.Value.Sha256,Size=o.Value.Size,
                         ModifiedTicks=o.Value.Modified.Ticks,ExpiresTicks=o.Value.Expires.Ticks,FileId=o.Value.FileId,
                         Record=records.Add(o.Value.Record.Packet)?o.Value.Record.Snapshot():null,
-                        TransferState=retainedCancellations.ContainsKey(o.Key)?"已取消发送":o.Value.Stored?"对方已校验保存":o.Value.TransferState,Percent=o.Value.Stored?100:o.Value.Percent
+                        TransferState=retainedCancellations.ContainsKey(o.Key)?(o.Value.TransferState=="对方已拒绝"||rejections!=null&&rejections.Contains(o.Key)?"对方已拒绝":"已取消发送"):o.Value.Stored?"对方已校验保存":o.Value.TransferState,Percent=o.Value.Stored?100:o.Value.Percent
                     }).ToArray();
                     // 取消标记和剩余邀请同一次提交，崩溃或迟到历史回调都不能恢复该授权。
                     foreach (ChatRecord record in saved.Where(item => item.Record != null).Select(item => item.Record))
                         foreach (FileTransferState file in record.Transfers ?? new FileTransferState[0])
-                            if (retainedCancellations.ContainsKey(record.Packet + ":" + file.Id)) file.SetOutgoingProgress(file.Percent, "已取消发送", 0);
+                            if (retainedCancellations.ContainsKey(record.Packet + ":" + file.Id)) {
+                                string key=record.Packet+":"+file.Id;
+                                file.SetOutgoingProgress(file.Percent,retainedCancellations[key].TransferState=="对方已拒绝"||rejections!=null&&rejections.Contains(key)?"对方已拒绝":"已取消发送",0);
+                            }
                 }
                 byte[] bytes=System.Text.Encoding.UTF8.GetBytes(new System.Web.Script.Serialization.JavaScriptSerializer{MaxJsonLength=OfferJsonLimit}.Serialize(saved));
                 if(bytes.Length>OfferJsonLimit)throw new IOException("文件邀请记录过大，请先处理待发送文件。");
@@ -193,7 +196,7 @@ namespace FeiqLight
                 FileTransferState previous=(item.Record.Transfers??new FileTransferState[0]).FirstOrDefault(transfer=>transfer.Id==item.FileId);
                 string transferState=item.TransferState??(previous==null?null:previous.Status);
                 int percent=item.TransferState==null?(previous==null?0:previous.Percent):item.Percent;
-                if (transferState == "已取消发送") {
+                if (transferState == "已取消发送"||transferState=="对方已拒绝") {
                     canceledOffers[item.Key] = new Offer { Record=item.Record, FileId=item.FileId, Path=item.Path, Size=item.Size,
                         Modified=new DateTime(item.ModifiedTicks,DateTimeKind.Utc), Expires=new DateTime(item.ExpiresTicks,DateTimeKind.Utc),
                         DeviceId=item.DeviceId, Fingerprint=item.Fingerprint, Sha256=item.Sha256, TransferState=transferState, Percent=percent, Canceled=true };

@@ -120,6 +120,27 @@ public final class TransferMilestoneTest {
             assertEquals(0,service.activeReceives.size());
         }finally{controller.destroy();}
     }
+    @Test public void rejectAndDeleteOneActiveAttachmentKeepSiblingAndPersist()throws Exception {
+        ServiceController<ChatService> controller=Robolectric.buildService(ChatService.class).create();ChatService service=controller.get();
+        service.getSharedPreferences("settings",0).edit().putBoolean(ReceivedStorage.AUTO,false).putInt("concurrent_receive_limit",2).commit();
+        LanNode.Listener incoming=new LanNode.Listener(){public void peersChanged(){}public void error(String text){}public void message(LanNode.Peer peer,LanNode.Message message,boolean update){service.incoming(peer,message,update);}};
+        try(LanNode sender=new LanNode(TestPorts.chat(),true,"reject-sender","test","发送方","",QUIET);LanNode receiver=new LanNode(TestPorts.chat(),true,"reject-receiver","test","接收方","",incoming)) {
+            service.io.submit(()->{}).get();service.node=receiver;TlsFilePeer.enable(sender);TlsFilePeer.enable(receiver);sender.start();receiver.start();sender.probe(LanNode.endpoint("127.0.0.1:"+receiver.port()));
+            waitFor(service,()->sender.peers().size()==1&&receiver.peers().size()==1);LanNode.Peer peer=receiver.peers().get(0);
+            File data=new File(service.getFilesDir(),"reject-source.bin");byte[] content=new byte[512*1024];new Random(91).nextBytes(content);Files.write(data.toPath(),content);AtomicBoolean slow=new AtomicBoolean(false);
+            LanNode.Message message=sender.sendSources(sender.peers().get(0),Arrays.asList(source(data,slow),source(data,slow),source(data,slow)));
+            waitFor(service,()->service.store.findMessage(peer.id(),message.number,false)!=null);slow.set(true);
+            File first=service.receivedFile(peer,message.number,message.files.get(0)),part=LanNode.partialFile(peer,message.number,message.files.get(0),first);
+            service.receive(peer,message.number,message.files.get(0));service.receive(peer,message.number,message.files.get(1));waitFor(service,()->part.length()>0);
+            service.reject(peer,message.number,0);waitFor(service,()->!part.exists()&&service.progress(peer.id(),message.number,0,false)!=null&&"已拒绝".equals(service.progress(peer.id(),message.number,0,false).state));
+            assertEquals(3,service.store.findMessage(peer.id(),message.number,false).files.size());
+            File kept=service.receivedFile(peer,message.number,message.files.get(1));waitFor(service,()->kept.isFile()&&!service.busy());assertArrayEquals(content,Files.readAllBytes(kept.toPath()));
+            LanNode.Message local=service.store.findMessage(peer.id(),message.number,false);service.deleteAttachmentRecord(peer,local,0);waitFor(service,()->service.store.findMessage(peer.id(),message.number,false).files.size()==2);
+            service.deleteAttachmentRecord(peer,local,1);waitFor(service,()->service.store.findMessage(peer.id(),message.number,false).files.size()==1);assertTrue(kept.isFile());
+            try(ChatStore reopened=new ChatStore(service)){assertEquals(2,reopened.findMessage(peer.id(),message.number,false).files.get(0).id);}
+            slow.set(false);service.receive(peer,message.number,message.files.get(2));File last=service.receivedFile(peer,message.number,message.files.get(2));waitFor(service,()->last.isFile()&&!service.busy());assertArrayEquals(content,Files.readAllBytes(last.toPath()));
+        }finally{controller.destroy();}
+    }
     @Test public void earlySingleCancelKeepsSiblingInvitationAndHistory()throws Exception {
         ServiceController<ChatService> controller=Robolectric.buildService(ChatService.class).create();ChatService service=controller.get();
         try {

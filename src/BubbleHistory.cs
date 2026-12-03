@@ -112,6 +112,9 @@ namespace FeiqLight
         public event Action<ChatRecord, string> MissingFileDetected;
         public Func<ChatRecord, bool> CanRejectFiles;
         public event Action<ChatRecord> RejectFilesRequested;
+        public Func<ChatRecord, int, bool> CanRejectFile;
+        public event Action<ChatRecord, int> RejectFileRequested;
+        public event Action<ChatRecord, int> DeleteAttachmentRequested;
         internal ChatRecord[] Records { get { return records.ToArray(); } }
         private bool IsMissing(string path)
         {
@@ -249,6 +252,7 @@ namespace FeiqLight
             ToolStripMenuItem receiveAgain = new ToolStripMenuItem("重新接收"); menu.Items.Add(receiveAgain);
             receiveAgain.Click += delegate { var target = receiveAgain.Tag as Tuple<ChatRecord, int>; if (target != null && FileRequested != null) FileRequested(target.Item1, target.Item2); };
             ToolStripItem rejectFiles = menu.Items.Add("拒绝这批文件", null, delegate { if (SelectedRecord != null && RejectFilesRequested != null) RejectFilesRequested(SelectedRecord); }); rejectFiles.ForeColor = Theme.Danger;
+            ToolStripMenuItem rejectFile=new ToolStripMenuItem("拒绝单个文件"){ForeColor=Theme.Danger};menu.Items.Add(rejectFile);
             ToolStripMenuItem deleteFile=new ToolStripMenuItem("删除本机文件");menu.Items.Add(deleteFile);
             deleteFile.Click+=delegate {var target=deleteFile.Tag as Tuple<ChatRecord,string>;if(target!=null&&DeleteFileRequested!=null)DeleteFileRequested(target.Item1,target.Item2);};
             popupCommands.Add("复制",copy);popupCommands.Add("转发",forward);popupCommands.Add("引用",quote);
@@ -301,7 +305,12 @@ namespace FeiqLight
                     int id = file.Id; receiveAgain.DropDownItems.Add(Protocol.Prefix(file.Name, 48).Replace("&", "&&"), null, delegate { FileRequested(record, id); });
                 }
                 rejectFiles.Visible = !record.Outgoing && !multiSelectMode && RejectFilesRequested != null && CanRejectFiles != null && CanRejectFiles(record);
-                retryGroup.Visible = retry.Available || cancelSend.Available || cancelFile.Available || receiveAgain.Available || rejectFiles.Available;
+                foreach(ToolStripItem child in rejectFile.DropDownItems.Cast<ToolStripItem>().ToArray())child.Dispose();rejectFile.DropDownItems.Clear();
+                if(!multiSelectMode&&RejectFileRequested!=null&&CanRejectFile!=null)foreach(FileTransferState file in record.Transfers??new FileTransferState[0])if(CanRejectFile(record,file.Id)) {
+                    int id=file.Id;ToolStripItem action=rejectFile.DropDownItems.Add(Protocol.Prefix(file.Name,48).Replace("&","&&"),null,delegate{if(CanRejectFile(record,id))RejectFileRequested(record,id);});action.ToolTipText=file.Name;
+                }
+                rejectFile.Visible=rejectFile.DropDownItems.Count>0;
+                retryGroup.Visible = retry.Available || cancelSend.Available || cancelFile.Available || receiveAgain.Available || rejectFiles.Available || rejectFile.Available;
                 deleteFile.Visible=DeleteFileRequested!=null&&!record.Outgoing&&!multiSelectMode&&paths.Length>0;
                 foreach(ToolStripItem child in deleteFile.DropDownItems.Cast<ToolStripItem>().ToArray())child.Dispose();deleteFile.DropDownItems.Clear();
                 deleteFile.Tag=paths.Length==1?Tuple.Create(record,paths[0]):null;
@@ -349,14 +358,18 @@ namespace FeiqLight
             if(record!=SelectedRecord||record.Deleted)return;
             CloseMessagePopup();prepareContextMenu();
             var actions=new List<MessageActionPopup.ActionItem>();
+            var pressedFile=fileHits.FirstOrDefault(hit=>hit.Item2==record&&hit.Item1.Contains(pressedAt));
+            FileTransferState file=pressedFile==null?null:(record.Transfers??new FileTransferState[0]).FirstOrDefault(item=>item.Id==pressedFile.Item3);
             foreach(string name in new[]{"复制","转发","引用","删除"}) {
                 ToolStripItem command=popupCommands[name];
                 if(!command.Available)continue;
-                actions.Add(new MessageActionPopup.ActionItem {Text=name,Glyph=name=="复制"?"copy":name=="转发"?"forward":name=="引用"?"quote":"trash",
-                    Enabled=command.Enabled,Danger=name=="删除",Invoke=delegate{if(SelectedRecord==record)command.PerformClick();}});
+                actions.Add(new MessageActionPopup.ActionItem {Text=name=="删除"?(file==null?"删除消息":"删除记录"):name,Glyph=name=="复制"?"copy":name=="转发"?"forward":name=="引用"?"quote":"trash",
+                    Enabled=command.Enabled&&(name!="删除"||file==null||DeleteAttachmentRequested!=null),Danger=name=="删除",Invoke=delegate{
+                        if(SelectedRecord!=record)return;
+                        if(name=="删除"&&file!=null){if(DeleteAttachmentRequested!=null)DeleteAttachmentRequested(record,file.Id);}
+                        else command.PerformClick();
+                    }});
             }
-            var pressedFile=fileHits.FirstOrDefault(hit=>hit.Item2==record&&hit.Item1.Contains(pressedAt));
-            FileTransferState file=pressedFile==null?null:(record.Transfers??new FileTransferState[0]).FirstOrDefault(item=>item.Id==pressedFile.Item3);
             string[] localPaths=record.GetLocalFiles().Concat((record.Transfers??new FileTransferState[0]).Select(item=>item.LocalPath)).Where(path=>!String.IsNullOrEmpty(path)&&!IsMissing(path)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             string filePath=file==null?null:file.LocalPath;
             bool localFile=!record.Outgoing&&(file!=null?HasAvailableLocalFile(record,file):localPaths.Length>0);
@@ -370,8 +383,12 @@ namespace FeiqLight
             });
             ToolStripItem multiple=popupCommands["多选"];
             if(multiple.Available)actions.Add(new MessageActionPopup.ActionItem {Text="多选",Glyph="multi-select",Invoke=delegate{if(SelectedRecord==record)multiple.PerformClick();}});
-            if(!record.Outgoing&&RejectFilesRequested!=null&&CanRejectFiles!=null&&CanRejectFiles(record))actions.Add(new MessageActionPopup.ActionItem {
-                Text="拒绝接收",Glyph="cancel",Danger=true,Invoke=delegate{if(SelectedRecord==record&&CanRejectFiles(record))RejectFilesRequested(record);}
+            if(file!=null) {
+                if(RejectFileRequested!=null&&CanRejectFile!=null&&CanRejectFile(record,file.Id))actions.Add(new MessageActionPopup.ActionItem {
+                    Text="拒绝此文件",Glyph="cancel",Danger=true,Invoke=delegate{if(SelectedRecord==record&&CanRejectFile(record,file.Id))RejectFileRequested(record,file.Id);}
+                });
+            } else if(!record.Outgoing&&RejectFilesRequested!=null&&CanRejectFiles!=null&&CanRejectFiles(record))actions.Add(new MessageActionPopup.ActionItem {
+                Text="拒绝这批",Glyph="cancel",Danger=true,Invoke=delegate{if(SelectedRecord==record&&CanRejectFiles(record))RejectFilesRequested(record);}
             });
             if(record.HasAttachments||record.GetLocalFiles().Length>0)actions.Add(new MessageActionPopup.ActionItem {
                 Text="文件操作",Glyph="file",Invoke=delegate{if(SelectedRecord==record){prepareContextMenu();ContextMenuStrip.Show(this,pressedAt);}}
@@ -491,6 +508,7 @@ namespace FeiqLight
             ChatRecord current = records.FirstOrDefault(r => r.PeerId == record.PeerId && r.Packet == record.Packet && r.Outgoing == record.Outgoing);
             if (current == null) return;
             current.State = record.State; current.LocalFiles = record.LocalFiles; current.Transfers = record.Transfers;
+            current.Text=record.Text;current.HasAttachments=record.HasAttachments;current.AttachmentNames=record.AttachmentNames;current.DeletedAttachmentIds=record.DeletedAttachmentIds;
             bool bottom = AtBottom(Dp(55)); Tuple<ChatRecord,int> anchor = bottom ? null : TopAnchor();
             Arrange(); if (bottom) JumpTo(AutoScrollMinSize.Height); else Restore(anchor); Invalidate();
         }

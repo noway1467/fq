@@ -204,6 +204,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
     private Button deleteSelectedMessages;
     private Button deleteSelectedFiles;
     private Integer themeScrollPosition;
+    private final HistoryStorageUi historyStorageUi=new HistoryStorageUi(this);
     private final ServiceConnection connection=new ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name,IBinder binder) {
             service=((ChatService.LocalBinder)binder).service(); if(visible) service.observe(MainActivity.this);
@@ -219,6 +220,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
     };
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        historyStorageUi.restore(state);
         drafts=new DraftStore(this); receivedStorage=new ReceivedStorage(this); media=new MediaPreview(this);
         if(state!=null) {
             selected=state.getString("peer","");
@@ -292,6 +294,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         super.onDestroy();
     }
     @Override protected void onSaveInstanceState(Bundle state) {
+        historyStorageUi.save(state);
         saveDraft();
         state.putString("peer",selected);
         state.putString("picker",pickerPeer);
@@ -1639,8 +1642,15 @@ public final class MainActivity extends Activity implements ChatService.Observer
             service.setReply(source.id(),message);updateReplyBar();
             if(editor!=null)editor.requestFocus();
         }));
-        actions.add(new MessageActionPopup.ActionItem("删除",source!=null&&service!=null,true,()->{
-            if(selected.equals(source.id())&&generation==editorGeneration)requestDeleteMessages(Collections.singletonList(message));
+        actions.add(new MessageActionPopup.ActionItem(fileId==null?"删除消息":"删除记录",source!=null&&service!=null,true,()->{
+            if(!selected.equals(source.id())||generation!=editorGeneration||service==null)return;
+            if(fileId==null)requestDeleteMessages(Collections.singletonList(message));
+            else {
+                Protocol.Attachment file=message.files.stream().filter(item->item.id==fileId).findFirst().orElseThrow();ChatService current=service;
+                confirm("删除此附件记录？",file.name+"\n将停止此附件尚未完成的传输并移除记录。同批其他附件、正文和本机文件保留。","删除记录",()->{
+                    if(service==current&&selected.equals(source.id())&&generation==editorGeneration)current.deleteAttachmentRecord(source,message,fileId);
+                });
+            }
         }));
         boolean savedFiles=!message.outgoing&&source!=null&&message.files.stream().anyMatch(file->(fileId==null||file.id==fileId)&&chatFiles.get(ChatService.fileKey(source.id(),message.number,file.id,false))!=null);
         if(savedFiles)actions.add(new MessageActionPopup.ActionItem("删除文件",service!=null,true,()->{
@@ -1653,12 +1663,15 @@ public final class MainActivity extends Activity implements ChatService.Observer
         }));
         actions.add(new MessageActionPopup.ActionItem("多选",source!=null,false,()->{if(selected.equals(source.id())&&generation==editorGeneration)beginMessageSelection(message);}));
         if(!message.outgoing&&source!=null&&service!=null&&message.files.stream().anyMatch(file->{
+            if(fileId!=null&&file.id!=fileId)return false;
             String key=ChatService.fileKey(source.id(),message.number,file.id,false);
             ChatService.FileProgress progress=service.progress(source.id(),message.number,file.id,false);
             String state=progress==null?message.state:progress.state;
-            return chatFiles.get(key)==null&&!Arrays.asList("已保存","本机文件已删除","已拒绝","对方已取消发送").contains(state);
-        }))actions.add(new MessageActionPopup.ActionItem("拒绝接收",true,true,()->{
-            if(service!=null&&selected.equals(source.id())&&generation==editorGeneration)requestRejectFiles(source,message.number);
+            return chatFiles.get(key)==null&&!Arrays.asList("已保存","本机文件已删除","已拒绝","对方已取消发送","已导入记录").contains(state);
+        }))actions.add(new MessageActionPopup.ActionItem(fileId==null?"拒绝这批":"拒绝此文件",true,true,()->{
+            if(service==null||!selected.equals(source.id())||generation!=editorGeneration)return;
+            if(fileId==null)requestRejectFiles(source,message.number);
+            else requestRejectFile(source,message.number,message.files.stream().filter(file->file.id==fileId).findFirst().orElseThrow());
         }));
         if(message.outgoing&&source!=null&&service!=null&&(fileId==null?service.canCancelOutgoing(source.id(),message.number):service.canCancelOutgoingFile(source.id(),message.number,fileId)))
             actions.add(new MessageActionPopup.ActionItem("取消发送",true,true,()->{
@@ -2283,12 +2296,12 @@ public final class MainActivity extends Activity implements ChatService.Observer
         }
         if(progress!=null)return progress.state;
         if(item.message.state!=null&&(item.message.state.equals("对方已取消发送")||item.message.state.equals("已拒绝")||
-                item.message.state.equals("已取消发送")))return item.message.state;
+                item.message.state.equals("已取消发送")||item.message.state.equals("已导入记录")))return item.message.state;
         return item.message.outgoing?"等待对方接收":"待接收";
     }
     static boolean taskComplete(String state) { return state.equals("已保存")||state.equals("对方已校验保存"); }
     static boolean taskEnded(String state) {
-        return taskComplete(state)||state.contains("已拒绝")||state.contains("已取消发送")||state.equals("本机文件已删除")||state.equals(ReceivedStorage.UNAVAILABLE);
+        return taskComplete(state)||state.contains("已拒绝")||state.contains("已取消发送")||state.equals("本机文件已删除")||state.equals(ReceivedStorage.UNAVAILABLE)||state.equals("已导入记录");
     }
     static boolean taskActive(String state) {
         return TransferStage.active(state)&&!taskEnded(state);
@@ -2365,6 +2378,10 @@ public final class MainActivity extends Activity implements ChatService.Observer
     void requestRejectFiles(LanNode.Peer peer,long packet) {
         ChatService source=service;if(source==null)return;
         confirm("拒绝这批文件？","将拒绝该消息中未接收的文件并清理断点；已保存的文件保留。","拒绝这批文件",()->{if(service==source)source.reject(peer,packet);});
+    }
+    void requestRejectFile(LanNode.Peer peer,long packet,Protocol.Attachment file) {
+        ChatService source=service;if(source==null)return;
+        confirm("拒绝此文件？",file.name+"\n将拒绝此文件并清理它的接收断点，同批其他文件和聊天记录保留。","拒绝此文件",()->{if(service==source)source.reject(peer,packet,file.id);});
     }
     void requestCancelOutgoingTask(ChatStore.FileTask item) {
         requestCancelOutgoingFile(item.peer,item.message,item.file.id,this::loadTaskRows);
@@ -2458,7 +2475,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
                 if(progress!=null&&progress.percent>0||state.equals("已暂停"))fileAction(content,actions,"取消接收并清理断点",
                         ()->requestCancelFile(item));
             }
-            fileAction(content,actions,"拒绝这批文件",()->requestRejectFiles(contact.peer,item.message.number));
+            fileAction(content,actions,"拒绝此文件",()->requestRejectFile(contact.peer,item.message.number,item.file));
             fileAction(content,actions,"继续当前列表中的接收",this::continueCurrentReceives);
         }
         if(item.message.outgoing&&service.canCancelOutgoing(item.peer,item.message.number)) {
@@ -3309,7 +3326,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         EditText batchLimit=formField(box,"单批文件上限（100–50000）",Integer.toString(SendFiles.batchLimit(this)));
         EditText pendingLimit=formField(box,"待处理文件上限（已完成不计，100–50000）",Integer.toString(SendFiles.limit(prefs,"pending_file_limit",10000)));
         EditText concurrentLimit=formField(box,"同时接收文件数（1–6）",Integer.toString(ChatService.concurrentReceiveLimit(prefs)));
-        concurrentLimit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);box.addView(text("大小文件共用额度；调小后，正在接收的文件继续完成。",12,MUTED),settingSpacing(0,8));
+        concurrentLimit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         batchLimit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);pendingLimit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         Switch automatic=settingSwitch("自动接收文件",receivedStorage.automatic());
         automatic.setContentDescription("自动接收文件");
@@ -3317,7 +3334,6 @@ public final class MainActivity extends Activity implements ChatService.Observer
         Switch autoRetry=settingSwitch("断网/重启自动重试收发",receivedStorage.autoRetry());
         autoRetry.setContentDescription("自动重试收发");
         box.addView(autoRetry,new LinearLayout.LayoutParams(-1,-2));
-        box.addView(text("开启或恢复连接时，补发历史未确认消息并续传文件。",12,MUTED),settingSpacing(0,8));
         folderLabel=text(receivedStorage.folderLabel(),13,MUTED);
         folderLabel.setPadding(0,dp(10),0,dp(10));
         folderLabel.setContentDescription("文件保存目录");
@@ -3505,6 +3521,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         }catch(ActivityNotFoundException e){error("系统没有可用的图片选择器");}
         });
         settingHeading(box,"存储管理");
+        Button historyStorage=button("聊天记录保存、导入与导出",false);box.addView(historyStorage,settingSpacing(8,8));historyStorage.setOnClickListener(v->historyStorageUi.show());
         LinearLayout clearRow=row();
         Button clear=button("清理已接收文件",false); Button clearOffers=button("清理发送缓存",false);
         LinearLayout.LayoutParams clrP=weight();
@@ -3978,7 +3995,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         if(window!=null){window.setLayout(-1,-2);SystemBars.applyOverlay(window,DARK);}
         return dialog;
     }
-    private Dialog sheet(String name,View content,String action,java.util.function.Consumer<Dialog> handler) {
+    Dialog sheet(String name,View content,String action,java.util.function.Consumer<Dialog> handler) {
         fileClick++;
         if(name.equals("设置"))return settingsPanel(content,handler);
         finishSelection();
@@ -4153,7 +4170,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         String key=ChatService.fileKey(peer.id(),packet,file.id,false);
         if(progress==null)progress=chatFileProgress.get(key);
         String state=progress==null?"":progress.state;
-        if(state.equals("已拒绝")||state.equals("对方已取消发送")||taskActive(state))return null;
+        if(state.equals("已拒绝")||state.equals("对方已取消发送")||state.equals("已导入记录")||taskActive(state))return null;
         if(state.equals("本机文件已删除")||state.equals("已保存"))return "重新接收";
         return state.equals("已暂停")||state.contains("续传")||state.contains("中断")?"继续接收":"接收";
     }
@@ -4181,7 +4198,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         } else if(accept!=null) {
             ChatService source=service;
             fileAction(options,dialog,accept.equals("接收")?"接收文件":accept,()->{if(service==source&&receiveAction(peer,packet,file)!=null)source.receive(peer,packet,file);});
-            if(!accept.equals("重新接收"))fileAction(options,dialog,"拒绝这批文件",()->{if(service==source&&receiveAction(peer,packet,file)!=null)source.reject(peer,packet);});
+            if(!accept.equals("重新接收"))fileAction(options,dialog,"拒绝此文件",()->{if(service==source&&receiveAction(peer,packet,file)!=null)requestRejectFile(peer,packet,file);});
         } else {ChatService.FileProgress state=service.progress(peer.id(),packet,file.id,false);if(state==null)state=chatFileProgress.get(ChatService.fileKey(peer.id(),packet,file.id,false));options.addView(text(state==null?"文件邀请已结束":state.state,14,MUTED));}
         fileAction(options,dialog,"复制文件名",()->copyText("文件名",file.name));
         });
@@ -4249,7 +4266,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         LinearLayout.LayoutParams infoParams=new LinearLayout.LayoutParams(-1,-2);infoParams.bottomMargin=dp(14);
         content.addView(infoRow,infoParams);
         LinearLayout actions=row();
-        Button reject=button("拒绝这批文件",false);
+        Button reject=button("拒绝此文件",false);
         reject.setTextColor(0xffd24e54);
         GradientDrawable rejectBg=shape(PALE,CONTROL_RADIUS);rejectBg.setStroke(dp(1),LINE);
         reject.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(BUBBLE),rejectBg,null));
@@ -4258,7 +4275,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         if(!action.equals("重新接收"))actions.addView(reject,left);actions.addView(accept,weight());
         content.addView(actions);
         Dialog dialog=sheet("接收文件",content,null,null);
-        reject.setOnClickListener(v->{dialog.dismiss();if(service!=null&&service==source&&page==editorGeneration&&action.equals(receiveAction(peer,packet,file)))service.reject(peer,packet);});
+        reject.setOnClickListener(v->{dialog.dismiss();if(service!=null&&service==source&&page==editorGeneration&&action.equals(receiveAction(peer,packet,file)))service.reject(peer,packet,file.id);});
         accept.setOnClickListener(v->{dialog.dismiss();if(service!=null&&service==source&&page==editorGeneration&&action.equals(receiveAction(peer,packet,file)))service.receive(peer,packet,file);});
     }
     private void chooseFolder() {
@@ -4291,6 +4308,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
     }
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
+        if(historyStorageUi.result(request,result,data))return;
         if(request==49){if(result==RESULT_OK&&data!=null&&service!=null)service.pairCode(data.getStringExtra(QrScanActivity.EXTRA_TEXT));return;}
         if(request==25&&(result!=RESULT_OK||data==null||data.getData()==null)){avatarImageRequest=null;return;}
         if(result!=RESULT_OK||data==null) return;

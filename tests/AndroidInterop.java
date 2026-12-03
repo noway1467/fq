@@ -14,6 +14,10 @@ public final class AndroidInterop {
     public static void main(String[] args) throws Exception {
         java.util.concurrent.atomic.AtomicReference<Runnable> cancelAction=new java.util.concurrent.atomic.AtomicReference<>();
         int port=Integer.parseInt(args[0]), windows=Integer.parseInt(args[1]); Path root=Paths.get(args[2]);
+        byte[] history=HistoryCipher.decode(Files.readAllBytes(root.resolve("windows-history.fqh")));
+        String historyText=new String(history,java.nio.charset.StandardCharsets.UTF_8);
+        if(!historyText.contains("跨端压缩加密")||!historyText.contains("English"))throw new AssertionError("Windows→Android 加密历史不兼容");
+        Files.write(root.resolve("android-history.fqh"),HistoryCipher.encode(history));
         BlockingQueue<LanNode.Message> incoming=new LinkedBlockingQueue<>(), updates=new LinkedBlockingQueue<>();
         java.util.concurrent.atomic.AtomicBoolean outgoingRate=new java.util.concurrent.atomic.AtomicBoolean(),incomingRate=new java.util.concurrent.atomic.AtomicBoolean();
         LanNode.Listener listener=new LanNode.Listener() {
@@ -118,12 +122,15 @@ public final class AndroidInterop {
             peer.endpoint=original;node.sendMessage(peer,"REQUEST_REJECT_CONTROL",Collections.emptyList());LanNode.Message refused=incoming.poll(8,TimeUnit.SECONDS);
             if(refused==null||!refused.text.equals("REJECT_CONTROL"))throw new AssertionError("拒收邀请未到达");
             File retained=root.resolve("retained-control.bin").toFile();node.receiveFile(peer,refused.number,refused.files.get(0),retained,new LanNode.Transfer(),null);
-            node.sendMessage(peer,"REJECT_CONTROL_START",Collections.emptyList());peer.endpoint=new java.net.InetSocketAddress("127.0.0.1",1);node.reject(peer,refused.number);
+            node.sendMessage(peer,"REJECT_CONTROL_START",Collections.emptyList());peer.endpoint=new java.net.InetSocketAddress("127.0.0.1",1);node.reject(peer,refused.number,refused.files.get(1).id);
             waitFor(()->Files.exists(root.resolve("reject-control-ok")),"Android拒收未经Windows S同步到达");
             if(!retained.isFile())throw new AssertionError("拒收破坏同批已保存项");
-            peer.endpoint=original;LanNode.Message outbound=node.sendMessage(peer,"ANDROID_REJECT_CONTROL",Collections.singletonList(source));LanNode.Peer outgoingPeer=peer;
+            peer.endpoint=original;File sibling=root.resolve("single-reject-sibling.bin").toFile();node.receiveFile(peer,refused.number,refused.files.get(2),sibling,new LanNode.Transfer(),null);
+            if(!Arrays.equals(hash(source),hash(sibling)))throw new AssertionError("Android 单件拒收后同批文件下载错误");
+            LanNode.Message outbound=node.sendMessage(peer,"ANDROID_REJECT_CONTROL",Arrays.asList(source,source));LanNode.Peer outgoingPeer=peer;
             Thread.sleep(150);sync(node,peer);waitFor(()->!node.offering(outgoingPeer.id(),outbound.number,0),"Windows拒收未经Android S同步到达");
-            System.out.println("CONTROL_SYNC_INTEROP PASS: Windows取消、Android拒收保留已保存项、Windows拒收均经反方向S同步到达");
+            LanNode.Message kept=incoming.poll(10,TimeUnit.SECONDS);if(kept==null||!kept.text.equals("SINGLE_REJECT_RETAINED"))throw new AssertionError("Windows 单件拒收后同批文件下载失败");
+            System.out.println("CONTROL_SYNC_INTEROP PASS: Windows取消、双向逐文件拒收经反方向S同步到达，其他附件继续下载且SHA-256一致");
             peer.endpoint=original;
             node.sendMessage(peer,"ANDROID_COMPLETE",Collections.emptyList());
             LanNode.Message done=incoming.poll(10,TimeUnit.SECONDS); if(done==null||!done.text.equals("WINDOWS_COMPLETE")) throw new AssertionError("Android→Windows 文件验证未完成");

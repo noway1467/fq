@@ -26,11 +26,13 @@ public class ShizukuClipboardTest {
         static boolean running=true,authorized=true;
         static int binds,unbinds;
         static ServiceConnection connection;
+        static Shizuku.OnBinderReceivedListener received;
+        static Shizuku.OnBinderDeadListener dead;
         @Implementation protected static boolean pingBinder(){return running;}
         @Implementation protected static int getVersion(){return 13;}
         @Implementation protected static int checkSelfPermission(){return authorized?PackageManager.PERMISSION_GRANTED:PackageManager.PERMISSION_DENIED;}
-        @Implementation protected static void addBinderReceivedListener(Shizuku.OnBinderReceivedListener listener,Handler handler){}
-        @Implementation protected static void addBinderDeadListener(Shizuku.OnBinderDeadListener listener,Handler handler){}
+        @Implementation protected static void addBinderReceivedListener(Shizuku.OnBinderReceivedListener listener,Handler handler){received=listener;}
+        @Implementation protected static void addBinderDeadListener(Shizuku.OnBinderDeadListener listener,Handler handler){dead=listener;}
         @Implementation protected static boolean removeBinderReceivedListener(Shizuku.OnBinderReceivedListener listener){return true;}
         @Implementation protected static boolean removeBinderDeadListener(Shizuku.OnBinderDeadListener listener){return true;}
         @Implementation protected static void bindUserService(Shizuku.UserServiceArgs args,ServiceConnection value){binds++;connection=value;}
@@ -63,25 +65,27 @@ public class ShizukuClipboardTest {
         ShizukuApi.connection.onServiceConnected(new ComponentName(service,ClipboardUserService.class),reader);
         await(()->!service.shizukuClipboard.status().contains("正在连接"));
     }
-    @Test public void timeoutAndStartupFailureStopUntilExplicitRetry()throws Exception {
+    @Test public void timeoutsReconnectWithBackoffAndInitializationErrorsRemainVisible()throws Exception {
         service.shizukuClipboard.setEnabled(true);assertEquals(1,ShizukuApi.binds);
-        tick(17000);assertTrue(service.shizukuClipboard.status().contains("超时"));
-        tick(30000);assertEquals(1,ShizukuApi.binds);
-        service.shizukuClipboard.requestPermission();assertEquals(2,ShizukuApi.binds);
+        tick(15500);assertTrue(service.shizukuClipboard.status().contains("超时"));assertTrue(service.shizukuClipboard.status().contains("自动重连"));
+        tick(1000);assertEquals(1,ShizukuApi.binds);tick(1000);assertEquals(2,ShizukuApi.binds);
+        tick(15500);assertTrue(service.shizukuClipboard.status().contains("超时"));
+        tick(1500);assertEquals(2,ShizukuApi.binds);tick(1500);assertEquals(3,ShizukuApi.binds);
         Reader failed=new Reader();failed.problem="后台读取初始化失败（测试）";connect(failed);
         assertEquals(failed.problem,service.shizukuClipboard.status());assertEquals(0,failed.reads);
-        tick(30000);assertEquals(2,ShizukuApi.binds);
+        tick(30000);assertEquals(3,ShizukuApi.binds);
         service.shizukuClipboard.requestPermission();connect(new Reader());assertTrue(service.shizukuClipboard.status().startsWith("已授权"));
     }
-    @Test public void disconnectAndOldCallbacksCannotReplaceRetriedConnection()throws Exception {
+    @Test public void disconnectAutomaticallyReconnectsAndOldCallbacksCannotReplaceCurrentConnection()throws Exception {
         service.shizukuClipboard.setEnabled(true);ServiceConnection old=ShizukuApi.connection;connect(new Reader());
-        old.onServiceDisconnected(null);assertTrue(service.shizukuClipboard.status().contains("已停止"));
-        tick(30000);assertEquals(1,ShizukuApi.binds);
-        service.shizukuClipboard.requestPermission();Reader current=new Reader();connect(current);
+        old.onServiceDisconnected(null);assertTrue(service.shizukuClipboard.status().contains("正在自动重连"));
+        tick(1000);assertEquals("断开后立即重连应等待退避",1,ShizukuApi.binds);
+        tick(1500);assertEquals(2,ShizukuApi.binds);Reader current=new Reader();connect(current);
         old.onServiceDisconnected(null);old.onServiceConnected(null,new Reader());
         assertTrue(service.shizukuClipboard.status().startsWith("已授权"));assertEquals(2,ShizukuApi.binds);
         service.shizukuClipboard.setEnabled(false);ShizukuApi.connection.onServiceConnected(null,new Reader());
         tick(2000);assertTrue(service.shizukuClipboard.status().startsWith("已关闭"));assertEquals(2,ShizukuApi.binds);
+        ShizukuApi.connection=null;
     }
     @Test public void revokedPermissionAndNetworkSuspendDiscardPendingRead()throws Exception {
         CountDownLatch started=new CountDownLatch(1),finish=new CountDownLatch(1);
@@ -91,6 +95,22 @@ public class ShizukuClipboardTest {
         finish.countDown();tick(1000);Thread.sleep(50);tick(1000);
         assertEquals(revision,service.clipboardSync.revision());assertTrue(service.shizukuClipboard.status().contains("等待 Shizuku 授权"));
         ShizukuApi.authorized=true;tick(1000);connect(new Reader());assertEquals(2,ShizukuApi.binds);
+    }
+    @Test public void binderDeathRestoresAutomaticallyAndManualDisconnectStopsRebinding()throws Exception {
+        service.shizukuClipboard.setEnabled(true);connect(new Reader());
+        ShizukuApi.running=false;ShizukuApi.dead.onBinderDead();tick(30000);assertEquals(1,ShizukuApi.binds);
+        assertTrue(service.shizukuClipboard.status().contains("等待 Shizuku"));
+        ShizukuApi.running=true;ShizukuApi.received.onBinderReceived();assertEquals(2,ShizukuApi.binds);connect(new Reader());
+        ShizukuApi.connection.onServiceDisconnected(null);service.disconnecting=true;tick(30000);assertEquals(2,ShizukuApi.binds);
+        service.disconnecting=false;tick(1000);assertEquals(3,ShizukuApi.binds);connect(new Reader());
+        ShizukuApi.connection.onServiceDisconnected(null);service.shizukuClipboard.setEnabled(false);tick(30000);assertEquals(3,ShizukuApi.binds);
+    }
+    @Test public void deadReaderReconnectsAndDoesNotReuseFailedBinder()throws Exception {
+        Reader failing=new Reader(){@Override public String readText()throws RemoteException {reads++;throw new DeadObjectException();}};
+        service.shizukuClipboard.setEnabled(true);connect(failing);tick(1000);
+        await(()->service.shizukuClipboard.status().contains("自动重连"));
+        tick(2500);assertEquals(2,ShizukuApi.binds);connect(new Reader());
+        assertTrue(service.shizukuClipboard.status().startsWith("已授权"));assertEquals(1,failing.reads);
     }
     @Test public void platformManagerPreservesCallerRestrictionAndTextLimit()throws Exception {
         int owner=11000;ShadowProcess.setUid(2000);ShadowBinder.setCallingUid(owner);

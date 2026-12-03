@@ -57,7 +57,7 @@ namespace FeiqLight
                 pendingReleases.Add(key,item);target=ReleaseTarget(item,true);
             }
             if(target!=null)AttemptRelease(item,target);
-            else if(Char.IsDigit(body[0]))Report("已本地拒收，待网络恢复后自动同步给对方。");
+            else if(Char.IsDigit(body[0])||body.StartsWith("reject:",StringComparison.Ordinal))Report("已本地拒收，待网络恢复后自动同步给对方。");
             Task.Delay(300).ContinueWith(_=>{Peer latest;lock(gate)latest=ReleaseTarget(item,false);if(latest!=null&&!item.Done)ScheduleSync(latest);},TaskScheduler.Default);
         }
         private void RetryReleases()
@@ -82,7 +82,7 @@ namespace FeiqLight
                 try {DeliverRelease(peer,item.Body,item);}
                 catch(Exception error) {
                     if(!(error is IOException||error is SocketException||error is ObjectDisposedException||error is System.Security.Authentication.AuthenticationException||error is AggregateException))throw;
-                    if(item.Attempts==1&&Char.IsDigit(item.Body[0]))Report("已本地拒收，待网络恢复后自动同步给对方。");
+                    if(item.Attempts==1&&(Char.IsDigit(item.Body[0])||item.Body.StartsWith("reject:",StringComparison.Ordinal)))Report("已本地拒收，待网络恢复后自动同步给对方。");
                 }
                 finally {Interlocked.Exchange(ref item.Sending,0);}
             });

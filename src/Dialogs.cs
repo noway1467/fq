@@ -714,7 +714,7 @@ namespace FeiqLight
         private Action refreshPattern, refreshPresets, applyDynamicRoles;
         private Action onThemeChanged;
         public AppSettings Value { get; private set; }
-        public SettingsDialog(AppSettings current, string dataPath, int port, bool startupAvailable = false, bool startupEnabled = false, SettingsPage initialPage = SettingsPage.General, Func<IWin32Window, System.Threading.Tasks.Task> cleanReceived = null, Func<Keys, string> applyHotkey = null, Func<System.Threading.Tasks.Task<HistoryCompactionResult>> compactHistory=null)
+        public SettingsDialog(AppSettings current, string dataPath, int port, bool startupAvailable = false, bool startupEnabled = false, SettingsPage initialPage = SettingsPage.General, Func<IWin32Window, System.Threading.Tasks.Task> cleanReceived = null, Func<Keys, string> applyHotkey = null, Func<System.Threading.Tasks.Task<HistoryCompactionResult>> compactHistory=null,Action<IWin32Window> manageHistory=null)
         {
             Text = "设置"; ClientSize = new Size(740, 720); ResizeWindow = false; UseUnifiedChrome(Theme.Canvas); MinimumSize = new Size(560, 500); StartPosition = FormStartPosition.CenterParent;
             // 全窗统一使用柔和画布底色：顶栏、侧栏、页标题与操作栏连成一体，设置项承托在卡片上，形成“画布 → 卡片 → 控件”三层。
@@ -765,12 +765,11 @@ namespace FeiqLight
             hotkeyRow.Controls.Add(hotkeyFrame, 0, 0); hotkeyRow.Controls.Add(clearHotkey, 1, 0); body.Controls.Add(hotkeyRow);
             mainHotkeyInput.Enter += delegate { body.ScrollControlIntoView(hotkeyRow); };
             ToggleSwitch auto = new ToggleSwitch { Text = "自动接收文件", AccessibleName = "自动接收文件", Checked = current.AutoReceiveFiles, BackColor = Theme.Surface }; auto.SetBounds(26, 316, 458, 42); body.Controls.Add(auto);
-            ToggleSwitch autoRetry = new ToggleSwitch { Text = "断网/重启自动重试收发", AccessibleName = "自动重试收发", Description = "开启或恢复连接时，补发历史未确认消息并续传文件", Checked = current.AutoRetryTransfers, BackColor = Theme.Surface, Top = 358 }; body.Controls.Add(autoRetry);
+            ToggleSwitch autoRetry = new ToggleSwitch { Text = "断网/重启自动重试收发", AccessibleName = "自动重试收发", Checked = current.AutoRetryTransfers, BackColor = Theme.Surface, Top = 358 }; body.Controls.Add(autoRetry);
             ToggleSwitch autoDrop=new ToggleSwitch {Text="拖入文件自动发送",AccessibleName="拖入文件自动发送",Description="仅发本次拖入文件，不夹带草稿或已排队附件",Checked=current.AutoSendDroppedFiles,BackColor=Theme.Surface};autoDrop.SetBounds(26,520,458,52);body.Controls.Add(autoDrop);
             TextBox batchLimit=Input("单批文件上限（100–50000）",current.BatchFileLimit.ToString(),521,5);
             TextBox pendingLimit=Input("待处理文件上限（100–50000）",current.PendingFileLimit.ToString(),580,5);
             TextBox concurrentLimit=Input("同时接收文件数（1–6）",current.ConcurrentReceiveLimit.ToString(),620,1);
-            Label concurrentHint=Theme.Label("大小文件共用额度；调小后，正在接收的文件继续完成。",Theme.Small,Theme.Muted);concurrentHint.Top=695;concurrentHint.Height=40;concurrentHint.AutoSize=false;body.Controls.Add(concurrentHint);
             TextBox folder = Input("文件保存文件夹", current.ReceiveFolder ?? AppSettings.DefaultReceiveFolder, 404, 240); folder.Parent.Width = 350;
             Button browse = Theme.Button("选择文件夹", delegate
             {
@@ -789,6 +788,7 @@ namespace FeiqLight
             Label cleanHint = Theme.Label("仅清理飞Q登记的接收文件（含以前目录）；保留其他文件。", Theme.Small, Theme.Muted);
             cleanHint.Top = 741; cleanHint.Height = 54; cleanHint.AutoSize = false; body.Controls.Add(cleanHint);
             Button compactButton=Theme.Button("整理聊天记录索引",null,false);compactButton.Top=820;compactButton.Height=40;compactButton.Enabled=compactHistory!=null;StyleAction(compactButton);body.Controls.Add(compactButton);
+            Button historyButton=Theme.Button("聊天记录保存、导入与导出",delegate{if(manageHistory!=null)manageHistory(this);},false);historyButton.Top=821;historyButton.Height=40;historyButton.Enabled=manageHistory!=null;StyleAction(historyButton);body.Controls.Add(historyButton);
             compactButton.Click+=async delegate {
                 compactButton.Enabled=false;
                 try {
@@ -975,7 +975,7 @@ namespace FeiqLight
                         Label heading = Theme.Label(section, Theme.Section, Theme.Muted); heading.Height = 22; heading.Margin = new Padding(4, layout.Controls.Count>0?22:2, 4, 8); layout.Controls.Add(heading);
                         layout.Cards.Add(new System.Collections.Generic.List<Control>());
                     }
-                    if(field is Label && field != info && field != cleanHint && field != portHint && field != concurrentHint) field.Height=20;
+                    if(field is Label && field != info && field != cleanHint && field != portHint) field.Height=20;
                     if(field is ToggleSwitch) field.Height=((ToggleSwitch)field).PreferredHeightFor(458);
                     field.Margin = new Padding(cardInset, 0, cardInset, field is Label ? 2 : 6);
                     // 描边输入框四周含聚焦光晕：外边距扣掉光晕宽度，可见外框与标签文字、按钮左右对齐，上下间距与其它设置项一致。
@@ -984,7 +984,7 @@ namespace FeiqLight
                     // 主题色按钮各自带 3 像素外边距，整组外扩同样宽度，按钮外缘与下方预览、预设对齐。
                     else if (field == accent) field.Margin = new Padding(cardInset - 3, 2, cardInset - 3, 6);
                     // 直接放在页面里的圆角按钮会用页面底色清角；套一层卡片色容器，圆角外露出的是卡片而不是页面底色。
-                    if (field == clearReceived || field == compactButton) { Panel holder = new Panel { Height = field.Height, Margin = field.Margin, BackColor = Theme.Surface }; field.Dock = DockStyle.Fill; field.Margin = Padding.Empty; holder.Controls.Add(field); row = holder; }
+                    if (field == clearReceived || field == compactButton || field==historyButton) { Panel holder = new Panel { Height = field.Height, Margin = field.Margin, BackColor = Theme.Surface }; field.Dock = DockStyle.Fill; field.Margin = Padding.Empty; holder.Controls.Add(field); row = holder; }
                 }
                 layout.Controls.Add(row); layout.Cards[layout.Cards.Count - 1].Add(row);
             }
@@ -1027,7 +1027,7 @@ namespace FeiqLight
                         field.Width = width;
                         ToggleSwitch toggle = field as ToggleSwitch;
                         if(toggle != null) field.Height = toggle.PreferredHeightFor(width);
-                        else if(field == info || field == cleanHint || field == portHint || field == concurrentHint)
+                        else if(field == info || field == cleanHint || field == portHint)
                             field.Height = TextRenderer.MeasureText(field.Text, field.Font, new Size(width, Int32.MaxValue), TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix).Height + 4;
                     }
                     layout.ResumeLayout(true);

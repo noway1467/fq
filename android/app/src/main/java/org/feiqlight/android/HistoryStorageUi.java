@@ -1,0 +1,84 @@
+package org.feiqlight.android;
+
+import android.app.*;
+import android.content.*;
+import android.net.Uri;
+import android.os.Bundle;
+import android.view.*;
+import android.widget.*;
+import org.json.*;
+import org.feiqlight.android.core.*;
+import java.io.*;
+import java.util.*;
+import java.util.function.Consumer;
+
+final class HistoryStorageUi {
+    static final int EXPORT=61,IMPORT=62,DIRECTORY=63;
+    private final MainActivity host;
+    private ArrayList<String> exportIds;
+    private TextView location,status;
+    private boolean busy;
+    HistoryStorageUi(MainActivity host){this.host=host;}
+    void save(Bundle state){if(exportIds!=null)state.putStringArrayList("history_export_ids",exportIds);}
+    void restore(Bundle state){if(state!=null)exportIds=state.getStringArrayList("history_export_ids");}
+    private boolean current(ChatService service){return !host.isFinishing()&&!host.isDestroyed()&&host.service==service;}
+    private void result(String text){if(status!=null)status.setText(text);host.error(text);}
+    void show() {
+        ChatService service=host.service;if(service==null){host.error("连接服务尚未就绪");return;}
+        LinearLayout box=host.column();location=host.text(service.historyMirror.location().isEmpty()?"应用内保存":Uri.decode(service.historyMirror.location()),13,host.MUTED);box.addView(location);
+        box.addView(host.text("所选文件夹自动保存加密副本，迁移后原副本保留。",13,host.MUTED));
+        Button choose=host.button("选择保存文件夹并迁移",false),reset=host.button("使用应用内保存",false),export=host.button("导出聊天记录",true),importButton=host.button("导入聊天记录",false);
+        for(Button button:new Button[]{choose,reset,export,importButton}){LinearLayout.LayoutParams slot=new LinearLayout.LayoutParams(-1,-2);slot.topMargin=host.dp(10);box.addView(button,slot);}
+        box.addView(host.text("备份包含文字和附件记录，附件文件需另行保存。",12,host.MUTED));
+        status=host.text(service.historyMirror.status(),13,host.MUTED);status.setContentDescription("聊天记录操作结果");box.addView(status);
+        host.sheet("聊天记录管理",box,null,null);
+        choose.setOnClickListener(v->launch(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION|Intent.FLAG_GRANT_PREFIX_URI_PERMISSION),DIRECTORY));
+        reset.setOnClickListener(v->{if(busy)return;busy=true;service.historyMirror.useInternal(text->{busy=false;if(current(service)){location.setText(service.historyMirror.location().isEmpty()?"应用内保存":Uri.decode(service.historyMirror.location()));result(text);}});});
+        export.setOnClickListener(v->load(()->{
+            JSONArray contacts=new JSONArray();try(ChatStore store=new ChatStore(host)){for(ChatStore.Conversation item:store.backupConversations())contacts.put(HistoryArchive.contact(item).put("messages",new JSONArray()));}return contacts;
+        },contacts->select(contacts,false,selected->{exportIds=new ArrayList<>(selected);launch(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/octet-stream").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"飞Q聊天记录-"+System.currentTimeMillis()+".fqh"),EXPORT);})));
+        importButton.setOnClickListener(v->launch(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),IMPORT));
+    }
+    private void launch(Intent intent,int request){if(busy){host.error("正在处理聊天记录，请稍候");return;}try{host.startActivityForResult(intent,request);}catch(ActivityNotFoundException error){result("系统没有可用的文件选择器");}}
+    private <T> void load(java.util.concurrent.Callable<T> action,Consumer<T> ready) {
+        ChatService source=host.service;if(source==null||busy)return;busy=true;if(status!=null)status.setText("正在处理…");
+        try{source.archive.execute(()->{try{T value=action.call();source.main.post(()->{busy=false;if(current(source))ready.accept(value);});}catch(Exception error){source.main.post(()->{busy=false;if(current(source))result("操作未完成："+error.getMessage());});}});}catch(java.util.concurrent.RejectedExecutionException stopped){busy=false;result("服务已停止，请重新打开聊天记录管理");}
+    }
+    void select(JSONArray contacts,boolean importing,Consumer<Set<String>> accept) {
+        LinearLayout box=host.column();TextView count=host.text("",13,host.MUTED);box.addView(count);
+        LinearLayout tools=host.row();Button all=host.button("全选",false),none=host.button("全不选",false);tools.addView(all);LinearLayout.LayoutParams gap=new LinearLayout.LayoutParams(-2,-2);gap.leftMargin=host.dp(8);tools.addView(none,gap);box.addView(tools);
+        ListView rows=new ListView(host);rows.setDividerHeight(0);box.addView(rows,new LinearLayout.LayoutParams(-1,host.dp(Math.min(360,Math.max(64,contacts.length()*64)))));
+        Set<String> selected=new LinkedHashSet<>();List<String> ids=new ArrayList<>(),names=new ArrayList<>(),avatars=new ArrayList<>();
+        try {for(int i=0;i<contacts.length();i++) {
+            JSONObject contact=contacts.getJSONObject(i);String id=contact.getString("id"),name=HistoryArchive.string(contact,"note");if(name.isEmpty())name=HistoryArchive.string(contact,"name");
+            ids.add(id);names.add(name+(importing?" · "+contact.getJSONArray("messages").length()+" 条":""));avatars.add(HistoryArchive.string(contact,"avatar"));selected.add(id);
+        }}catch(JSONException error){result("备份联系人无效");return;}
+        BaseAdapter adapter=new BaseAdapter(){
+            public int getCount(){return ids.size();}public Object getItem(int position){return ids.get(position);}public long getItemId(int position){return position;}
+            public View getView(int position,View recycled,ViewGroup parent){
+                LinearLayout row;if(recycled instanceof LinearLayout)row=(LinearLayout)recycled;else {
+                    row=host.row();row.setGravity(Gravity.CENTER_VERTICAL);row.setPadding(0,host.dp(6),0,host.dp(6));TextView face=host.text("",18,host.INK);row.addView(face,new LinearLayout.LayoutParams(host.dp(44),host.dp(44)));
+                    CheckBox check=new CheckBox(host);check.setTextColor(host.INK);check.setButtonTintList(android.content.res.ColorStateList.valueOf(host.BLUE));check.setTextSize(15);check.setMinHeight(host.dp(48));LinearLayout.LayoutParams slot=new LinearLayout.LayoutParams(0,-2,1);slot.leftMargin=host.dp(12);row.addView(check,slot);
+                }
+                String id=ids.get(position),name=names.get(position);TextView face=(TextView)row.getChildAt(0);host.bindAvatar(face,id,name,false,avatars.get(position));CheckBox check=(CheckBox)row.getChildAt(1);
+                check.setOnCheckedChangeListener(null);check.setText(name);check.setChecked(selected.contains(id));check.setContentDescription("选择联系人："+name);
+                check.setOnCheckedChangeListener((button,value)->{if(value)selected.add(id);else selected.remove(id);count.setText("已选 "+selected.size()+" / "+contacts.length());});row.setOnClickListener(v->check.setChecked(!check.isChecked()));return row;
+            }
+        };rows.setAdapter(adapter);
+        if(contacts.length()==0)box.addView(host.text("暂无可选择的联系人",14,host.MUTED));count.setText("已选 "+selected.size()+" / "+contacts.length());
+        all.setOnClickListener(v->{selected.addAll(ids);adapter.notifyDataSetChanged();count.setText("已选 "+selected.size()+" / "+contacts.length());});none.setOnClickListener(v->{selected.clear();adapter.notifyDataSetChanged();count.setText("已选 0 / "+contacts.length());});
+        host.sheet(importing?"选择要导入的联系人":"选择要导出的联系人",box,importing?"导入所选":"导出所选",dialog->{if(selected.isEmpty()){host.error("请至少选择一个联系人");return;}dialog.dismiss();accept.accept(new HashSet<>(selected));});
+    }
+    boolean result(int request,int code,Intent data) {
+        if(request!=EXPORT&&request!=IMPORT&&request!=DIRECTORY)return false;
+        if(code!=Activity.RESULT_OK||data==null||data.getData()==null){if(request==EXPORT)exportIds=null;return true;}
+        Uri uri=data.getData();ChatService source=host.service;if(source==null){host.error("服务已断开，请重新操作");return true;}
+        if(request==DIRECTORY){busy=true;source.historyMirror.migrate(uri,data.getFlags(),text->{busy=false;if(current(source)){if(location!=null)location.setText(source.historyMirror.location().isEmpty()?"应用内保存":Uri.decode(source.historyMirror.location()));result(text);}});return true;}
+        if(request==EXPORT){if(exportIds==null){result("联系人选择已失效，请重新导出");return true;}Set<String> selected=new HashSet<>(exportIds);exportIds=null;
+            load(()->{byte[] bytes;try(ChatStore store=new ChatStore(host)){bytes=HistoryArchive.encode(HistoryArchive.export(store,selected));}try(OutputStream output=host.getContentResolver().openOutputStream(uri,"wt")){if(output==null)throw new IOException("无法创建备份文件");output.write(bytes);output.flush();}return bytes.length;},length->result("已导出 "+selected.size()+" 个联系人 · "+length+" 字节"));return true;
+        }
+        load(()->{try(InputStream input=host.getContentResolver().openInputStream(uri)){return HistoryArchive.decode(HistoryCipher.read(input));}},bundle->{try{select(bundle.getJSONArray("contacts"),true,selected->{
+            busy=true;if(status!=null)status.setText("正在合并记录…");source.queue(()->{try{int added=HistoryArchive.importSelected(source.store,bundle,selected);source.publish();source.historyMirror.changed();source.main.post(()->{busy=false;if(current(source))result("已导入 "+added+" 条记录，重复或已删除记录已跳过");});}catch(Exception error){source.main.post(()->{busy=false;if(current(source))result("导入未完成："+error.getMessage());});}});
+        });}catch(JSONException invalid){result("备份联系人无效");}});return true;
+    }
+}
