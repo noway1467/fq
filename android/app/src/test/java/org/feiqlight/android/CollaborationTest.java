@@ -21,6 +21,15 @@ import static org.junit.Assert.*;
 @Config(sdk=35)
 @org.robolectric.annotation.ConscryptMode(org.robolectric.annotation.ConscryptMode.Mode.OFF)
 public class CollaborationTest {
+    @org.robolectric.annotation.Implements(className="android.app.SharedPreferencesImpl$EditorImpl",isInAndroidSdk=false)
+    public static class FailingCommitEditor extends org.robolectric.shadows.ShadowSharedPreferences.ShadowSharedPreferencesEditorImpl {
+        static int failures;
+        @Override @org.robolectric.annotation.Implementation protected boolean commit(){
+            boolean committed=super.commit();
+            if(failures>0){failures--;return false;}
+            return committed;
+        }
+    }
     private static LanNode.Listener listener(List<LanNode.Message> inbox){return new LanNode.Listener(){
         public void peersChanged(){}public void error(String text){}
         public void message(LanNode.Peer peer,LanNode.Message message,boolean update){if(!update)inbox.add(message);}
@@ -105,6 +114,10 @@ public class CollaborationTest {
             service.observe(observer);
             ClipboardManager clipboard=service.getSystemService(ClipboardManager.class);clipboard.setPrimaryClip(ClipData.newPlainText("test","初始 中文😀"));
             service.clipboardSync.setEnabled(peer,true);waitFor(()->delivered.size()==1);
+            waitFor(()->{try{java.lang.reflect.Field busy=ClipboardSync.class.getDeclaredField("busy");busy.setAccessible(true);return !busy.getBoolean(service.clipboardSync);}catch(ReflectiveOperationException error){throw new AssertionError(error);}});
+            java.lang.reflect.Method poll=ClipboardSync.class.getDeclaredMethod("sendPending");poll.setAccessible(true);
+            peer.online=false;poll.invoke(service.clipboardSync);peer.online=true;poll.invoke(service.clipboardSync);
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));Thread.sleep(150);assertEquals("重连重复发送了已确认内容",1,delivered.size());
             assertTrue(new ClipboardSync(service).enabled(peer));
             clipboard.setPrimaryClip(ClipData.newPlainText("test","本机新文本"));waitFor(()->delivered.size()==2);
             service.remove(observer);
@@ -116,5 +129,20 @@ public class CollaborationTest {
             assertEquals("DISABLED",LanClipboard.push(b,reverse,"关闭后接收"));assertFalse(new ClipboardSync(service).enabled(peer));
             a.security().forget(peer.deviceId);try{service.clipboardSync.setEnabled(peer,true);fail("撤信后仍开启同步");}catch(IOException expected){}
         }finally{service.node=null;controller.destroy();}
+    }
+    @Test @Config(shadows=FailingCommitEditor.class)
+    public void clipboardSyncFailedCommitRestoresAuthorization()throws Exception {
+        ServiceController<ChatService> controller=Robolectric.buildService(ChatService.class).create();ChatService service=controller.get();
+        try {
+            LanNode.Peer peer=new LanNode.Peer(LanNode.endpoint("127.0.0.1:31000"),"peer","host","接收方","");peer.deviceId="a".repeat(32);peer.fingerprint="b".repeat(64);
+            SharedPreferences prefs=service.getSharedPreferences("settings",0);
+            Set<String> original=Collections.singleton(peer.deviceId+"|"+peer.fingerprint);assertTrue(prefs.edit().putStringSet("clipboard_sync_peers",original).commit());
+            for(int failures:new int[]{1,2}) {
+                FailingCommitEditor.failures=failures;
+                IOException error=assertThrows(IOException.class,()->service.clipboardSync.setEnabled(peer,false));
+                assertTrue(error.getMessage().contains("恢复"));assertEquals(original,prefs.getStringSet("clipboard_sync_peers",Collections.emptySet()));assertTrue(service.clipboardSync.enabled(peer));
+            }
+            FailingCommitEditor.failures=0;service.clipboardSync.setEnabled(peer,false);assertFalse(service.clipboardSync.enabled(peer));
+        }finally{FailingCommitEditor.failures=0;controller.destroy();}
     }
 }

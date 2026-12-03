@@ -16,6 +16,7 @@ namespace FeiqLight
         private readonly Action<string> status;
         private readonly Timer timer=new Timer{Interval=650};
         private readonly HashSet<string> attempted=new HashSet<string>();
+        private readonly HashSet<string> delivered=new HashSet<string>();
         private HashSet<string> online=new HashSet<string>();
         private uint sequence;
         private string pending,lastHash;
@@ -41,14 +42,14 @@ namespace FeiqLight
             network.Settings.ClipboardSyncPeers=selected.ToArray();
             try {store.SaveSettings(network.Settings);}
             catch {network.Settings.ClipboardSyncPeers=previous;throw;}
-            revision++;pending=null;attempted.Clear();lastHash=null;
+            revision++;pending=null;attempted.Clear();delivered.Clear();lastHash=null;
             if(enabled)ReadCurrent();
             status(enabled?"已开启与 "+peer.DisplayName+" 的剪贴板同步；对方也须开启同步或允许接收":"已关闭与 "+peer.DisplayName+" 的剪贴板同步");
         }
         internal void Received(string text)
         {
             // 远端写入不能再广播给原设备或第三台设备，避免环路。
-            sequence=GetClipboardSequenceNumber();lastHash=SecureIdentity.Hash(System.Text.Encoding.UTF8.GetBytes(text));pending=null;revision++;attempted.Clear();
+            sequence=GetClipboardSequenceNumber();lastHash=SecureIdentity.Hash(System.Text.Encoding.UTF8.GetBytes(text));pending=null;revision++;attempted.Clear();delivered.Clear();
         }
         private void ReadCurrent()
         {
@@ -58,7 +59,7 @@ namespace FeiqLight
                 sequence=GetClipboardSequenceNumber();
                 string hash=text==null?null:SecureIdentity.Hash(System.Text.Encoding.UTF8.GetBytes(text));
                 if(hash==lastHash)return;
-                lastHash=hash;pending=null;revision++;attempted.Clear();
+                lastHash=hash;pending=null;revision++;attempted.Clear();delivered.Clear();
                 if(String.IsNullOrEmpty(text))return;
                 Protocol.ClipboardText(text);pending=text;expires=DateTime.UtcNow.AddMinutes(1);
             }
@@ -82,12 +83,16 @@ namespace FeiqLight
             busy=true;
             try {
                 foreach(Peer peer in peers) {
-                    string key=peer.DeviceId+"|"+peer.Fingerprint+"|"+epoch;
+                    string recipient=peer.DeviceId+"|"+peer.Fingerprint;
+                    if(delivered.Contains(recipient))continue;
+                    string key=recipient+"|"+epoch;
                     if(!attempted.Add(key))continue;
                     Func<bool> current=()=>!disposed&&revision==version&&epoch==network.TransportEpoch&&DateTime.UtcNow<expires&&network.ClipboardSyncEnabled(peer);
                     if(!current())break;
                     try {
                         string result=await Task.Run(()=>network.PushClipboard(peer,text,current));
+                        // 成功接收不会因切网失效；只重试未确认项，避免旧内容覆盖对端新复制的文本。
+                        if(!disposed&&revision==version&&(result=="OK"||result=="PENDING"))delivered.Add(recipient);
                         if(current()&&result!="OK")status(peer.DisplayName+"："+ClipboardDelivery.ResultText(result));
                     }
                     catch(OperationCanceledException) { }

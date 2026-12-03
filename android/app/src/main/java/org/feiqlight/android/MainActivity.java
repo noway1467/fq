@@ -2012,10 +2012,11 @@ public final class MainActivity extends Activity implements ChatService.Observer
         sync.setContentDescription("剪贴板同步");options.addView(sync,settingSpacing(4,0));
         TextView syncHint=text("双方开启后同步纯文本并保持连接。后台可接收；手机复制后返回飞Q发出。",12,MUTED);
         options.addView(syncHint,settingSpacing(0,8));
+        boolean[] restoringSync={false};
         sync.setOnCheckedChangeListener((view,enabled)->{
-            if(service==null)return;
+            if(service==null||restoringSync[0])return;
             try {service.clipboardSync.setEnabled(c.peer,enabled);}
-            catch(java.io.IOException failure){sync.setChecked(service.clipboardSync.enabled(c.peer));error(failure.getMessage());}
+            catch(java.io.IOException failure){restoringSync[0]=true;try{sync.setChecked(service.clipboardSync.enabled(c.peer));}finally{restoringSync[0]=false;}error(failure.getMessage());}
         });
         fileAction(options,menu,"浏览共享文件",()->openTools(c,false));
         fileAction(options,menu,"控制 Windows 桌面",()->openTools(c,true));

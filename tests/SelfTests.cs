@@ -586,7 +586,9 @@ namespace FeiqLight.Tests
                             using(var stream=a.Security.Client(client,bob.Fingerprint)) {
                                 typeof(LanService).GetMethod("AuthenticateSecureClient",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance).Invoke(a,new object[]{stream,bob.DeviceId,bob.Fingerprint,bob.DisplayName,false,true,false});
                                 SecureIdentity.WriteText(stream,"C\n"+a.Port);SecureIdentity.WriteFrame(stream,invalid);
-                                Assert(SecureIdentity.ReadText(stream,32)=="REJECTED"&&clipboard=="中文😀\n手动","接收端未独立拒绝非法剪贴板帧");
+                                string refusal;
+                                try{refusal=SecureIdentity.ReadText(stream,32);}catch(IOException error){throw new IOException("非法剪贴板帧未返回拒收，长度="+invalid.Length,error);}
+                                Assert(refusal=="REJECTED"&&clipboard=="中文😀\n手动","接收端未独立拒绝非法剪贴板帧");
                             }
                         }
                     }

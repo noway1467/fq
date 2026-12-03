@@ -32,9 +32,13 @@ public final class TransferMilestoneTest {
         assertTrue("等待目标接收状态超时",condition.getAsBoolean());
     }
     private static LanNode.Source source(File file,AtomicBoolean slow) {
+        return source(file,slow,null);
+    }
+    private static LanNode.Source source(File file,AtomicBoolean slow,java.util.function.LongConsumer opened) {
         return new LanNode.Source() {
             public String key(){return file.getAbsolutePath();}public String name(){return "report.pdf";}public long size(){return file.length();}public long modified(){return file.lastModified();}
             public InputStream open(long offset)throws IOException {
+                if(opened!=null)opened.accept(offset);
                 FileInputStream input=new FileInputStream(file);input.skipNBytes(offset);
                 return new FilterInputStream(input){@Override public int read(byte[] bytes,int start,int count)throws IOException {
                     if(slow.get())try{Thread.sleep(8);}catch(InterruptedException error){Thread.currentThread().interrupt();throw new InterruptedIOException("测试来源已取消");}
@@ -48,6 +52,42 @@ public final class TransferMilestoneTest {
         assertEquals(3,ChatService.concurrentReceiveLimit(prefs));
         for(int count:new int[]{1,5,6}){assertTrue(prefs.edit().putInt("concurrent_receive_limit",count).commit());assertEquals(count,ChatService.concurrentReceiveLimit(prefs));prefs.edit().putBoolean("auto_receive",false).commit();assertEquals(count,ChatService.concurrentReceiveLimit(prefs));}
         for(int invalid:new int[]{0,7,-1}){prefs.edit().putInt("concurrent_receive_limit",invalid).commit();assertEquals(3,ChatService.concurrentReceiveLimit(prefs));}
+    }
+    @Test public void connectionAndServiceInterruptionKeepRealPartials()throws Exception {
+        for(String mode:new String[]{"network","network-early","network-queued","disconnect","destroy"}) {
+            ServiceController<ChatService> controller=Robolectric.buildService(ChatService.class).create();ChatService service=controller.get();boolean destroyed=false;
+            service.getSharedPreferences("settings",0).edit().putBoolean(ReceivedStorage.AUTO,false).putBoolean(ReceivedStorage.AUTO_RETRY,false).commit();
+            if(mode.equals("network-queued"))service.getSharedPreferences("settings",0).edit().putInt("concurrent_receive_limit",1).commit();
+            LanNode.Listener incoming=new LanNode.Listener(){public void peersChanged(){}public void error(String value){}public void message(LanNode.Peer peer,LanNode.Message message,boolean update){service.incoming(peer,message,update);}};
+            try(LanNode sender=new LanNode(TestPorts.chat(),true,"interrupt-sender-"+mode,"test","发送方","",QUIET);LanNode receiver=new LanNode(TestPorts.chat(),true,"interrupt-receiver-"+mode,"test","接收方","",incoming)) {
+                service.io.submit(()->{}).get();service.node=receiver;TlsFilePeer.enable(sender);TlsFilePeer.enable(receiver);sender.start();receiver.start();sender.probe(LanNode.endpoint("127.0.0.1:"+receiver.port()));
+                waitFor(service,()->sender.peers().size()==1&&receiver.peers().size()==1);LanNode.Peer peer=receiver.peers().get(0);
+                File data=new File(service.getFilesDir(),"lifecycle-"+mode+".bin");byte[] content=new byte[1024*1024];new Random(29).nextBytes(content);Files.write(data.toPath(),content);
+                AtomicBoolean slow=new AtomicBoolean(false);java.util.concurrent.atomic.AtomicLong resumedAt=new java.util.concurrent.atomic.AtomicLong();
+                LanNode.Source sending=source(data,slow,offset->{if(offset>0)resumedAt.set(offset);});
+                LanNode.Message message=sender.sendSources(sender.peers().get(0),mode.equals("network-queued")?Arrays.asList(sending,sending):Collections.singletonList(sending));
+                waitFor(service,()->service.store.findMessage(peer.id(),message.number,false)!=null);slow.set(true);Protocol.Attachment attachment=message.files.get(0);
+                File destination=service.receivedFile(peer,message.number,attachment),part=LanNode.partialFile(peer,message.number,attachment,destination);
+                service.receive(peer,message.number,attachment);waitFor(service,()->part.length()>0&&part.length()<content.length);
+                if(mode.equals("network-early")||mode.equals("network-queued")){
+                    if(mode.equals("network-queued"))service.receive(peer,message.number,message.files.get(1));
+                    service.getSharedPreferences("settings",0).edit().putBoolean(ReceivedStorage.AUTO_RETRY,true).commit();slow.set(false);
+                    Field field=ChatService.class.getDeclaredField("receives");field.setAccessible(true);((ReceiveScheduler)field.get(service)).networkReset();service.scheduleAutoRetry();
+                    waitFor(service,()->destination.isFile()&&!service.busy());assertArrayEquals(content,Files.readAllBytes(destination.toPath()));assertTrue("抢先恢复时没有继续断点",resumedAt.get()>0);
+                    if(mode.equals("network-queued"))assertArrayEquals("手动排队项未随恢复接收",content,Files.readAllBytes(service.receivedFile(peer,message.number,message.files.get(1)).toPath()));continue;
+                }
+                if(mode.equals("network")){Field field=ChatService.class.getDeclaredField("receives");field.setAccessible(true);((ReceiveScheduler)field.get(service)).networkReset();}
+                else if(mode.equals("disconnect"))service.disconnect();else {controller.destroy();destroyed=true;}
+                long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(10);
+                while(!service.activeReceives.isEmpty()&&System.nanoTime()<until){Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(30));Thread.sleep(10);}
+                assertTrue("接收线程未退出："+mode,service.activeReceives.isEmpty());assertTrue("生命周期清除了真实断点："+mode,part.length()>0);
+                if(mode.equals("network")){
+                    waitFor(service,()->service.progress(peer.id(),message.number,attachment.id,false)!=null&&service.progress(peer.id(),message.number,attachment.id,false).state.equals("连接已断开"));
+                    slow.set(false);service.getSharedPreferences("settings",0).edit().putBoolean(ReceivedStorage.AUTO_RETRY,true).commit();service.receiveSettingsChanged();
+                    waitFor(service,()->destination.isFile()&&!service.busy());assertArrayEquals(content,Files.readAllBytes(destination.toPath()));assertFalse(part.exists());assertTrue("恢复未使用实际断点",resumedAt.get()>0);
+                }
+            }finally{if(!destroyed)controller.destroy();}
+        }
     }
     @Test public void realTlsDynamicReceivesPauseAndCancelOnlySelectedFiles()throws Exception {
         ServiceController<ChatService> controller=Robolectric.buildService(ChatService.class).create();ChatService service=controller.get();

@@ -14,6 +14,7 @@ final class ClipboardSync implements AutoCloseable {
     private final ChatService service;
     private final ExecutorService sender=Executors.newSingleThreadExecutor();
     private final Set<String> attempted=new HashSet<>();
+    private final Set<String> delivered=new HashSet<>();
     private Set<String> online=new HashSet<>();
     private LanNode previousNode;
     private ClipboardManager clipboard;
@@ -34,27 +35,32 @@ final class ClipboardSync implements AutoCloseable {
     void setEnabled(LanNode.Peer peer,boolean enabled)throws IOException {
         LanNode node=service.node;
         if(enabled&&(node==null||!node.isPeerTrusted(peer)))throw new IOException("请先连接并与此设备完成配对，再开启同步");
-        Set<String> peers=new HashSet<>(prefs().getStringSet("clipboard_sync_peers",Collections.emptySet()));
+        Set<String> previous=new HashSet<>(prefs().getStringSet("clipboard_sync_peers",Collections.emptySet()));
+        Set<String> peers=new HashSet<>(previous);
         if(enabled)peers.add(key(peer));else peers.remove(key(peer));
-        if(!prefs().edit().putStringSet("clipboard_sync_peers",peers).commit())throw new IOException("同步开关保存失败");
-        revision++;pending=null;attempted.clear();lastHash=null;
+        if(!prefs().edit().putStringSet("clipboard_sync_peers",peers).commit()){
+            // commit 先改内存再写磁盘；失败也必须恢复内存授权，不能让错误提示留下新授权。
+            boolean restored=prefs().edit().putStringSet("clipboard_sync_peers",previous).commit();
+            throw new IOException(restored?"同步开关保存失败，已恢复原设置":"同步开关保存失败，已恢复本次开关；请检查存储空间后重试");
+        }
+        revision++;pending=null;attempted.clear();delivered.clear();lastHash=null;
         service.backgroundSettingsChanged();
         if(node!=null)service.startService(new Intent(service,ChatService.class));
         if(enabled)readCurrent();
     }
-    void received(String text){lastHash=SecureIdentity.hash(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));pending=null;revision++;attempted.clear();}
+    void received(String text){lastHash=SecureIdentity.hash(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));pending=null;revision++;attempted.clear();delivered.clear();}
     void readCurrent(){
         if(closed||clipboard==null||!anyEnabled()||!service.clipboardForeground())return;
         KeyguardManager keyguard=service.getSystemService(KeyguardManager.class);
         if(keyguard!=null&&keyguard.isKeyguardLocked())return;
         try {
             ClipData clip=clipboard.getPrimaryClip();
-            if(clip==null){pending=null;revision++;attempted.clear();return;}
+            if(clip==null){pending=null;revision++;attempted.clear();delivered.clear();return;}
             CharSequence value=clip.getItemCount()>0?clip.getItemAt(0).getText():null;
             String text=value==null?null:value.toString();
             String hash=text==null?null:SecureIdentity.hash(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             if(Objects.equals(lastHash,hash))return;
-            lastHash=hash;pending=null;revision++;attempted.clear();
+            lastHash=hash;pending=null;revision++;attempted.clear();delivered.clear();
             if(text==null||text.isEmpty())return;
             LanClipboard.encode(text);pending=text;expires=SystemClock.elapsedRealtime()+60000;
             sendPending();
@@ -76,7 +82,7 @@ final class ClipboardSync implements AutoCloseable {
         if(busy)return;
         String text=pending;int version=revision,epoch=node.transportEpoch();
         List<LanNode.Peer> peers=new ArrayList<>();
-        for(LanNode.Peer peer:available)if(attempted.add(key(peer)+"|"+epoch))peers.add(peer);
+        for(LanNode.Peer peer:available)if(!delivered.contains(key(peer))&&attempted.add(key(peer)+"|"+epoch))peers.add(peer);
         if(peers.isEmpty())return;
         busy=true;
         sender.execute(()->{
@@ -86,6 +92,7 @@ final class ClipboardSync implements AutoCloseable {
                     if(!current.getAsBoolean())break;
                     try {
                         String result=LanClipboard.push(node,peer,text,current);
+                        if("OK".equals(result)||"PENDING".equals(result))service.main.post(()->{if(!closed&&revision==version)delivered.add(key(peer));});
                         if(!"OK".equals(result))service.main.post(()->{if(current.getAsBoolean())android.widget.Toast.makeText(service,peer.name+"："+ClipboardInbox.resultText(result),android.widget.Toast.LENGTH_LONG).show();});
                     }catch(CancellationException canceled){break;}
                     catch(IOException failure){service.main.post(()->{if(current.getAsBoolean())android.widget.Toast.makeText(service,peer.name+" 的剪贴板未同步："+failure.getMessage(),android.widget.Toast.LENGTH_LONG).show();});}

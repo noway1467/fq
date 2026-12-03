@@ -11,7 +11,7 @@ namespace FeiqLight
 {
     public sealed partial class ChatForm : Form
     {
-        private sealed class ReceivedFile { public long Packet; public Attachment File; public ChatRecord Record; public readonly HashSet<string> PartialPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase); public readonly Dictionary<string, string> PartialRoots = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); public bool AutomaticPending = true, AutoRetry, OfferCanceled, Rejected, CancelRequested, PauseRequested; public CancellationTokenSource Cancellation; public TaskCompletionSource<bool> Finished; public string Status = "待接收"; public override string ToString() { return File.Name; } }
+        private sealed class ReceivedFile { public long Packet; public Attachment File; public ChatRecord Record; public readonly HashSet<string> PartialPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase); public readonly Dictionary<string, string> PartialRoots = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); public bool AutomaticPending = true, AutoRetry, OfferCanceled, Rejected, CancelRequested, PauseRequested, ShutdownRequested; public CancellationTokenSource Cancellation; public TaskCompletionSource<bool> Finished; public string Status = "待接收"; public override string ToString() { return File.Name; } }
         private readonly Peer peer;
         private readonly LanService network;
         private readonly LocalStore store;
@@ -700,7 +700,7 @@ namespace FeiqLight
                         selected.Status = p.Percent + "% · " + (p.Stage ?? (p.BytesPerSecond > 0 ? Theme.SizeText((long)p.BytesPerSecond) + "/s" : "接收中"));
                         fileStatus.Text = selected.Status; files.Invalidate();
                     }
-                }), () => selected.PauseRequested && !selected.OfferCanceled && !selected.Rejected && !selected.CancelRequested,selected.AutoRetry);
+                }), () => (selected.PauseRequested||selected.ShutdownRequested) && !selected.OfferCanceled && !selected.Rejected && !selected.CancelRequested,selected.AutoRetry);
                 if (IsDisposed) return;
                 selected.Status = "已保存";
                 selected.Record.LocalFiles = selected.Record.GetLocalFiles().Concat(new[] { saved }).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -712,7 +712,14 @@ namespace FeiqLight
                 fileStatus.Text = "已保存"; main.FileReceiveStatus("文件已保存：" + Path.GetFileName(saved));
             }
             catch (OfferRevokedException) { if (!IsDisposed) OfferCanceled(selected.Packet,selected.File.Id); }
-            catch (OperationCanceledException) { if (!IsDisposed && !selected.OfferCanceled && !selected.Rejected) { selected.Status = selected.PauseRequested ? "已暂停" : "已取消，可重试"; fileStatus.Text = selected.PauseRequested ? "已暂停，保留断点" : "已取消，可重新接收"; FileState(selected, selected.PauseRequested ? (int?)null : 0, selected.PauseRequested ? "已暂停" : "已取消 · 点击重试"); main.TrySave(selected.Record); } }
+            catch (OperationCanceledException) {
+                if (!IsDisposed && !selected.OfferCanceled && !selected.Rejected) {
+                    bool keep=selected.PauseRequested||selected.ShutdownRequested&&!selected.CancelRequested;
+                    selected.Status=selected.PauseRequested?"已暂停":keep?"连接已断开":"已取消 · 点击重试";
+                    fileStatus.Text=keep?selected.Status+"，保留断点":"已取消，可重新接收";
+                    FileState(selected,keep?(int?)null:0,selected.Status);main.TrySave(selected.Record);
+                }
+            }
             catch (Exception error)
             {
                 if (!IsDisposed && !selected.OfferCanceled && !selected.Rejected && !selected.CancelRequested)
@@ -772,7 +779,8 @@ namespace FeiqLight
             main.CancelIncomingOffer(peer, record, !active,fileId); history.Delivery(record);
             fileStatus.Text = (record.Transfers ?? new FileTransferState[0]).Any(f => f.Status == "对方已取消发送") ? "对方已取消发送" : "原邀请已失效，请让对方重新发送";
         }
-        private void CancelAllReceives() { foreach(ReceivedFile item in files.Items.Cast<ReceivedFile>().ToArray())if(item.Cancellation!=null){item.Cancellation.Cancel();main.Receives.CancelWaiting(ReceiveCoordinator.Key(peer.Id,item.Packet,item.File.Id));} }
+        internal void PrepareForShutdown() {foreach(ReceivedFile item in files.Items.Cast<ReceivedFile>())item.ShutdownRequested=true;}
+        private void CancelAllReceives() { PrepareForShutdown();foreach(ReceivedFile item in files.Items.Cast<ReceivedFile>().ToArray())if(item.Cancellation!=null){item.Cancellation.Cancel();main.Receives.CancelWaiting(ReceiveCoordinator.Key(peer.Id,item.Packet,item.File.Id));} }
         protected override void OnFormClosing(FormClosingEventArgs e) { if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; main.CloseChat(this); return; } CancelAllReceives(); base.OnFormClosing(e); }
         private void FileState(ReceivedFile item, int? percent, string status, string path = null, double bytesPerSecond = 0)
         {

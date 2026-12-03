@@ -1346,6 +1346,7 @@ public sealed class MainForm : ModernWindow
                 if (transferWindow != null) transferWindow.Dispose();
                 if (guestWindow != null) guestWindow.Dispose();
                 windowSaveTimer.Stop(); SaveWindowPlacement(); windowSaveTimer.Dispose();
+                foreach(ChatForm chat in chats.Values)if(!chat.IsDisposed)chat.PrepareForShutdown();
                 diagnostics.Record(DiagnosticEvent.Stopped);network.Dispose();
                 try { store.CompletePending(); } catch (IOException e) { status.Text = "记录保存失败：" + e.Message; }
                 catch (UnauthorizedAccessException e) { status.Text = "记录保存失败：" + e.Message; }

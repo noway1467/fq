@@ -97,7 +97,7 @@ public final class ChatService extends Service {
     volatile boolean disconnecting;
     static final class ReceiveRequest {
         final LanNode.Peer peer; final long packet; final Protocol.Attachment file;
-        volatile boolean offerCanceled, rejected;
+        volatile boolean offerCanceled, rejected, connectionInterrupted;
         boolean autoRetry;
         volatile LanNode.Transfer task;
         ReceiveRequest(LanNode.Peer peer,long packet,Protocol.Attachment file) { this.peer=peer; this.packet=packet; this.file=file; }
@@ -1088,6 +1088,7 @@ public final class ChatService extends Service {
         } finally {if(!sent){Files.deleteIfExists(file.toPath());Files.deleteIfExists(folder.toPath());}}
     }
     void disconnect() {
+        receives.networkReset();
         clipboardInbox.clear();
         replayProgress.clear();
         stopGuest();
@@ -1144,7 +1145,10 @@ public final class ChatService extends Service {
         try { receiveWorker.execute(()->{
             try {checkTransfer(task);job.run(task);}
             catch(Exception error){diagnostics.record(Diagnostics.Event.TaskFailed);if(!task.isCancelled())fail(error);}
-            finally { main.post(()->{try{finished.run();}finally{activeReceives.remove(key,request);if(!stopped){drainReceives();changed();}}}); }
+            finally { main.post(()->{try{finished.run();}finally{
+                activeReceives.remove(key,request);
+                if(!stopped){drainReceives();changed();if(request.connectionInterrupted)queue(()->{autoRetriedReceives.remove(key);scheduleAutoRetry();});}
+            }}); }
         }); }catch(RejectedExecutionException error){activeReceives.remove(key,request);finished.run();if(!stopped)showError("接收服务已停止");}
     }
     private void transferJob(Throwing job) {
@@ -1460,6 +1464,7 @@ public final class ChatService extends Service {
     void fail(Exception e) { diagnostics.record(Diagnostics.Event.Error);showError(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage()); }
     void showError(String text) { main.post(()->{ for(Observer o:new ArrayList<>(observers)) o.error(text); }); }
     @Override public void onDestroy() {
+        receives.networkReset();
         clipboardSync.close();clipboardInbox.clear();
         if(instance==this)instance=null;
         stopGuest();

@@ -293,6 +293,9 @@ public final class TransferFeatureTest {
     @Test public void guestCancelQuotaAndSlots()throws Exception {
         Context context=RuntimeEnvironment.getApplication();long large=6L*1024*1024*1024;
         try(GuestTransfer server=new GuestTransfer(context,Collections.emptyList(),true,true)) {
+            java.lang.reflect.Field directoryField=GuestTransfer.class.getDeclaredField("directory");directoryField.setAccessible(true);File directory=(File)directoryField.get(server);
+            // 本用例验证配额，不依赖宿主盘剩余 6 GiB；空间不足另有独立回归。
+            directoryField.set(server,new File(directory.getPath()){@Override public long getUsableSpace(){return 200L*1024*1024*1024;}});
             assertEquals(100L*1024*1024*1024,GuestTransfer.UPLOAD_QUOTA);assertEquals(1000,GuestTransfer.UPLOAD_FILE_LIMIT);
             JSONObject advertised=request(server,"/api/guest",server.token,"GET",null,null).json();assertEquals(GuestTransfer.UPLOAD_QUOTA,advertised.getLong("limit"));assertEquals(1000,advertised.getInt("countLimit"));
             // 只预置累计占用计数，仍走真实HTTP授权/取消，不创建90GiB测试文件。

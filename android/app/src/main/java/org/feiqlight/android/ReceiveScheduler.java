@@ -103,8 +103,18 @@ final class ReceiveScheduler {
         }
     }
     void networkReset() {
+        for(ReceiveRequest request:waiting.values()){
+            FileProgress progress=service.progress(request.peer.id(),request.packet,request.file.id,false);
+            if(progress!=null&&"排队中".equals(progress.state))service.fileProgress(request.peer.id(),request.packet,request.file.id,false,progress.percent,"连接已断开",null);
+        }
         waiting.clear();
-        for(ReceiveRequest request:service.activeReceives.values())if(request.task!=null)request.task.pause();
+        for(ReceiveRequest request:service.activeReceives.values())if(request.task!=null&&!request.task.isCancelled()){
+            // 系统断连保留断点，但不能伪装为用户暂停，否则自动恢复会永久跳过。
+            request.connectionInterrupted=true;
+            FileProgress progress=service.progress(request.peer.id(),request.packet,request.file.id,false);
+            service.fileProgress(request.peer.id(),request.packet,request.file.id,false,progress==null?0:progress.percent,"连接已断开",null);
+            request.task.pause();
+        }
     }
     void receive(LanNode.Peer peer,long packet,Protocol.Attachment file,boolean autoRetry) {
         if(autoRetry&&(!service.storage.autoRetry()||service.node==null||!peer.online||!service.node.isPeerTrusted(peer)))return;
@@ -134,7 +144,7 @@ final class ReceiveScheduler {
             if(autoRetry)task.requireTrustedPeer();
             if(request.offerCanceled||request.rejected)task.close();
             java.util.function.BiConsumer<Integer,String> progress=(percent,state)->service.main.post(()->{
-                if(service.receiveCurrent(epoch)&&!request.offerCanceled&&!request.rejected)service.fileProgress(peer.id(),packet,file.id,false,percent,state,TransferStage.active(state)?task:null);
+                if(service.receiveCurrent(epoch)&&!request.offerCanceled&&!request.rejected&&(!request.connectionInterrupted||"连接已断开".equals(state)||"已保存".equals(state)))service.fileProgress(peer.id(),packet,file.id,false,percent,state,TransferStage.active(state)?task:null);
             });
             int[] last={0};
             try {
@@ -156,7 +166,7 @@ final class ReceiveScheduler {
                         if(verifying)return;
                         service.main.post(()->{
                             if(service.receiveCurrent(epoch)&&!request.offerCanceled
-                                &&!request.rejected)service.fileProgress(peer.id(),packet,file.id,false,percent,"接收中 · 点击取消",bytesPerSecond,task);
+                                &&!request.rejected&&!request.connectionInterrupted)service.fileProgress(peer.id(),packet,file.id,false,percent,"接收中 · 点击取消",bytesPerSecond,task);
                         });
                     }
                     @Override public void stage(String value) { verifying=true;last[0]=100;progress.accept(100,value); }
@@ -176,7 +186,7 @@ final class ReceiveScheduler {
             } catch(Exception e) {
                 if(request.offerCanceled||request.rejected)return;
                 progress.accept(target.isFile()?100:task.isPaused()?last[0]:task.isCancelled()?0:last[0],
-                    target.isFile()?"已保存":task.isPaused()?"已暂停":task.isCancelled()?"已取消 · 点击重试":"接收失败 · 点击续传："+e.getMessage());
+                    target.isFile()?"已保存":request.connectionInterrupted?"连接已断开":task.isPaused()?"已暂停":task.isCancelled()?"已取消 · 点击重试":"接收失败 · 点击续传："+e.getMessage());
                 // 保存目录失败时内部完整文件已经是正式文件；网络中断仍只由附件卡片反馈。
                 if(!target.isFile()&&e instanceof IOException){service.diagnostics.record(Diagnostics.Event.TaskFailed);return;}
                 if(autoRetry){service.diagnostics.record(Diagnostics.Event.TaskFailed);return;}

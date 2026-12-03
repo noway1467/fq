@@ -86,7 +86,10 @@ namespace FeiqLight.Tests
         {
             ListBox pending = (ListBox)Field(chat, "files");
             object item = pending.Items.Cast<object>().Single(value => (long)Field(value, "Packet") == packet && ((Attachment)Field(value, "File")).Id == fileId);
-            return (Task)typeof(ChatForm).GetMethod("ReceiveAsync", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(chat, new[] { item, (object)true });
+            // 夹具关闭自动接收；复用用户「接收」操作的手动排队，不伪装成普通自动项。
+            chat.QueueTask((ChatRecord)Field(item,"Record"),fileId);
+            var finished=(TaskCompletionSource<bool>)Field(item,"Finished");
+            Check(finished!=null,"显式排队没有启动接收任务");return finished.Task;
         }
         private static string WriteLargeFile(string folder, string name)
         {
@@ -192,6 +195,23 @@ namespace FeiqLight.Tests
                     Check(File.ReadAllBytes(saved).SequenceEqual(File.ReadAllBytes(small)) && pair.Stored(record.Packet).Transfers[0].Status == "已保存", "取消误删或改写已保存附件");
                     Check(!Application.OpenForms.OfType<NoticeDialog>().Any(), "取消后台接收弹了错误窗口");
                     using (Bitmap image = new Bitmap(pair.Main.Width, pair.Main.Height)) { pair.Main.DrawToBitmap(image, new Rectangle(Point.Empty, image.Size)); image.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "partial-canceled-tls.png")); }
+                }
+            });
+            Run("退出与重启接收：保留非空断点并从原偏移续传",delegate {
+                using(ReceivePair pair=new ReceivePair("shutdown-resume")) {
+                    ChatRecord record=pair.Send(large);string part=Partial(pair.Receiver,pair.Back,record,0);
+                    pair.Sender.TransferChanged+=(item,id,percent,state,rate)=>{if(item.Packet==record.Packet&&percent>0&&percent<100)Thread.Sleep(8);};
+                    Task download=Receive(pair.Main.ActiveChat,record.Packet,0);
+                    Pump(()=>File.Exists(part)&&new FileInfo(part).Length>0&&new FileInfo(part).Length<record.Transfers[0].Size,"退出前未产生非空断点");
+                    AppSettings settings=pair.Receiver.Settings;int port=pair.Receiver.Port;
+                    pair.Main.ExitApplication();pair.Main.Dispose();Await(download,15000);
+                    Check(File.Exists(part)&&new FileInfo(part).Length>0,"关闭窗口把未完成接收当取消并清除了断点");
+                    using(var restored=new LanService(settings,port,true,"partial-receiver")) {
+                        restored.ConfigureSecurity(Path.Combine(root,"shutdown-resume","receiver-security"),(name,code)=>true);restored.Start();restored.Probe(new IPEndPoint(IPAddress.Loopback,pair.Sender.Port));
+                        Pump(()=>restored.Peers.Count>0,"重启后没有发现发送方");Peer source=restored.Peers.Single();Attachment file=AttachmentFrom(record.Transfers[0]);
+                        Task<string> resumed=restored.ReceiveFileAsync(source,record.Packet,file,SendBatch.DestinationPath(settings.ReceiveFolder,file),null,CancellationToken.None);
+                        Await(resumed,20000);Check(SecureIdentity.HashFile(resumed.Result)==SecureIdentity.HashFile(large),"退出后续传内容不一致");Check(!File.Exists(part),"续传完成后未清理断点");
+                    }
                 }
             });
             Run("0.7.19 通知丢失后续传读取 REVOKED、删除断点且重启不复活待接收项", delegate {

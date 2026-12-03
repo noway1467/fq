@@ -997,6 +997,11 @@ namespace FeiqLight.Tests
                             Clipboard.SetText("启用同步 中文😀");sync.SetEnabled(peer,true);
                             Check(new LocalStore(folder).LoadSettings().ClipboardSyncPeers.SequenceEqual(a.Settings.ClipboardSyncPeers),"同步开关未持久化");
                             Pump(()=>received.Count==1,"开启后未发送当前文本");
+                            Stopwatch confirmed=Stopwatch.StartNew();while(confirmed.ElapsedMilliseconds<200){Application.DoEvents();Thread.Sleep(10);}
+                            peer.Online=false;typeof(ClipboardSync).GetMethod("Poll",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(sync,null);
+                            peer.Online=true;typeof(ClipboardSync).GetMethod("Poll",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(sync,null);
+                            confirmed.Restart();while(confirmed.ElapsedMilliseconds<900){Application.DoEvents();Thread.Sleep(10);}
+                            Check(received.Count==1,"重连重发已确认内容，会覆盖对端新复制的文本");
                             Clipboard.SetText("后台更新 English\n第二行");owner.Hide();Pump(()=>received.Count==2,"窗口隐藏后没有同步");
                             Clipboard.SetText("来自对端");sync.Received("来自对端");
                             Action wait=()=>{Stopwatch watch=Stopwatch.StartNew();while(watch.ElapsedMilliseconds<1500){Application.DoEvents();Thread.Sleep(10);}};
@@ -1569,7 +1574,7 @@ namespace FeiqLight.Tests
                                 foreach(bool dark in new[]{false,true}) {
                                     Theme.Change(dark,"blue");Find<Button>(chatA,"会话菜单").PerformClick();ContextMenuStrip menu=(ContextMenuStrip)OpenMenu();
                                     var actions=menu.Items.OfType<ToolStripMenuItem>().ToArray();var glyphs=actions.Select(i=>Theme.MenuGlyph(i.Text)).ToArray();
-                                    Check(glyphs.Length==11&&glyphs.All(s=>s.Length>0&&s!="more"),"聊天菜单图标缺失");Check(actions.Any(i=>i.Text=="发送文件夹…"&&Theme.MenuGlyph(i.Text)=="folder"),"缺少发送文件夹入口或图标");
+                                    Check(glyphs.Length==10&&glyphs.All(s=>s.Length>0&&s!="more"),"聊天菜单图标缺失");Check(actions.Any(i=>i.Text=="剪贴板同步"&&i.Tag as string=="switch")&&!actions.Any(i=>i.Text=="媒体、文件与链接"),"同步开关或合并分类入口不正确");Check(actions.Any(i=>i.Text=="发送文件夹…"&&Theme.MenuGlyph(i.Text)=="folder"),"缺少发送文件夹入口或图标");
                                     Check(actions.Any(i=>i.Text=="浏览共享文件…"&&Theme.MenuGlyph(i.Text)=="folder"),"缺少共享文件入口或图标");
                                     Check(actions.Any(i=>i.Text=="控制 Android 手机…"&&Theme.MenuGlyph(i.Text)=="monitor"),"缺少手机远控入口或图标");
                                     Check(menu.Items.OfType<ToolStripSeparator>().Count()==2&&menu.Width>=220,"菜单分组或宽度未生效");CheckMenuText(menu,"preview-chat-menu-text-"+(dark?"dark":"light"));
