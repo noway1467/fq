@@ -29,7 +29,7 @@ final class ClipboardInbox implements LanClipboard.Receiver {
             try {
                 if(allowed(permitted)) {
                     if(service.clipboardForeground()||service.clipboardSync.enabled(peer)) {
-                        write(text);Toast.makeText(service,"已收到 "+peer.name+" 推送的剪贴板文本",Toast.LENGTH_SHORT).show();result="OK";
+                        write(text);result="OK";
                     } else result=notifyPending(peer,text,permitted)?"PENDING":"REJECTED";
                 }
             } catch(RuntimeException unavailable){result="REJECTED";}

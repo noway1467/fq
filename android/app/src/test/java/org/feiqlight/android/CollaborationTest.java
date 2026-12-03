@@ -92,8 +92,10 @@ public class CollaborationTest {
             service.observe(new ChatService.Observer(){public void changed(){}public void error(String text){}public boolean foreground(){return true;}});
             LanNode.Peer peer=new LanNode.Peer(LanNode.endpoint("127.0.0.1:31000"),"peer","host","发送方","");
             ClipboardManager clipboard=service.getSystemService(ClipboardManager.class);clipboard.setPrimaryClip(ClipData.newPlainText("baseline","原内容"));
+            org.robolectric.shadows.ShadowToast.reset();
             CompletableFuture<String> allowed=CompletableFuture.supplyAsync(()->service.clipboardInbox.receive(peer,"新文本😀",()->true));
             waitFor(allowed::isDone);assertEquals("OK",allowed.get());assertEquals("新文本😀",clipboard.getPrimaryClip().getItemAt(0).getText().toString());
+            assertEquals("接收成功不应弹飞Q提示",0,org.robolectric.shadows.ShadowToast.shownToastCount());
             CompletableFuture<String> delayed=CompletableFuture.supplyAsync(()->service.clipboardInbox.receive(peer,"超时文本",()->true));
             assertEquals("REJECTED",delayed.get(6,TimeUnit.SECONDS));Shadows.shadowOf(Looper.getMainLooper()).idle();
             assertEquals("新文本😀",clipboard.getPrimaryClip().getItemAt(0).getText().toString());
@@ -121,8 +123,10 @@ public class CollaborationTest {
             assertTrue(new ClipboardSync(service).enabled(peer));
             clipboard.setPrimaryClip(ClipData.newPlainText("test","本机新文本"));waitFor(()->delivered.size()==2);
             service.remove(observer);
+            org.robolectric.shadows.ShadowToast.reset();
             CompletableFuture<String> incoming=CompletableFuture.supplyAsync(()->{try{return LanClipboard.push(b,reverse,"后台接收 English");}catch(IOException error){throw new CompletionException(error);}});
             waitFor(incoming::isDone);assertEquals("OK",incoming.get());assertEquals("后台接收 English",clipboard.getPrimaryClip().getItemAt(0).getText().toString());
+            assertEquals("后台同步成功不应弹飞Q提示",0,org.robolectric.shadows.ShadowToast.shownToastCount());
             service.observe(observer);service.clipboardSync.readCurrent();Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));assertEquals(2,delivered.size());
             service.clipboardSync.setEnabled(peer,false);clipboard.setPrimaryClip(ClipData.newPlainText("test","关闭后内容"));
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));assertEquals(2,delivered.size());
