@@ -113,6 +113,18 @@ public final class ChatService extends Service {
         }
         return new Intent(context,RemoteActivity.class).setData(url).putExtra("phone",phone).putExtra("peer_id",peerId).putExtra("tool_mode",mode);
     }
+    void enableClipboardSync(LanNode.Peer peer,Runnable ready,Consumer<String> failed) {
+        LanNode current=node;long epoch=connectionEpoch;int transport=current==null?0:current.transportEpoch();
+        queue(()->{try {
+            if(current==null)throw new IOException("请先连接局域网");
+            if(!current.isPeerTrusted(peer))current.verifyPeer(peer);
+            main.post(()->{
+                if(!currentConnection(epoch)||node!=current||transport!=current.transportEpoch()){failed.accept("连接已变化，请重试");return;}
+                try {clipboardSync.setEnabled(peer,true);ready.run();}
+                catch(IOException error){failed.accept(error.getMessage());}
+            });
+        }catch(Exception error){main.post(()->failed.accept(error.getMessage()==null?"配对验证未完成":error.getMessage()));}});
+    }
     void openTool(LanNode.Peer peer,int port,String mode,boolean phone,Consumer<Intent> ready) {
         LanNode current=node;LanNetwork route=lanNetwork;long epoch=connectionEpoch;int transport=current==null?0:current.transportEpoch();
         queue(()->{try {

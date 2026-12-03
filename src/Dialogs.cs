@@ -747,8 +747,6 @@ namespace FeiqLight
             portHint.Top = 220; portHint.Height = 50; body.Controls.Add(portHint);
             ToggleSwitch close = new ToggleSwitch { Text = "关闭时收起到托盘", Checked = current.CloseToTray, BackColor = Theme.Surface }; close.SetBounds(26, 232, 458, 42); body.Controls.Add(close);
             ToggleSwitch notifications = new ToggleSwitch { Text = "新消息气泡通知", Checked = current.Notifications, BackColor = Theme.Surface }; notifications.SetBounds(26, 274, 458, 42); body.Controls.Add(notifications);
-            ToggleSwitch clipboardPush=new ToggleSwitch {Text="允许已信任设备推送文本到本机剪贴板",Description="接收其他可信设备的纯文本；按联系人同步在会话菜单开启，不留历史。",Checked=current.AllowLanClipboardPush,BackColor=Theme.Surface};
-            clipboardPush.SetBounds(26,278,458,64);body.Controls.Add(clipboardPush);
             ToggleSwitch startup = new ToggleSwitch { Text = "开机自启动", AccessibleName = "开机自启动", Checked = startupAvailable ? startupEnabled : current.StartWithWindows, Enabled = startupAvailable, BackColor = Theme.Surface }; startup.SetBounds(26, 275, 458, 42); body.Controls.Add(startup);
             mainHotkey = MainForm.ValidMainWindowHotkey((Keys)current.MainWindowHotkey) ? (Keys)current.MainWindowHotkey : Keys.None;
             mainHotkeyInput = Input("打开主窗口快捷键", "", 276, 64);
@@ -930,7 +928,7 @@ namespace FeiqLight
                 {
                     string path = ReceiveStorage.Folder(folder.Text); ReceiveStorage.ValidateWritable(path);
                     AppSettings candidate = new AppSettings { Port = selectedPort, Avatar = avatarValue, Nickname = Protocol.Field(name.Text.Trim()), Group = String.IsNullOrWhiteSpace(group.Text) ? "我的局域网" : Protocol.Field(group.Text.Trim()), Signature = current.Signature, CloseToTray = close.Checked, StartWithWindows = startup.Checked, Notifications = notifications.Checked,DiagnosticsEnabled = diagnostics.Checked, AutoSendDroppedFiles=autoDrop.Checked, AutoReceiveFiles = auto.Checked, AutoRetryTransfers = autoRetry.Checked, ReceiveFolder = path, ChatFontSize=messageSize,ChatBackground=backgroundMode,BackgroundImage=backgroundPath,DarkMode=dark.Checked, FollowSystemTheme=follow.Checked, Accent=accentKeys[accentIndex],
-                        BatchFileLimit = selectedBatch, PendingFileLimit = selectedPending, ConcurrentReceiveLimit = selectedConcurrent, MainWindowHotkey = (int)mainHotkey,AllowLanClipboardPush=clipboardPush.Checked };
+                        BatchFileLimit = selectedBatch, PendingFileLimit = selectedPending, ConcurrentReceiveLimit = selectedConcurrent, MainWindowHotkey = (int)mainHotkey,AllowLanClipboardPush=current.AllowLanClipboardPush };
                     string hotkeyError = applyHotkey == null ? null : applyHotkey(mainHotkey);
                     if (hotkeyError != null) { error.Text = hotkeyError; SelectTab(0); mainHotkeyInput.Focus(); return; }
                     Value = candidate;

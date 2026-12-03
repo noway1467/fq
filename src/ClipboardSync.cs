@@ -44,7 +44,7 @@ namespace FeiqLight
             catch {network.Settings.ClipboardSyncPeers=previous;throw;}
             revision++;pending=null;attempted.Clear();delivered.Clear();lastHash=null;
             if(enabled)ReadCurrent();
-            status(enabled?"已开启与 "+peer.DisplayName+" 的剪贴板同步；对方也须开启同步或允许接收":"已关闭与 "+peer.DisplayName+" 的剪贴板同步");
+            status(enabled?"已开启与 "+peer.DisplayName+" 的剪贴板同步；对方也须开启同步":"已关闭与 "+peer.DisplayName+" 的剪贴板同步");
         }
         internal void Received(string text)
         {

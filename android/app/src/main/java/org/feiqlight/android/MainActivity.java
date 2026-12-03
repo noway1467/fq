@@ -2009,14 +2009,41 @@ public final class MainActivity extends Activity implements ChatService.Observer
         LinearLayout options=column();Dialog menu=sheet(c.displayName(),options,null,null);
         fileAction(options,menu,"聊天记录",()->showHistory(c));
         Switch sync=settingSwitch("剪贴板同步",service!=null&&service.clipboardSync.enabled(c.peer));
-        sync.setContentDescription("剪贴板同步");options.addView(sync,settingSpacing(4,0));
-        TextView syncHint=text("双方开启后同步纯文本并保持连接。后台发送可在 Shizuku 模式中授权。",12,MUTED);
-        options.addView(syncHint,settingSpacing(0,8));
-        boolean[] restoringSync={false};
+        sync.setContentDescription("剪贴板同步");
+        sync.setMinHeight(dp(52));
+        sync.setPadding(dp(12),dp(10),dp(12),dp(10));
+        sync.setCompoundDrawablesWithIntrinsicBounds(new MenuIcon(this,"剪贴板同步",MUTED),null,null,null);
+        sync.setCompoundDrawablePadding(dp(14));
+        options.addView(sync,settingSpacing(2,2));
+        boolean[] restoringSync={false},verifyingSync={false};
         sync.setOnCheckedChangeListener((view,enabled)->{
             if(service==null||restoringSync[0])return;
-            try {service.clipboardSync.setEnabled(c.peer,enabled);}
-            catch(java.io.IOException failure){restoringSync[0]=true;try{sync.setChecked(service.clipboardSync.enabled(c.peer));}finally{restoringSync[0]=false;}error(failure.getMessage());}
+            if(!enabled) {
+                try {service.clipboardSync.setEnabled(c.peer,false);}
+                catch(java.io.IOException failure){restoringSync[0]=true;try{sync.setChecked(service.clipboardSync.enabled(c.peer));}finally{restoringSync[0]=false;}error(failure.getMessage());}
+                return;
+            }
+            restoringSync[0]=true;try{sync.setChecked(false);}finally{restoringSync[0]=false;}
+            if(verifyingSync[0])return;
+            ChatService source=service;LanNode current=source.node;
+            boolean trusted=current!=null&&current.isPeerTrusted(c.peer);
+            String detail=trusted?"信任「"+c.displayName()+"」并开启剪贴板同步？开启后允许与该设备双向同步纯文本，不写入聊天记录。":"确认信任「"+c.displayName()+"」并开启剪贴板同步？将先核对设备配对身份，开启后允许双向同步纯文本，不写入聊天记录。";
+            confirm("开启剪贴板同步",detail,"确认信任",()->{
+                if(service!=source||isFinishing()||isDestroyed())return;
+                LanNode activeNode=source.node;
+                if(activeNode==null){error("请先连接局域网");return;}
+                if(activeNode.isPeerTrusted(c.peer)){
+                    try {source.clipboardSync.setEnabled(c.peer,true);restoringSync[0]=true;try{sync.setChecked(source.clipboardSync.enabled(c.peer));}finally{restoringSync[0]=false;}}
+                    catch(java.io.IOException failure){error(failure.getMessage());}
+                    return;
+                }
+                verifyingSync[0]=true;
+                source.enableClipboardSync(c.peer,()->{
+                    verifyingSync[0]=false;
+                    if(service!=source||isFinishing()||isDestroyed())return;
+                    restoringSync[0]=true;try{sync.setChecked(source.clipboardSync.enabled(c.peer));}finally{restoringSync[0]=false;}
+                },message->{verifyingSync[0]=false;if(service==source&&!isFinishing()&&!isDestroyed())error(message);});
+            });
         });
         fileAction(options,menu,"后台剪贴板（Shizuku）",this::showShizukuClipboard);
         fileAction(options,menu,"浏览共享文件",()->openTools(c,false));
@@ -3226,7 +3253,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         Button authorize=button("授权 / 重试",true);box.addView(authorize,settingSpacing(0,8));
         Button open=button("打开 Shizuku",false);box.addView(open,settingSpacing(0,8));
         Button help=button("安装与启动说明",false);box.addView(help,settingSpacing(0,8));
-        box.addView(text("需安装并启动 Shizuku 13+；部分系统重启后需要重新启动。无需开启飞Q远控无障碍服务。",12,MUTED));
+        box.addView(text("需安装并启动 Shizuku 13+；部分系统重启后需要重新启动。",12,MUTED));
         Dialog dialog=sheet("后台剪贴板",box,null,null);
         boolean[] restoring={false};
         enabled.setOnCheckedChangeListener((view,value)->{
@@ -3270,9 +3297,6 @@ public final class MainActivity extends Activity implements ChatService.Observer
         Switch autoConnect=settingSwitch("打开应用时自动恢复连接",prefs.getBoolean("auto_connect",true));
         box.addView(autoConnect,settingSpacing(6,0));
         Switch keepBackground=settingSwitch("息屏保持连接",prefs.getBoolean("keep_background",true));
-        Switch clipboardPush=settingSwitch("允许已信任设备推送文本到本机剪贴板",prefs.getBoolean("allow_lan_clipboard_push",false));
-        box.addView(clipboardPush,new LinearLayout.LayoutParams(-1,-2));
-        box.addView(text("接收其他可信设备的纯文本；按联系人同步在会话菜单开启，不留历史。",12,MUTED));
         Button backgroundClipboard=button("后台剪贴板（Shizuku）",false);box.addView(backgroundClipboard,settingSpacing(8,8));backgroundClipboard.setOnClickListener(view->showShizukuClipboard());
         box.addView(keepBackground,new LinearLayout.LayoutParams(-1,-2));
         box.addView(text("保持局域网收发，耗电会增加；系统回收后尝试恢复。开启剪贴板同步期间也会保持连接。",12,MUTED));
@@ -3550,7 +3574,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
             String nextBgImage=prefs.getString("background_image","");
             boolean saved=prefs.edit().putInt("batch_file_limit",batchCount).putInt("pending_file_limit",pendingCount).putInt("concurrent_receive_limit",concurrentCount).putString("avatar",avatarValue[0]).putString("name",
                     n).putString("group",g).putInt("port",p).putBoolean("auto_connect",
-                    autoConnect.isChecked()).putBoolean("keep_background",keepBackground.isChecked()).putBoolean("allow_lan_clipboard_push",clipboardPush.isChecked()).putBoolean("diagnostics",
+                    autoConnect.isChecked()).putBoolean("keep_background",keepBackground.isChecked()).putBoolean("diagnostics",
                     diagnosticSwitch.isChecked()).putBoolean(ReceivedStorage.AUTO,
                     automatic.isChecked()).putBoolean(ReceivedStorage.AUTO_RETRY,autoRetry.isChecked()).putBoolean("follow_system_theme",follow.isChecked()).putBoolean("dark_mode",
                     dark.isChecked()).putString("accent",accentKey).putInt("chat_font_size",

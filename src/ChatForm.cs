@@ -570,9 +570,29 @@ namespace FeiqLight
                 chatMenu = Theme.Menu(); chatMenu.MinimumSize = new Size((int)(236 * DeviceDpi / 96F), 0);
                 chatMenu.Items.Add("发送文件", null, SelectFiles); chatMenu.Items.Add("聊天记录", null, ShowHistory);
                 var sync=new ToolStripMenuItem("剪贴板同步"){AccessibleName="剪贴板同步",Tag="switch"};
-                sync.Click+=delegate {
-                    try {main.SetClipboardSync(peer,!network.ClipboardSyncEnabled(peer));sync.Checked=network.ClipboardSyncEnabled(peer);}
-                    catch(Exception error){Error("剪贴板同步未更改",error.Message);}
+                bool syncBusy=false;
+                sync.Click+=async delegate {
+                    if(syncBusy)return;
+                    if(network.ClipboardSyncEnabled(peer)) {
+                        try {main.SetClipboardSync(peer,false);sync.Checked=network.ClipboardSyncEnabled(peer);}
+                        catch(Exception error){Error("剪贴板同步未更改",error.Message);}
+                        return;
+                    }
+                    bool trusted=network.Security!=null&&network.Security.IsTrusted(peer.DeviceId,peer.Fingerprint);
+                    string detail=trusted?"信任「"+peer.DisplayName+"」并开启剪贴板同步？开启后允许与该设备双向同步纯文本，不写入聊天记录。":"确认信任「"+peer.DisplayName+"」并开启剪贴板同步？将先核对设备配对身份，开启后允许双向同步纯文本，不写入聊天记录。";
+                    using(ConfirmDialog confirm=new ConfirmDialog("开启剪贴板同步",detail,"确认信任",false))
+                        if(confirm.ShowDialog(this)!=DialogResult.OK)return;
+                    syncBusy=true;
+                    try {
+                        int epoch=network.TransportEpoch;
+                        if(network.Security!=null&&!network.Security.IsTrusted(peer.DeviceId,peer.Fingerprint)) {
+                            await Task.Run(()=>network.VerifyPeer(peer));
+                            if(IsDisposed||epoch!=network.TransportEpoch)return;
+                        }
+                        main.SetClipboardSync(peer,true);sync.Checked=network.ClipboardSyncEnabled(peer);
+                    }
+                    catch(Exception error){if(!IsDisposed)Error("剪贴板同步未更改",error.Message);}
+                    finally{syncBusy=false;}
                 };
                 chatMenu.Items.Add(sync);
                 chatMenu.Opening+=delegate {sync.Checked=network.ClipboardSyncEnabled(peer);};

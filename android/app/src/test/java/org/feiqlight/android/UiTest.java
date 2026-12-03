@@ -35,6 +35,49 @@ public final class UiTest {
             dialog.dismiss();open.invoke(activity);dialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();root=dialog.getWindow().getDecorView();toggle=(Switch)descendants(root).stream().filter(v->v instanceof Switch).findFirst().get();assertTrue(toggle.isChecked());toggle.setChecked(false);assertFalse(service.shizukuClipboard.enabled());dialog.dismiss();
         }finally{sc.destroy();}
     }
+    @Test @org.robolectric.annotation.ConscryptMode(org.robolectric.annotation.ConscryptMode.Mode.OFF)
+    public void conversationClipboardSyncHasIconAndConfirmsTrustBeforeEnabling()throws Exception {
+        ServiceController<ChatService> sc=Robolectric.buildService(ChatService.class).create();ChatService service=sc.get();
+        shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(new ComponentName(service,ChatService.class),service.onBind(new Intent()));
+        LanNode.Listener listener=new LanNode.Listener(){public void peersChanged(){}public void error(String value){}public void message(LanNode.Peer peer,LanNode.Message message,boolean update){}};
+        int portA=TestPorts.chat(),portB=TestPorts.chat();
+        try(LanNode a=new LanNode(portA,true,"sync-ui-a","host","本机","",listener);
+            LanNode b=new LanNode(portB,true,"sync-ui-b","host","对端","",listener);
+            ActivityController<MainActivity> ac=Robolectric.buildActivity(MainActivity.class).setup()){
+            TlsFilePeer.enable(a);TlsFilePeer.enable(b);a.start();b.start();a.probe(LanNode.endpoint("127.0.0.1:"+portB));
+            long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+            while(a.peers().isEmpty()&&System.nanoTime()<end)Thread.sleep(20);
+            LanNode.Peer peer=a.peers().get(0);service.node=a;
+            MainActivity activity=ac.get();settle(service);
+            ChatStore.Conversation conv=new ChatStore.Conversation();conv.peer=peer;
+            Method open=MainActivity.class.getDeclaredMethod("conversationMenu",ChatStore.Conversation.class);open.setAccessible(true);open.invoke(activity,conv);
+            Dialog menu=org.robolectric.shadows.ShadowDialog.getLatestDialog();View root=menu.getWindow().getDecorView();
+            Switch sync=(Switch)descendants(root).stream().filter(v->v instanceof Switch&&"剪贴板同步".contentEquals(((Switch)v).getText())).findFirst().get();
+            assertTrue("剪贴板同步缺少菜单图标",sync.getCompoundDrawables()[0] instanceof MenuIcon);
+            assertFalse(sync.isChecked());
+            sync.setChecked(true);
+            Dialog confirm=org.robolectric.shadows.ShadowDialog.getLatestDialog();assertNotSame(menu,confirm);
+            assertFalse("确认前不应保持勾选",sync.isChecked());assertFalse(service.clipboardSync.enabled(peer));
+            Button cancel=(Button)descendants(confirm.getWindow().getDecorView()).stream().filter(v->v instanceof Button&&"取消".contentEquals(((Button)v).getText())).findFirst().get();
+            cancel.performClick();assertFalse(service.clipboardSync.enabled(peer));assertFalse(sync.isChecked());
+            sync.setChecked(true);confirm=org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            Button accept=(Button)descendants(confirm.getWindow().getDecorView()).stream().filter(v->v instanceof Button&&"确认信任".contentEquals(((Button)v).getText())).findFirst().get();
+            accept.performClick();
+            long wait=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+            while(!service.clipboardSync.enabled(peer)&&System.nanoTime()<wait){shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(20));Thread.sleep(10);}
+            assertTrue("未配对设备确认后应自动完成配对并开启同步",service.clipboardSync.enabled(peer));assertTrue(sync.isChecked());
+            sync.setChecked(false);assertFalse(service.clipboardSync.enabled(peer));
+            sync.setChecked(true);confirm=org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            accept=(Button)descendants(confirm.getWindow().getDecorView()).stream().filter(v->v instanceof Button&&"确认信任".contentEquals(((Button)v).getText())).findFirst().get();
+            accept.performClick();assertTrue(service.clipboardSync.enabled(peer));assertTrue(sync.isChecked());
+            sync.setChecked(false);assertFalse(service.clipboardSync.enabled(peer));
+            menu.dismiss();
+            Method openSettings=MainActivity.class.getDeclaredMethod("settings");openSettings.setAccessible(true);openSettings.invoke(activity);
+            Dialog settingsDialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            assertTrue("设置页不应再保留重复的剪贴板全局推送开关",descendants(settingsDialog.getWindow().getDecorView()).stream().filter(v->v instanceof Switch).noneMatch(v->((Switch)v).getText().toString().contains("允许已信任设备推送")));
+            settingsDialog.dismiss();
+        }finally{service.node=null;sc.destroy();}
+    }
     @Test public void addContactActionsKeepGapsInBothThemes()throws Exception {
         for(boolean dark:new boolean[]{false,true}){
             Context context=RuntimeEnvironment.getApplication();context.getSharedPreferences("settings",0).edit().putBoolean("auto_connect",false).putBoolean("dark_mode",dark).putBoolean("follow_system_theme",false).commit();

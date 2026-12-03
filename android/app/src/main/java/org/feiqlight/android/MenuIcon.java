@@ -50,6 +50,12 @@ final class MenuIcon extends android.graphics.drawable.Drawable {
             c.drawRoundRect(2.5f,8.8f,13,15.2f,3.2f,3.2f,paint);
             c.drawRoundRect(11,8.8f,21.5f,15.2f,3.2f,3.2f,paint);
         }
+        else if(label.contains("剪贴板")) {
+            c.drawRoundRect(5,5,19,21.5f,2,2,paint);
+            c.drawRoundRect(9,2.8f,15,7,1.2f,1.2f,paint);
+            c.drawLine(9,12,15,12,paint);
+            c.drawLine(9,16,15,16,paint);
+        }
         else if(label.startsWith("复制")) {
             c.drawRoundRect(8,8,20,21,2,2,paint);
             p.moveTo(5,16);

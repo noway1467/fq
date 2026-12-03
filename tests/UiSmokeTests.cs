@@ -1574,7 +1574,7 @@ namespace FeiqLight.Tests
                                 foreach(bool dark in new[]{false,true}) {
                                     Theme.Change(dark,"blue");Find<Button>(chatA,"会话菜单").PerformClick();ContextMenuStrip menu=(ContextMenuStrip)OpenMenu();
                                     var actions=menu.Items.OfType<ToolStripMenuItem>().ToArray();var glyphs=actions.Select(i=>Theme.MenuGlyph(i.Text)).ToArray();
-                                    Check(glyphs.Length==10&&glyphs.All(s=>s.Length>0&&s!="more"),"聊天菜单图标缺失");Check(actions.Any(i=>i.Text=="剪贴板同步"&&i.Tag as string=="switch")&&!actions.Any(i=>i.Text=="媒体、文件与链接"),"同步开关或合并分类入口不正确");Check(actions.Any(i=>i.Text=="发送文件夹…"&&Theme.MenuGlyph(i.Text)=="folder"),"缺少发送文件夹入口或图标");
+                                    Check(glyphs.Length==10&&glyphs.All(s=>s.Length>0&&s!="more"),"聊天菜单图标缺失");Check(actions.Any(i=>i.Text=="剪贴板同步"&&i.Tag as string=="switch"&&Theme.MenuGlyph(i.Text)=="paste")&&!actions.Any(i=>i.Text=="媒体、文件与链接"),"同步开关、图标或合并分类入口不正确");Check(actions.Any(i=>i.Text=="发送文件夹…"&&Theme.MenuGlyph(i.Text)=="folder"),"缺少发送文件夹入口或图标");
                                     Check(actions.Any(i=>i.Text=="浏览共享文件…"&&Theme.MenuGlyph(i.Text)=="folder"),"缺少共享文件入口或图标");
                                     Check(actions.Any(i=>i.Text=="控制 Android 手机…"&&Theme.MenuGlyph(i.Text)=="monitor"),"缺少手机远控入口或图标");
                                     Check(menu.Items.OfType<ToolStripSeparator>().Count()==2&&menu.Width>=220,"菜单分组或宽度未生效");CheckMenuText(menu,"preview-chat-menu-text-"+(dark?"dark":"light"));
@@ -1593,6 +1593,28 @@ namespace FeiqLight.Tests
                                     Check(a.Settings.ChatFontSize==(dark?15:11),"字号鼠标或键盘选择没有生效");
                                     Check(storeA.LoadSettings().ChatFontSize==a.Settings.ChatFontSize,"字号未持久化");
                                     menu.Close();
+                                }
+                                Peer contact=a.Peers.Single(p=>p.Login=="ui-b");
+                                Find<Button>(chatA,"会话菜单").PerformClick();ContextMenuStrip syncMenu=(ContextMenuStrip)OpenMenu();
+                                Action<bool> clickSync=accept=>{
+                                    var timer=new System.Windows.Forms.Timer{Interval=25};
+                                    timer.Tick+=delegate {
+                                        ConfirmDialog confirm=Application.OpenForms.OfType<ConfirmDialog>().FirstOrDefault(f=>f.Text=="开启剪贴板同步");
+                                        if(confirm!=null){timer.Stop();Button(confirm,accept?"确认信任":"取消").PerformClick();}
+                                    };
+                                    timer.Start();
+                                    try{ClickMenu(syncMenu,"剪贴板同步");}finally{timer.Stop();timer.Dispose();}
+                                };
+                                clickSync(false);Check(!a.ClipboardSyncEnabled(contact),"取消确认仍开启了剪贴板同步");
+                                Find<Button>(chatA,"会话菜单").PerformClick();syncMenu=(ContextMenuStrip)OpenMenu();
+                                clickSync(true);Pump(()=>a.ClipboardSyncEnabled(contact),"确认信任后未开启剪贴板同步");
+                                Find<Button>(chatA,"会话菜单").PerformClick();syncMenu=(ContextMenuStrip)OpenMenu();
+                                Check(syncMenu.Items.OfType<ToolStripMenuItem>().Single(i=>i.Text=="剪贴板同步").Checked,"开启后菜单开关状态未同步");
+                                ClickMenu(syncMenu,"剪贴板同步");Check(!a.ClipboardSyncEnabled(contact),"关闭剪贴板同步未立即生效");
+                                using(var settingsDialog=new SettingsDialog(new AppSettings{AllowLanClipboardPush=true},"127.0.0.1",a.Port,false,false,SettingsPage.General,null,null,null)){
+                                    settingsDialog.Show();Application.DoEvents();
+                                    Check(!All(settingsDialog).OfType<ToggleSwitch>().Any(s=>s.Text.Contains("允许已信任设备推送")),"设置页仍显示重复的剪贴板允许推送开关");
+                                    settingsDialog.Close();
                                 }
                             } finally {typeof(MainForm).GetMethod("SetChatFontSize",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(mainA,new object[]{original});Theme.Change(false,"blue");}
                         });

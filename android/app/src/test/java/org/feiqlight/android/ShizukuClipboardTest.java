@@ -1,0 +1,157 @@
+package org.feiqlight.android;
+
+import android.content.*;
+import android.content.pm.*;
+import android.os.*;
+import org.feiqlight.android.core.*;
+import org.junit.*;
+import org.junit.runner.RunWith;
+import org.robolectric.*;
+import org.robolectric.android.controller.ServiceController;
+import org.robolectric.annotation.*;
+import org.robolectric.shadows.ShadowBinder;
+import org.robolectric.shadows.ShadowProcess;
+import rikka.shizuku.Shizuku;
+import java.time.Duration;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.BooleanSupplier;
+import static org.junit.Assert.*;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk=35,shadows=ShizukuClipboardTest.ShizukuApi.class,instrumentedPackages={"rikka.shizuku"})
+public class ShizukuClipboardTest {
+    @Implements(value=Shizuku.class,isInAndroidSdk=false)
+    public static class ShizukuApi {
+        static boolean running=true,authorized=true;
+        static int binds,unbinds;
+        static ServiceConnection connection;
+        @Implementation protected static boolean pingBinder(){return running;}
+        @Implementation protected static int getVersion(){return 13;}
+        @Implementation protected static int checkSelfPermission(){return authorized?PackageManager.PERMISSION_GRANTED:PackageManager.PERMISSION_DENIED;}
+        @Implementation protected static void addBinderReceivedListener(Shizuku.OnBinderReceivedListener listener,Handler handler){}
+        @Implementation protected static void addBinderDeadListener(Shizuku.OnBinderDeadListener listener,Handler handler){}
+        @Implementation protected static boolean removeBinderReceivedListener(Shizuku.OnBinderReceivedListener listener){return true;}
+        @Implementation protected static boolean removeBinderDeadListener(Shizuku.OnBinderDeadListener listener){return true;}
+        @Implementation protected static void bindUserService(Shizuku.UserServiceArgs args,ServiceConnection value){binds++;connection=value;}
+        @Implementation protected static void unbindUserService(Shizuku.UserServiceArgs args,ServiceConnection value,boolean remove){unbinds++;}
+    }
+    static class Reader extends IClipboardReader.Stub {
+        String problem,text;int reads;
+        @Override public String initializationError(){return problem;}
+        @Override public String readText()throws RemoteException {reads++;return text;}
+        @Override public void destroy(){}
+    }
+    private ServiceController<ChatService> controller;
+    private ChatService service;
+    private LanNode node;
+    @Before public void setup()throws Exception {
+        ShizukuApi.running=true;ShizukuApi.authorized=true;ShizukuApi.binds=ShizukuApi.unbinds=0;ShizukuApi.connection=null;
+        controller=Robolectric.buildService(ChatService.class).create();service=controller.get();
+        node=new LanNode(TestPorts.chat(),true,"clipboard-test","test","测试","",new LanNode.Listener(){public void peersChanged(){}public void error(String value){}public void message(LanNode.Peer peer,LanNode.Message message,boolean update){}});
+        node.start();service.node=node;
+        service.getSharedPreferences("settings",0).edit().putStringSet("clipboard_sync_peers",Collections.singleton("test|fingerprint")).commit();
+    }
+    @After public void teardown(){service.node=null;controller.destroy();node.close();}
+    private void tick(long milliseconds){Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(milliseconds));}
+    private void await(BooleanSupplier condition)throws Exception {
+        long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);
+        while(!condition.getAsBoolean()&&System.nanoTime()<end){tick(10);Thread.sleep(5);}
+        assertTrue("等待回调超时",condition.getAsBoolean());
+    }
+    private void connect(Reader reader)throws Exception {
+        ShizukuApi.connection.onServiceConnected(new ComponentName(service,ClipboardUserService.class),reader);
+        await(()->!service.shizukuClipboard.status().contains("正在连接"));
+    }
+    @Test public void timeoutAndStartupFailureStopUntilExplicitRetry()throws Exception {
+        service.shizukuClipboard.setEnabled(true);assertEquals(1,ShizukuApi.binds);
+        tick(17000);assertTrue(service.shizukuClipboard.status().contains("超时"));
+        tick(30000);assertEquals(1,ShizukuApi.binds);
+        service.shizukuClipboard.requestPermission();assertEquals(2,ShizukuApi.binds);
+        Reader failed=new Reader();failed.problem="后台读取初始化失败（测试）";connect(failed);
+        assertEquals(failed.problem,service.shizukuClipboard.status());assertEquals(0,failed.reads);
+        tick(30000);assertEquals(2,ShizukuApi.binds);
+        service.shizukuClipboard.requestPermission();connect(new Reader());assertTrue(service.shizukuClipboard.status().startsWith("已授权"));
+    }
+    @Test public void disconnectAndOldCallbacksCannotReplaceRetriedConnection()throws Exception {
+        service.shizukuClipboard.setEnabled(true);ServiceConnection old=ShizukuApi.connection;connect(new Reader());
+        old.onServiceDisconnected(null);assertTrue(service.shizukuClipboard.status().contains("已停止"));
+        tick(30000);assertEquals(1,ShizukuApi.binds);
+        service.shizukuClipboard.requestPermission();Reader current=new Reader();connect(current);
+        old.onServiceDisconnected(null);old.onServiceConnected(null,new Reader());
+        assertTrue(service.shizukuClipboard.status().startsWith("已授权"));assertEquals(2,ShizukuApi.binds);
+        service.shizukuClipboard.setEnabled(false);ShizukuApi.connection.onServiceConnected(null,new Reader());
+        tick(2000);assertTrue(service.shizukuClipboard.status().startsWith("已关闭"));assertEquals(2,ShizukuApi.binds);
+    }
+    @Test public void revokedPermissionAndNetworkSuspendDiscardPendingRead()throws Exception {
+        CountDownLatch started=new CountDownLatch(1),finish=new CountDownLatch(1);
+        Reader slow=new Reader(){@Override public String readText(){reads++;started.countDown();try{finish.await(5,TimeUnit.SECONDS);}catch(InterruptedException stopped){Thread.currentThread().interrupt();}return "过期合成文本";}};
+        service.shizukuClipboard.setEnabled(true);connect(slow);tick(1000);assertTrue(started.await(5,TimeUnit.SECONDS));
+        service.shizukuClipboard.suspend();ShizukuApi.authorized=false;int revision=service.clipboardSync.revision();
+        finish.countDown();tick(1000);Thread.sleep(50);tick(1000);
+        assertEquals(revision,service.clipboardSync.revision());assertTrue(service.shizukuClipboard.status().contains("等待 Shizuku 授权"));
+        ShizukuApi.authorized=true;tick(1000);connect(new Reader());assertEquals(2,ShizukuApi.binds);
+    }
+    @Test public void platformManagerPreservesCallerRestrictionAndTextLimit()throws Exception {
+        int owner=11000;ShadowProcess.setUid(2000);ShadowBinder.setCallingUid(owner);
+        Context context=new ContextWrapper(RuntimeEnvironment.getApplication()){
+            @Override public ApplicationInfo getApplicationInfo(){ApplicationInfo info=new ApplicationInfo(super.getApplicationInfo());info.uid=owner;return info;}
+            @Override public Context createPackageContext(String name,int flags){assertEquals("com.android.shell",name);return getBaseContext();}
+        };
+        ClipboardUserService reader=new ClipboardUserService(context);assertNull(reader.initializationError());
+        java.lang.reflect.Field field=ClipboardUserService.class.getDeclaredField("clipboard");field.setAccessible(true);
+        ClipboardManager clipboard=(ClipboardManager)field.get(reader);
+        clipboard.setPrimaryClip(ClipData.newPlainText("test","中文 English 😀\n多行"));assertEquals("中文 English 😀\n多行",reader.readText());
+        clipboard.setPrimaryClip(ClipData.newPlainText("test","x".repeat(4001)));assertNull(reader.readText());
+        clipboard.setPrimaryClip(ClipData.newRawUri("test",android.net.Uri.parse("content://example/test")));assertNull(reader.readText());
+        ShadowBinder.setCallingUid(owner+1);assertThrows(SecurityException.class,reader::readText);assertThrows(SecurityException.class,reader::initializationError);
+    }
+    @Test public void platformInitializationFailureIsReportedWithoutCrashingBinder()throws Exception {
+        int owner=11000;ShadowProcess.setUid(10000);ShadowBinder.setCallingUid(owner);
+        Context context=new ContextWrapper(RuntimeEnvironment.getApplication()){
+            @Override public ApplicationInfo getApplicationInfo(){ApplicationInfo info=new ApplicationInfo(super.getApplicationInfo());info.uid=owner;return info;}
+        };
+        ClipboardUserService reader=new ClipboardUserService(context);
+        assertTrue(reader.initializationError().contains("IllegalStateException"));
+        IllegalStateException error=assertThrows(IllegalStateException.class,reader::readText);
+        assertTrue(error.getMessage().contains("IllegalStateException"));
+        Parcel data=Parcel.obtain(),reply=Parcel.obtain();
+        try {
+            data.writeInterfaceToken(IClipboardReader.DESCRIPTOR);
+            data.setDataPosition(0);
+            IllegalStateException transacted=assertThrows(IllegalStateException.class,()->reader.onTransact(IClipboardReader.Stub.TRANSACTION_readText,data,reply,0));
+            assertTrue(transacted.getMessage().contains("IllegalStateException"));
+            reply.writeException(transacted);
+            reply.setDataPosition(0);
+            IllegalStateException remote=assertThrows(IllegalStateException.class,reply::readException);
+            assertTrue(remote.getMessage().contains("IllegalStateException"));
+        }finally{data.recycle();reply.recycle();}
+    }
+    static final class VivoStyleClipboard {
+        ClipData clip;
+        String lastPkg;
+        int lastUser;
+        public ClipData getPrimaryClip(String pkg,String attr,String extra1,String extra2,int userId,int deviceId,boolean userTriggered){
+            lastPkg=pkg;lastUser=userId;return clip;
+        }
+    }
+    @Test public void dynamicDirectClipboardSupportsVendorSevenArgSignature()throws Exception {
+        VivoStyleClipboard fake=new VivoStyleClipboard();
+        fake.clip=ClipData.newPlainText("test","FeiQ-vivo-7arg");
+        ClipboardUserService.DirectCall call=ClipboardUserService.resolveDirectCall(VivoStyleClipboard.class,0);
+        assertNotNull(call);
+        ClipData clip=(ClipData)call.method.invoke(fake,call.arguments);
+        assertEquals("com.android.shell",fake.lastPkg);
+        assertEquals(0,fake.lastUser);
+        assertEquals("FeiQ-vivo-7arg",clip.getItemAt(0).getText().toString());
+    }
+    @Test public void readFailureStopsPollingUntilExplicitRetry()throws Exception {
+        Reader failing=new Reader(){@Override public String readText(){reads++;throw new IllegalStateException("Shizuku 无法读取系统剪贴板：SecurityException");}};
+        service.shizukuClipboard.setEnabled(true);connect(failing);tick(1000);
+        await(()->service.shizukuClipboard.status().contains("SecurityException"));
+        int readsAtFailure=failing.reads;
+        tick(10000);assertEquals(readsAtFailure,failing.reads);assertEquals(1,ShizukuApi.binds);
+        service.shizukuClipboard.requestPermission();assertEquals(2,ShizukuApi.binds);
+        connect(new Reader());assertTrue(service.shizukuClipboard.status().startsWith("已授权"));
+    }
+}

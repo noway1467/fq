@@ -225,7 +225,7 @@ namespace FeiqLight
         public static bool DestructiveMenu(string text) { return text=="退出" || text=="断开" || text.StartsWith("删除") || text.StartsWith("清空") || text.StartsWith("拒绝"); }
         public static string MenuGlyph(string text)
         {
-            if(text.Contains("剪贴板"))return "copy";
+            if(text.Contains("剪贴板"))return "paste";
             if(text.Contains("媒体、文件"))return "folder";
             if(text=="引用回复")return "quote";
             if(text.StartsWith("复制文件路径")) return "link";

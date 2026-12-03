@@ -84,7 +84,7 @@ final class ClipboardInbox implements LanClipboard.Receiver {
     static String resultText(String result) {
         if("OK".equals(result))return "已写入对方剪贴板";
         if("PENDING".equals(result))return "对方应用在后台，已通知对方点击复制";
-        if("DISABLED".equals(result))return "对方未开启与你的剪贴板同步或接收推送";
+        if("DISABLED".equals(result))return "对方未开启与你的剪贴板同步";
         return "对方未写入剪贴板，请确认未锁屏且剪贴板可用";
     }
 }

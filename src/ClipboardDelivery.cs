@@ -36,7 +36,7 @@ namespace FeiqLight
         {
             if(result=="OK")return "已写入对方剪贴板";
             if(result=="PENDING")return "对方应用在后台，已通知对方点击复制";
-            if(result=="DISABLED")return "对方未开启与你的剪贴板同步或接收推送";
+            if(result=="DISABLED")return "对方未开启与你的剪贴板同步";
             if(result=="REJECTED")return "对方未写入剪贴板，请确认未锁屏且剪贴板可用";
             return "对方版本不支持直接推送剪贴板";
         }
