@@ -200,7 +200,7 @@ final class GuestTransfer implements AutoCloseable {
                 synchronized(this){check();if(!upload.moved){Files.move(upload.partial.toPath(),upload.target.toPath());upload.moved=true;upload.time=System.currentTimeMillis();}}
                 ReceivedStorage storage=new ReceivedStorage(context);
                 if(!upload.placed) {
-                    if(storage.tree()!=null)try(LanNode.Transfer task=new LanNode.Transfer()){storage.save(upload.target,upload.name,upload.relative,task);}
+                    try(LanNode.Transfer task=new LanNode.Transfer()){storage.save(upload.target,upload.name,upload.relative,task);}
                     catch(IOException e){upload.warning=e.getMessage();}
                     upload.placed=true;
                 }

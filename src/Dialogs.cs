@@ -950,7 +950,9 @@ namespace FeiqLight
             int page=0;
             foreach (Control field in fields)
             {
-                if(field==dark)page=1;else if(field==auto)page=2;else if(field==diagnostics||field==info)page=3;
+                if(field==dark)page=1;
+                else if(field==auto||field==clearReceived||field==cleanHint||field==compactButton||field==historyButton)page=2;
+                else if(field==diagnostics||field==info||field==viewLog||field==clearLog)page=3;
                 SettingsCardPage layout=(SettingsCardPage)pages[page];
                 if (field == reset || field == clearLog) continue;
                 Control row = field;

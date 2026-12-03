@@ -1454,6 +1454,58 @@ public final class ChatService extends Service {
             catch(IOException|RuntimeException failure){main.post(()->error.accept("无法统计已接收文件："+failure.getMessage()));}
         });
     }
+    void migrateReceivedFiles(Consumer<Usage> done) {
+        if(busy()){showError("请先完成或取消文件任务");return;}
+        android.net.Uri destination=storage.tree();
+        queue(()->{
+            try {
+                Map<File,Protocol.Attachment> files=new LinkedHashMap<>();
+                for(ChatStore.FileTask row:store.fileTasks())if(!row.message.outgoing)
+                    files.put(receivedFile(row.peer,row.message.number,row.file),row.file);
+                SharedPreferences guests=getSharedPreferences("guest_received",MODE_PRIVATE);
+                for(File file:storage.receivedFiles())if(file.isFile()&&!Files.isSymbolicLink(file.toPath())) {
+                    if(files.containsKey(file))continue;
+                    String name=guests.getString(file.getName(),storage.originalName(file));
+                    if(!Protocol.safeName(name))name=file.getName()+".bin";
+                    Protocol.Attachment attachment=new Protocol.Attachment(0,name,file.length(),0);
+                    attachment.relativePath=storage.relativePath(file);
+                    String metadata=guests.getString("meta:"+file.getName(),"");
+                    if(!metadata.isEmpty())attachment.relativePath=new org.json.JSONObject(metadata).optString("relativePath",null);
+                    files.put(file,attachment);
+                }
+                files.entrySet().removeIf(entry->!entry.getKey().isFile());
+                main.post(()->saveReceivedFiles(files,destination,done));
+            }catch(IOException|RuntimeException|org.json.JSONException failure){showError("无法读取待迁移文件："+failure.getMessage());}
+        });
+    }
+    void saveReceivedFiles(Map<File,Protocol.Attachment> files,Consumer<Usage> done) {
+        saveReceivedFiles(files,storage.tree(),done);
+    }
+    private void saveReceivedFiles(Map<File,Protocol.Attachment> files,android.net.Uri destination,Consumer<Usage> done) {
+        if(busy()){showError("请先完成或取消文件任务");return;}
+        transferJob(task->{
+            int moved=0,skipped=0;long bytes=0;
+            for(Map.Entry<File,Protocol.Attachment> entry:files.entrySet()) {
+                File file=entry.getKey();checkTransfer(task);
+                if(!receivedFileOperations.add(file)){skipped++;continue;}
+                try {
+                    if(!file.isFile()||Files.isSymbolicLink(file.toPath())){skipped++;continue;}
+                    Protocol.Attachment attachment=entry.getValue();long length=file.length();
+                    android.net.Uri saved=storage.save(file,attachment.name,attachment.relativePath,task,destination);
+                    String localName=file.getName();
+                    main.post(()->{if(!stopped)for(FileProgress progress:fileProgress.values())
+                        if(progress.openUri!=null&&(getPackageName()+".received").equals(progress.openUri.getAuthority())
+                                &&!progress.openUri.getPathSegments().isEmpty()&&localName.equals(progress.openUri.getPathSegments().get(0)))progress.openUri=saved;
+                    });
+                    moved++;bytes+=length;
+                }finally{receivedFileOperations.remove(file);}
+            }
+            Usage result=new Usage(moved,bytes,0);result.skipped=skipped;
+            main.post(()->{if(!stopped){
+                changed();notifyTransfers.run();done.accept(result);
+            }});
+        },()->{main.post(()->{if(!stopped){changed();notifyTransfers.run();}});},"","迁移已取消，未完成的文件保留在应用内");
+    }
     void clearFiles(ReceivedReview review,Consumer<Usage> done) {
         if(busy()) { showError("请先完成或取消文件任务"); return; }
         transferJob(task->{

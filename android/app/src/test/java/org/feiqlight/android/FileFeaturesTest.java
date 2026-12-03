@@ -342,7 +342,7 @@ public final class FileFeaturesTest {
         assertEquals("报告 (1).txt",docs.names.get(DocumentsContract.getDocumentId(saved))); assertEquals("原文件",new String(Files.readAllBytes(docs.files.get(old).toPath()),StandardCharsets.UTF_8));
         assertEquals("新文件",new String(Files.readAllBytes(docs.files.get(DocumentsContract.getDocumentId(saved)).toPath()),StandardCharsets.UTF_8));
         assertEquals(saved,new ReceivedStorage(c).existingSaved(file));assertEquals(saved,storage.save(file,"报告.txt",new LanNode.Transfer()));assertEquals(2,docs.files.size());
-        storage.useInternal();assertNull(storage.tree());assertEquals(saved,storage.existingSaved(file));assertNull(storage.save(file,"报告.txt",new LanNode.Transfer()));
+        storage.useDefault();assertNull(storage.tree());assertEquals(saved,storage.existingSaved(file));assertEquals(saved,storage.save(file,"报告.txt",new LanNode.Transfer()));
     }
     @Test public void revokedPermissionAndFailedWriteKeepPrivateCopy()throws Exception {
         Context c=RuntimeEnvironment.getApplication();Docs docs=provider(c);ReceivedStorage storage=new ReceivedStorage(c);storage.choose(TREE,FLAGS);File file=receivedSource(c,"保留完整文件");
@@ -356,7 +356,7 @@ public final class FileFeaturesTest {
         android.content.pm.ResolveInfo resolved=new android.content.pm.ResolveInfo();resolved.providerInfo=new ProviderInfo();resolved.providerInfo.authority="feiq.documents";shadowOf(c.getPackageManager()).addResolveInfoForIntent(new Intent(DocumentsContract.PROVIDER_INTERFACE),resolved);
         File directory=new File(c.getFilesDir(),"received");assertTrue(directory.isDirectory()||directory.mkdirs());File file=new File(directory,"selected");Files.write(file.toPath(),new byte[]{1,2,3});
         String other=docs.createDocument("root","text/plain","另一个文件.txt");Files.write(docs.files.get(other).toPath(),new byte[]{9});
-        Uri saved=storage.save(file,"已接收.txt",new LanNode.Transfer());storage.useInternal();
+        Uri saved=storage.save(file,"已接收.txt",new LanNode.Transfer());storage.useDefault();
         Files.write(file.toPath(),new byte[]{1,2,3}); // 兼容旧版遗留双份数据，删除仍必须清理两处。
         storage.delete(file);assertFalse(file.exists());assertNull(new ReceivedStorage(c).saved(file));assertFalse(docs.files.containsKey(DocumentsContract.getDocumentId(saved)));assertTrue(docs.files.containsKey(other));
         assertFalse(c.getSharedPreferences("received_locations",0).contains(file.getName()+".revision"));

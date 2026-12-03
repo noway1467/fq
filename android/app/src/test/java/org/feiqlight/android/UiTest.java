@@ -285,6 +285,45 @@ public final class UiTest {
             dialog.dismiss();assertEquals("已保存昵称",activity.getSharedPreferences("settings",0).getString("name",""));
         } finally {if(dialog!=null)dialog.dismiss();ac.pause().stop().destroy();sc.destroy();}
     }
+    @Test public void filesSettingsActionsFitNarrowScreensAndLargeText()throws Exception {
+        android.app.Application context=RuntimeEnvironment.getApplication();context.getSharedPreferences("settings",0).edit().putBoolean("connection_enabled",false).putBoolean("auto_connect",false).commit();
+        ServiceController<ChatService> sc=Robolectric.buildService(ChatService.class).create();ChatService source=sc.get();
+        shadowOf(context).setComponentNameAndServiceForBindService(new ComponentName(source,ChatService.class),source.onBind(new Intent()));
+        try(ActivityController<MainActivity> ac=Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity activity=ac.get();settle(source);
+            for(boolean dark:new boolean[]{false,true}) {
+                context.getSharedPreferences("settings",0).edit().putBoolean("dark_mode",dark).putBoolean("follow_system_theme",false).commit();
+                Method theme=MainActivity.class.getDeclaredMethod("applyTheme");theme.setAccessible(true);theme.invoke(activity);
+                Method settings=MainActivity.class.getDeclaredMethod("settings");settings.setAccessible(true);settings.invoke(activity);
+                android.app.Dialog dialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();
+                try {
+                    View decor=dialog.getWindow().getDecorView();clickDialogButton("文件");
+                    View files=decor.findViewWithTag("settings-page:2");
+                    String[] names={"选择保存文件夹","恢复默认目录","打开保存文件夹","迁移应用内已接收文件","聊天记录保存、导入与导出","清理已接收文件","清理发送缓存"};
+                    List<Button> actions=new ArrayList<>();
+                    for(String name:names)actions.add((Button)descendants(files).stream().filter(view->view instanceof Button&&name.contentEquals(((Button)view).getText())).findFirst().orElseThrow());
+                    TextView location=(TextView)descendants(files).stream().filter(view->"文件保存目录".contentEquals(view.getContentDescription()==null?"":view.getContentDescription())).findFirst().orElseThrow();
+                    assertEquals("Download/FeiQ",location.getText().toString());
+                    for(int width:new int[]{786,640}) {
+                        if(width==640)for(Button action:actions)action.setTextSize(20);
+                        measure(decor,width,1100,true);
+                        for(Button action:actions) {
+                            assertTrue(action.getText().toString(),action.getWidth()>0&&action.getRight()<=((View)action.getParent()).getWidth());
+                            assertNotNull(action.getLayout());
+                            for(int line=0;line<action.getLayout().getLineCount();line++)assertEquals(action.getText().toString(),0,action.getLayout().getEllipsisCount(line));
+                            assertTrue(action.getText().toString(),action.getHeight()>=action.getLayout().getHeight()+action.getCompoundPaddingTop()+action.getCompoundPaddingBottom());
+                        }
+                        snapshotView(decor,"android-files-top-"+width+"-"+dark);
+                        ScrollView scroll=(ScrollView)descendants(decor).stream().filter(view->view instanceof ScrollView).findFirst().orElseThrow();
+                        scroll.scrollTo(0,location.getTop());snapshotView(decor,"android-files-directory-"+width+"-"+dark);
+                        scroll.scrollTo(0,files.getHeight());snapshotView(decor,"android-files-storage-"+width+"-"+dark);scroll.scrollTo(0,0);
+                    }
+                    clickDialogButton("诊断");for(Button action:actions)assertFalse(action.isShown());
+                    clickDialogButton("文件");assertTrue(actions.get(0).isShown());
+                }finally{dialog.dismiss();}
+            }
+        }finally{sc.destroy();}
+    }
     @Test public void clearReceivedExplainsSingleFile() throws Exception {
         ServiceController<ChatService> sc=Robolectric.buildService(ChatService.class).create();ChatService service=sc.get();shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(new ComponentName(service,ChatService.class),service.onBind(new Intent()));
         ActivityController<MainActivity> ac=Robolectric.buildActivity(MainActivity.class).create().start().resume().visible();MainActivity activity=ac.get();android.app.Dialog dialog=null;

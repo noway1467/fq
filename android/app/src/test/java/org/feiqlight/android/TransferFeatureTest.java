@@ -264,15 +264,16 @@ public final class TransferFeatureTest {
     }
     @Test public void guestUsesSelectedFolder()throws Exception {
         Context context=RuntimeEnvironment.getApplication();ReceivedStorage storage=new ReceivedStorage(context);FileFeaturesTest.Docs docs=documents(context);byte[] bytes="访客唯一文件 😀".getBytes(StandardCharsets.UTF_8);
+        DownloadStorageTest.Media downloads=DownloadStorageTest.provider(context);
         String unrelated=docs.createDocument("root","text/plain","访客.txt");Files.write(docs.files.get(unrelated).toPath(),new byte[]{9});
         for(boolean external:new boolean[]{false,true}) {
-            if(external)storage.choose(documentTree(),Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);else storage.useInternal();
+            if(external)storage.choose(documentTree(),Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);else storage.useDefault();
             try(GuestTransfer server=new GuestTransfer(context,Collections.emptyList(),true,true)) {
                 String id=post(server,"/api/prepare",new JSONObject().put("name","访客.txt").put("size",bytes.length)).json().getString("id");
                 assertEquals(200,request(server,"/api/chunk?id="+id+"&offset=0",server.token,"POST",bytes,null).code);Reply finish=post(server,"/api/finish?id="+id,new JSONObject());assertEquals(200,finish.code);assertEquals("",finish.json().getString("warning"));
-                File local=new File(context.getFilesDir(),"received/"+id);assertEquals(!external,local.isFile());
+                File local=new File(context.getFilesDir(),"received/"+id);assertFalse(local.isFile());
                 if(external){android.net.Uri saved=storage.existingSaved(local);assertNotNull(saved);String document=android.provider.DocumentsContract.getDocumentId(saved);assertEquals("访客 (1).txt",docs.names.get(document));assertArrayEquals(bytes,Files.readAllBytes(docs.files.get(document).toPath()));}
-                else {assertNull(storage.saved(local));assertArrayEquals(bytes,Files.readAllBytes(local.toPath()));}
+                else {android.net.Uri saved=storage.existingSaved(local);assertNotNull(saved);assertArrayEquals(bytes,Files.readAllBytes(downloads.files.get(saved).toPath()));}
                 assertEquals(bytes.length,new JSONObject(context.getSharedPreferences("guest_received",0).getString("meta:"+id,"")).getLong("size"));assertEquals(bytes.length,storage.bytes(local));
                 assertArrayEquals(new byte[]{9},Files.readAllBytes(docs.files.get(unrelated).toPath()));
             }
@@ -365,7 +366,7 @@ public final class TransferFeatureTest {
             SharedPreferences records=application.getSharedPreferences("guest_received",0);assertFalse(records.contains(id));assertFalse(records.contains("meta:"+id));
             assertFalse("记录未写入时不应报告完成",request(server,"/api/upload-status?id="+id,server.token,"GET",null,null).json().getBoolean("complete"));
             assertEquals(409,post(server,"/api/cancel?id="+id,new JSONObject()).code);assertEquals(409,request(server,"/api/chunk?id="+id+"&offset=0",server.token,"POST",new byte[]{9},null).code);
-            assertFalse(new File(target.getParentFile(),".fq-guest-"+id+".part").exists());storage.useInternal();Thread.sleep(20);
+            assertFalse(new File(target.getParentFile(),".fq-guest-"+id+".part").exists());storage.useDefault();Thread.sleep(20);
             assertEquals("完成重试没有补写接收记录",200,post(server,"/api/finish?id="+id,new JSONObject()).code);
             JSONObject metadata=new JSONObject(records.getString("meta:"+id,""));assertEquals("record.txt",records.getString(id,""));assertEquals(bytes.length,metadata.getLong("size"));assertTrue(metadata.getLong("time")>0&&metadata.getLong("time")<=firstFinishAt);
             assertEquals(200,post(server,"/api/finish?id="+id,new JSONObject()).code);assertEquals(1,notifications.get());assertFalse(target.exists());assertArrayEquals(bytes,Files.readAllBytes(document.toPath()));assertEquals("补写记录不应重新保存第二份文件",1,docs.files.size());assertEquals(saved,storage.existingSaved(target));
@@ -832,7 +833,7 @@ public final class TransferFeatureTest {
             settle(service);ReceivedStorage storage=new ReceivedStorage(context);FileFeaturesTest.Docs docs=documents(context);
             ChatStore store=(ChatStore)field(service,"store");ExecutorService io=(ExecutorService)field(service,"io");
             for(boolean external:new boolean[]{false,true}) {
-                if(external)storage.choose(documentTree(),Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);else storage.useInternal();
+                if(external)storage.choose(documentTree(),Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);else storage.useDefault();
                 LanNode.Peer peer=new LanNode.Peer(LanNode.endpoint("127.0.0.1:31234"),"batch-history-"+external,"host","历史接收文件","");
                 ChatStore.FileTask saved=task(peer.id(),83,"已保存.txt",3),missing=task(peer.id(),84,"外部已删除.txt",3);
                 io.submit(()->{store.message(peer,saved.message,false,false);store.message(peer,missing.message,false,false);store.transfer(ChatService.fileKey(peer.id(),84,missing.file.id,false),peer.id(),84,100,"已接收");}).get(5,TimeUnit.SECONDS);

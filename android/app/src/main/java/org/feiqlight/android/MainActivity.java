@@ -2433,7 +2433,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
                     if(source!=null&&service==source)source.deleteGuestFile(item.guestFile);
                 }));
             }
-            fileAction(box,dialog,"查看保存位置",()->showFileLocation(item.guestFile));
+            fileAction(box,dialog,"查看保存位置",()->showFileLocation(item.guestFile,item.file));
             fileAction(box,dialog,"复制文件名",()->copyText("文件名",item.file.name));return;
         }
         if(service==null)return;
@@ -2448,7 +2448,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
             fileAction(content,actions,"打开文件",()->openFile(uri,item.file.name,false));
             fileAction(content,actions,"打开方式…",()->openFileWith(uri,item.file.name,false,true));
             fileAction(content,actions,"分享文件",()->openFile(uri,item.file.name,true));
-            fileAction(content,actions,"查看保存位置",()->showFileLocation(local));
+            fileAction(content,actions,"查看保存位置",()->showFileLocation(local,item.file));
             fileAction(content,actions,"删除本机文件",()->confirm("删除这个文件？",
                     item.file.name+"\n将删除本机保存的文件，聊天记录与对方文件保留。此操作无法撤销。","删除文件",()->{
                 if(service==source)source.deleteReceivedFile(contact.peer,item.message.number,item.file);
@@ -3338,20 +3338,33 @@ public final class MainActivity extends Activity implements ChatService.Observer
         folderLabel.setPadding(0,dp(10),0,dp(10));
         folderLabel.setContentDescription("文件保存目录");
         box.addView(folderLabel);
-        LinearLayout folderBtns=row();
-        Button choose=button("选择保存文件夹",false); Button reset=button("恢复应用内",false);
-        LinearLayout.LayoutParams chp=weight();
-        chp.rightMargin=dp(8);
-        folderBtns.addView(choose,chp);
-        folderBtns.addView(reset,weight());
-        box.addView(folderBtns);
+        Button choose=button("选择保存文件夹",false); Button reset=button("恢复默认目录",false);
+        box.addView(settingActions(choose,reset));
         choose.setOnClickListener(v->chooseFolder());
         reset.setOnClickListener(v->{
             folderRequest++;
-            receivedStorage.useInternal();
+            receivedStorage.useDefault();
             folderLabel.setText(receivedStorage.folderLabel());
             if(service!=null) service.receiveSettingsChanged();
         });
+        Button openFolder=button("打开保存文件夹",false);
+        Button migrate=button("迁移应用内已接收文件",false);
+        box.addView(settingActions(openFolder,migrate),settingSpacing(8,0));
+        openFolder.setOnClickListener(v->openReceiveFolder(receivedStorage.tree(),ReceivedStorage.DEFAULT_FOLDER));
+        migrate.setOnClickListener(v->{
+            ChatService source=service;if(source==null){error("连接服务尚未就绪，请稍后重试");return;}
+            if(!ensureDownloadPermission())return;
+            confirm("迁移已接收文件","将应用内已接收的文件保存到 "+receivedStorage.folderLabel()+"。复制并校验成功后移除内部副本，聊天与传输记录保留。同名文件另取名字。","迁移文件",()->source.migrateReceivedFiles(result->{
+                if(service==source)error("已迁移 "+result.files+" 个文件"+(result.skipped>0?"；保留 "+result.skipped+" 个正在处理或已变动的文件":""));
+            }));
+        });
+        if(Build.VERSION.SDK_INT<29) {
+            Button grant=button("授权默认下载目录",false);box.addView(grant,settingSpacing(8,0));
+            grant.setOnClickListener(v->{
+                if(checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)==PackageManager.PERMISSION_GRANTED)error("下载目录权限已就绪");
+                else requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE,Manifest.permission.WRITE_EXTERNAL_STORAGE},72);
+            });
+        }
         settingHeading(box,"外观");
         Switch follow=settingSwitch("跟随系统切换",prefs.getBoolean("follow_system_theme",false));
         box.addView(follow,settingSpacing(0,8));
@@ -3521,14 +3534,9 @@ public final class MainActivity extends Activity implements ChatService.Observer
         }catch(ActivityNotFoundException e){error("系统没有可用的图片选择器");}
         });
         settingHeading(box,"存储管理");
-        Button historyStorage=button("聊天记录保存、导入与导出",false);box.addView(historyStorage,settingSpacing(8,8));historyStorage.setOnClickListener(v->historyStorageUi.show());
-        LinearLayout clearRow=row();
+        Button historyStorage=button("聊天记录保存、导入与导出",false);historyStorage.setSingleLine(false);box.addView(historyStorage,settingSpacing(8,8));historyStorage.setOnClickListener(v->historyStorageUi.show());
         Button clear=button("清理已接收文件",false); Button clearOffers=button("清理发送缓存",false);
-        LinearLayout.LayoutParams clrP=weight();
-        clrP.rightMargin=dp(8);
-        clearRow.addView(clear,clrP);
-        clearRow.addView(clearOffers,weight());
-        box.addView(clearRow,settingSpacing(6,8));
+        box.addView(settingActions(clear,clearOffers),settingSpacing(6,8));
         clear.setOnClickListener(v->clearReceivedFiles(clear));
         box.addView(text("仅清理飞Q接收的文件，包含以前保存目录中的文件；其他文件保留。",12,MUTED),settingSpacing(0,8));
         clearOffers.setOnClickListener(v->confirm("清理发送缓存","撤销尚未接收的文件邀请并删除暂存副本？原文件不受影响。","清理",()->{
@@ -3713,6 +3721,27 @@ public final class MainActivity extends Activity implements ChatService.Observer
     }
     private LinearLayout.LayoutParams settingSpacing(int top,int bottom) {
         LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.setMargins(0,dp(top),0,dp(bottom));return p;
+    }
+    private LinearLayout settingActions(Button... buttons) {
+        LinearLayout actions=new LinearLayout(this) {
+            @Override protected void onMeasure(int width,int height) {
+                int available=View.MeasureSpec.getSize(width),largest=0;
+                for(Button button:buttons)largest=Math.max(largest,(int)Math.ceil(button.getPaint().measureText(button.getText().toString()))+button.getPaddingLeft()+button.getPaddingRight());
+                boolean vertical=largest*buttons.length+dp(8)*(buttons.length-1)>available;
+                setOrientation(vertical?VERTICAL:HORIZONTAL);
+                for(int i=0;i<buttons.length;i++) {
+                    LinearLayout.LayoutParams slot=vertical?new LinearLayout.LayoutParams(-1,-2):new LinearLayout.LayoutParams(0,-2,1);
+                    if(vertical)slot.topMargin=i==0?0:dp(8);else slot.rightMargin=i==buttons.length-1?0:dp(8);
+                    LinearLayout.LayoutParams current=(LinearLayout.LayoutParams)buttons[i].getLayoutParams();
+                    if(current.width!=slot.width||current.height!=slot.height||current.weight!=slot.weight||current.topMargin!=slot.topMargin||current.rightMargin!=slot.rightMargin)
+                        buttons[i].setLayoutParams(slot);
+                }
+                super.onMeasure(width,height);
+            }
+        };
+        actions.setBaselineAligned(false);
+        for(Button button:buttons){button.setSingleLine(false);actions.addView(button);}
+        return actions;
     }
     private RadioGroup.LayoutParams choiceSpacing(int index,int count) {
         RadioGroup.LayoutParams p=new RadioGroup.LayoutParams(0,-2,1);
@@ -4186,7 +4215,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
             fileAction(options,dialog,"打开文件",()->openFile(uri,file.name,false));
             fileAction(options,dialog,"打开方式…",()->openFileWith(uri,file.name,false,true));
             fileAction(options,dialog,"分享文件",()->openFile(uri,file.name,true));
-            fileAction(options,dialog,"查看保存位置",()->showFileLocation(cached));
+            fileAction(options,dialog,"查看保存位置",()->showFileLocation(cached,file));
             ChatService source=service;
             fileAction(options,dialog,"删除本机文件",()->confirm("删除这个文件？",file.name+"\n将删除本机保存的文件，聊天记录与对方文件保留。此操作无法撤销。",
                     "删除文件",()->{
@@ -4224,18 +4253,27 @@ public final class MainActivity extends Activity implements ChatService.Observer
         }
         catch(SecurityException e) { error("文件授权已失效，请在设置中重新选择保存文件夹后重试"); }
     }
-    private void showFileLocation(File file) {
+    private void showFileLocation(File file,Protocol.Attachment attachment) {
         long click=++fileClick;
         readFile(()->{boolean internal=file.isFile();Uri saved=internal?null:receivedStorage.existingSaved(file);return new Object[]{internal,saved,saved==null?null:receivedStorage.savedTree(file)};},()->click==fileClick,result->{
         boolean internal=(Boolean)result[0];Uri saved=(Uri)result[1],tree=(Uri)result[2];
         LinearLayout content=column();
-        String location=internal?"保存在应用内接收区；可在设置中选择保存文件夹供后续接收使用。":tree!=null?DocumentsContract.getTreeDocumentId(tree):receivedStorage.saved(file)!=null?ReceivedStorage.UNAVAILABLE:"本机文件已删除";
+        String location=internal?"完整文件保存在应用内，可保存到当前文件夹。":tree!=null?DocumentsContract.getTreeDocumentId(tree):saved!=null?receivedStorage.savedPath(file):receivedStorage.saved(file)!=null?ReceivedStorage.UNAVAILABLE:"本机文件已删除";
         TextView path=text(location,15,INK); selectable(path); content.addView(path);
         Dialog dialog=sheet("保存位置",content,null,null);
-        if(tree!=null) fileAction(content,dialog,"打开保存文件夹",()->{
-            Uri folder=DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree));
-            Intent intent=new Intent(Intent.ACTION_VIEW).setDataAndType(folder,
-                    DocumentsContract.Document.MIME_TYPE_DIR).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        if(saved!=null)fileAction(content,dialog,"打开保存文件夹",()->openReceiveFolder(tree,receivedStorage.savedPath(file)));
+        if(internal)fileAction(content,dialog,"保存到当前文件夹",()->{
+            ChatService source=service;if(source==null){error("连接服务尚未就绪，请稍后重试");return;}
+            if(ensureDownloadPermission())source.saveReceivedFiles(Collections.singletonMap(file,attachment),savedResult->{if(service==source)error(savedResult.files==1?"文件已保存到当前文件夹":"文件正在处理或已变动，请重新检查保存位置");});
+        });
+        if(saved!=null) fileAction(content,dialog,"复制文件位置",()->copyText("文件位置",saved.toString()));
+        });
+    }
+    private void openReceiveFolder(Uri tree,String path) {
+            Uri folder=tree!=null?DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree))
+                    :DocumentsContract.buildDocumentUri("com.android.externalstorage.documents","primary:"+path.replaceAll("/+$",""));
+            Intent intent=new Intent(Intent.ACTION_VIEW).setDataAndType(folder,DocumentsContract.Document.MIME_TYPE_DIR);
+            if(tree!=null)intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             try { startActivity(intent); }
             catch(ActivityNotFoundException e) {
                 try {
@@ -4244,9 +4282,11 @@ public final class MainActivity extends Activity implements ChatService.Observer
                 }
                 catch(ActivityNotFoundException missing) { error("系统文件管理器不支持打开此位置"); }
             } catch(SecurityException e) { error("目录权限已失效，请在设置中重新选择目录"); }
-        });
-        if(saved!=null) fileAction(content,dialog,"复制文件位置",()->copyText("文件位置",saved.toString()));
-        });
+    }
+    private boolean ensureDownloadPermission() {
+        if(Build.VERSION.SDK_INT>=29||receivedStorage.tree()!=null||checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)==PackageManager.PERMISSION_GRANTED)return true;
+        requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE,Manifest.permission.WRITE_EXTERNAL_STORAGE},72);
+        error("授权后再次点击保存或迁移文件");return false;
     }
     private void fileInvite(LanNode.Peer peer,long packet,Protocol.Attachment file) {
         inspectIncoming(peer,packet,file,true);

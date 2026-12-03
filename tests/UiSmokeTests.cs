@@ -807,7 +807,12 @@ namespace FeiqLight.Tests
                             foreach(ToggleSwitch toggle in All(dialog).OfType<ToggleSwitch>().Where(t => t.Visible)) Check(toggle.Height >= toggle.PreferredHeightFor(toggle.Width), "开关说明被截断：" + toggle.Text);
                             Render(dialog, "preview-settings-fixed-" + tab + (night ? "-dark" : "-light"));
                         }
-                        dialog.Size = dialog.MinimumSize; Application.DoEvents(); SettingsTab(dialog, "通用");
+                        dialog.Size = dialog.MinimumSize; Application.DoEvents(); SettingsTab(dialog,"文件");
+                        foreach(string action in new[]{"清理已接收文件","整理聊天记录索引","聊天记录保存、导入与导出"}) {
+                            Button control=Button(dialog,action);body.ScrollControlIntoView(control);Application.DoEvents();
+                            Check(control.Width>=TextRenderer.MeasureText(control.Text,control.Font,Size.Empty,TextFormatFlags.SingleLine|TextFormatFlags.NoPadding).Width+24,"窄窗按钮文案被截断："+action);
+                        }
+                        Render(dialog,"preview-settings-files-storage-minimum"+(night?"-dark":"-light"));SettingsTab(dialog,"通用");
                         body.ScrollControlIntoView(Find<ToggleSwitch>(dialog, "开机自启动")); Application.DoEvents();
                         Check(!body.HorizontalScroll.Visible, "最小设置窗口横向越界"); Render(dialog, "preview-settings-fixed-minimum" + (night ? "-dark" : "-light"));
                         Find<TextBox>(dialog, "昵称").Text = ""; Button(dialog, "保存").PerformClick(); Application.DoEvents();
@@ -1190,6 +1195,8 @@ namespace FeiqLight.Tests
                         for(int i=0;i<names.Length;i++) {
                             SettingsTab(dialog,names[i]);Control[] pages=All(dialog).Where(c=>(c.AccessibleName??"").StartsWith("设置内容：")).ToArray();
                             Check(pages.Count(c=>c.Visible)==1&&pages.Single(c=>c.Visible).AccessibleName=="设置内容："+names[i],"设置分类混在一起");
+                            foreach(string action in new[]{"清理已接收文件","整理聊天记录索引","聊天记录保存、导入与导出"})
+                                Check(Button(dialog,action).Visible==(i==2),"文件管理入口归属错误："+action);
                             Check(Find<TextBox>(dialog,"昵称").Text=="标签页修改","切换丢失修改");
                             Render(dialog,"preview-settings-tab-"+i+(night?"-dark":""));
                         }

@@ -3,7 +3,10 @@ package org.feiqlight.android;
 import android.content.*;
 import android.database.Cursor;
 import android.net.Uri;
+import android.os.Build;
+import android.os.Environment;
 import android.provider.DocumentsContract;
+import android.provider.MediaStore;
 import android.webkit.MimeTypeMap;
 import org.feiqlight.android.core.LanNode;
 import org.feiqlight.android.core.Protocol;
@@ -13,11 +16,12 @@ import java.nio.file.LinkOption;
 import java.security.MessageDigest;
 import java.util.*;
 
-/** 每次接收只保留一份正式文件；SAF 提交失败时保留应用内完整文件。 */
+/** 默认保存到下载目录；外部提交失败时保留应用内完整文件。 */
 final class ReceivedStorage {
     static final String TREE="receive_tree", AUTO="auto_receive";
     static final String AUTO_RETRY="auto_retry_transfers";
     static final String UNAVAILABLE="保存目录不可访问，请重新授权";
+    static final String DEFAULT_FOLDER=Environment.DIRECTORY_DOWNLOADS+"/FeiQ";
     private static final Object creationGate=new Object();
     private final Context context;
     ReceivedStorage(Context context) { this.context=context; }
@@ -32,14 +36,30 @@ final class ReceivedStorage {
     Uri tree() { String value=settings().getString(TREE,""); return value.isEmpty()?null:Uri.parse(value); }
     Uri saved(File file) { String value=locations().getString(file.getName(),""); return value.isEmpty()?null:Uri.parse(value); }
     Uri savedTree(File file) { String value=locations().getString(file.getName()+".tree",""); return value.isEmpty()?null:Uri.parse(value); }
+    String savedPath(File file) { return locations().getString(file.getName()+".path",DEFAULT_FOLDER); }
+    String originalName(File file) { return locations().getString(file.getName()+".name",""); }
+    String relativePath(File file) { return locations().getString(file.getName()+".relative",null); }
+    private boolean download(Uri uri) {
+        if(uri==null||!"content".equals(uri.getScheme())||!"media".equals(uri.getAuthority()))return false;
+        List<String> parts=uri.getPathSegments();
+        return parts.size()==3&&(parts.get(0).equals("external_primary")||parts.get(0).equals("external"))
+                &&(parts.get(1).equals("downloads")||parts.get(1).equals("file"))&&parts.get(2).matches("[0-9]+");
+    }
     Uri existingSaved(File file) {
         Uri document,folder;String revision;
         synchronized(locations()){document=saved(file);folder=savedTree(file);revision=locations().getString(file.getName()+".revision","");}
         if(document==null)return null;
         try {
-            if(folder==null||!"content".equals(document.getScheme())||!Objects.equals(folder.getAuthority(),document.getAuthority())||!DocumentsContract.isDocumentUri(context,document))throw new IllegalArgumentException("保存位置无效");
-            try(Cursor cursor=context.getContentResolver().query(document,new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID,DocumentsContract.Document.COLUMN_MIME_TYPE},null,null)) {
-                if(cursor!=null&&cursor.moveToFirst()&&!DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(1)))return document.equals(saved(file))?document:null;
+            if(download(document)) {
+                try(Cursor cursor=context.getContentResolver().query(document,new String[]{MediaStore.MediaColumns._ID},null,null)) {
+                    if(cursor==null)throw new IllegalStateException("无法读取下载文件位置");
+                    if(cursor.moveToFirst())return document.equals(saved(file))?document:null;
+                }
+            } else {
+                if(folder==null||!"content".equals(document.getScheme())||!Objects.equals(folder.getAuthority(),document.getAuthority())||!DocumentsContract.isDocumentUri(context,document))throw new IllegalArgumentException("保存位置无效");
+                try(Cursor cursor=context.getContentResolver().query(document,new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID,DocumentsContract.Document.COLUMN_MIME_TYPE},null,null)) {
+                    if(cursor!=null&&cursor.moveToFirst()&&!DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(1)))return document.equals(saved(file))?document:null;
+                }
             }
         } catch(SecurityException e) {
             // 暂时失去授权不等于文件已删除，保留位置以便重新授权后恢复访问。
@@ -67,7 +87,7 @@ final class ReceivedStorage {
         try {return ReceivedFileProvider.uri(context,file,message.files.get(index).name);}catch(IllegalArgumentException error){return null;}
     }
     private void forget(File file) {
-        String key=file.getName();locations().edit().remove(key).remove(key+".tree").remove(key+".size").remove(key+".name").remove(key+".hash").remove(key+".revision").apply();
+        String key=file.getName();locations().edit().remove(key).remove(key+".tree").remove(key+".size").remove(key+".hash").remove(key+".revision").remove(key+".path").apply();
     }
     String cleanupVersion(File file) throws IOException {
         if(Files.isSymbolicLink(file.toPath()))return null;
@@ -78,7 +98,9 @@ final class ReceivedStorage {
         if(!internal&&document==null)return null;
         String version=internal?file.length()+":"+file.lastModified():"missing";
         if(document==null)return version;
-        try(Cursor cursor=context.getContentResolver().query(document,new String[]{DocumentsContract.Document.COLUMN_SIZE,DocumentsContract.Document.COLUMN_LAST_MODIFIED},null,null)) {
+        String sizeColumn=download(document)?MediaStore.MediaColumns.SIZE:DocumentsContract.Document.COLUMN_SIZE;
+        String timeColumn=download(document)?MediaStore.MediaColumns.DATE_MODIFIED:DocumentsContract.Document.COLUMN_LAST_MODIFIED;
+        try(Cursor cursor=context.getContentResolver().query(document,new String[]{sizeColumn,timeColumn},null,null)) {
             if(cursor==null||!cursor.moveToFirst()||cursor.isNull(0))return null;
             return version+"|"+document+"|"+cursor.getLong(0)+"|"+(cursor.isNull(1)?"unknown":Long.toString(cursor.getLong(1)));
         } catch(SecurityException error){return null;}
@@ -110,7 +132,7 @@ final class ReceivedStorage {
         // 只使用飞Q登记的单文件位置，不遍历用户选择的保存目录。
         for(Map.Entry<String,?> entry:locations().getAll().entrySet()) {
             String key=entry.getKey();
-            if(!Protocol.safeName(key)||key.endsWith(".part")||key.endsWith(".tree")||key.endsWith(".size")||key.endsWith(".name")||!(entry.getValue() instanceof String)||!((String)entry.getValue()).startsWith("content://"))continue;
+            if(!Protocol.safeName(key)||key.endsWith(".part")||key.endsWith(".tree")||key.endsWith(".pending")||key.endsWith(".size")||key.endsWith(".name")||!(entry.getValue() instanceof String)||!((String)entry.getValue()).startsWith("content://"))continue;
             File file=new File(directory,key);if(!file.isDirectory())files.putIfAbsent(key,file);
         }
         return new ArrayList<>(files.values());
@@ -118,9 +140,10 @@ final class ReceivedStorage {
     long bytes(File file) throws IOException {
         long internal=file.isFile()?file.length():0;Uri document=existingSaved(file);if(document==null)return internal;
         Uri folder;String revision;synchronized(locations()){if(!document.equals(saved(file)))return internal;folder=savedTree(file);revision=locations().getString(file.getName()+".revision","");}
-        try(Cursor cursor=context.getContentResolver().query(document,new String[]{DocumentsContract.Document.COLUMN_SIZE},null,null)) {
+        String sizeColumn=download(document)?MediaStore.MediaColumns.SIZE:DocumentsContract.Document.COLUMN_SIZE;
+        try(Cursor cursor=context.getContentResolver().query(document,new String[]{sizeColumn},null,null)) {
             if(cursor==null||!cursor.moveToFirst()){forgetIfCurrent(file,document,folder,revision);return internal;}
-            int column=cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE);
+            int column=cursor.getColumnIndex(sizeColumn);
             long external=column>=0&&!cursor.isNull(column)?cursor.getLong(column):locations().getLong(file.getName()+".size",0);
             return internal+Math.max(0,external);
         } catch(SecurityException e) {return internal;}
@@ -129,7 +152,7 @@ final class ReceivedStorage {
             throw new IOException("无法读取已接收文件大小",e);
         }
     }
-    String folderLabel() { Uri tree=tree(); return tree==null?"应用内接收文件夹（无需存储授权）":DocumentsContract.getTreeDocumentId(tree); }
+    String folderLabel() { Uri tree=tree(); return tree==null?DEFAULT_FOLDER:DocumentsContract.getTreeDocumentId(tree); }
     void choose(Uri uri,int flags) throws IOException {
         validateTree(uri,flags);setTree(uri);
     }
@@ -145,7 +168,7 @@ final class ReceivedStorage {
         }
     }
     void setTree(Uri uri){settings().edit().putString(TREE,uri.toString()).apply();}
-    void useInternal() { settings().edit().remove(TREE).apply(); }
+    void useDefault() { settings().edit().remove(TREE).apply(); }
     private void checkReceivedFile(File file) throws IOException {
         File received=new File(context.getFilesDir(),"received").getCanonicalFile();
         if(!received.equals(file.getCanonicalFile().getParentFile())||file.isDirectory()||file.getName().endsWith(".part"))throw new IOException("只能操作应用内接收区的正式文件");
@@ -154,21 +177,23 @@ final class ReceivedStorage {
         checkReceivedFile(file);
         Uri document=saved(file),folder=savedTree(file);
         if(document!=null) {
-            if(folder==null||!Objects.equals(folder.getAuthority(),document.getAuthority())||!DocumentsContract.isDocumentUri(context,document))throw new IOException("保存位置无效，未删除文件");
+            if(!download(document)&&(folder==null||!Objects.equals(folder.getAuthority(),document.getAuthority())||!DocumentsContract.isDocumentUri(context,document)))throw new IOException("保存位置无效，未删除文件");
             ContentResolver resolver=context.getContentResolver();boolean found=false;
-            try(Cursor cursor=resolver.query(document,new String[]{DocumentsContract.Document.COLUMN_MIME_TYPE},null,null)) {
+            try(Cursor cursor=resolver.query(document,new String[]{download(document)?MediaStore.MediaColumns.MIME_TYPE:DocumentsContract.Document.COLUMN_MIME_TYPE},null,null)) {
                 if(cursor!=null&&cursor.moveToFirst()) {
                     found=true;
                     if(DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(0)))throw new IOException("不能通过附件入口删除文件夹");
-                    if(!DocumentsContract.deleteDocument(resolver,document))throw new IOException("保存目录中的文件未能删除，请重试");
+                    if(download(document)?resolver.delete(document,null,null)!=1:!DocumentsContract.deleteDocument(resolver,document))throw new IOException("保存目录中的文件未能删除，请重试");
                 }
             } catch(SecurityException e){throw new IOException("保存目录授权已失效，文件未删除，请重新授权后重试",e);}
             catch(Exception e) {
                 if(found||(!(e instanceof IllegalArgumentException)&&!(e instanceof FileNotFoundException)&&!(e.getCause() instanceof FileNotFoundException)))throw new IOException("保存目录中的文件未能删除："+e.getMessage(),e);
             }
             String key=file.getName();
-            if(!locations().edit().remove(key).remove(key+".tree").remove(key+".size").remove(key+".name").remove(key+".hash").remove(key+".revision").commit())throw new IOException("保存目录中的文件已删除，但位置记录未能更新，请重试");
+            if(!locations().edit().remove(key).remove(key+".tree").remove(key+".size").remove(key+".name").remove(key+".hash").remove(key+".revision").remove(key+".path").remove(key+".relative").commit())throw new IOException("保存目录中的文件已删除，但位置记录未能更新，请重试");
         }
+        discardPending(file);
+        locations().edit().remove(file.getName()+".name").remove(file.getName()+".relative").apply();
         Files.deleteIfExists(file.toPath());
     }
     static String mime(String name) {
@@ -184,9 +209,15 @@ final class ReceivedStorage {
         return save(file,name,null,task);
     }
     Uri save(File file,String name,String relativePath,LanNode.Transfer task) throws IOException {
-        Uri tree=tree(); if(tree==null) return null;
+        return save(file,name,relativePath,task,tree());
+    }
+    Uri save(File file,String name,String relativePath,LanNode.Transfer task,Uri tree) throws IOException {
         checkReceivedFile(file);
         if(!Protocol.safeName(name)) throw new IOException("不安全的文件名");
+        if(relativePath!=null&&!Protocol.safeRelativePath(relativePath))throw new IOException("目录结构无效");
+        if(file.isFile()&&saved(file)==null&&!locations().edit().putString(file.getName()+".name",name).putString(file.getName()+".relative",relativePath).commit())throw new IOException("接收文件名未能记录，文件保留在应用内");
+        discardPending(file);
+        if(tree==null)return saveDownload(file,name,relativePath,task);
         ContentResolver resolver=context.getContentResolver(); Uri created=null;String candidate=name;
         try {
             check(task);Uri old=existingSaved(file);
@@ -219,7 +250,7 @@ final class ReceivedStorage {
             }
             String hash=verify(file,created,task);check(task);
             String key=file.getName();
-            synchronized(locations()){if(!locations().edit().putString(key,created.toString()).putString(key+".tree",tree.toString()).putLong(key+".size",file.length()).putString(key+".name",candidate).putString(key+".hash",hash).putString(key+".revision",UUID.randomUUID().toString()).commit())throw new IOException("保存位置未能记录");}
+            synchronized(locations()){if(!locations().edit().putString(key,created.toString()).putString(key+".tree",tree.toString()).remove(key+".path").putLong(key+".size",file.length()).putString(key+".name",candidate).putString(key+".hash",hash).putString(key+".revision",UUID.randomUUID().toString()).commit())throw new IOException("保存位置未能记录");}
             check(task);Files.delete(file.toPath());return created;
         } catch(Exception e) {
             boolean cleaned=created==null;
@@ -229,6 +260,80 @@ final class ReceivedStorage {
             }
             throw new IOException((task.isCancelled()?"保存已取消":"保存目录不可用")+"，文件已保存在应用内接收区。"+(cleaned?"":"目标目录可能留下不完整副本。")+" "+e.getMessage(),e);
         }
+    }
+    private Uri saveDownload(File file,String name,String relativePath,LanNode.Transfer task) throws IOException {
+        ContentResolver resolver=context.getContentResolver();Uri created=null;
+        String path=DEFAULT_FOLDER+"/";
+        if(relativePath!=null&&relativePath.contains("/"))path+=relativePath.substring(0,relativePath.lastIndexOf('/')+1);
+        try {
+            check(task);Uri old=existingSaved(file);
+            if(old!=null) {
+                if(file.isFile()){verify(file,old,task);check(task);Files.delete(file.toPath());}
+                return old;
+            }
+            if(saved(file)!=null)throw new IOException("原保存位置暂时不可读，请恢复访问权限");
+            if(!file.isFile())throw new IOException("应用内文件不可用");
+            ContentValues values=new ContentValues();values.put(MediaStore.MediaColumns.DISPLAY_NAME,name);values.put(MediaStore.MediaColumns.MIME_TYPE,mime(name));
+            synchronized(creationGate) {
+                if(Build.VERSION.SDK_INT>=29) {
+                    values.put(MediaStore.MediaColumns.RELATIVE_PATH,path);values.put(MediaStore.MediaColumns.IS_PENDING,1);
+                    created=resolver.insert(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),values);
+                } else {
+                    if(context.checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)!=android.content.pm.PackageManager.PERMISSION_GRANTED)
+                        throw new IOException("请在设置 → 文件中授予存储权限，或选择保存文件夹");
+                    File root=new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),"FeiQ").getCanonicalFile();
+                    String relative=path.substring((DEFAULT_FOLDER+"/").length());File folder=new File(root,relative).getCanonicalFile();
+                    if(!folder.equals(root)&&!folder.getPath().startsWith(root.getPath()+File.separator))throw new IOException("目录结构越界");
+                    if(!folder.isDirectory()&&!folder.mkdirs())throw new IOException("无法创建 "+DEFAULT_FOLDER);
+                    int dot=name.lastIndexOf('.');String stem=dot>0?name.substring(0,dot):name,extension=dot>0?name.substring(dot):"";
+                    File target=new File(folder,name);int suffix=1;
+                    while(!target.createNewFile()){check(task);target=new File(folder,stem+" ("+(suffix++)+")"+extension);}
+                    values.put(MediaStore.MediaColumns.DATA,target.getPath());values.put(MediaStore.MediaColumns.DISPLAY_NAME,target.getName());
+                    try {created=resolver.insert(MediaStore.Files.getContentUri("external"),values);if(created==null)throw new IOException("无法登记下载文件");}
+                    catch(Exception failure){try{Files.delete(target.toPath());}catch(IOException cleanup){failure.addSuppressed(cleanup);}throw failure;}
+                }
+            }
+            if(created==null||!download(created))throw new IOException("无法创建下载文件");
+            // 崩溃后由下一次保存清理未提交副本，不能把它当成正式文件或重复下载。
+            if(!locations().edit().putString(file.getName()+".pending",created.toString()).commit())throw new IOException("下载保存进度未能记录");
+            try(InputStream input=new FileInputStream(file);OutputStream output=resolver.openOutputStream(created,"w")) {
+                if(output==null)throw new IOException("无法写入下载文件");byte[] buffer=new byte[65536];int count;
+                while((count=input.read(buffer))!=-1){check(task);output.write(buffer,0,count);}
+            }
+            String hash=verify(file,created,task);check(task);
+            if(Build.VERSION.SDK_INT>=29) {
+                ContentValues ready=new ContentValues();ready.put(MediaStore.MediaColumns.IS_PENDING,0);
+                if(resolver.update(created,ready,null,null)!=1)throw new IOException("无法完成下载文件保存");
+            }
+            String savedName=name;
+            try(Cursor cursor=resolver.query(created,new String[]{MediaStore.MediaColumns.DISPLAY_NAME},null,null)) {
+                if(cursor==null||!cursor.moveToFirst())throw new IOException("下载文件位置不可读");
+                savedName=cursor.getString(0);
+            }
+            String key=file.getName();
+            synchronized(locations()) {
+                if(!locations().edit().putString(key,created.toString()).remove(key+".tree").remove(key+".pending").putString(key+".path",path)
+                        .putLong(key+".size",file.length()).putString(key+".name",savedName).putString(key+".hash",hash)
+                        .putString(key+".revision",UUID.randomUUID().toString()).commit())throw new IOException("保存位置未能记录");
+            }
+            check(task);Files.delete(file.toPath());return created;
+        } catch(Exception failure) {
+            boolean cleaned=created==null;
+            if(created!=null&&download(created)) {
+                try {cleaned=resolver.delete(created,null,null)>0;}catch(Exception cleanup){failure.addSuppressed(cleanup);}
+                if(created.equals(saved(file)))forget(file);
+                if(cleaned)locations().edit().remove(file.getName()+".pending").apply();
+            }
+            throw new IOException((task.isCancelled()?"保存已取消":"无法保存到 "+DEFAULT_FOLDER)+"，完整文件保留在应用内。可在设置 → 文件中迁移或重新保存。"+(cleaned?"":"下载目录可能留下不完整副本。")+" "+failure.getMessage(),failure);
+        }
+    }
+    private void discardPending(File file) throws IOException {
+        String value=locations().getString(file.getName()+".pending","");
+        if(value.isEmpty())return;
+        Uri pending=Uri.parse(value);
+        if(!download(pending))throw new IOException("上次下载保存位置无效，文件已保留");
+        context.getContentResolver().delete(pending,null,null);
+        if(!locations().edit().remove(file.getName()+".pending").commit())throw new IOException("上次下载保存进度未能更新");
     }
     private String verify(File file,Uri destination,LanNode.Transfer task)throws IOException {
         try {
