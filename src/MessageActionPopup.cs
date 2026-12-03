@@ -17,17 +17,18 @@ namespace FeiqLight
         private readonly float scale;
         private bool arrowAbove = true;
         private int arrowX;
+        private static readonly Color MenuSurface=Color.FromArgb(56,58,61), MenuInk=Color.FromArgb(245,245,245), MenuMuted=Color.FromArgb(166,169,174), MenuDanger=Color.FromArgb(255,153,158);
 
         internal MessageActionPopup(IList<ActionItem> actions, float scale)
         {
             this.scale = scale;
             AutoSize=false; LayoutStyle=ToolStripLayoutStyle.Table;
             Padding=new Padding(Dp(8),Dp(16),Dp(8),Dp(8));
-            BackColor=Theme.SurfaceContainerHigh; ForeColor=Theme.Ink; Font=Theme.Body;
+            BackColor=MenuSurface; ForeColor=MenuInk; Font=Theme.Body;
             AccessibleName="消息悬浮菜单"; AccessibleRole=AccessibleRole.MenuPopup;
             DropShadowEnabled=true; Renderer=new PopupRenderer(this);
             int columns=actions.Count>6?4:3, rows=(actions.Count+columns-1)/columns;
-            int cellWidth=Dp(82), cellHeight=Dp(72);
+            int cellWidth=Dp(94), cellHeight=Dp(58);
             Size=new Size(columns*cellWidth+Padding.Horizontal,rows*cellHeight+Padding.Vertical);
             var layout=(TableLayoutSettings)LayoutSettings;
             layout.ColumnCount=columns; layout.RowCount=rows;
@@ -38,14 +39,14 @@ namespace FeiqLight
             {
                 var image=new Bitmap(Dp(24),Dp(24));
                 using(Graphics graphics=Graphics.FromImage(image))
-                    Theme.Glyph(graphics,action.Glyph,new Rectangle(Point.Empty,image.Size),action.Enabled?action.Danger?Theme.Danger:Theme.Ink:Theme.Muted);
+                    Theme.Glyph(graphics,action.Glyph,new Rectangle(Point.Empty,image.Size),action.Enabled?action.Danger?MenuDanger:MenuInk:MenuMuted);
                 var button=new ToolStripButton(action.Text) {
                     AutoSize=false, Size=new Size(cellWidth,cellHeight), Margin=Padding.Empty,
-                    Padding=new Padding(Dp(4),Dp(8),Dp(4),Dp(6)), Image=image,
+                    Padding=new Padding(Dp(4),Dp(3),Dp(4),Dp(3)), Image=image,
                     ImageScaling=ToolStripItemImageScaling.None, TextImageRelation=TextImageRelation.ImageAboveText,
                     ImageAlign=ContentAlignment.MiddleCenter, TextAlign=ContentAlignment.MiddleCenter,
                     AccessibleName=action.Text, Enabled=action.Enabled,
-                    ForeColor=action.Danger?Theme.Danger:Theme.Ink
+                    ForeColor=action.Danger?MenuDanger:MenuInk
                 };
                 ActionItem selectedAction=action;
                 button.Click+=delegate { Close(ToolStripDropDownCloseReason.ItemClicked); selectedAction.Invoke(); };
@@ -60,7 +61,7 @@ namespace FeiqLight
         internal void ShowNear(Control owner, Rectangle anchor)
         {
             Rectangle screen=owner.RectangleToScreen(anchor), area=Screen.FromControl(owner).WorkingArea;
-            int gap=Dp(20), inset=Dp(8);
+            int gap=Dp(4), inset=Dp(8);
             int below=screen.Bottom+gap, above=screen.Top-Height-gap;
             arrowAbove=below+Height<=area.Bottom-inset || above<area.Top+inset;
             int y=arrowAbove?below:above;
@@ -103,21 +104,21 @@ namespace FeiqLight
             protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs args)
             {
                 args.Graphics.SmoothingMode=SmoothingMode.AntiAlias;
-                using(GraphicsPath path=popup.SurfacePath())using(SolidBrush brush=new SolidBrush(Theme.SurfaceContainerHigh))args.Graphics.FillPath(brush,path);
+                using(GraphicsPath path=popup.SurfacePath())using(SolidBrush brush=new SolidBrush(MenuSurface))args.Graphics.FillPath(brush,path);
             }
             protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs args)
             {
-                using(GraphicsPath path=popup.SurfacePath())using(Pen pen=new Pen(Theme.OutlineVariant))args.Graphics.DrawPath(pen,path);
+                using(GraphicsPath path=popup.SurfacePath())using(Pen pen=new Pen(Color.FromArgb(80,82,86)))args.Graphics.DrawPath(pen,path);
             }
             protected override void OnRenderButtonBackground(ToolStripItemRenderEventArgs args)
             {
                 if(!args.Item.Selected&&!args.Item.Pressed)return;
                 var bounds=new Rectangle(Point.Empty,args.Item.Size);bounds.Inflate(-popup.Dp(3),-popup.Dp(3));
-                using(GraphicsPath path=Theme.Rounded(bounds,popup.Dp(8)))using(SolidBrush brush=new SolidBrush(Theme.Hover))args.Graphics.FillPath(brush,path);
+                using(GraphicsPath path=Theme.Rounded(bounds,popup.Dp(8)))using(SolidBrush brush=new SolidBrush(Color.FromArgb(80,83,88)))args.Graphics.FillPath(brush,path);
             }
             protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs args)
             {
-                args.TextColor=args.Item.Enabled?args.Item.ForeColor:Theme.Muted;
+                args.TextColor=args.Item.Enabled?args.Item.ForeColor:MenuMuted;
                 base.OnRenderItemText(args);
             }
         }

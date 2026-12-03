@@ -27,12 +27,12 @@ final class MessageActionPopup extends PopupWindow {
         this.host=host;
         int columns=actions.size()>6?4:3;
         int available=host.getResources().getDisplayMetrics().widthPixels-host.dp(24);
-        int width=Math.min(host.dp(columns*82+16),available);
+        int width=Math.min(host.dp(columns*94+16),available);
         float fontScale=host.getResources().getDisplayMetrics().scaledDensity/host.getResources().getDisplayMetrics().density;
-        int cellHeight=host.dp(76+Math.round(Math.max(0,fontScale-1)*40));
+        int cellHeight=host.dp(58+Math.round(Math.max(0,fontScale-1)*40));
         int rows=(actions.size()+columns-1)/columns;
         surface=new FrameLayout(host);surface.setContentDescription("消息悬浮菜单");
-        background=new MenuBackground(host.isDarkTheme()?host.PALE:host.SURFACE);
+        background=new MenuBackground(0xff383a3d);
         surface.setBackground(background);
         grid=new GridLayout(host);grid.setColumnCount(columns);grid.setRowCount(rows);
         FrameLayout.LayoutParams box=new FrameLayout.LayoutParams(-1,-1);
@@ -42,12 +42,12 @@ final class MessageActionPopup extends PopupWindow {
             Button button=new Button(host);button.setText(action.label);button.setAllCaps(false);button.setTextSize(13);
             button.setContentDescription(action.label);button.setGravity(Gravity.CENTER);button.setMaxLines(2);button.setEllipsize(TextUtils.TruncateAt.END);
             button.setMinWidth(0);button.setMinimumWidth(0);button.setMinHeight(0);button.setMinimumHeight(0);
-            button.setPadding(host.dp(4),host.dp(8),host.dp(4),host.dp(6));button.setEnabled(action.enabled);
-            int color=action.enabled?action.danger?0xffd24e54:host.INK:host.MUTED;
+            button.setPadding(host.dp(4),host.dp(3),host.dp(4),host.dp(3));button.setEnabled(action.enabled);
+            int color=action.enabled?action.danger?0xffff999e:0xfff5f5f5:0xffa6a9ae;
             button.setTextColor(color);button.setCompoundDrawablesWithIntrinsicBounds(null,new MenuIcon(host,action.label,color),null,null);
-            button.setCompoundDrawablePadding(host.dp(6));
+            button.setCompoundDrawablePadding(host.dp(3));
             GradientDrawable mask=new GradientDrawable();mask.setColor(Color.WHITE);mask.setCornerRadius(host.dp(8));
-            button.setBackground(new RippleDrawable(ColorStateList.valueOf(host.accentSoftColor()),null,mask));
+            button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x33ffffff),null,mask));
             GridLayout.LayoutParams layout=new GridLayout.LayoutParams(GridLayout.spec(index/columns),GridLayout.spec(index%columns,1,1f));
             layout.width=(width-host.dp(16))/columns;layout.height=cellHeight;grid.addView(button,layout);
             button.setOnClickListener(view->{action.action.run();dismiss();});
@@ -64,7 +64,7 @@ final class MessageActionPopup extends PopupWindow {
         if(frame.isEmpty())frame.set(0,0,host.getResources().getDisplayMetrics().widthPixels,host.getResources().getDisplayMetrics().heightPixels);
         Rect bubble=new Rect();anchor.getGlobalVisibleRect(bubble);
         if(bubble.isEmpty()){int[] location=new int[2];anchor.getLocationOnScreen(location);bubble.set(location[0],location[1],location[0]+anchor.getWidth(),location[1]+anchor.getHeight());}
-        int below=bubble.bottom+host.dp(20),above=bubble.top-getHeight()-host.dp(20),inset=host.dp(8);
+        int below=bubble.bottom+host.dp(4),above=bubble.top-getHeight()-host.dp(4),inset=host.dp(8);
         boolean arrowAbove=below+getHeight()<=frame.bottom-inset||above<frame.top+inset;
         int y=Math.max(frame.top+inset,Math.min(frame.bottom-getHeight()-inset,arrowAbove?below:above));
         int x=Math.max(frame.left+inset,Math.min(frame.right-getWidth()-inset,bubble.centerX()-getWidth()/2));

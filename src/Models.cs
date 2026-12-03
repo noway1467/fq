@@ -42,6 +42,7 @@ namespace FeiqLight
         public bool Notifications { get; set; }
         public bool DiagnosticsEnabled { get; set; }
         public bool AllowLanClipboardPush { get; set; }
+        public string[] ClipboardSyncPeers { get; set; }
         public bool DarkMode { get; set; }
         public bool FollowSystemTheme { get; set; }
         public string Accent { get; set; }
@@ -55,6 +56,7 @@ namespace FeiqLight
         public WindowPlacement Window { get; set; }
         public WindowPlacement TransferWindow { get; set; }
         public WindowPlacement GuestWindow { get; set; }
+        public WindowPlacement HistoryWindow { get; set; }
         public int SidebarWidth { get; set; }
         public string[] KnownPeers { get; set; }
         public SavedConversation[] Conversations { get; set; }
@@ -68,6 +70,7 @@ namespace FeiqLight
             CloseToTray = true; Notifications = true; AutoReceiveFiles = true; ReceiveFolder = DefaultReceiveFolder;
             StartWithWindows = false; MainWindowHotkey = 0; DiagnosticsEnabled = false; AutoRetryTransfers = false; AutoSendDroppedFiles = false; ChatFontSize=10; ChatBackground="orbits"; BackgroundImage="";
             KnownPeers = new string[0];
+            ClipboardSyncPeers = new string[0];
             Conversations = new SavedConversation[0];
             SidebarWidth = 336;
         }

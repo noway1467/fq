@@ -20,16 +20,17 @@ final class ClipboardInbox implements LanClipboard.Receiver {
     ClipboardInbox(ChatService service){this.service=service;}
 
     @Override public String receive(LanNode.Peer peer,String text,BooleanSupplier authorized) {
+        BooleanSupplier permitted=()->authorized.getAsBoolean()&&(service.getSharedPreferences("settings",0).getBoolean("allow_lan_clipboard_push",false)||service.clipboardSync.enabled(peer));
         CompletableFuture<String> completed=new CompletableFuture<>();
         AtomicInteger state=new AtomicInteger();
         service.main.post(()->{
             if(!state.compareAndSet(0,1))return;
             String result="REJECTED";
             try {
-                if(allowed(authorized)) {
-                    if(service.clipboardForeground()) {
+                if(allowed(permitted)) {
+                    if(service.clipboardForeground()||service.clipboardSync.enabled(peer)) {
                         write(text);Toast.makeText(service,"已收到 "+peer.name+" 推送的剪贴板文本",Toast.LENGTH_SHORT).show();result="OK";
-                    } else result=notifyPending(peer,text,authorized)?"PENDING":"REJECTED";
+                    } else result=notifyPending(peer,text,permitted)?"PENDING":"REJECTED";
                 }
             } catch(RuntimeException unavailable){result="REJECTED";}
             completed.complete(result);
@@ -40,13 +41,13 @@ final class ClipboardInbox implements LanClipboard.Receiver {
     }
     private boolean allowed(BooleanSupplier authorized) {
         KeyguardManager keyguard=service.getSystemService(KeyguardManager.class);
-        return service.getSharedPreferences("settings",0).getBoolean("allow_lan_clipboard_push",false)&&
-                authorized.getAsBoolean()&&(keyguard==null||!keyguard.isKeyguardLocked());
+        return authorized.getAsBoolean()&&(keyguard==null||!keyguard.isKeyguardLocked());
     }
     private void write(String text) {
         ClipboardManager clipboard=service.getSystemService(ClipboardManager.class);
         if(clipboard==null)throw new IllegalStateException("剪贴板不可用");
-        clipboard.setPrimaryClip(ClipData.newPlainText("飞Q手动推送",text));
+        service.clipboardSync.received(text);
+        clipboard.setPrimaryClip(ClipData.newPlainText("飞Q剪贴板同步",text));
     }
     private boolean notifyPending(LanNode.Peer peer,String text,BooleanSupplier authorized) {
         NotificationManager manager=service.getSystemService(NotificationManager.class);
@@ -83,7 +84,7 @@ final class ClipboardInbox implements LanClipboard.Receiver {
     static String resultText(String result) {
         if("OK".equals(result))return "已写入对方剪贴板";
         if("PENDING".equals(result))return "对方应用在后台，已通知对方点击复制";
-        if("DISABLED".equals(result))return "对方未开启接收剪贴板推送";
+        if("DISABLED".equals(result))return "对方未开启与你的剪贴板同步或接收推送";
         return "对方未写入剪贴板，请确认未锁屏且剪贴板可用";
     }
 }

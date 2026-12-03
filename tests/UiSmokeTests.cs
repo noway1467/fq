@@ -624,6 +624,10 @@ namespace FeiqLight.Tests
                         var attachment=new ChatRecord{PeerId="hold",Packet=3,Text="[文件] received.txt",Time=DateTime.Now,HasAttachments=true,LocalFiles=new[]{file},Transfers=new[]{new FileTransferState{Id=0,Name="received.txt",Size=12,LocalPath=file,Status="已保存"}}};
                         history.SetRecords(new[]{attachment});history.Refresh();point=new Point(bounds[0].Left+22,bounds[0].Bottom-8);hold();
                         Check(history.FloatingMessageMenu.Items.Cast<ToolStripItem>().Any(item=>item.Text=="删除文件"&&item.Enabled),"接收文件缺少删除文件入口");click("删除文件");Check(deletedFile==file&&File.Exists(file),"菜单文件删除没有复用当前文件回调或提前删除原件");
+                        attachment.LocalFiles=new string[0];attachment.Transfers[0].LocalPath=null;attachment.Transfers[0].Status="待接收";
+                        ChatRecord rejected=null;history.CanRejectFiles=targetRecord=>targetRecord==attachment;history.RejectFilesRequested+=targetRecord=>rejected=targetRecord;
+                        history.SetRecords(new[]{attachment});history.Refresh();point=new Point(bounds[0].Left+22,bounds[0].Bottom-8);hold();
+                        Check(history.FloatingMessageMenu.Items.Cast<ToolStripItem>().Any(item=>item.Text=="拒绝接收"&&item.Enabled),"拒绝接收没有放入一级悬浮菜单");click("拒绝接收");Check(rejected==attachment,"拒收未复用原回调");
                         form.Close();
                     }
                 } finally {if(Cursor.Position==lastCursor)Cursor.Position=previousCursor;if(clipboard!=null)Clipboard.SetDataObject(clipboard,true,10,100);else Clipboard.Clear();Theme.Configure(false,"blue");}
@@ -976,6 +980,65 @@ namespace FeiqLight.Tests
         }
         public static void Run(string directory, Action<string, Action> test)
         {
+            test("剪贴板同步：开关持久化、去重回传、关闭与后台推送",()=>{
+                IDataObject original=Clipboard.GetDataObject();
+                string folder=Path.Combine(directory,"clipboard-sync");var store=new LocalStore(folder);
+                try {
+                    using(var a=new LanService(new AppSettings{Notifications=false,CloseToTray=false},Port(),true,"sync-a"))
+                    using(var b=new LanService(new AppSettings{Notifications=false},Port(),true,"sync-b"))
+                    using(var owner=new Form()) {
+                        owner.Show();a.ConfigureSecurity(Path.Combine(folder,"a"),(name,code)=>true);b.ConfigureSecurity(Path.Combine(folder,"b"),(name,code)=>true);
+                        a.Start();b.Start();a.Probe(new IPEndPoint(IPAddress.Loopback,b.Port));Pump(()=>a.Peers.Count==1&&b.Peers.Count==1,"同步测试发现失败");
+                        Peer peer=a.Peers[0];a.VerifyPeer(peer);Peer reverse=b.Peers[0];b.VerifyPeer(reverse);
+                        b.Settings.ClipboardSyncPeers=new[]{reverse.DeviceId+"|"+reverse.Fingerprint};
+                        var received=new System.Collections.Concurrent.ConcurrentQueue<string>();
+                        b.ReceiveClipboard=(sender,text,authorized)=>{if(!authorized())return "REJECTED";received.Enqueue(text);return "OK";};
+                        using(var sync=new ClipboardSync(a,store,message=>{})) {
+                            Clipboard.SetText("启用同步 中文😀");sync.SetEnabled(peer,true);
+                            Check(new LocalStore(folder).LoadSettings().ClipboardSyncPeers.SequenceEqual(a.Settings.ClipboardSyncPeers),"同步开关未持久化");
+                            Pump(()=>received.Count==1,"开启后未发送当前文本");
+                            Clipboard.SetText("后台更新 English\n第二行");owner.Hide();Pump(()=>received.Count==2,"窗口隐藏后没有同步");
+                            Clipboard.SetText("来自对端");sync.Received("来自对端");
+                            Action wait=()=>{Stopwatch watch=Stopwatch.StartNew();while(watch.ElapsedMilliseconds<1500){Application.DoEvents();Thread.Sleep(10);}};
+                            wait();Check(received.Count==2,"远端剪贴板被回传");
+                            Clipboard.SetText("再次复制");Pump(()=>received.Count==3,"新复制文本没有同步");
+                            Clipboard.SetText("再次复制");wait();Check(received.Count==3,"相同文本重复推送");
+                            sync.SetEnabled(peer,false);Clipboard.SetText("关闭后不发");wait();Check(received.Count==3&&store.LoadSettings().ClipboardSyncPeers.Length==0,"关闭后仍发送或未保存");
+                            Check(a.PushClipboard(peer,"单独接收授权")=="OK","按联系人接收授权未生效");
+                            b.Settings.ClipboardSyncPeers=new string[0];Check(a.PushClipboard(peer,"接收已关闭")=="DISABLED","关闭联系人同步仍接收");
+                            a.Security.Forget(peer.DeviceId);bool refused=false;try{sync.SetEnabled(peer,true);}catch(IOException){refused=true;}Check(refused,"撤信设备仍可开启同步");
+                        }
+                    }
+                }finally{if(original!=null)Clipboard.SetDataObject(original,true,10,100);else Clipboard.Clear();}
+            });
+            test("历史分类：统一入口、空态、搜索与窗口尺寸记忆",()=>{
+                foreach(bool dark in new[]{false,true}){
+                    Theme.Configure(dark,"blue");string folder=Path.Combine(directory,"history-tabs-"+dark);var store=new LocalStore(folder);
+                    using(var node=new LanService(new AppSettings{Notifications=false,CloseToTray=false},Port(),true,"history"))
+                    using(var main=new MainForm(node,store)){
+                        node.ConfigureSecurity(folder,(name,code)=>true);main.Show();
+                        Peer peer=new Peer{Nickname="中文 English 很长的联系人名称",Login="peer",Endpoint=new IPEndPoint(IPAddress.Loopback,Port())};
+                        store.Append(new ChatRecord{PeerId=peer.Id,Packet=1,Text="中文 https://example.com",Sender="对端",Time=DateTime.Now,Transfers=new[]{new FileTransferState{Id=0,Name="中文-photo.png",Status="待接收"}}});
+                        using(var dialog=new HistoryDialog(store,peer,main)){
+                            dialog.Show(main);Application.DoEvents();Check(dialog.Width>760,"聊天记录默认宽度没有增加");
+                            Find<Button>(dialog,"图片 / 视频").PerformClick();Application.DoEvents();
+                            MediaBrowserGrid grid=All(dialog).OfType<MediaBrowserGrid>().Single();Check(grid.Visible&&grid.Controls.Count==1,"媒体分类没有在聊天记录内显示");
+                            Button filter=Find<Button>(dialog,"图片 / 视频");SearchBox searchRow=All(dialog).OfType<SearchBox>().Single();
+                            Check(filter.RectangleToScreen(filter.ClientRectangle).Bottom<=grid.RectangleToScreen(grid.ClientRectangle).Top,"筛选图标被媒体内容覆盖");
+                            Check(Math.Abs(searchRow.PointToScreen(Point.Empty).Y-filter.PointToScreen(Point.Empty).Y)<10,"分类图标没有与搜索框同行");
+                            Control tile=grid.Controls[0];Check(tile.Controls.OfType<PictureBox>().Single().Bottom<=tile.Controls.OfType<Label>().Single().Top,"缩略图遮住文件名");
+                            Render(dialog,"preview-history-media-"+(dark?"dark":"light"));
+                            Find<TextBox>(dialog,"搜索聊天记录").Text="不存在 empty";Check(grid.Controls.Count==0,"媒体搜索仍显示旧结果");
+                            Find<Button>(dialog,"全部记录").PerformClick();Find<TextBox>(dialog,"搜索聊天记录").Clear();
+                            Check(Find<BubbleHistory>(dialog,"聊天记录").Records.Length==1,"返回全部丢失消息");
+                            dialog.Size=dialog.MinimumSize;Application.DoEvents();Button link=Find<Button>(dialog,"链接");Check(link.Right<=link.Parent.ClientSize.Width,"窄窗分类图标被裁掉");
+                            dialog.Size=new Size(880,690);dialog.Close();
+                        }
+                        using(var reopened=new HistoryDialog(store,peer,main)){reopened.Show(main);Application.DoEvents();Check(reopened.Size==new Size(880,690),"窗口重开丢失宽高");reopened.Close();}
+                        Check(store.LoadSettings().HistoryWindow.Width==880&&store.LoadSettings().HistoryWindow.Height==690,"窗口尺寸未落盘");
+                    }
+                }
+            });
             test("接收排队：取消终态、自动开关、手动接管与恢复",()=>QueuedReceiveRegression(directory));
             test("协作界面：引用草稿、分类二维码及手动并发补位",()=>{
                 foreach(bool dark in new[]{false,true}) {

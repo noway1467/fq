@@ -340,6 +340,14 @@ public sealed class MainForm : ModernWindow
             catch (Exception error) { status.Text = "传输窗口状态保存失败：" + error.Message; }
         }
         internal WindowPlacement GuestWindowPlacement { get { return network.Settings.GuestWindow; } }
+        internal WindowPlacement HistoryWindowPlacement { get { return network.Settings.HistoryWindow; } }
+        internal void SaveHistoryWindowPlacement(WindowPlacement placement)
+        {
+            WindowPlacement previous=network.Settings.HistoryWindow;
+            network.Settings.HistoryWindow=placement;
+            try {store.SaveSettings(network.Settings);}
+            catch(Exception error){network.Settings.HistoryWindow=previous;FileReceiveStatus("聊天记录窗口尺寸保存失败："+error.Message);}
+        }
         internal void SaveGuestLifetime(int minutes)
         {
             if (minutes < 1 || minutes > AppSettings.MaxGuestLifetimeMinutes) throw new ArgumentException("请输入 1–1440 的整数分钟数（最多 24 小时）。");
@@ -366,6 +374,8 @@ public sealed class MainForm : ModernWindow
         private int peersRefreshQueued;
         private readonly Timer windowSaveTimer = new Timer { Interval = 500 };
         private readonly Timer shareTimer=new Timer{Interval=1000};
+        private readonly ClipboardSync clipboardSync;
+        internal void SetClipboardSync(Peer peer,bool enabled){clipboardSync.SetEnabled(peer,enabled);}
         private int filter;
         private string fingerprint;
         private Peer latestSender;
@@ -377,7 +387,8 @@ public sealed class MainForm : ModernWindow
             Receives = new ReceiveCoordinator(() => network.Settings.ConcurrentReceiveLimit, () => network.Settings.AutoReceiveFiles); Receives.Changed = ReceiveAutomatically;
             diagnostics=new Diagnostics(store.Root,()=>network.Settings.DiagnosticsEnabled);
             this.network = network; this.store = store; Text = "飞Q"; ClientSize = new Size(1120, 760); MinimumSize = new Size(MinimumWindowWidth, MinimumWindowHeight);
-            network.ReceiveClipboard=(peer,text,authorized)=>ClipboardDelivery.Receive(this,peer,text,authorized,FileReceiveStatus);
+            clipboardSync=new ClipboardSync(network,store,FileReceiveStatus);
+            network.ReceiveClipboard=(peer,text,authorized)=>ClipboardDelivery.Receive(this,peer,text,authorized,FileReceiveStatus,clipboardSync.Received);
             foreach(string key in store.IncomingCancellations()){canceledIncomingOffers.Add(key);canceledIncomingOrder.Enqueue(key);}
             Activated += delegate { if (ActiveChat != null && ActiveChat.Visible) ActiveChat.RefreshLocalFilesAsync(); };
             HashSet<string> restored=new HashSet<string>(network.Peers.Select(p=>p.Id));
@@ -1133,6 +1144,8 @@ public sealed class MainForm : ModernWindow
             next.Window = previous.Window;
             next.TransferWindow = previous.TransferWindow;
             next.GuestWindow = previous.GuestWindow;
+            next.HistoryWindow = previous.HistoryWindow;
+            next.ClipboardSyncPeers = previous.ClipboardSyncPeers;
             next.GuestLifetimeMinutes = previous.GuestLifetimeMinutes;
             next.SidebarWidth = previous.SidebarWidth;
             next.KnownPeers = previous.KnownPeers;
@@ -1327,6 +1340,7 @@ public sealed class MainForm : ModernWindow
                 network.ConnectionInterrupted -= OnConnectionInterrupted;
                 network.OfferFileCanceled -= OnOfferFileCanceled;
                 shareTimer.Stop();shareTimer.Dispose();
+                clipboardSync.Dispose();
                 homeTips.Dispose();
                 if (toolsWindow != null) toolsWindow.Dispose();
                 if (transferWindow != null) transferWindow.Dispose();

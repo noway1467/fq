@@ -25,6 +25,7 @@ import static org.robolectric.Shadows.shadowOf;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=35,qualifiers="zh-rCN-xhdpi")
+@org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
 public final class MessagePopupTest {
     private static Object field(Object owner,String name)throws Exception {Field field=owner.getClass().getDeclaredField(name);field.setAccessible(true);return field.get(owner);}
     private static Object invoke(Object owner,String name,Class<?>[] types,Object... values)throws Exception {Method method=owner.getClass().getDeclaredMethod(name,types);method.setAccessible(true);return method.invoke(owner,values);}
@@ -107,6 +108,24 @@ public final class MessagePopupTest {
             View cancel=views(confirm.getWindow().getDecorView()).stream().filter(view->view instanceof Button&&"取消".contentEquals(((Button)view).getText())).findFirst().orElseThrow();cancel.performClick();assertTrue(session.received.isFile());
             session.message.outgoing=true;invoke(session.activity,"messageActions",new Class<?>[]{LanNode.Message.class,LanNode.Peer.class},session.message,session.peer);popup=session.popup();
             assertFalse("发送原文件暴露删除入口",views(popup.getContentView()).stream().anyMatch(view->view instanceof Button&&"删除文件".contentEquals(((Button)view).getText())));
+        }
+    }
+    @Test public void pendingFileRejectIsTopLevelAndMenuStaysNearBubble()throws Exception {
+        try(Session session=new Session(false,false)) {
+            Protocol.Attachment file=new Protocol.Attachment(0,"待接收.txt",12,1);session.message.files.add(file);
+            invoke(session.activity,"messageActions",new Class<?>[]{LanNode.Message.class,LanNode.Peer.class},session.message,session.peer);
+            PopupWindow popup=session.popup();assertTrue(button(popup,"拒绝接收").isEnabled());
+            Rect anchor=new Rect();session.bubble().getGlobalVisibleRect(anchor);
+            measure(popup.getContentView(),popup.getWidth(),popup.getHeight());
+            WindowManager.LayoutParams position=(WindowManager.LayoutParams)popup.getContentView().getRootView().getLayoutParams();
+            int[] origin=new int[2];session.bubble().getRootView().getLocationOnScreen(origin);int top=position.y+origin[1];
+            int gap=Math.min(Math.abs(top-anchor.bottom),Math.abs(anchor.top-top-popup.getHeight()));
+            assertTrue("菜单距离气泡过远："+gap+"，气泡="+anchor+"，菜单top="+top,gap<=session.activity.dp(8));
+            button(popup,"拒绝接收").performClick();Dialog confirm=org.robolectric.shadows.ShadowDialog.getLatestDialog();assertTrue(confirm.isShowing());
+            assertTrue(views(confirm.getWindow().getDecorView()).stream().anyMatch(view->view instanceof Button&&"拒绝这批文件".contentEquals(((Button)view).getText())));
+            confirm.dismiss();session.message.outgoing=true;
+            invoke(session.activity,"messageActions",new Class<?>[]{LanNode.Message.class,LanNode.Peer.class},session.message,session.peer);
+            assertFalse(views(session.popup().getContentView()).stream().anyMatch(view->view instanceof Button&&"拒绝接收".contentEquals(((Button)view).getText())));
         }
     }
 }

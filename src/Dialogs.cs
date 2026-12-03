@@ -747,7 +747,7 @@ namespace FeiqLight
             portHint.Top = 220; portHint.Height = 50; body.Controls.Add(portHint);
             ToggleSwitch close = new ToggleSwitch { Text = "关闭时收起到托盘", Checked = current.CloseToTray, BackColor = Theme.Surface }; close.SetBounds(26, 232, 458, 42); body.Controls.Add(close);
             ToggleSwitch notifications = new ToggleSwitch { Text = "新消息气泡通知", Checked = current.Notifications, BackColor = Theme.Surface }; notifications.SetBounds(26, 274, 458, 42); body.Controls.Add(notifications);
-            ToggleSwitch clipboardPush=new ToggleSwitch {Text="允许已信任设备推送文本到本机剪贴板",Description="仅接收手动推送的纯文本，不自动同步，不留历史记录。",Checked=current.AllowLanClipboardPush,BackColor=Theme.Surface};
+            ToggleSwitch clipboardPush=new ToggleSwitch {Text="允许已信任设备推送文本到本机剪贴板",Description="接收其他可信设备的纯文本；按联系人同步在会话菜单开启，不留历史。",Checked=current.AllowLanClipboardPush,BackColor=Theme.Surface};
             clipboardPush.SetBounds(26,278,458,64);body.Controls.Add(clipboardPush);
             ToggleSwitch startup = new ToggleSwitch { Text = "开机自启动", AccessibleName = "开机自启动", Checked = startupAvailable ? startupEnabled : current.StartWithWindows, Enabled = startupAvailable, BackColor = Theme.Surface }; startup.SetBounds(26, 275, 458, 42); body.Controls.Add(startup);
             mainHotkey = MainForm.ValidMainWindowHotkey((Keys)current.MainWindowHotkey) ? (Keys)current.MainWindowHotkey : Keys.None;
@@ -1187,13 +1187,23 @@ namespace FeiqLight
     {
         internal ChatRecord LocatedRecord { get; private set; }
         private System.Threading.CancellationTokenSource reading;
+        private readonly MainForm main;
+        private readonly ToolTip tips=new ToolTip();
+        private readonly Timer sizeSave=new Timer{Interval=500};
+        private bool loaded;
+        private WindowPlacement placement;
         public HistoryDialog(LocalStore store, Peer peer, MainForm main = null,string initialQuery="",bool categories=false)
         {
-            Text = "聊天记录 · " + peer.DisplayName; UseSecondaryChrome();ShowInTaskbar=false; ClientSize = new Size(760, 720); MinimumSize = new Size(520, 460); StartPosition = FormStartPosition.CenterParent;
+            this.main=main;
+            Text = "聊天记录 · " + peer.DisplayName; UseSecondaryChrome();ShowInTaskbar=false; ClientSize = new Size(960, 680); MinimumSize = new Size(560, 480); StartPosition = FormStartPosition.CenterParent;
+            sizeSave.Tick+=delegate{sizeSave.Stop();SaveSize();};
+            SizeChanged+=delegate{if(!loaded||WindowState==FormWindowState.Minimized)return;Rectangle bounds=WindowState==FormWindowState.Normal?Bounds:RestoreBounds;placement=new WindowPlacement{Width=bounds.Width,Height=bounds.Height};sizeSave.Stop();sizeSave.Start();};
             Surface.BackColor = Theme.Wallpaper;
-            Panel top = new Panel { Dock = DockStyle.Top, Height = 106, Padding = new Padding(22, 10, 22, 12), BackColor = Theme.Surface };
-            Label summary=Theme.Label("",Theme.Small,Theme.Muted);summary.Dock=DockStyle.Bottom;summary.Height=26;summary.AccessibleName="聊天记录搜索结果";top.Controls.Add(summary);
-            SearchBox input = new SearchBox { Dock = DockStyle.Fill }; input.Input.AccessibleName = "搜索聊天记录"; input.Input.MaxLength=200;input.Placeholder = "搜索消息或文件名"; top.Controls.Add(input);input.BringToFront();
+            Panel top = new Panel { Dock = DockStyle.Top, Height = 88, Padding = new Padding(22, 10, 22, 10), BackColor = Theme.Surface };
+            Label summary=Theme.Label("",Theme.Small,Theme.Muted);summary.Dock=DockStyle.Bottom;summary.Height=24;summary.AccessibleName="聊天记录搜索结果";top.Controls.Add(summary);
+            TableLayoutPanel searchRow=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=1,Margin=Padding.Empty,Padding=Padding.Empty};
+            searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,270));searchRow.RowStyles.Add(new RowStyle(SizeType.Percent,100));top.Controls.Add(searchRow);searchRow.BringToFront();
+            SearchBox input = new SearchBox { Dock = DockStyle.Fill,Margin=Padding.Empty }; input.Input.AccessibleName = "搜索聊天记录"; input.Input.MaxLength=200;input.Placeholder = "搜索消息或文件名";searchRow.Controls.Add(input,0,0);
             input.Input.Text=initialQuery;
             BubbleHistory body = new BubbleHistory { Dock = DockStyle.Fill, Margin = new Padding(10), BackColor = Theme.Wallpaper, RecordLimit=500, CharacterLimit=Int32.MaxValue };
             if (main != null)
@@ -1207,14 +1217,25 @@ namespace FeiqLight
             body.RecordActivated += delegate(ChatRecord record) {LocatedRecord=record;DialogResult=DialogResult.OK;};
             Panel frame = new Panel { Dock = DockStyle.Fill, Padding = new Padding(10, 0, 10, 10), BackColor = Theme.Wallpaper }; frame.Controls.Add(body); Surface.Controls.Add(frame); Surface.Controls.Add(top);
             int category=categories?1:0;
-            MediaBrowserGrid mediaGrid=new MediaBrowserGrid{Visible=false};frame.Controls.Add(mediaGrid);
-            FlowLayoutPanel categoryTabs=new FlowLayoutPanel{Dock=DockStyle.Top,Height=54,Padding=new Padding(16,8,16,8),BackColor=Theme.Surface,Visible=categories};Surface.Controls.Add(categoryTabs);categoryTabs.BringToFront();
+            MediaBrowserGrid mediaGrid=new MediaBrowserGrid{Visible=false,BackColor=Theme.SurfaceContainerLow};frame.Controls.Add(mediaGrid);
+            FlowLayoutPanel categoryTabs=new FlowLayoutPanel{Dock=DockStyle.Fill,Padding=new Padding(12,2,0,2),Margin=Padding.Empty,BackColor=Theme.Surface,WrapContents=false};searchRow.Controls.Add(categoryTabs,1,0);
             Panel pageBar=new Panel {Dock=DockStyle.Bottom, Height=54, Padding=new Padding(18,9,18,9), Visible=false, BackColor=Theme.Surface};
             pageBar.Paint+=delegate(object sender,PaintEventArgs e){using(Pen line=new Pen(Theme.Line))e.Graphics.DrawLine(line,0,0,pageBar.Width,0);};
             FlowLayoutPanel pages=new FlowLayoutPanel {Dock=DockStyle.Fill, Padding=Padding.Empty, Margin=Padding.Empty, WrapContents=false, BackColor=Theme.Surface};
             FlowLayoutPanel numbers=new FlowLayoutPanel {AutoSize=true,WrapContents=false,Margin=Padding.Empty,BackColor=Theme.Surface};pages.Controls.Add(numbers);
             int page=0,totalPages=0;Action render=null;
-            if(categories){Text="媒体、文件与链接 · "+peer.DisplayName;string[] names={"图片 / 视频","文件","链接"};for(int index=0;index<names.Length;index++){int selected=index+1;Button tab=Theme.Button(names[index],delegate{category=selected;page=0;render();},index==0);tab.Width=120;tab.Margin=new Padding(0,0,8,0);categoryTabs.Controls.Add(tab);}}
+            string[] names={"全部记录","图片 / 视频","文件","链接"},glyphs={"history","image","folder","link"};
+            for(int index=0;index<names.Length;index++){
+                int selected=index;
+                Button tab=Theme.IconButton(glyphs[index],names[index],delegate{category=selected;page=0;render();},false);
+                tab.Margin=new Padding(0,0,4,0);tips.SetToolTip(tab,names[index]);categoryTabs.Controls.Add(tab);
+            }
+            EventHandler fitSearch=delegate{
+                int buttonsWidth=categoryTabs.Padding.Horizontal+categoryTabs.Controls.Cast<Control>().Sum(button=>button.Width+button.Margin.Horizontal);
+                float width=Math.Max(buttonsWidth,searchRow.ClientSize.Width*.3F);
+                if(Math.Abs(searchRow.ColumnStyles[1].Width-width)>.5F)searchRow.ColumnStyles[1].Width=width;
+            };
+            searchRow.SizeChanged+=fitSearch;Shown+=fitSearch;
             RoundedInput destinationShell=new RoundedInput {Width=74,Height=34,Padding=new Padding(10,0,10,0),Margin=new Padding(10,1,6,0)};
             TextBox destination=destinationShell.Input;destination.Text="1";destination.MaxLength=6;destination.TextAlign=HorizontalAlignment.Center;destination.AccessibleName="跳转页码";destinationShell.Placeholder="页码";
             Action jump=delegate {
@@ -1225,17 +1246,18 @@ namespace FeiqLight
             Button go=Theme.Button("跳转",delegate {jump();},false);go.Width=66;go.Height=34;go.Margin=new Padding(0,1,0,0);DialogLayout.StyleSecondary(go);
             destination.KeyDown+=delegate(object sender,KeyEventArgs key){if(key.KeyCode==Keys.Enter){key.SuppressKeyPress=true;jump();}};
             pages.Controls.Add(destinationShell);pages.Controls.Add(go);pageBar.Controls.Add(pages);Surface.Controls.Add(pageBar);
+            frame.BringToFront();
             render=async delegate {
                 if(reading!=null)reading.Cancel();
                 var request=new System.Threading.CancellationTokenSource();reading=request;
-                string query=input.Input.Text;int wanted=page;pageBar.Enabled=false;
-                for(int index=0;index<categoryTabs.Controls.Count;index++){Control tab=categoryTabs.Controls[index];tab.BackColor=index+1==category?Theme.Blue:Theme.Ice;tab.ForeColor=index+1==category?Color.White:Theme.Ink;}
+                string query=input.Input.Text;int wanted=page,wantedCategory=category;pageBar.Enabled=false;
+                for(int index=0;index<categoryTabs.Controls.Count;index++){Control tab=categoryTabs.Controls[index];tab.BackColor=index==category?Theme.Sky:Theme.Surface;tab.ForeColor=index==category?Theme.Blue:Theme.Muted;tab.AccessibleDescription=index==category?"已选中":"";}
                 try {
                     LocalStore.ArchivePage found;
                     if(store.LargeHistory(peer.Id)) {
                         summary.Text="正在读取聊天记录…";body.SetRecords(new ChatRecord[0],query);
-                        found=await System.Threading.Tasks.Task.Run(()=>store.ReadArchive(peer.Id,query,wanted,null,request.Token,record=>GlobalHistorySearch.MatchesCategory(record,category)),request.Token);
-                    } else found=store.ReadArchive(peer.Id,query,wanted,null,request.Token,record=>GlobalHistorySearch.MatchesCategory(record,category));
+                        found=await System.Threading.Tasks.Task.Run(()=>store.ReadArchive(peer.Id,query,wanted,null,request.Token,record=>GlobalHistorySearch.MatchesCategory(record,wantedCategory)),request.Token);
+                    } else found=store.ReadArchive(peer.Id,query,wanted,null,request.Token,record=>GlobalHistorySearch.MatchesCategory(record,wantedCategory));
                     if(request.IsCancellationRequested || IsDisposed)return;
                     page=found.Page;body.SetRecords(found.Records,query);
                     body.Visible=category!=1;mediaGrid.Visible=category==1;
@@ -1246,6 +1268,7 @@ namespace FeiqLight
                             Panel tile=new Panel{Width=164,Height=178,Margin=new Padding(6),BackColor=Theme.Surface};
                             Label caption=Theme.Label((mediaFiles.Length==0?record.ReplySummary():mediaFiles[0].Name)+(mediaFiles.Length>1?"（共 "+mediaFiles.Length+" 项）":""),Theme.Small,Theme.Ink);caption.Dock=DockStyle.Bottom;caption.Height=40;caption.AutoEllipsis=true;tile.Controls.Add(caption);
                             PictureBox picture=new PictureBox{Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom,BackColor=Theme.SurfaceContainerLow,Cursor=Cursors.Hand,AccessibleName="定位媒体消息"};tile.Controls.Add(picture);
+                            picture.BringToFront();
                             picture.Disposed+=delegate{if(picture.Image!=null)picture.Image.Dispose();};
                             Action locate=()=>{LocatedRecord=record;DialogResult=DialogResult.OK;};picture.Click+=delegate{locate();};caption.Click+=delegate{locate();};mediaGrid.Controls.Add(tile);
                             string path=mediaFiles.Select(file=>file.LocalPath).FirstOrDefault(value=>!String.IsNullOrEmpty(value));
@@ -1263,15 +1286,26 @@ namespace FeiqLight
                         pick.AccessibleName="第 "+number+" 页";pick.Width=Math.Max(38,TextRenderer.MeasureText(pick.Text,pick.Font).Width+16);pick.Height=34;pick.Margin=new Padding(0,1,6,0);numbers.Controls.Add(pick);
                     }
                     destination.Text=Math.Max(1,page+1).ToString();pageBar.Enabled=true;pageBar.Visible=totalPages>1;
-                    summary.Text=(query.Length==0?"共 ":"找到 ")+found.Total+" 条"+(query.Length==0?"记录":"匹配记录")+(totalPages==0?"":" · 第 "+(page+1)+" / "+totalPages+" 页");
+                    summary.Text=names[category]+" · "+(query.Length==0?"共 ":"找到 ")+found.Total+" 条"+(query.Length==0?"记录":"匹配记录")+(totalPages==0?"":" · 第 "+(page+1)+" / "+totalPages+" 页");
                 } catch(OperationCanceledException) { }
-                catch(Exception error){if(!request.IsCancellationRequested && !IsDisposed){body.SetRecords(new ChatRecord[0]);summary.Text="读取失败："+error.Message;}}
+                catch(Exception error){if(!request.IsCancellationRequested && !IsDisposed){body.SetRecords(new ChatRecord[0]);while(mediaGrid.Controls.Count>0)mediaGrid.Controls[0].Dispose();summary.Text="读取失败："+error.Message;}}
                 finally{if(reading==request)reading=null;request.Dispose();}
             };
             input.Input.TextChanged+=delegate{page=0;render();};
             if(main!=null)body.DeleteRequested+=delegate(ChatRecord[] selected){if(main.DeleteMessages(peer,selected))render();};
             render();
         }
-        protected override void Dispose(bool disposing){if(disposing && reading!=null)reading.Cancel();base.Dispose(disposing);}
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            Rectangle area=Screen.FromControl(main??(Control)this).WorkingArea;
+            WindowPlacement saved=main==null?null:main.HistoryWindowPlacement;
+            MinimumSize=new Size(Math.Min(MinimumSize.Width,area.Width),Math.Min(MinimumSize.Height,area.Height));
+            Size=new Size(Math.Min(area.Width,Math.Max(MinimumSize.Width,saved!=null&&saved.Width>0?saved.Width:Width)),Math.Min(area.Height,Math.Max(MinimumSize.Height,saved!=null&&saved.Height>0?saved.Height:Math.Min(Height,(int)(area.Height*.84)))));
+            Location=new Point(Math.Max(area.Left,Math.Min(Left,area.Right-Width)),Math.Max(area.Top,Math.Min(Top,area.Bottom-Height)));
+            loaded=true;
+        }
+        private void SaveSize(){if(placement!=null&&main!=null&&!main.IsDisposed&&!main.Disposing){main.SaveHistoryWindowPlacement(placement);placement=null;}}
+        protected override void Dispose(bool disposing){if(disposing){if(reading!=null)reading.Cancel();sizeSave.Stop();SaveSize();sizeSave.Dispose();tips.Dispose();}base.Dispose(disposing);}
     }
 }

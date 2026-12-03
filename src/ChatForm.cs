@@ -569,11 +569,13 @@ namespace FeiqLight
             {
                 chatMenu = Theme.Menu(); chatMenu.MinimumSize = new Size((int)(236 * DeviceDpi / 96F), 0);
                 chatMenu.Items.Add("发送文件", null, SelectFiles); chatMenu.Items.Add("聊天记录", null, ShowHistory);
-                chatMenu.Items.Add("媒体、文件与链接",null,async delegate{using(var browser=new HistoryDialog(store,peer,main,"",true))if(browser.ShowDialog(main)==DialogResult.OK&&browser.LocatedRecord!=null)await LocateMessageAsync(browser.LocatedRecord);});
-                chatMenu.Items.Add("推送剪贴板",null,async delegate {
-                    try {await PushClipboardText(Clipboard.ContainsText()?Clipboard.GetText():"");}
-                    catch(System.Runtime.InteropServices.ExternalException){Error("剪贴板不可用","剪贴板正被其他程序占用，请稍后重试。");}
-                });
+                var sync=new ToolStripMenuItem("剪贴板同步"){AccessibleName="剪贴板同步",Tag="switch"};
+                sync.Click+=delegate {
+                    try {main.SetClipboardSync(peer,!network.ClipboardSyncEnabled(peer));sync.Checked=network.ClipboardSyncEnabled(peer);}
+                    catch(Exception error){Error("剪贴板同步未更改",error.Message);}
+                };
+                chatMenu.Items.Add(sync);
+                chatMenu.Opening+=delegate {sync.Checked=network.ClipboardSyncEnabled(peer);};
                 chatMenu.Items.Add("发送文件夹…",null,delegate {using(FolderBrowserDialog dialog=new FolderBrowserDialog{Description="选择发送的文件夹，保留内部目录结构"})if(dialog.ShowDialog(this)==DialogResult.OK)QueueFiles(new[]{dialog.SelectedPath});});
                 chatMenu.Items.Add("浏览共享文件…", null, delegate { main.OpenShared(peer); });
                 chatMenu.Items.Add("控制 Android 手机…", null, delegate { main.OpenPhone(peer); });

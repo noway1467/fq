@@ -10,7 +10,12 @@ namespace FeiqLight
     {
         public Func<Peer,string,Func<bool>,string> ReceiveClipboard;
 
-        public string PushClipboard(Peer peer,string text)
+        internal bool ClipboardSyncEnabled(Peer peer)
+        {
+            return peer!=null && SecureIdentity.ValidFingerprint(peer.Fingerprint) &&
+                Array.IndexOf(Settings.ClipboardSyncPeers??new string[0],peer.DeviceId+"|"+peer.Fingerprint)>=0;
+        }
+        public string PushClipboard(Peer peer,string text,Func<bool> current=null)
         {
             Protocol.ClipboardText(text);
             RequireSecurePeer(peer.DeviceId,peer.Fingerprint);
@@ -18,6 +23,7 @@ namespace FeiqLight
             using(TcpClient client=SecurePeerConnect(peer))try {
                 using(SslStream stream=Security.Client(client,peer.Fingerprint)) {
                     AuthenticateSecureClient(stream,peer.DeviceId,peer.Fingerprint,peer.DisplayName,true,true);
+                    if(current!=null&&!current())throw new OperationCanceledException();
                     SecureIdentity.WriteText(stream,"C\n"+Port);
                     SecureIdentity.WriteFrame(stream,new UTF8Encoding(false,true).GetBytes(text));
                     stream.ReadTimeout=6000;
@@ -30,16 +36,17 @@ namespace FeiqLight
         private string AcceptClipboard(Packet identity,RequestInput input)
         {
             byte[] bytes=SecureIdentity.ReadFrame(input,16384);
-            if(!Settings.AllowLanClipboardPush)return "DISABLED";
+            var peer=new Peer{DeviceId=identity.DeviceId,Fingerprint=identity.Fingerprint,Nickname=identity.Body};
+            if(!Settings.AllowLanClipboardPush&&!ClipboardSyncEnabled(peer))return "DISABLED";
             string text;
             try {text=new UTF8Encoding(false,true).GetString(bytes);Protocol.ClipboardText(text);}
             catch(DecoderFallbackException){return "REJECTED";}
             catch(IOException){return "REJECTED";}
             int epoch=TransportEpoch;
-            Func<bool> authorized=()=>!disposed&&epoch==TransportEpoch&&Settings.AllowLanClipboardPush&&Security.IsTrusted(identity.DeviceId,identity.Fingerprint);
+            Func<bool> authorized=()=>!disposed&&epoch==TransportEpoch&&(Settings.AllowLanClipboardPush||ClipboardSyncEnabled(peer))&&Security.IsTrusted(identity.DeviceId,identity.Fingerprint);
             var receive=ReceiveClipboard;
             if(!authorized()||receive==null)return "REJECTED";
-            return receive(new Peer{DeviceId=identity.DeviceId,Nickname=identity.Body},text,authorized);
+            return receive(peer,text,authorized);
         }
     }
 }

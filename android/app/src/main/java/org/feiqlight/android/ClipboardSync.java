@@ -1,0 +1,97 @@
+package org.feiqlight.android;
+
+import android.app.KeyguardManager;
+import android.content.*;
+import android.os.SystemClock;
+import java.io.IOException;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.function.BooleanSupplier;
+import org.feiqlight.android.core.*;
+
+/** 同步意愿按证书保存，内容只暂存在内存；网络发送不占用发现和文件队列。 */
+final class ClipboardSync implements AutoCloseable {
+    private final ChatService service;
+    private final ExecutorService sender=Executors.newSingleThreadExecutor();
+    private final Set<String> attempted=new HashSet<>();
+    private Set<String> online=new HashSet<>();
+    private LanNode previousNode;
+    private ClipboardManager clipboard;
+    private String lastHash,pending;
+    private long expires;
+    private volatile int revision;
+    private volatile boolean closed;
+    private boolean busy;
+    private final ClipboardManager.OnPrimaryClipChangedListener listener=this::readCurrent;
+    private final Runnable tick=new Runnable(){public void run(){if(closed)return;sendPending();service.main.postDelayed(this,1000);}};
+
+    ClipboardSync(ChatService service){this.service=service;}
+    void start(){clipboard=service.getSystemService(ClipboardManager.class);if(clipboard!=null)clipboard.addPrimaryClipChangedListener(listener);service.main.post(tick);}
+    private SharedPreferences prefs(){return service.getSharedPreferences("settings",0);}
+    private static String key(LanNode.Peer peer){return peer.deviceId+"|"+peer.fingerprint;}
+    boolean enabled(LanNode.Peer peer){return peer!=null&&peer.deviceId!=null&&peer.fingerprint!=null&&prefs().getStringSet("clipboard_sync_peers",Collections.emptySet()).contains(key(peer));}
+    boolean anyEnabled(){return !prefs().getStringSet("clipboard_sync_peers",Collections.emptySet()).isEmpty();}
+    void setEnabled(LanNode.Peer peer,boolean enabled)throws IOException {
+        LanNode node=service.node;
+        if(enabled&&(node==null||!node.isPeerTrusted(peer)))throw new IOException("请先连接并与此设备完成配对，再开启同步");
+        Set<String> peers=new HashSet<>(prefs().getStringSet("clipboard_sync_peers",Collections.emptySet()));
+        if(enabled)peers.add(key(peer));else peers.remove(key(peer));
+        if(!prefs().edit().putStringSet("clipboard_sync_peers",peers).commit())throw new IOException("同步开关保存失败");
+        revision++;pending=null;attempted.clear();lastHash=null;
+        service.backgroundSettingsChanged();
+        if(node!=null)service.startService(new Intent(service,ChatService.class));
+        if(enabled)readCurrent();
+    }
+    void received(String text){lastHash=SecureIdentity.hash(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));pending=null;revision++;attempted.clear();}
+    void readCurrent(){
+        if(closed||clipboard==null||!anyEnabled()||!service.clipboardForeground())return;
+        KeyguardManager keyguard=service.getSystemService(KeyguardManager.class);
+        if(keyguard!=null&&keyguard.isKeyguardLocked())return;
+        try {
+            ClipData clip=clipboard.getPrimaryClip();
+            if(clip==null){pending=null;revision++;attempted.clear();return;}
+            CharSequence value=clip.getItemCount()>0?clip.getItemAt(0).getText():null;
+            String text=value==null?null:value.toString();
+            String hash=text==null?null:SecureIdentity.hash(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            if(Objects.equals(lastHash,hash))return;
+            lastHash=hash;pending=null;revision++;attempted.clear();
+            if(text==null||text.isEmpty())return;
+            LanClipboard.encode(text);pending=text;expires=SystemClock.elapsedRealtime()+60000;
+            sendPending();
+        }catch(SecurityException unavailable){ /* 返回拥有焦点的应用窗口后再次检查。 */ }
+        catch(IOException invalid){android.widget.Toast.makeText(service,"剪贴板未同步："+invalid.getMessage(),android.widget.Toast.LENGTH_LONG).show();}
+    }
+    private void sendPending(){
+        LanNode node=service.node;
+        if(closed)return;
+        if(node!=previousNode){attempted.clear();online.clear();previousNode=node;}
+        if(pending!=null&&SystemClock.elapsedRealtime()>=expires)pending=null;
+        if(node==null||pending==null)return;
+        List<LanNode.Peer> available=new ArrayList<>();Set<String> nowOnline=new HashSet<>();
+        for(LanNode.Peer peer:node.peers())if(peer.online&&enabled(peer)&&node.isPeerTrusted(peer)){
+            available.add(peer);nowOnline.add(key(peer));
+            if(!online.contains(key(peer)))attempted.removeIf(value->value.startsWith(key(peer)+"|"));
+        }
+        online=nowOnline;
+        if(busy)return;
+        String text=pending;int version=revision,epoch=node.transportEpoch();
+        List<LanNode.Peer> peers=new ArrayList<>();
+        for(LanNode.Peer peer:available)if(attempted.add(key(peer)+"|"+epoch))peers.add(peer);
+        if(peers.isEmpty())return;
+        busy=true;
+        sender.execute(()->{
+            try {
+                for(LanNode.Peer peer:peers){
+                    BooleanSupplier current=()->!closed&&revision==version&&node==service.node&&epoch==node.transportEpoch()&&SystemClock.elapsedRealtime()<expires&&enabled(peer);
+                    if(!current.getAsBoolean())break;
+                    try {
+                        String result=LanClipboard.push(node,peer,text,current);
+                        if(!"OK".equals(result))service.main.post(()->{if(current.getAsBoolean())android.widget.Toast.makeText(service,peer.name+"："+ClipboardInbox.resultText(result),android.widget.Toast.LENGTH_LONG).show();});
+                    }catch(CancellationException canceled){break;}
+                    catch(IOException failure){service.main.post(()->{if(current.getAsBoolean())android.widget.Toast.makeText(service,peer.name+" 的剪贴板未同步："+failure.getMessage(),android.widget.Toast.LENGTH_LONG).show();});}
+                }
+            }finally{service.main.post(()->{busy=false;});}
+        });
+    }
+    @Override public void close(){closed=true;revision++;pending=null;service.main.removeCallbacks(tick);if(clipboard!=null)clipboard.removePrimaryClipChangedListener(listener);sender.shutdownNow();}
+}

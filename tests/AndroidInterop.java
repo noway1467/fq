@@ -42,7 +42,7 @@ public final class AndroidInterop {
             node.sendMessage(peer,"SCAN_BACK_PREPARE",Collections.emptyList());LanNode.Message scanReady=incoming.poll(10,TimeUnit.SECONDS);updates.poll(10,TimeUnit.SECONDS);
             if(scanReady==null||!scanReady.text.equals("SCAN_BACK_READY"))throw new AssertionError("反向扫码准备失败");
             node.security().forget(peer.deviceId);Files.writeString(root.resolve("scan-back-go"),"OK");
-            LanNode.Message scanDone=incoming.poll(15,TimeUnit.SECONDS);if(scanDone==null||!scanDone.text.equals("SCAN_BACK_DONE")||scanPrompts.get()!=1)throw new AssertionError("Windows扫码Android确认失败");
+            LanNode.Message scanDone=incoming.poll(15,TimeUnit.SECONDS);if(scanDone==null||!scanDone.text.equals("SCAN_BACK_DONE")||scanPrompts.get()!=1)throw new AssertionError("Windows扫码Android确认失败：收到="+(scanDone==null?"无":scanDone.text)+"，扫码确认="+scanPrompts.get()+"，人工确认="+manualPrompts.get());
             for(boolean own:new boolean[]{true,false}) {
                 LanNode.Message reference=new LanNode.Message();reference.number=777;reference.outgoing=own;reference.text="原消息";
                 String text=own?"M3_REFERENCE_SELF":"M3_REFERENCE_PEER";node.sendReply(peer,text,Collections.emptyList(),reference,null);

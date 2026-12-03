@@ -79,6 +79,7 @@ public final class LanNode implements AutoCloseable {
     }
     volatile SocketBinding socketBinding;
     public volatile boolean allowClipboardPush;
+    public volatile java.util.function.Predicate<Peer> clipboardSyncAllowed=peer->false;
     public volatile LanClipboard.Receiver clipboardReceiver;
     public void setSocketBinding(SocketBinding binding) { if(started) throw new IllegalStateException("需在启动前设置网络"); socketBinding=binding; }
     private final AtomicBoolean networkDirty=new AtomicBoolean();

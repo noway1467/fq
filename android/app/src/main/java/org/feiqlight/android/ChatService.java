@@ -28,6 +28,7 @@ public final class ChatService extends Service {
     public final class LocalBinder extends Binder { ChatService service() { return ChatService.this; } }
     final Handler main=new Handler(Looper.getMainLooper());
     final ClipboardInbox clipboardInbox=new ClipboardInbox(this);
+    final ClipboardSync clipboardSync=new ClipboardSync(this);
     boolean clipboardForeground(){return observers.stream().anyMatch(Observer::foreground);}
     void clipboardSettingsChanged(){LanNode current=node;if(current!=null)current.allowClipboardPush=getSharedPreferences("settings",0).getBoolean("allow_lan_clipboard_push",false);if(current==null||!current.allowClipboardPush)clipboardInbox.clear();}
     void pushClipboard(LanNode.Peer peer,String text) {
@@ -394,6 +395,7 @@ public final class ChatService extends Service {
         diagnostics=new Diagnostics(this);
         receivedBefore.addAll(getSharedPreferences("received_before",MODE_PRIVATE).getAll().keySet());
         instance=this;
+        clipboardSync.start();
         NotificationManager manager=getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel("connection","局域网连接",NotificationManager.IMPORTANCE_LOW));
         manager.createNotificationChannel(new NotificationChannel("messages","新消息",NotificationManager.IMPORTANCE_DEFAULT));
@@ -423,7 +425,7 @@ public final class ChatService extends Service {
     boolean canDisconnect() { return node!=null || connecting; }
     @Override public int onStartCommand(Intent intent,int flags,int startId) {
         if (intent!=null && "stop".equals(intent.getAction())) { disconnect(); return START_NOT_STICKY; }
-        boolean keepBackground=getSharedPreferences("settings",MODE_PRIVATE).getBoolean("keep_background",true);
+        boolean keepBackground=getSharedPreferences("settings",MODE_PRIVATE).getBoolean("keep_background",true)||clipboardSync.anyEnabled();
         if(node!=null || connecting) return keepBackground?START_STICKY:START_NOT_STICKY;
         if(intent==null&&(!keepBackground||!getSharedPreferences("settings",MODE_PRIVATE).getBoolean("connection_enabled",false))){stopSelf(startId);return START_NOT_STICKY;}
         if(stopped || (intent!=null && "restore".equals(intent.getAction()) && !shouldRestoreConnection(this))) { stopSelf(startId); return START_NOT_STICKY; }
@@ -493,6 +495,7 @@ public final class ChatService extends Service {
                 next.setDeviceId(deviceId);
                 applyProfile(next,prefs);
                 next.allowClipboardPush=prefs.getBoolean("allow_lan_clipboard_push",false);next.clipboardReceiver=clipboardInbox;
+                next.clipboardSyncAllowed=clipboardSync::enabled;
                 next.setSourceResolver(key->new DocumentSource(this,Uri.parse(key)));
                 next.configureSecurity(new File(getFilesDir(),"security"),AppIdentity.get(this),(name,code)->securityConfirmation!=null&&securityConfirmation.confirm(name,code));
                 cleanStaging(next);
@@ -842,10 +845,13 @@ public final class ChatService extends Service {
         BrowsePage(ChatStore.HistoryPage history,ChatPage snapshot){this.history=history;this.snapshot=snapshot;}
     }
     void browseHistory(String peer,int category,int page,java.util.function.BooleanSupplier current,Consumer<BrowsePage> ready,Consumer<String> error) {
+        browseHistory(peer,category,page,current,ready,error,"");
+    }
+    void browseHistory(String peer,int category,int page,java.util.function.BooleanSupplier current,Consumer<BrowsePage> ready,Consumer<String> error,String query) {
         Map<String,FileProgress> progress=new HashMap<>(fileProgress);
         archive.execute(()->{
             try(ChatStore reader=new ChatStore(this)) {
-                ChatStore.HistoryPage found=reader.search(peer,"",page,null,current,category);
+                ChatStore.HistoryPage found=reader.search(peer,query,page,null,current,category);
                 ChatPage snapshot=chatPages.resolve(reader,storage,peer,found.rows,progress,current);
                 main.post(()->{if(!stopped&&current.getAsBoolean())ready.accept(new BrowsePage(found,snapshot));});
             }catch(RuntimeException failure){main.post(()->{if(current.getAsBoolean())error.accept("读取分类失败："+failure.getMessage());});}
@@ -1117,7 +1123,7 @@ public final class ChatService extends Service {
     @android.annotation.SuppressLint("WakelockTimeout")
     void backgroundSettingsChanged(){
         releaseBackgroundLocks();
-        if(node==null||stopped||disconnecting||!getSharedPreferences("settings",MODE_PRIVATE).getBoolean("keep_background",true))return;
+        if(node==null||stopped||disconnecting||!getSharedPreferences("settings",MODE_PRIVATE).getBoolean("keep_background",true)&&!clipboardSync.anyEnabled())return;
         // 锁随用户开启的前台连接生存；断开、销毁和关闭此设置均立即释放。
         try {
             PowerManager power=getSystemService(PowerManager.class);
@@ -1454,6 +1460,7 @@ public final class ChatService extends Service {
     void fail(Exception e) { diagnostics.record(Diagnostics.Event.Error);showError(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage()); }
     void showError(String text) { main.post(()->{ for(Observer o:new ArrayList<>(observers)) o.error(text); }); }
     @Override public void onDestroy() {
+        clipboardSync.close();clipboardInbox.clear();
         if(instance==this)instance=null;
         stopGuest();
         cancelQueuedTransfers();

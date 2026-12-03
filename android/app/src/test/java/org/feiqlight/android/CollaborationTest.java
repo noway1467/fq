@@ -92,4 +92,29 @@ public class CollaborationTest {
             assertEquals("REJECTED",revoked.get());assertEquals("新文本😀",clipboard.getPrimaryClip().getItemAt(0).getText().toString());
         }finally{controller.destroy();}
     }
+    @Test public void clipboardSyncPersistsSuppressesEchoAndReceivesInBackground()throws Exception {
+        ServiceController<ChatService> controller=Robolectric.buildService(ChatService.class).create();ChatService service=controller.get();
+        List<String> delivered=new CopyOnWriteArrayList<>();
+        try(LanNode a=new LanNode(TestPorts.chat(),true,"sync-a","test","甲","",listener(new CopyOnWriteArrayList<>()));
+            LanNode b=new LanNode(TestPorts.chat(),true,"sync-b","test","乙","",listener(new CopyOnWriteArrayList<>()))){
+            TlsFilePeer.enable(a);TlsFilePeer.enable(b);a.start();b.start();a.probe(LanNode.endpoint("127.0.0.1:"+b.port()));waitFor(()->a.peers().size()==1&&b.peers().size()==1);
+            LanNode.Peer peer=a.peers().get(0);a.verifyPeer(peer);LanNode.Peer reverse=b.peers().get(0);b.verifyPeer(reverse);
+            service.node=a;a.clipboardSyncAllowed=service.clipboardSync::enabled;a.clipboardReceiver=service.clipboardInbox;
+            b.allowClipboardPush=true;b.clipboardReceiver=(sender,text,authorized)->{if(!authorized.getAsBoolean())return "REJECTED";delivered.add(text);return "OK";};
+            ChatService.Observer observer=new ChatService.Observer(){public void changed(){}public void error(String text){}public boolean foreground(){return true;}};
+            service.observe(observer);
+            ClipboardManager clipboard=service.getSystemService(ClipboardManager.class);clipboard.setPrimaryClip(ClipData.newPlainText("test","初始 中文😀"));
+            service.clipboardSync.setEnabled(peer,true);waitFor(()->delivered.size()==1);
+            assertTrue(new ClipboardSync(service).enabled(peer));
+            clipboard.setPrimaryClip(ClipData.newPlainText("test","本机新文本"));waitFor(()->delivered.size()==2);
+            service.remove(observer);
+            CompletableFuture<String> incoming=CompletableFuture.supplyAsync(()->{try{return LanClipboard.push(b,reverse,"后台接收 English");}catch(IOException error){throw new CompletionException(error);}});
+            waitFor(incoming::isDone);assertEquals("OK",incoming.get());assertEquals("后台接收 English",clipboard.getPrimaryClip().getItemAt(0).getText().toString());
+            service.observe(observer);service.clipboardSync.readCurrent();Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));assertEquals(2,delivered.size());
+            service.clipboardSync.setEnabled(peer,false);clipboard.setPrimaryClip(ClipData.newPlainText("test","关闭后内容"));
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));assertEquals(2,delivered.size());
+            assertEquals("DISABLED",LanClipboard.push(b,reverse,"关闭后接收"));assertFalse(new ClipboardSync(service).enabled(peer));
+            a.security().forget(peer.deviceId);try{service.clipboardSync.setEnabled(peer,true);fail("撤信后仍开启同步");}catch(IOException expected){}
+        }finally{service.node=null;controller.destroy();}
+    }
 }

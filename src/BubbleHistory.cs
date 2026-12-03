@@ -370,12 +370,14 @@ namespace FeiqLight
             });
             ToolStripItem multiple=popupCommands["多选"];
             if(multiple.Available)actions.Add(new MessageActionPopup.ActionItem {Text="多选",Glyph="multi-select",Invoke=delegate{if(SelectedRecord==record)multiple.PerformClick();}});
+            if(!record.Outgoing&&RejectFilesRequested!=null&&CanRejectFiles!=null&&CanRejectFiles(record))actions.Add(new MessageActionPopup.ActionItem {
+                Text="拒绝接收",Glyph="cancel",Danger=true,Invoke=delegate{if(SelectedRecord==record&&CanRejectFiles(record))RejectFilesRequested(record);}
+            });
             if(record.HasAttachments||record.GetLocalFiles().Length>0)actions.Add(new MessageActionPopup.ActionItem {
                 Text="文件操作",Glyph="file",Invoke=delegate{if(SelectedRecord==record){prepareContextMenu();ContextMenuStrip.Show(this,pressedAt);}}
             });
             int index=records.IndexOf(record);
-            Rectangle anchor=TextArea(index);
-            if(anchor.IsEmpty){anchor=bounds[index];anchor.Offset(0,-ScrollOffset+Shift);}
+            Rectangle anchor=bounds[index];anchor.Offset(0,-ScrollOffset+Shift);
             anchor=Rectangle.Intersect(ClientRectangle,anchor);
             if(anchor.IsEmpty)return;
             var popup=new MessageActionPopup(actions,DpiScale);

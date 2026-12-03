@@ -21,23 +21,27 @@ public final class LanClipboard {
     }
     static String receive(LanNode node,Protocol.Packet identity,RequestInput input)throws IOException {
         byte[] bytes=SecureIdentity.readFrame(input,16384);
-        if(!node.allowClipboardPush)return "DISABLED";
+        LanNode.Peer peer=new LanNode.Peer(null,identity.login,identity.host,identity.body,identity.extra);peer.deviceId=identity.deviceId;peer.fingerprint=identity.fingerprint;
+        if(!node.allowClipboardPush&&!node.clipboardSyncAllowed.test(peer))return "DISABLED";
         String text;
         try {text=StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();encode(text);}
         catch(IOException invalid){return "REJECTED";}
         int epoch=node.transportEpoch();
-        BooleanSupplier authorized=()->!node.closed&&epoch==node.transportEpoch()&&node.allowClipboardPush&&node.security.isTrusted(identity.deviceId,identity.fingerprint);
+        BooleanSupplier authorized=()->!node.closed&&epoch==node.transportEpoch()&&(node.allowClipboardPush||node.clipboardSyncAllowed.test(peer))&&node.security.isTrusted(identity.deviceId,identity.fingerprint);
         Receiver receiver=node.clipboardReceiver;
         if(receiver==null||!authorized.getAsBoolean())return "REJECTED";
-        LanNode.Peer peer=new LanNode.Peer(null,identity.login,identity.host,identity.body,identity.extra);peer.deviceId=identity.deviceId;peer.fingerprint=identity.fingerprint;
         return receiver.receive(peer,text,authorized);
     }
     public static String push(LanNode node,LanNode.Peer peer,String text)throws IOException {
+        return push(node,peer,text,()->true);
+    }
+    public static String push(LanNode node,LanNode.Peer peer,String text,BooleanSupplier current)throws IOException {
         byte[] bytes=encode(text);
         if(!node.isPeerTrusted(peer))throw new IOException("请先与此设备完成配对");
         Socket raw=node.secureConnect(peer.endpoint);
         try(SSLSocket socket=node.sessions.authenticatedClient(raw,peer.fingerprint)) {
             node.sessions.authenticateSecureClient(socket,peer.deviceId,peer.fingerprint,peer.name,true,true);
+            if(!current.getAsBoolean())throw new java.util.concurrent.CancellationException();
             SecureIdentity.writeText(socket.getOutputStream(),"C\n"+node.port);
             SecureIdentity.writeFrame(socket.getOutputStream(),bytes);socket.setSoTimeout(6000);
             try{return SecureIdentity.readText(socket.getInputStream(),32);}

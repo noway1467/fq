@@ -27,13 +27,18 @@ final class ConversationBrowser extends Dialog {
     private int category=1,page=1,pages;
     private long revision;
     private boolean closed;
+    private final LinearLayout frame;
+    private String query="";
     private static final class Entry {
         LanNode.Message message;Protocol.Attachment file;Uri uri;String link,title,detail;
     }
     ConversationBrowser(MainActivity host,ChatStore.Conversation conversation,Consumer<LanNode.Message> locate) {
+        this(host,conversation,locate,false);
+    }
+    ConversationBrowser(MainActivity host,ChatStore.Conversation conversation,Consumer<LanNode.Message> locate,boolean embedded) {
         super(host);this.host=host;this.service=host.service;this.conversation=conversation;this.locate=locate;media=new MediaPreview(host);
         requestWindowFeature(Window.FEATURE_NO_TITLE);
-        LinearLayout frame=host.column();frame.setPadding(host.dp(12),host.dp(12),host.dp(12),host.dp(8));frame.setBackgroundColor(host.SURFACE);
+        frame=host.column();frame.setPadding(embedded?0:host.dp(12),embedded?0:host.dp(12),embedded?0:host.dp(12),host.dp(8));frame.setBackgroundColor(host.SURFACE);
         LinearLayout heading=host.row();heading.setGravity(Gravity.CENTER_VERTICAL);
         TextView title=host.text("媒体、文件与链接",18,host.INK);title.setSingleLine();title.setEllipsize(TextUtils.TruncateAt.END);heading.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         IconButton close=new IconButton(host,"close","关闭媒体浏览",host.MUTED);close.setOnClickListener(v->dismiss());
@@ -42,7 +47,8 @@ final class ConversationBrowser extends Dialog {
         LinearLayout tabs=host.row();String[] labels={"图片/视频","文件","链接"};
         for(int i=0;i<labels.length;i++){
             int chosen=i+1;Button tab=host.button(labels[i],i==0);tab.setMinWidth(0);tab.setMinimumWidth(0);tab.setTextSize(14);tab.setPadding(host.dp(6),host.dp(8),host.dp(6),host.dp(8));tab.setSingleLine();tab.setAutoSizeTextTypeUniformWithConfiguration(12,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
-            LinearLayout.LayoutParams slot=new LinearLayout.LayoutParams(0,host.dp(48),1);if(i>0)slot.leftMargin=host.dp(8);
+            tab.setMinHeight(0);tab.setMinimumHeight(0);tab.setPadding(host.dp(6),0,host.dp(6),0);
+            LinearLayout.LayoutParams slot=new LinearLayout.LayoutParams(0,host.dp(38),1);if(i>0)slot.leftMargin=host.dp(8);
             tabs.addView(tab,slot);categoryButtons.add(tab);tab.setOnClickListener(v->{category=chosen;page=1;load();});
         }
         frame.addView(tabs);status=host.text("正在读取…",12,host.MUTED);status.setPadding(0,host.dp(8),0,host.dp(8));frame.addView(status);
@@ -68,16 +74,22 @@ final class ConversationBrowser extends Dialog {
         LinearLayout navigation=host.row();previous=host.button("上一页",false);next=host.button("下一页",false);Button refresh=host.button("刷新",false);
         Button[] actions={previous,refresh,next};
         for(int i=0;i<actions.length;i++){Button action=actions[i];action.setMinWidth(0);action.setMinimumWidth(0);action.setPadding(host.dp(8),host.dp(8),host.dp(8),host.dp(8));
-            LinearLayout.LayoutParams slot=new LinearLayout.LayoutParams(0,host.dp(48),1);if(i>0)slot.leftMargin=host.dp(8);navigation.addView(action,slot);}
+            action.setTextSize(14);action.setMinHeight(0);action.setMinimumHeight(0);action.setPadding(host.dp(8),0,host.dp(8),0);
+            LinearLayout.LayoutParams slot=new LinearLayout.LayoutParams(0,host.dp(38),1);if(i>0)slot.leftMargin=host.dp(8);navigation.addView(action,slot);}
         LinearLayout.LayoutParams navigationParams=new LinearLayout.LayoutParams(-1,-2);navigationParams.topMargin=host.dp(12);frame.addView(navigation,navigationParams);
         previous.setOnClickListener(v->{if(page>1){page--;load();}});next.setOnClickListener(v->{if(page<pages){page++;load();}});refresh.setOnClickListener(v->load());
-        setContentView(frame);setOnDismissListener(d->{closed=true;revision++;clearPreviews();media.close();});
+        if(embedded){heading.setVisibility(View.GONE);tabs.setVisibility(View.GONE);}else setContentView(frame);
+        setOnDismissListener(d->closeContent());
         if(getWindow()!=null){getWindow().setGravity(Gravity.BOTTOM);getWindow().setBackgroundDrawableResource(android.R.color.transparent);}
     }
-    @Override public void show(){super.show();if(getWindow()!=null)getWindow().setLayout(-1,(int)(host.getResources().getDisplayMetrics().heightPixels*.85f));load();}
+    @Override public void show(){super.show();if(getWindow()!=null)getWindow().setLayout(-1,(int)(host.getResources().getDisplayMetrics().heightPixels*.92f));load();}
+    View content(){return frame;}
+    void select(int category,String query){this.category=category;this.query=query;page=1;load();}
+    void deactivate(){revision++;clearPreviews();entries.clear();adapter.notifyDataSetChanged();}
+    void closeContent(){if(closed)return;closed=true;deactivate();media.close();}
     private void load(){
         long request=++revision;int wantedCategory=category;clearPreviews();entries.clear();adapter.notifyDataSetChanged();status.setText("正在读取…");previous.setEnabled(false);next.setEnabled(false);previous.setAlpha(.4f);next.setAlpha(.4f);
-        for(int i=0;i<categoryButtons.size();i++){Button tab=categoryButtons.get(i);host.styleButton(tab,tab.getText().toString(),i+1==category);tab.setPadding(host.dp(6),host.dp(8),host.dp(6),host.dp(8));tab.setTextSize(14);tab.setSelected(i+1==category);}
+        for(int i=0;i<categoryButtons.size();i++){Button tab=categoryButtons.get(i);host.styleButton(tab,tab.getText().toString(),i+1==category);tab.setPadding(host.dp(6),0,host.dp(6),0);tab.setTextSize(14);tab.setMinHeight(0);tab.setMinimumHeight(0);tab.setSelected(i+1==category);}
         grid.setVisibility(category==1?View.VISIBLE:View.GONE);list.setVisibility(category==1?View.GONE:View.VISIBLE);
         service.browseHistory(conversation.peer.id(),category,page,()->!closed&&revision==request&&host.service==service,found->{
             List<LanNode.Message> rows=new ArrayList<>(found.history.rows);Collections.reverse(rows);
@@ -89,7 +101,7 @@ final class ConversationBrowser extends Dialog {
             }
             page=found.history.number;pages=found.history.index.pageCount();status.setText(entries.isEmpty()?"此分类暂无记录":found.history.index.total+" 条消息 · 第 "+page+" / "+pages+" 页");adapter.notifyDataSetChanged();grid.setSelection(0);list.setSelection(0);previous.setEnabled(page>1);next.setEnabled(page<pages);
             previous.setAlpha(page>1?1f:.4f);next.setAlpha(page<pages?1f:.4f);
-        },status::setText);
+        },status::setText,query);
     }
     private void releasePreview(View view){
         if(!(view instanceof LinearLayout))return;

@@ -1,5 +1,6 @@
 package org.feiqlight.android;
 
+import android.app.Dialog;
 import android.content.*;
 import android.graphics.*;
 import android.os.Looper;
@@ -23,6 +24,23 @@ import static org.robolectric.Shadows.shadowOf;
 @Config(sdk=35, qualifiers="w393dp-h852dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public final class UiTest {
+    @Test public void addContactActionsKeepGapsInBothThemes()throws Exception {
+        for(boolean dark:new boolean[]{false,true}){
+            Context context=RuntimeEnvironment.getApplication();context.getSharedPreferences("settings",0).edit().putBoolean("auto_connect",false).putBoolean("dark_mode",dark).putBoolean("follow_system_theme",false).commit();
+            ServiceController<ChatService> sc=Robolectric.buildService(ChatService.class).create();ChatService service=sc.get();
+            shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(new ComponentName(service,ChatService.class),service.onBind(new Intent()));
+            LanNode.Listener listener=new LanNode.Listener(){public void peersChanged(){}public void error(String value){}public void message(LanNode.Peer peer,LanNode.Message message,boolean update){}};
+            try(LanNode node=new LanNode(TestPorts.chat(),true,"add-contact","host","测试","",listener);ActivityController<MainActivity> ac=Robolectric.buildActivity(MainActivity.class).setup()){
+                TlsFilePeer.enable(node);node.start();service.node=node;MainActivity activity=ac.get();settle(service);
+                Method add=MainActivity.class.getDeclaredMethod("addPeer");add.setAccessible(true);add.invoke(activity);Dialog dialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();View decor=dialog.getWindow().getDecorView();measure(decor,720,1300,true);
+                Button scan=(Button)descendants(decor).stream().filter(v->v instanceof Button&&"扫一扫 / 从图片识别".contentEquals(((Button)v).getText())).findFirst().get();
+                Button own=(Button)descendants(decor).stream().filter(v->v instanceof Button&&"我的连接二维码".contentEquals(((Button)v).getText())).findFirst().get();
+                LinearLayout body=(LinearLayout)scan.getParent();View input=body.getChildAt(body.indexOfChild(scan)-1);
+                assertTrue(scan.getTop()-input.getBottom()>=activity.dp(12));assertTrue(own.getTop()-scan.getBottom()>=activity.dp(10));
+                snapshotView(decor,"android-add-contact-"+(dark?"dark":"light"));dialog.dismiss();
+            }finally{service.node=null;sc.destroy();}
+        }
+    }
     @Test public void collaborationReplyBrowserAndGlobalSearchKeepDraftAndReuseRows()throws Exception {
         for(boolean dark:new boolean[]{false,true}){
             RuntimeEnvironment.getApplication().getSharedPreferences("settings",0).edit().putBoolean("follow_system_theme",false).putBoolean("dark_mode",dark).putBoolean("auto_connect",false).commit();
@@ -53,6 +71,13 @@ public final class UiTest {
                 assertTrue("窄屏分类标题被截断",mediaTab.getPaint().measureText(mediaTab.getText().toString())<=mediaTab.getWidth()-mediaTab.getCompoundPaddingLeft()-mediaTab.getCompoundPaddingRight());
                 Button files=(Button)descendants(decor).stream().filter(v->v instanceof Button&&"文件".contentEquals(((Button)v).getText())).findFirst().get();files.performClick();settle(service);
                 assertEquals(1,((ListView)descendants(decor).stream().filter(v->v instanceof ListView).findFirst().get()).getCount());browser.dismiss();assertTrue(editor.getText().toString().startsWith("保留草稿"));
+                activity.showHistory(contact,"");settle(service);Dialog history=(Dialog)field(activity,"historyDialog");
+                View historyRoot=history.getWindow().getDecorView();measure(historyRoot,786,1568,true);
+                View mediaFilter=descendants(historyRoot).stream().filter(v->"图片 / 视频".equals(v.getContentDescription())).findFirst().get();mediaFilter.performClick();settle(service);
+                GridView mediaGrid=(GridView)descendants(historyRoot).stream().filter(v->v instanceof GridView).findFirst().get();assertEquals(1,mediaGrid.getCount());assertTrue(mediaGrid.isShown());
+                snapshotView(historyRoot,"android-history-integrated-"+(dark?"dark":"light"));
+                EditText historySearch=(EditText)descendants(historyRoot).stream().filter(v->"搜索聊天记录".equals(v.getContentDescription())).findFirst().get();historySearch.setText("不存在 empty");assertEquals("输入变化后旧分类仍可点击",0,mediaGrid.getCount());settle(service);assertEquals(0,mediaGrid.getCount());
+                historySearch.setText("");descendants(historyRoot).stream().filter(v->"全部记录".equals(v.getContentDescription())).findFirst().get().performClick();settle(service);assertFalse(mediaGrid.isShown());history.dismiss();
                 invoke(activity,"open",String.class,"");settle(service);activity.search.setText("English");settle(service);
                 View root=(View)field(activity,"root");measure(root,786,1704,true);ListView matches=(ListView)descendants(root).stream().filter(v->"全局聊天记录搜索".equals(v.getContentDescription())).findFirst().get();assertTrue(matches.getCount()>0);
                 android.widget.ListAdapter adapter=matches.getAdapter();View row=adapter.getView(0,null,matches);for(int i=0;i<100;i++)assertSame(row,adapter.getView(0,row,matches));snapshotView(root,"android-global-search-"+(dark?"dark":"light"));

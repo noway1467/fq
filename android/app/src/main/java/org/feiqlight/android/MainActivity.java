@@ -209,6 +209,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
             service=((ChatService.LocalBinder)binder).service(); if(visible) service.observe(MainActivity.this);
             service.securityConfirmation=securityPrompt;
             service.active(visible?selected:""); saveDraft(); renderPage(); restoreConnection();
+            if(resumed)service.clipboardSync.readCurrent();
         }
         @Override public void onServiceDisconnected(ComponentName name) {
             service=null;
@@ -255,7 +256,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
     @Override public boolean foreground(){return resumed;}
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if(hasFocus) SystemBars.appearance(getWindow(),DARK);
+        if(hasFocus) {SystemBars.appearance(getWindow(),DARK);if(service!=null)service.clipboardSync.readCurrent();}
     }
     @Override protected void onStop() {
         pendingMessageLocation=null;
@@ -1651,6 +1652,14 @@ public final class MainActivity extends Activity implements ChatService.Observer
             }
         }));
         actions.add(new MessageActionPopup.ActionItem("多选",source!=null,false,()->{if(selected.equals(source.id())&&generation==editorGeneration)beginMessageSelection(message);}));
+        if(!message.outgoing&&source!=null&&service!=null&&message.files.stream().anyMatch(file->{
+            String key=ChatService.fileKey(source.id(),message.number,file.id,false);
+            ChatService.FileProgress progress=service.progress(source.id(),message.number,file.id,false);
+            String state=progress==null?message.state:progress.state;
+            return chatFiles.get(key)==null&&!Arrays.asList("已保存","本机文件已删除","已拒绝","对方已取消发送").contains(state);
+        }))actions.add(new MessageActionPopup.ActionItem("拒绝接收",true,true,()->{
+            if(service!=null&&selected.equals(source.id())&&generation==editorGeneration)requestRejectFiles(source,message.number);
+        }));
         if(message.outgoing&&source!=null&&service!=null&&(fileId==null?service.canCancelOutgoing(source.id(),message.number):service.canCancelOutgoingFile(source.id(),message.number,fileId)))
             actions.add(new MessageActionPopup.ActionItem("取消发送",true,true,()->{
                 if(!selected.equals(source.id())||generation!=editorGeneration)return;
@@ -1999,14 +2008,14 @@ public final class MainActivity extends Activity implements ChatService.Observer
     private void conversationMenu(ChatStore.Conversation c) {
         LinearLayout options=column();Dialog menu=sheet(c.displayName(),options,null,null);
         fileAction(options,menu,"聊天记录",()->showHistory(c));
-        fileAction(options,menu,"媒体、文件与链接",()->{if(service!=null)new ConversationBrowser(this,c,message->locateHistoryMessage(c.peer.id(),message)).show();});
-        fileAction(options,menu,"推送剪贴板",()->{
-            try {
-                android.content.ClipboardManager clipboard=getSystemService(android.content.ClipboardManager.class);
-                CharSequence text=clipboard!=null&&clipboard.hasPrimaryClip()&&clipboard.getPrimaryClip().getItemCount()>0?clipboard.getPrimaryClip().getItemAt(0).getText():null;
-                if(text==null||text.length()==0){error("剪贴板没有可推送的纯文本");return;}
-                if(service!=null)service.pushClipboard(c.peer,text.toString());
-            }catch(SecurityException denied){error("系统暂不允许读取剪贴板，请返回应用后重试");}
+        Switch sync=settingSwitch("剪贴板同步",service!=null&&service.clipboardSync.enabled(c.peer));
+        sync.setContentDescription("剪贴板同步");options.addView(sync,settingSpacing(4,0));
+        TextView syncHint=text("双方开启后同步纯文本并保持连接。后台可接收；手机复制后返回飞Q发出。",12,MUTED);
+        options.addView(syncHint,settingSpacing(0,8));
+        sync.setOnCheckedChangeListener((view,enabled)->{
+            if(service==null)return;
+            try {service.clipboardSync.setEnabled(c.peer,enabled);}
+            catch(java.io.IOException failure){sync.setChecked(service.clipboardSync.enabled(c.peer));error(failure.getMessage());}
         });
         fileAction(options,menu,"浏览共享文件",()->openTools(c,false));
         fileAction(options,menu,"控制 Windows 桌面",()->openTools(c,true));
@@ -2911,6 +2920,17 @@ public final class MainActivity extends Activity implements ChatService.Observer
         heading.addView(close,new LinearLayout.LayoutParams(dp(44),dp(44)));
         close.setOnClickListener(v->dialog.dismiss());
         frame.addView(heading);
+        LinearLayout categories=row();
+        List<IconButton> filters=new ArrayList<>();
+        String[] categoryNames={"全部记录","图片 / 视频","文件","链接"};
+        String[] categoryIcons={"history","image","folder","link"};
+        for(int index=0;index<categoryNames.length;index++){
+            IconButton filter=new IconButton(this,categoryIcons[index],categoryNames[index],INK);
+            filter.setTooltipText(categoryNames[index]);
+            LinearLayout.LayoutParams slot=new LinearLayout.LayoutParams(dp(44),dp(40));slot.rightMargin=dp(8);
+            categories.addView(filter,slot);filters.add(filter);
+        }
+        frame.addView(categories,settingSpacing(4,6));
         EditText input=new EditText(this);
         configureInput(input);
         input.setSingleLine();
@@ -2936,7 +2956,12 @@ public final class MainActivity extends Activity implements ChatService.Observer
         results.setContentDescription("聊天记录搜索列表");
         results.setDivider(null);
         results.setBackgroundColor(WALL);
-        frame.addView(results,new LinearLayout.LayoutParams(-1,0,1));
+        FrameLayout historyContent=new FrameLayout(this);
+        frame.addView(historyContent,new LinearLayout.LayoutParams(-1,0,1));
+        historyContent.addView(results,new FrameLayout.LayoutParams(-1,-1));
+        ConversationBrowser browser=new ConversationBrowser(this,conversation,message->{dialog.dismiss();locateHistoryMessage(conversation.peer.id(),message);},true);
+        View browserContent=browser.content();browserContent.setVisibility(View.GONE);
+        historyContent.addView(browserContent,new FrameLayout.LayoutParams(-1,-1));
         LinearLayout navigation=row();
         navigation.setGravity(Gravity.CENTER_VERTICAL);
         navigation.setPadding(0,dp(8),0,0);
@@ -3035,10 +3060,12 @@ public final class MainActivity extends Activity implements ChatService.Observer
         };results.setAdapter(adapter);
         class Pages {
             ChatStore.HistoryIndex index;
+            int category;
             final Handler handler=new Handler(Looper.getMainLooper());
             final Runnable search=()->load(1);
             void searchChanged(){
                 revision.incrementAndGet();
+                browser.deactivate();
                 index=null;
                 handler.removeCallbacks(search);
                 handler.postDelayed(search,150);
@@ -3051,6 +3078,11 @@ public final class MainActivity extends Activity implements ChatService.Observer
                 adapter.notifyDataSetChanged();
                 count.setText("正在读取聊天记录…");
                 navigation.setVisibility(View.GONE);
+                results.setVisibility(category==0?View.VISIBLE:View.GONE);browserContent.setVisibility(category==0?View.GONE:View.VISIBLE);
+                count.setVisibility(category==0?View.VISIBLE:View.GONE);
+                for(int i=0;i<filters.size();i++){filters.get(i).setSelected(i==category);filters.get(i).setBackground(shape(i==category?accentSoftColor():SURFACE,CONTROL_RADIUS));}
+                if(category!=0){browser.select(category,query);return;}
+                browser.deactivate();
                 source.searchHistory(conversation.peer.id(),query,wanted,index,()->revision.get()==request,found->{
                     if(historyDialog!=dialog||!dialog.isShowing()||!visible||service!=source||
                             generation!=editorGeneration||!page.equals(selected))return;
@@ -3097,6 +3129,9 @@ public final class MainActivity extends Activity implements ChatService.Observer
             }
         }
         Pages pages=new Pages();jump.setOnClickListener(view->pages.jump());
+        for(int index=0;index<filters.size();index++){
+            int category=index;filters.get(index).setOnClickListener(view->{pages.category=category;pages.index=null;pages.load(1);});
+        }
         destination.setOnEditorActionListener((view,action,event)->{
             if(action!=android.view.inputmethod.EditorInfo.IME_ACTION_GO)return false;
             pages.jump();
@@ -3111,6 +3146,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         dialog.setOnDismissListener(d->{
             revision.incrementAndGet();
             pages.handler.removeCallbacks(pages.search);
+            browser.closeContent();
             finishSelection();
             if(historyDialog==dialog){historyDialog=null;if(visible&&!isDestroyed())changed();}
         });
@@ -3124,7 +3160,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         }
         dialog.show();
         if(window!=null){
-            window.setLayout(-1,Math.max(dp(240),(int)(getResources().getDisplayMetrics().heightPixels*.85f)));
+            window.setLayout(-1,Math.max(dp(240),(int)(getResources().getDisplayMetrics().heightPixels*.92f)));
             SystemBars.applyOverlay(window,DARK);
         }
         pages.load(1);
@@ -3159,9 +3195,9 @@ public final class MainActivity extends Activity implements ChatService.Observer
         input.setHint("192.168.1.100:2425");
         input.setHintTextColor(MUTED);
         input.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_VARIATION_URI);
-        Button scan=button("扫一扫 / 从图片识别",false);content.addView(scan);
+        Button scan=button("扫一扫 / 从图片识别",false);content.addView(scan,settingSpacing(12,0));
         scan.setOnClickListener(v->startActivityForResult(new Intent(this,QrScanActivity.class),49));
-        Button own=button("我的连接二维码",false);content.addView(own);
+        Button own=button("我的连接二维码",false);content.addView(own,settingSpacing(10,0));
         own.setOnClickListener(v->{if(service!=null)service.connectionCode(code->{
             if(isFinishing()||isDestroyed())return;
             LinearLayout box=column();android.graphics.Bitmap bitmap=QrImages.create(code,dp(280));
@@ -3208,9 +3244,9 @@ public final class MainActivity extends Activity implements ChatService.Observer
         Switch keepBackground=settingSwitch("息屏保持连接",prefs.getBoolean("keep_background",true));
         Switch clipboardPush=settingSwitch("允许已信任设备推送文本到本机剪贴板",prefs.getBoolean("allow_lan_clipboard_push",false));
         box.addView(clipboardPush,new LinearLayout.LayoutParams(-1,-2));
-        box.addView(text("仅接收手动推送的纯文本，不自动同步，不留历史记录。",12,MUTED));
+        box.addView(text("接收其他可信设备的纯文本；按联系人同步在会话菜单开启，不留历史。",12,MUTED));
         box.addView(keepBackground,new LinearLayout.LayoutParams(-1,-2));
-        box.addView(text("保持局域网收发，耗电会增加；系统回收后尝试恢复。",12,MUTED));
+        box.addView(text("保持局域网收发，耗电会增加；系统回收后尝试恢复。开启剪贴板同步期间也会保持连接。",12,MUTED));
         Button battery=button("电池与后台权限",false);box.addView(battery,settingSpacing(4,8));
         battery.setOnClickListener(v->{
             Intent intent=new Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
