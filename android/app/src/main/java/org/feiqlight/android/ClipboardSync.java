@@ -44,11 +44,14 @@ final class ClipboardSync implements AutoCloseable {
             throw new IOException(restored?"同步开关保存失败，已恢复原设置":"同步开关保存失败，已恢复本次开关；请检查存储空间后重试");
         }
         revision++;pending=null;attempted.clear();delivered.clear();lastHash=null;
+        if(!enabled)service.shizukuClipboard.suspend();
         service.backgroundSettingsChanged();
         if(node!=null)service.startService(new Intent(service,ChatService.class));
         if(enabled)readCurrent();
     }
     void received(String text){lastHash=SecureIdentity.hash(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));pending=null;revision++;attempted.clear();delivered.clear();}
+    int revision(){return revision;}
+    void cancelPending(){pending=null;revision++;attempted.clear();delivered.clear();}
     void readCurrent(){
         if(closed||clipboard==null||!anyEnabled()||!service.clipboardForeground())return;
         KeyguardManager keyguard=service.getSystemService(KeyguardManager.class);
@@ -57,15 +60,19 @@ final class ClipboardSync implements AutoCloseable {
             ClipData clip=clipboard.getPrimaryClip();
             if(clip==null){pending=null;revision++;attempted.clear();delivered.clear();return;}
             CharSequence value=clip.getItemCount()>0?clip.getItemAt(0).getText():null;
-            String text=value==null?null:value.toString();
+            acceptText(value==null?null:value.toString());
+        }catch(SecurityException unavailable){ /* 返回拥有焦点的应用窗口后再次检查。 */ }
+    }
+    void acceptText(String text){
+        if(closed||!anyEnabled())return;
+        try {
             String hash=text==null?null:SecureIdentity.hash(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             if(Objects.equals(lastHash,hash))return;
             lastHash=hash;pending=null;revision++;attempted.clear();delivered.clear();
             if(text==null||text.isEmpty())return;
             LanClipboard.encode(text);pending=text;expires=SystemClock.elapsedRealtime()+60000;
             sendPending();
-        }catch(SecurityException unavailable){ /* 返回拥有焦点的应用窗口后再次检查。 */ }
-        catch(IOException invalid){android.widget.Toast.makeText(service,"剪贴板未同步："+invalid.getMessage(),android.widget.Toast.LENGTH_LONG).show();}
+        }catch(IOException invalid){android.widget.Toast.makeText(service,"剪贴板未同步："+invalid.getMessage(),android.widget.Toast.LENGTH_LONG).show();}
     }
     private void sendPending(){
         LanNode node=service.node;

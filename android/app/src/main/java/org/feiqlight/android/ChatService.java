@@ -29,6 +29,7 @@ public final class ChatService extends Service {
     final Handler main=new Handler(Looper.getMainLooper());
     final ClipboardInbox clipboardInbox=new ClipboardInbox(this);
     final ClipboardSync clipboardSync=new ClipboardSync(this);
+    final ShizukuClipboard shizukuClipboard=new ShizukuClipboard(this);
     boolean clipboardForeground(){return observers.stream().anyMatch(Observer::foreground);}
     void clipboardSettingsChanged(){LanNode current=node;if(current!=null)current.allowClipboardPush=getSharedPreferences("settings",0).getBoolean("allow_lan_clipboard_push",false);if(current==null||!current.allowClipboardPush)clipboardInbox.clear();}
     void pushClipboard(LanNode.Peer peer,String text) {
@@ -396,6 +397,7 @@ public final class ChatService extends Service {
         receivedBefore.addAll(getSharedPreferences("received_before",MODE_PRIVATE).getAll().keySet());
         instance=this;
         clipboardSync.start();
+        shizukuClipboard.start();
         NotificationManager manager=getSystemService(NotificationManager.class);
         manager.createNotificationChannel(new NotificationChannel("connection","局域网连接",NotificationManager.IMPORTANCE_LOW));
         manager.createNotificationChannel(new NotificationChannel("messages","新消息",NotificationManager.IMPORTANCE_DEFAULT));
@@ -477,6 +479,7 @@ public final class ChatService extends Service {
                         main.post(()->{
                             if(currentConnection(epoch)){
                                 replayProgress.clear();
+                                shizukuClipboard.suspend();
                                 receives.networkReset();
                                 cancelQueuedTransfers();
                                 preparations.cancelActive();
@@ -1088,6 +1091,7 @@ public final class ChatService extends Service {
         } finally {if(!sent){Files.deleteIfExists(file.toPath());Files.deleteIfExists(folder.toPath());}}
     }
     void disconnect() {
+        shizukuClipboard.suspend();
         receives.networkReset();
         clipboardInbox.clear();
         replayProgress.clear();
@@ -1466,6 +1470,7 @@ public final class ChatService extends Service {
     @Override public void onDestroy() {
         receives.networkReset();
         clipboardSync.close();clipboardInbox.clear();
+        shizukuClipboard.close();
         if(instance==this)instance=null;
         stopGuest();
         cancelQueuedTransfers();

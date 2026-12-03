@@ -15,7 +15,7 @@ android {
         sourceCompatibility JavaVersion.VERSION_17
         targetCompatibility JavaVersion.VERSION_17
     }
-    buildFeatures { buildConfig true }
+    buildFeatures { buildConfig true; aidl true }
     // 固定使用项目既有签名，避免构建账户或环境变化后无法保留数据覆盖安装。
     signingConfigs.debug.storeFile = file(findProperty('feiqSigningStore') ?: '../../build/android-home/debug.keystore')
     sourceSets.main.assets.srcDirs += ['../../assets/avatars']
@@ -24,7 +24,7 @@ android {
         release {
             minifyEnabled true
             shrinkResources true
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
         preview {
             initWith release
@@ -46,6 +46,9 @@ android {
     }
 }
 dependencies {
+    implementation 'dev.rikka.shizuku:api:13.1.5'
+    implementation 'dev.rikka.shizuku:provider:13.1.5'
+    compileOnly 'androidx.annotation:annotation:1.3.0'
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.robolectric:robolectric:4.16'
 }

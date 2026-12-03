@@ -149,4 +149,25 @@ public class CollaborationTest {
             FailingCommitEditor.failures=0;service.clipboardSync.setEnabled(peer,false);assertFalse(service.clipboardSync.enabled(peer));
         }finally{FailingCommitEditor.failures=0;controller.destroy();}
     }
+    @Test public void shizukuDefaultsAndMissingAuthorizationNeverStartReading()throws Exception {
+        ServiceController<ChatService> controller=Robolectric.buildService(ChatService.class).create();ChatService service=controller.get();
+        try {
+            assertFalse(service.shizukuClipboard.enabled());assertFalse(service.shizukuClipboard.authorized());
+            assertTrue(service.shizukuClipboard.status().startsWith("已关闭"));
+            service.shizukuClipboard.setEnabled(true);assertTrue(service.shizukuClipboard.enabled());
+            assertTrue(service.shizukuClipboard.status().contains("等待 Shizuku"));
+            service.getSharedPreferences("settings",0).edit().putBoolean("auto_receive",false).commit();assertTrue(service.shizukuClipboard.enabled());
+            assertThrows(IllegalStateException.class,()->service.shizukuClipboard.requestPermission());
+            service.shizukuClipboard.setEnabled(false);assertFalse(service.shizukuClipboard.enabled());
+        }finally{controller.destroy();}
+    }
+    @Test @Config(shadows=FailingCommitEditor.class)
+    public void shizukuFailedSaveAndLateReadCannotReenableSync()throws Exception {
+        ServiceController<ChatService> controller=Robolectric.buildService(ChatService.class).create();ChatService service=controller.get();
+        try {
+            FailingCommitEditor.failures=1;assertThrows(IOException.class,()->service.shizukuClipboard.setEnabled(true));assertFalse(service.shizukuClipboard.enabled());
+            int before=service.clipboardSync.revision();service.clipboardSync.cancelPending();assertTrue(service.clipboardSync.revision()>before);
+            before=service.clipboardSync.revision();service.clipboardSync.acceptText("授权失效后的旧结果");assertEquals(before,service.clipboardSync.revision());
+        }finally{FailingCommitEditor.failures=0;controller.destroy();}
+    }
 }

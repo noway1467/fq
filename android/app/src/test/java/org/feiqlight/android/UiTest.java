@@ -24,6 +24,17 @@ import static org.robolectric.Shadows.shadowOf;
 @Config(sdk=35, qualifiers="w393dp-h852dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public final class UiTest {
+    @Test public void shizukuPanelShowsPermissionStateAndKeepsSwitchAcrossReopen()throws Exception {
+        ServiceController<ChatService> sc=Robolectric.buildService(ChatService.class).create();ChatService service=sc.get();
+        shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(new ComponentName(service,ChatService.class),service.onBind(new Intent()));
+        try(ActivityController<MainActivity> ac=Robolectric.buildActivity(MainActivity.class).setup()){
+            MainActivity activity=ac.get();settle(service);Method open=MainActivity.class.getDeclaredMethod("showShizukuClipboard");open.setAccessible(true);open.invoke(activity);
+            Dialog dialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();View root=dialog.getWindow().getDecorView();
+            Switch toggle=(Switch)descendants(root).stream().filter(v->v instanceof Switch).findFirst().get();assertFalse(toggle.isChecked());toggle.setChecked(true);
+            assertTrue(service.shizukuClipboard.enabled());assertTrue(descendants(root).stream().filter(v->v instanceof TextView).anyMatch(v->((TextView)v).getText().toString().contains("等待 Shizuku")));
+            dialog.dismiss();open.invoke(activity);dialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();root=dialog.getWindow().getDecorView();toggle=(Switch)descendants(root).stream().filter(v->v instanceof Switch).findFirst().get();assertTrue(toggle.isChecked());toggle.setChecked(false);assertFalse(service.shizukuClipboard.enabled());dialog.dismiss();
+        }finally{sc.destroy();}
+    }
     @Test public void addContactActionsKeepGapsInBothThemes()throws Exception {
         for(boolean dark:new boolean[]{false,true}){
             Context context=RuntimeEnvironment.getApplication();context.getSharedPreferences("settings",0).edit().putBoolean("auto_connect",false).putBoolean("dark_mode",dark).putBoolean("follow_system_theme",false).commit();

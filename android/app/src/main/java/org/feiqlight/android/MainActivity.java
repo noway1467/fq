@@ -2010,7 +2010,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         fileAction(options,menu,"聊天记录",()->showHistory(c));
         Switch sync=settingSwitch("剪贴板同步",service!=null&&service.clipboardSync.enabled(c.peer));
         sync.setContentDescription("剪贴板同步");options.addView(sync,settingSpacing(4,0));
-        TextView syncHint=text("双方开启后同步纯文本并保持连接。后台可接收；手机复制后返回飞Q发出。",12,MUTED);
+        TextView syncHint=text("双方开启后同步纯文本并保持连接。后台发送可在 Shizuku 模式中授权。",12,MUTED);
         options.addView(syncHint,settingSpacing(0,8));
         boolean[] restoringSync={false};
         sync.setOnCheckedChangeListener((view,enabled)->{
@@ -2018,6 +2018,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
             try {service.clipboardSync.setEnabled(c.peer,enabled);}
             catch(java.io.IOException failure){restoringSync[0]=true;try{sync.setChecked(service.clipboardSync.enabled(c.peer));}finally{restoringSync[0]=false;}error(failure.getMessage());}
         });
+        fileAction(options,menu,"后台剪贴板（Shizuku）",this::showShizukuClipboard);
         fileAction(options,menu,"浏览共享文件",()->openTools(c,false));
         fileAction(options,menu,"控制 Windows 桌面",()->openTools(c,true));
         fileAction(options,menu,"控制 Android 手机",()->openPhone(c));
@@ -3215,6 +3216,32 @@ public final class MainActivity extends Activity implements ChatService.Observer
         } catch(Exception e) { input.setError(e.getMessage()); }
         });
     }
+    private void showShizukuClipboard(){
+        if(service==null){error("连接服务尚未就绪，请稍后重试");return;}
+        ShizukuClipboard controller=service.shizukuClipboard;
+        LinearLayout box=column();
+        Switch enabled=settingSwitch("使用 Shizuku 后台读取剪贴板",controller.enabled());box.addView(enabled,settingSpacing(0,8));
+        box.addView(text("授权后，在其他应用复制的纯文本也会同步到已开启同步的联系人。仅连接期间读取，锁屏暂停；关闭或撤销授权立即停止。",13,MUTED),settingSpacing(0,12));
+        TextView state=text(controller.status(),14,INK);state.setContentDescription("Shizuku 剪贴板状态");box.addView(state,settingSpacing(0,12));
+        Button authorize=button("授权 / 重试",true);box.addView(authorize,settingSpacing(0,8));
+        Button open=button("打开 Shizuku",false);box.addView(open,settingSpacing(0,8));
+        Button help=button("安装与启动说明",false);box.addView(help,settingSpacing(0,8));
+        box.addView(text("需安装并启动 Shizuku 13+；部分系统重启后需要重新启动。无需开启飞Q远控无障碍服务。",12,MUTED));
+        Dialog dialog=sheet("后台剪贴板",box,null,null);
+        boolean[] restoring={false};
+        enabled.setOnCheckedChangeListener((view,value)->{
+            if(restoring[0])return;
+            try{controller.setEnabled(value);}catch(java.io.IOException failure){restoring[0]=true;enabled.setChecked(controller.enabled());restoring[0]=false;error(failure.getMessage());}
+            state.setText(controller.status());
+        });
+        authorize.setOnClickListener(view->{try{if(!controller.enabled()){error("请先开启后台读取开关");return;}controller.requestPermission();}catch(RuntimeException failure){error(failure.getMessage());}});
+        open.setOnClickListener(view->{Intent intent=getPackageManager().getLaunchIntentForPackage("moe.shizuku.privileged.api");if(intent==null){error("尚未安装 Shizuku，请查看安装与启动说明");return;}try{startActivity(intent);}catch(ActivityNotFoundException unavailable){error("无法打开 Shizuku，请从桌面启动");}});
+        help.setOnClickListener(view->{try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("https://shizuku.rikka.app/guide/setup/")));}catch(ActivityNotFoundException unavailable){error("没有可用浏览器");}});
+        Handler updates=new Handler(Looper.getMainLooper());Runnable refresh=new Runnable(){public void run(){if(!dialog.isShowing())return;state.setText(controller.status());authorize.setEnabled(controller.enabled()&&controller.running());updates.postDelayed(this,900);}};
+        rikka.shizuku.Shizuku.OnRequestPermissionResultListener result=(request,grant)->{if(request==ShizukuClipboard.REQUEST)state.setText(controller.status());};
+        rikka.shizuku.Shizuku.addRequestPermissionResultListener(result);updates.post(refresh);
+        dialog.setOnDismissListener(ignored->{updates.removeCallbacks(refresh);rikka.shizuku.Shizuku.removeRequestPermissionResultListener(result);});
+    }
     private void settings() {
         SharedPreferences prefs=getSharedPreferences("settings",MODE_PRIVATE); LinearLayout box=column();
         settingHeading(box,"个人资料");
@@ -3246,6 +3273,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         Switch clipboardPush=settingSwitch("允许已信任设备推送文本到本机剪贴板",prefs.getBoolean("allow_lan_clipboard_push",false));
         box.addView(clipboardPush,new LinearLayout.LayoutParams(-1,-2));
         box.addView(text("接收其他可信设备的纯文本；按联系人同步在会话菜单开启，不留历史。",12,MUTED));
+        Button backgroundClipboard=button("后台剪贴板（Shizuku）",false);box.addView(backgroundClipboard,settingSpacing(8,8));backgroundClipboard.setOnClickListener(view->showShizukuClipboard());
         box.addView(keepBackground,new LinearLayout.LayoutParams(-1,-2));
         box.addView(text("保持局域网收发，耗电会增加；系统回收后尝试恢复。开启剪贴板同步期间也会保持连接。",12,MUTED));
         Button battery=button("电池与后台权限",false);box.addView(battery,settingSpacing(4,8));
