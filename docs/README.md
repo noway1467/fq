@@ -1,6 +1,6 @@
 # 飞Q项目文档
 
-核对日期：2026-12-03。文档入库基线为 `13ab6dc`；当前版本见 [Windows](../src/AssemblyInfo.cs) / [Android](../android/app/build.gradle)，同版修订见变更记录。
+本次整理基线：0.9.9，源码提交 `ea9f2cd`（2026-12-05）。当前版本以 [Windows](../src/AssemblyInfo.cs) / [Android](../android/app/build.gradle) 为准，版本变化见 [变更记录](变更记录.md)。
 
 ## 阅读入口
 
@@ -24,7 +24,9 @@
 | 启动、设置、窗口和托盘 | [Program.cs](../src/Program.cs)、[MainForm.cs](../src/MainForm.cs)、[Models.cs](../src/Models.cs)、[Dialogs.cs](../src/Dialogs.cs) | [MainActivity.java](../android/app/src/main/java/org/feiqlight/android/MainActivity.java)、[ChatService.java](../android/app/src/main/java/org/feiqlight/android/ChatService.java) |
 | 网络、消息、文件及确认队列 | [LanService.cs](../src/LanService.cs) 与同名部分类型、[Protocol.cs](../src/Protocol.cs) | [LanNode.java](../android/app/src/main/java/org/feiqlight/android/core/LanNode.java)、[Protocol.java](../android/app/src/main/java/org/feiqlight/android/core/Protocol.java)、[StoredOffers.java](../android/app/src/main/java/org/feiqlight/android/core/StoredOffers.java) |
 | 历史、草稿与文件保存 | [Models.cs](../src/Models.cs)、[ChatForm.cs](../src/ChatForm.cs) | [ChatStore.java](../android/app/src/main/java/org/feiqlight/android/ChatStore.java)、[DraftStore.java](../android/app/src/main/java/org/feiqlight/android/DraftStore.java)、[ReceivedStorage.java](../android/app/src/main/java/org/feiqlight/android/ReceivedStorage.java) |
-| 剪贴板同步 | [ClipboardSync.cs](../src/ClipboardSync.cs) | [ClipboardSync.java](../android/app/src/main/java/org/feiqlight/android/ClipboardSync.java)、[ShizukuClipboard.java](../android/app/src/main/java/org/feiqlight/android/ShizukuClipboard.java) |
+| 历史备份、迁移与旧会话关联 | [HistoryBackup.cs](../src/HistoryBackup.cs)、[HistoryStorage.cs](../src/HistoryStorage.cs)、[HistoryStorageDialog.cs](../src/HistoryStorageDialog.cs) | [HistoryArchive.java](../android/app/src/main/java/org/feiqlight/android/HistoryArchive.java)、[HistoryStorageUi.java](../android/app/src/main/java/org/feiqlight/android/HistoryStorageUi.java)、[HistoryMirror.java](../android/app/src/main/java/org/feiqlight/android/HistoryMirror.java) |
+| 检查更新 | [UpdateChecker.cs](../src/UpdateChecker.cs) | [UpdateChecker.java](../android/app/src/main/java/org/feiqlight/android/UpdateChecker.java) |
+| 剪贴板同步 | [ClipboardSync.cs](../src/ClipboardSync.cs)、[ClipboardDelivery.cs](../src/ClipboardDelivery.cs)、[LanService.Clipboard.cs](../src/LanService.Clipboard.cs) | [ClipboardSync.java](../android/app/src/main/java/org/feiqlight/android/ClipboardSync.java)、[ClipboardInbox.java](../android/app/src/main/java/org/feiqlight/android/ClipboardInbox.java)、[ClipboardImage.java](../android/app/src/main/java/org/feiqlight/android/ClipboardImage.java)、[ClipboardImageProvider.java](../android/app/src/main/java/org/feiqlight/android/ClipboardImageProvider.java)、[ShizukuClipboard.java](../android/app/src/main/java/org/feiqlight/android/ShizukuClipboard.java) |
 | 临时浏览器传输 | [GuestTransfer.cs](../src/GuestTransfer.cs)、[GuestWindow.cs](../src/GuestWindow.cs) | [GuestTransfer.java](../android/app/src/main/java/org/feiqlight/android/GuestTransfer.java)、[guest.js](../assets/tools/guest.js) |
 | 共享与远控 | [ToolsService.cs](../src/ToolsService.cs)、[ToolsGateway.cs](../src/ToolsGateway.cs)、[RemoteDesktop.cs](../src/RemoteDesktop.cs) | [SharedFiles.java](../android/app/src/main/java/org/feiqlight/android/SharedFiles.java)、[PhoneRemoteService.java](../android/app/src/main/java/org/feiqlight/android/PhoneRemoteService.java)、[app.js](../assets/tools/app.js) |
 
