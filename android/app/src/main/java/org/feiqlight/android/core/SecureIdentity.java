@@ -136,7 +136,8 @@ public final class SecureIdentity {
         File temporary=new File(path.getPath()+".new");try(FileOutputStream output=new FileOutputStream(temporary)){output.write(bytes);output.getFD().sync();}
         Files.move(temporary.toPath(),path.toPath(),StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);
     }
-    public static void writeFrame(OutputStream output,byte[] bytes)throws IOException{if(bytes.length>4*1024*1024)throw new IOException("安全报文超过 4 MiB");DataOutputStream data=new DataOutputStream(output);data.writeInt(bytes.length);data.write(bytes);data.flush();}
+    public static void writeFrame(OutputStream output,byte[] bytes)throws IOException{writeFrame(output,bytes,4*1024*1024);}
+    public static void writeFrame(OutputStream output,byte[] bytes,int maximum)throws IOException{if(bytes.length>maximum)throw new IOException("安全报文超过限制");DataOutputStream data=new DataOutputStream(output);data.writeInt(bytes.length);data.write(bytes);data.flush();}
     public static byte[] readFrame(InputStream input,int maximum)throws IOException{DataInputStream data=new DataInputStream(input);int size=data.readInt();if(size<0||size>maximum)throw new IOException("安全报文超过限制");byte[] bytes=new byte[size];data.readFully(bytes);return bytes;}
     public static void writeText(OutputStream output,String text)throws IOException{writeFrame(output,text.getBytes(StandardCharsets.UTF_8));}
     public static String readText(InputStream input,int maximum)throws IOException{return StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(readFrame(input,maximum))).toString();}

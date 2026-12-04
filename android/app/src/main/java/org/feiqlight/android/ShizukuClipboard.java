@@ -26,6 +26,7 @@ final class ShizukuClipboard implements AutoCloseable {
     private long retryAt;
     private int retryDelay=1500;
     private String error;
+    private String lastImageSource;
     private final Shizuku.OnBinderReceivedListener received=()->{
         if(closed)return;
         release();error=null;retryAt=0;retryDelay=1500;refresh();
@@ -37,7 +38,7 @@ final class ShizukuClipboard implements AutoCloseable {
         if(enabled())scheduleRetry("Shizuku 已断开，正在自动重连");else{release();error=null;}
     };}
     void start(){
-        args=new Shizuku.UserServiceArgs(new ComponentName(service,ClipboardUserService.class)).tag("clipboard-"+android.os.Process.myUid()).version(3).daemon(false).processNameSuffix("clipboard_reader");
+        args=new Shizuku.UserServiceArgs(new ComponentName(service,ClipboardUserService.class)).tag("clipboard-"+android.os.Process.myUid()).version(4).daemon(false).processNameSuffix("clipboard_reader");
         Shizuku.addBinderReceivedListener(received,service.main);Shizuku.addBinderDeadListener(dead,service.main);stateChanged();
     }
     boolean enabled(){return service.getSharedPreferences("settings",0).getBoolean(SETTING,false);}
@@ -90,11 +91,35 @@ final class ShizukuClipboard implements AutoCloseable {
         if(!unlocked()){service.clipboardSync.cancelPending();return;}
         if(busy||service.clipboardForeground())return;
         final IClipboardReader source=reader;final int request=generation,revision=service.clipboardSync.revision();
+        final String previousImage=lastImageSource;
         final org.feiqlight.android.core.LanNode node=service.node;final int transport=node.transportEpoch();busy=true;busySince=SystemClock.elapsedRealtime();
         worker.execute(()->{
-            try {String text=source.readText();service.main.post(()->{
-                if(request==generation&&source==reader&&active()&&service.node==node&&transport==node.transportEpoch()&&unlocked()&&revision==service.clipboardSync.revision())service.clipboardSync.acceptText(text);
-            });}
+            String imageSource=null;
+            try {
+                Bundle content=source.readContent(previousImage);byte[] image=null;
+                imageSource=content==null?null:content.getString("source");
+                ParcelFileDescriptor descriptor=content==null?null:Build.VERSION.SDK_INT>=33?content.getParcelable("image",ParcelFileDescriptor.class):content.getParcelable("image");
+                if(descriptor!=null)try(ParcelFileDescriptor.AutoCloseInputStream input=new ParcelFileDescriptor.AutoCloseInputStream(descriptor)){image=ClipboardImage.read(input);}
+                byte[] png=image;String text=content==null?null:content.getString("text"),problem=content==null?null:content.getString("image_error"),resolvedSource=imageSource;
+                service.main.post(()->{
+                    if(request==generation&&source==reader&&active()&&service.node==node&&transport==node.transportEpoch()&&unlocked()&&revision==service.clipboardSync.revision()) {
+                        if(content!=null&&content.getBoolean("unchanged"))return;
+                        lastImageSource=resolvedSource;
+                        if(problem!=null)service.clipboardSync.rejectImage(resolvedSource,problem);
+                        else if(png!=null)service.clipboardSync.acceptImage(png);
+                        else service.clipboardSync.acceptText(text);
+                    }
+                });
+            }
+            catch(IOException invalid) {
+                String failedSource=imageSource;
+                service.main.post(()->{
+                    if(request==generation&&source==reader&&active()&&revision==service.clipboardSync.revision()) {
+                        lastImageSource=failedSource;
+                        service.clipboardSync.rejectImage(failedSource!=null?failedSource:"decode",invalid.getMessage());
+                    }
+                });
+            }
             catch(RemoteException failure){
                 android.util.Log.e("FeiQClipboard","后台剪贴板服务断开",failure);
                 service.main.post(()->{if(request==generation)scheduleRetry("后台读取服务已断开，正在自动重连");});
@@ -148,7 +173,7 @@ final class ShizukuClipboard implements AutoCloseable {
         error=detail;retryAt=SystemClock.elapsedRealtime()+retryDelay;retryDelay=Math.min(retryDelay*2,15000);
     }
     private void release(){
-        generation++;reader=null;busy=false;
+        generation++;reader=null;busy=false;lastImageSource=null;
         ServiceConnection previous=connection;connection=null;service.clipboardSync.cancelPending();
         if(previous!=null)try{if(Shizuku.pingBinder())Shizuku.unbindUserService(args,previous,true);}catch(RuntimeException failure){error="后台服务已失联，请在 Shizuku 中检查授权";}
     }

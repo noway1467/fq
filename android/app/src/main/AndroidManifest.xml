@@ -45,6 +45,8 @@
         </service>
         <provider android:name=".ReceivedFileProvider" android:authorities="org.feiqlight.android.received"
             android:exported="false" android:grantUriPermissions="true" />
+        <provider android:name=".ClipboardImageProvider" android:authorities="org.feiqlight.android.clipboard"
+            android:exported="false" android:grantUriPermissions="true" />
         <service android:name=".ChatService" android:exported="false"
             android:foregroundServiceType="connectedDevice" />
         <provider android:name="rikka.shizuku.ShizukuProvider"

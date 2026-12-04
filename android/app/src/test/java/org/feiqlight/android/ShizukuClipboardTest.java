@@ -42,6 +42,7 @@ public class ShizukuClipboardTest {
         String problem,text;int reads;
         @Override public String initializationError(){return problem;}
         @Override public String readText()throws RemoteException {reads++;return text;}
+        @Override public Bundle readContent(String previousImageSource)throws RemoteException {Bundle result=new Bundle();result.putString("text",readText());return result;}
         @Override public void destroy(){}
     }
     private ServiceController<ChatService> controller;
@@ -205,5 +206,96 @@ public class ShizukuClipboardTest {
         tick(10000);assertEquals(readsAtFailure,failing.reads);assertEquals(1,ShizukuApi.binds);
         service.shizukuClipboard.requestPermission();assertEquals(2,ShizukuApi.binds);
         connect(new Reader());assertTrue(service.shizukuClipboard.status().startsWith("已授权"));
+    }
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void imageDescriptorReadsWithoutBinderBytePayloadAndStopsAfterDisable()throws Exception {
+        ClipboardImageProvider provider=Robolectric.buildContentProvider(ClipboardImageProvider.class).create().get();
+        org.robolectric.shadows.ShadowContentResolver.registerProviderInternal(service.getPackageName()+".clipboard",provider);
+        byte[] png=ClipboardImageTest.png(0xffcc8844);android.net.Uri uri=ClipboardImageProvider.store(service,png);
+        Reader imageReader=new Reader(){@Override public Bundle readContent(String previousImageSource)throws RemoteException {
+            reads++;Bundle content=new Bundle();content.putString("source",uri.toString());
+            try{content.putParcelable("image",provider.openFile(uri,"r"));}catch(java.io.FileNotFoundException error){throw new IllegalStateException(error);}
+            return content;
+        }};
+        service.shizukuClipboard.setEnabled(true);connect(imageReader);tick(1000);
+        java.lang.reflect.Field pending=ClipboardSync.class.getDeclaredField("pendingImage");pending.setAccessible(true);
+        await(()->{try{return pending.get(service.clipboardSync)!=null;}catch(IllegalAccessException error){throw new AssertionError(error);}});
+        assertArrayEquals(png,(byte[])pending.get(service.clipboardSync));service.shizukuClipboard.setEnabled(false);
+        int reads=imageReader.reads;tick(4000);assertEquals(reads,imageReader.reads);assertNull(pending.get(service.clipboardSync));
+    }
+    static final class FakeProviderHolder {
+        public final Object provider;
+        FakeProviderHolder(Object provider){this.provider=provider;}
+    }
+    static final class FakeActivityManager {
+        String acquiredAuthority,releasedAuthority;
+        int acquiredUser,releasedUser;
+        IBinder acquiredToken,releasedToken;
+        Object provider;
+        public FakeProviderHolder getContentProviderExternal(String name,int userId,IBinder token,String tag){
+            acquiredAuthority=name;acquiredUser=userId;acquiredToken=token;return new FakeProviderHolder(provider);
+        }
+        public void removeContentProviderExternalAsUser(String name,IBinder token,int userId){
+            releasedAuthority=name;releasedToken=token;releasedUser=userId;
+        }
+    }
+    static final class ModernExternalProvider {
+        String lastPackage,lastMode;
+        android.net.Uri lastUri;
+        ParcelFileDescriptor result;
+        public String getType(android.content.AttributionSource source,android.net.Uri uri){return "image/png";}
+        public ParcelFileDescriptor openFile(android.content.AttributionSource source,android.net.Uri uri,String mode){
+            lastPackage=source.getPackageName();lastUri=uri;lastMode=mode;return result;
+        }
+    }
+    static final class LegacyExternalProvider {
+        String lastPackage,lastAttr,lastMode;
+        android.net.Uri lastUri;
+        IBinder lastToken;
+        ParcelFileDescriptor result;
+        public ParcelFileDescriptor openFile(String callingPkg,String attr,android.net.Uri uri,String mode,IBinder token){
+            lastPackage=callingPkg;lastAttr=attr;lastUri=uri;lastMode=mode;lastToken=token;return result;
+        }
+    }
+    @Test public void externalProviderHelpersInvokeReadOnlyOpenFileAndReleaseToken()throws Exception {
+        java.io.File temp=java.io.File.createTempFile("clip-ext",".png",service.getCacheDir());
+        try {
+            ModernExternalProvider provider=new ModernExternalProvider();
+            provider.result=ParcelFileDescriptor.open(temp,ParcelFileDescriptor.MODE_READ_ONLY);
+            FakeActivityManager am=new FakeActivityManager();am.provider=provider;
+            IBinder token=new Binder();android.net.Uri uri=android.net.Uri.parse("content://example.provider/img.png");
+            Object holder=ClipboardUserService.acquireExternalProvider(am,"example.provider",0,token);
+            assertNotNull(holder);assertEquals("example.provider",am.acquiredAuthority);assertSame(token,am.acquiredToken);
+            assertEquals("image/png",ClipboardUserService.queryExternalType(provider,uri));
+            ParcelFileDescriptor opened=ClipboardUserService.invokeExternalOpenFile(provider,uri,token);
+            assertSame(provider.result,opened);assertEquals("com.android.shell",provider.lastPackage);assertEquals("r",provider.lastMode);assertEquals(uri,provider.lastUri);
+            LegacyExternalProvider legacy=new LegacyExternalProvider();legacy.result=opened;
+            assertSame(opened,ClipboardUserService.invokeExternalOpenFile(legacy,uri,token));
+            assertEquals("com.android.shell",legacy.lastPackage);assertNull(legacy.lastAttr);assertEquals("r",legacy.lastMode);assertSame(token,legacy.lastToken);
+            ClipboardUserService.releaseExternalProvider(am,"example.provider",token,0);
+            assertEquals("example.provider",am.releasedAuthority);assertSame(token,am.releasedToken);
+            if(opened!=null)opened.close();
+        } finally {temp.delete();}
+    }
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    public void invalidBackgroundImageSourceIsRememberedWithoutRepeatedDecoding()throws Exception {
+        java.io.File invalid=java.io.File.createTempFile("clip-bad",".png",service.getCacheDir());
+        try(java.io.FileOutputStream out=new java.io.FileOutputStream(invalid)){out.write(new byte[]{1,2,3,4});}
+        java.util.concurrent.atomic.AtomicInteger opened=new java.util.concurrent.atomic.AtomicInteger();
+        String source="content://example.provider/broken|123";
+        Reader badReader=new Reader(){@Override public Bundle readContent(String previousImageSource)throws RemoteException {
+            reads++;Bundle content=new Bundle();content.putString("source",source);
+            if(source.equals(previousImageSource)){content.putBoolean("unchanged",true);return content;}
+            opened.incrementAndGet();
+            try{content.putParcelable("image",ParcelFileDescriptor.open(invalid,ParcelFileDescriptor.MODE_READ_ONLY));}
+            catch(java.io.FileNotFoundException error){throw new IllegalStateException(error);}
+            return content;
+        }};
+        try {
+            service.shizukuClipboard.setEnabled(true);connect(badReader);tick(1000);
+            await(()->opened.get()==1);
+            tick(3500);
+            assertEquals("解码失败的同一图片源不应被反复重新读取",1,opened.get());
+        } finally {invalid.delete();}
     }
 }

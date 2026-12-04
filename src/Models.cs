@@ -86,9 +86,11 @@ namespace FeiqLight
             return state.StartsWith("已恢复") || state.StartsWith("接收失败") || state == "连接已断开" || state == "上次退出，未完成" || state == "上次退出 · 点击续传" ||
                 autoReceive && (state.StartsWith("待接收") || state == "等待接收");
         }
-        internal static bool AutoRetrySendState(string state)
+        internal static bool AutoRetrySendState(string state, bool recoverLegacyIdentityFailure = false)
         {
-            return new[] { "网络已切换，未确认送达", "上次退出，未确认送达", "已退出，未确认送达", "已断开，未确认送达", "未确认送达，请检查网络后重发", "发送失败" }.Contains(state);
+            // 0.9.8 将 TLS 断流也记为这个旧状态；恢复入口须先核对已信任设备，投递时再次认证。
+            return recoverLegacyIdentityFailure && state == "身份核对未通过，未确认送达" ||
+                new[] { "网络已切换，未确认送达", "上次退出，未确认送达", "已退出，未确认送达", "已断开，未确认送达", "未确认送达，请检查网络后重发", "发送失败" }.Contains(state);
         }
         public static string[] NormalizeKnownPeers(IEnumerable<string> values)
         {

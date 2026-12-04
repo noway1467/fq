@@ -33,6 +33,7 @@ public final class Protocol {
         public int replyPort;
         public boolean reverseConnections;
         public boolean batchFiles;
+        public boolean clipboardImages;
         public boolean scannedPairing;
         public String login, host, body, extra, deviceId, avatar, fingerprint;
         public String replyDeviceId;
@@ -178,6 +179,7 @@ public final class Protocol {
             }
             for(int i=2;i<content.length;i++)if(content[i].equals("FQREV=1"))p.reverseConnections=true;
             for(int i=2;i<content.length;i++)if(content[i].equals("FQBATCH=1"))p.batchFiles=true;
+            for(int i=2;i<content.length;i++)if(content[i].equals("FQCLIPIMG=1"))p.clipboardImages=true;
             for(int i=2;i<content.length;i++)if(content[i].equals("FQPAIR=1"))p.scannedPairing=true;
             for(int i=2;i<content.length;i++)if(content[i].startsWith("FQREPLY=")) {
                 String[] reply=content[i].substring(8).split(":",-1);

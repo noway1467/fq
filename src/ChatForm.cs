@@ -647,7 +647,7 @@ namespace FeiqLight
                         return;
                     }
                     bool trusted=network.Security!=null&&network.Security.IsTrusted(peer.DeviceId,peer.Fingerprint);
-                    string detail=trusted?"信任「"+peer.DisplayName+"」并开启剪贴板同步？开启后允许与该设备双向同步纯文本，不写入聊天记录。":"确认信任「"+peer.DisplayName+"」并开启剪贴板同步？将先核对设备配对身份，开启后允许双向同步纯文本，不写入聊天记录。";
+                    string detail=trusted?"信任「"+peer.DisplayName+"」并开启剪贴板同步？开启后允许与该设备双向同步文字和图片，不写入聊天记录。":"确认信任「"+peer.DisplayName+"」并开启剪贴板同步？将先核对设备配对身份，开启后允许双向同步文字和图片，不写入聊天记录。";
                     using(ConfirmDialog confirm=new ConfirmDialog("开启剪贴板同步",detail,"确认信任",false))
                         if(confirm.ShowDialog(this)!=DialogResult.OK)return;
                     syncBusy=true;
@@ -826,6 +826,15 @@ namespace FeiqLight
                 if (!IsDisposed && !selected.OfferCanceled && !selected.Rejected && !selected.CancelRequested)
                 {
                     if(selected.NetworkInterrupted||selected.NetworkEpoch!=network.TransportEpoch){selected.Status=selected.PauseRequested?"已暂停":"连接已断开";FileState(selected,null,selected.Status);main.TrySave(selected.Record);return;}
+                    Exception cause=error.GetBaseException();
+                    if(cause is SecureIdentity.TrustException||cause is UnauthorizedAccessException) {
+                        selected.Status=cause is SecureIdentity.TrustException?"设备身份核对未通过":"保存目录不可访问，请检查权限";
+                        fileStatus.Text=selected.Status;
+                        FileTransferState blocked=selected.Record.Transfers.FirstOrDefault(f=>f.Id==selected.File.Id);if(blocked!=null)blocked.Error=cause.Message;
+                        FileState(selected,null,selected.Status);main.TrySave(selected.Record);main.FileReceiveStatus(selected.Status+"："+selected.File.Name);
+                        if(!automatic)Error("接收未完成",cause.Message);
+                        return;
+                    }
                     selected.Status = "失败，可续传"; fileStatus.Text = "重试时继续已有断点";
                     FileTransferState failed=selected.Record.Transfers.FirstOrDefault(f=>f.Id==selected.File.Id);if(failed!=null)failed.Error=error.GetBaseException().Message;
                     FileState(selected, null, "接收失败 · 点击续传"); main.TrySave(selected.Record);

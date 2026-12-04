@@ -6,19 +6,23 @@ import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.AttributionSource;
 import android.content.pm.PackageManager;
+import android.net.Uri;
 import android.os.*;
+import java.io.IOException;
 import java.lang.reflect.*;
 
 /** 仅由用户授权的 Shizuku 进程调用系统剪贴板，不提供命令执行或跨用户读取接口。 */
 public final class ClipboardUserService extends IClipboardReader.Stub {
     private final int ownerUid,userId;
     private final Context baseContext;
-    private boolean initialized,preferDirect;
+    private boolean initialized,preferDirect,preferExternalProvider;
     private ClipboardManager clipboard;
+    private Context readerContext;
     private Object directService;
     private Method directRead;
     private Object[] directArgs;
     private String startupError;
+    private ParcelFileDescriptor lastReturnedImage;
 
     public ClipboardUserService(Context context) {
         ownerUid=context.getApplicationInfo().uid;userId=ownerUid/100000;
@@ -104,16 +108,18 @@ public final class ClipboardUserService extends IClipboardReader.Stub {
         }
         return firstString?null:args;
     }
-    private static ClipboardManager createClipboardManager(Context context)throws ReflectiveOperationException,PackageManager.NameNotFoundException {
+    private ClipboardManager createClipboardManager(Context context)throws ReflectiveOperationException,PackageManager.NameNotFoundException {
         Context packageContext=context.createPackageContext("com.android.shell",0);
         // 通过独立 App Context 重建 opPackageName、AttributionSource 与 ContentResolver，避免继承 systemContext 的 android 包名被厂商拦截。
         Context shellAppContext=createShellAppContext(packageContext);
         if(shellAppContext!=null){
+            readerContext=shellAppContext;
             ClipboardManager manager=shellAppContext.getSystemService(ClipboardManager.class);
             if(manager!=null)return manager;
             packageContext=shellAppContext;
         }
         Context shell=new ShellContext(packageContext);
+        readerContext=shell;
         try {
             return ClipboardManager.class.getConstructor(Context.class,Handler.class)
                     .newInstance(shell,new Handler(Looper.getMainLooper()));
@@ -186,6 +192,157 @@ public final class ClipboardUserService extends IClipboardReader.Stub {
         }
         finally{Binder.restoreCallingIdentity(identity);}
     }
+    @Override public Bundle readContent(String previousImageSource) {
+        if(Binder.getCallingUid()!=ownerUid)throw new SecurityException("仅允许所属飞Q进程读取");
+        ensureInitialized();
+        if(startupError!=null)throw new IllegalStateException(startupError);
+        boolean remoteCall=Binder.getCallingPid()!=android.os.Process.myPid();
+        if(remoteCall)closeLastReturnedImage();
+        long identity=Binder.clearCallingIdentity();
+        try {
+            Bundle result=new Bundle();ClipData clip=readPrimaryClip();
+            if(clip==null||clip.getItemCount()==0)return result;
+            Uri uri=clip.getItemAt(0).getUri();
+            if(uri!=null&&clip.getDescription().hasMimeType("image/*")) {
+                String source=uri+"|"+clip.getDescription().getTimestamp();result.putString("source",source);
+                // 只有客户端已处理的快照才跳过，避免每个轮询重复读取和解码大图。
+                if(source.equals(previousImageSource)){result.putBoolean("unchanged",true);return result;}
+                String step="检查图片地址";
+                try {
+                    if(!"content".equals(uri.getScheme()))throw new IOException("图片未提供可读取的内容地址");
+                    String authority=uri.getAuthority();
+                    if(authority==null||authority.isEmpty()||authority.contains("@")&&!authority.startsWith(userId+"@"))throw new IOException("仅支持当前用户的剪贴板图片");
+                    String bareAuthority=authority.contains("@")?authority.substring(authority.indexOf('@')+1):authority;
+                    step="读取图片类型";
+                    String type=readImageType(uri);
+                    if(type!=null&&!type.startsWith("image/"))throw new IOException("剪贴板内容不是可读取的图片");
+                    step="打开只读图片";
+                    ParcelFileDescriptor image=openImageDescriptor(uri,bareAuthority,type==null);
+                    if(image==null)throw new IOException("剪贴板图片不可读取");
+                    if(remoteCall)rememberReturnedImage(image);
+                    // 传只读描述符，避免图片超过 Binder 单次事务限额；不开放任意 URI 读取接口。
+                    result.putParcelable("image",image);
+                } catch(IOException|RuntimeException unavailable) {
+                    String cause=unavailable.getClass().getSimpleName();
+                    android.util.Log.w("FeiQClipboard",step+"失败（"+cause+"）",unavailable);
+                    result.putString("image_error",step+"失败（"+cause+"），请返回飞Q同步或通过文件发送");
+                }
+            } else {
+                CharSequence text=clip.getItemAt(0).getText();
+                if(text!=null&&text.length()<=4000)result.putString("text",text.toString());
+            }
+            return result;
+        } catch(RuntimeException|ReflectiveOperationException failure) {
+            Throwable cause=failure instanceof InvocationTargetException&&failure.getCause()!=null?failure.getCause():failure;
+            android.util.Log.e("FeiQClipboard","后台剪贴板读取失败",cause);
+            throw new IllegalStateException("Shizuku 无法读取系统剪贴板："+cause.getClass().getSimpleName());
+        } finally {Binder.restoreCallingIdentity(identity);}
+    }
+    private synchronized void rememberReturnedImage(ParcelFileDescriptor image){closeLastReturnedImage();lastReturnedImage=image;}
+    private synchronized void closeLastReturnedImage(){
+        ParcelFileDescriptor previous=lastReturnedImage;lastReturnedImage=null;
+        if(previous!=null)try{previous.close();}catch(IOException ignored){}
+    }
+    private String readImageType(Uri uri)throws IOException {
+        if(readerContext==null)return null;
+        try {
+            String type=readerContext.getContentResolver().getType(uri);
+            if(type==null)throw new IOException("剪贴板内容不是可读取的图片");
+            return type;
+        } catch(SecurityException unavailable) {
+            // 独立 app_process 未注册到 AMS 时，旧版系统 getType 也可能触发调用者校验异常，交由外部 Provider 入口复核。
+            return null;
+        }
+    }
+    private ParcelFileDescriptor openImageDescriptor(Uri uri,String authority,boolean verifyType)throws IOException {
+        SecurityException resolverFailure=null;
+        if(!preferExternalProvider&&readerContext!=null&&!verifyType) {
+            try {
+                ParcelFileDescriptor image=readerContext.getContentResolver().openFileDescriptor(uri,"r");
+                if(image!=null)return image;
+            } catch(SecurityException failure) {
+                resolverFailure=failure;
+            }
+        }
+        try {
+            ParcelFileDescriptor image=openViaExternalProvider(uri,authority,verifyType);
+            if(image!=null){preferExternalProvider=true;return image;}
+        } catch(ReflectiveOperationException unavailable) {
+            Throwable cause=unavailable instanceof InvocationTargetException&&unavailable.getCause()!=null?unavailable.getCause():unavailable;
+            if(cause instanceof SecurityException)throw (SecurityException)cause;
+            if(cause instanceof IOException)throw (IOException)cause;
+            if(resolverFailure!=null)throw resolverFailure;
+            throw new IOException("无法通过系统内容接口读取剪贴板图片",cause);
+        }
+        if(resolverFailure!=null)throw resolverFailure;
+        return null;
+    }
+    private ParcelFileDescriptor openViaExternalProvider(Uri uri,String authority,boolean verifyType)throws ReflectiveOperationException,IOException {
+        Object activityManager=Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null);
+        if(activityManager==null)return null;
+        IBinder token=new Binder();
+        Object holder=acquireExternalProvider(activityManager,authority,userId,token);
+        if(holder==null)return null;
+        try {
+            Object provider=holder.getClass().getField("provider").get(holder);
+            if(provider==null)return null;
+            if(verifyType) {
+                String type=queryExternalType(provider,uri);
+                if(type!=null&&!type.startsWith("image/"))throw new IOException("剪贴板内容不是可读取的图片");
+            }
+            return invokeExternalOpenFile(provider,uri,token);
+        } finally {
+            releaseExternalProvider(activityManager,authority,token,userId);
+        }
+    }
+    static Object acquireExternalProvider(Object activityManager,String authority,int userId,IBinder token)throws ReflectiveOperationException {
+        Class<?> type=activityManager.getClass();
+        try {return type.getMethod("getContentProviderExternal",String.class,int.class,IBinder.class,String.class).invoke(activityManager,authority,userId,token,"*feiq*");}
+        catch(NoSuchMethodException older){return type.getMethod("getContentProviderExternal",String.class,int.class,IBinder.class).invoke(activityManager,authority,userId,token);}
+    }
+    static void releaseExternalProvider(Object activityManager,String authority,IBinder token,int userId) {
+        Class<?> type=activityManager.getClass();
+        try {type.getMethod("removeContentProviderExternalAsUser",String.class,IBinder.class,int.class).invoke(activityManager,authority,token,userId);return;}
+        catch(ReflectiveOperationException|RuntimeException ignored){}
+        try {type.getMethod("removeContentProviderExternal",String.class,IBinder.class).invoke(activityManager,authority,token);}
+        catch(ReflectiveOperationException|RuntimeException ignored){}
+    }
+    static String queryExternalType(Object provider,Uri uri)throws ReflectiveOperationException {
+        for(Method method:provider.getClass().getMethods()) {
+            if(!"getType".equals(method.getName())||method.getReturnType()!=String.class)continue;
+            Class<?>[] params=method.getParameterTypes();
+            if(params.length==1&&params[0]==Uri.class)return (String)method.invoke(provider,uri);
+            if(Build.VERSION.SDK_INT>=31&&params.length==2&&params[0]==AttributionSource.class&&params[1]==Uri.class)
+                return (String)method.invoke(provider,new AttributionSource.Builder(2000).setPackageName("com.android.shell").build(),uri);
+        }
+        return null;
+    }
+    static ParcelFileDescriptor invokeExternalOpenFile(Object provider,Uri uri,IBinder token)throws ReflectiveOperationException {
+        for(Method method:provider.getClass().getMethods()) {
+            if(!"openFile".equals(method.getName())||!ParcelFileDescriptor.class.isAssignableFrom(method.getReturnType()))continue;
+            Object[] args=buildOpenFileArguments(method.getParameterTypes(),uri,token);
+            if(args!=null)return (ParcelFileDescriptor)method.invoke(provider,args);
+        }
+        return null;
+    }
+    static Object[] buildOpenFileArguments(Class<?>[] params,Uri uri,IBinder token) {
+        Object[] args=new Object[params.length];
+        boolean seenUri=false,firstBeforeUriString=true,firstAfterUriString=true;
+        for(int i=0;i<params.length;i++) {
+            Class<?> param=params[i];
+            if(param==Uri.class){args[i]=uri;seenUri=true;}
+            else if(param==String.class) {
+                if(!seenUri){args[i]=firstBeforeUriString?"com.android.shell":null;firstBeforeUriString=false;}
+                else if(firstAfterUriString){args[i]="r";firstAfterUriString=false;}
+                else return null;
+            }
+            else if(Build.VERSION.SDK_INT>=31&&param==AttributionSource.class)args[i]=new AttributionSource.Builder(2000).setPackageName("com.android.shell").build();
+            else if(param==IBinder.class)args[i]=token;
+            else if("android.os.ICancellationSignal".equals(param.getName()))args[i]=null;
+            else return null;
+        }
+        return seenUri&&!firstAfterUriString?args:null;
+    }
     private ClipData readPrimaryClip()throws ReflectiveOperationException {
         if(!preferDirect&&clipboard!=null){
             try {return clipboard.getPrimaryClip();}
@@ -200,5 +357,5 @@ public final class ClipboardUserService extends IClipboardReader.Stub {
         if(directRead!=null)return (ClipData)directRead.invoke(directService,directArgs);
         throw new IllegalStateException("剪贴板服务不可用");
     }
-    @Override public void destroy(){int uid=Binder.getCallingUid();if(uid!=ownerUid&&uid!=0&&uid!=2000)throw new SecurityException("无权停止后台读取服务");System.exit(0);}
+    @Override public void destroy(){int uid=Binder.getCallingUid();if(uid!=ownerUid&&uid!=0&&uid!=2000)throw new SecurityException("无权停止后台读取服务");closeLastReturnedImage();System.exit(0);}
 }

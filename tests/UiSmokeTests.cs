@@ -189,7 +189,8 @@ namespace FeiqLight.Tests
             Check(new LocalStore(crashStore.Root).AttachmentHistory("crash",includeUnconfirmed:true).Single().State=="上次退出，未确认送达","未打开会话的崩溃等待消息没有恢复");
             foreach(string state in new[]{"已暂停","已取消 · 点击重试","已拒绝","对方已取消发送","本机文件已删除","已保存","排队中"})Check(!AppSettings.AutoRetryReceiveState(state,true),"人工终态被自动拉起："+state);
             Check(!AppSettings.AutoRetryReceiveState("待接收 · 点击接收",false)&&AppSettings.AutoRetryReceiveState("接收失败 · 点击续传",false),"新邀请绕过手动接收");
-            foreach(string state in new[]{"已取消发送","身份核对未通过，未确认送达","设备信任已撤销，未确认送达","已送达"})Check(!AppSettings.AutoRetrySendState(state),"不安全的出站状态进入自动重发");
+            foreach(string state in new[]{"已取消发送","身份核对未通过，未确认送达","设备身份核对未通过，未确认送达","设备信任已撤销，未确认送达","已送达"})Check(!AppSettings.AutoRetrySendState(state),"不安全的出站状态进入自动重发");
+            Check(AppSettings.AutoRetrySendState("身份核对未通过，未确认送达",true)&&!AppSettings.AutoRetrySendState("设备身份核对未通过，未确认送达",true),"旧 TLS 状态恢复放宽了新身份拒绝");
             using(var a=new LanService(settings,Port(),true,"auto-a"))
             using(var b=new LanService(new AppSettings{AutoReceiveFiles=false},Port(),true,"auto-b"))
             {
@@ -202,14 +203,25 @@ namespace FeiqLight.Tests
                 Directory.CreateDirectory(settings.ReceiveFolder);string destination=Path.Combine(settings.ReceiveFolder,attachment.Name);string part=LanService.PartialPath(incoming.Peer,record.Packet,attachment,destination);File.WriteAllBytes(part,content.Take(32).ToArray());
                 var fresh=new ChatRecord{PeerId=remote.Id,Packet=record.Packet+100,Time=DateTime.Now,Text="手动邀请",Transfers=new[]{new FileTransferState{Id=0,Name="manual.bin",Size=1,Sha256=attachment.Sha256,Status="待接收 · 点击接收"}}};store.AppendIncoming(fresh);
                 ChatRecord outgoing=a.SendMessage(remote,"幂等网络消息",new string[0]);Pump(()=>outgoing.State=="已送达","出站基线未送达");outgoing.State="上次退出，未确认送达";store.Append(outgoing);
+                var legacyRecords=new List<ChatRecord>();
+                foreach(bool withFile in new[]{false,true}) {
+                    ChatRecord legacy=a.SendMessage(remote,"0.9.8 遗留失败",withFile?new[]{source}:new string[0]);
+                    Pump(()=>legacy.State=="已送达","旧失败基线未送达");
+                    legacy.State="身份核对未通过，未确认送达";store.Append(legacy);legacyRecords.Add(legacy);
+                }
                 using(var main=new MainForm(a,store))
                 {
-                    main.Show();main.NetworkStarted();
+                    main.Show();
+                    // 升级启动时对端已在线，在线通知可能先于 NetworkStarted 被 UI 处理。
+                    typeof(MainForm).GetMethod("UpdateAutoRetryPresence",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(main,null);
+                    main.NetworkStarted();
                     Pump(()=>store.AttachmentHistory(remote.Id).Any(r=>!r.Outgoing&&r.Packet==record.Packet&&r.Transfers[0].Status=="已保存"),"未打开会话未自动续传");
                     try { Pump(()=>store.History(remote.Id,20).Any(r=>r.Outgoing&&r.Packet==outgoing.Packet&&r.State=="已送达"),"原消息号自动重发未送达"); }
                     catch(Exception failure) { var tried=(System.Collections.IDictionary)typeof(MainForm).GetField("autoRetriedSends",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(main);throw new Exception("重发诊断：历史="+String.Join(";",store.History(remote.Id,20).Where(r=>r.Outgoing).Select(r=>r.State))+"，尝试="+tried.Count+"，pending="+a.PendingMessageCount,failure); }
                     Check(File.ReadAllBytes(destination).SequenceEqual(content)&&!File.Exists(part),"断点续传内容不一致");
                     Check(store.History(remote.Id,20).Count(r=>r.Outgoing&&r.Packet==outgoing.Packet)==1,"自动重发新增了气泡");
+                    Pump(()=>legacyRecords.All(legacy=>store.History(remote.Id,30).Any(r=>r.Packet==legacy.Packet&&r.Outgoing&&r.State=="已送达")),"0.9.8 旧文本或附件失败未自动恢复");
+                    Check(legacyRecords.All(legacy=>store.History(remote.Id,30).Count(r=>r.Outgoing&&r.Packet==legacy.Packet)==1),"旧失败恢复改变原消息号或重复添加气泡");
                     Check(store.AttachmentHistory(remote.Id).Single(r=>r.Packet==fresh.Packet).Transfers[0].Status.StartsWith("待接收"),"新邀请被自动下载");
                     var table=(System.Collections.IDictionary)typeof(MainForm).GetField("autoRetriedSends",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(main);int attempts=table.Count;main.TriggerAutoRetry();Application.DoEvents();Check(table.Count==attempts,"同代次重复入队");
                     // 设备已上线且恢复扫描已结束，失败通知才到达；不再制造一次上线事件。
@@ -1045,6 +1057,107 @@ namespace FeiqLight.Tests
         }
         public static void Run(string directory, Action<string, Action> test)
         {
+            test("图片剪贴板：截图同步、真实粘贴、去重回传与关闭",()=>{
+                IDataObject original=CaptureClipboard();
+                try {
+                    foreach(bool dark in new[]{false,true}) {
+                        Theme.Configure(dark,"blue");string folder=Path.Combine(directory,"clipboard-image-sync-"+dark);var store=new LocalStore(folder);
+                        using(var a=new LanService(new AppSettings{Notifications=false},Port(),true,"image-a"))
+                        using(var b=new LanService(new AppSettings{Notifications=false},Port(),true,"image-b"))
+                        using(var owner=new Form{Text="图片剪贴板同步",ClientSize=new Size(560,340),BackColor=Theme.Surface})
+                        using(var preview=new PictureBox{Dock=DockStyle.Fill,SizeMode=PictureBoxSizeMode.Zoom}) {
+                            owner.Controls.Add(preview);owner.Show();
+                            a.ConfigureSecurity(Path.Combine(folder,"a"),(name,code)=>true);b.ConfigureSecurity(Path.Combine(folder,"b"),(name,code)=>true);
+                            a.Start();b.Start();a.Probe(new IPEndPoint(IPAddress.Loopback,b.Port));Pump(()=>a.Peers.Count==1&&b.Peers.Count==1,"图片同步节点未发现");
+                            Peer peer=a.Peers.Single();a.VerifyPeer(peer);Peer reverse=b.Peers.Single();b.VerifyPeer(reverse);
+                            b.Settings.ClipboardSyncPeers=new[]{reverse.DeviceId+"|"+reverse.Fingerprint};
+                            int messages=0;b.MessageReceived+=message=>Interlocked.Increment(ref messages);
+                            var received=new System.Collections.Concurrent.ConcurrentQueue<byte[]>();
+                            Clipboard.Clear();
+                            using(var sync=new ClipboardSync(a,store,message=>{})) {
+                                b.ReceiveClipboardImage=(sender,png,authorized)=>{
+                                    string result=ClipboardDelivery.ReceiveImage(owner,sender,png,authorized,message=>{},sync.ReceivedImage);
+                                    if(result=="OK")received.Enqueue(png);return result;
+                                };
+                                sync.SetEnabled(peer,true);
+                                using(var screenshot=new Bitmap(320,180)) {
+                                    using(Graphics graphics=Graphics.FromImage(screenshot)){graphics.Clear(Color.Coral);graphics.FillRectangle(Brushes.RoyalBlue,20,20,140,80);}
+                                    Clipboard.SetImage(screenshot);Pump(()=>received.Count==1,"复制截图未自动同步");
+                                }
+                                using(Image pasted=Clipboard.GetImage()){Check(pasted!=null&&pasted.Width==320&&pasted.Height==180,"系统剪贴板无法粘贴图片");preview.Image=new Bitmap(pasted);}
+                                Render(owner,"clipboard-image-"+(dark?"dark":"light"));
+                                byte[] first=received.Single();using(var encoded=new MemoryStream(first))using(Image image=Image.FromStream(encoded)){Check(((Bitmap)image).GetPixel(30,30).ToArgb()==Color.RoyalBlue.ToArgb(),"截图像素被改变");}
+                                typeof(ClipboardSync).GetMethod("ReadCurrent",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(sync,null);
+                                peer.Online=false;typeof(ClipboardSync).GetMethod("Poll",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(sync,null);
+                                peer.Online=true;typeof(ClipboardSync).GetMethod("Poll",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(sync,null);
+                                Stopwatch wait=Stopwatch.StartNew();while(wait.ElapsedMilliseconds<1400){Application.DoEvents();Thread.Sleep(10);}
+                                Check(received.Count==1,"图片回传或重连重复覆盖剪贴板");
+                                if(!dark) {
+                                    using(var large=new Bitmap(2048,1024,System.Drawing.Imaging.PixelFormat.Format24bppRgb)) {
+                                        var pixels=large.LockBits(new Rectangle(0,0,large.Width,large.Height),System.Drawing.Imaging.ImageLockMode.WriteOnly,large.PixelFormat);
+                                        try {byte[] noise=new byte[pixels.Stride*large.Height];new Random(73).NextBytes(noise);Marshal.Copy(noise,0,pixels.Scan0,noise.Length);}
+                                        finally {large.UnlockBits(pixels);}
+                                        byte[] png=ClipboardDelivery.ImagePng(large);Check(png.Length>4*1024*1024&&png.Length<Protocol.MaxClipboardImageBytes,"大图片未覆盖 4–8 MiB 传输范围");
+                                        bool bounded=false;try{using(var frame=new MemoryStream())SecureIdentity.WriteFrame(frame,png);}catch(IOException){bounded=true;}Check(bounded,"普通安全帧限额被图片功能放宽");
+                                        var result=Task.Run(()=>a.PushClipboardImage(peer,png));Pump(()=>result.IsCompleted,"大图片推送未结束");Check(result.Result=="OK"&&received.Count==2,"4–8 MiB 图片未写入系统剪贴板");
+                                        Check(SecureIdentity.Hash(received.Last())==SecureIdentity.Hash(png),"图片传输字节不一致");
+                                    }
+                                }
+                                int delivered=received.Count;sync.SetEnabled(peer,false);
+                                using(var image=new Bitmap(16,16)){Clipboard.SetImage(image);}
+                                wait.Restart();while(wait.ElapsedMilliseconds<900){Application.DoEvents();Thread.Sleep(10);}
+                                Check(received.Count==delivered,"关闭同步后仍发送图片");
+                                b.Settings.ClipboardSyncPeers=new string[0];Check(a.PushClipboardImage(peer,first)=="DISABLED","关闭联系人同步仍接收图片");
+                                bool rejected=false;try{a.PushClipboardImage(peer,new byte[Protocol.MaxClipboardImageBytes+1]);}catch(IOException){rejected=true;}Check(rejected,"超限图片未拒绝");
+                                Check(messages==0&&store.History(peer.Id,20).Count==0,"图片剪贴板混入聊天记录");
+                            }
+                            if(preview.Image!=null)preview.Image.Dispose();
+                        }
+                    }
+                } finally {if(original!=null)Clipboard.SetDataObject(original,true,10,100);else Clipboard.Clear();Theme.Configure(false,"blue");}
+            });
+            test("自动重试：附件身份拒绝不会再次入队",()=>{
+                var store=new LocalStore(Path.Combine(directory,"receive-identity"));var settings=new AppSettings{AutoReceiveFiles=false,AutoRetryTransfers=true,Notifications=false,CloseToTray=false,ReceiveFolder=Path.Combine(store.Root,"received")};
+                using(var receiver=new LanService(settings,Port(),true,"identity-receiver"))
+                using(var sender=new LanService(new AppSettings(),Port(),true,"identity-sender"))
+                using(var impostor=new LanService(new AppSettings(),Port(),true,"identity-other")) {
+                    receiver.ConfigureSecurity(store.Root,(name,code)=>true);sender.ConfigureSecurity(Path.Combine(store.Root,"sender"),(name,code)=>true);impostor.ConfigureSecurity(Path.Combine(store.Root,"other"),(name,code)=>true);
+                    receiver.Start();sender.Start();impostor.Start();receiver.Probe(new IPEndPoint(IPAddress.Loopback,sender.Port));Pump(()=>receiver.Peers.Count==1&&sender.Peers.Count==1,"身份拒绝节点未发现");
+                    Peer peer=receiver.Peers.Single();receiver.VerifyPeer(peer);IncomingMessage invite=null;receiver.MessageReceived+=message=>invite=message;
+                    string source=Path.Combine(store.Root,"original.bin");File.WriteAllBytes(source,new byte[]{1,3,5,7});sender.SendMessage(sender.Peers.Single(),"",new[]{source});Pump(()=>invite!=null,"身份拒绝邀请未到达");
+                    ChatRecord record=invite.Record;Attachment file=invite.Files.Single();record.Transfers=new[]{new FileTransferState{Id=file.Id,Name=file.Name,Size=file.Size,Modified=file.Modified,Sha256=file.Sha256,Status="接收失败 · 点击续传"}};store.AppendIncoming(record);
+                    sender.Dispose();peer.Endpoint=new IPEndPoint(IPAddress.Loopback,impostor.Port);peer.Online=true;
+                    using(var main=new MainForm(receiver,store)) {
+                        main.Show();main.NetworkStarted();Pump(()=>store.AttachmentHistory(peer.Id).Single(r=>r.Packet==record.Packet).Transfers[0].Status=="设备身份核对未通过","证书不符仍被记为可自动重试的接收失败");
+                        Check(!AppSettings.AutoRetryReceiveState("设备身份核对未通过",true),"附件身份错误仍可自动重试");
+                        main.TriggerAutoRetry();Application.DoEvents();Check(store.AttachmentHistory(peer.Id).Single(r=>r.Packet==record.Packet).Transfers[0].Status=="设备身份核对未通过","自动扫描重新拉起了身份拒绝项");main.ExitApplication();
+                    }
+                }
+            });
+            test("图片剪贴板：繁忙后重新复制同图可补发且不回传",()=>{
+                IDataObject original=CaptureClipboard();string folder=Path.Combine(directory,"image-busy");var store=new LocalStore(folder);
+                try {
+                    using(var a=new LanService(new AppSettings(),Port(),true,"busy-a"))
+                    using(var b=new LanService(new AppSettings{AllowLanClipboardPush=true},Port(),true,"busy-b"))
+                    using(var owner=new Form()) {
+                        owner.Show();a.ConfigureSecurity(Path.Combine(folder,"a"),(name,code)=>true);b.ConfigureSecurity(Path.Combine(folder,"b"),(name,code)=>true);a.Start();b.Start();a.Probe(new IPEndPoint(IPAddress.Loopback,b.Port));Pump(()=>a.Peers.Count==1&&b.Peers.Count==1,"繁忙图片节点未发现");Peer peer=a.Peers.Single();a.VerifyPeer(peer);
+                        Clipboard.Clear();int attempts=0,delivered=0;
+                        using(var sync=new ClipboardSync(a,store,message=>{})) {
+                            b.ReceiveClipboardImage=(sender,png,authorized)=>{
+                                if(Interlocked.Increment(ref attempts)==1)return "BUSY";
+                                string result=ClipboardDelivery.ReceiveImage(owner,sender,png,authorized,message=>{},sync.ReceivedImage);if(result=="OK")Interlocked.Increment(ref delivered);return result;
+                            };
+                            sync.SetEnabled(peer,true);byte[] image;
+                            using(var bitmap=new Bitmap(32,24)){using(Graphics graphics=Graphics.FromImage(bitmap))graphics.Clear(Color.Coral);image=ClipboardDelivery.ImagePng(bitmap);}
+                            Action copy=()=>{using(var encoded=new MemoryStream(image)){var data=new DataObject();data.SetData("PNG",false,encoded);Clipboard.SetDataObject(data,true,10,100);}};
+                            copy();Pump(()=>attempts==1,"首张图片未产生繁忙反馈");Stopwatch wait=Stopwatch.StartNew();while(wait.ElapsedMilliseconds<200){Application.DoEvents();Thread.Sleep(10);}
+                            Check(delivered==0,"繁忙请求被记为已写入");copy();Pump(()=>delivered==1,"再次复制同图没有补发未确认内容");
+                            copy();wait.Restart();while(wait.ElapsedMilliseconds<1400){Application.DoEvents();Thread.Sleep(10);}
+                            Check(attempts==2&&delivered==1,"收到图片后又回传或重复投递");
+                        }
+                    }
+                } finally {if(original!=null)Clipboard.SetDataObject(original,true,10,100);else Clipboard.Clear();}
+            });
             test("剪贴板同步：开关持久化、去重回传、关闭与后台推送",()=>{
                 IDataObject original=CaptureClipboard();
                 string folder=Path.Combine(directory,"clipboard-sync");var store=new LocalStore(folder);

@@ -3,6 +3,7 @@ package org.feiqlight.android;
 import android.app.KeyguardManager;
 import android.content.*;
 import android.os.SystemClock;
+import android.net.Uri;
 import java.io.IOException;
 import java.util.*;
 import java.util.concurrent.*;
@@ -19,6 +20,10 @@ final class ClipboardSync implements AutoCloseable {
     private LanNode previousNode;
     private ClipboardManager clipboard;
     private String lastHash,pending;
+    private byte[] pendingImage;
+    private String lastImageSource;
+    private Uri receivedImageUri;
+    private boolean lastReceivedImage;
     private long expires;
     private volatile int revision;
     private volatile boolean closed;
@@ -43,16 +48,17 @@ final class ClipboardSync implements AutoCloseable {
             boolean restored=prefs().edit().putStringSet("clipboard_sync_peers",previous).commit();
             throw new IOException(restored?"同步开关保存失败，已恢复原设置":"同步开关保存失败，已恢复本次开关；请检查存储空间后重试");
         }
-        revision++;pending=null;attempted.clear();delivered.clear();lastHash=null;
+        revision++;pending=null;pendingImage=null;attempted.clear();delivered.clear();lastHash=null;lastImageSource=null;receivedImageUri=null;lastReceivedImage=false;
         if(!enabled)service.shizukuClipboard.suspend();
         service.backgroundSettingsChanged();
         service.shizukuClipboard.stateChanged();
         if(node!=null)service.startService(new Intent(service,ChatService.class));
         if(enabled)readCurrent();
     }
-    void received(String text){lastHash=SecureIdentity.hash(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));pending=null;revision++;attempted.clear();delivered.clear();}
+    void received(String text){lastHash="text:"+SecureIdentity.hash(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));lastReceivedImage=false;pending=null;pendingImage=null;lastImageSource=null;receivedImageUri=null;revision++;attempted.clear();delivered.clear();}
+    void receivedImage(byte[] png,Uri uri){lastHash="image:"+SecureIdentity.hash(png);lastReceivedImage=true;pending=null;pendingImage=null;receivedImageUri=uri;lastImageSource=null;revision++;attempted.clear();delivered.clear();}
     int revision(){return revision;}
-    void cancelPending(){pending=null;revision++;attempted.clear();delivered.clear();}
+    void cancelPending(){pending=null;pendingImage=null;revision++;attempted.clear();delivered.clear();}
     void readCurrent(){
         if(closed||clipboard==null||!anyEnabled()||!service.clipboardForeground())return;
         KeyguardManager keyguard=service.getSystemService(KeyguardManager.class);
@@ -60,6 +66,23 @@ final class ClipboardSync implements AutoCloseable {
         try {
             ClipData clip=clipboard.getPrimaryClip();
             if(clip==null){acceptText(null);return;}
+            Uri uri=clip.getItemCount()>0?clip.getItemAt(0).getUri():null;
+            if(uri!=null&&clip.getDescription().hasMimeType("image/*")) {
+                if(uri.equals(receivedImageUri))return;
+                String source=uri+"|"+clip.getDescription().getTimestamp();
+                if(source.equals(lastImageSource))return;
+                lastImageSource=source;pending=null;pendingImage=null;revision++;attempted.clear();int version=revision;
+                sender.execute(()->{
+                    if(closed||revision!=version)return;
+                    try {
+                        byte[] image=ClipboardImage.read(service.getContentResolver(),uri);
+                        service.main.post(()->{if(!closed&&revision==version)acceptImage(image);});
+                    } catch(IOException|SecurityException invalid) {
+                        service.main.post(()->{if(!closed&&revision==version){lastHash=null;cancelPending();android.widget.Toast.makeText(service,"剪贴板图片未同步："+invalid.getMessage(),android.widget.Toast.LENGTH_LONG).show();}});
+                    }
+                });
+                return;
+            }
             CharSequence value=clip.getItemCount()>0?clip.getItemAt(0).getText():null;
             acceptText(value==null?null:value.toString());
         }catch(SecurityException unavailable){ /* 返回拥有焦点的应用窗口后再次检查。 */ }
@@ -67,20 +90,39 @@ final class ClipboardSync implements AutoCloseable {
     void acceptText(String text){
         if(closed||!anyEnabled())return;
         try {
-            String hash=text==null?null:SecureIdentity.hash(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            String hash=text==null?null:"text:"+SecureIdentity.hash(text.getBytes(java.nio.charset.StandardCharsets.UTF_8));
             if(Objects.equals(lastHash,hash))return;
-            lastHash=hash;pending=null;revision++;attempted.clear();delivered.clear();
+            lastHash=hash;lastReceivedImage=false;pending=null;pendingImage=null;lastImageSource=null;receivedImageUri=null;revision++;attempted.clear();delivered.clear();
             if(text==null||text.isEmpty())return;
             LanClipboard.encode(text);pending=text;expires=SystemClock.elapsedRealtime()+60000;
             sendPending();
         }catch(IOException invalid){android.widget.Toast.makeText(service,"剪贴板未同步："+invalid.getMessage(),android.widget.Toast.LENGTH_LONG).show();}
     }
+    void acceptImage(byte[] png) {
+        if(closed||!anyEnabled())return;
+        try {
+            LanClipboard.image(png);String hash="image:"+SecureIdentity.hash(png);
+            if(hash.equals(lastHash)) {
+                // 保留已成功设备，只让本机再次复制触发未确认项的重试。
+                if(lastReceivedImage)return;
+                attempted.clear();pending=null;pendingImage=png;expires=SystemClock.elapsedRealtime()+60000;sendPending();return;
+            }
+            lastHash=hash;lastReceivedImage=false;receivedImageUri=null;pending=null;pendingImage=png;revision++;attempted.clear();delivered.clear();
+            expires=SystemClock.elapsedRealtime()+60000;sendPending();
+        } catch(IOException invalid){cancelPending();android.widget.Toast.makeText(service,"剪贴板图片未同步："+invalid.getMessage(),android.widget.Toast.LENGTH_LONG).show();}
+    }
+    void rejectImage(String source,String reason) {
+        String key="shizuku:"+source;
+        if(key.equals(lastImageSource))return;
+        lastImageSource=key;lastHash=null;cancelPending();
+        android.widget.Toast.makeText(service,"剪贴板图片未同步："+reason,android.widget.Toast.LENGTH_LONG).show();
+    }
     private void sendPending(){
         LanNode node=service.node;
         if(closed)return;
         if(node!=previousNode){attempted.clear();online.clear();previousNode=node;}
-        if(pending!=null&&SystemClock.elapsedRealtime()>=expires)pending=null;
-        if(node==null||pending==null)return;
+        if(SystemClock.elapsedRealtime()>=expires){pending=null;pendingImage=null;}
+        if(node==null||pending==null&&pendingImage==null)return;
         List<LanNode.Peer> available=new ArrayList<>();Set<String> nowOnline=new HashSet<>();
         for(LanNode.Peer peer:node.peers())if(peer.online&&enabled(peer)&&node.isPeerTrusted(peer)){
             available.add(peer);nowOnline.add(key(peer));
@@ -88,7 +130,7 @@ final class ClipboardSync implements AutoCloseable {
         }
         online=nowOnline;
         if(busy)return;
-        String text=pending;int version=revision,epoch=node.transportEpoch();
+        String text=pending;byte[] image=pendingImage;String sentHash=lastHash;int version=revision,epoch=node.transportEpoch();
         List<LanNode.Peer> peers=new ArrayList<>();
         for(LanNode.Peer peer:available)if(!delivered.contains(key(peer))&&attempted.add(key(peer)+"|"+epoch))peers.add(peer);
         if(peers.isEmpty())return;
@@ -99,8 +141,8 @@ final class ClipboardSync implements AutoCloseable {
                     BooleanSupplier current=()->!closed&&revision==version&&node==service.node&&epoch==node.transportEpoch()&&SystemClock.elapsedRealtime()<expires&&enabled(peer);
                     if(!current.getAsBoolean())break;
                     try {
-                        String result=LanClipboard.push(node,peer,text,current);
-                        if("OK".equals(result)||"PENDING".equals(result))service.main.post(()->{if(!closed&&revision==version)delivered.add(key(peer));});
+                        String result=image==null?LanClipboard.push(node,peer,text,current):LanClipboard.pushImage(node,peer,image,current);
+                        if("OK".equals(result)||"PENDING".equals(result))service.main.post(()->{if(!closed&&Objects.equals(lastHash,sentHash))delivered.add(key(peer));});
                         if(!"OK".equals(result))service.main.post(()->{if(current.getAsBoolean())android.widget.Toast.makeText(service,peer.name+"："+ClipboardInbox.resultText(result),android.widget.Toast.LENGTH_LONG).show();});
                     }catch(CancellationException canceled){break;}
                     catch(IOException failure){service.main.post(()->{if(current.getAsBoolean())android.widget.Toast.makeText(service,peer.name+" 的剪贴板未同步："+failure.getMessage(),android.widget.Toast.LENGTH_LONG).show();});}
@@ -108,5 +150,5 @@ final class ClipboardSync implements AutoCloseable {
             }finally{service.main.post(()->{busy=false;});}
         });
     }
-    @Override public void close(){closed=true;revision++;pending=null;service.main.removeCallbacks(tick);if(clipboard!=null)clipboard.removePrimaryClipChangedListener(listener);sender.shutdownNow();}
+    @Override public void close(){closed=true;revision++;pending=null;pendingImage=null;service.main.removeCallbacks(tick);if(clipboard!=null)clipboard.removePrimaryClipChangedListener(listener);sender.shutdownNow();}
 }

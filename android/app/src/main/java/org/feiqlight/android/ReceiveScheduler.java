@@ -198,8 +198,11 @@ final class ReceiveScheduler {
                 request.offerCanceled=true;offerCanceled(peer,packet,file.id);
             } catch(Exception e) {
                 if(request.offerCanceled||request.rejected)return;
+                String failure="接收失败 · 点击续传："+e.getMessage();
+                if(e instanceof SecureIdentity.TrustException)failure="设备身份核对未通过";
+                else if(e instanceof SecurityException||ReceivedStorage.UNAVAILABLE.equals(e.getMessage()))failure=ReceivedStorage.UNAVAILABLE;
                 progress.accept(target.isFile()?100:task.isPaused()?last[0]:task.isCancelled()?0:last[0],
-                    target.isFile()?"已保存":request.connectionInterrupted?"连接已断开":task.isPaused()?"已暂停":task.isCancelled()?"已取消 · 点击重试":"接收失败 · 点击续传："+e.getMessage());
+                    target.isFile()?"已保存":request.connectionInterrupted?"连接已断开":task.isPaused()?"已暂停":task.isCancelled()?"已取消 · 点击重试":failure);
                 // 保存目录失败时内部完整文件已经是正式文件；网络中断仍只由附件卡片反馈。
                 if(!target.isFile()&&e instanceof IOException){service.diagnostics.record(Diagnostics.Event.TaskFailed);return;}
                 if(autoRetry){service.diagnostics.record(Diagnostics.Event.TaskFailed);return;}

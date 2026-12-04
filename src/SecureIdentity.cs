@@ -181,7 +181,11 @@ namespace FeiqLight
         }
         public static void WriteFrame(Stream stream, byte[] bytes)
         {
-            if (bytes.Length > 4 * 1024 * 1024) throw new IOException("安全报文超过 4 MiB。");
+            WriteFrame(stream, bytes, 4 * 1024 * 1024);
+        }
+        public static void WriteFrame(Stream stream, byte[] bytes, int maximum)
+        {
+            if (bytes.Length > maximum) throw new IOException("安全报文超过限制。");
             byte[] size = { (byte)(bytes.Length >> 24), (byte)(bytes.Length >> 16), (byte)(bytes.Length >> 8), (byte)bytes.Length };
             stream.Write(size, 0, size.Length); stream.Write(bytes, 0, bytes.Length); stream.Flush();
         }

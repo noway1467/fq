@@ -2105,7 +2105,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
             if(verifyingSync[0])return;
             ChatService source=service;LanNode current=source.node;
             boolean trusted=current!=null&&current.isPeerTrusted(c.peer);
-            String detail=trusted?"信任「"+c.displayName()+"」并开启剪贴板同步？开启后允许与该设备双向同步纯文本，不写入聊天记录。":"确认信任「"+c.displayName()+"」并开启剪贴板同步？将先核对设备配对身份，开启后允许双向同步纯文本，不写入聊天记录。";
+            String detail=trusted?"信任「"+c.displayName()+"」并开启剪贴板同步？开启后允许与该设备双向同步文字和图片，不写入聊天记录。":"确认信任「"+c.displayName()+"」并开启剪贴板同步？将先核对设备配对身份，开启后允许双向同步文字和图片，不写入聊天记录。";
             confirm("开启剪贴板同步",detail,"确认信任",()->{
                 if(service!=source||isFinishing()||isDestroyed())return;
                 LanNode activeNode=source.node;
@@ -3318,7 +3318,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         ShizukuClipboard controller=service.shizukuClipboard;
         LinearLayout box=column();
         Switch enabled=settingSwitch("使用 Shizuku 后台读取剪贴板",controller.enabled());box.addView(enabled,settingSpacing(0,8));
-        box.addView(text("授权后，在其他应用复制的纯文本也会同步到已开启同步的联系人。仅连接期间读取，锁屏暂停；关闭或撤销授权立即停止。",13,MUTED),settingSpacing(0,12));
+        box.addView(text("授权后，在其他应用复制的文字和图片也会同步到已开启同步的联系人。图片须由来源应用提供可读取的剪贴板内容。仅连接期间读取，锁屏暂停；关闭或撤销授权立即停止。",13,MUTED),settingSpacing(0,12));
         TextView state=text(controller.status(),14,INK);state.setContentDescription("Shizuku 剪贴板状态");box.addView(state,settingSpacing(0,12));
         Button authorize=button("授权 / 重试",true);box.addView(authorize,settingSpacing(0,8));
         Button open=button("打开 Shizuku",false);box.addView(open,settingSpacing(0,8));

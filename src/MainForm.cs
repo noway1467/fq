@@ -397,6 +397,7 @@ public sealed class MainForm : ModernWindow
             this.network = network; this.store = store; Text = "飞Q"; ClientSize = new Size(1120, 760); MinimumSize = new Size(MinimumWindowWidth, MinimumWindowHeight);
             clipboardSync=new ClipboardSync(network,store,FileReceiveStatus);
             network.ReceiveClipboard=(peer,text,authorized)=>ClipboardDelivery.Receive(this,peer,text,authorized,FileReceiveStatus,clipboardSync.Received);
+            network.ReceiveClipboardImage=(peer,png,authorized)=>ClipboardDelivery.ReceiveImage(this,peer,png,authorized,FileReceiveStatus,clipboardSync.ReceivedImage);
             foreach(string key in store.IncomingCancellations()){canceledIncomingOffers.Add(key);canceledIncomingOrder.Enqueue(key);}
             Activated += delegate { if (ActiveChat != null && ActiveChat.Visible) ActiveChat.RefreshLocalFilesAsync(); };
             HashSet<string> restored=new HashSet<string>(network.Peers.Select(p=>p.Id));
@@ -506,7 +507,8 @@ public sealed class MainForm : ModernWindow
         }
         public void NetworkStarted()
         {
-            if (!started) networkRecoveryEpoch++;
+            bool firstStart = !started;
+            if (firstStart) networkRecoveryEpoch++;
             if(!started)RestoreCompletedOutgoingHistory();
             if(!started)diagnostics.Record(DiagnosticEvent.Started); started = true; System.Threading.Interlocked.Exchange(ref peersRefreshQueued,0); RefreshPeers(); if (store.Warning != null) status.Text = store.Warning;
             if (!toolsRestored)
@@ -520,6 +522,8 @@ public sealed class MainForm : ModernWindow
                 catch (Exception e) { status.Text = "共享与远控未恢复：" + e.Message; }
             }
             UpdateAutoRetryPresence();
+            // 启动前已处理过在线通知时，在线集合不会再变化，仍须补扫已保存的失败任务。
+            if (firstStart) TriggerAutoRetry();
         }
         internal void RestoreCompletedOutgoingHistory()
         {
@@ -662,7 +666,7 @@ public sealed class MainForm : ModernWindow
                                 }
                             }
                         }
-                        else if (AppSettings.AutoRetrySendState(record.State) &&
+                        else if (AppSettings.AutoRetrySendState(record.State, true) &&
                             AutoRetryReady(autoRetriedSends, peer.Id + "/" + record.Packet, tokens[peer.Id]))
                         {
                             if (network.PendingMessageCount >= 64) { ScheduleAutoRetry(); break; }

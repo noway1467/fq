@@ -44,7 +44,7 @@ final class MediaPreview {
             return new android.media.ExifInterface(in).getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION,1);
         } catch(IOException|RuntimeException|OutOfMemoryError|StackOverflowError e) { return 1; }
     }
-    private static Bitmap upright(Bitmap bitmap,int orientation) {
+    static Bitmap upright(Bitmap bitmap,int orientation) {
         Matrix matrix=new Matrix();
         switch(orientation) {
             case 2:matrix.setScale(-1,1);break;

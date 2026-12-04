@@ -17,6 +17,7 @@ namespace FeiqLight
         public string Fingerprint;
         public bool ReverseConnections;
         public bool BatchFiles;
+        public bool ClipboardImages;
         public bool ScannedPairing;
         public int ReplyPort;
         public string ReplyDeviceId;
@@ -43,6 +44,8 @@ namespace FeiqLight
         internal const int MaxAvatarJpegBytes = 16384;
         internal const int MaxAttachmentsPerMessage = 20;
         internal const int HelloFrameBytes = 4096;
+        public const int MaxClipboardImageBytes = 8 * 1024 * 1024;
+        public const int MaxClipboardImageSide = 8192, MaxClipboardImagePixels = 16 * 1024 * 1024;
         public static readonly Encoding Legacy = Encoding.GetEncoding(936);
         private static readonly Encoding StrictUtf8 = new UTF8Encoding(false, true);
         private static readonly Encoding StrictLegacy = Encoding.GetEncoding(936, EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback);
@@ -169,6 +172,7 @@ namespace FeiqLight
             }
             packet.ReverseConnections = body.Skip(2).Contains("FQREV=1");
             packet.BatchFiles = body.Skip(2).Contains("FQBATCH=1");
+            packet.ClipboardImages = body.Skip(2).Contains("FQCLIPIMG=1");
             packet.ScannedPairing=body.Skip(2).Contains("FQPAIR=1");
             foreach(string field in body.Skip(2))if(field.StartsWith("FQREPLY=",StringComparison.Ordinal)) {
                 string[] reply=field.Substring(8).Split(':');long target;
@@ -182,6 +186,22 @@ namespace FeiqLight
             try{if(StrictUtf8.GetByteCount(text)>12000)throw new System.IO.IOException("剪贴板文字超过 12000 字节，请用文件传输。");}
             catch(EncoderFallbackException){throw new System.IO.IOException("剪贴板文字编码无效。");}
             return text;
+        }
+        public static void ClipboardImageDimensions(long width, long height)
+        {
+            if (width < 1 || height < 1 || width > MaxClipboardImageSide || height > MaxClipboardImageSide || width * height > MaxClipboardImagePixels)
+                throw new IOException("剪贴板图片尺寸超过限制，请用文件传输。");
+        }
+        public static byte[] ClipboardImage(byte[] png)
+        {
+            if (png == null || png.Length < 45 || png.Length > MaxClipboardImageBytes)
+                throw new IOException("剪贴板图片须为 PNG，且不超过 8 MiB，请用文件传输。");
+            byte[] signature = { 137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82 };
+            if (!png.Take(signature.Length).SequenceEqual(signature)) throw new IOException("剪贴板图片的 PNG 格式无效。");
+            long width = ((long)png[16] << 24) | ((long)png[17] << 16) | ((long)png[18] << 8) | png[19];
+            long height = ((long)png[20] << 24) | ((long)png[21] << 16) | ((long)png[22] << 8) | png[23];
+            ClipboardImageDimensions(width, height);
+            return png;
         }
         public static bool SafeFileName(string name)
         {

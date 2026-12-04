@@ -294,7 +294,7 @@ namespace FeiqLight
                     {
                         Pending active;
                         if(item.Canceled||item.Delivered||!pending.TryGetValue(item.Record.Packet,out active)||active!=item)return;
-                        pending.Remove(item.Record.Packet);item.Record.State="身份核对未通过，未确认送达";
+                        pending.Remove(item.Record.Packet);item.Record.State="设备身份核对未通过，未确认送达";
                     }
                     NotifyDelivery(item.Record);
                 }
@@ -333,6 +333,10 @@ namespace FeiqLight
                 string[] header=SecureIdentity.ReadText(input,128).Split('\n');int senderPort;
                 if(header.Length!=2||!Int32.TryParse(header[1],out senderPort)||senderPort<1024||senderPort>65535)throw new IOException("安全报文端口无效。");
                 if(header[0]=="C"){SecureIdentity.WriteText(stream,AcceptClipboard(identity,input));return false;}
+                if(header[0]=="I") {
+                    SecureIdentity.WriteText(stream,MoveConnection(client,ConnectionClass.Data)?AcceptClipboardImage(identity,input,stream):"BUSY");
+                    return false;
+                }
                 Packet packet;if(!Protocol.TryParse(SecureIdentity.ReadFrame(input,60000),out packet))throw new IOException("安全报文无效。");
                 string fingerprint=SecureIdentity.RemoteFingerprint(stream);
                 if(packet.DeviceId!=identity.DeviceId||packet.Fingerprint!=fingerprint||packet.Login!=identity.Login)throw new IOException("报文身份与证书不一致。");
@@ -485,7 +489,7 @@ namespace FeiqLight
         }
         private byte[] SecureHello() {
             return Protocol.Encode(0,Login,Host,Protocol.Entry|Protocol.Utf8,Protocol.Field(Settings.Nickname),Protocol.Field(Settings.Group),Settings.DeviceId,null,
-                Security.Fingerprint).Concat(System.Text.Encoding.ASCII.GetBytes("FQBATCH=1\0FQAVH="+SecureIdentity.Hash(System.Text.Encoding.UTF8.GetBytes(Settings.Avatar??"default"))+"\0")).ToArray();
+                Security.Fingerprint).Concat(System.Text.Encoding.ASCII.GetBytes("FQBATCH=1\0FQCLIPIMG=1\0FQAVH="+SecureIdentity.Hash(System.Text.Encoding.UTF8.GetBytes(Settings.Avatar??"default"))+"\0")).ToArray();
         }
         private byte[] SecureSyncHello() {
             return Protocol.Encode(0,Login,Host,Protocol.Absence|Protocol.Utf8,Protocol.Field(Settings.Nickname),Protocol.Field(Settings.Group),Settings.DeviceId,null,

@@ -142,6 +142,56 @@ public final class TransferMilestoneTest {
             assertEquals("已耗尽尝试的旧消息不应堵住或混入本轮发送",64,service.store.unconfirmedOutgoingMessages(peer.id(),100).size());
         }finally{controller.destroy();}
     }
+    @Test public void startupWithAlreadyOnlinePeerRestoresLegacyTextAndFileFailuresWithoutSwitchingSettings()throws Exception {
+        ServiceController<ChatService> controller=Robolectric.buildService(ChatService.class).create();ChatService service=controller.get();
+        SharedPreferences prefs=service.getSharedPreferences("settings",0);
+        prefs.edit().putBoolean(ReceivedStorage.AUTO_RETRY,false).putBoolean(ReceivedStorage.AUTO,false).putBoolean("auto_connect",false).putString("device_id","1234567890abcdef1234567890abcdef").commit();
+        int port=TestPorts.chat();
+        try(LanNode old=new LanNode(port,true,"upgrade-old","test","升级发送方","",QUIET);
+            LanNode remote=new LanNode(TestPorts.chat(),true,"upgrade-peer","test","已在线接收方","",QUIET)) {
+            service.io.submit(()->{}).get();old.setDeviceId(prefs.getString("device_id",null));
+            old.configureSecurity(new File(service.getFilesDir(),"security"),AppIdentity.get(service),(name,code)->true);TlsFilePeer.enable(remote);
+            old.start();remote.start();old.probe(LanNode.endpoint("127.0.0.1:"+remote.port()));waitFor(service,()->old.peers().size()==1&&remote.peers().size()==1);
+            LanNode.Peer peer=old.peers().get(0);old.verifyPeer(peer);service.node=old;
+            File source=new File(service.getFilesDir(),"upgrade-original.bin");Files.write(source.toPath(),new byte[]{3,1,4,1,5,9});
+            List<LanNode.Message> legacy=new ArrayList<>();
+            for(boolean withFile:new boolean[]{false,true}) {
+                LanNode.Message sent=old.sendMessage(peer,"0.9.8 遗留失败",withFile?Collections.singletonList(source):Collections.emptyList());
+                waitFor(service,()->old.pendingMessageCount()==0);LanNode.Message failed=sent.copy();failed.state="身份核对未通过，未确认送达";
+                service.io.submit(()->service.store.message(peer,failed,false,false)).get();legacy.add(failed);
+            }
+            LanNode.Message blocked=legacy.get(0).copy();blocked.number++;blocked.number+=1000;blocked.state="设备身份核对未通过，未确认送达";
+            service.io.submit(()->{service.store.message(peer,blocked,false,false);service.publish();}).get();
+            service.node=null;old.close();prefs.edit().putBoolean(ReceivedStorage.AUTO_RETRY,true).commit();
+            service.networkFactory=manager->new LanNetwork(manager,Collections::emptyList);
+            service.connectionFactory=(settings,listener)->new LanNode(port,true,"upgrade-old","test","升级发送方","",listener);
+            service.onStartCommand(new android.content.Intent(),0,1);
+            waitFor(service,()->service.node!=null&&service.online());service.node.probe(peer.endpoint);
+            waitFor(service,()->legacy.stream().allMatch(message->{LanNode.Message saved=service.store.findMessage(peer.id(),message.number,true);return saved!=null&&"已送达".equals(saved.state);}));
+            assertTrue(prefs.getBoolean(ReceivedStorage.AUTO_RETRY,false));assertFalse(prefs.getBoolean(ReceivedStorage.AUTO,true));
+            assertEquals("设备身份核对未通过，未确认送达",service.store.findMessage(peer.id(),blocked.number,true).state);
+            assertEquals(0,service.node.pendingMessageCount());
+            assertEquals("恢复重复追加了聊天记录",3,android.database.DatabaseUtils.longForQuery(service.store.getReadableDatabase(),"SELECT count(*) FROM messages WHERE outgoing=1",null));
+        } finally {controller.destroy();}
+    }
+    @Test public void receiveIdentityFailureIsPersistedAndNotAutomaticallyRetried()throws Exception {
+        ServiceController<ChatService> controller=Robolectric.buildService(ChatService.class).create();ChatService service=controller.get();
+        service.getSharedPreferences("settings",0).edit().putBoolean(ReceivedStorage.AUTO,false).putBoolean(ReceivedStorage.AUTO_RETRY,false).commit();
+        LanNode.Listener incoming=new LanNode.Listener(){public void peersChanged(){}public void error(String text){}public void message(LanNode.Peer peer,LanNode.Message message,boolean update){service.incoming(peer,message,update);}};
+        try(LanNode receiver=new LanNode(TestPorts.chat(),true,"identity-receiver","test","接收方","",incoming);
+            LanNode sender=new LanNode(TestPorts.chat(),true,"identity-sender","test","发送方","",QUIET);
+            LanNode other=new LanNode(TestPorts.chat(),true,"identity-other","test","其他设备","",QUIET)) {
+            service.io.submit(()->{}).get();service.node=receiver;TlsFilePeer.enable(receiver);TlsFilePeer.enable(sender);TlsFilePeer.enable(other);receiver.start();sender.start();other.start();receiver.probe(LanNode.endpoint("127.0.0.1:"+sender.port()));
+            waitFor(service,()->receiver.peers().size()==1&&sender.peers().size()==1);LanNode.Peer peer=receiver.peers().get(0);receiver.verifyPeer(peer);
+            File source=new File(service.getFilesDir(),"identity-original.bin");Files.write(source.toPath(),new byte[]{1,3,5,7});LanNode.Message invite=sender.sendMessage(sender.peers().get(0),"",Collections.singletonList(source));
+            waitFor(service,()->service.store.findMessage(peer.id(),invite.number,false)!=null);sender.close();peer.endpoint=LanNode.endpoint("127.0.0.1:"+other.port());peer.online=true;
+            String key=ChatService.fileKey(peer.id(),invite.number,invite.files.get(0).id,false);service.fileProgress(peer.id(),invite.number,invite.files.get(0).id,false,0,"接收失败 · 点击续传",null);
+            service.getSharedPreferences("settings",0).edit().putBoolean(ReceivedStorage.AUTO_RETRY,true).commit();service.scheduleAutoRetry();
+            waitFor(service,()->service.store.transfer(key)!=null&&"设备身份核对未通过".equals(service.store.transfer(key).state));
+            assertFalse(ReceivedStorage.autoRetryReceiveState("设备身份核对未通过",true));service.scheduleAutoRetry();service.io.submit(()->{}).get();
+            assertEquals("设备身份核对未通过",service.store.transfer(key).state);
+        } finally {controller.destroy();}
+    }
     @Test public void disablingRetryDropsOnlyAutomaticWaitingAndKeepsManualReceives()throws Exception {
         ServiceController<ChatService> controller=Robolectric.buildService(ChatService.class).create();ChatService service=controller.get();
         service.getSharedPreferences("settings",0).edit().putBoolean(ReceivedStorage.AUTO,false).putBoolean(ReceivedStorage.AUTO_RETRY,true).putInt("concurrent_receive_limit",1).commit();

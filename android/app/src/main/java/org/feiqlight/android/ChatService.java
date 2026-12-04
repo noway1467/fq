@@ -444,6 +444,7 @@ public final class ChatService extends Service {
         store.historyChanged=historyMirror::changed;
         historyMirror.resume();
         storage=new ReceivedStorage(this);
+        autoRetryEnabled=storage.autoRetry();
         diagnostics=new Diagnostics(this);
         receivedBefore.addAll(getSharedPreferences("received_before",MODE_PRIVATE).getAll().keySet());
         instance=this;
@@ -612,6 +613,8 @@ public final class ChatService extends Service {
                     connectedPort=connected.port();
                     updateNetworkStatus(connected.networkAvailable(),connected.networkStatus());
                     connected.networkChanged();
+                    // 已在线的旧客户端不一定再产生上线边沿；节点发布后恢复保存的自动重试意愿。
+                    scheduleAutoRetry();
                 });
                 try { publish(); } catch(Exception e) { fail(e); }
             } catch (Exception e) {
@@ -990,7 +993,11 @@ public final class ChatService extends Service {
         long connection=connectionEpoch;
         queue(()->{
             LanNode current=node;
-            if(!currentConnection(connection)||current==null||!current.networkAvailable()||!storage.autoRetry()){autoRetryQueued.set(false);return;}
+            if(!currentConnection(connection)||current==null||!current.networkAvailable()||!storage.autoRetry()){
+                autoRetryQueued.set(false);
+                if(autoRetryAgain.getAndSet(false))retryAfterTask();
+                return;
+            }
             long recovery=networkRecoveryEpoch.get();int transport=current.transportEpoch();
             Map<String,LanNode.Peer> peers=new HashMap<>();
             for(LanNode.Peer peer:current.peers())if(peer.online&&current.isPeerTrusted(peer))peers.put(peer.id(),peer);
@@ -1025,7 +1032,7 @@ public final class ChatService extends Service {
             for(LanNode.Peer peer:peers.values()) {
                 String token=recovery+":"+generations.getOrDefault(peer.id(),0L);
                 for(LanNode.Message message:reader.unconfirmedOutgoingMessages(peer.id(),64,
-                    candidate->!retrying.contains(peer.id()+"/"+candidate.number)&&autoRetryReady(autoRetriedSends,peer.id()+"/"+candidate.number,token))) {
+                    candidate->!retrying.contains(peer.id()+"/"+candidate.number)&&autoRetryReady(autoRetriedSends,peer.id()+"/"+candidate.number,token),true)) {
                     if(!currentConnection(connection)||node!=current||transport!=current.transportEpoch()||recovery!=networkRecoveryEpoch.get()||!storage.autoRetry()||!peer.online)break;
                     if(current.pendingMessageCount()+retrying.size()>=64){retryAfterTask();break;}
                     queue(()->{

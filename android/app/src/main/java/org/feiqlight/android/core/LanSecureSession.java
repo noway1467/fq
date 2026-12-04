@@ -208,7 +208,7 @@ final class LanSecureSession {
             if(e instanceof SecureIdentity.TrustException){
                 synchronized(node.gate){
                     if(item.canceled||item.delivered||node.pending.get(item.message.number)!=item)return;
-                    node.pending.remove(item.message.number);item.message.state="身份核对未通过，未确认送达";
+                    node.pending.remove(item.message.number);item.message.state="设备身份核对未通过，未确认送达";
                 }
                 node.listener.message(item.peer,item.message.copy(),true);
             }
@@ -244,6 +244,10 @@ final class LanSecureSession {
             int senderPort=Integer.parseInt(header[1]);
             if(senderPort<1024||senderPort>65535)throw new IOException("安全端口无效");
             if("C".equals(header[0])){SecureIdentity.writeText(socket.getOutputStream(),LanClipboard.receive(node,identity,input));return false;}
+            if("I".equals(header[0])) {
+                SecureIdentity.writeText(socket.getOutputStream(),node.moveConnection(client,ConnectionClass.DATA)?LanClipboard.receiveImage(node,identity,input,socket.getOutputStream()):"BUSY");
+                return false;
+            }
             Protocol.Packet packet=Protocol.parse(SecureIdentity.readFrame(input,60000));
             if(packet==null||!identity.deviceId.equals(packet.deviceId)||!identity.login.equals(packet.login))throw new IOException("安全报文无效");
             String fingerprint=SecureIdentity.remoteFingerprint(socket);
@@ -395,7 +399,7 @@ final class LanSecureSession {
 
     byte[] secureHello(){
         byte[] hello=Protocol.encode(0,node.login,node.host,Protocol.ENTRY|Protocol.UTF8,Protocol.field(node.nickname),Protocol.field(node.group),node.deviceId,null,node.security.fingerprint),
-            suffix=("FQBATCH=1\0FQAVH="+SecureIdentity.hash(node.avatar.getBytes(java.nio.charset.StandardCharsets.UTF_8))+"\0").getBytes(java.nio.charset.StandardCharsets.US_ASCII),result=Arrays.copyOf(hello,hello.length+suffix.length);
+            suffix=("FQBATCH=1\0FQCLIPIMG=1\0FQAVH="+SecureIdentity.hash(node.avatar.getBytes(java.nio.charset.StandardCharsets.UTF_8))+"\0").getBytes(java.nio.charset.StandardCharsets.US_ASCII),result=Arrays.copyOf(hello,hello.length+suffix.length);
         System.arraycopy(suffix,0,result,hello.length,suffix.length);return result;
     }
 
