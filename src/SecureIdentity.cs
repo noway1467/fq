@@ -156,9 +156,10 @@ namespace FeiqLight
         public SslStream Client(TcpClient client, string expectedFingerprint)
         {
             if (!ValidFingerprint(expectedFingerprint)) throw new IOException("未取得对方设备证书，不能建立加密连接。");
-            SslStream stream = new SslStream(client.GetStream(), false, (sender, remote, chain, errors) => Matches(remote, expectedFingerprint));
+            bool certificateRejected=false;
+            SslStream stream = new SslStream(client.GetStream(), false, (sender, remote, chain, errors) => {bool accepted=Matches(remote, expectedFingerprint);if(!accepted)certificateRejected=true;return accepted;});
             try { using(var timeout=new System.Threading.Timer(_=>client.Close(),null,5000,System.Threading.Timeout.Infinite))stream.AuthenticateAsClient("Feiq", new X509CertificateCollection { certificate }, SslProtocols.Tls12, false); return stream; }
-            catch { stream.Dispose(); throw; }
+            catch { stream.Dispose();if(certificateRejected)throw new TrustException("设备证书无效或指纹不一致。");throw; }
         }
         public SslStream Server(TcpClient client, bool requireClientCertificate)
         {

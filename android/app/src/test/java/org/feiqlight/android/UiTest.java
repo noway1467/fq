@@ -24,6 +24,31 @@ import static org.robolectric.Shadows.shadowOf;
 @Config(sdk=35, qualifiers="w393dp-h852dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public final class UiTest {
+    @Test @Config(qualifiers="w320dp-h640dp-xhdpi") public void ownAvatarOpensFullPageMenuAndSettingsWithoutHeaderTitle()throws Exception {
+        for(boolean dark:new boolean[]{false,true}){
+            Context context=RuntimeEnvironment.getApplication();context.getSharedPreferences("settings",0).edit().putBoolean("auto_connect",false).putBoolean("connection_enabled",false).putBoolean("dark_mode",dark).putBoolean("follow_system_theme",false).putString("avatar","builtin:5").commit();
+            ServiceController<ChatService> sc=Robolectric.buildService(ChatService.class).create();ChatService service=sc.get();
+            shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(new ComponentName(service,ChatService.class),service.onBind(new Intent()));
+            try(ActivityController<MainActivity> ac=Robolectric.buildActivity(MainActivity.class).setup()){
+                MainActivity activity=ac.get();settle(service);View root=(View)field(activity,"root");measure(root,640,1280,true);
+                TextView avatar=(TextView)field(activity,"ownAvatar");assertTrue(avatar.isShown());assertEquals("builtin:5",((AvatarDrawable)avatar.getBackground()).avatarValue());
+                assertEquals(View.GONE,((TextView)field(activity,"title")).getVisibility());assertEquals("0 人在线",((TextView)field(activity,"subtitle")).getText().toString());
+                assertTrue(avatar.getWidth()>=activity.dp(48));snapshotView(root,"home-avatar-"+dark);
+                avatar.performClick();Dialog menu=org.robolectric.shadows.ShadowDialog.getLatestDialog();assertEquals(-1,menu.getWindow().getAttributes().height);assertEquals(-1,menu.getWindow().getAttributes().width);
+                View decor=menu.getWindow().getDecorView();measure(decor,640,1280,true);
+                assertTrue("菜单必须保留设置入口",descendants(decor).stream().anyMatch(view->view instanceof Button&&"设置".contentEquals(((Button)view).getText())));
+                List<String> labels=new ArrayList<>();for(View view:descendants(decor))if(view instanceof Button)labels.add(((Button)view).getText().toString());
+                assertEquals(labels.indexOf("设置")+1,labels.indexOf("关于"));assertEquals(labels.indexOf("关于")+1,labels.indexOf("检查更新"));
+                View portrait=descendants(decor).stream().filter(view->"个人头像，打开设置".contentEquals(view.getContentDescription()==null?"":view.getContentDescription())).findFirst().orElseThrow();
+                assertTrue(portrait.getHeight()>=activity.dp(100));assertEquals(((View)portrait.getParent()).getWidth()/2,portrait.getLeft()+portrait.getWidth()/2,1);snapshotView(decor,"menu-avatar-"+dark);
+                portrait.performClick();assertFalse(menu.isShowing());Dialog settings=org.robolectric.shadows.ShadowDialog.getLatestDialog();assertTrue(settings.isShowing());assertEquals(-1,settings.getWindow().getAttributes().height);
+                View settingsRoot=settings.getWindow().getDecorView();measure(settingsRoot,640,1280,true);View panel=settingsRoot.findViewWithTag("settings-full-page");assertNotNull(panel);assertTrue(panel.getHeight()>=activity.dp(600));
+                assertFalse("首次打开不应创建外观预览",descendants(settingsRoot).stream().anyMatch(view->view instanceof TextView&&"今天也保持联系".contentEquals(((TextView)view).getText())));
+                clickDialogButton("文件");snapshotView(settingsRoot,"settings-full-page-"+dark);descendants(settingsRoot).stream().filter(view->"关闭设置".contentEquals(view.getContentDescription()==null?"":view.getContentDescription())).findFirst().orElseThrow().performClick();
+                context.getSharedPreferences("settings",0).edit().putString("avatar","builtin:8").commit();activity.changed();assertEquals("builtin:8",((AvatarDrawable)avatar.getBackground()).avatarValue());
+            }finally{sc.destroy();}
+        }
+    }
     @Test public void shizukuPanelShowsPermissionStateAndKeepsSwitchAcrossReopen()throws Exception {
         ServiceController<ChatService> sc=Robolectric.buildService(ChatService.class).create();ChatService service=sc.get();
         shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(new ComponentName(service,ChatService.class),service.onBind(new Intent()));

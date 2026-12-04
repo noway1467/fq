@@ -45,6 +45,20 @@ namespace FeiqLight
             return new SavedConversation{ConversationId=contact.id,DeviceId=Protocol.NormalizeStoredDeviceId(contact.deviceId),Avatar=Protocol.NormalizeAvatar(contact.avatar),Nickname=contact.name,Note=contact.note,
                 Endpoint=AppSettings.ParseKnownPeer(contact.endpoint)==null?"127.0.0.1:2425":contact.endpoint,Login=contact.login??"history",Host=contact.host??"",Group=contact.group??"",Hidden=false};
         }
+        internal static Bundle Associate(Contact source,Contact target) {
+            var copy=new JavaScriptSerializer{MaxJsonLength=MaxPlainBytes};
+            Contact linked=copy.Deserialize<Contact>(copy.Serialize(source));
+            foreach(Entry message in linked.messages){
+                message.packet=AssociatedPacket(source.id,message.packet,message.outgoing);
+                if(message.replyPacket>0)message.replyPacket=AssociatedPacket(source.id,message.replyPacket,message.replyOutgoing);
+            }
+            linked.id=target.id;linked.deviceId=target.deviceId;linked.endpoint=target.endpoint;linked.login=target.login;linked.host=target.host;linked.name=target.name;linked.note=target.note;linked.avatar=target.avatar;linked.group=target.group;
+            return new Bundle{contacts=new[]{linked}};
+        }
+        private static long AssociatedPacket(string peer,long packet,bool outgoing) {
+            byte[] hash;using(var sha=SHA256.Create())hash=sha.ComputeHash(Encoding.UTF8.GetBytes("FeiQ history association 1\n"+peer+"\n"+packet.ToString(System.Globalization.CultureInfo.InvariantCulture)+"\n"+(outgoing?"1":"0")));
+            long value=0;for(int index=0;index<7;index++)value=(value<<8)|hash[index];return (1L<<60)|value;
+        }
         internal static void Validate(Bundle bundle) {
             if(bundle==null||bundle.format!=1||bundle.contacts==null||bundle.contacts.Length>2000)throw new IOException("备份格式或联系人数量无效。");
             var contacts=new HashSet<string>();int total=0;

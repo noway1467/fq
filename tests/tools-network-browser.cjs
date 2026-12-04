@@ -57,7 +57,7 @@ server.on('connection', socket => { sockets.add(socket); socket.on('close', () =
         }
         await page.waitForFunction(() => !document.querySelector('#status').hidden && document.querySelector('#status').classList.contains('error'), null, {timeout:13000});
         if (scenario !== 'list') assert.equal(await page.locator('#remote').isVisible(),false);
-        else assert.equal(await page.locator('#refresh').isEnabled(),true);
+        else assert.equal(await page.locator('#breadcrumbs button').last().isEnabled(),true);
         assert.equal(errors.length,0,errors.join('\n'));
         results.push({scenario,passed:true});
       } catch (error) { results.push({scenario,passed:false,error:error.message}); }

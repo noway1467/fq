@@ -28,6 +28,19 @@ import static org.robolectric.Shadows.shadowOf;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=35)
 public final class SettingsValidationTest {
+    @Test @Config(shadows=CollaborationTest.FailingCommitEditor.class)
+    public void failedSaveRestoresAutomaticSwitchesAndUntouchedSettings()throws Exception {
+        Context context=RuntimeEnvironment.getApplication();SharedPreferences prefs=context.getSharedPreferences("settings",0);
+        prefs.edit().putBoolean("auto_connect",false).putBoolean("connection_enabled",false).putBoolean(ReceivedStorage.AUTO,false).putBoolean(ReceivedStorage.AUTO_RETRY,false).putString("name","旧昵称").putString("unrelated","保留").commit();
+        ServiceController<ChatService> service=Robolectric.buildService(ChatService.class).create();shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(new ComponentName(context,ChatService.class),service.get().onBind(new Intent()));
+        try(ActivityController<MainActivity> activity=Robolectric.buildActivity(MainActivity.class).setup()){
+            Method settings=MainActivity.class.getDeclaredMethod("settings");settings.setAccessible(true);settings.invoke(activity.get());Dialog dialog=ShadowDialog.getLatestDialog();View decor=dialog.getWindow().getDecorView();decor.findViewWithTag("settings-tab:2").performClick();
+            for(View view:views(decor))if(view instanceof android.widget.Switch&&("自动接收文件".contentEquals(view.getContentDescription())||"自动重试收发".contentEquals(view.getContentDescription())))((android.widget.Switch)view).setChecked(true);
+            Button save=(Button)views(decor).stream().filter(view->view instanceof Button&&"保存".contentEquals(((Button)view).getText())).findFirst().orElseThrow();
+            CollaborationTest.FailingCommitEditor.failures=2;save.performClick();assertTrue(dialog.isShowing());assertFalse(new ReceivedStorage(context).automatic());assertFalse(new ReceivedStorage(context).autoRetry());assertEquals("保留",prefs.getString("unrelated",""));assertEquals("旧昵称",prefs.getString("name",""));
+            CollaborationTest.FailingCommitEditor.failures=0;save.performClick();assertFalse(dialog.isShowing());assertTrue(new ReceivedStorage(context).automatic());assertTrue(new ReceivedStorage(context).autoRetry());
+        }finally{CollaborationTest.FailingCommitEditor.failures=0;service.destroy();}
+    }
     @Test public void invalidConcurrencySelectsItsOwnPageAndKeepsOtherFieldsClear() throws Exception {
         Context context=RuntimeEnvironment.getApplication();
         SharedPreferences prefs=context.getSharedPreferences("settings",0);
@@ -41,6 +54,7 @@ public final class SettingsValidationTest {
             try {
                 Method settings=MainActivity.class.getDeclaredMethod("settings");settings.setAccessible(true);settings.invoke(activity.get());
                 dialog=ShadowDialog.getLatestDialog();View decor=dialog.getWindow().getDecorView();
+                decor.findViewWithTag("settings-tab:2").performClick();
                 EditText limit=(EditText)views(decor).stream().filter(view->"同时接收文件数（1–6）".contentEquals(view.getContentDescription()==null?"":view.getContentDescription())).findFirst().orElseThrow();
                 Button save=(Button)views(decor).stream().filter(view->view instanceof Button&&"保存".contentEquals(((Button)view).getText())).findFirst().orElseThrow();
                 for(String invalid:new String[]{"0","7","abc"}) {

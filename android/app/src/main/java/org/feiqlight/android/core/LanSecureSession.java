@@ -183,7 +183,7 @@ final class LanSecureSession {
             if(e instanceof UncheckedIOException&&item.canceled)return;
             item.directFailed=true;
             if(item.delivered||item.canceled)return;
-            if(e instanceof SecureIdentity.TrustException||e instanceof javax.net.ssl.SSLException){
+            if(e instanceof SecureIdentity.TrustException){
                 synchronized(node.gate){
                     if(item.canceled||item.delivered||node.pending.get(item.message.number)!=item)return;
                     node.pending.remove(item.message.number);item.message.state="身份核对未通过，未确认送达";
@@ -428,7 +428,7 @@ final class LanSecureSession {
         if(scanned){byte[] flag="FQPAIR=1\0".getBytes(java.nio.charset.StandardCharsets.US_ASCII);byte[] marked=java.util.Arrays.copyOf(outgoing,outgoing.length+flag.length);System.arraycopy(flag,0,marked,outgoing.length,flag.length);outgoing=marked;}
         socket.setSoTimeout(45000);SecureIdentity.writeFrame(socket.getOutputStream(),outgoing);
         RequestInput hello=new RequestInput(socket);hello.begin(5000);Protocol.Packet remote=Protocol.parse(SecureIdentity.readFrame(hello,Protocol.HELLO_FRAME_BYTES));
-        if(remote==null||!id.equals(remote.deviceId)||!fingerprint.equals(remote.fingerprint))throw new IOException("对方设备身份与所选联系人不一致");
+        if(remote==null||!id.equals(remote.deviceId)||!fingerprint.equals(remote.fingerprint))throw new SecureIdentity.TrustException("对方设备身份与所选联系人不一致");
         boolean accepted=scanned||(requireTrust||sync&&!hasPendingFor(id,fingerprint)?node.security.isTrusted(id,fingerprint):node.security.ensureTrusted(id,fingerprint,name));SecureIdentity.writeText(socket.getOutputStream(),accepted?"YES":"NO");
         RequestInput response=new RequestInput(socket);
         response.begin(45000);

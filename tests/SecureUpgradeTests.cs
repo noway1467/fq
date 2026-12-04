@@ -107,16 +107,18 @@ namespace FeiqLight.Tests
                     pa=Find(a,b);b.MessageReceived+=m=>incoming=m;a.VerifyPeer(pa);pin=a.Security.Fingerprint;
                     Check(a.Security.IsTrusted(bid,b.Security.Fingerprint)&&b.Security.IsTrusted(aid,pin),"信任未保存");
                     Peer wrong=new Peer{DeviceId=bid,Endpoint=pa.Endpoint,Fingerprint=new string('f',64),Login=pa.Login};bool rejected=false;try{a.VerifyPeer(wrong);}catch(Exception){rejected=true;}Check(rejected,"接受错误证书");
-                    outgoing=a.SendMessage(pa,"TLS 文件",new[]{source});Wait(()=>incoming!=null&&outgoing.State=="已送达","安全消息未送达");Check(incoming.Files[0].Sha256==SecureIdentity.Hash(content),"哈希缺失");
+                    outgoing=a.SendMessage(pa,"TLS 文件",new[]{source,source});Wait(()=>incoming!=null&&outgoing.State=="已送达","安全消息未送达");Check(incoming.Files[0].Sha256==SecureIdentity.Hash(content),"哈希缺失");
                 }
                 using(LanService a=Node(aRoot,aPort,aid))using(LanService b=Node(bRoot,bPort,bid)){
                     Check(a.Security.Fingerprint==pin,"重启改变身份");Peer peer=Find(b,a);a.Security.ConfirmPeer=(name,code)=>{throw new Exception("已信任设备重复配对");};b.Security.ConfirmPeer=(name,code)=>{throw new Exception("已信任设备重复配对");};
                     string destination=Path.Combine(root,"resumed.bin");Attachment file=incoming.Files[0];File.WriteAllBytes(LanService.PartialPath(peer,incoming.Record.Packet,file,destination),content.Take(123456).ToArray());
                     b.ReceiveFileAsync(peer,incoming.Record.Packet,file,destination,null,CancellationToken.None).GetAwaiter().GetResult();Check(File.ReadAllBytes(destination).SequenceEqual(content),"重启续传内容不一致");
                     string bad=Path.Combine(root,"corrupt.bin");File.WriteAllBytes(LanService.PartialPath(peer,incoming.Record.Packet,file,bad),new byte[123456]);bool rejected=false;try{b.ReceiveFileAsync(peer,incoming.Record.Packet,file,bad,null,CancellationToken.None).GetAwaiter().GetResult();}catch(IOException){rejected=true;}Check(rejected&&!File.Exists(bad),"哈希错误仍提交文件");
-                    b.RejectFiles(peer,incoming.Record.Packet);Wait(()=>a.OutgoingRecord(pa.Id,incoming.Record.Packet)==null,"拒绝未撤销邀请");
+                    Check(a.CanCancelOutgoingFile(pa.Id,incoming.Record.Packet,1),"未接收的第二件附件授权缺失");
+                    b.RejectFiles(peer,incoming.Record.Packet);Wait(()=>!a.CanCancelOutgoingFile(pa.Id,incoming.Record.Packet,1),"拒绝未撤销未完成附件");
+                    Check(a.CompletedOutgoingRecords().Any(record=>record.Packet==incoming.Record.Packet),"迟到拒收覆盖了保存确认");
                 }
-                using(LanService a=Node(aRoot,aPort,aid))Check(a.OutgoingRecord(pa.Id,incoming.Record.Packet)==null,"重启复活拒绝邀请");
+                using(LanService a=Node(aRoot,aPort,aid))Check(!a.CanCancelOutgoingFile(pa.Id,incoming.Record.Packet,1)&&a.CompletedOutgoingRecords().Any(record=>record.Packet==incoming.Record.Packet),"重启未区分已保存与已拒收附件");
             });
             Run("无指纹设备仍可发现但不能发送明文",()=>{using(LanService secure=Node(Path.Combine(root,"secure"),Port(),"cccccccccccccccccccccccccccccccc"))using(LanService legacy=new LanService(new AppSettings(),Port(),true,"legacy")){
                 legacy.Start();Peer peer=Find(secure,legacy);Check(peer.Fingerprint==null,"模拟旧设备意外具有指纹");

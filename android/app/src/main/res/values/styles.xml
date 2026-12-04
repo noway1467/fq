@@ -10,4 +10,8 @@
         <item name="android:windowBackground">#FFFFFF</item>
     </style>
     <style name="AppTheme" parent="BaseAppTheme" />
+    <style name="SidePageAnimation">
+        <item name="android:windowEnterAnimation">@anim/side_page_enter</item>
+        <item name="android:windowExitAnimation">@anim/side_page_exit</item>
+    </style>
 </resources>

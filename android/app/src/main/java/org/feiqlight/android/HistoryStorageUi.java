@@ -40,11 +40,40 @@ final class HistoryStorageUi {
         importButton.setOnClickListener(v->launch(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),IMPORT));
     }
     private void launch(Intent intent,int request){if(busy){host.error("正在处理聊天记录，请稍候");return;}try{host.startActivityForResult(intent,request);}catch(ActivityNotFoundException error){result("系统没有可用的文件选择器");}}
+    void associate(ChatStore.Conversation target) {
+        ChatService service=host.service;
+        if(service==null||service.node==null||!service.node.isPeerTrusted(target.peer)){host.error("请先向当前设备发送一条消息，在两端核对身份后再关联旧会话");return;}
+        load(()->{try(ChatStore reader=new ChatStore(host)){return reader.backupConversations();}},contacts->{
+            Set<String> online=new HashSet<>();for(ChatStore.Conversation item:service.conversations())if(item.peer.online)online.add(item.peer.id());
+            LinearLayout choices=host.column();Dialog picker=host.sheet("选择旧会话",choices,null,null);
+            int count=0;
+            for(ChatStore.Conversation old:contacts){
+                if(old.peer.id().equals(target.peer.id())||online.contains(old.peer.id()))continue;
+                Button choose=host.button(old.displayName(),false);LinearLayout.LayoutParams slot=new LinearLayout.LayoutParams(-1,-2);slot.topMargin=count==0?0:host.dp(8);choices.addView(choose,slot);count++;
+                choose.setOnClickListener(view->{
+                    picker.dismiss();LinearLayout content=host.column();content.addView(host.text("将「"+old.displayName()+"」的历史合并到「"+target.displayName()+"」。旧会话保留，附件文件仍从旧会话打开；旧信任和传输任务不会迁移。",14,host.INK),new LinearLayout.LayoutParams(-1,-2));
+                    host.sheet("关联旧会话",content,"关联并合并",confirm->{
+                        if(busy)return;confirm.dismiss();busy=true;
+                        service.queue(()->{try{
+                            if(service.node==null||!service.node.isPeerTrusted(target.peer)||service.node.peers().stream().anyMatch(peer->peer.id().equals(old.peer.id())&&peer.online))throw new IOException("设备状态已变化，请重新选择并核对身份");
+                            int added=HistoryArchive.associate(service.store,old.peer.id(),target);service.publish();service.historyMirror.changed();
+                            service.main.post(()->{busy=false;if(current(service))result(added==0?"旧会话已关联，没有新增记录":"已合并 "+added+" 条记录");});
+                        }catch(Exception error){service.main.post(()->{busy=false;if(current(service))result("关联未完成："+error.getMessage());});}});
+                    });
+                });
+            }
+            if(count==0){picker.dismiss();host.error("没有可关联的离线会话");}
+        });
+    }
     private <T> void load(java.util.concurrent.Callable<T> action,Consumer<T> ready) {
         ChatService source=host.service;if(source==null||busy)return;busy=true;if(status!=null)status.setText("正在处理…");
         try{source.archive.execute(()->{try{T value=action.call();source.main.post(()->{busy=false;if(current(source))ready.accept(value);});}catch(Exception error){source.main.post(()->{busy=false;if(current(source))result("操作未完成："+error.getMessage());});}});}catch(java.util.concurrent.RejectedExecutionException stopped){busy=false;result("服务已停止，请重新打开聊天记录管理");}
     }
     void select(JSONArray contacts,boolean importing,Consumer<Set<String>> accept) {
+        if(importing){
+            try{JSONArray filtered=HistoryArchive.contactsWithMessages(contacts);if(filtered.length()==0){result("备份中没有可导入的聊天记录");return;}if(filtered.length()!=contacts.length()){select(filtered,true,accept);return;}}
+            catch(JSONException error){result("备份联系人无效");return;}
+        }
         LinearLayout box=host.column();TextView count=host.text("",13,host.MUTED);box.addView(count);
         LinearLayout tools=host.row();Button all=host.button("全选",false),none=host.button("全不选",false);tools.addView(all);LinearLayout.LayoutParams gap=new LinearLayout.LayoutParams(-2,-2);gap.leftMargin=host.dp(8);tools.addView(none,gap);box.addView(tools);
         ListView rows=new ListView(host);rows.setDividerHeight(0);box.addView(rows,new LinearLayout.LayoutParams(-1,host.dp(Math.min(360,Math.max(64,contacts.length()*64)))));
@@ -75,10 +104,10 @@ final class HistoryStorageUi {
         Uri uri=data.getData();ChatService source=host.service;if(source==null){host.error("服务已断开，请重新操作");return true;}
         if(request==DIRECTORY){busy=true;source.historyMirror.migrate(uri,data.getFlags(),text->{busy=false;if(current(source)){if(location!=null)location.setText(source.historyMirror.location().isEmpty()?"应用内保存":Uri.decode(source.historyMirror.location()));result(text);}});return true;}
         if(request==EXPORT){if(exportIds==null){result("联系人选择已失效，请重新导出");return true;}Set<String> selected=new HashSet<>(exportIds);exportIds=null;
-            load(()->{byte[] bytes;try(ChatStore store=new ChatStore(host)){bytes=HistoryArchive.encode(HistoryArchive.export(store,selected));}try(OutputStream output=host.getContentResolver().openOutputStream(uri,"wt")){if(output==null)throw new IOException("无法创建备份文件");output.write(bytes);output.flush();}return bytes.length;},length->result("已导出 "+selected.size()+" 个联系人 · "+length+" 字节"));return true;
+            load(()->{byte[] bytes;try(ChatStore store=new ChatStore(host)){JSONObject bundle=HistoryArchive.export(store,selected);if(HistoryArchive.contactsWithMessages(bundle.getJSONArray("contacts")).length()==0)throw new IOException("所选联系人没有可导出的聊天记录");bytes=HistoryArchive.encode(bundle);}try(OutputStream output=host.getContentResolver().openOutputStream(uri,"wt")){if(output==null)throw new IOException("无法创建备份文件");output.write(bytes);output.flush();}return bytes.length;},length->result("已导出 "+selected.size()+" 个联系人 · "+length+" 字节"));return true;
         }
         load(()->{try(InputStream input=host.getContentResolver().openInputStream(uri)){return HistoryArchive.decode(HistoryCipher.read(input));}},bundle->{try{select(bundle.getJSONArray("contacts"),true,selected->{
-            busy=true;if(status!=null)status.setText("正在合并记录…");source.queue(()->{try{int added=HistoryArchive.importSelected(source.store,bundle,selected);source.publish();source.historyMirror.changed();source.main.post(()->{busy=false;if(current(source))result("已导入 "+added+" 条记录，重复或已删除记录已跳过");});}catch(Exception error){source.main.post(()->{busy=false;if(current(source))result("导入未完成："+error.getMessage());});}});
+            busy=true;if(status!=null)status.setText("正在合并记录…");source.queue(()->{try{int added=HistoryArchive.importSelected(source.store,bundle,selected);source.publish();source.historyMirror.changed();source.main.post(()->{busy=false;if(current(source))result(added==0?"没有新增记录，重复或已删除的记录已跳过":"已导入 "+added+" 条记录，重复或已删除记录已跳过");});}catch(Exception error){source.main.post(()->{busy=false;if(current(source))result("导入未完成："+error.getMessage());});}});
         });}catch(JSONException invalid){result("备份联系人无效");}});return true;
     }
 }

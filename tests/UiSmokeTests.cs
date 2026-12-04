@@ -156,6 +156,25 @@ namespace FeiqLight.Tests
         private static void Check(bool value, string error) { if (!value) throw new Exception(error); }
         private static void AutoRetryRegression(string directory)
         {
+            var updateJson=new System.Web.Script.Serialization.JavaScriptSerializer();
+            string update=updateJson.Serialize(new {tag_name="v0.10.0",html_url=AboutDialog.RepositoryUrl+"/releases/tag/v0.10.0",draft=false,prerelease=false});
+            Check(UpdateChecker.Parse(update).Version>new Version("0.9.9"),"更新版本被按字符串比较");
+            foreach(string invalid in new[]{update.Replace("v0.10.0","future"),update.Replace("\"draft\":false","\"draft\":true"),update.Replace(AboutDialog.RepositoryUrl,"https://example.com"),"{}"}){
+                bool rejected=false;try{UpdateChecker.Parse(invalid);}catch(IOException){rejected=true;}Check(rejected,"更新检查接受非法版本/地址/草稿");
+            }
+            using(var security=new SecureIdentity(Path.Combine(directory,"tls-classification")))
+            using(var other=new SecureIdentity(Path.Combine(directory,"tls-other")))
+            {
+                var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();
+                try {
+                    Task closed=Task.Run(()=>{using(TcpClient accepted=listener.AcceptTcpClient())accepted.GetStream().ReadByte();});
+                    using(var client=new TcpClient()){client.Connect((IPEndPoint)listener.LocalEndpoint);bool interrupted=false;try{security.Client(client,other.Fingerprint);}catch(Exception error){Check(!(error is SecureIdentity.TrustException),"断流被误判为身份拒绝");interrupted=true;}Check(interrupted,"断流握手竟然成功");}
+                    Check(closed.Wait(8000),"断流夹具未结束");
+                    Task rejected=Task.Run(()=>{using(TcpClient accepted=listener.AcceptTcpClient())try{using(var tls=other.Server(accepted,true)){} }catch(IOException){}catch(System.Security.Authentication.AuthenticationException){} });
+                    using(var client=new TcpClient()){client.Connect((IPEndPoint)listener.LocalEndpoint);bool blocked=false;try{security.Client(client,new string('0',64));}catch(SecureIdentity.TrustException){blocked=true;}Check(blocked,"证书不匹配未被归为身份拒绝");}
+                    Check(rejected.Wait(8000),"拒绝证书夹具未结束");
+                }finally{listener.Stop();}
+            }
             var store = new LocalStore(Path.Combine(directory, "auto-retry"));
             AppSettings settings = store.LoadSettings();Check(!settings.AutoRetryTransfers,"旧配置默认开启自动重试");
             settings.AutoRetryTransfers=true;settings.AutoReceiveFiles=false;settings.Notifications=false;settings.CloseToTray=false;settings.ReceiveFolder=Path.Combine(store.Root,"received");store.SaveSettings(settings);
@@ -182,11 +201,29 @@ namespace FeiqLight.Tests
                     main.Show();main.NetworkStarted();
                     Pump(()=>store.AttachmentHistory(remote.Id).Any(r=>!r.Outgoing&&r.Packet==record.Packet&&r.Transfers[0].Status=="已保存"),"未打开会话未自动续传");
                     try { Pump(()=>store.History(remote.Id,20).Any(r=>r.Outgoing&&r.Packet==outgoing.Packet&&r.State=="已送达"),"原消息号自动重发未送达"); }
-                    catch(Exception failure) { var tried=(Dictionary<string,string>)typeof(MainForm).GetField("autoRetriedSends",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(main);throw new Exception("重发诊断：历史="+String.Join(";",store.History(remote.Id,20).Where(r=>r.Outgoing).Select(r=>r.State))+"，尝试="+tried.Count+"，pending="+a.PendingMessageCount,failure); }
+                    catch(Exception failure) { var tried=(System.Collections.IDictionary)typeof(MainForm).GetField("autoRetriedSends",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(main);throw new Exception("重发诊断：历史="+String.Join(";",store.History(remote.Id,20).Where(r=>r.Outgoing).Select(r=>r.State))+"，尝试="+tried.Count+"，pending="+a.PendingMessageCount,failure); }
                     Check(File.ReadAllBytes(destination).SequenceEqual(content)&&!File.Exists(part),"断点续传内容不一致");
                     Check(store.History(remote.Id,20).Count(r=>r.Outgoing&&r.Packet==outgoing.Packet)==1,"自动重发新增了气泡");
                     Check(store.AttachmentHistory(remote.Id).Single(r=>r.Packet==fresh.Packet).Transfers[0].Status.StartsWith("待接收"),"新邀请被自动下载");
-                    var table=(Dictionary<string,string>)typeof(MainForm).GetField("autoRetriedSends",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(main);int attempts=table.Count;main.TriggerAutoRetry();Application.DoEvents();Check(table.Count==attempts,"同代次重复入队");
+                    var table=(System.Collections.IDictionary)typeof(MainForm).GetField("autoRetriedSends",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(main);int attempts=table.Count;main.TriggerAutoRetry();Application.DoEvents();Check(table.Count==attempts,"同代次重复入队");
+                    // 设备已上线且恢复扫描已结束，失败通知才到达；不再制造一次上线事件。
+                    foreach(bool withFile in new[]{false,true}) {
+                        ChatRecord late=a.SendMessage(remote,"上线后才报告失败",withFile?new[]{source}:new string[0]);
+                        Pump(()=>late.State=="已送达","迟到失败基线未送达");
+                        late.State="未确认送达，请检查网络后重发";
+                        typeof(MainForm).GetMethod("OnDelivery",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(main,new object[]{late});
+                        Pump(()=>store.History(remote.Id,30).Any(r=>r.Packet==late.Packet&&r.State.Contains("未确认")),"失败没有落盘");
+                        Pump(()=>store.History(remote.Id,30).Any(r=>r.Packet==late.Packet&&r.State=="已送达"),"上线后迟到的消息/附件失败没有自动重试");
+                        Check(store.History(remote.Id,30).Count(r=>r.Packet==late.Packet)==1,"迟到失败重发新增气泡");
+                    }
+                    a.Settings.ConcurrentReceiveLimit=1;
+                    var occupied=new TaskCompletionSource<bool>();Task slot=main.Receives.Enqueue("retry-switch-blocker",()=>occupied.Task,true);bool manualDone=false;
+                    Task manualTask=main.Receives.Enqueue("retry-switch-manual",()=>{manualDone=true;return Task.FromResult(true);},true);
+                    var queued=new ChatRecord{PeerId=remote.Id,Packet=record.Packet+200,Time=DateTime.Now,Text="自动重试开关排队",Transfers=new[]{new FileTransferState{Id=0,Name="retry-switch.bin",Size=1,Sha256=attachment.Sha256,Status="接收失败 · 点击续传"}}};main.TrySave(queued);
+                    var chat=(ChatForm)typeof(MainForm).GetMethod("GetOrCreateChat",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(main,new object[]{remote});
+                    Check(chat.QueueAutoRetryTask(queued,0),"自动重试未排队");a.Settings.AutoRetryTransfers=false;occupied.SetResult(true);
+                    Pump(()=>slot.IsCompleted&&manualTask.IsCompleted&&manualDone&&queued.Transfers[0].Status=="连接已断开","关闭自动重试后仍执行或阻塞手动项");
+                    Check(queued.Transfers[0].Error==null,"关闭开关后仍开始了网络接收");queued.Transfers[0].Status="已暂停";main.TrySave(queued);a.Settings.AutoRetryTransfers=true;
                     using(var dialog=new SettingsDialog(a.Settings,store.Root,a.Port)){dialog.Show();Application.DoEvents();SettingsTab(dialog,"文件");var toggle=Find<ToggleSwitch>(dialog,"自动重试收发");Check(toggle.Checked,"设置没有回显自动重试");Button(dialog,"保存").PerformClick();Check(dialog.Value.AutoRetryTransfers,"保存其他设置丢失开关");}
                     main.ExitApplication();
                 }

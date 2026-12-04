@@ -19,6 +19,75 @@
   let shareTimer=0, shareRevision=null;
   let listPaging=false,directoryArchive=false,entryCheck=false,nextCursor=null,listTruncated=false,directoryId='';
   let searchTimer=0,listAbort=null;
+  let fileView='medium';
+  try { if(localStorage.getItem('feiq-share-view')==='list')fileView='list'; } catch (_) { /* 浏览器禁用存储时仍可切换视图。 */ }
+  const previewWaiting=new Map(),previewRunning=new Map();
+  let previewObserver=null;
+  function clearPreviews() {
+    if(previewObserver)previewObserver.disconnect();previewObserver=null;
+    previewWaiting.clear();
+    for(const cancel of previewRunning.values())cancel();
+    previewRunning.clear();
+  }
+  function loadPreviews() {
+    while(previewRunning.size<3&&previewWaiting.size){
+      const [container,item]=previewWaiting.entries().next().value;previewWaiting.delete(container);
+      if(!container.isConnected)continue;
+      const video=classifyItem(item).kind==='video',media=document.createElement(video?'video':'img');
+      let timer=0,finished=false;
+      const release=()=>{
+        clearTimeout(timer);media.onload=media.onerror=media.onloadeddata=media.onseeked=media.onloadedmetadata=null;
+        media.removeAttribute('src');if(video)media.load();
+      };
+      const finish=()=>{
+        if(finished)return;finished=true;release();previewRunning.delete(container);loadPreviews();
+      };
+      previewRunning.set(container,()=>{finished=true;release();});
+      const draw=()=>{
+        if(finished||!container.isConnected)return;
+        const width=video?media.videoWidth:media.naturalWidth,height=video?media.videoHeight:media.naturalHeight;
+        if(!width||!height)return;
+        try {
+          const canvas=document.createElement('canvas'),ratio=Math.min(192/width,128/height,1);
+          canvas.width=Math.max(1,Math.round(width*ratio));canvas.height=Math.max(1,Math.round(height*ratio));
+          canvas.getContext('2d').drawImage(media,0,0,canvas.width,canvas.height);
+          container.append(canvas);container.classList.add('has-preview');
+        } catch (_) { container.title='封面不可用，可打开或下载文件'; }
+        finish();
+      };
+      media.onerror=()=>{container.title='封面不可用，可打开或下载文件';finish();};
+      timer=setTimeout(finish,12000);
+      if(video){
+        media.muted=true;media.playsInline=true;media.preload='auto';
+        media.onloadedmetadata=()=>{if(Number.isFinite(media.duration)&&media.duration>0.2)media.currentTime=Math.min(1,media.duration/4);};
+        media.onseeked=draw;media.onloadeddata=()=>{if(!media.seeking)draw();};
+      }else {media.decoding='async';media.onload=draw;}
+      media.src=fileUrl(item.id,false);
+    }
+  }
+  function observePreview(container,item) {
+    if(!previewObserver)previewObserver=new IntersectionObserver(entries=>{
+      for(const entry of entries){
+        const target=entry.target;
+        if(entry.isIntersecting){if(!target.classList.contains('has-preview')&&!previewRunning.has(target))previewWaiting.set(target,target.previewItem);}
+        else {
+          previewWaiting.delete(target);
+          const cancel=previewRunning.get(target);if(cancel){cancel();previewRunning.delete(target);}
+          target.querySelectorAll('canvas').forEach(canvas=>{canvas.width=canvas.height=0;canvas.remove();});
+          target.classList.remove('has-preview');
+        }
+      }
+      loadPreviews();
+    },{rootMargin:'160px'});
+    container.previewItem=item;previewObserver.observe(container);
+  }
+  function setFileView(view) {
+    fileView=view;$('file-list').dataset.view=view;
+    $('view-list').setAttribute('aria-pressed',view==='list');$('view-medium').setAttribute('aria-pressed',view==='medium');
+    try { localStorage.setItem('feiq-share-view',view); } catch (_) { /* 当前页面保留选择。 */ }
+  }
+  $('view-list').onclick=()=>setFileView('list');$('view-medium').onclick=()=>setFileView('medium');
+  setFileView(fileView);
   const status = (text, error = false) => {
     const activeRemote=mode==='remote'&&Boolean(token);
     $('status').textContent=text;$('status').hidden=!text||activeRemote;$('status').classList.toggle('error',error);
@@ -91,6 +160,7 @@
     clearTimeout(shareTimer);shareRevision=null;
     clearTimeout(searchTimer);nextCursor=null;directoryId='';
     if(listAbort){listAbort.abort();listAbort=null;}
+    clearPreviews();$('file-list').replaceChildren();
     $('file-list').setAttribute('aria-busy','false');$('load-more').hidden=true;$('download-folder').hidden=true;
     frameFailures=0;
     if(frameAbort){frameAbort.abort();frameAbort=null;}
@@ -195,9 +265,9 @@
     const version = ++listing,selectedCursor=more?nextCursor:null;
     if(listAbort)listAbort.abort();
     const controller=new AbortController();listAbort=controller;
-    $('refresh').disabled=true;$('load-more').disabled=true;$('load-more').textContent='正在加载…';
+    $('load-more').disabled=true;$('load-more').textContent='正在加载…';
     $('file-list').setAttribute('aria-busy','true');
-    if(!more){items=[];nextCursor=null;listTruncated=false;$('file-list').textContent='正在加载目录…';$('count').textContent='正在加载';$('list-footer').hidden=true;$('download-folder').hidden=true;}
+    if(!more){clearPreviews();items=[];nextCursor=null;listTruncated=false;$('file-list').textContent='正在加载目录…';$('count').textContent='正在加载';$('list-footer').hidden=true;$('download-folder').hidden=true;}
     try {
       let url='/api/list?id='+encodeURIComponent(trail[trail.length-1].id);
       if(listPaging)url+='&limit=100&q='+encodeURIComponent($('search').value)+'&sort='+$('sort').value+'&order='+$('order').value+(selectedCursor?'&cursor='+encodeURIComponent(selectedCursor):'');
@@ -208,9 +278,9 @@
     } catch (error) { if (version === listing) {
       if(!reset&&((error.status===404&&trail.length>1)||(listPaging&&(error.status===409||error.status===410)))){trail=[{id:'',name:'共享文件夹'}];$('search').value='';await loadDirectory(false,true);return;}
       if(error.status===401||error.status===403){end(error.message,true);return;}
-      if(!more)$('file-list').textContent = '目录读取失败，可以返回上级或刷新重试。';status(error.message,true);breadcrumbs();
+      if(!more)$('file-list').textContent = '目录读取失败，可点击上方目录重新打开。';status(error.message,true);breadcrumbs();
     } }
-    finally { if (version === listing){$('refresh').disabled=false;$('load-more').disabled=false;$('load-more').textContent='加载更多';$('file-list').setAttribute('aria-busy','false');if(listAbort===controller)listAbort=null;} }
+    finally { if (version === listing){$('load-more').disabled=false;$('load-more').textContent='加载更多';$('file-list').setAttribute('aria-busy','false');if(listAbort===controller)listAbort=null;} }
   }
   function breadcrumbs() {
     $('breadcrumbs').replaceChildren();
@@ -306,7 +376,7 @@
     $('list-warning').textContent=listTruncated?'此目录结果不完整，搜索和排序仅覆盖已扫描内容。可进入子目录，或请对方共享更小的文件夹。':'';
     const folderDownload=$('download-folder');folderDownload.hidden=!directoryArchive||!directoryId;
     if(!folderDownload.hidden){folderDownload.href=fileUrl(directoryId,true,true);folderDownload.download=trail[trail.length-1].name+'.zip';}
-    $('file-list').replaceChildren();
+    clearPreviews();$('file-list').replaceChildren();
     if (!list.length) { const empty = document.createElement('p'); empty.className = 'empty'; empty.textContent = listTruncated?'已扫描内容中没有匹配的文件':filter?'没有匹配的文件':'这个文件夹是空的'; $('file-list').append(empty); }
     list.forEach(item => {
       const meta = classifyItem(item);
@@ -317,6 +387,7 @@
       }
       const kind = document.createElement('span'); kind.className = 'file-kind'; kind.dataset.kind = meta.kind; kind.title = meta.label; kind.setAttribute('aria-hidden', 'true');
       const icon = document.createElementNS('http://www.w3.org/2000/svg', 'svg'); icon.setAttribute('viewBox', '0 0 24 24'); icon.innerHTML = kindIcons[meta.kind] || kindIcons.file; kind.append(icon); row.append(kind);
+      if(meta.kind==='image'||meta.kind==='video')observePreview(kind,item);
       const detail = document.createElement('div'); detail.className = 'file-detail';
       const name = document.createElement('div'); name.className = 'file-name'; name.textContent = item.name; name.title = item.name;
       const info = document.createElement('div'); info.className = 'file-size';
@@ -327,6 +398,7 @@
         const open = document.createElement('button'); open.type = 'button'; open.className = 'btn-enter';
         open.textContent = '进入'; open.setAttribute('aria-label', '进入 ' + item.name);
         open.onclick = () => enterDirectory(item); actions.append(open);
+        const folderLink=document.createElement('button');folderLink.type='button';folderLink.className='file-open';folderLink.textContent=item.name;folderLink.onclick=()=>enterDirectory(item);name.replaceChildren(folderLink);
         if(directoryArchive){const download=document.createElement('a');download.className='btn-download';download.textContent='下载 ZIP';download.href=fileUrl(item.id,true,true);download.download=item.name+'.zip';download.setAttribute('aria-label','下载目录 '+item.name+' ZIP');actions.append(download);}
       }
       if(meta.media||meta.preview){
@@ -335,12 +407,13 @@
         actions.append(open);
         const fileLink=document.createElement('a');fileLink.className='file-open';fileLink.href=open.href;fileLink.target=open.target;fileLink.rel=open.rel;fileLink.textContent=item.name;
         name.replaceChildren(fileLink);
+        row.ondblclick=event=>{if(!event.target.closest('a,button'))fileLink.click();};
       }
       if (!item.dir) { const download = document.createElement('a'); download.className = 'btn-download'; download.textContent = '下载'; download.href = fileUrl(item.id, true); download.download = item.name; download.setAttribute('aria-label', '下载 ' + item.name); actions.append(download); }
       row.append(actions); $('file-list').append(row);
     });
   }
-  $('refresh').onclick=()=>loadDirectory();$('load-more').onclick=()=>loadDirectory(true);
+  $('load-more').onclick=()=>loadDirectory(true);
   $('sort').onchange=$('order').onchange=()=>{if(listPaging)loadDirectory();else renderFiles();};
   $('search').oninput=()=>{
     if(!listPaging){renderFiles();return;}

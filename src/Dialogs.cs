@@ -470,9 +470,9 @@ namespace FeiqLight
     public sealed class ForwardDialog : ModernWindow
     {
         public Peer Target { get; private set; }
-        public ForwardDialog(Peer[] peers, int attachments = 0)
+        public ForwardDialog(Peer[] peers, int attachments = 0, string title = null, string action = null)
         {
-            Text = attachments<0?"恢复已移除的联系人":attachments>0?"转发 "+attachments+" 个附件":"转发到"; ClientSize = new Size(432, 456); MinimumSize = new Size(368, 320); ResizeWindow = false; StartPosition = FormStartPosition.CenterParent;
+            Text = title ?? (attachments<0?"恢复已移除的联系人":attachments>0?"转发 "+attachments+" 个附件":"转发到"); ClientSize = new Size(432, 456); MinimumSize = new Size(368, 320); ResizeWindow = false; StartPosition = FormStartPosition.CenterParent;
             var list = new ModernListBox { Dock = DockStyle.Fill, BorderStyle = BorderStyle.None, Font = Theme.Body, BackColor = Theme.SurfaceContainerLow, ForeColor = Theme.Ink, IntegralHeight = false };
             foreach (Peer peer in peers) list.Items.Add(peer.DisplayName + "  ·  " + peer.Endpoint);
             list.DrawMode = DrawMode.OwnerDrawFixed; list.ItemHeight = 58;
@@ -493,7 +493,7 @@ namespace FeiqLight
                 TextRenderer.DrawText(e.Graphics, (peer.DuplicateName?"#"+peer.ConversationNumber+" · ":"")+peer.Endpoint, Theme.Small, new Rectangle(textLeft, e.Bounds.Top + (int)(30F * scale), textWidth, (int)(18 * scale)), Theme.Muted, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
                 if (!selected && e.Index < peers.Length - 1) { e.Graphics.SmoothingMode = SmoothingMode.Default; using (Pen sep = new Pen(Theme.OutlineVariant)) e.Graphics.DrawLine(sep, textLeft, e.Bounds.Bottom - 1, e.Bounds.Right - (int)(16F * scale), e.Bounds.Bottom - 1); }
             };
-            Button send = Theme.Button(attachments<0?"恢复会话":"确认转发", delegate { if (list.SelectedIndex >= 0) { Target = peers[list.SelectedIndex]; DialogResult = DialogResult.OK; } }, true);
+            Button send = Theme.Button(action ?? (attachments<0?"恢复会话":"确认转发"), delegate { if (list.SelectedIndex >= 0) { Target = peers[list.SelectedIndex]; DialogResult = DialogResult.OK; } }, true);
             Button cancel = Theme.Button("取消", delegate { DialogResult = DialogResult.Cancel; }, false);
             send.Enabled = false; list.SelectedIndexChanged += delegate { send.Enabled = list.SelectedIndex >= 0; };
             Panel frame = new Panel { Dock = DockStyle.Fill, Padding = new Padding(24, 4, 24, 14) };

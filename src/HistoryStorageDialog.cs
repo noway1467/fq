@@ -15,6 +15,7 @@ namespace FeiqLight
         private readonly HistoryBackup.Contact[] contacts;
         internal ISet<string> Selected {get{return new HashSet<string>(list.SelectedIndices.Cast<int>().Select(index=>contacts[index].id));}}
         internal HistoryContactsDialog(HistoryBackup.Contact[] contacts,bool importing) {
+            if(importing)contacts=contacts.Where(contact=>contact.messages.Length>0).ToArray();
             this.contacts=contacts;
             Text=importing?"导入聊天记录":"导出聊天记录";MinimumSize=Size.Empty;ResizeWindow=false;ClientSize=new Size(484,190+Math.Max(1,Math.Min(6,contacts.Length))*64);StartPosition=FormStartPosition.CenterParent;
             list.BackColor=Theme.SurfaceContainerLow;list.ForeColor=Theme.Ink;list.Font=Theme.Body;list.ItemHeight=64;
@@ -82,7 +83,7 @@ namespace FeiqLight
                     if(choose.ShowDialog(this)!=DialogResult.OK)return;ISet<string> selected=choose.Selected;
                     using(var picker=new SaveFileDialog{Filter="飞Q聊天备份 (*.fqh)|*.fqh",FileName="飞Q聊天记录-"+DateTime.Now.ToString("yyyyMMdd-HHmm")+".fqh",AddExtension=true,DefaultExt="fqh"}) {
                         if(picker.ShowDialog(this)!=DialogResult.OK)return;string target=picker.FileName;
-                        await run("正在压缩并加密…",async ()=>{byte[] bytes=await Task.Run(()=>HistoryBackup.Encode(store.ExportHistory(peers.Where(peer=>selected.Contains(peer.Id)))));await Task.Run(()=>SecureIdentity.AtomicBytes(target,bytes));status.Text="已导出 "+selected.Count+" 个联系人 · "+Theme.SizeText(bytes.Length);});
+                        await run("正在压缩并加密…",async ()=>{byte[] bytes=await Task.Run(()=>{HistoryBackup.Bundle bundle=store.ExportHistory(peers.Where(peer=>selected.Contains(peer.Id)));if(!bundle.contacts.Any(contact=>contact.messages.Length>0))throw new IOException("所选联系人没有可导出的聊天记录。");return HistoryBackup.Encode(bundle);});await Task.Run(()=>SecureIdentity.AtomicBytes(target,bytes));status.Text="已导出 "+selected.Count+" 个联系人 · "+Theme.SizeText(bytes.Length);});
                     }
                 }
             };
@@ -91,8 +92,9 @@ namespace FeiqLight
                     if(picker.ShowDialog(this)!=DialogResult.OK)return;string source=picker.FileName;
                     await run("正在校验备份…",async ()=>{
                         HistoryBackup.Bundle bundle=await Task.Run(()=>HistoryBackup.Decode(HistoryBackup.ReadFile(source)));
+                        if(!bundle.contacts.Any(contact=>contact.messages.Length>0)){status.Text="备份中没有可导入的聊天记录。";return;}
                         using(var choose=new HistoryContactsDialog(bundle.contacts,true)){if(choose.ShowDialog(this)!=DialogResult.OK){status.Text="已取消导入";return;}ISet<string> selected=choose.Selected;
-                            status.Text="正在合并记录…";int added=await Task.Run(()=>store.ImportHistory(bundle,selected));imported();path.Text=store.HistoryRoot;status.Text="已导入 "+added+" 条记录，重复或已删除记录已跳过。";
+                            status.Text="正在合并记录…";int added=await Task.Run(()=>store.ImportHistory(bundle,selected));imported();path.Text=store.HistoryRoot;status.Text=added==0?"没有新增记录，重复或已删除的记录已跳过。":"已导入 "+added+" 条记录，重复或已删除记录已跳过。";
                         }
                     });
                 }

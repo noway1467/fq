@@ -91,9 +91,16 @@ final class ReceiveScheduler {
     void drain() {
         if(service.stopped||service.disconnecting||!service.online()||waiting.isEmpty()) return;
         waiting.values().removeIf(r->service.incomingOfferCanceled(r.peer.id(),r.packet,r.file.id));
+        if(!service.storage.autoRetry())waiting.values().removeIf(request->{
+            if(!request.autoRetry)return false;
+            FileProgress progress=service.progress(request.peer.id(),request.packet,request.file.id,false);
+            service.fileProgress(request.peer.id(),request.packet,request.file.id,false,progress==null?0:progress.percent,"连接已断开",null);
+            return true;
+        });
         while(service.activeReceives.size()<service.concurrentReceiveLimit()) {
         ReceiveRequest next=waiting.values().stream().filter(r->{
             if(service.receivedFileOperations.contains(service.receivedFile(r.peer,r.packet,r.file)))return false;
+            if(r.autoRetry&&(!r.peer.online||!service.node.isPeerTrusted(r.peer)))return false;
             FileProgress p=service.progress(r.peer.id(),r.packet,r.file.id,false);
             return service.storage.automatic()||p!=null&&p.state.equals("排队中");
         }).findFirst().orElse(null);
@@ -130,10 +137,12 @@ final class ReceiveScheduler {
         if(before!=null&&wasStored(before.state))service.rememberReceivedBefore(receiveKey,true);
         if(service.activeReceives.size()>=service.concurrentReceiveLimit()) {
             if(service.activeReceives.containsKey(receiveKey))return;
-            if(waiting.size()>=SendFiles.limit(service.getSharedPreferences("settings",Context.MODE_PRIVATE),"pending_file_limit",10000)){service.showError("待接收文件已达设置上限，请处理已有任务或在设置中调大");return;}
+            if(!waiting.containsKey(target.getName())&&waiting.size()>=SendFiles.limit(service.getSharedPreferences("settings",Context.MODE_PRIVATE),"pending_file_limit",10000)){service.showError("待接收文件已达设置上限，请处理已有任务或在设置中调大");return;}
             // 排队进度也会写库；先读取旧终态，避免覆盖后丢失「曾保存」标记。
             if(before==null)service.queue(()->{ChatStore.TransferState saved=service.store.transfer(receiveKey);if(saved!=null&&wasStored(saved.state))service.rememberReceivedBefore(receiveKey,true);});
             ReceiveRequest queued=new ReceiveRequest(peer,packet,file);queued.autoRetry=autoRetry;
+            // 先移走旧条目，避免 putAll 把用户刚接管的手动来源覆盖回自动重试。
+            waiting.remove(target.getName());
             LinkedHashMap<String,ReceiveRequest> reordered=new LinkedHashMap<>();reordered.put(target.getName(),queued);reordered.putAll(waiting);waiting.clear();waiting.putAll(reordered);
             FileProgress previous=service.progress(peer.id(),packet,file.id,false);service.fileProgress(peer.id(),packet,file.id,false,previous==null?0:previous.percent,"排队中",null);return;
         }

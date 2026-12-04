@@ -11,6 +11,20 @@ import java.util.function.BooleanSupplier;
 import static org.junit.Assert.*;
 
 public final class NetworkRecoveryTest {
+    @Test public void tlsDisconnectIsRetryableButCertificateMismatchRemainsBlocked()throws Exception {
+        File root=Files.createTempDirectory("tls-retry-kind").toFile();
+        SecureIdentity local=new SecureIdentity(new File(root,"local")),remote=new SecureIdentity(new File(root,"remote"));
+        try(ServerSocket server=new ServerSocket(0,4,InetAddress.getLoopbackAddress())){
+            CompletableFuture<Void> dropped=CompletableFuture.runAsync(()->{try(Socket socket=server.accept()){socket.getInputStream().read();}catch(IOException error){throw new UncheckedIOException(error);}});
+            try(Socket socket=new Socket(InetAddress.getLoopbackAddress(),server.getLocalPort())){
+                try{local.client(socket,remote.fingerprint);fail("握手断流应失败");}catch(IOException error){assertFalse("握手断流不能伪装为身份拒绝",error instanceof SecureIdentity.TrustException);}
+            }dropped.get(8,TimeUnit.SECONDS);
+            CompletableFuture<Void> refused=CompletableFuture.runAsync(()->{try(Socket socket=server.accept()){try{remote.server(socket,true).close();}catch(IOException expected){}}catch(IOException error){throw new UncheckedIOException(error);}});
+            try(Socket socket=new Socket(InetAddress.getLoopbackAddress(),server.getLocalPort())){
+                try{local.client(socket,"0".repeat(64));fail("错证书必须拒绝");}catch(SecureIdentity.TrustException expected){}
+            }refused.get(8,TimeUnit.SECONDS);
+        }
+    }
     private static Object field(Object target,String name)throws Exception {
         Field f=target.getClass().getDeclaredField(name);f.setAccessible(true);return f.get(target);
     }

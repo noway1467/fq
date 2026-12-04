@@ -102,10 +102,13 @@ public final class SecureIdentity {
     synchronized void unregisterReverseListener(int port){reverseListeners.remove(port);}
     boolean acceptReverse(int port,Socket socket){java.util.function.Consumer<Socket> accept;synchronized(this){accept=reverseListeners.get(port);}if(accept==null)return false;accept.accept(socket);return true;}
     private void saveTrusted(Properties next)throws IOException{ByteArrayOutputStream bytes=new ByteArrayOutputStream();next.store(bytes,"Feiq trusted devices");atomic(new File(root,"trusted-devices.properties"),bytes.toByteArray());trusted.clear();trusted.putAll(next);}
-    private SSLContext context(String expected)throws GeneralSecurityException{
+    private SSLContext context(String expected,java.util.concurrent.atomic.AtomicBoolean certificateRejected)throws GeneralSecurityException{
         TrustManager trust=new X509TrustManager(){
             public X509Certificate[] getAcceptedIssuers(){return new X509Certificate[0];}
-            private void check(X509Certificate[] chain)throws CertificateException{if(chain==null||chain.length==0)throw new CertificateException("缺少设备证书");chain[0].checkValidity();if(expected!=null&&!expected.equals(hash(chain[0].getEncoded())))throw new CertificateException("设备证书指纹不一致");}
+            private void check(X509Certificate[] chain)throws CertificateException{
+                try{if(chain==null||chain.length==0)throw new CertificateException("缺少设备证书");chain[0].checkValidity();if(expected!=null&&!expected.equals(hash(chain[0].getEncoded())))throw new CertificateException("设备证书指纹不一致");}
+                catch(CertificateException error){if(certificateRejected!=null)certificateRejected.set(true);throw error;}
+            }
             public void checkClientTrusted(X509Certificate[] chain,String auth)throws CertificateException{check(chain);}
             public void checkServerTrusted(X509Certificate[] chain,String auth)throws CertificateException{check(chain);}
         };
@@ -113,11 +116,13 @@ public final class SecureIdentity {
     }
     public SSLSocket client(Socket socket,String expected)throws IOException{
         if(!validFingerprint(expected))throw new IOException("未取得对方设备证书，不能建立加密连接");
-        try{SSLSocket tls=(SSLSocket)context(expected).getSocketFactory().createSocket(socket,"Feiq",socket.getPort(),true);tls.setEnabledProtocols(new String[]{"TLSv1.2"});tls.setUseClientMode(true);handshake(tls);return tls;}
+        java.util.concurrent.atomic.AtomicBoolean certificateRejected=new java.util.concurrent.atomic.AtomicBoolean();
+        try{SSLSocket tls=(SSLSocket)context(expected,certificateRejected).getSocketFactory().createSocket(socket,"Feiq",socket.getPort(),true);tls.setEnabledProtocols(new String[]{"TLSv1.2"});tls.setUseClientMode(true);handshake(tls);return tls;}
+        catch(IOException error){if(certificateRejected.get())throw new TrustException("设备证书无效或指纹不一致");throw error;}
         catch(GeneralSecurityException e){throw new IOException("无法建立加密连接",e);}
     }
     public SSLSocket server(Socket socket,boolean requireClient)throws IOException{
-        try{SSLSocket tls=(SSLSocket)context(null).getSocketFactory().createSocket(socket,null,socket.getPort(),true);tls.setEnabledProtocols(new String[]{"TLSv1.2"});tls.setUseClientMode(false);tls.setNeedClientAuth(requireClient);handshake(tls);return tls;}
+        try{SSLSocket tls=(SSLSocket)context(null,null).getSocketFactory().createSocket(socket,null,socket.getPort(),true);tls.setEnabledProtocols(new String[]{"TLSv1.2"});tls.setUseClientMode(false);tls.setNeedClientAuth(requireClient);handshake(tls);return tls;}
         catch(GeneralSecurityException e){throw new IOException("无法建立加密连接",e);}
     }
     private static void handshake(SSLSocket socket)throws IOException{

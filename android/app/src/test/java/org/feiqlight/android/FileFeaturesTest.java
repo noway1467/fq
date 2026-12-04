@@ -32,6 +32,10 @@ import static org.robolectric.Shadows.shadowOf;
 @Config(sdk=35,qualifiers="w393dp-h852dp-xhdpi")
 @org.robolectric.annotation.ConscryptMode(org.robolectric.annotation.ConscryptMode.Mode.OFF)
 public final class FileFeaturesTest {
+    private static byte[] savedBytes(ChatService service,File file)throws IOException {
+        Uri saved=service.storage.saved(file);
+        try(InputStream input=saved==null?new FileInputStream(file):service.getContentResolver().openInputStream(saved)){assertNotNull(input);return input.readAllBytes();}
+    }
     @Test public void coldStartDoesNotDeleteEightDayOfferBeforeLoadingGrants()throws Exception {
         Context app=RuntimeEnvironment.getApplication();File batch=new File(app.getFilesDir(),"offers/old-batch");assertTrue(batch.mkdirs());
         File source=new File(batch,"pending.txt");Files.write(source.toPath(),new byte[]{1,2,3});long old=System.currentTimeMillis()-TimeUnit.DAYS.toMillis(8);
@@ -68,12 +72,12 @@ public final class FileFeaturesTest {
             io.submit(()->store.transfer(key,peer.id(),message.number,25,"接收失败 · 点击续传")).get(5,TimeUnit.SECONDS);
             service.scheduleAutoRetry();settle(service);assertFalse(local.exists());assertTrue(part.exists());
             service.getSharedPreferences("settings",0).edit().putBoolean(ReceivedStorage.AUTO_RETRY,true).commit();service.receiveSettingsChanged();
-            waitFor(service,()->local.isFile()&&!service.busy());assertArrayEquals(bytes,Files.readAllBytes(local.toPath()));assertFalse(part.exists());assertEquals("已保存",service.progress(peer.id(),message.number,0,false).state);
+            waitFor(service,()->service.storage.exists(local)&&!service.busy());assertArrayEquals(bytes,savedBytes(service,local));assertFalse(part.exists());assertEquals("已保存",service.progress(peer.id(),message.number,0,false).state);
             LanNode.Message fresh=sender.sendMessage(sender.peers().get(0),"新邀请仍需手动接收",Collections.singletonList(original));
-            waitFor(service,()->((Map<?,?>)uncheckedField(service,"waiting")).size()==1);service.scheduleAutoRetry();settle(service);assertFalse(service.receivedFile(peer,fresh.number,fresh.files.get(0)).exists());
+            waitFor(service,()->((Map<?,?>)uncheckedField(service,"waiting")).size()==1);service.scheduleAutoRetry();settle(service);assertFalse(service.storage.exists(service.receivedFile(peer,fresh.number,fresh.files.get(0))));
             for(String state:new String[]{"已暂停","已取消 · 点击重试","已拒绝","本机文件已删除"}) {
                 String freshKey=ChatService.fileKey(peer.id(),fresh.number,0,false);io.submit(()->store.transfer(freshKey,peer.id(),fresh.number,0,state)).get();
-                ((Map<?,?>)field(service,"fileProgress")).remove(freshKey);service.scheduleAutoRetry();settle(service);assertFalse(service.receivedFile(peer,fresh.number,fresh.files.get(0)).exists());
+                ((Map<?,?>)field(service,"fileProgress")).remove(freshKey);service.scheduleAutoRetry();settle(service);assertFalse(service.storage.exists(service.receivedFile(peer,fresh.number,fresh.files.get(0))));
             }
             LanNode.Message outbound=receiver.sendMessage(peer,"原号附件重发",Collections.singletonList(original));
             waitFor(service,()->store.findMessage(peer.id(),outbound.number,true)!=null&&store.findMessage(peer.id(),outbound.number,true).state.equals("已送达"));
@@ -450,11 +454,11 @@ public final class FileFeaturesTest {
             LanNode.Peer remote=receiver.peers().get(0); File one=source(service,"自动接收内容"), empty=source(service,"");
             LanNode.Message batch=sender.sendMessage(sender.peers().get(0),"后台批量",Arrays.asList(one,empty));
             File saved=service.receivedFile(remote,batch.number,batch.files.get(0)), zero=service.receivedFile(remote,batch.number,batch.files.get(1));
-            waitFor(service,()->saved.isFile()&&zero.isFile()&&!service.busy()); assertArrayEquals(Files.readAllBytes(one.toPath()),Files.readAllBytes(saved.toPath())); assertEquals(0,zero.length());
+            waitFor(service,()->service.storage.exists(saved)&&service.storage.exists(zero)&&!service.busy()); assertArrayEquals(Files.readAllBytes(one.toPath()),savedBytes(service,saved)); assertEquals(0,savedBytes(service,zero).length);
             service.getSharedPreferences("settings",0).edit().putBoolean(ReceivedStorage.AUTO,false).apply();
             LanNode.Message manual=sender.sendMessage(sender.peers().get(0),"等待确认",Collections.singletonList(one)); File pending=service.receivedFile(remote,manual.number,manual.files.get(0));
             waitFor(service,()->!((Map<?,?>)uncheckedField(service,"waiting")).isEmpty()); assertFalse(pending.exists());
-            service.getSharedPreferences("settings",0).edit().putBoolean(ReceivedStorage.AUTO,true).apply(); service.receiveSettingsChanged(); waitFor(service,()->pending.isFile()&&!service.busy());
+            service.getSharedPreferences("settings",0).edit().putBoolean(ReceivedStorage.AUTO,true).apply(); service.receiveSettingsChanged(); waitFor(service,()->service.storage.exists(pending)&&!service.busy());
             Docs docs=provider(service); ReceivedStorage storage=new ReceivedStorage(service); storage.choose(TREE,FLAGS); docs.deny=true;
             LanNode.Message failure=sender.sendMessage(sender.peers().get(0),"目录权限失效",Collections.singletonList(one)); File cached=service.receivedFile(remote,failure.number,failure.files.get(0));
             waitFor(service,()->cached.isFile()&&!service.busy()); assertNull(storage.saved(cached)); assertTrue(((Map<?,?>)field(service,"waiting")).isEmpty());
@@ -612,12 +616,12 @@ public final class FileFeaturesTest {
             File small=source(service,"完成附件"),large=new File(service.getFilesDir(),"large-cancel.bin");byte[] block=new byte[1024*1024];new Random(73).nextBytes(block);
             try(OutputStream output=new FileOutputStream(large)){for(int i=0;i<64;i++)output.write(block);}
             LanNode.Peer target=sender.peers().get(0),peer=receiver.peers().get(0);LanNode.Message sent=sender.sendMessage(target,"同批取消",Arrays.asList(small,large));
-            waitFor(service,()->((Map<?,?>)uncheckedField(service,"waiting")).size()==2);service.receive(peer,sent.number,sent.files.get(0));File saved=service.receivedFile(peer,sent.number,sent.files.get(0));waitFor(service,()->saved.isFile()&&!service.busy());
+            waitFor(service,()->((Map<?,?>)uncheckedField(service,"waiting")).size()==2);service.receive(peer,sent.number,sent.files.get(0));File saved=service.receivedFile(peer,sent.number,sent.files.get(0));waitFor(service,()->service.storage.exists(saved)&&!service.busy());
             service.receive(peer,sent.number,sent.files.get(1));File part=LanNode.partialFile(peer,sent.number,sent.files.get(1),service.receivedFile(peer,sent.number,sent.files.get(1)));
             waitFor(service,()->part.length()>0&&service.busy());assertTrue("必须在真实流仍活跃时取消",sender.hasActiveOutgoingTransfer(target.id(),sent.number));assertTrue(sender.cancelOutgoing(target.id(),sent.number,"已送达",true));
             waitFor(service,()->!service.busy()&&!part.exists()&&service.progress(peer.id(),sent.number,1,false)!=null&&service.progress(peer.id(),sent.number,1,false).state.equals("对方已取消发送"));
             LanNode.Message stored=((ChatStore)field(service,"store")).findMessage(peer.id(),sent.number,false);assertEquals("对方已取消发送",stored.state);assertEquals(1,stored.files.size());assertEquals(0,stored.files.get(0).id);
-            assertArrayEquals(Files.readAllBytes(small.toPath()),Files.readAllBytes(saved.toPath()));assertEquals("已保存",service.progress(peer.id(),sent.number,0,false).state);assertTrue(((Map<?,?>)field(service,"waiting")).isEmpty());
+            assertArrayEquals(Files.readAllBytes(small.toPath()),savedBytes(service,saved));assertEquals("已保存",service.progress(peer.id(),sent.number,0,false).state);assertTrue(((Map<?,?>)field(service,"waiting")).isEmpty());
             assertFalse("取消不应弹接收失败提示："+errors,errors.stream().anyMatch(text->text.contains("传输")||text.contains("中断")));
             settle(service);assertEquals("对方已取消发送",service.progress(peer.id(),sent.number,1,false).state);
         } finally {controller.destroy();}
@@ -652,6 +656,7 @@ public final class FileFeaturesTest {
             editor.requestFocus(); assertTrue(editor.isFocused()); editor.setText("复制文本"); editor.setSelection(0,2); assertTrue(editor.onTextContextMenuItem(android.R.id.copy)); assertEquals("复制",activity.getSystemService(ClipboardManager.class).getPrimaryClip().getItemAt(0).getText().toString());
             editor.requestFocus(); editor.setSelection(0,2); assertTrue(editor.onTextContextMenuItem(android.R.id.cut)); assertEquals("文本",editor.getText().toString()); editor.setSelection(0); assertTrue(editor.onTextContextMenuItem(android.R.id.pasteAsPlainText)); assertEquals("复制文本",editor.getText().toString()); editor.onTextContextMenuItem(android.R.id.selectAll); assertEquals(editor.length(),editor.getSelectionEnd()-editor.getSelectionStart());
             Method settings=MainActivity.class.getDeclaredMethod("settings"); settings.setAccessible(true); settings.invoke(activity); Dialog config=org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            config.getWindow().getDecorView().findViewWithTag("settings-tab:2").performClick();
             assertFalse(views(config.getWindow().getDecorView()).stream().anyMatch(v->v instanceof Switch&&"另存后清理应用内副本".contentEquals(((Switch)v).getText())));
             Switch automatic=(Switch)views(config.getWindow().getDecorView()).stream().filter(v->v instanceof Switch && "自动接收文件".contentEquals(v.getContentDescription())).findFirst().get(); assertTrue(automatic.isChecked()); automatic.setChecked(false);
             label(config,"选择保存文件夹").performClick(); var requested=shadowOf(activity).getNextStartedActivityForResult(); assertEquals(22,requested.requestCode); assertEquals(Intent.ACTION_OPEN_DOCUMENT_TREE,requested.intent.getAction()); assertEquals(FLAGS,requested.intent.getFlags()&FLAGS);

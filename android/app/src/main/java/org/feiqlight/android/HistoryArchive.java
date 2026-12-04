@@ -43,6 +43,11 @@ final class HistoryArchive {
         catch(JSONException error){throw new IOException("备份内容格式无效",error);}
     }
     static byte[] encode(JSONObject bundle)throws IOException {return HistoryCipher.encode(validate(bundle).toString().getBytes(StandardCharsets.UTF_8));}
+    static JSONArray contactsWithMessages(JSONArray contacts)throws JSONException {
+        JSONArray result=new JSONArray();
+        for(int i=0;i<contacts.length();i++){JSONObject contact=contacts.getJSONObject(i);if(contact.getJSONArray("messages").length()>0)result.put(contact);}
+        return result;
+    }
     static JSONObject export(ChatStore store,Set<String> selected)throws IOException {
         SQLiteDatabase db=store.getReadableDatabase();db.beginTransaction();
         try {
@@ -65,9 +70,14 @@ final class HistoryArchive {
         finally{db.endTransaction();}
     }
     static int importSelected(ChatStore store,JSONObject bundle,Set<String> selected)throws IOException {
-        validate(bundle);SQLiteDatabase db=store.getWritableDatabase();db.beginTransaction();int added=0;
+        validate(bundle);JSONArray contacts;
+        try{
+            contacts=contactsWithMessages(bundle.getJSONArray("contacts"));boolean any=false;
+            for(int i=0;i<contacts.length();i++)if(selected.contains(contacts.getJSONObject(i).getString("id")))any=true;
+            if(!any)throw new IOException("所选联系人没有可导入的聊天记录");
+        }catch(JSONException error){throw new IOException("备份联系人无效",error);}
+        SQLiteDatabase db=store.getWritableDatabase();db.beginTransaction();int added=0;
         try {
-            JSONArray contacts=bundle.getJSONArray("contacts");
             for(int i=0;i<contacts.length();i++) {
                 JSONObject contact=contacts.getJSONObject(i);String id=contact.getString("id");if(!selected.contains(id))continue;
                 LanNode.Peer peer=store.findPeer(id);
@@ -93,5 +103,32 @@ final class HistoryArchive {
             db.setTransactionSuccessful();return added;
         }catch(JSONException error){throw new IOException("备份内容无效，导入已回滚",error);}
         finally{db.endTransaction();}
+    }
+    static int associate(ChatStore store,String sourceId,ChatStore.Conversation target)throws IOException {
+        if(sourceId.equals(target.peer.id()))throw new IOException("请选择不同的旧会话");
+        SQLiteDatabase db=store.getWritableDatabase();db.beginTransaction();
+        try{
+            JSONArray contacts=export(store,Collections.singleton(sourceId)).getJSONArray("contacts");
+            if(contacts.length()!=1||contacts.getJSONObject(0).getJSONArray("messages").length()==0)throw new IOException("旧会话没有可合并的记录");
+            JSONArray messages=contacts.getJSONObject(0).getJSONArray("messages");
+            for(int i=0;i<messages.length();i++){
+                JSONObject entry=messages.getJSONObject(i);long packet=associatedPacket(sourceId,entry.getLong("packet"),entry.getBoolean("outgoing"));entry.put("packet",packet);
+                if(entry.optLong("replyPacket")>0)entry.put("replyPacket",associatedPacket(sourceId,entry.getLong("replyPacket"),entry.optBoolean("replyOutgoing")));
+                LanNode.Message existing=store.findMessage(target.peer.id(),packet,entry.getBoolean("outgoing"));
+                if(existing!=null){
+                    boolean same="已导入记录".equals(existing.state)&&existing.text.equals(entry.getString("text"))&&existing.time==entry.getLong("time")&&existing.replyPacket==entry.optLong("replyPacket")&&existing.replyOutgoing==entry.optBoolean("replyOutgoing");
+                    JSONArray files=entry.getJSONArray("files");same&=existing.files.size()==files.length();
+                    for(int f=0;same&&f<files.length();f++){JSONObject file=files.getJSONObject(f);Protocol.Attachment previous=existing.files.get(f);same=previous.id==file.getInt("id")&&previous.size==file.getLong("size")&&previous.name.equals(file.getString("name"));}
+                    if(!same)throw new IOException("旧记录编号与当前会话冲突，未合并；原记录保留");
+                }
+            }
+            JSONObject linked=contact(target).put("messages",messages);
+            int added=importSelected(store,new JSONObject().put("format",1).put("contacts",new JSONArray().put(linked)),Collections.singleton(target.peer.id()));
+            db.setTransactionSuccessful();return added;
+        }catch(JSONException invalid){throw new IOException("旧会话记录无效，未合并",invalid);}finally{db.endTransaction();}
+    }
+    private static long associatedPacket(String peer,long packet,boolean outgoing){
+        String hash=SecureIdentity.hash(("FeiQ history association 1\n"+peer+"\n"+packet+"\n"+(outgoing?"1":"0")).getBytes(StandardCharsets.UTF_8));
+        return (1L<<60)|Long.parseLong(hash.substring(0,14),16);
     }
 }

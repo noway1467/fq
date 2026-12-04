@@ -83,7 +83,13 @@ public final class ChatService extends Service {
     private final java.util.concurrent.atomic.AtomicLong networkRecoveryEpoch=new java.util.concurrent.atomic.AtomicLong();
     private final Map<String,Long> peerOnlineGeneration=new HashMap<>();
     private Set<String> lastOnlinePeers=new HashSet<>();
-    private final LinkedHashMap<String,String> autoRetriedReceives=new LinkedHashMap<>(),autoRetriedSends=new LinkedHashMap<>();
+    private static final class AutoRetryAttempt {
+        final String token; int count; long next;
+        AutoRetryAttempt(String token){this.token=token;}
+    }
+    private final LinkedHashMap<String,AutoRetryAttempt> autoRetriedReceives=new LinkedHashMap<>(),autoRetriedSends=new LinkedHashMap<>();
+    private final AtomicBoolean autoRetryQueued=new AtomicBoolean(),autoRetryDelayed=new AtomicBoolean();
+    private final Runnable delayedAutoRetry=()->{autoRetryDelayed.set(false);scheduleAutoRetry();};
     private boolean autoRetryEnabled;
     final LinkedHashMap<String,Boolean> canceledIncomingOffers=new LinkedHashMap<>();
     boolean incomingOfferCanceled(String peer,long packet) {
@@ -597,6 +603,7 @@ public final class ChatService extends Service {
             if(inserted&&message.outgoing)for(Protocol.Attachment file:message.files)outgoingExists.put(fileKey(peer.id(),message.number,file.id,true),true);
             if(inserted&&!message.outgoing&&incomingOfferCanceled(peer.id(),message.number))receives.finishIncomingOffer(peer,message.number,"对方已取消发送",null);
             else publish();
+            if(update&&message.outgoing)retryAfterTask();
             if(inserted&&!message.outgoing)for(Protocol.Attachment file:message.files)if(incomingOfferCanceled(peer.id(),message.number,file.id)&&!incomingOfferCanceled(peer.id(),message.number))receives.finishIncomingOffer(peer,message.number,"对方已取消发送",null,file.id);
             if(inserted && !update && message.outgoing)main.post(()->{
                 if(currentConnection(epoch))for(Observer observer:new ArrayList<>(observers))observer.sent(peer.id());
@@ -924,15 +931,35 @@ public final class ChatService extends Service {
             .thenComparing(ChatStore.Conversation::displayName,String.CASE_INSENSITIVE_ORDER).thenComparing(c->c.peer.id()));
         main.post(()->{ if (!stopped) { conversations=list; changed(); } });
     }
-    private static boolean markAutoRetry(LinkedHashMap<String,String> tried,String key,String token) {
-        if(token.equals(tried.get(key)))return false;
-        if(!tried.containsKey(key)&&tried.size()>=4096)tried.remove(tried.keySet().iterator().next());
-        tried.put(key,token);return true;
+    private boolean autoRetryReady(LinkedHashMap<String,AutoRetryAttempt> tried,String key,String token) {
+        synchronized(tried){
+            AutoRetryAttempt previous=tried.get(key);
+            if(previous==null||!token.equals(previous.token))return true;
+            if(previous.count>=4)return false;
+            if(android.os.SystemClock.elapsedRealtime()>=previous.next)return true;
+            retryAfterTask();return false;
+        }
+    }
+    private static boolean markAutoRetry(LinkedHashMap<String,AutoRetryAttempt> tried,String key,String token) {
+        synchronized(tried){
+            AutoRetryAttempt previous=tried.get(key);
+            if(previous!=null&&token.equals(previous.token)&&
+                (previous.count>=4||android.os.SystemClock.elapsedRealtime()<previous.next))return false;
+            if(previous==null&&tried.size()>=4096)tried.remove(tried.keySet().iterator().next());
+            if(previous==null||!token.equals(previous.token))previous=new AutoRetryAttempt(token);
+            previous.count++;previous.next=android.os.SystemClock.elapsedRealtime()+(previous.count==1?2000:previous.count==2?5000:15000);
+            tried.put(key,previous);return true;
+        }
+    }
+    void retryAfterTask() {
+        // 恢复通知与失败落盘没有先后保证；任务释放资源后补扫，并合并密集通知。
+        if(!stopped&&storage.autoRetry()&&autoRetryDelayed.compareAndSet(false,true))main.postDelayed(delayedAutoRetry,2000);
     }
     void scheduleAutoRetry() {
-        if(stopped||!storage.autoRetry())return;
+        if(stopped||!storage.autoRetry()||!autoRetryQueued.compareAndSet(false,true))return;
         long connection=connectionEpoch;
         queue(()->{
+            autoRetryQueued.set(false);
             LanNode current=node;
             if(!currentConnection(connection)||current==null||!current.networkAvailable()||!storage.autoRetry())return;
             long recovery=networkRecoveryEpoch.get();int transport=current.transportEpoch();
@@ -949,12 +976,14 @@ public final class ChatService extends Service {
                 if(!ReceivedStorage.autoRetryReceiveState(state,storage.automatic()))continue;
                 String token=recovery+":"+peerOnlineGeneration.getOrDefault(peer.id(),0L);
                 String key=fileKey(task.peer,task.message.number,task.file.id,false);
-                if(!markAutoRetry(autoRetriedReceives,key,token))continue;
+                if(!autoRetryReady(autoRetriedReceives,key,token))continue;
                 main.post(()->{
                     if(!currentConnection(connection)||node!=current||transport!=current.transportEpoch()||recovery!=networkRecoveryEpoch.get()||!storage.autoRetry()||!peer.online||!current.isPeerTrusted(peer)||incomingOfferCanceled(task.peer,task.message.number,task.file.id)||receivedFileOperations.contains(target))return;
                     FileProgress progress=progress(task.peer,task.message.number,task.file.id,false);
                     String latest=progress==null?state:progress.state;
-                    if(!ReceivedStorage.autoRetryReceiveState(latest,storage.automatic())||waiting.size()>=SendFiles.limit(getSharedPreferences("settings",MODE_PRIVATE),"pending_file_limit",10000))return;
+                    if(!ReceivedStorage.autoRetryReceiveState(latest,storage.automatic()))return;
+                    if(waiting.size()>=SendFiles.limit(getSharedPreferences("settings",MODE_PRIVATE),"pending_file_limit",10000)){retryAfterTask();return;}
+                    if(!markAutoRetry(autoRetriedReceives,key,token))return;
                     ReceiveRequest request=new ReceiveRequest(peer,task.message.number,task.file);request.autoRetry=true;
                     waiting.put(target.getName(),request);
                     fileProgress(task.peer,task.message.number,task.file.id,false,progress==null?task.savedProgress==null?0:task.savedProgress.percent:progress.percent,"排队中",null);
@@ -963,8 +992,10 @@ public final class ChatService extends Service {
             }
             for(LanNode.Peer peer:peers.values()) {
                 String token=recovery+":"+peerOnlineGeneration.getOrDefault(peer.id(),0L);
-                for(LanNode.Message message:store.unconfirmedOutgoingMessages(peer.id(),64)) {
-                    if(!currentConnection(connection)||node!=current||transport!=current.transportEpoch()||recovery!=networkRecoveryEpoch.get()||!storage.autoRetry()||!peer.online||current.pendingMessageCount()+retrying.size()>=64)break;
+                for(LanNode.Message message:store.unconfirmedOutgoingMessages(peer.id(),64,
+                    candidate->!retrying.contains(peer.id()+"/"+candidate.number)&&autoRetryReady(autoRetriedSends,peer.id()+"/"+candidate.number,token))) {
+                    if(!currentConnection(connection)||node!=current||transport!=current.transportEpoch()||recovery!=networkRecoveryEpoch.get()||!storage.autoRetry()||!peer.online)break;
+                    if(current.pendingMessageCount()+retrying.size()>=64){retryAfterTask();break;}
                     if(!markAutoRetry(autoRetriedSends,peer.id()+"/"+message.number,token))continue;
                     submitRetry(peer,message,current,transport,true,()->currentConnection(connection)&&peer.online&&recovery==networkRecoveryEpoch.get()&&storage.autoRetry(),null);
                 }
@@ -1044,7 +1075,7 @@ public final class ChatService extends Service {
             try{if(!valid.getAsBoolean()||!retrying.contains(key))throw new IOException("消息或网络已变化，未重发");
                 current.retryMessage(peer,record,transport,trusted,()->valid.getAsBoolean()&&retrying.contains(key));success=true;}
             catch(Exception error){if(done!=null)fail(error);else diagnostics.record(Diagnostics.Event.TaskFailed);}
-            boolean result=success;queue(()->{retrying.remove(key);if(done!=null)main.post(()->done.accept(result));});
+            boolean result=success;queue(()->{retrying.remove(key);retryAfterTask();if(done!=null)main.post(()->done.accept(result));});
         });}catch(RejectedExecutionException closed){retrying.remove(key);if(done!=null)main.post(()->done.accept(false));}
     }
     void forward(LanNode.Peer source,LanNode.Message message,LanNode.Peer target,Consumer<Boolean> done) {
@@ -1188,7 +1219,7 @@ public final class ChatService extends Service {
             catch(Exception error){diagnostics.record(Diagnostics.Event.TaskFailed);if(!task.isCancelled())fail(error);}
             finally { main.post(()->{try{finished.run();}finally{
                 activeReceives.remove(key,request);
-                if(!stopped){drainReceives();changed();if(request.connectionInterrupted)queue(()->{autoRetriedReceives.remove(key);scheduleAutoRetry();});}
+                if(!stopped){drainReceives();changed();retryAfterTask();}
             }}); }
         }); }catch(RejectedExecutionException error){activeReceives.remove(key,request);finished.run();if(!stopped)showError("接收服务已停止");}
     }
@@ -1558,6 +1589,7 @@ public final class ChatService extends Service {
     void fail(Exception e) { diagnostics.record(Diagnostics.Event.Error);showError(e.getMessage()==null?e.getClass().getSimpleName():e.getMessage()); }
     void showError(String text) { main.post(()->{ for(Observer o:new ArrayList<>(observers)) o.error(text); }); }
     @Override public void onDestroy() {
+        main.removeCallbacks(delayedAutoRetry);
         receives.networkReset();
         clipboardSync.close();clipboardInbox.clear();
         shizukuClipboard.close();

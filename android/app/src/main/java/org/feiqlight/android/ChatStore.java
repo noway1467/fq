@@ -311,9 +311,15 @@ final class ChatStore extends SQLiteOpenHelper {
         return packets;
     }
     List<LanNode.Message> unconfirmedOutgoingMessages(String peer,int limit) {
+        return unconfirmedOutgoingMessages(peer,limit,message->true);
+    }
+    List<LanNode.Message> unconfirmedOutgoingMessages(String peer,int limit,java.util.function.Predicate<LanNode.Message> eligible) {
         List<LanNode.Message> messages=new ArrayList<>();
-        try(Cursor cursor=getReadableDatabase().rawQuery("SELECT "+MESSAGE_COLUMNS+" FROM messages WHERE peer=? AND outgoing=1 AND state IN ('网络已切换，未确认送达','上次退出，未确认送达','已退出，未确认送达','已断开，未确认送达','未确认送达，请检查网络后重发','发送失败') ORDER BY time,id LIMIT ?",new String[]{peer,Integer.toString(limit)})) {
-            while(cursor.moveToNext())messages.add(messageAt(cursor));
+        // 额度约束可执行任务，不能让已耗尽重试次数的旧记录占满首批并堵住后续消息。
+        try(Cursor cursor=getReadableDatabase().rawQuery("SELECT "+MESSAGE_COLUMNS+" FROM messages WHERE peer=? AND outgoing=1 AND state IN ('网络已切换，未确认送达','上次退出，未确认送达','已退出，未确认送达','已断开，未确认送达','未确认送达，请检查网络后重发','发送失败') ORDER BY time,id",new String[]{peer})) {
+            while(messages.size()<limit&&cursor.moveToNext()){
+                LanNode.Message message=messageAt(cursor);if(eligible.test(message))messages.add(message);
+            }
         }
         return messages;
     }

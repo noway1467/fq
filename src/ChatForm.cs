@@ -707,10 +707,11 @@ namespace FeiqLight
             FileState(selected,null,"排队中");
             int epoch=network.TransportEpoch;
             try { await main.Receives.Enqueue(ReceiveCoordinator.Key(peer.Id,selected.Packet,selected.File.Id),async ()=>{
+                if(selected.AutoRetry&&!network.Settings.AutoRetryTransfers){selected.Status="连接已断开";FileState(selected,null,selected.Status);main.TrySave(selected.Record);return;}
                 if(epoch!=network.TransportEpoch){selected.Status="连接已断开";FileState(selected,null,selected.Status);main.TrySave(selected.Record);return;}
                 await ReceiveStartedAsync(selected,automatic,cancel);
             },!automatic || queued); }
-            finally { selected.Cancellation=null;selected.Finished=null;cancel.Dispose();finished.TrySetResult(true); }
+            finally { selected.Cancellation=null;selected.Finished=null;cancel.Dispose();finished.TrySetResult(true);main.ScheduleAutoRetry(); }
         }
         private async Task ReceiveStartedAsync(ReceivedFile selected,bool automatic,CancellationTokenSource cancel)
         {

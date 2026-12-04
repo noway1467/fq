@@ -23,7 +23,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 /** 原生 View 界面：借鉴 Telegram 的信息层级，不加载 WebView 或第三方 UI 运行时。 */
 public final class MainActivity extends Activity implements ChatService.Observer {
-    private static final String GITHUB_REPOSITORY="https://github.com/noway1467/fq";
+    private static final String GITHUB_REPOSITORY=UpdateChecker.REPOSITORY;
     int BLUE=0xff3390ec, INK=0xff17212b, MUTED=0xff64727f, PALE=0xfff1f4f7, LINE=0xffe7ecf0;
     int SURFACE=Color.WHITE, ONLINE=0xff3cb34f;
     private int WALL=0xffd1dff5, BUBBLE=0xffd6e9fb, OUTGOING=0xffe0eefc;
@@ -161,7 +161,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
     private String progressPeer="";
     private boolean forceLatest;
     private LinearLayout root, body, toolbar, messages, connectionBar;
-    private TextView title, subtitle, transferStatus, empty, chatAvatar;
+    private TextView title, subtitle, transferStatus, empty, chatAvatar, ownAvatar;
     private AvatarDrawable incomingMessageAvatar, outgoingMessageAvatar;
     private String messageAvatarSignature="";
     private final List<View> messageAvatarViews=new ArrayList<>();
@@ -431,6 +431,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         messages=null;
         list=null;
         chatAvatar=null;
+        ownAvatar=null;
         sendStatus=null;
         replyBar=null;replyLabel=null;
         sendButton=null;
@@ -449,7 +450,14 @@ public final class MainActivity extends Activity implements ChatService.Observer
         toolbar.setPadding(dp(8),0,dp(8),0);
         toolbar.setMinimumHeight(dp(64));
         root.addView(toolbar,new LinearLayout.LayoutParams(-1,-2));
-        IconButton menu=new IconButton(this,selected.isEmpty()?"menu":"back",selected.isEmpty()?"打开菜单":"返回会话列表",MUTED);
+        View menu;
+        if(selected.isEmpty()) {
+            SharedPreferences prefs=getSharedPreferences("settings",MODE_PRIVATE);
+            ownAvatar=text("",18,INK);
+            bindAvatar(ownAvatar,"device:"+prefs.getString("device_id",""),"个人头像",false,prefs.getString("avatar","default"));
+            ownAvatar.setContentDescription("个人头像，打开菜单");ownAvatar.setFocusable(true);
+            menu=ownAvatar;
+        } else menu=new IconButton(this,"back","返回会话列表",MUTED);
         toolbar.addView(menu,new LinearLayout.LayoutParams(dp(48),dp(48)));
         menu.setOnClickListener(v->{
             if(selectingMessages)endMessageSelection();
@@ -479,6 +487,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         title.setEllipsize(TextUtils.TruncateAt.END);
         subtitle.setSingleLine();
         subtitle.setEllipsize(TextUtils.TruncateAt.END);
+        if(selected.isEmpty()){title.setVisibility(View.GONE);subtitle.setTextSize(15);headings.setPadding(dp(8),0,0,0);}
         headings.addView(title); headings.addView(subtitle); toolbar.addView(headings,weight());
         if(selected.isEmpty()) {
             IconButton guest=new IconButton(this,"link","临时浏览器传输",MUTED);
@@ -872,7 +881,10 @@ public final class MainActivity extends Activity implements ChatService.Observer
         if(root==null || rendering) return; rendering=true;
         try {
             if(selected.isEmpty()) {
-                subtitle.setText(service==null?"":service.contactStatus());
+                SharedPreferences prefs=getSharedPreferences("settings",MODE_PRIVATE);
+                long online=service==null?0:service.conversations().stream().filter(item->!item.hidden&&item.peer.online).count();
+                subtitle.setText(online+" 人在线");
+                if(ownAvatar!=null){bindAvatar(ownAvatar,"device:"+prefs.getString("device_id",""),"个人头像",false,prefs.getString("avatar","default"));ownAvatar.setContentDescription("个人头像，打开菜单");}
                 if(adapter!=null) adapter.refresh();
                 if(connect!=null) connect.setText(service!=null&&service.connectionActive()?"重试":"连接");
                 if(connectionBar!=null) connectionBar.setVisibility(service!=null&&
@@ -1831,7 +1843,20 @@ public final class MainActivity extends Activity implements ChatService.Observer
         catch(RuntimeException e) { error("自动连接失败，可在菜单中重试："+e.getMessage()); }
     }
     private void showMenu(View anchor) {
-        LinearLayout options=column(); Dialog dialog=sheet("飞Q",options,null,null);
+        finishSelection();
+        SharedPreferences prefs=getSharedPreferences("settings",MODE_PRIVATE);
+        Dialog dialog=new Dialog(this,R.style.AppTheme);dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout page=column();page.setBackgroundColor(SURFACE);page.setTag("main-menu-page");
+        LinearLayout heading=row();heading.setPadding(dp(8),0,dp(8),0);
+        IconButton close=new IconButton(this,"back","关闭菜单",MUTED);heading.addView(close,new LinearLayout.LayoutParams(dp(48),dp(48)));close.setOnClickListener(v->dialog.dismiss());
+        page.addView(heading,new LinearLayout.LayoutParams(-1,-2));
+        ScrollView scroll=new ScrollView(this);themeScrollbar(scroll);scroll.setFillViewport(true);
+        LinearLayout options=column();options.setPadding(dp(20),dp(12),dp(20),dp(24));
+        TextView portrait=text("",24,INK);bindAvatar(portrait,"device:"+prefs.getString("device_id",""),"个人头像",false,prefs.getString("avatar","default"));
+        portrait.setContentDescription("个人头像，打开设置");portrait.setFocusable(true);
+        LinearLayout.LayoutParams portraitParams=new LinearLayout.LayoutParams(dp(112),dp(112));portraitParams.gravity=Gravity.CENTER_HORIZONTAL;portraitParams.bottomMargin=dp(28);options.addView(portrait,portraitParams);
+        portrait.setOnClickListener(v->{dialog.dismiss();settings();});
+        scroll.addView(options,new ScrollView.LayoutParams(-1,-2));page.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         Intent lastRemote=RemoteActivity.lastConnection(this);
         if(lastRemote!=null)fileAction(options,dialog,"上次远程连接",()->{
             ChatStore.Conversation remembered=conversation(getSharedPreferences("settings",
@@ -1840,7 +1865,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
             if(lastRemote.getBooleanExtra("phone",false))openPhone(remembered);else openTools(remembered,true);
         });
         // 传输任务已移到主页顶栏；刷新改为会话列表下拉，菜单不再重复提供。
-        String[] labels={"添加联系人","共享本机文件夹","允许控制本机","已移除的联系人","设置","关于",service!=null&&
+        String[] labels={"添加联系人","共享本机文件夹","允许控制本机","已移除的联系人","设置","关于","检查更新",service!=null&&
                 service.canDisconnect()?"断开":"连接"};
         for(String label:labels) {
             fileAction(options,dialog,label,()->{
@@ -1852,9 +1877,31 @@ public final class MainActivity extends Activity implements ChatService.Observer
                 else if(label.equals("断开")) {
                     if(service!=null) service.disconnect();
                 } else if(label.equals("关于")) showAbout();
+                else if(label.equals("检查更新"))checkUpdates();
                 else connect();
             });
         }
+        showFullPage(dialog,page,true);
+    }
+    private Dialog updateDialog;
+    private void checkUpdates() {
+        if(updateDialog!=null&&updateDialog.isShowing())return;
+        TextView state=text("正在检查更新…",15,INK);
+        Dialog dialog=sheet("检查更新",state,null,null);updateDialog=dialog;
+        Thread check=new Thread(()->{
+            try {
+                UpdateChecker result=UpdateChecker.check();
+                runOnUiThread(()->{
+                    if(isDestroyed()||!dialog.isShowing())return;
+                    if(UpdateChecker.compare(result.version,BuildConfig.VERSION_NAME)>0){
+                        dialog.dismiss();
+                        confirm("发现新版 "+result.version,"当前版本 "+BuildConfig.VERSION_NAME,"打开下载页",()->{
+                            try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(result.page)));}catch(ActivityNotFoundException unavailable){error("系统没有可用的浏览器");}
+                        });
+                    }else state.setText("当前已是最新版本 "+BuildConfig.VERSION_NAME);
+                });
+            }catch(Exception failure){runOnUiThread(()->{if(!isDestroyed()&&dialog.isShowing())state.setText(failure instanceof java.net.SocketTimeoutException?"检查更新超时，请稍后重试":failure instanceof java.net.UnknownHostException?"无法连接更新服务器，请检查网络":failure.getMessage()==null?"检查更新失败，请稍后重试":failure.getMessage());});}
+        },"check-update");check.setDaemon(true);check.start();
     }
     private void showAbout() {
         LinearLayout content=column(),brand=row();brand.setPadding(0,dp(4),0,dp(10));
@@ -2021,6 +2068,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
     private void conversationMenu(ChatStore.Conversation c) {
         LinearLayout options=column();Dialog menu=sheet(c.displayName(),options,null,null);
         fileAction(options,menu,"聊天记录",()->showHistory(c));
+        fileAction(options,menu,"关联旧会话",()->historyStorageUi.associate(c));
         Switch sync=settingSwitch("剪贴板同步",service!=null&&service.clipboardSync.enabled(c.peer));
         sync.setContentDescription("剪贴板同步");
         sync.setMinHeight(dp(52));
@@ -3323,216 +3371,235 @@ public final class MainActivity extends Activity implements ChatService.Observer
             try{startActivity(intent);}catch(ActivityNotFoundException e){startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())));}
         });
         settingHeading(box,"文件接收");
-        EditText batchLimit=formField(box,"单批文件上限（100–50000）",Integer.toString(SendFiles.batchLimit(this)));
-        EditText pendingLimit=formField(box,"待处理文件上限（已完成不计，100–50000）",Integer.toString(SendFiles.limit(prefs,"pending_file_limit",10000)));
-        EditText concurrentLimit=formField(box,"同时接收文件数（1–6）",Integer.toString(ChatService.concurrentReceiveLimit(prefs)));
-        concurrentLimit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        batchLimit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);pendingLimit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        Switch automatic=settingSwitch("自动接收文件",receivedStorage.automatic());
-        automatic.setContentDescription("自动接收文件");
-        box.addView(automatic,new LinearLayout.LayoutParams(-1,-2));
-        Switch autoRetry=settingSwitch("断网/重启自动重试收发",receivedStorage.autoRetry());
-        autoRetry.setContentDescription("自动重试收发");
-        box.addView(autoRetry,new LinearLayout.LayoutParams(-1,-2));
-        folderLabel=text(receivedStorage.folderLabel(),13,MUTED);
-        folderLabel.setPadding(0,dp(10),0,dp(10));
-        folderLabel.setContentDescription("文件保存目录");
-        box.addView(folderLabel);
-        Button choose=button("选择保存文件夹",false); Button reset=button("恢复默认目录",false);
-        box.addView(settingActions(choose,reset));
-        choose.setOnClickListener(v->chooseFolder());
-        reset.setOnClickListener(v->{
-            folderRequest++;
-            receivedStorage.useDefault();
-            folderLabel.setText(receivedStorage.folderLabel());
-            if(service!=null) service.receiveSettingsChanged();
-        });
-        Button openFolder=button("打开保存文件夹",false);
-        Button migrate=button("迁移应用内已接收文件",false);
-        box.addView(settingActions(openFolder,migrate),settingSpacing(8,0));
-        openFolder.setOnClickListener(v->openReceiveFolder(receivedStorage.tree(),ReceivedStorage.DEFAULT_FOLDER));
-        migrate.setOnClickListener(v->{
-            ChatService source=service;if(source==null){error("连接服务尚未就绪，请稍后重试");return;}
-            if(!ensureDownloadPermission())return;
-            confirm("迁移已接收文件","将应用内已接收的文件保存到 "+receivedStorage.folderLabel()+"。复制并校验成功后移除内部副本，聊天与传输记录保留。同名文件另取名字。","迁移文件",()->source.migrateReceivedFiles(result->{
-                if(service==source)error("已迁移 "+result.files+" 个文件"+(result.skipped>0?"；保留 "+result.skipped+" 个正在处理或已变动的文件":""));
-            }));
-        });
-        if(Build.VERSION.SDK_INT<29) {
-            Button grant=button("授权默认下载目录",false);box.addView(grant,settingSpacing(8,0));
-            grant.setOnClickListener(v->{
-                if(checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)==PackageManager.PERMISSION_GRANTED)error("下载目录权限已就绪");
-                else requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE,Manifest.permission.WRITE_EXTERNAL_STORAGE},72);
-            });
+        class FileSettings {
+            EditText batchLimit,pendingLimit,concurrentLimit;Switch automatic,autoRetry;
+            void build(LinearLayout box){
+                batchLimit=formField(box,"单批文件上限（100–50000）",Integer.toString(SendFiles.batchLimit(MainActivity.this)));
+                pendingLimit=formField(box,"待处理文件上限（已完成不计，100–50000）",Integer.toString(SendFiles.limit(prefs,"pending_file_limit",10000)));
+                concurrentLimit=formField(box,"同时接收文件数（1–6）",Integer.toString(ChatService.concurrentReceiveLimit(prefs)));
+                concurrentLimit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+                batchLimit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);pendingLimit.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+                automatic=settingSwitch("自动接收文件",receivedStorage.automatic());
+                automatic.setContentDescription("自动接收文件");
+                box.addView(automatic,new LinearLayout.LayoutParams(-1,-2));
+                autoRetry=settingSwitch("断网/重启自动重试收发",receivedStorage.autoRetry());
+                autoRetry.setContentDescription("自动重试收发");
+                box.addView(autoRetry,new LinearLayout.LayoutParams(-1,-2));
+                folderLabel=text(receivedStorage.folderLabel(),13,MUTED);
+                folderLabel.setPadding(0,dp(10),0,dp(10));
+                folderLabel.setContentDescription("文件保存目录");
+                box.addView(folderLabel);
+                Button choose=button("选择保存文件夹",false); Button reset=button("恢复默认目录",false);
+                box.addView(settingActions(choose,reset));
+                choose.setOnClickListener(v->chooseFolder());
+                reset.setOnClickListener(v->{
+                    folderRequest++;
+                    receivedStorage.useDefault();
+                    folderLabel.setText(receivedStorage.folderLabel());
+                    if(service!=null) service.receiveSettingsChanged();
+                });
+                Button openFolder=button("打开保存文件夹",false);
+                Button migrate=button("迁移应用内已接收文件",false);
+                box.addView(settingActions(openFolder,migrate),settingSpacing(8,0));
+                openFolder.setOnClickListener(v->openReceiveFolder(receivedStorage.tree(),ReceivedStorage.DEFAULT_FOLDER));
+                migrate.setOnClickListener(v->{
+                    ChatService source=service;if(source==null){error("连接服务尚未就绪，请稍后重试");return;}
+                    if(!ensureDownloadPermission())return;
+                    confirm("迁移已接收文件","将应用内已接收的文件保存到 "+receivedStorage.folderLabel()+"。复制并校验成功后移除内部副本，聊天与传输记录保留。同名文件另取名字。","迁移文件",()->source.migrateReceivedFiles(result->{
+                        if(service==source)error("已迁移 "+result.files+" 个文件"+(result.skipped>0?"；保留 "+result.skipped+" 个正在处理或已变动的文件":""));
+                    }));
+                });
+                if(Build.VERSION.SDK_INT<29) {
+                    Button grant=button("授权默认下载目录",false);box.addView(grant,settingSpacing(8,0));
+                    grant.setOnClickListener(v->{
+                        if(checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)==PackageManager.PERMISSION_GRANTED)error("下载目录权限已就绪");
+                        else requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE,Manifest.permission.WRITE_EXTERNAL_STORAGE},72);
+                    });
+                }
+            }
         }
+        FileSettings filesSettings=new FileSettings();
+        LinearLayout filesPlaceholder=column();box.addView(filesPlaceholder);
+        filesPlaceholder.setTag((Runnable)()->{
+            LinearLayout page=(LinearLayout)filesPlaceholder.getParent(),fields=column();int position=page.indexOfChild(filesPlaceholder);page.removeView(filesPlaceholder);filesSettings.build(fields);
+            while(fields.getChildCount()>0){View field=fields.getChildAt(0);fields.removeView(field);page.addView(field,position++);}
+        });
         settingHeading(box,"外观");
-        Switch follow=settingSwitch("跟随系统切换",prefs.getBoolean("follow_system_theme",false));
-        box.addView(follow,settingSpacing(0,8));
-        Switch dark=settingSwitch("夜间模式",follow.isChecked()?systemDark():prefs.getBoolean("dark_mode",false));
-        dark.setEnabled(!follow.isChecked());
-        box.addView(dark,new LinearLayout.LayoutParams(-1,-2));
-        String initialAccent=prefs.getString("accent","blue"), initialBackground=prefs.getString("chat_background",
-                "orbits"), initialBackgroundImage=prefs.getString("background_image","");
+        String initialAccent=prefs.getString("accent","blue"), initialBackground=prefs.getString("chat_background","orbits"), initialBackgroundImage=prefs.getString("background_image","");
         int initialFontSize=messageSize();
-        RadioGroup accent=settingChoices(6);accent.setContentDescription("主题颜色");
-        String selectedAccent=initialAccent;
-        String[] keys={"blue","green","purple","amber","rose","slate"},names={"经典蓝","青绿色","紫罗兰","琥珀金","绯樱粉","墨韵灰"};
-        // 主题色选项在文字左侧画对应强调色圆点，选中项叠加白色勾选；圆点随夜间开关切到对应明暗色值。
-        Swatch[] accentSwatches=new Swatch[keys.length];
-        int swatchEdge=DARK?0x38ffffff:0x24000000;
-        for(int i=0;i<keys.length;i++){
-            Swatch swatch=new Swatch(dp(18),dp(8)).edge(swatchEdge);
-            accentSwatches[i]=swatch;
-            RadioButton choice=new RadioButton(this){
-                @Override protected void onDraw(Canvas canvas){super.onDraw(canvas);swatch.draw(canvas,this,isChecked());}
-            };
-            choice.setId(View.generateViewId());
-            choice.setTag(keys[i]);
-            choice.setText(names[i]);
-            choice.setTextSize(15);
-            choice.setTextColor(INK);
-            choice.setButtonTintList(new android.content.res.ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},
-                    new int[]{}},new int[]{BLUE,MUTED}));
-            choice.setMinHeight(dp(48));
-            choice.setButtonDrawable(null);
-            choice.setGravity(Gravity.CENTER);
-            choice.setPadding(dp(4)+swatch.reserve(),0,dp(4),0);
-            accent.addView(choice,choiceSpacing(i,keys.length));
-            if(keys[i].equals(selectedAccent))accent.check(choice.getId());
-        }
-        accent.setOnCheckedChangeListener((groupView,checked)->{for(int i=0;i<groupView.getChildCount();i++){
-            View choice=groupView.getChildAt(i);
-            choice.setBackground(shape(choice.getId()==checked?BUBBLE:PALE,CONTROL_RADIUS));
-        }
-        });
-        for(int i=0;i<accent.getChildCount();i++){
-            View choice=accent.getChildAt(i);
-            choice.setBackground(shape(choice.getId()==accent.getCheckedRadioButtonId()?BUBBLE:PALE,CONTROL_RADIUS));
-        }
-        TextView colorHeading=text("主题颜色",14,INK);box.addView(colorHeading,settingSpacing(12,0));
-        box.addView(accent,settingSpacing(8,20));
-        LinearLayout preview=column();preview.setPadding(dp(14),dp(12),dp(14),dp(12));
-        TextView sampleIn=text("今天也保持联系",messageSize(),INK),sampleOut=text("消息与输入字号预览",messageSize(),INK);
-        sampleIn.setPadding(dp(12),dp(8),dp(12),dp(8));sampleOut.setPadding(dp(12),dp(8),dp(12),dp(8));
-        LinearLayout.LayoutParams inParams=new LinearLayout.LayoutParams(-2,-2),
-                outParams=new LinearLayout.LayoutParams(-2,-2);
-        outParams.gravity=Gravity.END;
-        outParams.topMargin=dp(8);
-        preview.addView(sampleIn,inParams);
-        preview.addView(sampleOut,outParams);
-        box.addView(preview,box.indexOfChild(follow),settingSpacing(0,16));
-        // 预览与 applyTheme 同表取色：底色为聊天背景，收到/发出样例分别取表面色与发出气泡色。
-        Runnable updatePreview=()->{
-            View selectedColor=accent.findViewById(accent.getCheckedRadioButtonId());
-            int[] p=palette(selectedColor==null?"blue":selectedColor.getTag().toString(),dark.isChecked());
-            preview.setBackground(shape(wall(p),CONTROL_RADIUS));
-            sampleIn.setBackground(shape(p[1],CONTROL_RADIUS));
-            sampleOut.setBackground(shape(blend(p[0],p[1],dark.isChecked()?.42f:.15f),CONTROL_RADIUS));
-            sampleIn.setTextColor(p[2]);
-            sampleOut.setTextColor(p[2]);
-            for(int i=0;i<accentSwatches.length;i++){
-                accentSwatches[i].accent(palette(keys[i],dark.isChecked())[0]);
-                accent.getChildAt(i).invalidate();
-            }
-        };
-        dark.setOnCheckedChangeListener((buttonView,checked)->updatePreview.run());
-        follow.setOnCheckedChangeListener((buttonView,checked)->{
-            dark.setEnabled(!checked);
-            if(checked)dark.setChecked(systemDark());
-            updatePreview.run();
-        });
-        for(int i=0;i<accent.getChildCount();i++)accent.getChildAt(i).setOnClickListener(v->updatePreview.run());
-        updatePreview.run();
-        TextView sizeCaption=text("聊天字号 · "+messageSize()+" sp",14,INK);
-        sizeCaption.setPadding(0,dp(14),0,0);
-        box.addView(sizeCaption);
-        SeekBar fontSize=new SeekBar(this);
-        fontSize.setContentDescription("聊天字号");
-        fontSize.setThumbTintList(android.content.res.ColorStateList.valueOf(BLUE));
-        fontSize.setProgressTintList(android.content.res.ColorStateList.valueOf(BLUE));
-        fontSize.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(blend(INK,SURFACE,.18f)));
-        fontSize.setMax(10);
-        fontSize.setProgress(messageSize()-14);
-        box.addView(fontSize,new LinearLayout.LayoutParams(-1,dp(48)));
-        fontSize.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-            public void onStartTrackingTouch(SeekBar bar){}
-            public void onStopTrackingTouch(SeekBar bar){}
-            public void onProgressChanged(SeekBar bar,int value,boolean user){
-                sizeCaption.setText("聊天字号 · "+(value+14)+" sp");
-                sampleIn.setTextSize(value+14);
-                sampleOut.setTextSize(value+14);
-            }
-        });
-        TextView wallpaperHeading=text("聊天背景",14,INK);
-        wallpaperHeading.setPadding(0,dp(12),0,dp(8));
-        box.addView(wallpaperHeading);
-        RadioGroup backgrounds=settingChoices(6);
-        wallpaperChoices=backgrounds;
-        String[] backgroundKeys={"none","orbits","lines","grid","aurora","image"},backgroundNames={"纯色","星环","流线","网格",
-                "极光","我的图片"};
-        for(int i=0;i<backgroundKeys.length;i++){
-            RadioButton choice=new RadioButton(this);
-            choice.setId(View.generateViewId());
-            choice.setTag(backgroundKeys[i]);
-            choice.setText(backgroundNames[i]);
-            choice.setTextColor(INK);
-            choice.setTextSize(14);
-            choice.setMinHeight(dp(48));
-            choice.setButtonDrawable(null);
-            choice.setGravity(Gravity.CENTER);
-            choice.setPadding(dp(2),0,dp(2),0);
-            backgrounds.addView(choice,choiceSpacing(i,backgroundKeys.length));
-            if(backgroundKeys[i].equals(initialBackground))backgrounds.check(choice.getId());
-        }
-        box.addView(backgrounds,settingSpacing(0,12));
-        backgrounds.setOnCheckedChangeListener((groupView,checked)->{wallpaperRequest++;for(int i=0;i<groupView.getChildCount();i++){
-            View choice=groupView.getChildAt(i);
-            choice.setBackground(shape(choice.getId()==checked?BUBBLE:PALE,CONTROL_RADIUS));
-        }
-        });
-        for(int i=0;i<backgrounds.getChildCount();i++){
-            View choice=backgrounds.getChildAt(i);
-            choice.setBackground(shape(choice.getId()==backgrounds.getCheckedRadioButtonId()?BUBBLE:PALE,
-                    CONTROL_RADIUS));
-        }
-        String[] presetNames={"晴空 · 经典","薄荷 · 日间","暖阳 · 日间","绯樱 · 日间","深海 · 夜间","森幽 · 夜间","暮紫 · 夜间","石墨 · 夜间"};
-        int[] presetAccentIndex={0,1,3,4,0,1,2,5}, presetBgIndex={1,2,4,1,1,2,4,3};
-        boolean[] presetDark={false,false,false,false,true,true,true,true};
-        for(int lineIndex=0;lineIndex<4;lineIndex++){
-            LinearLayout presetRow=row();
-            presetRow.setBaselineAligned(false);
-            presetRow.setGravity(Gravity.TOP);
-            box.addView(presetRow,box.indexOfChild(preview)+1+lineIndex,new LinearLayout.LayoutParams(-1,-2));
-            for(int columnIndex=0;columnIndex<2;columnIndex++){
-                int preset=lineIndex*2+columnIndex;
-                // 预设按钮左侧为斜分色块：左上取该预设的聊天背景，右下取强调色，文字保持不变。
-                int[] presetPalette=palette(keys[presetAccentIndex[preset]],presetDark[preset]);
-                Swatch presetSwatch=new Swatch(dp(16),dp(8)).split(wall(presetPalette),presetPalette[0]).edge(swatchEdge);
-                Button pick=styleButton(new Button(this){
-                    @Override protected void onDraw(Canvas canvas){super.onDraw(canvas);presetSwatch.draw(canvas,this,false);}
-                },presetNames[preset],false);
-                pick.setPadding(dp(12)+presetSwatch.reserve(),dp(10),dp(12),dp(10));
-                LinearLayout.LayoutParams pp=weight();
-                pp.setMargins(columnIndex==0?0:dp(6),0,columnIndex==0?dp(6):0,dp(12));
-                presetRow.addView(pick,pp);
-                pick.setOnClickListener(v->{
-                    follow.setChecked(false);
-                    dark.setChecked(presetDark[preset]);
-                    accent.check(accent.getChildAt(presetAccentIndex[preset]).getId());
-                    backgrounds.check(backgrounds.getChildAt(presetBgIndex[preset]).getId());
+        // 只在首次进入外观页时创建预览和选项；未打开该页时保存沿用原值。
+        class AppearanceSettings {
+            Switch follow,dark; RadioGroup accent,backgrounds; SeekBar fontSize;
+            void build(LinearLayout box) {
+                follow=settingSwitch("跟随系统切换",prefs.getBoolean("follow_system_theme",false));
+                box.addView(follow,settingSpacing(0,8));
+                dark=settingSwitch("夜间模式",follow.isChecked()?systemDark():prefs.getBoolean("dark_mode",false));
+                dark.setEnabled(!follow.isChecked());
+                box.addView(dark,new LinearLayout.LayoutParams(-1,-2));
+                accent=settingChoices(6);accent.setContentDescription("主题颜色");
+                String selectedAccent=initialAccent;
+                String[] keys={"blue","green","purple","amber","rose","slate"},names={"经典蓝","青绿色","紫罗兰","琥珀金","绯樱粉","墨韵灰"};
+                // 主题色选项在文字左侧画对应强调色圆点，选中项叠加白色勾选；圆点随夜间开关切到对应明暗色值。
+                Swatch[] accentSwatches=new Swatch[keys.length];
+                int swatchEdge=DARK?0x38ffffff:0x24000000;
+                for(int i=0;i<keys.length;i++){
+                    Swatch swatch=new Swatch(dp(18),dp(8)).edge(swatchEdge);
+                    accentSwatches[i]=swatch;
+                    RadioButton choice=new RadioButton(MainActivity.this){
+                        @Override protected void onDraw(Canvas canvas){super.onDraw(canvas);swatch.draw(canvas,this,isChecked());}
+                    };
+                    choice.setId(View.generateViewId());
+                    choice.setTag(keys[i]);
+                    choice.setText(names[i]);
+                    choice.setTextSize(15);
+                    choice.setTextColor(INK);
+                    choice.setButtonTintList(new android.content.res.ColorStateList(new int[][]{new int[]{android.R.attr.state_checked},
+                            new int[]{}},new int[]{BLUE,MUTED}));
+                    choice.setMinHeight(dp(48));
+                    choice.setButtonDrawable(null);
+                    choice.setGravity(Gravity.CENTER);
+                    choice.setPadding(dp(4)+swatch.reserve(),0,dp(4),0);
+                    accent.addView(choice,choiceSpacing(i,keys.length));
+                    if(keys[i].equals(selectedAccent))accent.check(choice.getId());
+                }
+                accent.setOnCheckedChangeListener((groupView,checked)->{for(int i=0;i<groupView.getChildCount();i++){
+                    View choice=groupView.getChildAt(i);
+                    choice.setBackground(shape(choice.getId()==checked?BUBBLE:PALE,CONTROL_RADIUS));
+                }
+                });
+                for(int i=0;i<accent.getChildCount();i++){
+                    View choice=accent.getChildAt(i);
+                    choice.setBackground(shape(choice.getId()==accent.getCheckedRadioButtonId()?BUBBLE:PALE,CONTROL_RADIUS));
+                }
+                TextView colorHeading=text("主题颜色",14,INK);box.addView(colorHeading,settingSpacing(12,0));
+                box.addView(accent,settingSpacing(8,20));
+                LinearLayout preview=column();preview.setPadding(dp(14),dp(12),dp(14),dp(12));
+                TextView sampleIn=text("今天也保持联系",messageSize(),INK),sampleOut=text("消息与输入字号预览",messageSize(),INK);
+                sampleIn.setPadding(dp(12),dp(8),dp(12),dp(8));sampleOut.setPadding(dp(12),dp(8),dp(12),dp(8));
+                LinearLayout.LayoutParams inParams=new LinearLayout.LayoutParams(-2,-2),
+                        outParams=new LinearLayout.LayoutParams(-2,-2);
+                outParams.gravity=Gravity.END;
+                outParams.topMargin=dp(8);
+                preview.addView(sampleIn,inParams);
+                preview.addView(sampleOut,outParams);
+                box.addView(preview,box.indexOfChild(follow),settingSpacing(0,16));
+                // 预览与 applyTheme 同表取色：底色为聊天背景，收到/发出样例分别取表面色与发出气泡色。
+                Runnable updatePreview=()->{
+                    View selectedColor=accent.findViewById(accent.getCheckedRadioButtonId());
+                    int[] p=palette(selectedColor==null?"blue":selectedColor.getTag().toString(),dark.isChecked());
+                    preview.setBackground(shape(wall(p),CONTROL_RADIUS));
+                    sampleIn.setBackground(shape(p[1],CONTROL_RADIUS));
+                    sampleOut.setBackground(shape(blend(p[0],p[1],dark.isChecked()?.42f:.15f),CONTROL_RADIUS));
+                    sampleIn.setTextColor(p[2]);
+                    sampleOut.setTextColor(p[2]);
+                    for(int i=0;i<accentSwatches.length;i++){
+                        accentSwatches[i].accent(palette(keys[i],dark.isChecked())[0]);
+                        accent.getChildAt(i).invalidate();
+                    }
+                };
+                dark.setOnCheckedChangeListener((buttonView,checked)->updatePreview.run());
+                follow.setOnCheckedChangeListener((buttonView,checked)->{
+                    dark.setEnabled(!checked);
+                    if(checked)dark.setChecked(systemDark());
                     updatePreview.run();
+                });
+                for(int i=0;i<accent.getChildCount();i++)accent.getChildAt(i).setOnClickListener(v->updatePreview.run());
+                updatePreview.run();
+                TextView sizeCaption=text("聊天字号 · "+messageSize()+" sp",14,INK);
+                sizeCaption.setPadding(0,dp(14),0,0);
+                box.addView(sizeCaption);
+                fontSize=new SeekBar(MainActivity.this);
+                fontSize.setContentDescription("聊天字号");
+                fontSize.setThumbTintList(android.content.res.ColorStateList.valueOf(BLUE));
+                fontSize.setProgressTintList(android.content.res.ColorStateList.valueOf(BLUE));
+                fontSize.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(blend(INK,SURFACE,.18f)));
+                fontSize.setMax(10);
+                fontSize.setProgress(messageSize()-14);
+                box.addView(fontSize,new LinearLayout.LayoutParams(-1,dp(48)));
+                fontSize.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+                    public void onStartTrackingTouch(SeekBar bar){}
+                    public void onStopTrackingTouch(SeekBar bar){}
+                    public void onProgressChanged(SeekBar bar,int value,boolean user){
+                        sizeCaption.setText("聊天字号 · "+(value+14)+" sp");
+                        sampleIn.setTextSize(value+14);
+                        sampleOut.setTextSize(value+14);
+                    }
+                });
+                TextView wallpaperHeading=text("聊天背景",14,INK);
+                wallpaperHeading.setPadding(0,dp(12),0,dp(8));
+                box.addView(wallpaperHeading);
+                backgrounds=settingChoices(6);
+                wallpaperChoices=backgrounds;
+                String[] backgroundKeys={"none","orbits","lines","grid","aurora","image"},backgroundNames={"纯色","星环","流线","网格",
+                        "极光","我的图片"};
+                for(int i=0;i<backgroundKeys.length;i++){
+                    RadioButton choice=new RadioButton(MainActivity.this);
+                    choice.setId(View.generateViewId());
+                    choice.setTag(backgroundKeys[i]);
+                    choice.setText(backgroundNames[i]);
+                    choice.setTextColor(INK);
+                    choice.setTextSize(14);
+                    choice.setMinHeight(dp(48));
+                    choice.setButtonDrawable(null);
+                    choice.setGravity(Gravity.CENTER);
+                    choice.setPadding(dp(2),0,dp(2),0);
+                    backgrounds.addView(choice,choiceSpacing(i,backgroundKeys.length));
+                    if(backgroundKeys[i].equals(initialBackground))backgrounds.check(choice.getId());
+                }
+                box.addView(backgrounds,settingSpacing(0,12));
+                backgrounds.setOnCheckedChangeListener((groupView,checked)->{wallpaperRequest++;for(int i=0;i<groupView.getChildCount();i++){
+                    View choice=groupView.getChildAt(i);
+                    choice.setBackground(shape(choice.getId()==checked?BUBBLE:PALE,CONTROL_RADIUS));
+                }
+                });
+                for(int i=0;i<backgrounds.getChildCount();i++){
+                    View choice=backgrounds.getChildAt(i);
+                    choice.setBackground(shape(choice.getId()==backgrounds.getCheckedRadioButtonId()?BUBBLE:PALE,
+                            CONTROL_RADIUS));
+                }
+                String[] presetNames={"晴空 · 经典","薄荷 · 日间","暖阳 · 日间","绯樱 · 日间","深海 · 夜间","森幽 · 夜间","暮紫 · 夜间","石墨 · 夜间"};
+                int[] presetAccentIndex={0,1,3,4,0,1,2,5}, presetBgIndex={1,2,4,1,1,2,4,3};
+                boolean[] presetDark={false,false,false,false,true,true,true,true};
+                for(int lineIndex=0;lineIndex<4;lineIndex++){
+                    LinearLayout presetRow=row();
+                    presetRow.setBaselineAligned(false);
+                    presetRow.setGravity(Gravity.TOP);
+                    box.addView(presetRow,box.indexOfChild(preview)+1+lineIndex,new LinearLayout.LayoutParams(-1,-2));
+                    for(int columnIndex=0;columnIndex<2;columnIndex++){
+                        int preset=lineIndex*2+columnIndex;
+                        // 预设按钮左侧为斜分色块：左上取该预设的聊天背景，右下取强调色，文字保持不变。
+                        int[] presetPalette=palette(keys[presetAccentIndex[preset]],presetDark[preset]);
+                        Swatch presetSwatch=new Swatch(dp(16),dp(8)).split(wall(presetPalette),presetPalette[0]).edge(swatchEdge);
+                        Button pick=styleButton(new Button(MainActivity.this){
+                            @Override protected void onDraw(Canvas canvas){super.onDraw(canvas);presetSwatch.draw(canvas,this,false);}
+                        },presetNames[preset],false);
+                        pick.setPadding(dp(12)+presetSwatch.reserve(),dp(10),dp(12),dp(10));
+                        LinearLayout.LayoutParams pp=weight();
+                        pp.setMargins(columnIndex==0?0:dp(6),0,columnIndex==0?dp(6):0,dp(12));
+                        presetRow.addView(pick,pp);
+                        pick.setOnClickListener(v->{
+                            follow.setChecked(false);
+                            dark.setChecked(presetDark[preset]);
+                            accent.check(accent.getChildAt(presetAccentIndex[preset]).getId());
+                            backgrounds.check(backgrounds.getChildAt(presetBgIndex[preset]).getId());
+                            updatePreview.run();
+                        });
+                    }
+                }
+                Button chooseBackground=button("选择背景图片…",false);
+                box.addView(chooseBackground,settingSpacing(0,4));
+                chooseBackground.setOnClickListener(v->{try{
+                    startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*")
+                            .addCategory(Intent.CATEGORY_OPENABLE)
+                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION),
+                            23);
+                }catch(ActivityNotFoundException e){error("系统没有可用的图片选择器");}
                 });
             }
         }
-        Button chooseBackground=button("选择背景图片…",false);
-        box.addView(chooseBackground,settingSpacing(0,4));
-        chooseBackground.setOnClickListener(v->{try{
-            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*")
-                    .addCategory(Intent.CATEGORY_OPENABLE)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION),
-                    23);
-        }catch(ActivityNotFoundException e){error("系统没有可用的图片选择器");}
-        });
+        AppearanceSettings appearance=new AppearanceSettings();
+        LinearLayout appearancePlaceholder=column();box.addView(appearancePlaceholder);
+        appearancePlaceholder.setTag((Runnable)()->{LinearLayout page=(LinearLayout)appearancePlaceholder.getParent();page.removeView(appearancePlaceholder);appearance.build(page);});
         settingHeading(box,"存储管理");
         Button historyStorage=button("聊天记录保存、导入与导出",false);historyStorage.setSingleLine(false);box.addView(historyStorage,settingSpacing(8,8));historyStorage.setOnClickListener(v->historyStorageUi.show());
         Button clear=button("清理已接收文件",false); Button clearOffers=button("清理发送缓存",false);
@@ -3544,12 +3611,18 @@ public final class MainActivity extends Activity implements ChatService.Observer
             service.clearOffers(result->error(result.files==0?"没有可清理的发送缓存":"已撤销未接收的文件邀请，删除 "+result.files+" 个暂存副本，释放 "+size(result.bytes)));
         }));
         settingHeading(box,"故障诊断");
-        TextView connectionDetails=text(service==null?"尚未连接局域网":service.connectionDetails(),12,MUTED);
+        final boolean[] diagnosticValue={prefs.getBoolean("diagnostics",false)};
+        LinearLayout diagnosticPlaceholder=column();box.addView(diagnosticPlaceholder);
+        diagnosticPlaceholder.setTag((Runnable)()->{
+        LinearLayout diagnosticsPage=(LinearLayout)diagnosticPlaceholder.getParent();diagnosticsPage.removeView(diagnosticPlaceholder);
+        TextView connectionDetails=text(service==null?"尚未连接局域网":service.status(),12,MUTED);
+        connectionDetails.setTag((Runnable)()->{ChatService source=service;if(source!=null)readFile(source::connectionDetails,connectionDetails::isAttachedToWindow,connectionDetails::setText);});
         selectable(connectionDetails);
-        box.addView(connectionDetails,settingSpacing(0,10));
+        diagnosticsPage.addView(connectionDetails,settingSpacing(0,10));
         Switch diagnosticSwitch=settingSwitch("记录故障诊断",prefs.getBoolean("diagnostics",false));
-        box.addView(diagnosticSwitch,new LinearLayout.LayoutParams(-1,-2));
-        box.addView(text("仅记时间与事件码（限 128 KiB），不含聊天与路径",12,MUTED));
+        diagnosticSwitch.setOnCheckedChangeListener((button,checked)->diagnosticValue[0]=checked);
+        diagnosticsPage.addView(diagnosticSwitch,new LinearLayout.LayoutParams(-1,-2));
+        diagnosticsPage.addView(text("仅记时间与事件码（限 128 KiB），不含聊天与路径",12,MUTED));
         Diagnostics journal=new Diagnostics(this);
         LinearLayout logRow=row();
         Button viewLog=button("查看诊断记录",false); Button clearLog=button("清除诊断记录",false);
@@ -3557,7 +3630,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         vlP.rightMargin=dp(8);
         logRow.addView(viewLog,vlP);
         logRow.addView(clearLog,weight());
-        box.addView(logRow,settingSpacing(12,4));
+        diagnosticsPage.addView(logRow,settingSpacing(12,4));
         viewLog.setOnClickListener(v->{try{
             TextView log=text(journal.read(),12,INK);
             selectable(log);
@@ -3569,6 +3642,8 @@ public final class MainActivity extends Activity implements ChatService.Observer
             error("诊断记录已清除");
         }catch(Exception e){error("诊断清除失败："+e.getMessage());}
         });
+        Runnable details=(Runnable)connectionDetails.getTag();connectionDetails.setTag(null);details.run();
+        });
         sheet("设置",box,"保存",dialog->{
             String n=name.getText().toString().trim(), g=group.getText().toString().trim(); int p;
             if(n.isEmpty()||n.length()>64) { settingsError(dialog,name,"昵称须为 1–64 个字符"); return; }
@@ -3578,33 +3653,44 @@ public final class MainActivity extends Activity implements ChatService.Observer
                 if(p<1024||p>65535) throw new NumberFormatException();
             } catch(NumberFormatException e) { settingsError(dialog,port,"端口须为 1024–65535"); return; }
             int batchCount,pendingCount;
-            try {batchCount=Integer.parseInt(batchLimit.getText().toString().trim());if(batchCount<100||batchCount>50000)throw new NumberFormatException();}
-            catch(NumberFormatException e){settingsError(dialog,batchLimit,"单批文件上限须为 100–50000");return;}
-            try {pendingCount=Integer.parseInt(pendingLimit.getText().toString().trim());if(pendingCount<100||pendingCount>50000)throw new NumberFormatException();}
-            catch(NumberFormatException e){settingsError(dialog,pendingLimit,"待处理文件上限须为 100–50000");return;}
+            try {batchCount=filesSettings.batchLimit==null?SendFiles.batchLimit(this):Integer.parseInt(filesSettings.batchLimit.getText().toString().trim());if(batchCount<100||batchCount>50000)throw new NumberFormatException();}
+            catch(NumberFormatException e){settingsError(dialog,filesSettings.batchLimit,"单批文件上限须为 100–50000");return;}
+            try {pendingCount=filesSettings.pendingLimit==null?SendFiles.limit(prefs,"pending_file_limit",10000):Integer.parseInt(filesSettings.pendingLimit.getText().toString().trim());if(pendingCount<100||pendingCount>50000)throw new NumberFormatException();}
+            catch(NumberFormatException e){settingsError(dialog,filesSettings.pendingLimit,"待处理文件上限须为 100–50000");return;}
             int concurrentCount;
-            try{concurrentCount=Integer.parseInt(concurrentLimit.getText().toString().trim());if(concurrentCount<1||concurrentCount>6)throw new NumberFormatException();}
-            catch(NumberFormatException e){settingsError(dialog,concurrentLimit,"同时接收文件数须为 1–6 的整数");return;}
-            View color=accent.findViewById(accent.getCheckedRadioButtonId());
-            String accentKey=color==null?"blue":color.getTag().toString();
-            View backdrop=backgrounds.findViewById(backgrounds.getCheckedRadioButtonId());
-            String backdropKey=backdrop==null?"orbits":backdrop.getTag().toString();
+            try{concurrentCount=filesSettings.concurrentLimit==null?ChatService.concurrentReceiveLimit(prefs):Integer.parseInt(filesSettings.concurrentLimit.getText().toString().trim());if(concurrentCount<1||concurrentCount>6)throw new NumberFormatException();}
+            catch(NumberFormatException e){settingsError(dialog,filesSettings.concurrentLimit,"同时接收文件数须为 1–6 的整数");return;}
+            View color=appearance.accent==null?null:appearance.accent.findViewById(appearance.accent.getCheckedRadioButtonId());
+            String accentKey=color==null?initialAccent:color.getTag().toString();
+            View backdrop=appearance.backgrounds==null?null:appearance.backgrounds.findViewById(appearance.backgrounds.getCheckedRadioButtonId());
+            String backdropKey=backdrop==null?initialBackground:backdrop.getTag().toString();
             if(backdropKey.equals("image")&&prefs.getString("background_image","").isEmpty()){
                 dialog.getWindow().getDecorView().findViewWithTag("settings-tab:1").performClick();
                 error("请先选择背景图片");
                 return;
             }
-            int nextSize=fontSize.getProgress()+14;
-            boolean nextDark=follow.isChecked()?systemDark():dark.isChecked();
+            int nextSize=appearance.fontSize==null?initialFontSize:appearance.fontSize.getProgress()+14;
+            boolean nextFollow=appearance.follow==null?prefs.getBoolean("follow_system_theme",false):appearance.follow.isChecked();
+            boolean nextDark=nextFollow?systemDark():appearance.dark==null?prefs.getBoolean("dark_mode",false):appearance.dark.isChecked();
             String nextBgImage=prefs.getString("background_image","");
+            Map<String,?> previousSettings=prefs.getAll();
             boolean saved=prefs.edit().putInt("batch_file_limit",batchCount).putInt("pending_file_limit",pendingCount).putInt("concurrent_receive_limit",concurrentCount).putString("avatar",avatarValue[0]).putString("name",
                     n).putString("group",g).putInt("port",p).putBoolean("auto_connect",
                     autoConnect.isChecked()).putBoolean("keep_background",keepBackground.isChecked()).putBoolean("diagnostics",
-                    diagnosticSwitch.isChecked()).putBoolean(ReceivedStorage.AUTO,
-                    automatic.isChecked()).putBoolean(ReceivedStorage.AUTO_RETRY,autoRetry.isChecked()).putBoolean("follow_system_theme",follow.isChecked()).putBoolean("dark_mode",
-                    dark.isChecked()).putString("accent",accentKey).putInt("chat_font_size",
+                    diagnosticValue[0]).putBoolean(ReceivedStorage.AUTO,
+                    filesSettings.automatic==null?receivedStorage.automatic():filesSettings.automatic.isChecked()).putBoolean(ReceivedStorage.AUTO_RETRY,filesSettings.autoRetry==null?receivedStorage.autoRetry():filesSettings.autoRetry.isChecked()).putBoolean("follow_system_theme",nextFollow).putBoolean("dark_mode",
+                    nextDark).putString("accent",accentKey).putInt("chat_font_size",
                     nextSize).putString("chat_background",backdropKey).commit();
-            if(!saved){error("设置未保存，请检查设备存储空间");return;}
+            if(!saved){
+                // commit 失败仍已改动 SharedPreferences 内存；恢复本次键，防止自动开关暗中生效。
+                SharedPreferences.Editor rollback=prefs.edit();
+                for(String key:new String[]{"batch_file_limit","pending_file_limit","concurrent_receive_limit","avatar","name","group","port","auto_connect","keep_background","diagnostics",ReceivedStorage.AUTO,ReceivedStorage.AUTO_RETRY,"follow_system_theme","dark_mode","accent","chat_font_size","chat_background"}){
+                    Object value=previousSettings.get(key);
+                    if(value==null)rollback.remove(key);else if(value instanceof Boolean)rollback.putBoolean(key,(Boolean)value);else if(value instanceof Integer)rollback.putInt(key,(Integer)value);else rollback.putString(key,(String)value);
+                }
+                if(!rollback.commit())android.util.Log.e("FeiQ","设置写盘失败，已恢复运行时旧配置，磁盘回写仍失败");
+                error("设置未保存，请检查设备存储空间");return;
+            }
             if(service!=null){service.receiveSettingsChanged();service.profileSettingsChanged();service.backgroundSettingsChanged();service.clipboardSettingsChanged();}
             dialog.dismiss();
             boolean visualChanged=nextDark!=DARK||!accentKey.equals(initialAccent)||nextSize!=initialFontSize||
@@ -3898,7 +3984,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
     }
     private Dialog settingsPanel(View content,java.util.function.Consumer<Dialog> handler) {
         finishSelection();
-        Dialog dialog=new Dialog(this){@Override public boolean dispatchTouchEvent(MotionEvent event){
+        Dialog dialog=new Dialog(this,R.style.AppTheme){@Override public boolean dispatchTouchEvent(MotionEvent event){
             dismissSelectionOutside(event);
             return super.dispatchTouchEvent(event);
         }
@@ -3909,16 +3995,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
             wallpaperChoices=null;
             folderRequest++;wallpaperRequest++;
         });
-        LinearLayout frame=new LinearLayout(this){@Override protected void onMeasure(int width,int height){
-            int available=root!=null&&
-                    root.getHeight()>0?root.getHeight()-root.getPaddingTop()-root.getPaddingBottom():getResources().getDisplayMetrics().heightPixels;
-            int cap=Math.max(1,(int)(available*.9f));
-            if(View.MeasureSpec.getMode(height)!=View.MeasureSpec.UNSPECIFIED)cap=Math.min(cap,
-                    View.MeasureSpec.getSize(height));
-            super.onMeasure(width,View.MeasureSpec.makeMeasureSpec(cap,View.MeasureSpec.EXACTLY));
-        }
-        };
-        frame.setOrientation(LinearLayout.VERTICAL);frame.setBackground(shape(SURFACE,18));
+        LinearLayout frame=column();frame.setTag("settings-full-page");frame.setBackgroundColor(SURFACE);
         LinearLayout heading=row();
         heading.setPadding(dp(22),dp(8),dp(10),0);
         TextView caption=text("设置",20,INK);
@@ -3959,6 +4036,8 @@ public final class MainActivity extends Activity implements ChatService.Observer
         LinearLayout navigation=row();navigation.setTag("settings-navigation");navigation.setPadding(dp(14),0,dp(14),0);
         java.util.function.IntConsumer select=index->{
             finishSelection();
+            List<View> lazy=new ArrayList<>();for(int i=0;i<pages[index].getChildCount();i++)if(pages[index].getChildAt(i).getTag() instanceof Runnable)lazy.add(pages[index].getChildAt(i));
+            for(View field:lazy){Runnable create=(Runnable)field.getTag();field.setTag(null);create.run();}
             for(int i=0;i<pages.length;i++){
                 pages[i].setVisibility(i==index?View.VISIBLE:View.GONE);
                 tabs[i].setSelected(i==index);
@@ -4009,20 +4088,25 @@ public final class MainActivity extends Activity implements ChatService.Observer
         footer.addView(done,new LinearLayout.LayoutParams(-2,-2));
         done.setOnClickListener(v->handler.accept(dialog));
         frame.addView(footer);
-        dialog.setContentView(frame);
-        Window window=dialog.getWindow();
-        if(window!=null){
-            window.setBackgroundDrawableResource(android.R.color.transparent);
-            window.setGravity(Gravity.BOTTOM);
-            window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-            window.setDimAmount(.32f);
-            window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
-            SystemBars.applyOverlay(window,DARK);
-        }
         select.accept(0);
-        dialog.show();
-        if(window!=null){window.setLayout(-1,-2);SystemBars.applyOverlay(window,DARK);}
+        showFullPage(dialog,frame,false);
         return dialog;
+    }
+    private void showFullPage(Dialog dialog,View page,boolean fromLeft) {
+        dialog.setContentView(page);
+        Window window=dialog.getWindow();
+        if(fromLeft)window.setWindowAnimations(R.style.SidePageAnimation);
+        else window.setWindowAnimations(0);
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        SystemBars.apply(window,SURFACE,DARK);
+        page.setOnApplyWindowInsetsListener((view,insets)->{
+            if(Build.VERSION.SDK_INT>=30){
+                Insets padding=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());
+                view.setPadding(padding.left,padding.top,padding.right,padding.bottom);
+            }else view.setPadding(insets.getSystemWindowInsetLeft(),insets.getSystemWindowInsetTop(),insets.getSystemWindowInsetRight(),insets.getSystemWindowInsetBottom());
+            return insets;
+        });
+        dialog.show();window.setLayout(-1,-1);page.requestApplyInsets();
     }
     Dialog sheet(String name,View content,String action,java.util.function.Consumer<Dialog> handler) {
         fileClick++;

@@ -28,6 +28,21 @@ public class HistoryArchiveTest {
     private static void waitFor(BooleanSupplier done)throws Exception {long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(10);while(!done.getAsBoolean()&&System.nanoTime()<end){Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(40));Thread.sleep(10);}assertTrue("等待历史操作超时",done.getAsBoolean());}
     private static LanNode.Peer peer(String name)throws Exception {LanNode.Peer peer=new LanNode.Peer(LanNode.endpoint("127.0.0.1:31245"),name,"host",name,"");peer.deviceId=(name.equals("first")?"1":"2").repeat(32);peer.avatar="builtin:5";return peer;}
     private static LanNode.Message message(long id,String body){LanNode.Message message=new LanNode.Message();message.number=id;message.time=1700000000000L+id;message.text=body;message.state="已收到";return message;}
+    @Test public void emptyImportDoesNotCreateContactAndAssociationPreservesOriginalIdsAndReplies()throws Exception {
+        Context context=RuntimeEnvironment.getApplication();LanNode.Peer old=peer("first"),current=peer("second");
+        try(ChatStore store=new ChatStore(context)){
+            JSONObject empty=new JSONObject().put("format",1).put("contacts",new JSONArray().put(new JSONObject().put("id",old.id()).put("name","空联系人").put("messages",new JSONArray())));
+            assertThrows(IOException.class,()->HistoryArchive.importSelected(store,empty,Collections.singleton(old.id())));assertNull(store.findPeer(old.id()));
+            LanNode.Message first=message(7,"旧消息"),reply=message(8,"引用旧消息");reply.outgoing=true;reply.replyPacket=7;reply.replyOutgoing=false;
+            first.files.add(new Protocol.Attachment(3,"旧附件.txt",5,0));store.message(old,first,false,true);store.message(old,reply,false,true);store.message(current,message(7,"新设备同号消息"),false,true);
+            ChatStore.Conversation target=store.backupConversations().stream().filter(item->item.peer.id().equals(current.id())).findFirst().orElseThrow();
+            assertEquals(2,HistoryArchive.associate(store,old.id(),target));assertEquals(2,store.history(old.id()).size());assertEquals(3,store.history(current.id()).size());
+            assertEquals("新设备同号消息",store.findMessage(current.id(),7,false).text);
+            LanNode.Message imported=store.history(current.id()).stream().filter(item->item.text.equals("旧消息")).findFirst().orElseThrow(),reference=store.history(current.id()).stream().filter(item->item.text.equals("引用旧消息")).findFirst().orElseThrow();
+            assertNotEquals(7,imported.number);assertEquals(imported.number,reference.replyPacket);assertEquals("已导入记录",imported.state);assertTrue(imported.localPaths.isEmpty());assertNull(imported.files.get(0).sha256);
+            assertEquals(0,HistoryArchive.associate(store,old.id(),target));store.deleteMessages(current.id(),Collections.singletonList(imported));assertEquals(0,HistoryArchive.associate(store,old.id(),target));assertNull(store.findMessage(current.id(),imported.number,false));
+        }
+    }
     @Test public void encryptedSelectionImportIsAtomicDeduplicatedAndPreservesDeletion()throws Exception {
         Context context=RuntimeEnvironment.getApplication();LanNode.Peer first=peer("first"),second=peer("second");JSONObject exported;
         try(ChatStore source=new ChatStore(context)) {
@@ -69,13 +84,14 @@ public class HistoryArchiveTest {
             context.getSharedPreferences("settings",0).edit().putBoolean("auto_connect",false).putBoolean("connection_enabled",false).putBoolean("dark_mode",dark).commit();
             try(ActivityController<MainActivity> controller=Robolectric.buildActivity(MainActivity.class).setup()) {
                 MainActivity activity=controller.get();HistoryStorageUi ui=new HistoryStorageUi(activity);JSONArray contacts=new JSONArray();
-                contacts.put(new JSONObject().put("id","a").put("name","中文 English 😀 较长的联系人名称").put("avatar","builtin:5").put("messages",new JSONArray()));contacts.put(new JSONObject().put("id","b").put("name","另一联系人").put("avatar","builtin:7").put("messages",new JSONArray()));
+                contacts.put(new JSONObject().put("id","a").put("name","中文 English 😀 较长的联系人名称").put("avatar","builtin:5").put("messages",new JSONArray().put(new JSONObject())));contacts.put(new JSONObject().put("id","b").put("name","另一联系人").put("avatar","builtin:7").put("messages",new JSONArray().put(new JSONObject())));
                 java.util.concurrent.atomic.AtomicReference<Set<String>> picked=new java.util.concurrent.atomic.AtomicReference<>();ui.select(contacts,true,picked::set);Dialog dialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();
                 button(dialog,"全不选").performClick();ListView list=(ListView)views(dialog.getWindow().getDecorView()).stream().filter(view->view instanceof ListView).findFirst().orElseThrow();View row=list.getAdapter().getView(0,null,list);((CheckBox)((ViewGroup)row).getChildAt(1)).setChecked(true);button(dialog,"导入所选").performClick();assertEquals(Collections.singleton("a"),picked.get());
                 ui.select(contacts,false,picked::set);dialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();button(dialog,"全不选").performClick();button(dialog,"全选").performClick();
                 Shadows.shadowOf(Looper.getMainLooper()).idle();View decor=dialog.getWindow().getDecorView();decor.measure(View.MeasureSpec.makeMeasureSpec(720,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1450,View.MeasureSpec.EXACTLY));decor.layout(0,0,720,1450);
                 android.graphics.Bitmap bitmap=android.graphics.Bitmap.createBitmap(720,1450,android.graphics.Bitmap.Config.ARGB_8888);decor.draw(new android.graphics.Canvas(bitmap));File folder=new File(System.getProperty("feiq.previewDir"));assertTrue(folder.isDirectory()||folder.mkdirs());try(OutputStream output=new FileOutputStream(new File(folder,"history-contacts-"+(dark?"dark":"light")+".png"))){bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,output);}bitmap.recycle();
                 button(dialog,"导出所选").performClick();assertEquals(new HashSet<>(Arrays.asList("a","b")),picked.get());ui.select(new JSONArray(),false,picked::set);org.robolectric.shadows.ShadowDialog.getLatestDialog().dismiss();
+                picked.set(null);ui.select(new JSONArray().put(new JSONObject().put("id","empty").put("messages",new JSONArray())),true,picked::set);assertNull(picked.get());assertEquals("备份中没有可导入的聊天记录",org.robolectric.shadows.ShadowToast.getTextOfLatestToast());
             }
         }
         }finally{serviceController.destroy();}

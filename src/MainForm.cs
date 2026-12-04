@@ -20,9 +20,11 @@ public sealed class MainForm : ModernWindow
         private long networkRecoveryEpoch;
         private readonly Dictionary<string, long> peerOnlineGeneration = new Dictionary<string, long>();
         private HashSet<string> lastOnlinePeers = new HashSet<string>();
-        private readonly Dictionary<string, string> autoRetriedReceives = new Dictionary<string, string>(), autoRetriedSends = new Dictionary<string, string>();
+        private sealed class AutoRetryAttempt { internal string Token; internal int Count; internal DateTime Next; }
+        private readonly Dictionary<string, AutoRetryAttempt> autoRetriedReceives = new Dictionary<string, AutoRetryAttempt>(), autoRetriedSends = new Dictionary<string, AutoRetryAttempt>();
         private readonly Queue<string> autoReceiveOrder = new Queue<string>(), autoSendOrder = new Queue<string>();
         private bool autoRetryScanning, autoRetryAgain;
+        private readonly Timer autoRetryTimer = new Timer { Interval = 2000 };
         private readonly Dictionary<string, int> unread = new Dictionary<string, int>();
         private readonly Dictionary<string, string> previews = new Dictionary<string, string>();
         private readonly Dictionary<string, DateTime> times = new Dictionary<string, DateTime>();
@@ -464,6 +466,7 @@ public sealed class MainForm : ModernWindow
             Theme.StyleMenu(trayMenu, 120);
             tray.DoubleClick += delegate { Restore(); }; tray.BalloonTipClicked += delegate { Restore(); if (latestSender != null) OpenChat(latestSender); };
             network.PeersChanged += OnPeersChanged; network.MessageReceived += OnMessage; network.OfferCanceled += OnOfferCanceled; network.OfferFileCanceled += OnOfferFileCanceled; network.DeliveryChanged += OnDelivery; network.Error += OnError; network.TransferChanged += OnTransfer;
+            autoRetryTimer.Tick += delegate { autoRetryTimer.Stop(); TriggerAutoRetry(); };
             network.ConnectionInterrupted += OnConnectionInterrupted;
             RefreshFilters();
             ApplyWallpaper();
@@ -591,17 +594,32 @@ public sealed class MainForm : ModernWindow
             lastOnlinePeers = online;
             if (newOnline) TriggerAutoRetry();
         }
-        private static bool MarkAutoRetry(Dictionary<string, string> tried, Queue<string> order, string key, string token)
+        private bool AutoRetryReady(Dictionary<string, AutoRetryAttempt> tried, string key, string token)
         {
-            string previous;
-            if (tried.TryGetValue(key, out previous) && previous == token) return false;
+            AutoRetryAttempt previous;
+            if (!tried.TryGetValue(key, out previous) || previous.Token != token) return true;
+            if (previous.Count >= 4) return false;
+            if (DateTime.UtcNow >= previous.Next) return true;
+            ScheduleAutoRetry();
+            return false;
+        }
+        private static void MarkAutoRetry(Dictionary<string, AutoRetryAttempt> tried, Queue<string> order, string key, string token)
+        {
+            AutoRetryAttempt previous;
             if (!tried.ContainsKey(key))
             {
                 if (tried.Count >= 4096) tried.Remove(order.Dequeue());
                 order.Enqueue(key);
             }
-            tried[key] = token;
-            return true;
+            if (!tried.TryGetValue(key, out previous) || previous.Token != token) previous = new AutoRetryAttempt { Token = token };
+            previous.Count++;
+            previous.Next = DateTime.UtcNow.AddSeconds(previous.Count == 1 ? 2 : previous.Count == 2 ? 5 : 15);
+            tried[key] = previous;
+        }
+        internal void ScheduleAutoRetry()
+        {
+            // 上线回调可能早于旧任务失败；收尾后再扫，真正启动前不消耗尝试次数。
+            if (!IsDisposed && !exiting && started && network.Settings.AutoRetryTransfers && !autoRetryTimer.Enabled) autoRetryTimer.Start();
         }
         internal async void TriggerAutoRetry()
         {
@@ -634,12 +652,18 @@ public sealed class MainForm : ModernWindow
                                 if (!chats.ContainsKey(peer.Id) && (FileTransferState.ActiveStage(file.Status) || file.Status == "排队中")) file.Status = "已恢复 · 点击续传";
                                 if (!String.IsNullOrEmpty(file.LocalPath) || !SecureIdentity.ValidFingerprint(file.Sha256) || !AppSettings.AutoRetryReceiveState(file.Status, network.Settings.AutoReceiveFiles)) continue;
                                 string key = peer.Id + "/" + record.Packet + "/" + file.Id;
-                                if (MarkAutoRetry(autoRetriedReceives, autoReceiveOrder, key, tokens[peer.Id])) GetOrCreateChat(peer).QueueAutoRetryTask(record, file.Id);
+                                if (AutoRetryReady(autoRetriedReceives, key, tokens[peer.Id]))
+                                {
+                                    if (GetOrCreateChat(peer).QueueAutoRetryTask(record, file.Id)) MarkAutoRetry(autoRetriedReceives, autoReceiveOrder, key, tokens[peer.Id]);
+                                    else ScheduleAutoRetry();
+                                }
                             }
                         }
-                        else if (AppSettings.AutoRetrySendState(record.State) && network.PendingMessageCount < 64 &&
-                            MarkAutoRetry(autoRetriedSends, autoSendOrder, peer.Id + "/" + record.Packet, tokens[peer.Id]))
+                        else if (AppSettings.AutoRetrySendState(record.State) &&
+                            AutoRetryReady(autoRetriedSends, peer.Id + "/" + record.Packet, tokens[peer.Id]))
                         {
+                            if (network.PendingMessageCount >= 64) { ScheduleAutoRetry(); break; }
+                            MarkAutoRetry(autoRetriedSends, autoSendOrder, peer.Id + "/" + record.Packet, tokens[peer.Id]);
                             try
                             {
                                 ChatRecord retrySnapshot=BeginRetry(record);
@@ -649,7 +673,7 @@ public sealed class MainForm : ModernWindow
                                     MergeRetry(record,retrySnapshot);
                                 } finally {EndRetry(retrySnapshot);}
                             }
-                            catch (Exception) { diagnostics.Record(DiagnosticEvent.NetworkError); }
+                            catch (Exception) { diagnostics.Record(DiagnosticEvent.NetworkError); ScheduleAutoRetry(); }
                         }
                     }
                 }
@@ -719,7 +743,7 @@ public sealed class MainForm : ModernWindow
                 if (!visible && network.Settings.Notifications) { tray.BalloonTipTitle = message.Peer.DisplayName; tray.BalloonTipText = message.Files.Count > 0 ? "收到文件" : "收到新消息"; tray.ShowBalloonTip(3000); }
             });
         }
-        private void OnDelivery(ChatRecord record) { diagnostics.Record(DiagnosticEvent.DeliveryChanged); Ui(() => { TrySave(record); ChatForm chat; if (chats.TryGetValue(record.PeerId, out chat) && !chat.IsDisposed) chat.Delivery(record); }); }
+        private void OnDelivery(ChatRecord record) { diagnostics.Record(DiagnosticEvent.DeliveryChanged); Ui(() => { TrySave(record); ChatForm chat; if (chats.TryGetValue(record.PeerId, out chat) && !chat.IsDisposed) chat.Delivery(record); if (AppSettings.AutoRetrySendState(record.State)) ScheduleAutoRetry(); }); }
         internal bool IncomingOfferCanceled(string peerId,long packet,int? fileId=null)
         {
             return canceledIncomingOffers.Contains(peerId+":"+packet)||fileId.HasValue&&canceledIncomingOffers.Contains(peerId+":"+packet+":"+fileId.Value);
@@ -1064,6 +1088,7 @@ public sealed class MainForm : ModernWindow
             foreach(ToolStripItem item in conversationMenu.Items.Cast<ToolStripItem>().ToArray())item.Dispose();
             conversationMenu.Items.Clear();
             if (!managementOnly) {
+                conversationMenu.Items.Add("关联旧会话…",null,delegate{AssociateConversation(peer);});
                 conversationMenu.Items.Add("浏览共享文件…",null,delegate { OpenShared(peer); });
                 conversationMenu.Items.Add("控制 Android 手机…",null,delegate { OpenPhone(peer); });
                 if(network.Security!=null&&peer.Fingerprint!=null)conversationMenu.Items.Add("撤销设备信任…",null,delegate {using(ConfirmDialog confirm=new ConfirmDialog("撤销设备信任？","下次连接将重新核对配对码，并撤销该设备未完成的文件邀请。","撤销",true))if(confirm.ShowDialog(this)==DialogResult.OK){try{RevokeDeviceTrust(peer);}catch(Exception error){OnError(error.Message);}}});
@@ -1081,6 +1106,24 @@ public sealed class MainForm : ModernWindow
         private void EditConversation(Peer peer)
         {
             using(ConversationDialog dialog=new ConversationDialog(peer,false))if(dialog.ShowDialog(this)==DialogResult.OK) SaveConversationNote(peer, dialog.Note);
+        }
+        private async void AssociateConversation(Peer target)
+        {
+            if(network.Security==null||!network.Security.IsTrusted(target.DeviceId,target.Fingerprint)){
+                using(var notice=new NoticeDialog("请先重新配对","先向当前设备发送一条消息并在两端核对身份，再关联旧会话。"))notice.ShowDialog(this);return;
+            }
+            Peer[] previous=network.Peers.Where(peer=>peer.Id!=target.Id&&!peer.Online).ToArray();
+            if(previous.Length==0){using(var notice=new NoticeDialog("关联旧会话","没有可关联的离线会话。"))notice.ShowDialog(this);return;}
+            using(var choose=new ForwardDialog(previous,0,"选择旧会话","选择此会话")){
+                if(choose.ShowDialog(this)!=DialogResult.OK)return;Peer source=choose.Target;
+                using(var confirm=new ConfirmDialog("关联旧会话","将「"+source.DisplayName+"」的历史合并到「"+target.DisplayName+"」。旧会话保留，附件文件仍从旧会话打开；旧信任和传输任务不会迁移。","关联并合并",false))if(confirm.ShowDialog(this)!=DialogResult.OK)return;
+                try{
+                    string device=target.DeviceId,pin=target.Fingerprint;
+                    int added=await Task.Run(()=>{if(source.Online||!network.Security.IsTrusted(device,pin))throw new IOException("设备状态已变化，请重新选择并核对身份。");return store.AssociateHistory(source,target);});
+                    if(IsDisposed)return;RefreshImportedHistory();OpenChat(target);
+                    using(var notice=new NoticeDialog("关联旧会话",added==0?"旧会话已关联，没有新增记录。":"已合并 "+added+" 条记录。"))notice.ShowDialog(this);
+                }catch(Exception error){if(!IsDisposed)using(var notice=new NoticeDialog("关联未完成",error.Message))notice.ShowDialog(this);}
+            }
         }
         internal void ShowContactProfile(Peer peer) { using(ContactProfileDialog dialog = new ContactProfileDialog(peer, note => SaveConversationNote(peer, note))) dialog.ShowDialog(this); }
         private bool SaveConversationNote(Peer peer, string note)
@@ -1141,6 +1184,26 @@ public sealed class MainForm : ModernWindow
                     if(!IsDisposed){status.Text="已完成设备配对";if(peer!=null)OpenChat(peer);}
                 }catch(Exception error){if(!IsDisposed)status.Text=error.GetBaseException().Message;}
             }
+        }
+        private bool checkingUpdates;
+        private async void CheckUpdates()
+        {
+            if(checkingUpdates)return;
+            checkingUpdates=true;status.Text="正在检查更新…";
+            try {
+                UpdateChecker result=await Task.Run(()=>UpdateChecker.Check());
+                if(IsDisposed||exiting)return;
+                Version current=new Version(typeof(MainForm).Assembly.GetName().Version.ToString(3));
+                if(result.Version>current) {
+                    status.Text="发现新版 "+result.Version;
+                    using(var notice=new ConfirmDialog("发现新版 "+result.Version,"当前版本 "+current,"打开下载页",false))
+                        if(notice.ShowDialog(this)==DialogResult.OK)System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(result.Page){UseShellExecute=true});
+                }else {
+                    status.Text="当前已是最新版本 "+current;
+                    using(var notice=new NoticeDialog("检查更新",status.Text))notice.ShowDialog(this);
+                }
+            }catch(Exception error){if(!IsDisposed&&!exiting){status.Text="检查更新失败";using(var notice=new NoticeDialog("检查更新失败",error is IOException?error.Message:"无法读取更新信息，请稍后重试。"))notice.ShowDialog(this);}}
+            finally{checkingUpdates=false;}
         }
         internal void SetChatFontSize(int size)
         {
@@ -1272,12 +1335,13 @@ public sealed class MainForm : ModernWindow
                 mainMenu.Items.Add("添加联系人", null, delegate { AddPeer(); }); mainMenu.Items.Add("刷新", null, delegate { RefreshNetwork(); });
                 nightItem = new ToolStripMenuItem("夜间模式", null, delegate { ToggleNight(); }) { Tag = "switch" };
                 mainMenu.Items.Add(nightItem);
-                mainMenu.Items.Add("设置", null, delegate { OpenSettings(); });
                 mainMenu.Items.Add("共享与远控…", null, delegate { OpenTools(); });
                 mainMenu.Items.Add("传输任务…", null, delegate { OpenTransfers(); });
                 mainMenu.Items.Add("添加到 Windows 发送到菜单…",null,delegate {try{WindowsShare.Install(Environment.GetFolderPath(Environment.SpecialFolder.SendTo),Application.ExecutablePath,store.Root,network.Port);using(NoticeDialog notice=new NoticeDialog("已添加","资源管理器右键文件 → 发送到 → 飞Q。选择联系人后再确认发送。"))notice.ShowDialog(this);}catch(Exception e){OnError(e.Message);}});
                 mainMenu.Items.Add("已移除的联系人…", null,delegate {using(ForwardDialog dialog=new ForwardDialog(network.Peers.Where(p=>p.Hidden).ToArray(),-1))if(dialog.ShowDialog(this)==DialogResult.OK)OpenChat(dialog.Target);});
+                mainMenu.Items.Add("设置", null, delegate { OpenSettings(); });
                 mainMenu.Items.Add("关于", null, delegate { using (AboutDialog dialog = new AboutDialog()) dialog.ShowDialog(this); });
+                mainMenu.Items.Add("检查更新", null, delegate { CheckUpdates(); });
                 mainMenu.Items.Add(new ToolStripSeparator());
                 // 退出会销毁窗口与菜单，先让当前菜单事件返回再执行。
                 mainMenu.Items.Add("退出", null, delegate { Ui(ExitApplication); });
@@ -1379,6 +1443,7 @@ public sealed class MainForm : ModernWindow
                 network.ConnectionInterrupted -= OnConnectionInterrupted;
                 network.OfferFileCanceled -= OnOfferFileCanceled;
                 shareTimer.Stop();shareTimer.Dispose();
+                autoRetryTimer.Stop();autoRetryTimer.Dispose();
                 clipboardSync.Dispose();
                 homeTips.Dispose();
                 if (toolsWindow != null) toolsWindow.Dispose();

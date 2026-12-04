@@ -269,7 +269,7 @@ namespace FeiqLight
                 if(!(error is IOException||error is SocketException||error is System.Security.Authentication.AuthenticationException||error is AggregateException
                     ||error is ObjectDisposedException))throw;
                 Exception baseErr=error.GetBaseException();
-                if(baseErr is SecureIdentity.TrustException || baseErr is System.Security.Authentication.AuthenticationException)
+                if(baseErr is SecureIdentity.TrustException)
                 {
                     lock(gate)
                     {
@@ -490,7 +490,7 @@ namespace FeiqLight
             if(scanned)hello=hello.Concat(System.Text.Encoding.ASCII.GetBytes("FQPAIR=1\0")).ToArray();
             SecureIdentity.WriteFrame(stream,hello);Packet remote;
             if(!Protocol.TryParse(SecureIdentity.ReadFrame(new SecureIdentity.Deadline(stream,5000),Protocol.HelloFrameBytes),out remote)||remote.DeviceId!=id
-                ||remote.Fingerprint!=fingerprint)throw new IOException("对方设备身份与所选联系人不一致。");
+                ||remote.Fingerprint!=fingerprint)throw new SecureIdentity.TrustException("对方设备身份与所选联系人不一致。");
             bool accepted=scanned||(requireTrust||sync&&!HasPendingFor(id,fingerprint)?Security.IsTrusted(id,fingerprint):Security.EnsureTrusted(id,fingerprint,name));SecureIdentity.WriteText(stream,accepted?"YES":"NO");
             if(!accepted||SecureIdentity.ReadText(new SecureIdentity.Deadline(stream,45000),16)!="YES")throw new SecureIdentity.TrustException("设备配对未通过，请在两端核对后重试。");
             if(scanned)Security.TrustScanned(id,fingerprint,revision);

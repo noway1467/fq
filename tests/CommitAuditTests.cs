@@ -337,6 +337,16 @@ namespace FeiqLight.Tests
             string picture=Path.Combine(root,"头像与背景.png");
             using(Bitmap image=new Bitmap(128,96)) { using(Graphics g=Graphics.FromImage(image))g.Clear(Color.SeaGreen);image.Save(picture,ImageFormat.Png); }
             string avatar=EmojiAvatars.FromLocalImage(picture);
+            Run("空备份拒绝与旧会话关联：保留同号消息、引用、原记录及删除标记",delegate{
+                var store=new LocalStore(Path.Combine(root,"association"));var old=new Peer{DeviceId=new string('3',32),Endpoint=new IPEndPoint(IPAddress.Loopback,2425),Nickname="旧设备"};var target=new Peer{DeviceId=new string('4',32),Endpoint=new IPEndPoint(IPAddress.Loopback,2426),Nickname="新设备"};
+                HistoryBackup.Contact empty=HistoryBackup.FromPeer(old);bool rejected=false;try{store.ImportHistory(new HistoryBackup.Bundle{contacts=new[]{empty}},new HashSet<string>{old.Id});}catch(IOException){rejected=true;}Check(rejected&&store.ImportedConversations().Length==0,"空备份产生了联系人");
+                using(var dialog=new HistoryContactsDialog(new[]{empty},true)){Check(dialog.Selected.Count==0,"0条记录仍可选中导入");}
+                store.Append(new ChatRecord{PeerId=old.Id,Packet=7,Time=DateTime.Now,Text="旧消息",State="已收到"});store.Append(new ChatRecord{PeerId=old.Id,Packet=8,Time=DateTime.Now,Outgoing=true,Text="引用旧消息",State="已送达",ReplyPacket=7,ReplyOutgoing=false});
+                store.Append(new ChatRecord{PeerId=target.Id,Packet=7,Time=DateTime.Now,Text="新设备同号消息",State="已收到"});
+                Check(store.AssociateHistory(old,target)==2&&store.History(old.Id,10).Count==2,"关联丢失原记录");var rows=store.History(target.Id,10);Check(rows.Count==3&&rows.Single(item=>item.Packet==7).Text=="新设备同号消息","合并覆盖当前同号消息");
+                ChatRecord imported=rows.Single(item=>item.Text=="旧消息"),reply=rows.Single(item=>item.Text=="引用旧消息");Check(imported.State=="已导入记录"&&imported.Packet!=7&&reply.ReplyPacket==imported.Packet,"关联未重映射引用或恢复了传输状态");
+                Check(store.AssociateHistory(old,target)==0,"重复关联产生重复记录");store.DeleteRecords(target.Id,new[]{imported});Check(store.AssociateHistory(old,target)==0&&!store.History(target.Id,10).Any(item=>item.Packet==imported.Packet),"关联复活已删除记录");
+            });
             Run("历史迁移与备份：校验切换、失败回滚、密码免输加密、选择联系人与重复导入",delegate {
                 var store=new LocalStore(Path.Combine(root,"history-source"));var first=new Peer{DeviceId=new string('1',32),Endpoint=new IPEndPoint(IPAddress.Loopback,2425),Login="first",Nickname="中文 English 😀",Avatar="builtin:5"};var second=new Peer{DeviceId=new string('2',32),Endpoint=new IPEndPoint(IPAddress.Loopback,2426),Login="second",Nickname="另一联系人"};
                 string repeated=String.Concat(Enumerable.Repeat("聊天记录 中文 English 😀\n",100));

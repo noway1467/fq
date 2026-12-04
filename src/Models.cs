@@ -83,7 +83,7 @@ namespace FeiqLight
         internal static bool AutoRetryReceiveState(string state, bool autoReceive)
         {
             state = state ?? "";
-            return state.StartsWith("已恢复") || state.StartsWith("接收失败") || state == "连接已断开" || state == "上次退出，未完成" ||
+            return state.StartsWith("已恢复") || state.StartsWith("接收失败") || state == "连接已断开" || state == "上次退出，未完成" || state == "上次退出 · 点击续传" ||
                 autoReceive && (state.StartsWith("待接收") || state == "等待接收");
         }
         internal static bool AutoRetrySendState(string state)

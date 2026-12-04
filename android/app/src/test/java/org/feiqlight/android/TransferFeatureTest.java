@@ -26,6 +26,10 @@ import static org.junit.Assert.*;
 @Config(sdk=35,qualifiers="w393dp-h852dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public final class TransferFeatureTest {
+    private static byte[] savedBytes(Context context,File file)throws IOException {
+        android.net.Uri uri=new ReceivedStorage(context).saved(file);
+        try(InputStream input=uri==null?new FileInputStream(file):context.getContentResolver().openInputStream(uri)){assertNotNull(input);return input.readAllBytes();}
+    }
     @Test public void fileBadgeColorsAndRightActionsRemainLegibleAtNarrowWidths()throws Exception {
         Context context=RuntimeEnvironment.getApplication();disableConnection(context);
         ServiceController<ChatService> sc=Robolectric.buildService(ChatService.class).create();ChatService service=sc.get();
@@ -255,11 +259,11 @@ public final class TransferFeatureTest {
             assertEquals(409,request(server,"/api/chunk?id="+id+"&offset=0",server.token,"POST",original,null).code);
             assertEquals(200,request(server,"/api/chunk?id="+id+"&offset=5",server.token,"POST",Arrays.copyOfRange(original,5,original.length),null).code);
             assertEquals(200,post(server,"/api/finish?id="+id,new JSONObject()).code);
-            File saved=new File(context.getFilesDir(),"received/"+id);assertArrayEquals(original,Files.readAllBytes(saved.toPath()));assertEquals("测试.txt",context.getSharedPreferences("guest_received",0).getString(id,""));
+            File saved=new File(context.getFilesDir(),"received/"+id);assertArrayEquals(original,savedBytes(context,saved));assertEquals("测试.txt",context.getSharedPreferences("guest_received",0).getString(id,""));
             assertEquals(404,request(server,"/file?id="+id,server.token,"GET",null,null).code);
             String canceled=post(server,"/api/prepare",new JSONObject().put("name","cancel.bin").put("size",8)).json().getString("id");assertEquals(200,post(server,"/api/cancel?id="+canceled,new JSONObject()).code);
             post(server,"/api/prepare",new JSONObject().put("name","unfinished.bin").put("size",8));server.close();
-            assertEquals(0,Objects.requireNonNull(new File(context.getFilesDir(),"received").listFiles((dir,name)->name.endsWith(".part"))).length);assertTrue(saved.isFile());
+            assertEquals(0,Objects.requireNonNull(new File(context.getFilesDir(),"received").listFiles((dir,name)->name.endsWith(".part"))).length);assertTrue(new ReceivedStorage(context).exists(saved));
         }
     }
     @Test public void guestUsesSelectedFolder()throws Exception {
@@ -765,15 +769,15 @@ public final class TransferFeatureTest {
                 LinearLayout row=taskRow(activity,saved);Button receive=findButton(row,"接收");assertNotNull(receive);assertNotNull(findButton(row,"拒绝"));assertFalse(receive.isFocusable());
                 ListView list=find(((Dialog)field(activity,"tasksDialog")).getWindow().getDecorView(),ListView.class);BaseAdapter adapter=(BaseAdapter)field(activity,"taskAdapter");
                 assertTrue(list.performItemClick(row,taskIndex(adapter,saved),0));UiTest.awaitFileQuery(activity);assertNotNull(findButton(ShadowDialog.getLatestDialog().getWindow().getDecorView(),"接收文件"));assertNotNull(findButton(ShadowDialog.getLatestDialog().getWindow().getDecorView(),"拒绝此文件"));ShadowDialog.getLatestDialog().dismiss();
-                receive.performClick();waitUntil(service,()->savedLocal.isFile()&&!service.busy()&&"已保存".equals(service.progress(peer.id(),saved.message.number,saved.file.id,false).state));assertArrayEquals(Files.readAllBytes(original.toPath()),Files.readAllBytes(savedLocal.toPath()));
+                receive.performClick();waitUntil(service,()->service.storage.exists(savedLocal)&&!service.busy()&&"已保存".equals(service.progress(peer.id(),saved.message.number,saved.file.id,false).state));assertArrayEquals(Files.readAllBytes(original.toPath()),savedBytes(service,savedLocal));
                 LinearLayout savedRow=taskRow(activity,saved);((Dialog)field(activity,"tasksDialog")).addContentView(savedRow,new ViewGroup.LayoutParams(-1,-2));
                 findButton(savedRow,"打开").performClick();waitUntil(service,()->Shadows.shadowOf(activity).peekNextStartedActivity()!=null);
                 Intent opened=Shadows.shadowOf(activity).getNextStartedActivity();assertEquals(Intent.ACTION_VIEW,opened.getAction());assertNotNull(opened.getData());assertTrue((opened.getFlags()&Intent.FLAG_GRANT_READ_URI_PERMISSION)!=0);
-                findButton(taskRow(activity,deleted),"接收").performClick();waitUntil(service,()->deletedLocal.isFile()&&!service.busy()&&"已保存".equals(service.progress(peer.id(),deleted.message.number,deleted.file.id,false).state));
+                findButton(taskRow(activity,deleted),"接收").performClick();waitUntil(service,()->service.storage.exists(deletedLocal)&&!service.busy()&&"已保存".equals(service.progress(peer.id(),deleted.message.number,deleted.file.id,false).state));
                 taskActions(activity,deleted);View menu=ShadowDialog.getLatestDialog().getWindow().getDecorView();
                 for(String label:new String[]{"打开文件","打开方式…","分享文件","查看保存位置","删除本机文件","查看所在会话","复制文件名"})assertNotNull(label,findButton(menu,label));assertNull(findButton(menu,"文件与保存位置"));
-                findButton(menu,"删除本机文件").performClick();findButton(ShadowDialog.getLatestDialog().getWindow().getDecorView(),"删除文件").performClick();transferDone(service);assertFalse(deletedLocal.exists());assertTrue(deletedOriginal.isFile());
-                taskActions(activity,deleted);menu=ShadowDialog.getLatestDialog().getWindow().getDecorView();assertNotNull(findButton(menu,"重新接收"));assertNull(findButton(menu,"删除本机文件"));findButton(menu,"重新接收").performClick();waitUntil(service,()->deletedLocal.isFile()&&!service.busy()&&"已保存".equals(service.progress(peer.id(),deleted.message.number,deleted.file.id,false).state));
+                findButton(menu,"删除本机文件").performClick();findButton(ShadowDialog.getLatestDialog().getWindow().getDecorView(),"删除文件").performClick();transferDone(service);assertFalse(service.storage.exists(deletedLocal));assertTrue(deletedOriginal.isFile());
+                taskActions(activity,deleted);menu=ShadowDialog.getLatestDialog().getWindow().getDecorView();assertNotNull(findButton(menu,"重新接收"));assertNull(findButton(menu,"删除本机文件"));findButton(menu,"重新接收").performClick();waitUntil(service,()->service.storage.exists(deletedLocal)&&!service.busy()&&"已保存".equals(service.progress(peer.id(),deleted.message.number,deleted.file.id,false).state));
                 for(boolean dark:new boolean[]{false,true}) {
                     ((Dialog)field(activity,"tasksDialog")).dismiss();settle(service);context.getSharedPreferences("settings",0).edit().putBoolean("dark_mode",dark).commit();invokeNoArgs(activity,"rerenderPreservingState");showTasks(activity);settle(service);
                     View view=((Dialog)field(activity,"tasksDialog")).getWindow().getDecorView();measure(view,786,1500);preview(view,"transfers-direct-actions-"+(dark?"dark":"light")+".png",(Integer)field(activity,"SURFACE"));
@@ -802,7 +806,7 @@ public final class TransferFeatureTest {
                 findDescription(((Dialog)field(activity,"tasksDialog")).getWindow().getDecorView(),"传输任务操作").performClick();menu=ShadowDialog.getLatestDialog().getWindow().getDecorView();assertNotNull(findButton(menu,"继续当前列表中的接收"));assertNotNull(findButton(menu,"暂停当前列表中的接收"));assertNull(findButton(menu,"取消排队发送任务"));findButton(menu,"暂停当前列表中的接收").performClick();
                 waitUntil(service,()->!service.busy()&&"已暂停".equals(service.progress(peer.id(),slow.message.number,slow.file.id,false).state));assertEquals("已暂停",service.progress(peer.id(),queued.message.number,queued.file.id,false).state);assertTrue(((Map<?,?>)field(service,"waiting")).isEmpty());assertTrue(part.isFile());
                 findDescription(((Dialog)field(activity,"tasksDialog")).getWindow().getDecorView(),"传输任务操作").performClick();findButton(ShadowDialog.getLatestDialog().getWindow().getDecorView(),"继续当前列表中的接收").performClick();
-                File queuedLocal=service.receivedFile(peer,queued.message.number,queued.file);waitUntil(service,()->{ChatService.FileProgress p=service.progress(peer.id(),slow.message.number,slow.file.id,false);return queuedLocal.isFile()&&part.length()>0&&service.busy()&&p!=null&&p.task!=null;});
+                File queuedLocal=service.receivedFile(peer,queued.message.number,queued.file);waitUntil(service,()->{ChatService.FileProgress p=service.progress(peer.id(),slow.message.number,slow.file.id,false);return service.storage.exists(queuedLocal)&&part.length()>0&&service.busy()&&p!=null&&p.task!=null;});
                 taskActions(activity,slow);menu=ShadowDialog.getLatestDialog().getWindow().getDecorView();assertNotNull(findButton(menu,"暂停并保留断点"));assertNotNull(findButton(menu,"取消接收并清理断点"));assertNotNull(findButton(menu,"拒绝此文件"));assertNull(findButton(menu,"文件与保存位置"));findButton(menu,"拒绝此文件").performClick();
                 assertTrue(dialogText(ShadowDialog.getLatestDialog()).contains("同批其他文件和聊天记录保留"));findButton(ShadowDialog.getLatestDialog().getWindow().getDecorView(),"拒绝此文件").performClick();
                 waitUntil(service,()->!service.busy()&&!part.exists()&&"已拒绝".equals(service.progress(peer.id(),slow.message.number,slow.file.id,false).state));

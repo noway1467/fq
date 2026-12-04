@@ -75,10 +75,26 @@ namespace FeiqLight
         internal SavedConversation[] ImportedConversations() {
             lock(gate){string path=Path.Combine(HistoryRoot,"history-contacts.json");return File.Exists(path)?SavedConversation.Normalize(json.Deserialize<SavedConversation[]>(File.ReadAllText(path,Encoding.UTF8))):new SavedConversation[0];}
         }
+        internal int AssociateHistory(Peer source,Peer target) {
+            if(source.Id==target.Id)throw new IOException("请选择不同的旧会话。");
+            lock(gate){
+                HistoryBackup.Contact original=ExportHistory(new[]{source}).contacts.Single();
+                if(original.messages.Length==0)throw new IOException("旧会话没有可合并的记录。");
+                HistoryBackup.Bundle linked=HistoryBackup.Associate(original,HistoryBackup.FromPeer(target));
+                var current=FullHistory(target.Id).ToDictionary(RecordKey);
+                foreach(HistoryBackup.Entry entry in linked.contacts[0].messages){
+                    ChatRecord existing;
+                    if(current.TryGetValue(entry.outgoing+":"+entry.packet,out existing)&&!existing.Deleted&&
+                        (existing.State!="已导入记录"||json.Serialize(HistoryBackup.FromRecord(existing))!=json.Serialize(HistoryBackup.FromRecord(HistoryBackup.ToRecord(linked.contacts[0],entry)))))
+                        throw new IOException("旧记录编号与当前会话冲突，未合并；原记录保留。");
+                }
+                return ImportHistory(linked,new HashSet<string>{target.Id});
+            }
+        }
         internal int ImportHistory(HistoryBackup.Bundle bundle,ISet<string> selected) {
             HistoryBackup.Validate(bundle);
             lock(gate) {
-                HistoryBackup.Contact[] contacts=bundle.contacts.Where(contact=>selected.Contains(contact.id)).ToArray();if(contacts.Length==0)throw new IOException("请至少选择一个联系人。");
+                HistoryBackup.Contact[] contacts=bundle.contacts.Where(contact=>selected.Contains(contact.id)&&contact.messages.Length>0).ToArray();if(contacts.Length==0)throw new IOException("所选联系人没有可导入的聊天记录。");
                 var originals=contacts.ToDictionary(contact=>contact.id,contact=>FullHistory(contact.id));
                 var knownByContact=originals.ToDictionary(item=>item.Key,item=>new HashSet<string>(item.Value.Select(RecordKey)));
                 SavedConversation[] existingContacts=ImportedConversations();
