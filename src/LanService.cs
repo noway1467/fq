@@ -27,6 +27,7 @@ namespace FeiqLight
             public int Sending, Transmitting;
             public volatile bool Delivered, DirectFailed, Canceled;
             public bool RequireTrust;
+            public bool LocalDeferred;
             public TimeSpan AttemptStarted = clock.Elapsed;
             public volatile TcpClient ConnectingClient;
             public byte[] Bytes; public ChatRecord Record;
@@ -46,6 +47,8 @@ namespace FeiqLight
             public string DeviceId, Fingerprint, Sha256;
             public int Pushing;
             public bool Canceled, Stored, SourceMissing;
+            public SourceStamp? VerifiedSource;
+            public long VerifiedChangeTime;
             public readonly HashSet<TcpClient> ActiveClients = new HashSet<TcpClient>();
             public readonly Dictionary<TcpClient,long> ActiveStreams = new Dictionary<TcpClient,long>();
         }
@@ -70,6 +73,8 @@ namespace FeiqLight
         private readonly Dictionary<string, Peer> peers = new Dictionary<string, Peer>();
         private readonly Dictionary<string, DateTime> seen = new Dictionary<string, DateTime>();
         private readonly Dictionary<long, Pending> pending = new Dictionary<long, Pending>();
+        private int outgoingActive;
+        private readonly Dictionary<string,int> outgoingPeers = new Dictionary<string,int>();
         private readonly Dictionary<string, Offer> offers = new Dictionary<string, Offer>();
         private readonly List<PendingDownload> pendingDownloads = new List<PendingDownload>();
         private readonly HashSet<string> activeSyncPeers = new HashSet<string>();
@@ -77,6 +82,7 @@ namespace FeiqLight
         {
             internal string DeviceId, Fingerprint;
             internal int Port;
+            internal ConnectionClass Kind;
             internal TcpClient Client, Direct;
             internal readonly ManualResetEventSlim Ready = new ManualResetEventSlim(false);
         }
@@ -86,10 +92,19 @@ namespace FeiqLight
         internal int TransportEpoch { get { return Volatile.Read(ref transportEpoch); } }
         internal Action<TcpClient,IPEndPoint> PeerConnector = (client,target)=>{if(!client.ConnectAsync(target.Address,target.Port).Wait(8000))throw new IOException("连接超时。");};
         private readonly HashSet<TcpClient> connections = new HashSet<TcpClient>();
+        private enum ConnectionClass { Control, Data, Tool }
+        private readonly Dictionary<TcpClient,ConnectionClass> connectionClasses = new Dictionary<TcpClient,ConnectionClass>();
+        private readonly HashSet<TcpClient> outboundControls = new HashSet<TcpClient>();
+        private int controlActive, dataActive, toolActive;
+        private sealed class ConnectionCapacityException : IOException
+        {
+            internal ConnectionCapacityException() : base("连接额度暂满，请稍后重试。") { }
+        }
         private readonly HashSet<TcpClient> probeSockets = new HashSet<TcpClient>();
         private readonly HashSet<IPEndPoint> pendingTcpTargets = new HashSet<IPEndPoint>();
         private readonly HashSet<IPEndPoint> activeTcpProbes = new HashSet<IPEndPoint>();
         private readonly SemaphoreSlim probeConcurrency = new SemaphoreSlim(4, 4);
+        internal Action<TcpClient,IPEndPoint> DiscoveryConnector = (client,target)=>{if(!client.ConnectAsync(target.Address,target.Port).Wait(1200))throw new IOException("探测连接超时。");};
         private int tcpFallbackScheduled;
         private static readonly object receiveLockGate = new object();
         private static readonly Dictionary<string, ReceiveLease> receiveLocks = new Dictionary<string, ReceiveLease>(StringComparer.OrdinalIgnoreCase);
@@ -213,8 +228,7 @@ namespace FeiqLight
             if (tcp != null) tcp.Stop();
             lock (gate)
             {
-                foreach (TcpClient client in connections) client.Close();
-                foreach (TcpClient client in probeSockets) client.Close();
+                foreach (TcpClient client in connections.ToArray()){client.Close();ReleaseConnection(client);}
                 foreach (PendingDownload pd in pendingDownloads) { pd.Ready.Set(); pd.Done.Set(); }
                 pendingDownloads.Clear();
                 CancelReverseRequests();

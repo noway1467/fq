@@ -43,8 +43,16 @@ public final class UiTest {
                 assertTrue(portrait.getHeight()>=activity.dp(100));assertEquals(((View)portrait.getParent()).getWidth()/2,portrait.getLeft()+portrait.getWidth()/2,1);snapshotView(decor,"menu-avatar-"+dark);
                 portrait.performClick();assertFalse(menu.isShowing());Dialog settings=org.robolectric.shadows.ShadowDialog.getLatestDialog();assertTrue(settings.isShowing());assertEquals(-1,settings.getWindow().getAttributes().height);
                 View settingsRoot=settings.getWindow().getDecorView();measure(settingsRoot,640,1280,true);View panel=settingsRoot.findViewWithTag("settings-full-page");assertNotNull(panel);assertTrue(panel.getHeight()>=activity.dp(600));
+                Button save=(Button)descendants(settingsRoot).stream().filter(view->view instanceof Button&&"保存".contentEquals(((Button)view).getText())).findFirst().orElseThrow();
+                ViewGroup footer=(ViewGroup)save.getParent();
+                for(int width:new int[]{640,786}) {
+                    save.setTextSize(20);measure(settingsRoot,width,1280,true);
+                    assertEquals(footer.getWidth()-footer.getPaddingLeft()-footer.getPaddingRight(),save.getWidth());
+                    assertEquals(footer.getPaddingLeft(),save.getLeft());assertTrue(save.getHeight()>=activity.dp(48));
+                }
+                measure(settingsRoot,640,1280,true);
                 assertFalse("首次打开不应创建外观预览",descendants(settingsRoot).stream().anyMatch(view->view instanceof TextView&&"今天也保持联系".contentEquals(((TextView)view).getText())));
-                clickDialogButton("文件");snapshotView(settingsRoot,"settings-full-page-"+dark);descendants(settingsRoot).stream().filter(view->"关闭设置".contentEquals(view.getContentDescription()==null?"":view.getContentDescription())).findFirst().orElseThrow().performClick();
+                clickDialogButton("文件");measure(settingsRoot,640,1280,true);snapshotView(settingsRoot,"settings-full-page-"+dark);descendants(settingsRoot).stream().filter(view->"关闭设置".contentEquals(view.getContentDescription()==null?"":view.getContentDescription())).findFirst().orElseThrow().performClick();
                 context.getSharedPreferences("settings",0).edit().putString("avatar","builtin:8").commit();activity.changed();assertEquals("builtin:8",((AvatarDrawable)avatar.getBackground()).avatarValue());
             }finally{sc.destroy();}
         }
@@ -225,7 +233,7 @@ public final class UiTest {
             EditText editor=(EditText)field(activity,"editor");editor.setText("搜索不能修改的草稿");
             for(boolean dark:new boolean[]{false,true}) {
                 activity.getSharedPreferences("settings",0).edit().putBoolean("dark_mode",dark).apply();invoke(activity,"open",String.class,peer.id());settle(service);
-                invoke(activity,"conversationMenu",ChatStore.Conversation.class,service.conversations().get(0));clickDialogButton("聊天记录");dialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();settle(service);
+                descendants((View)field(activity,"toolbar")).stream().filter(v->"聊天记录".contentEquals(v.getContentDescription()==null?"":v.getContentDescription())).findFirst().orElseThrow().performClick();dialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();settle(service);
                 View decor=dialog.getWindow().getDecorView();EditText input=(EditText)descendants(decor).stream().filter(v->"搜索聊天记录".contentEquals(v.getContentDescription()==null?"":v.getContentDescription())).findFirst().get();
                 ListView results=(ListView)descendants(decor).stream().filter(v->v instanceof ListView).findFirst().get();TextView count=(TextView)descendants(decor).stream().filter(v->"聊天记录搜索结果".contentEquals(v.getContentDescription()==null?"":v.getContentDescription())).findFirst().get();
                 assertEquals(3,results.getCount());input.setText("关键词");settle(service);assertEquals(2,results.getCount());assertTrue(count.getText().toString().contains("2 条"));
@@ -362,6 +370,7 @@ public final class UiTest {
             assertFalse(descendants(panel).stream().anyMatch(v->v instanceof Switch&&"另存后清理应用内副本".contentEquals(((Switch)v).getText())));
             java.util.function.Consumer<String> press=label->((Button)descendants(panel).stream().filter(v->v instanceof Button&&((Button)v).getText().toString().equals(label)).findFirst().get()).performClick();
             // 外观预览与实际主题同表取色：发出样例为发出气泡色，底色为聊天背景。
+            clickDialogButton("外观");
             TextView sampleOut=(TextView)descendants(panel).stream().filter(v->v instanceof TextView&&"消息与输入字号预览".contentEquals(((TextView)v).getText())).findFirst().get();
             assertEquals((int)(Integer)field(activity,"OUTGOING"),((android.graphics.drawable.GradientDrawable)sampleOut.getBackground()).getColor().getDefaultColor());
             assertEquals((int)(Integer)field(activity,"WALL"),((android.graphics.drawable.GradientDrawable)((View)sampleOut.getParent()).getBackground()).getColor().getDefaultColor());
@@ -1014,8 +1023,27 @@ public final class UiTest {
         ActivityController<MainActivity> ac=Robolectric.buildActivity(MainActivity.class).create().start().resume().visible();MainActivity activity=ac.get();
         try {
             settle(service);LanNode.Peer peer=new LanNode.Peer(LanNode.endpoint("127.0.0.1:32425"),"managed","host","对方昵称","");LanNode.Message m=new LanNode.Message();m.number=1;m.time=1;m.text="保留的会话";m.state="已收到";service.incoming(peer,m,false);settle(service);
+            invoke(activity,"open",String.class,peer.id());settle(service);
+            for(boolean dark:new boolean[]{false,true}) {
+                activity.getSharedPreferences("settings",0).edit().putBoolean("dark_mode",dark).putBoolean("follow_system_theme",false).commit();
+                invoke(activity,"open",String.class,peer.id());settle(service);
+                View page=(View)field(activity,"root");measure(page,640,1280,true);
+                LinearLayout toolbar=(LinearLayout)field(activity,"toolbar");
+                View transfers=descendants(toolbar).stream().filter(v->"传输任务".contentEquals(v.getContentDescription()==null?"":v.getContentDescription())).findFirst().orElseThrow();
+                View history=descendants(toolbar).stream().filter(v->"聊天记录".contentEquals(v.getContentDescription()==null?"":v.getContentDescription())).findFirst().orElseThrow();
+                assertEquals(toolbar.indexOfChild(transfers)+1,toolbar.indexOfChild(history));assertTrue(history.getWidth()>=activity.dp(48));
+                assertEquals("history",field(history,"kind"));
+                assertFalse(((TextView)field(activity,"subtitle")).getText().toString().contains("127.0.0.1"));
+                snapshotView(page,"chat-toolbar-"+dark);
+                ((View)field(activity,"chatAvatar")).performClick();Dialog profile=org.robolectric.shadows.ShadowDialog.getLatestDialog();
+                assertTrue(descendants(profile.getWindow().getDecorView()).stream().anyMatch(v->v instanceof TextView&&((TextView)v).getText().toString().equals("127.0.0.1:32425")));profile.dismiss();
+                invoke(activity,"conversationMenu",ChatStore.Conversation.class,service.conversations().get(0));Dialog menu=org.robolectric.shadows.ShadowDialog.getLatestDialog();
+                List<String> actions=new ArrayList<>();for(View view:descendants(menu.getWindow().getDecorView()))if(view instanceof Button)actions.add(((Button)view).getText().toString());
+                assertEquals("设置备注",actions.get(0));assertEquals("置顶会话",actions.get(1));assertFalse(actions.contains("聊天记录"));dialogScreenshot(menu,"chat-menu-"+dark);menu.dismiss();
+            }
             invoke(activity,"conversationMenu",ChatStore.Conversation.class,service.conversations().get(0));clickDialogButton("设置备注");android.app.Dialog dialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();EditText note=(EditText)descendants(dialog.getWindow().getDecorView()).stream().filter(v->v instanceof EditText).findFirst().get();note.setText("产品负责人");clickDialogButton("保存");settle(service);assertEquals("产品负责人",service.conversations().get(0).displayName());
             invoke(activity,"conversationMenu",ChatStore.Conversation.class,service.conversations().get(0));clickDialogButton("置顶会话");settle(service);assertTrue(service.conversations().get(0).pinned);
+            invoke(activity,"conversationMenu",ChatStore.Conversation.class,service.conversations().get(0));clickDialogButton("取消置顶");settle(service);assertFalse(service.conversations().get(0).pinned);
             invoke(activity,"conversationMenu",ChatStore.Conversation.class,service.conversations().get(0));clickDialogButton("删除联系人");clickDialogButton("确认删除");settle(service);assertTrue(service.conversations().isEmpty());assertEquals(1,service.hiddenConversations().size());
             ChatStore store=(ChatStore)field(service,"store");ExecutorService io=(ExecutorService)field(service,"io");assertEquals(1,(int)io.submit(()->store.history(peer.id()).size()).get());
             service.removeConversation(peer.id(),false,false,success->{});settle(service);invoke(activity,"open",String.class,peer.id());settle(service);assertEquals("产品负责人",((TextView)field(activity,"title")).getText().toString());
@@ -1168,15 +1196,16 @@ public final class UiTest {
         ActivityController<MainActivity> ac=Robolectric.buildActivity(MainActivity.class).create().start().resume().visible();android.app.Dialog dialog=null;
         try {
             MainActivity activity=ac.get();Method settings=MainActivity.class.getDeclaredMethod("settings");settings.setAccessible(true);settings.invoke(activity);dialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            clickDialogButton("外观");
             java.util.List<View> views=descendants(dialog.getWindow().getDecorView());assertFalse(views.stream().anyMatch(v->v instanceof Spinner));
             RadioGroup colors=(RadioGroup)views.stream().filter(v->v instanceof RadioGroup).findFirst().get();assertNotEquals(-1,colors.getCheckedRadioButtonId());
             RadioButton purple=(RadioButton)views.stream().filter(v->v instanceof RadioButton&&"purple".equals(v.getTag())).findFirst().get();purple.performClick();assertEquals(purple.getId(),colors.getCheckedRadioButtonId());
             for(View view:views)view.jumpDrawablesToCurrentState();dialogScreenshot(dialog,"android-settings-selection");
-            Switch diagnostics=(Switch)views.stream().filter(v->v instanceof Switch&&"记录故障诊断".contentEquals(((Switch)v).getText())).findFirst().get();assertFalse(diagnostics.isChecked());diagnostics.setChecked(true);
+            clickDialogButton("诊断");views=descendants(dialog.getWindow().getDecorView());Switch diagnostics=(Switch)views.stream().filter(v->v instanceof Switch&&"记录故障诊断".contentEquals(((Switch)v).getText())).findFirst().get();assertFalse(diagnostics.isChecked());diagnostics.setChecked(true);
             ScrollView diagnosticScroll=(ScrollView)views.stream().filter(v->v instanceof ScrollView).findFirst().get();diagnosticScroll.fullScroll(View.FOCUS_DOWN);shadowOf(Looper.getMainLooper()).idle();dialogScreenshot(dialog,"android-diagnostics-settings");
             Button save=(Button)views.stream().filter(v->v instanceof Button&&((Button)v).getText().toString().equals("保存")).findFirst().get();save.performClick();assertEquals("purple",activity.getSharedPreferences("settings",0).getString("accent",""));
             assertTrue(activity.getSharedPreferences("settings",0).getBoolean("diagnostics",false));
-            settings.invoke(activity);dialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();RadioGroup restored=(RadioGroup)descendants(dialog.getWindow().getDecorView()).stream().filter(v->v instanceof RadioGroup).findFirst().get();assertEquals("purple",restored.findViewById(restored.getCheckedRadioButtonId()).getTag());
+            settings.invoke(activity);dialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();clickDialogButton("外观");RadioGroup restored=(RadioGroup)descendants(dialog.getWindow().getDecorView()).stream().filter(v->v instanceof RadioGroup).findFirst().get();assertEquals("purple",restored.findViewById(restored.getCheckedRadioButtonId()).getTag());
         }finally{if(dialog!=null)dialog.dismiss();ac.pause().stop().destroy();sc.destroy();}
     }
     @Test public void unifiedThemeAndMessageActionsKeepCopyAndForward()throws Exception {

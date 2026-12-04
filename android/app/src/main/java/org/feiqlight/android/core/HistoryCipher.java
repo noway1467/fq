@@ -11,12 +11,73 @@ import javax.crypto.spec.*;
 /** 通用格式密钥由飞Q管理；持有备份的人可以用飞Q导入，不是用户独占密钥。 */
 public final class HistoryCipher {
     public static final int MAX_FILE=64*1024*1024,MAX_PLAIN=128*1024*1024;
+    public static final long MAX_STREAM_FILE=512L*1024*1024,MAX_STREAM_PLAIN=2L*1024*1024*1024;
     private static final byte[] MAGIC="FQHIST01".getBytes(StandardCharsets.US_ASCII);
     private static final String FORMAT_KEY="FeiQ portable history format 1 / application-managed encryption";
     private HistoryCipher(){}
     private static byte[] keys(byte[] salt)throws GeneralSecurityException {
         byte[] master=MessageDigest.getInstance("SHA-512").digest(FORMAT_KEY.getBytes(StandardCharsets.UTF_8));
         Mac mac=Mac.getInstance("HmacSHA512");mac.init(new SecretKeySpec(master,"HmacSHA512"));return mac.doFinal(salt);
+    }
+    public interface PlainWriter {void write(OutputStream output)throws IOException;}
+    public static void encodeStream(OutputStream output,PlainWriter writer)throws IOException {
+        try {
+            byte[] salt=new byte[16],iv=new byte[16];SecureRandom random=new SecureRandom();random.nextBytes(salt);random.nextBytes(iv);byte[] key=keys(salt);
+            Mac mac=Mac.getInstance("HmacSHA256");mac.init(new SecretKeySpec(key,32,32,"HmacSHA256"));
+            OutputStream authenticated=new FilterOutputStream(output){
+                long written;
+                public void write(int value)throws IOException{write(new byte[]{(byte)value},0,1);}
+                public void write(byte[] bytes,int offset,int count)throws IOException{written+=count;if(written>MAX_STREAM_FILE-32)throw new IOException("历史副本超过 512 MiB");out.write(bytes,offset,count);mac.update(bytes,offset,count);}
+                public void close()throws IOException{flush();}
+            };
+            authenticated.write(MAGIC);authenticated.write(salt);authenticated.write(iv);
+            Cipher cipher=Cipher.getInstance("AES/CBC/PKCS5Padding");cipher.init(Cipher.ENCRYPT_MODE,new SecretKeySpec(key,0,32,"AES"),new IvParameterSpec(iv));
+            try(OutputStream gzip=new GZIPOutputStream(new CipherOutputStream(authenticated,cipher),65536)) {
+                writer.write(new FilterOutputStream(gzip){
+                    long count;
+                    public void write(int value)throws IOException{write(new byte[]{(byte)value},0,1);}
+                    public void write(byte[] bytes,int offset,int length)throws IOException{count+=length;if(count>MAX_STREAM_PLAIN)throw new IOException("历史副本正文超过 2 GiB");out.write(bytes,offset,length);}
+                    public void close()throws IOException{flush();}
+                });
+            }
+            output.write(mac.doFinal());output.flush();
+        }catch(GeneralSecurityException error){throw new IOException("系统无法加密备份",error);}
+    }
+    public static InputStream decodeStream(InputStream input)throws IOException {
+        if(input==null)throw new IOException("无法打开备份文件");
+        try {
+            byte[] header=new byte[40];new DataInputStream(input).readFully(header);
+            if(!Arrays.equals(MAGIC,Arrays.copyOf(header,8)))throw new IOException("不是有效的飞Q聊天备份");
+            byte[] key=keys(Arrays.copyOfRange(header,8,24));Mac mac=Mac.getInstance("HmacSHA256");mac.init(new SecretKeySpec(key,32,32,"HmacSHA256"));mac.update(header);
+            InputStream authenticated=new InputStream(){
+                final byte[] block=new byte[65536+32];int offset,count;boolean ended;long total=72;
+                {new DataInputStream(input).readFully(block,0,32);count=32;}
+                public int read()throws IOException{byte[] one=new byte[1];return read(one,0,1)<0?-1:one[0]&255;}
+                public int read(byte[] bytes,int start,int length)throws IOException {
+                    if(length==0)return 0;
+                    if(offset>=count-32){
+                        if(ended)return -1;
+                        System.arraycopy(block,count-32,block,0,32);offset=0;count=32;
+                        int received=input.read(block,32,65536);
+                        if(received<0){ended=true;if(!MessageDigest.isEqual(mac.doFinal(),Arrays.copyOf(block,32)))throw new IOException("备份校验失败：文件损坏或被修改");return -1;}
+                        count+=received;total+=received;if(total>MAX_STREAM_FILE)throw new IOException("备份文件超过 512 MiB");
+                    }
+                    int take=Math.min(length,count-32-offset);System.arraycopy(block,offset,bytes,start,take);mac.update(block,offset,take);offset+=take;return take;
+                }
+                public void close()throws IOException{input.close();}
+            };
+            Cipher cipher=Cipher.getInstance("AES/CBC/PKCS5Padding");cipher.init(Cipher.DECRYPT_MODE,new SecretKeySpec(key,0,32,"AES"),new IvParameterSpec(header,24,16));
+            CipherInputStream decrypted=new CipherInputStream(authenticated,cipher);
+            GZIPInputStream gzip=new GZIPInputStream(decrypted,65536);
+            return new FilterInputStream(gzip){
+                long count;boolean verified;
+                public int read()throws IOException{byte[] one=new byte[1];return read(one,0,1)<0?-1:one[0]&255;}
+                public int read(byte[] bytes,int offset,int length)throws IOException{
+                    int read=in.read(bytes,offset,length);if(read>0){count+=read;if(count>MAX_STREAM_PLAIN)throw new IOException("备份解压大小超过 2 GiB");}
+                    if(read<0&&!verified){byte[] tail=new byte[8192];while(decrypted.read(tail)>=0){}verified=true;}return read;
+                }
+            };
+        }catch(GeneralSecurityException error){throw new IOException("备份解密失败，原记录未更改",error);}
     }
     public static byte[] encode(byte[] plain)throws IOException {
         if(plain.length>MAX_PLAIN)throw new IOException("记录超过单份备份限制，请分联系人导出");

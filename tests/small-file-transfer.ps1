@@ -1,5 +1,6 @@
-param([string]$JavaHome=$env:JAVA_HOME,[string]$TemporaryDirectory,[switch]$WindowsOnly,[switch]$AndroidOnly,[ValidateSet('all','batch','boundary','recovery','eviction','phase2','progress','sync','m1','cancel-retry')][string]$Case='all')
+param([string]$JavaHome=$env:JAVA_HOME,[string]$TemporaryDirectory,[switch]$WindowsOnly,[switch]$AndroidOnly,[ValidateSet('all','batch','boundary','recovery','eviction','phase2','progress','sync','m1','cancel-retry','quota')][string]$Case='all')
 $ErrorActionPreference='Stop'
+if($Case -eq 'quota' -and !$WindowsOnly){throw 'quota 为 Windows 定向入口；Android 对应 CoreTest.dataSaturationKeepsMessagesAndLocalCapacityDoesNotSpendAttempts'}
 [Console]::OutputEncoding=[Text.Encoding]::UTF8
 $root=Split-Path -Parent $PSScriptRoot
 $fixtures=Join-Path $root 'tests'

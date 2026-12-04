@@ -41,6 +41,7 @@ final class SharedFiles implements AutoCloseable {
         final String token,address,fingerprint;
         volatile long last;
         boolean listing;
+        int listEpoch;
         CancellationSignal listSignal;
         final List<Snapshot> snapshots=new ArrayList<>();
         Session(String token,String address,String fingerprint){this.token=token;this.address=address;this.fingerprint=fingerprint;last=SystemClock.elapsedRealtime();}
@@ -49,6 +50,7 @@ final class SharedFiles implements AutoCloseable {
         Entry parent;
         String target,name,query,sort,order;
         int revision,scanned;
+        int scanEpoch;
         long created;
         boolean truncated;
         final List<Entry> items=new ArrayList<>();
@@ -232,6 +234,9 @@ final class SharedFiles implements AutoCloseable {
         if(!valid(session))throw new ToolsHttp.Failure(401,"共享已关闭");
         if(listedRevision!=revision)throw new ToolsHttp.Failure(409,"共享目录已变化，请从首页刷新");
     }
+    private synchronized void checkListing(Session session,Snapshot snapshot)throws ToolsHttp.Failure {
+        checkListing(session,snapshot.revision);if(snapshot.scanEpoch!=session.listEpoch)throw new ToolsHttp.Failure(429,"目录请求已更新，请稍后重试");
+    }
     private static Entry readEntry(Uri tree,Cursor cursor) {
         String document=cursor.getString(0),name=cursor.getString(1);
         boolean directory=DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(2));
@@ -276,10 +281,11 @@ final class SharedFiles implements AutoCloseable {
                 if(snapshot==null)throw new ToolsHttp.Failure(410,"目录分页已过期或被淘汰，请从首页刷新");
                 if(snapshot.revision!=revision||!snapshot.target.equals(target)||!snapshot.query.equals(query)||!snapshot.sort.equals(sort)||!snapshot.order.equals(order))throw new ToolsHttp.Failure(409,"目录分页条件或共享目录已变化，请从首页刷新");
             }else {
-                if(session.listing)throw new ToolsHttp.Failure(429,"目录正在读取，请稍后刷新");
+                if(session.listing){session.listEpoch++;if(session.listSignal!=null)session.listSignal.cancel();throw new ToolsHttp.Failure(429,"目录正在切换，请稍后重试");}
                 Entry parent=entry(target);if(!parent.directory)throw new ToolsHttp.Failure(404,"目录不存在");
                 snapshot=new Snapshot();snapshot.parent=parent;snapshot.target=target;snapshot.name=parent.name;snapshot.revision=revision;snapshot.query=query;snapshot.sort=sort;snapshot.order=order;snapshot.created=SystemClock.elapsedRealtime();
                 session.listing=true;
+                snapshot.scanEpoch=++session.listEpoch;
             }
         }
         if(cursor.isEmpty()) {
@@ -287,7 +293,7 @@ final class SharedFiles implements AutoCloseable {
                 scanDirectory(snapshot,session,response,paging);
                 if(paging){final String selectedSort=sort,selectedOrder=order;snapshot.items.sort((a,b)->compareEntries(a,b,selectedSort,selectedOrder));}
                 synchronized(this) {
-                    checkListing(session,snapshot.revision);
+                    checkListing(session,snapshot);
                     if(paging) {
                         while(session.snapshots.size()>=SNAPSHOT_LIMIT||session.snapshots.stream().mapToInt(item->item.scanned).sum()+snapshot.scanned>SESSION_SCAN_LIMIT)session.snapshots.remove(0);
                         session.snapshots.add(snapshot);
@@ -297,7 +303,7 @@ final class SharedFiles implements AutoCloseable {
         }
         JSONObject result;
         synchronized(this) {
-            checkListing(session,snapshot.revision);JSONArray page=new JSONArray();
+            if(cursor.isEmpty())checkListing(session,snapshot);else checkListing(session,snapshot.revision);JSONArray page=new JSONArray();
             int end=Math.min(snapshot.items.size(),offset+(paging?limit:1000));
             for(int index=offset;index<end;index++)page.put(listedItem(snapshot.items.get(index)));
             result=new JSONObject().put("name",snapshot.name).put("revision",snapshot.revision).put("items",page);
@@ -321,7 +327,7 @@ final class SharedFiles implements AutoCloseable {
         }
         Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(parent.tree,DocumentsContract.getDocumentId(parent.uri));
         CancellationSignal signal=new CancellationSignal();
-        synchronized(this){checkListing(session,snapshot.revision);session.listSignal=signal;}
+        synchronized(this){checkListing(session,snapshot);session.listSignal=signal;}
         TimerTask deadline=new TimerTask(){@Override public void run(){signal.cancel();}};
         deadlines.schedule(deadline,LIST_SCAN_MILLISECONDS);
         long started=System.nanoTime();int characters=0;Set<String> documents=new HashSet<>();
@@ -330,7 +336,7 @@ final class SharedFiles implements AutoCloseable {
         try(Cursor cursor=context.getContentResolver().query(children,DOCUMENT_COLUMNS,(Bundle)null,signal)) {
             if(cursor==null)throw new ToolsHttp.Failure(403,"无法读取目录，请在手机上重新授权");
             while(cursor.moveToNext()) {
-                checkListing(session,snapshot.revision);response.processing();
+                checkListing(session,snapshot);response.processing();
                 if(!paging&&snapshot.scanned>=1000)throw new ToolsHttp.Failure(409,"此目录超过 1000 项，请使用支持分页的网页或共享更小的文件夹");
                 if(snapshot.scanned>=LIST_SCAN_LIMIT||System.nanoTime()-started>=LIST_SCAN_MILLISECONDS*1000000L||signal.isCanceled()||characters>=4*1024*1024) {
                     if(!paging)throw new ToolsHttp.Failure(409,"目录读取超过预算，请使用支持分页的网页");
@@ -342,12 +348,12 @@ final class SharedFiles implements AutoCloseable {
                 if(!paging||item.normalName.contains(snapshot.query))snapshot.items.add(item);
             }
         }catch(OperationCanceledException error) {
-            checkListing(session,snapshot.revision);
+            checkListing(session,snapshot);
             if(!paging)throw new ToolsHttp.Failure(409,"目录读取超过预算，请使用支持分页的网页");
             snapshot.truncated=true;
         }finally{deadline.cancel();deadlines.purge();synchronized(this){if(session.listSignal==signal)session.listSignal=null;}}
         if(signal.isCanceled()||System.nanoTime()-started>=LIST_SCAN_MILLISECONDS*1000000L){if(!paging)throw new ToolsHttp.Failure(409,"目录读取超过预算，请使用支持分页的网页");snapshot.truncated=true;}
-        checkListing(session,snapshot.revision);
+        checkListing(session,snapshot);
     }
     private void file(ToolsHttp.Request request,ToolsHttp.Response response,Session session) throws Exception {
         Entry entry=entry(request.parameter("id"));String archive=request.parameter("archive");

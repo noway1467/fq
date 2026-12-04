@@ -121,7 +121,7 @@ final class LanFileTransfer {
         if(!offer.pushing.compareAndSet(false,true))return;
         Socket raw=null;
         try {
-            raw=node.secureConnect(peer.endpoint);
+            raw=node.secureConnect(peer.endpoint,s->node.connectionFingerprints.put(s,peer.fingerprint),ConnectionClass.DATA);
             try(SSLSocket socket=node.sessions.authenticatedClient(raw,peer.fingerprint)) {
                 socket.setSoTimeout(45000);
                 Protocol.Packet remote=node.sessions.authenticateSecureClient(socket,peer.deviceId,peer.fingerprint,peer.name);
@@ -239,7 +239,7 @@ final class LanFileTransfer {
                             activePd.directSocket=s;
                             node.connectionFingerprints.put(s,peer.fingerprint);
                             try{transfer.attach(s);}catch(IOException e){throw new UncheckedIOException(e);}
-                        });
+                        },ConnectionClass.DATA);
                         directTls=node.sessions.authenticatedClient(raw,peer.fingerprint);
                         directTls.setSoTimeout(45000);
                         Protocol.Packet remote=node.sessions.authenticateSecureClient(directTls,peer.deviceId,peer.fingerprint,peer.name,false,transfer.requireTrust);
@@ -262,7 +262,7 @@ final class LanFileTransfer {
                         if(raw!=null){LanNode.closeSocket(raw);node.releaseConnection(raw);raw=null;}
                         if(transfer.isCancelled())throw new IOException("已取消传输");
                         String msg=connectError==null?null:connectError.getMessage();
-                        if(connectError instanceof SecureIdentity.TrustException||connectError instanceof javax.net.ssl.SSLException||"服务已关闭或连接任务过多".equals(msg)
+                        if(connectError instanceof SecureIdentity.TrustException||connectError instanceof javax.net.ssl.SSLException||connectError instanceof ConnectionCapacityException
                             ||"测试模式不能访问局域网".equals(msg)||"策略拒绝连接".equals(msg))throw connectError;
                         while(pd.pushedSocket==null&&node.heartbeatRetry>=TimeUnit.SECONDS.toNanos(1)&&System.nanoTime()<waitUntil) {
                             if(transfer.isCancelled()||node.closed)throw new IOException("已取消传输");
@@ -339,7 +339,10 @@ final class LanFileTransfer {
         } finally {
             synchronized(node.gate){node.receiveReservations.remove(part);}
             if(nudge!=null)nudge.cancel(false);
-            if(pd!=null){synchronized(node.gate){node.pendingDownloads.remove(pd);}pd.done.countDown();}
+            if(pd!=null){synchronized(node.gate){node.pendingDownloads.remove(pd);}pd.done.countDown();
+                if(pd.pushedSocket!=null)LanNode.closeSocket(pd.pushedSocket);
+                if(pd.pushedClient!=null){LanNode.closeSocket(pd.pushedClient);node.releaseConnection(pd.pushedClient);}
+            }
             if(channel!=null&&reuseConnection)transfer.detach(raw);
             if(channel!=null) {
                 if(reuseConnection)returnFileConnection(channel,transfer);else closeFileConnection(channel);

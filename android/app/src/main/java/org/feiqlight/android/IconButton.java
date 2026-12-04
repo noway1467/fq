@@ -43,7 +43,9 @@ final class IconButton extends View {
             path.moveTo(3,7);path.lineTo(3,20);path.lineTo(21,20);path.lineTo(21,7);path.lineTo(11,7);path.lineTo(9,4);path.lineTo(3,4);path.close();canvas.drawPath(path,p);
         }
         else if(kind.equals("history")) {
-            canvas.drawCircle(12,12,9,p);path.moveTo(12,6);path.lineTo(12,12);path.lineTo(17,15);canvas.drawPath(path,p);
+            canvas.drawArc(3.8f,3.8f,20.2f,20.2f,215,300,false,p);
+            path.moveTo(3.2f,4.2f);path.lineTo(4.6f,8.7f);path.lineTo(9,7.4f);
+            path.moveTo(12,7.5f);path.lineTo(12,12);path.lineTo(15,13.8f);canvas.drawPath(path,p);
         }
         else if(kind.equals("link")) {
             canvas.rotate(-45,12,12);

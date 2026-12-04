@@ -33,7 +33,7 @@ public class CollaborationReviewTest {
         try {
             LanNode.Peer peer=peer();LanNode.Message message=new LanNode.Message();message.number=1;message.time=1;message.text="İx";message.state="已收到";
             service.io.submit(()->{service.store.message(peer,message,false,false);service.publish();}).get(10,TimeUnit.SECONDS);shadowOf(Looper.getMainLooper()).idle();
-            GlobalSearchPanel panel=new GlobalSearchPanel(host);panel.queryChanged("x");shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));service.io.submit(()->{}).get();shadowOf(Looper.getMainLooper()).idle();
+            GlobalSearchPanel panel=new GlobalSearchPanel(host);panel.queryChanged("x");shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));service.archive.submit(()->{}).get();shadowOf(Looper.getMainLooper()).idle();
             List<?> summaries=(List<?>)get(panel,"summaries");assertEquals(1,summaries.size());Spanned summary=(Spanned)summaries.get(0);
             BackgroundColorSpan[] spans=summary.getSpans(0,summary.length(),BackgroundColorSpan.class);assertEquals(1,spans.length);
             assertEquals("x",summary.subSequence(summary.getSpanStart(spans[0]),summary.getSpanEnd(spans[0])).toString());

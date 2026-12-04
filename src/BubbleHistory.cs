@@ -20,7 +20,7 @@ namespace FeiqLight
         private readonly List<Rectangle> bounds = new List<Rectangle>();
         private readonly List<MessageLayout> textLayouts=new List<MessageLayout>();
         private readonly List<Item> items=new List<Item>();
-        internal sealed class Preparation { internal string Name, Title, Status; internal Action Cancel; }
+        internal sealed class Preparation { internal string Name, Title, Status, ActionText; internal Action Cancel; }
         private readonly List<Tuple<Rectangle,Action>> preparationCancelHits = new List<Tuple<Rectangle,Action>>();
         private readonly List<Tuple<Rectangle,ChatRecord>> replyHits=new List<Tuple<Rectangle,ChatRecord>>();
         public event Action<ChatRecord> QuoteRequested;
@@ -505,10 +505,19 @@ namespace FeiqLight
         }
         public void Delivery(ChatRecord record)
         {
-            ChatRecord current = records.FirstOrDefault(r => r.PeerId == record.PeerId && r.Packet == record.Packet && r.Outgoing == record.Outgoing);
-            if (current == null) return;
-            current.State = record.State; current.LocalFiles = record.LocalFiles; current.Transfers = record.Transfers;
-            current.Text=record.Text;current.HasAttachments=record.HasAttachments;current.AttachmentNames=record.AttachmentNames;current.DeletedAttachmentIds=record.DeletedAttachmentIds;
+            Deliveries(new[]{record});
+        }
+        internal void Deliveries(IEnumerable<ChatRecord> updates)
+        {
+            bool changed=false;
+            foreach(ChatRecord record in updates) {
+                ChatRecord current = records.FirstOrDefault(r => r.PeerId == record.PeerId && r.Packet == record.Packet && r.Outgoing == record.Outgoing);
+                if (current == null) continue;
+                current.State = record.State; current.LocalFiles = record.LocalFiles; current.Transfers = record.Transfers;
+                current.Text=record.Text;current.HasAttachments=record.HasAttachments;current.AttachmentNames=record.AttachmentNames;current.DeletedAttachmentIds=record.DeletedAttachmentIds;
+                changed=true;
+            }
+            if(!changed)return;
             bool bottom = AtBottom(Dp(55)); Tuple<ChatRecord,int> anchor = bottom ? null : TopAnchor();
             Arrange(); if (bottom) JumpTo(AutoScrollMinSize.Height); else Restore(anchor); Invalidate();
         }
@@ -775,7 +784,7 @@ namespace FeiqLight
                     if (entry.Cancel != null)
                     {
                         var cancel = new Rectangle(card.Right - Dp(78), card.Top, Dp(68), card.Height);
-                        TextRenderer.DrawText(graphics, "取消发送", Theme.Small, cancel, Theme.OnPrimaryContainer, Tight | TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
+                        TextRenderer.DrawText(graphics, entry.ActionText??"取消发送", Theme.Small, cancel, Theme.OnPrimaryContainer, Tight | TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
                         preparationCancelHits.Add(Tuple.Create(cancel, entry.Cancel));
                     }
                     var flags = Tight | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter;

@@ -23,6 +23,8 @@ final class GuestTransfer implements AutoCloseable {
     }
     private static final class Upload {
         final String id,name,relative;final long size;final File partial,target;long offset,time;boolean canceled,moved,placed,saved;String warning="";
+        boolean saving;CountDownLatch finished;volatile LanNode.Transfer saveTask;
+        RandomAccessFile output;long flushed,touched;
         Upload(String name,long size,File directory,String relative){this.name=name;this.size=size;this.relative=relative;id=SharedFiles.random(32);target=new File(directory,id);partial=new File(directory,".fq-guest-"+id+".part");}
     }
     static final class TextEntry {
@@ -66,8 +68,10 @@ final class GuestTransfer implements AutoCloseable {
     private final ToolsHttp http;
     private final ScheduledExecutorService expiry=Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"guest-expiry");t.setDaemon(true);return t;});
     private volatile boolean closed;
+    private volatile boolean stopping;
     private long reserved;
     private int activeUploads;
+    private int openUploads;
     private boolean archiveBusy;
     private InputStream archiveInput;
     private volatile CancellationSignal archiveCancellation;
@@ -76,6 +80,8 @@ final class GuestTransfer implements AutoCloseable {
     private final long deadline;
     volatile String cleanupError="";
     Runnable received=()->{};
+    interface UploadSaver {void save(File file,String name,String relative,LanNode.Transfer task)throws IOException;}
+    UploadSaver saveUpload;
     java.util.function.Consumer<String> warning=text->{};
     GuestTransfer(Context context,List<LanNode.Source> sources,boolean allowUpload,boolean loopback)throws IOException {
         this(context,sources,allowUpload,loopback,loopback?null:new LanNetwork(context.getSystemService(android.net.ConnectivityManager.class)));
@@ -92,6 +98,7 @@ final class GuestTransfer implements AutoCloseable {
     GuestTransfer(Context context,List<LanNode.Source> sources,Map<String,String> relatives,boolean allowUpload,boolean loopback,LanNode.SocketBinding binding,boolean allowText)throws IOException {
         if(!loopback&&binding==null)throw new IOException("请先连接局域网");
         this.context=context.getApplicationContext();this.allowUpload=allowUpload;this.allowText=allowText;directory=new File(context.getFilesDir(),"received");
+        saveUpload=(file,name,relative,task)->new ReceivedStorage(this.context).save(file,name,relative,task);
         if(allowUpload)Files.createDirectories(directory.toPath());
         if(sources.size()>StoreZipWriter.MAX_ENTRIES)throw new IOException("单次最多 5000 个文件");
         Map<String,DownloadDirectory> directoryPaths=new HashMap<>();
@@ -121,10 +128,14 @@ final class GuestTransfer implements AutoCloseable {
         until=System.currentTimeMillis()+TimeUnit.MINUTES.toMillis(minutes);
         deadline=System.nanoTime()+TimeUnit.MINUTES.toNanos(minutes);
         http=new ToolsHttp(0,loopback,this::handle,null,loopback?null:binding,1048576);
+        expiry.scheduleWithFixedDelay(()->{
+            List<Upload> current;synchronized(this){current=new ArrayList<>(uploads.values());}
+            for(Upload upload:current)synchronized(upload){if(upload.output!=null&&System.nanoTime()-upload.touched>TimeUnit.SECONDS.toNanos(5))try{closeUpload(upload,true);}catch(IOException error){warning.accept("上传缓冲写入失败："+error.getMessage());}}
+        },1,1,TimeUnit.SECONDS);
         expiry.schedule(this::close,minutes,TimeUnit.MINUTES);
     }
     int port(){return http.port();}
-    boolean active(){boolean active=!closed&&System.nanoTime()<deadline;if(!active)clearTexts();return active;}
+    boolean active(){boolean active=!closed&&!stopping&&System.nanoTime()<deadline;if(!active)clearTexts();return active;}
     long remainingMinutes(){return Math.max(0,(long)Math.ceil((deadline-System.nanoTime())/60000000000.0));}
     String url(String address){return "http://"+address+":"+port()+"/#"+token;}
     private void check()throws ToolsHttp.Failure{if(!active())throw new ToolsHttp.Failure(410,"临时传输已结束，请让对方重新开启","sessionEnded");}
@@ -177,44 +188,67 @@ final class GuestTransfer implements AutoCloseable {
             if(upload==null){if(!cancelRequest)throw new ToolsHttp.Failure(404,"上传任务不存在");if(uploads.size()>=UPLOAD_TASK_LIMIT)throw new ToolsHttp.Failure(409,"本次上传任务过多，请重新开启临时传输");
                 // 取消先到时保留有界记录，迟到的准备请求不能重新占用配额。
                 upload=new Upload("",0,directory,null);upload.canceled=true;uploads.put(upload.id,upload);requests.put(cancelKey,upload);}}
+        if(request.method.equals("POST")&&request.path.equals("/api/finish")){finishUpload(upload,response);return;}
         synchronized(upload) {
             check();if(upload.canceled){if(cancelRequest){response.json("{\"ok\":true}","");return;}throw new ToolsHttp.Failure(410,"上传已取消","taskCanceled");}
-            if(request.method.equals("GET")&&request.path.equals("/api/upload-status")){response.json(new JSONObject().put("offset",upload.offset).put("complete",upload.saved).toString(),"");return;}
+            if(request.method.equals("GET")&&request.path.equals("/api/upload-status")){response.json(new JSONObject().put("offset",upload.offset).put("complete",upload.saved).put("saving",upload.saving).put("warning",upload.warning).toString(),"");return;}
             if(request.method.equals("POST")&&request.path.equals("/api/cancel")){
-                if(upload.saved||upload.moved)throw new ToolsHttp.Failure(409,"文件已保存");
+                if(upload.saved||upload.moved||upload.saving)throw new ToolsHttp.Failure(409,"文件已完整上传，正在保存");
+                closeUpload(upload,false);
                 Files.deleteIfExists(upload.partial.toPath());
                 synchronized(this){upload.canceled=true;reserved=Math.max(0,reserved-upload.size);activeUploads--;}
                 response.json("{\"ok\":true}","");return;
             }
             if(upload.saved){response.json(new JSONObject().put("offset",upload.offset).put("complete",true).toString(),"");return;}
             if(request.method.equals("POST")&&request.path.equals("/api/chunk")) {
-                if(upload.moved)throw new ToolsHttp.Failure(409,"文件已完整上传，请重试完成保存");
+                if(upload.moved||upload.saving)throw new ToolsHttp.Failure(409,"文件已完整上传，请重试完成保存");
                 long offset;try{offset=Long.parseLong(request.parameter("offset"));}catch(NumberFormatException e){throw new ToolsHttp.Failure(400,"上传位置无效");}
                 if(offset!=upload.offset||request.body.length==0||request.body.length>upload.size-upload.offset)throw new ToolsHttp.Failure(409,"上传位置已变化，请重试");
                 LanNode.requireSpace(directory,request.body.length);
-                try(RandomAccessFile output=new RandomAccessFile(upload.partial,"rw")){output.seek(upload.offset);output.write(request.body);output.getFD().sync();upload.offset=output.length();}
+                if(upload.output==null){synchronized(this){if(openUploads>=4)throw new ToolsHttp.Failure(429,"同时上传的文件过多，请稍后重试");openUploads++;}
+                    try{upload.output=new RandomAccessFile(upload.partial,"rw");}catch(IOException error){synchronized(this){openUploads--;}throw error;}}
+                upload.output.seek(upload.offset);upload.output.write(request.body);upload.offset=upload.output.length();upload.touched=System.nanoTime();
+                if(upload.offset-upload.flushed>=8L*1024*1024){upload.output.getFD().sync();upload.flushed=upload.offset;}
                 response.json(new JSONObject().put("offset",upload.offset).toString(),"");return;
             }
-            if(request.method.equals("POST")&&request.path.equals("/api/finish")) {
-                if(upload.offset!=upload.size)throw new ToolsHttp.Failure(409,"文件尚未完整上传");
-                synchronized(this){check();if(!upload.moved){Files.move(upload.partial.toPath(),upload.target.toPath());upload.moved=true;upload.time=System.currentTimeMillis();}}
+            throw new ToolsHttp.Failure(404,"没有此操作");
+        }
+    }
+    private void closeUpload(Upload upload,boolean flush)throws IOException {
+        if(upload.output==null)return;RandomAccessFile output=upload.output;upload.output=null;
+        try{if(flush)output.getFD().sync();}finally{try{output.close();}finally{synchronized(this){openUploads--;}}}
+    }
+    private void finishUpload(Upload upload,ToolsHttp.Response response)throws Exception {
+        CountDownLatch previous;
+        synchronized(upload){
+            check();if(upload.canceled)throw new ToolsHttp.Failure(410,"上传已取消","taskCanceled");
+            if(upload.saved){response.json(new JSONObject().put("complete",true).put("name",upload.name).put("warning",upload.warning).toString(),"");return;}
+            if(upload.offset!=upload.size)throw new ToolsHttp.Failure(409,"文件尚未完整上传");
+            previous=upload.saving?upload.finished:null;
+            if(previous==null){closeUpload(upload,true);upload.saving=true;upload.finished=new CountDownLatch(1);upload.saveTask=new LanNode.Transfer();}
+        }
+        if(previous!=null){
+            while(!previous.await(250,TimeUnit.MILLISECONDS))check();
+            finishUpload(upload,response);return;
+        }
+        try {
+                check();if(!upload.moved){Files.move(upload.partial.toPath(),upload.target.toPath());upload.moved=true;upload.time=System.currentTimeMillis();}
                 ReceivedStorage storage=new ReceivedStorage(context);
                 if(!upload.placed) {
-                    try(LanNode.Transfer task=new LanNode.Transfer()){storage.save(upload.target,upload.name,upload.relative,task);}
-                    catch(IOException e){upload.warning=e.getMessage();}
+                    try{saveUpload.save(upload.target,upload.name,upload.relative,upload.saveTask);}
+                    catch(IOException e){if(upload.saveTask.isCancelled())throw e;upload.warning=e.getMessage();}
                     upload.placed=true;
                 }
+                check();
                 if(!storage.exists(upload.target))throw new IOException("已接收的本机文件已删除，请重新选择文件上传");
                 // 文件已移动后记录仍可能写入失败；重试只补写记录，完成时间和原文件保持不变。
                 String meta=new JSONObject().put("size",upload.size).put("time",upload.time).put("relativePath",upload.relative).toString();
                 if(!context.getSharedPreferences("guest_received",Context.MODE_PRIVATE).edit().putString(upload.id,upload.name).putString("meta:"+upload.id,meta).commit())throw new IOException("文件已保存，接收记录未能写入");
-                upload.saved=true;
+                synchronized(upload){upload.saved=true;}
                 if(!upload.warning.isEmpty())warning.accept(upload.warning);
                 received.run();
                 response.json(new JSONObject().put("complete",true).put("name",upload.name).put("warning",upload.warning).toString(),"");return;
-            }
-            throw new ToolsHttp.Failure(404,"没有此操作");
-        }
+        }finally{synchronized(upload){upload.saveTask.close();upload.saveTask=null;upload.saving=false;upload.finished.countDown();if(stopping&&!upload.moved)Files.deleteIfExists(upload.partial.toPath());}}
     }
     List<TextEntry> texts(boolean published) {
         if(!active())return Collections.emptyList();
@@ -356,13 +390,16 @@ final class GuestTransfer implements AutoCloseable {
             byte[] buffer=new byte[262144];while(left>0){check();int count=input.read(buffer,0,(int)Math.min(left,buffer.length));if(count<0)throw new EOFException();response.write(buffer,count);left-=count;}
         }
     }
+    void requestStop(){stopping=true;clearTexts();List<Upload> current;synchronized(this){current=new ArrayList<>(uploads.values());}for(Upload upload:current){LanNode.Transfer task=upload.saveTask;if(task!=null)task.close();}}
+    void closeAsync(){Thread cleanup=new Thread(this::close,"feiq-guest-close");cleanup.setDaemon(true);cleanup.start();}
     @Override public void close() {
+        requestStop();
         List<Upload> pending;InputStream input;CancellationSignal cancellation;
         synchronized(this){if(closed)return;closed=true;pending=new ArrayList<>(uploads.values());input=archiveInput;archiveInput=null;cancellation=archiveCancellation;}
         if(cancellation!=null)cancellation.cancel();
         clearTexts();
         http.close();expiry.shutdownNow();
         if(input!=null)try{input.close();}catch(IOException error){cleanupError="打包读取关闭失败："+error.getMessage();}
-        for(Upload upload:pending)synchronized(upload){if(!upload.saved)try{Files.deleteIfExists(upload.partial.toPath());}catch(IOException e){cleanupError="未完成文件清理失败："+e.getMessage();}}
+        for(Upload upload:pending)synchronized(upload){try{closeUpload(upload,false);if(!upload.saved&&!upload.saving)Files.deleteIfExists(upload.partial.toPath());}catch(IOException e){cleanupError="未完成文件清理失败："+e.getMessage();}}
     }
 }

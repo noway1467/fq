@@ -8,6 +8,8 @@ using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using System.Net.Security;
 using System.Security.Cryptography;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -16,6 +18,25 @@ namespace FeiqLight
     public sealed partial class LanService
     {
         internal Func<string, string> HashOutgoingFile = SecureIdentity.HashFile;
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SourceStamp {
+            internal uint Attributes;
+            internal System.Runtime.InteropServices.ComTypes.FILETIME Created,Accessed,Written;
+            internal uint Volume,SizeHigh,SizeLow,Links,IndexHigh,IndexLow;
+            internal bool Same(SourceStamp other) { return Volume==other.Volume&&IndexHigh==other.IndexHigh&&IndexLow==other.IndexLow
+                &&SizeHigh==other.SizeHigh&&SizeLow==other.SizeLow&&Written.dwHighDateTime==other.Written.dwHighDateTime&&Written.dwLowDateTime==other.Written.dwLowDateTime; }
+        }
+        [DllImport("kernel32.dll",SetLastError=true)]
+        [return:MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetFileInformationByHandle(SafeFileHandle file,out SourceStamp info);
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SourceTimes {
+            internal long Created,Accessed,Written,Changed;
+            internal uint Attributes;
+        }
+        [DllImport("kernel32.dll",SetLastError=true)]
+        [return:MarshalAs(UnmanagedType.Bool)]
+        private static extern bool GetFileInformationByHandleEx(SafeFileHandle file,int kind,out SourceTimes info,uint bytes);
 
         internal void CheckSendTarget(int epoch, string deviceId, string fingerprint, bool requireTrust)
         {
@@ -43,6 +64,7 @@ namespace FeiqLight
                     if(!LoopbackOnly&&LanNetwork.Route(links,remote.Address)==null)continue;
                     if (!Protocol.TryParse(bytes, out packet)) continue;
                     if (IsSelf(packet, remote)) continue;
+                    lock(gate)foreach(IPEndPoint target in probeCooldowns.Keys.Where(target=>target.Address.Equals(remote.Address)).ToArray())probeCooldowns.Remove(target);
                     Handle(packet, packet.ReplyPort>0?new IPEndPoint(remote.Address,packet.ReplyPort):remote);
                 }
                 catch (ObjectDisposedException) { break; }
@@ -337,7 +359,13 @@ namespace FeiqLight
         {
             return RetryMessage(peer, original, TransportEpoch, false);
         }
-        internal ChatRecord RetryMessage(Peer peer, ChatRecord original, int epoch, bool requireTrust)
+        internal void RebindRetryRecord(ChatRecord snapshot,ChatRecord source) {
+            lock(gate) {
+                foreach(Offer offer in offers.Values)if(Object.ReferenceEquals(offer.Record,snapshot))offer.Record=source;
+                Pending delivery;if(pending.TryGetValue(source.Packet,out delivery)&&Object.ReferenceEquals(delivery.Record,snapshot))delivery.Record=source;
+            }
+        }
+        internal ChatRecord RetryMessage(Peer peer, ChatRecord original, int epoch, bool requireTrust,CancellationToken cancellation=default(CancellationToken),IProgress<TransferProgress> preparation=null)
         {
             lock (gate)
             {
@@ -346,7 +374,7 @@ namespace FeiqLight
             }
             string[] paths=original.Transfers!=null&&original.Transfers.Length>0?original.Transfers.Select(file=>file.LocalPath).ToArray():original.GetLocalFiles();
             string text = original.Transfers != null && original.Transfers.Length > 0 ? original.DisplayText() : original.ForwardText();
-            return SendMessage(peer, text, paths, original,null,epoch,requireTrust);
+            return SendMessage(peer, text, paths, original,null,epoch,requireTrust,cancellation,preparation);
         }
         private ChatRecord SendMessage(Peer peer, string text, IList<string> paths, ChatRecord original,Dictionary<string,string> relatives=null,int? expectedEpoch=null,bool requireTrust=false,CancellationToken cancellation = default(CancellationToken),IProgress<TransferProgress> preparation=null,ChatRecord reply=null)
         {
@@ -361,6 +389,8 @@ namespace FeiqLight
             requireTrust = requireTrust || Security.IsTrusted(delivery.DeviceId, delivery.Fingerprint);
             long number = original == null ? Next() : original.Packet; List<Attachment> files = new List<Attachment>(); Dictionary<string, Offer> additions = new Dictionary<string, Offer>();
             var canceledFileIds = new HashSet<int>();
+            var completedFileIds = new HashSet<int>();
+            var preparedPaths = new Dictionary<int,string>();
             if (original != null) lock (gate) {
                 foreach (FileTransferState file in original.Transfers ?? new FileTransferState[0]) {
                     Offer canceled;
@@ -376,21 +406,40 @@ namespace FeiqLight
                     cancellation.ThrowIfCancellationRequested();
                     FileTransferState previous=original!=null&&original.Transfers!=null&&id<original.Transfers.Length?original.Transfers[id]:null;
                     if (previous != null && canceledFileIds.Contains(previous.Id)) { id++; continue; }
+                    Offer existing=null;
+                    if(previous!=null)lock(gate)offers.TryGetValue(number+":"+previous.Id,out existing);
+                    if(previous!=null&&(previous.Status=="对方已校验保存"||existing!=null&&IsOfferCompleted(existing)&&existing.DeviceId==delivery.DeviceId&&existing.Fingerprint==delivery.Fingerprint&&existing.Sha256==previous.Sha256)) {
+                        completedFileIds.Add(previous.Id);preparedPaths[previous.Id]=path;
+                        files.Add(new Attachment{Id=previous.Id,Name=previous.Name,Size=previous.Size,Modified=previous.Modified,Sha256=previous.Sha256,RelativePath=previous.RelativePath});id++;continue;
+                    }
                     if (String.IsNullOrEmpty(path)) throw new IOException("原附件不可访问，请重新选择文件。");
                     FileInfo info = new FileInfo(Path.GetFullPath(path));
                     if (!info.Exists || !Protocol.SafeFileName(info.Name)) throw new IOException("文件不存在、文件名不安全或过长：" + info.Name);
+                    SourceStamp stamp;string digest;long changed;
+                    using(var source=new FileStream(info.FullName,FileMode.Open,FileAccess.Read,FileShare.Read)) {
+                        if(!GetFileInformationByHandle(source.SafeFileHandle,out stamp))throw new IOException("无法核对原文件身份。",new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()));
+                        SourceTimes times;
+                        // 变更时间也能识别同长编辑后恢复修改时间；不支持此信息的文件系统继续完整哈希。
+                        changed=GetFileInformationByHandleEx(source.SafeFileHandle,0,out times,(uint)Marshal.SizeOf(typeof(SourceTimes)))?times.Changed:0;
+                        info.Refresh();
+                        bool reuse=existing!=null&&!existing.Canceled&&!existing.SourceMissing&&existing.Expires>=DateTime.UtcNow&&existing.VerifiedSource.HasValue
+                            &&existing.VerifiedSource.Value.Same(stamp)&&existing.Path==info.FullName&&existing.DeviceId==delivery.DeviceId&&existing.Fingerprint==delivery.Fingerprint
+                            &&changed>0&&existing.VerifiedChangeTime==changed&&previous!=null&&existing.Sha256==previous.Sha256;
+                        digest=reuse?existing.Sha256:HashOutgoingFile == (Func<string,string>)SecureIdentity.HashFile ? SecureIdentity.HashFile(info.FullName,cancellation,(read,total,speed)=>{
+                            if(preparation!=null)preparation.Report(new TransferProgress((int)(read*100.0/Math.Max(1,total)),speed,"正在准备"+(paths.Count>1?"（"+(id+1)+"/"+paths.Count+"）":"")));
+                        }):HashOutgoingFile(info.FullName);
+                    }
                     Attachment file = new Attachment {
                         Id = previous==null?id:previous.Id, RelativePath=previous==null?null:previous.RelativePath, Name = info.Name, Size = info.Length, Modified = (long)(info.LastWriteTimeUtc - new DateTime(1970, 1, 1)).TotalSeconds,
-                            Sha256=HashOutgoingFile == (Func<string,string>)SecureIdentity.HashFile ? SecureIdentity.HashFile(info.FullName,cancellation,(read,total,speed)=>{
-                                if(preparation!=null)preparation.Report(new TransferProgress((int)(read*100.0/Math.Max(1,total)),speed,"正在准备"+(paths.Count>1?"（"+(id+1)+"/"+paths.Count+"）":"")));
-                            }) : HashOutgoingFile(info.FullName)
+                            Sha256=digest
                     };
                     files.Add(file);
+                    preparedPaths[file.Id]=info.FullName;
                     id++;
                     if(relatives!=null)file.RelativePath=relatives[info.FullName];
                     additions[number + ":" + file.Id] = new Offer {
                         Path = info.FullName, Size = info.Length, Modified = info.LastWriteTimeUtc,
-                            Expires = DateTime.UtcNow.AddDays(7), DeviceId=delivery.DeviceId,Fingerprint=delivery.Fingerprint,Sha256=file.Sha256
+                            Expires = DateTime.UtcNow.AddDays(7), DeviceId=delivery.DeviceId,Fingerprint=delivery.Fingerprint,Sha256=file.Sha256,VerifiedSource=stamp,VerifiedChangeTime=changed
                     };
                 }
             }
@@ -403,7 +452,7 @@ namespace FeiqLight
             if (files.Count > 0) display += (display.Length > 0 ? "\n" : "") + "[文件] " + String.Join("、", files.Select(f => f.Name));
             ChatRecord record = new ChatRecord {
                 Packet = number, PeerId = peer.Id, Sender = Settings.Nickname, Text = display, Time = DateTime.Now, Outgoing = true, State = "等待确认",
-                    LocalFiles = paths == null ? null : files.Select(file => additions[number + ":" + file.Id].Path).ToArray()
+                    LocalFiles = paths == null ? null : files.Select(file => preparedPaths[file.Id]).ToArray()
             };
             record.ReplyPacket=replyPacket;record.ReplyOutgoing=replyOutgoing;record.ReplySender=original!=null?original.ReplySender:reply==null?null:reply.Sender;record.ReplyPreview=original!=null?original.ReplyPreview:reply==null?null:reply.ReplySummary();
             record.HasAttachments = files.Count > 0; record.AttachmentNames = files.Select(f => f.Name).ToArray();
@@ -411,6 +460,7 @@ namespace FeiqLight
                 Id = f.Id, Name = f.Name, Size = f.Size, Modified=f.Modified,Sha256=f.Sha256,RelativePath=f.RelativePath,Status = "等待对方接收", LocalPath = record.LocalFiles[index]
             }).ToArray();
             FileTransferState[] retryTransfers = null;
+            foreach(FileTransferState file in record.Transfers)if(completedFileIds.Contains(file.Id)){file.Percent=100;file.Status="对方已校验保存";}
             if (original != null)
             {
                 if (original.Transfers != null && original.Transfers.Any(old => !canceledFileIds.Contains(old.Id) && !files.Any(f => f.Id == old.Id && f.Name == old.Name && f.Size == old.Size && f.Sha256 == old.Sha256)))
@@ -424,7 +474,7 @@ namespace FeiqLight
                 }).ToArray();
                 record = original;
             }
-            foreach (Attachment file in files) { Offer offer = additions[number + ":" + file.Id]; offer.Record = record; offer.FileId = file.Id; }
+            foreach (Attachment file in files) { Offer offer;if(additions.TryGetValue(number+":"+file.Id,out offer)){offer.Record=record;offer.FileId=file.Id;} }
             lock (offerWriter)
             {
                 Dictionary<string,Offer> nextOffers=null;HashSet<string> trim=null;
@@ -453,12 +503,13 @@ namespace FeiqLight
                 if(trim!=null)foreach(string key in trim)offers.Remove(key);
                 if (retryTransfers != null) record.Transfers = retryTransfers;
                 record.State = "等待确认";
+                if(original!=null)original.RetrySubmitted=true;
                 foreach (var item in additions) offers[item.Key] = item.Value;
-                delivery.Bytes = bytes; delivery.Record = record; delivery.Last = DateTime.UtcNow; delivery.Attempts = 1;
+                delivery.Bytes = bytes; delivery.Record = record; delivery.Last = DateTime.MinValue; delivery.Attempts = 0;
                 delivery.RequireTrust = requireTrust;
                 pending[number] = delivery;}
             }
-            Task.Run(()=>SendSecurePending(delivery));
+            SchedulePending();
             return record;
         }
     }

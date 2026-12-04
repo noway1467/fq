@@ -108,7 +108,7 @@ namespace FeiqLight
             bool renameOnCollision = false, IProgress<TransferProgress> details = null, Func<bool> keepPartial = null, bool requireTrust = false)
         {
             RequireSecurePeer(peer.DeviceId,peer.Fingerprint);
-            return Task.Run(()=>ReceiveSecureFile(peer,packet,file,destination,progress,cancel,renameOnCollision,details,keepPartial,requireTrust),cancel);
+            return Task.Factory.StartNew(()=>ReceiveSecureFile(peer,packet,file,destination,progress,cancel,renameOnCollision,details,keepPartial,requireTrust),cancel,TaskCreationOptions.LongRunning,TaskScheduler.Default);
         }
         public static string PartialPath(Peer peer, long packet, Attachment file, string destination)
         {
@@ -211,7 +211,7 @@ namespace FeiqLight
                         TimeSpan waitUntil=clock.Elapsed+TimeSpan.FromSeconds(8);
                         Exception connectError=null;
                         if(channel==null)try {
-                            connection=SecureConnect(peer.Endpoint,c=>{activePd.DirectClient=c;RegisterConnectionFingerprint(c,peer.Fingerprint);if(cancel.IsCancellationRequested)c.Close();});
+                            connection=SecureConnect(peer.Endpoint,c=>{activePd.DirectClient=c;RegisterConnectionFingerprint(c,peer.Fingerprint);if(cancel.IsCancellationRequested)c.Close();},ConnectionClass.Data);
                             directStream=Security.Client(connection,peer.Fingerprint);
                             Packet remote=AuthenticateSecureClient(directStream,peer.DeviceId,peer.Fingerprint,peer.DisplayName,false,requireTrust);
                             Upsert(remote,peer.Endpoint,true);
@@ -232,7 +232,7 @@ namespace FeiqLight
                             pd.DirectFailed=true;
                             cancel.ThrowIfCancellationRequested();
                             string msg=connectError==null?null:connectError.Message;
-                            if(connectError is SecureIdentity.TrustException||connectError is System.Security.Authentication.AuthenticationException||msg=="服务已关闭或连接任务过多。"
+                            if(connectError is SecureIdentity.TrustException||connectError is System.Security.Authentication.AuthenticationException||connectError is ConnectionCapacityException
                                 ||msg=="回环模式禁止连接局域网。"||msg=="目标不在当前物理局域网内。")throw connectError;
                             while(pd.PushedStream==null&&HeartbeatRetry>=TimeSpan.FromSeconds(1)&&clock.Elapsed<waitUntil) {
                                 cancel.ThrowIfCancellationRequested();
@@ -328,7 +328,10 @@ namespace FeiqLight
             finally {
                 activeCancellation.Dispose();
                 lock(gate)receiveReservations.Remove(part);
-                if(pd!=null){lock(gate)pendingDownloads.Remove(pd);pd.Done.Set();}
+                if(pd!=null){lock(gate)pendingDownloads.Remove(pd);pd.Done.Set();
+                    if(pd.PushedStream!=null)try{pd.PushedStream.Dispose();}catch(IOException){}
+                    if(pd.PushedClient!=null){pd.PushedClient.Close();ReleaseConnection(pd.PushedClient);}
+                }
                 if(channel!=null) {
                     if(reuseConnection)ReturnFileConnection(channel,cancel);else CloseFileConnection(channel);
                     directStream=null;connection=null;

@@ -47,6 +47,7 @@ function browser(minutes = 60, legacy = false, options = {}) {
   let failChunkOnce=options.failChunkOnce;
   let failTextPoll=options.failTextPoll;
   let cancelPrepare=options.cancelPrepare;
+  let savingStatus=0;
   const fetch = async (url, init) => {
     if (url === '/api/guest') return response({ files: options.files || [], directories: options.directories || [], archive: {enabled:true}, text: options.text === true, upload: true, until: new Date(until).toISOString(), ...(legacy?{}:{remainingMilliseconds:minutes*60000,limit:100*1024**3,countLimit:1000,requestIds:true,folders:true}) });
     if (url.startsWith('/api/text?')) {
@@ -66,9 +67,13 @@ function browser(minutes = 60, legacy = false, options = {}) {
       if(options.delayPrepare)return new Promise((resolve,reject)=>{init.signal.addEventListener('abort',()=>reject(Object.assign(new Error('aborted'),{name:'AbortError'})),{once:true});});
       return response({ id: String(prepared.length), offset: 0 });
     }
-    if (url.startsWith('/api/upload-status')) return response({ offset: 0, complete: false });
+    if (url.startsWith('/api/upload-status')) {
+      if(options.finishDropped&&finished>0)return response({offset:0,saving:++savingStatus<2,complete:savingStatus>=2});
+      return response({ offset: 0, complete: false });
+    }
     if (url.startsWith('/api/cancel')) { canceled.push(url);if(failCancel){failCancel=false;throw new Error('断网');}return response({ ok: true }); }
     if (url.startsWith('/api/finish')) {
+      if(options.finishDropped){finished++;throw Object.assign(new Error('finish response lost'),{name:'AbortError'});}
       if(options.delayFinish)return new Promise((resolve,reject)=>{
         finishResolvers.push(()=>{finished++;resolve(response({complete:true}));});
         init.signal.addEventListener('abort',()=>reject(Object.assign(new Error('aborted'),{name:'AbortError'})),{once:true});
@@ -120,6 +125,11 @@ async function run(name, test) {
 }
 
 (async () => {
+  const saving=browser(60,false,{finishDropped:true});
+  try{
+    await tick();saving.add([file('slow-save.bin',0)]);await tick();assert.ok(saving.rows()[0].children[1].children[1].textContent.includes('正在保存'));
+    await new Promise(resolve=>setTimeout(resolve,1100));await tick();assert.ok(saving.rows()[0].children[1].children[1].textContent.includes('对方已保存'));assert.equal(saving.finished,1);pass('完成响应丢失时等待保存状态，不重复导出或误报失败');
+  }finally{await saving.dispose();}
   await run('浏览器取消大文件后可重选，正在上传的字节仍计入100 GiB', async page => {
     page.add([file('first.bin', 60 * 1024 ** 3)]); await tick();
     page.add([file('blocked.bin', 60 * 1024 ** 3)]); await tick();

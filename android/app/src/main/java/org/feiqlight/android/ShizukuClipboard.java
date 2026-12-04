@@ -13,13 +13,16 @@ final class ShizukuClipboard implements AutoCloseable {
     static final String SETTING="clipboard_shizuku";
     static final int REQUEST=7391;
     private final ChatService service;
-    private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private ExecutorService worker=newWorker();
+    private static ExecutorService newWorker(){return Executors.newSingleThreadExecutor(job->{Thread thread=new Thread(job,"feiq-clipboard-read");thread.setDaemon(true);return thread;});}
     private IClipboardReader reader;
     private Shizuku.UserServiceArgs args;
     private boolean busy,closed;
     private ServiceConnection connection;
     private int generation;
     private long bindingSince;
+    private long busySince;
+    private int timedOutWorkers;
     private long retryAt;
     private int retryDelay=1500;
     private String error;
@@ -28,26 +31,34 @@ final class ShizukuClipboard implements AutoCloseable {
         release();error=null;retryAt=0;retryDelay=1500;refresh();
     };
     private final Shizuku.OnBinderDeadListener dead;
-    private final Runnable poll=new Runnable(){public void run(){if(closed)return;refresh();service.main.postDelayed(this,900);}};
+    private final Runnable poll=new Runnable(){public void run(){if(!pollingAllowed())return;refresh();if(pollingAllowed())service.main.postDelayed(this,900);}};
     ShizukuClipboard(ChatService service){this.service=service;dead=()->{
         if(closed)return;
         if(enabled())scheduleRetry("Shizuku 已断开，正在自动重连");else{release();error=null;}
     };}
     void start(){
         args=new Shizuku.UserServiceArgs(new ComponentName(service,ClipboardUserService.class)).tag("clipboard-"+android.os.Process.myUid()).version(3).daemon(false).processNameSuffix("clipboard_reader");
-        Shizuku.addBinderReceivedListener(received,service.main);Shizuku.addBinderDeadListener(dead,service.main);service.main.post(poll);
+        Shizuku.addBinderReceivedListener(received,service.main);Shizuku.addBinderDeadListener(dead,service.main);stateChanged();
     }
     boolean enabled(){return service.getSharedPreferences("settings",0).getBoolean(SETTING,false);}
-    void suspend(){release();error=null;retryAt=0;retryDelay=1500;}
+    private boolean pollingAllowed(){return !closed&&!service.stopped&&!service.disconnecting&&enabled()&&service.clipboardSync.anyEnabled();}
+    void stateChanged(){service.main.removeCallbacks(poll);if(pollingAllowed())service.main.post(poll);}
+    void suspend(){release();error=null;retryAt=0;retryDelay=1500;stateChanged();}
     boolean running(){try{return Shizuku.pingBinder()&&Shizuku.getVersion()>=13;}catch(RuntimeException unavailable){return false;}}
     boolean authorized(){try{return running()&&Shizuku.checkSelfPermission()==PackageManager.PERMISSION_GRANTED;}catch(RuntimeException unavailable){return false;}}
     void setEnabled(boolean enabled)throws IOException {
+        if(closed)throw new IOException("连接服务已停止，请重新连接飞Q");
         SharedPreferences prefs=service.getSharedPreferences("settings",0);boolean previous=enabled();
         if(!prefs.edit().putBoolean(SETTING,enabled).commit()){prefs.edit().putBoolean(SETTING,previous).commit();throw new IOException("后台读取开关保存失败，已恢复原设置");}
-        generation++;error=null;retryAt=0;retryDelay=1500;if(!enabled){service.clipboardSync.cancelPending();release();}else refresh();
+        error=null;retryAt=0;retryDelay=1500;if(!enabled){service.clipboardSync.cancelPending();release();}else refresh();stateChanged();
     }
     void requestPermission(){
+        if(closed)throw new IllegalStateException("连接服务已停止，请重新连接飞Q");
         if(!running())throw new IllegalStateException("请先安装并启动 Shizuku 13 或更高版本");
+        if(worker.isShutdown()){
+            if(!worker.isTerminated())throw new IllegalStateException("后台读取仍无响应，请先重启 Shizuku");
+            worker=newWorker();
+        }
         release();error=null;retryAt=0;retryDelay=1500;
         if(authorized())refresh();else Shizuku.requestPermission(REQUEST);
     }
@@ -64,6 +75,12 @@ final class ShizukuClipboard implements AutoCloseable {
     private boolean unlocked(){KeyguardManager guard=service.getSystemService(KeyguardManager.class);return guard==null||!guard.isKeyguardLocked();}
     private void refresh(){
         if(!active()){if(connection!=null||reader!=null)release();return;}
+        if(worker.isShutdown()){error="后台读取已停止，请重启 Shizuku 后点击重试";retryAt=0;return;}
+        if(busy&&SystemClock.elapsedRealtime()-busySince>=5000){
+            worker.shutdownNow();timedOutWorkers++;
+            if(timedOutWorkers>2){release();error="后台读取连续无响应，请重启 Shizuku 后重试";retryAt=0;return;}
+            worker=newWorker();scheduleRetry("后台读取响应超时，正在自动重连");return;
+        }
         if(error!=null){
             if(retryAt==0||SystemClock.elapsedRealtime()<retryAt)return;
             error=null;retryAt=0;
@@ -73,7 +90,7 @@ final class ShizukuClipboard implements AutoCloseable {
         if(!unlocked()){service.clipboardSync.cancelPending();return;}
         if(busy||service.clipboardForeground())return;
         final IClipboardReader source=reader;final int request=generation,revision=service.clipboardSync.revision();
-        final org.feiqlight.android.core.LanNode node=service.node;final int transport=node.transportEpoch();busy=true;
+        final org.feiqlight.android.core.LanNode node=service.node;final int transport=node.transportEpoch();busy=true;busySince=SystemClock.elapsedRealtime();
         worker.execute(()->{
             try {String text=source.readText();service.main.post(()->{
                 if(request==generation&&source==reader&&active()&&service.node==node&&transport==node.transportEpoch()&&unlocked()&&revision==service.clipboardSync.revision())service.clipboardSync.acceptText(text);
@@ -87,7 +104,7 @@ final class ShizukuClipboard implements AutoCloseable {
                 String detail=failure instanceof IllegalStateException&&failure.getMessage()!=null&&failure.getMessage().startsWith("Shizuku 无法读取")?failure.getMessage()+"，请检查 Shizuku 后点击重试":"后台读取失败，请检查 Shizuku 授权后重试";
                 service.main.post(()->{if(request==generation){release();error=detail;retryAt=0;}});
             }
-            finally{service.main.post(()->busy=false);}
+            finally{service.main.post(()->{if(request==generation)busy=false;});}
         });
     }
     private void bind(){
@@ -97,7 +114,7 @@ final class ShizukuClipboard implements AutoCloseable {
                 if(connection!=this||closed)return;
                 if(!active()){release();return;}
                 IClipboardReader candidate=IClipboardReader.Stub.asInterface(binder);
-                int request=generation;
+                int request=generation;busy=true;busySince=SystemClock.elapsedRealtime();
                 worker.execute(()->{
                     String problem;boolean disconnected=false;
                     try{problem=candidate.initializationError();}
@@ -107,6 +124,7 @@ final class ShizukuClipboard implements AutoCloseable {
                     final boolean retry=disconnected;
                     service.main.post(()->{
                         if(connection!=this||request!=generation||closed)return;
+                        busy=false;
                         if(!active()){release();return;}
                         if(retry)scheduleRetry(result);
                         else if(result!=null){release();error=result;retryAt=0;}
@@ -130,7 +148,7 @@ final class ShizukuClipboard implements AutoCloseable {
         error=detail;retryAt=SystemClock.elapsedRealtime()+retryDelay;retryDelay=Math.min(retryDelay*2,15000);
     }
     private void release(){
-        generation++;reader=null;
+        generation++;reader=null;busy=false;
         ServiceConnection previous=connection;connection=null;service.clipboardSync.cancelPending();
         if(previous!=null)try{if(Shizuku.pingBinder())Shizuku.unbindUserService(args,previous,true);}catch(RuntimeException failure){error="后台服务已失联，请在 Shizuku 中检查授权";}
     }

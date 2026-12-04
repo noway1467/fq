@@ -26,6 +26,22 @@ import static org.junit.Assert.*;
 @Config(sdk=35,qualifiers="w393dp-h852dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public final class TransferFeatureTest {
+    @Test public void guestSlowSaveKeepsStatusResponsiveAndStopCancelsWithoutWaiting()throws Exception {
+        Context context=RuntimeEnvironment.getApplication();disableConnection(context);ServiceController<ChatService> controller=Robolectric.buildService(ChatService.class).create();ChatService service=controller.get();
+        ExecutorService caller=Executors.newSingleThreadExecutor();
+        try(GuestTransfer server=new GuestTransfer(context,Collections.emptyList(),true,true)) {
+            setField(service,"guestTransfer",server);CountDownLatch saving=new CountDownLatch(1),finished=new CountDownLatch(1);
+            server.saveUpload=(file,name,relative,task)->{
+                saving.countDown();try{long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(30);while(!task.isCancelled()&&System.nanoTime()<until)Thread.sleep(10);if(task.isCancelled())throw new IOException("测试保存已取消");}
+                catch(InterruptedException canceled){Thread.currentThread().interrupt();throw new IOException(canceled);}finally{finished.countDown();}
+            };
+            String id=post(server,"/api/prepare",new JSONObject().put("name","slow.bin").put("size",1)).json().getString("id");assertEquals(200,request(server,"/api/chunk?id="+id+"&offset=0",server.token,"POST",new byte[]{7},null).code);
+            Future<?> request=caller.submit(()->{try{return post(server,"/api/finish?id="+id,new JSONObject());}catch(Exception stopped){return null;}});assertTrue(saving.await(3,TimeUnit.SECONDS));
+            long start=System.nanoTime();JSONObject status=request(server,"/api/upload-status?id="+id,server.token,"GET",null,null).json();assertTrue(status.getBoolean("saving"));assertFalse(status.getBoolean("complete"));assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start)<500);
+            start=System.nanoTime();service.stopGuest();long elapsed=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start);assertTrue("停止等待慢保存："+elapsed,elapsed<50);assertNull(service.guestTransfer());assertTrue(finished.await(2,TimeUnit.SECONDS));request.get(3,TimeUnit.SECONDS);
+            assertFalse(new File(context.getFilesDir(),"received/.fq-guest-"+id+".part").exists());System.out.println("METRIC guest_stop_during_save_ms="+elapsed);
+        }finally{caller.shutdownNow();controller.destroy();}
+    }
     private static byte[] savedBytes(Context context,File file)throws IOException {
         android.net.Uri uri=new ReceivedStorage(context).saved(file);
         try(InputStream input=uri==null?new FileInputStream(file):context.getContentResolver().openInputStream(uri)){assertNotNull(input);return input.readAllBytes();}
@@ -283,6 +299,18 @@ public final class TransferFeatureTest {
             }
         }
     }
+    @Test public void guestTwoHundredMiBUploadKeepsHashAndReleasesBufferedHandle()throws Exception {
+        Context context=RuntimeEnvironment.getApplication();ReceivedStorage storage=new ReceivedStorage(context);FileFeaturesTest.Docs docs=documents(context);storage.choose(documentTree(),Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        byte[] block=new byte[1024*1024];new Random(124).nextBytes(block);java.security.MessageDigest digest=java.security.MessageDigest.getInstance("SHA-256");
+        try(GuestTransfer server=new GuestTransfer(context,Collections.emptyList(),true,true)) {
+            String id=post(server,"/api/prepare",new JSONObject().put("name","payload-200m.bin").put("size",200L*block.length)).json().getString("id");long start=System.nanoTime();
+            for(int i=0;i<200;i++){assertEquals(200,request(server,"/api/chunk?id="+id+"&offset="+((long)i*block.length),server.token,"POST",block,null).code);digest.update(block);}
+            Reply finished=post(server,"/api/finish?id="+id,new JSONObject());assertEquals(200,finished.code);assertEquals("",finished.json().getString("warning"));
+            File saved=docs.files.values().iterator().next();StringBuilder expected=new StringBuilder();for(byte value:digest.digest())expected.append(String.format(Locale.ROOT,"%02x",value&255));
+            assertEquals(200L*block.length,saved.length());assertEquals(expected.toString(),SecureIdentity.hashFile(saved));assertEquals(0,field(server,"openUploads"));
+            assertFalse(new File(context.getFilesDir(),"received/.fq-guest-"+id+".part").exists());System.out.println("METRIC Android guest_200MiB_ms="+TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-start));
+        }
+    }
     @Test public void guestFolderFailureKeepsFile()throws Exception {
         Context context=RuntimeEnvironment.getApplication();ReceivedStorage storage=new ReceivedStorage(context);FileFeaturesTest.Docs docs=documents(context);storage.choose(documentTree(),Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);byte[] bytes={1,2,3,4};
         for(boolean denied:new boolean[]{false,true}) {
@@ -317,6 +345,18 @@ public final class TransferFeatureTest {
             assertEquals(409,post(server,"/api/prepare",new JSONObject().put("name","extra.txt").put("size",0)).code);
             assertEquals(200,post(server,"/api/finish?id="+ids.get(0),new JSONObject()).code);assertEquals(409,post(server,"/api/cancel?id="+ids.get(0),new JSONObject()).code);
             assertEquals(200,post(server,"/api/cancel?id="+ids.get(1),new JSONObject()).code);assertEquals("取消后未释放有效文件名额",200,post(server,"/api/prepare",new JSONObject().put("name","new.txt").put("size",0)).code);
+        }
+    }
+    @Test public void guestTwoHundredMiBFlushesAndReleasesHandles()throws Exception {
+        Context context=RuntimeEnvironment.getApplication();FileFeaturesTest.Docs docs=documents(context);ReceivedStorage storage=new ReceivedStorage(context);storage.choose(documentTree(),Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+        byte[] block=new byte[1024*1024];new Random(124).nextBytes(block);java.security.MessageDigest digest=java.security.MessageDigest.getInstance("SHA-256");
+        try(GuestTransfer server=new GuestTransfer(context,Collections.emptyList(),true,true)) {
+            String id=post(server,"/api/prepare",new JSONObject().put("name","payload.bin").put("size",200L*block.length)).json().getString("id");long started=System.nanoTime();
+            for(int i=0;i<200;i++){assertEquals(200,request(server,"/api/chunk?id="+id+"&offset="+((long)i*block.length),server.token,"POST",block,null).code);digest.update(block);}
+            assertEquals(200,post(server,"/api/finish?id="+id,new JSONObject()).code);long elapsed=TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-started);
+            File local=new File(context.getFilesDir(),"received/"+id);android.net.Uri uri=storage.existingSaved(local);assertNotNull(uri);File saved=docs.files.get(android.provider.DocumentsContract.getDocumentId(uri));assertEquals(200L*block.length,saved.length());
+            StringBuilder expected=new StringBuilder();for(byte value:digest.digest())expected.append(String.format(java.util.Locale.ROOT,"%02x",value&255));assertEquals(expected.toString(),SecureIdentity.hashFile(saved));
+            assertEquals(0,field(server,"openUploads"));assertFalse(new File(local.getParentFile(),".fq-guest-"+id+".part").exists());System.out.println("METRIC Android guest_200MiB_ms="+elapsed);
         }
     }
     @Test public void guestRequestCancellationAndFolderPaths()throws Exception {
@@ -663,7 +703,7 @@ public final class TransferFeatureTest {
                     java.lang.reflect.Method open=MainActivity.class.getDeclaredMethod("open",String.class);open.setAccessible(true);open.invoke(activity,peer.id());settle(service);
                     View root=(View)field(activity,"root");measure(root,786,1500);LinearLayout toolbar=(LinearLayout)field(activity,"toolbar");
                     View transfer=findDescription(toolbar,"传输任务"),more=findDescription(toolbar,"会话菜单");assertNotNull(transfer);assertNotNull(more);
-                    assertEquals("transfer",field(transfer,"kind"));assertEquals(toolbar.indexOfChild(more)-1,toolbar.indexOfChild(transfer));
+                    assertEquals("transfer",field(transfer,"kind"));View history=findDescription(toolbar,"聊天记录");assertNotNull(history);assertEquals(toolbar.indexOfChild(more)-1,toolbar.indexOfChild(history));assertEquals(toolbar.indexOfChild(history)-1,toolbar.indexOfChild(transfer));
                     int expected=Math.round(48*activity.getResources().getDisplayMetrics().density);assertEquals(expected,transfer.getWidth());assertEquals(expected,transfer.getHeight());assertTrue(transfer.getRight()<=more.getLeft());
                     preview(toolbar,"chat-header-android-"+(dark?"dark":"light")+".png",(Integer)field(activity,"SURFACE"));assertTrue(transfer.performClick());settle(service);
                     Dialog dialog=(Dialog)field(activity,"tasksDialog");assertNotNull(dialog);assertTrue(dialog.isShowing());assertEquals(ViewGroup.LayoutParams.MATCH_PARENT,dialog.getWindow().getAttributes().width);assertEquals(ViewGroup.LayoutParams.MATCH_PARENT,dialog.getWindow().getAttributes().height);
@@ -937,13 +977,13 @@ public final class TransferFeatureTest {
             showTasks(activity);settle(service);BaseAdapter adapter=(BaseAdapter)field(activity,"taskAdapter");assertEquals(1,adapter.getCount());
             java.lang.reflect.Method load=MainActivity.class.getDeclaredMethod("loadTaskRows");load.setAccessible(true);load.invoke(activity);
             // 第一份旧快照已读完，主线程回调尚未运行；此时产生新任务并再次请求刷新。
-            io.submit(()->{}).get(5,TimeUnit.SECONDS);assertEquals(true,field(activity,"loadingTasks"));
+            service.archive.submit(()->{}).get(5,TimeUnit.SECONDS);assertEquals(true,field(activity,"loadingTasks"));
             io.submit(()->store.message(peer,latest.message,false,false)).get(5,TimeUnit.SECONDS);
             for(int index=0;index<5;index++)load.invoke(activity);
             assertEquals(true,field(activity,"reloadTasksPending"));settle(service);
             assertEquals("并发刷新丢失最新任务",2,adapter.getCount());assertEquals(2,((ChatStore.FileTask)adapter.getItem(0)).message.number);
             assertEquals(false,field(activity,"loadingTasks"));assertEquals(false,field(activity,"reloadTasksPending"));
-            load.invoke(activity);io.submit(()->{}).get(5,TimeUnit.SECONDS);load.invoke(activity);
+            load.invoke(activity);service.archive.submit(()->{}).get(5,TimeUnit.SECONDS);load.invoke(activity);
             ((Dialog)field(activity,"tasksDialog")).dismiss();settle(service);
             assertNull(field(activity,"tasksDialog"));assertNull(field(activity,"taskAdapter"));assertEquals(false,field(activity,"reloadTasksPending"));
             showTasks(activity);settle(service);assertEquals(2,((BaseAdapter)field(activity,"taskAdapter")).getCount());((Dialog)field(activity,"tasksDialog")).dismiss();
@@ -1051,7 +1091,7 @@ public final class TransferFeatureTest {
     private static ChatStore.FileTask task(String peer,long packet,String name,long size){LanNode.Message message=new LanNode.Message();message.number=packet;message.text=name;message.state="已收到";Protocol.Attachment file=new Protocol.Attachment(0,name,size,1);message.files.add(file);return new ChatStore.FileTask(peer,message,file);}
     private static void settle(ChatService service)throws Exception {
         ExecutorService io=(ExecutorService)field(service,"io");
-        for(int i=0;i<3;i++){io.submit(()->{}).get(5,TimeUnit.SECONDS);Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(100));}
+        for(int i=0;i<3;i++){io.submit(()->{}).get(5,TimeUnit.SECONDS);service.archive.submit(()->{}).get(5,TimeUnit.SECONDS);Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(java.time.Duration.ofMillis(100));}
     }
     private static void measure(View view,int width,int height){view.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));view.layout(0,0,width,height);}
     private static void preview(View view,String name,int background)throws Exception {

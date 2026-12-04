@@ -250,8 +250,10 @@
     try {
       const data=await request('/api/share-status');
       if(version!==generation||!token)return;
-      if(shareRevision!==null&&data.revision>shareRevision){trail=[{id:'',name:'共享文件夹'}];$('search').value='';await loadDirectory();}
-      if(shareRevision===null||data.revision>shareRevision)shareRevision=data.revision;
+      if(!listAbort){
+        if(shareRevision!==null&&data.revision>shareRevision){trail=[{id:'',name:'共享文件夹'}];$('search').value='';await loadDirectory();}
+        if(shareRevision===null||data.revision>shareRevision)shareRevision=data.revision;
+      }
     }catch(error){
       if(version!==generation||!token)return;
       if(error.status===404)return;
@@ -271,7 +273,15 @@
     try {
       let url='/api/list?id='+encodeURIComponent(trail[trail.length-1].id);
       if(listPaging)url+='&limit=100&q='+encodeURIComponent($('search').value)+'&sort='+$('sort').value+'&order='+$('order').value+(selectedCursor?'&cursor='+encodeURIComponent(selectedCursor):'');
-      const data = await request(url,undefined,10000,token,controller);
+      let data;
+      for(let attempt=0;;attempt++) {
+        try {data=await request(url,undefined,10000,token,controller);break;}
+        catch(error) {
+          if(error.status!==429||attempt>=4)throw error;
+          await new Promise(resolve=>setTimeout(resolve,[180,400,800,1500][attempt]));
+          if(version!==listing||!token||controller.signal.aborted)return;
+        }
+      }
       if (version !== listing || !token) return;
       items=more?items.concat(data.items):data.items;nextCursor=data.nextCursor||null;listTruncated=data.truncated===true;directoryId=data.id||trail[trail.length-1].id;
       if(typeof data.revision==='number')shareRevision=data.revision;renderFiles();breadcrumbs();status('');

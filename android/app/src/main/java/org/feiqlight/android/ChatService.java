@@ -43,7 +43,8 @@ public final class ChatService extends Service {
             catch(IOException error){showError(error.getMessage());}});
     }
     void searchGlobal(String query,java.util.function.BooleanSupplier current,Consumer<List<ChatStore.GlobalMatch>> ready,Consumer<String> error) {
-        queue(()->{try{if(!current.getAsBoolean())return;List<ChatStore.GlobalMatch> rows=store.searchGlobal(query,current);main.post(()->{if(current.getAsBoolean())ready.accept(rows);});}
+        if(stopped)return;
+        archive.execute(()->{try(ChatStore reader=new ChatStore(this)){if(stopped||!current.getAsBoolean())return;List<ChatStore.GlobalMatch> rows=reader.searchGlobal(query,current);main.post(()->{if(!stopped&&current.getAsBoolean())ready.accept(rows);});}
             catch(RuntimeException failure){main.post(()->{if(current.getAsBoolean())error.accept("搜索失败："+failure.getMessage());});}});
     }
     void pairCode(String code) {
@@ -52,11 +53,15 @@ public final class ChatService extends Service {
     }
     final ExecutorService io=Executors.newSingleThreadExecutor();
     private final ExecutorService discovery=Executors.newSingleThreadExecutor();
+    private final ExecutorService toolTasks=Executors.newFixedThreadPool(2);
+    private final ExecutorService guestTasks=Executors.newSingleThreadExecutor();
+    private final ExecutorService guestCleanup=Executors.newSingleThreadExecutor();
     final ExecutorService archive=Executors.newSingleThreadExecutor();
     private final AtomicBoolean refreshQueued=new AtomicBoolean(),refreshAgain=new AtomicBoolean(),publishQueued=new AtomicBoolean();
     private final ExecutorService transferWorker=Executors.newSingleThreadExecutor();
     private final ExecutorService receiveWorker=Executors.newFixedThreadPool(6);
     private final ExecutorService retries=Executors.newSingleThreadExecutor();
+    private final ExecutorService textRetries=Executors.newSingleThreadExecutor();
     private final Set<String> retrying=ConcurrentHashMap.newKeySet();
     private final AtomicBoolean busy=new AtomicBoolean();
     // 接收、转发读取与本机删除只互斥同一文件；删除不占用整个传输通道。
@@ -88,7 +93,7 @@ public final class ChatService extends Service {
         AutoRetryAttempt(String token){this.token=token;}
     }
     private final LinkedHashMap<String,AutoRetryAttempt> autoRetriedReceives=new LinkedHashMap<>(),autoRetriedSends=new LinkedHashMap<>();
-    private final AtomicBoolean autoRetryQueued=new AtomicBoolean(),autoRetryDelayed=new AtomicBoolean();
+    private final AtomicBoolean autoRetryQueued=new AtomicBoolean(),autoRetryAgain=new AtomicBoolean(),autoRetryDelayed=new AtomicBoolean();
     private final Runnable delayedAutoRetry=()->{autoRetryDelayed.set(false);scheduleAutoRetry();};
     private boolean autoRetryEnabled;
     final LinkedHashMap<String,Boolean> canceledIncomingOffers=new LinkedHashMap<>();
@@ -122,8 +127,10 @@ public final class ChatService extends Service {
         return new Intent(context,RemoteActivity.class).setData(url).putExtra("phone",phone).putExtra("peer_id",peerId).putExtra("tool_mode",mode);
     }
     void enableClipboardSync(LanNode.Peer peer,Runnable ready,Consumer<String> failed) {
+        if(stopped)return;
         LanNode current=node;long epoch=connectionEpoch;int transport=current==null?0:current.transportEpoch();
-        queue(()->{try {
+        toolTasks.execute(()->{try {
+            if(!currentConnection(epoch))return;
             if(current==null)throw new IOException("请先连接局域网");
             if(!current.isPeerTrusted(peer))current.verifyPeer(peer);
             main.post(()->{
@@ -134,15 +141,20 @@ public final class ChatService extends Service {
         }catch(Exception error){main.post(()->failed.accept(error.getMessage()==null?"配对验证未完成":error.getMessage()));}});
     }
     void openTool(LanNode.Peer peer,int port,String mode,boolean phone,Consumer<Intent> ready) {
+        if(stopped)return;
         LanNode current=node;LanNetwork route=lanNetwork;long epoch=connectionEpoch;int transport=current==null?0:current.transportEpoch();
-        queue(()->{try {
+        toolTasks.execute(()->{try {
             if(current==null||route==null)throw new IOException("请先连接局域网");current.verifyPeer(peer);
-            gateways.removeIf(ToolsGateway::isClosed);
-            ToolsGateway existing=gateways.stream().filter(value->value.matches(peer,port)).findFirst().orElse(null);
-            if(existing==null&&gateways.size()>=8)throw new IOException("已打开 8 个设备工具入口，请等待空闲入口回收后重试");
-            ToolsGateway gateway=existing==null?new ToolsGateway(current.security(),peer,port,route,current):existing;
-            if(existing==null)gateways.add(gateway);
-            main.post(()->{if(!currentConnection(epoch)||node!=current||transport!=current.transportEpoch()){gateways.remove(gateway);gateway.close();return;}
+            ToolsGateway gateway;
+            synchronized(gateways){
+                if(!currentConnection(epoch)||node!=current||transport!=current.transportEpoch()||disconnecting)return;
+                gateways.removeIf(ToolsGateway::isClosed);
+                ToolsGateway existing=gateways.stream().filter(value->value.matches(peer,port)).findFirst().orElse(null);
+                if(existing==null&&gateways.size()>=8)throw new IOException("已打开 8 个设备工具入口，请等待空闲入口回收后重试");
+                gateway=existing==null?new ToolsGateway(current.security(),peer,port,route,current):existing;
+                if(existing==null)gateways.add(gateway);
+            }
+            main.post(()->{if(!currentConnection(epoch)||node!=current||transport!=current.transportEpoch()){synchronized(gateways){gateways.remove(gateway);}gateway.close();return;}
                 ready.accept(toolIntent(this,Uri.parse(gateway.url()+"#"+mode),peer.id(),mode,phone));});
         }catch(Exception error){fail(error);}});
     }
@@ -157,7 +169,7 @@ public final class ChatService extends Service {
                 if(revoked!=null)new ToolsPairings(this).forgetFingerprint(revoked);
                 main.post(()->{
                     preparations.cancelPeer(peer.id());
-                    gateways.removeIf(ToolsGateway::isClosed);
+                    synchronized(gateways){gateways.removeIf(ToolsGateway::isClosed);}
                 });
                 showError("已撤销设备信任，下次连接需重新核对");
             }
@@ -167,33 +179,48 @@ public final class ChatService extends Service {
         });
     }
     // 只移除本次快照中的实例，避免网络线程清空刚由 UI 加入的新网关。
-    private void closeGateways(){for(ToolsGateway gateway:gateways)if(gateways.remove(gateway))gateway.close();}
+    private void closeGateways(){List<ToolsGateway> closing;synchronized(gateways){closing=new ArrayList<>(gateways);gateways.clear();}for(ToolsGateway gateway:closing)gateway.close();}
     volatile SecureIdentity.Confirmation securityConfirmation;
     private SharedFiles sharedFiles;
     private volatile GuestTransfer guestTransfer;
-    private long guestEpoch;
+    private volatile long guestEpoch;
+    private volatile LanNode.Transfer guestPreparation;
+    interface GuestFactory {GuestTransfer create(List<LanNode.Source> sources,Map<String,String> relatives,boolean upload,LanNetwork route,boolean text)throws IOException;}
+    GuestFactory guestFactory=(sources,relatives,upload,route,text)->new GuestTransfer(this,sources,relatives,upload,false,route,text);
     GuestTransfer guestTransfer(){return guestTransfer;}
-    void stopGuest(){guestEpoch++;if(guestTransfer!=null){guestTransfer.close();if(!guestTransfer.cleanupError.isEmpty())showError(guestTransfer.cleanupError);guestTransfer=null;}}
+    void stopGuest(){
+        guestEpoch++;LanNode.Transfer task=guestPreparation;guestPreparation=null;if(task!=null)task.close();
+        GuestTransfer previous=guestTransfer;guestTransfer=null;
+        if(previous!=null){previous.requestStop();guestCleanup.execute(()->{previous.close();if(!previous.cleanupError.isEmpty())showError(previous.cleanupError);});}
+    }
     void startGuest(List<Uri> files,boolean upload,Consumer<Boolean> done) {
         startGuest(files,upload,false,done);
     }
     void startGuest(List<Uri> files,boolean upload,boolean text,Consumer<Boolean> done) {
         if(!online()){showError("请先连接局域网");done.accept(false);return;}
-        stopGuest();long epoch=guestEpoch;LanNetwork route=lanNetwork;
-        queue(()->{try {
+        stopGuest();long epoch=guestEpoch;LanNetwork route=lanNetwork;LanNode current=node;int transport=current.transportEpoch();
+        LanNode.Transfer task=new LanNode.Transfer();guestPreparation=task;
+        guestTasks.execute(()->{try {
             List<LanNode.Source> sources=new ArrayList<>();Map<String,String> relatives=new HashMap<>();Set<String> selected=new HashSet<>();
             for(Uri uri:files){
+                checkTransfer(task);
                 if(android.provider.DocumentsContract.isTreeUri(uri)&&!android.provider.DocumentsContract.isDocumentUri(this,uri)){
-                    for(SendFiles.Entry entry:SendFiles.folder(this,uri))if(selected.add(entry.uri.toString())){
+                    for(SendFiles.Entry entry:SendFiles.folder(this,uri,StoreZipWriter.MAX_ENTRIES-sources.size(),task))if(selected.add(entry.uri.toString())){
                         sources.add(new DocumentSource(this,entry.uri,uri));
                         relatives.put(entry.uri.toString(),entry.relative);
                         if(sources.size()>StoreZipWriter.MAX_ENTRIES)throw new IOException("单次最多 "+StoreZipWriter.MAX_ENTRIES+" 个文件");
                     }
                 }else if(selected.add(uri.toString()))sources.add(new DocumentSource(this,uri));
+                if(sources.size()>StoreZipWriter.MAX_ENTRIES)throw new IOException("单次最多 "+StoreZipWriter.MAX_ENTRIES+" 个文件");
             }
-            GuestTransfer created=new GuestTransfer(this,sources,relatives,upload,false,route,text);created.received=()->main.post(this::changed);created.warning=this::showError;
-            main.post(()->{if(stopped||epoch!=guestEpoch||!online()){created.close();done.accept(false);return;}guestTransfer=created;done.accept(true);});
-        }catch(Exception e){fail(e);main.post(()->done.accept(false));}});
+            checkTransfer(task);
+            GuestTransfer created=guestFactory.create(sources,relatives,upload,route,text);created.received=()->main.post(this::changed);created.warning=this::showError;
+            if(stopped||task.isCancelled()||epoch!=guestEpoch||node!=current||transport!=current.transportEpoch()){created.close();main.post(()->done.accept(false));return;}
+            main.post(()->{if(stopped||epoch!=guestEpoch||!online()||node!=current||transport!=current.transportEpoch()){
+                created.requestStop();if(guestCleanup.isShutdown())created.closeAsync();else guestCleanup.execute(created::close);done.accept(false);return;
+            }guestTransfer=created;done.accept(true);});
+        }catch(Exception e){if(!task.isCancelled()&&!stopped)fail(e);main.post(()->done.accept(false));}
+        finally{if(guestPreparation==task)guestPreparation=null;task.close();}});
     }
     interface SharedFactory { SharedFiles create(List<Uri> tree,int port)throws IOException; }
     SharedFactory sharedFactory=(tree,port)->new SharedFiles(this,tree,port,false,lanNetwork);
@@ -311,7 +338,9 @@ public final class ChatService extends Service {
     void fileTasks(Consumer<List<ChatStore.FileTask>> result) {
         // 主线程保存进度对象身份；后台慢查询回来时以期间新发布的保存/删除结果为准。
         Map<String,FileProgress> progressBefore=new HashMap<>(fileProgress);
-        queue(()->{List<ChatStore.FileTask> rows=store.fileTasks();
+        if(stopped)return;
+        archive.execute(()->{try{List<ChatStore.FileTask> rows;
+            try(ChatStore reader=new ChatStore(this)){if(stopped)return;rows=reader.fileTasks();}
             for(ChatStore.FileTask task:rows)if(!task.message.outgoing) {
                 File local=receivedFile(task.peer,task.message.number,task.file);
                 task.openUri=storage.readableUri(local,task.file.name);task.stored=task.openUri!=null;task.unavailable=!task.stored&&storage.saved(local)!=null;
@@ -371,7 +400,7 @@ public final class ChatService extends Service {
                     }
                 }
                 result.accept(rows);
-            });});
+            });}catch(RuntimeException error){if(!stopped)fail(error);}});
     }
     boolean offering(String peer,long packet,long file) {LanNode current=node;return current!=null&&current.offering(peer,packet,file);}
     boolean canCancelOutgoing(String peer,long packet) {LanNode current=node;return current!=null&&current.canCancelOutgoing(peer,packet);}
@@ -413,7 +442,7 @@ public final class ChatService extends Service {
         super.onCreate();
         store=new ChatStore(this);
         store.historyChanged=historyMirror::changed;
-        historyMirror.changed();
+        historyMirror.resume();
         storage=new ReceivedStorage(this);
         diagnostics=new Diagnostics(this);
         receivedBefore.addAll(getSharedPreferences("received_before",MODE_PRIVATE).getAll().keySet());
@@ -495,7 +524,7 @@ public final class ChatService extends Service {
                     @Override public void networkReset(){
                         networkRecoveryEpoch.incrementAndGet();
                         if(currentConnection(epoch)){
-                            GuestTransfer guest=guestTransfer;if(guest!=null)guest.close();
+                            GuestTransfer guest=guestTransfer;if(guest!=null)guest.requestStop();
                             closeGateways();PhoneRemoteService.stopActive();
                         }
                         main.post(()->{
@@ -909,9 +938,9 @@ public final class ChatService extends Service {
         if(stopped||!publishQueued.compareAndSet(false,true))return;
         queue(()->{publishQueued.set(false);publish();});
     }
-    void queue(Runnable job) {
-        if (stopped) return;
-        try { io.execute(()->{ try { job.run(); } catch (Exception e) { fail(e); } }); } catch (RejectedExecutionException ignored) { }
+    boolean queue(Runnable job) {
+        if (stopped) return false;
+        try { io.execute(()->{ try { job.run(); } catch (Exception e) { fail(e); } });return true; } catch (RejectedExecutionException ignored) {return false;}
     }
     void publish() {
         LanNode current=node; Map<String,LanNode.Peer> live=new HashMap<>();
@@ -956,27 +985,30 @@ public final class ChatService extends Service {
         if(!stopped&&storage.autoRetry()&&autoRetryDelayed.compareAndSet(false,true))main.postDelayed(delayedAutoRetry,2000);
     }
     void scheduleAutoRetry() {
-        if(stopped||!storage.autoRetry()||!autoRetryQueued.compareAndSet(false,true))return;
+        if(stopped||!storage.autoRetry())return;
+        if(!autoRetryQueued.compareAndSet(false,true)){autoRetryAgain.set(true);return;}
         long connection=connectionEpoch;
         queue(()->{
-            autoRetryQueued.set(false);
             LanNode current=node;
-            if(!currentConnection(connection)||current==null||!current.networkAvailable()||!storage.autoRetry())return;
+            if(!currentConnection(connection)||current==null||!current.networkAvailable()||!storage.autoRetry()){autoRetryQueued.set(false);return;}
             long recovery=networkRecoveryEpoch.get();int transport=current.transportEpoch();
             Map<String,LanNode.Peer> peers=new HashMap<>();
             for(LanNode.Peer peer:current.peers())if(peer.online&&current.isPeerTrusted(peer))peers.put(peer.id(),peer);
-            List<ChatStore.FileTask> tasks=store.fileTasks();
+            Map<String,Long> generations=new HashMap<>(peerOnlineGeneration);
+            try{archive.execute(()->{try(ChatStore reader=new ChatStore(this)){
+            if(!currentConnection(connection)||node!=current||transport!=current.transportEpoch())return;
+            List<ChatStore.FileTask> tasks=reader.fileTasks();
             tasks.sort(Comparator.comparingLong(task->task.message.time));
             for(ChatStore.FileTask task:tasks) {
                 LanNode.Peer peer=peers.get(task.peer);
                 if(peer==null||task.message.outgoing||!SecureIdentity.validFingerprint(task.file.sha256))continue;
-                File target=receivedFile(peer,task.message.number,task.file);
-                if(storage.exists(target)||storage.saved(target)!=null)continue;
                 String state=task.savedProgress==null?"等待接收":task.savedProgress.state;
                 if(!ReceivedStorage.autoRetryReceiveState(state,storage.automatic()))continue;
-                String token=recovery+":"+peerOnlineGeneration.getOrDefault(peer.id(),0L);
+                String token=recovery+":"+generations.getOrDefault(peer.id(),0L);
                 String key=fileKey(task.peer,task.message.number,task.file.id,false);
                 if(!autoRetryReady(autoRetriedReceives,key,token))continue;
+                File target=receivedFile(peer,task.message.number,task.file);
+                if(storage.exists(target)||storage.saved(target)!=null)continue;
                 main.post(()->{
                     if(!currentConnection(connection)||node!=current||transport!=current.transportEpoch()||recovery!=networkRecoveryEpoch.get()||!storage.autoRetry()||!peer.online||!current.isPeerTrusted(peer)||incomingOfferCanceled(task.peer,task.message.number,task.file.id)||receivedFileOperations.contains(target))return;
                     FileProgress progress=progress(task.peer,task.message.number,task.file.id,false);
@@ -991,15 +1023,22 @@ public final class ChatService extends Service {
                 });
             }
             for(LanNode.Peer peer:peers.values()) {
-                String token=recovery+":"+peerOnlineGeneration.getOrDefault(peer.id(),0L);
-                for(LanNode.Message message:store.unconfirmedOutgoingMessages(peer.id(),64,
+                String token=recovery+":"+generations.getOrDefault(peer.id(),0L);
+                for(LanNode.Message message:reader.unconfirmedOutgoingMessages(peer.id(),64,
                     candidate->!retrying.contains(peer.id()+"/"+candidate.number)&&autoRetryReady(autoRetriedSends,peer.id()+"/"+candidate.number,token))) {
                     if(!currentConnection(connection)||node!=current||transport!=current.transportEpoch()||recovery!=networkRecoveryEpoch.get()||!storage.autoRetry()||!peer.online)break;
                     if(current.pendingMessageCount()+retrying.size()>=64){retryAfterTask();break;}
-                    if(!markAutoRetry(autoRetriedSends,peer.id()+"/"+message.number,token))continue;
-                    submitRetry(peer,message,current,transport,true,()->currentConnection(connection)&&peer.online&&recovery==networkRecoveryEpoch.get()&&storage.autoRetry(),null);
+                    queue(()->{
+                        if(!currentConnection(connection)||node!=current||transport!=current.transportEpoch()||recovery!=networkRecoveryEpoch.get()||!storage.autoRetry()||!peer.online)return;
+                        if(current.pendingMessageCount()+retrying.size()>=64){retryAfterTask();return;}
+                        LanNode.Message latest=store.findMessage(peer.id(),message.number,true);
+                        if(latest==null||!Objects.equals(latest.state,message.state)||!markAutoRetry(autoRetriedSends,peer.id()+"/"+latest.number,token))return;
+                        submitRetry(peer,latest,current,transport,true,()->currentConnection(connection)&&peer.online&&recovery==networkRecoveryEpoch.get()&&storage.autoRetry(),null);
+                    });
                 }
             }
+            }catch(RuntimeException error){if(!stopped)fail(error);}finally{autoRetryQueued.set(false);if(autoRetryAgain.getAndSet(false))retryAfterTask();}});}
+            catch(RejectedExecutionException closed){autoRetryQueued.set(false);}
         });
     }
     void refresh() {
@@ -1070,7 +1109,7 @@ public final class ChatService extends Service {
         }
         String key=peer.id()+"/"+record.number;
         if(!retrying.add(key)){if(done!=null)main.post(()->done.accept(false));return;}
-        try{retries.execute(()->{
+        try{(record.files.isEmpty()?textRetries:retries).execute(()->{
             boolean success=false;
             try{if(!valid.getAsBoolean()||!retrying.contains(key))throw new IOException("消息或网络已变化，未重发");
                 current.retryMessage(peer,record,transport,trusted,()->valid.getAsBoolean()&&retrying.contains(key));success=true;}
@@ -1195,6 +1234,7 @@ public final class ChatService extends Service {
     }
     @android.annotation.SuppressLint("WakelockTimeout")
     void backgroundSettingsChanged(){
+        shizukuClipboard.stateChanged();
         releaseBackgroundLocks();
         if(node==null||stopped||disconnecting||!getSharedPreferences("settings",MODE_PRIVATE).getBoolean("keep_background",true)&&!clipboardSync.anyEnabled())return;
         // 锁随用户开启的前台连接生存；断开、销毁和关闭此设置均立即释放。
@@ -1610,7 +1650,7 @@ public final class ChatService extends Service {
             io.execute(()->{ try { if(old!=null) old.close(); } finally { try { store.recoverPending(); } finally { store.close();historyMirror.close(); } } }); io.shutdown();
         }
         waiting.clear(); cancelTransfer();
-        releaseNetwork(); main.removeCallbacks(notifyChanges); main.removeCallbacks(notifyTransfers); observers.clear(); retries.shutdownNow();transferWorker.shutdownNow();receiveWorker.shutdownNow();discovery.shutdownNow();archive.shutdownNow();
+        releaseNetwork(); main.removeCallbacks(notifyChanges); main.removeCallbacks(notifyTransfers); observers.clear(); retries.shutdownNow();textRetries.shutdownNow();transferWorker.shutdownNow();receiveWorker.shutdownNow();discovery.shutdownNow();archive.shutdownNow();toolTasks.shutdownNow();guestTasks.shutdownNow();guestCleanup.shutdown();
         // shutdownNow 会丢弃尚未执行的复制任务，它们不会进入 finally；销毁时也需归还 IME 授权。
         Runnable cleanup=transferCleanup; if(cleanup!=null) cleanup.run();
         super.onDestroy();

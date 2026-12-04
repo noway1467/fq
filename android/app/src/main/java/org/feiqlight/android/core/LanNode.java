@@ -138,10 +138,10 @@ public final class LanNode implements AutoCloseable {
         final AtomicBoolean sending=new AtomicBoolean();
         final AtomicBoolean transmitting=new AtomicBoolean();
         volatile boolean delivered,directFailed,canceled;
-        boolean requireTrust;
+        boolean requireTrust,localDeferred;
         volatile long attemptStarted=System.nanoTime();
         volatile Socket connectingSocket;
-        Message message; byte[] bytes; long last; int attempts=1;
+        Message message; byte[] bytes; long last; int attempts;
         Pending(Peer peer){this.peer=peer;endpoint=peer.endpoint;login=peer.login;deviceId=peer.deviceId;fingerprint=peer.fingerprint;}
     }
     static final class Offer {
@@ -149,7 +149,7 @@ public final class LanNode implements AutoCloseable {
         Source source;
         Peer peer; Message message; long packet, id, progressVersion; int percent; String state;
         String deviceId,fingerprint,sha256,storedMessageState,storedOrigin;
-        boolean canceled,stored,sourceMissing;
+        boolean canceled,stored,sourceMissing,verifiedSource;
         final Set<Socket> activeSockets=new HashSet<>();
         final Map<Socket,Long> activeStreams=new HashMap<>();
         final AtomicBoolean pushing=new AtomicBoolean();
@@ -177,6 +177,8 @@ public final class LanNode implements AutoCloseable {
     final Map<String,Peer> peers=new LinkedHashMap<>();
     private final Set<InetSocketAddress> remembered=new LinkedHashSet<>();
     final Map<Long,Pending> pending=new HashMap<>();
+    int outgoingActive;
+    final Map<String,Integer> outgoingPeers=new HashMap<>();
     private final Map<String,Long> seen=new LinkedHashMap<>();
     final Map<String,Offer> offers=new HashMap<>();
     final List<PendingDownload> pendingDownloads=new ArrayList<>();
@@ -206,8 +208,10 @@ public final class LanNode implements AutoCloseable {
     final Set<String> activeSyncPeers=new HashSet<>();
     final Set<String> queuedIdleSync=new HashSet<>();
     final ExecutorService idleSyncWorkers=Executors.newFixedThreadPool(2,r->{Thread worker=new Thread(r,"feiq-idle-sync");worker.setDaemon(true);return worker;});
+    final ExecutorService urgentSyncWorkers=Executors.newFixedThreadPool(4,r->{Thread worker=new Thread(r,"feiq-urgent-sync");worker.setDaemon(true);return worker;});
     static final class ReverseRequest {
         String deviceId,fingerprint;int port;Socket client,direct;
+        ConnectionClass kind;
         final CountDownLatch ready=new CountDownLatch(1);
     }
     public static final class ConnectCancellation implements AutoCloseable {
@@ -232,6 +236,7 @@ public final class LanNode implements AutoCloseable {
     public int transportEpoch(){synchronized(gate){return transportEpoch;}}
     interface PeerConnector {void connect(Socket socket,InetSocketAddress target)throws IOException;}
     private PeerConnector peerConnector=(socket,target)->socket.connect(target,8000);
+    PeerConnector discoveryConnector=(socket,target)->socket.connect(target,1200);
     static void closeSocket(Socket socket){try{socket.close();}catch(IOException ignored){}}
     Socket connectSocket(Socket socket,InetSocketAddress target,Set<Socket> registered,java.util.function.Consumer<Socket> beforeConnect,PeerConnector connector)throws IOException {
         if(loopback&&!target.getAddress().isLoopbackAddress())throw new IOException("测试模式不能访问局域网");
@@ -249,8 +254,11 @@ public final class LanNode implements AutoCloseable {
             Socket retry=new Socket(Proxy.NO_PROXY);
             synchronized(gate) {
                 if(closed||socket.isClosed()||epoch!=transportEpoch){closeSocket(retry);throw failure;}
-                closeSocket(socket);registered.remove(socket);registered.add(retry);
-                if(registered==connections&&connections.size()>8){registered.remove(retry);closeSocket(retry);throw new IOException("服务已关闭或连接任务过多",failure);}
+                ConnectionClass kind=connectionClasses.get(socket);boolean outbound=outboundControls.contains(socket);
+                String fingerprint=connectionFingerprints.get(socket);
+                closeSocket(socket);registered.remove(socket);releaseConnection(socket);
+                if(kind==null||!registerConnection(retry,kind,outbound)){closeSocket(retry);throw new ConnectionCapacityException();}
+                registered.add(retry);if(fingerprint!=null)connectionFingerprints.put(retry,fingerprint);
             }
             try {
                 // 重新登记传输/待发送/回连的 socket，取消操作必须能关闭第二次连接。
@@ -258,7 +266,7 @@ public final class LanNode implements AutoCloseable {
                 if(closed||retry.isClosed())throw new IOException("连接已取消");
                 connector.connect(retry,target);return retry;
             } catch(IOException|RuntimeException retryFailure) {
-                closeSocket(retry);synchronized(gate){registered.remove(retry);}
+                closeSocket(retry);synchronized(gate){registered.remove(retry);releaseConnection(retry);}
                 retryFailure.addSuppressed(failure);throw retryFailure;
             }
         }
@@ -282,6 +290,39 @@ public final class LanNode implements AutoCloseable {
     private void cancelReverseRequests(){fileTransfer.closeFileBatches(null);transportEpoch++;for(ReverseRequest request:reverseRequests.values())request.ready.countDown();reverseRequests.clear();}
     // 停止网络不能等待 gate 内尚未返回的系统绑定，连接集合支持独立关闭。
     final Set<Socket> connections=ConcurrentHashMap.newKeySet();
+    enum ConnectionClass { CONTROL,DATA,TOOL }
+    final Map<Socket,ConnectionClass> connectionClasses=new HashMap<>();
+    final Set<Socket> outboundControls=new HashSet<>();
+    int controlActive,dataActive,toolActive;
+    static final class ConnectionCapacityException extends IOException {
+        private static final long serialVersionUID=1L;
+        ConnectionCapacityException(){super("连接额度暂满，请稍后重试");}
+    }
+    boolean registerConnection(Socket socket,ConnectionClass kind,boolean outbound) {
+        synchronized(gate) {
+            if(closed)return false;
+            if(kind==ConnectionClass.DATA)while(dataActive>=12&&!idleFileConnections.isEmpty())fileTransfer.closeFileConnection(idleFileConnections.get(0));
+            if(kind==ConnectionClass.CONTROL&&(controlActive>=32||outbound&&outboundControls.size()>=16)
+                ||kind==ConnectionClass.DATA&&dataActive>=12||kind==ConnectionClass.TOOL&&toolActive>=12)return false;
+            connections.add(socket);connectionClasses.put(socket,kind);
+            if(kind==ConnectionClass.CONTROL){controlActive++;if(outbound)outboundControls.add(socket);}
+            else if(kind==ConnectionClass.DATA)dataActive++;
+            else toolActive++;
+            return true;
+        }
+    }
+    boolean moveConnection(Socket socket,ConnectionClass kind) {
+        synchronized(gate) {
+            ConnectionClass previous=connectionClasses.get(socket);if(closed||previous==null)return false;if(previous==kind)return true;
+            if(kind==ConnectionClass.DATA)while(dataActive>=12&&!idleFileConnections.isEmpty())fileTransfer.closeFileConnection(idleFileConnections.get(0));
+            if(kind==ConnectionClass.DATA&&dataActive>=12||kind==ConnectionClass.TOOL&&toolActive>=12)return false;
+            if(previous==ConnectionClass.CONTROL){controlActive--;outboundControls.remove(socket);}
+            else if(previous==ConnectionClass.DATA)dataActive--;else toolActive--;
+            connectionClasses.put(socket,kind);
+            if(kind==ConnectionClass.CONTROL)controlActive++;else if(kind==ConnectionClass.DATA)dataActive++;else toolActive++;
+            return true;
+        }
+    }
     final Map<Socket,String> connectionFingerprints=new ConcurrentHashMap<>();
     final Set<Socket> probeSockets=ConcurrentHashMap.newKeySet();
     private final java.util.function.Consumer<String> transportRevoked=this::transportRevoked;
@@ -291,7 +332,7 @@ public final class LanNode implements AutoCloseable {
         synchronized(gate){
             releaseQueue.removeReleases(item->fingerprint.equals(item.fingerprint));
             for(Map.Entry<Socket,String> entry:connectionFingerprints.entrySet())if(fingerprint.equals(entry.getValue())) {
-                closing.add(entry.getKey());connections.remove(entry.getKey());probeSockets.remove(entry.getKey());connectionFingerprints.remove(entry.getKey());
+                closing.add(entry.getKey());releaseConnection(entry.getKey());
             }
             for(Pending item:new ArrayList<>(pending.values()))if(fingerprint.equals(item.fingerprint)) {
                 item.canceled=true;pending.remove(item.message.number);
@@ -317,8 +358,8 @@ public final class LanNode implements AutoCloseable {
             Iterator<ReverseRequest> requests=reverseRequests.values().iterator();
             while(requests.hasNext()) {
                 ReverseRequest request=requests.next();if(!fingerprint.equals(request.fingerprint))continue;
-                closing.add(request.direct);connections.remove(request.direct);
-                if(request.client!=null){closing.add(request.client);connections.remove(request.client);}
+                closing.add(request.direct);releaseConnection(request.direct);
+                if(request.client!=null){closing.add(request.client);releaseConnection(request.client);}
                 signals.add(request.ready);requests.remove();
             }
         }
@@ -329,10 +370,16 @@ public final class LanNode implements AutoCloseable {
     }
     private final Set<InetSocketAddress> pendingTcpTargets=new LinkedHashSet<>();
     private final Set<InetSocketAddress> activeTcpProbes=new HashSet<>();
+    private static final class ProbeCooldown {int failures;long next;}
+    private final Map<InetSocketAddress,ProbeCooldown> probeCooldowns=new HashMap<>();
+    private final Semaphore probeSlots=new Semaphore(4);
+    private final ExecutorService coldProbeWorkers=Executors.newFixedThreadPool(2,r->{Thread t=new Thread(r,"feiq-cold-probe");t.setDaemon(true);return t;});
     private final AtomicBoolean tcpFallbackScheduled=new AtomicBoolean();
     final AtomicLong sequence=new AtomicLong(new SecureRandom().nextInt(0x3fffffff));
     final ScheduledExecutorService timer=Executors.newSingleThreadScheduledExecutor();
-    final ExecutorService fileWorkers=Executors.newFixedThreadPool(8);
+    final ExecutorService fileWorkers=Executors.newFixedThreadPool(24);
+    final ExecutorService controlWorkers=Executors.newFixedThreadPool(16);
+    final ExecutorService messageWorkers=Executors.newFixedThreadPool(6);
     final ExecutorService probeWorkers=Executors.newFixedThreadPool(4,r->{Thread t=new Thread(r,"feiq-probe");t.setDaemon(true);return t;});
     final Listener listener;
     final boolean loopback;
@@ -342,6 +389,8 @@ public final class LanNode implements AutoCloseable {
     SecureIdentity security;
     public interface Source {
         String key();String name();long size();long modified();InputStream open(long offset)throws IOException;
+        default boolean verifiedUnchanged()throws IOException{return false;}
+        default String relativePath(){return null;}
     }
     public interface SourceResolver { Source resolve(String key)throws IOException; }
     SourceResolver sourceResolver;
@@ -460,11 +509,11 @@ public final class LanNode implements AutoCloseable {
                 // 旧网的在线证据、重发和文件授权不能带到新网；已落盘的接收断点保留。
                 for(Peer peer:peers.values()){peer.online=false;peer.misses=0;peer.nextSync=null;}
                 for(Pending p:pending.values()){p.message.state="网络已切换，未确认送达";listener.message(p.peer,p.message.copy(),true);}pending.clear();
-                for(Socket socket:connections)try{socket.close();}catch(IOException ignored){ }
-                for(Socket socket:probeSockets)try{socket.close();}catch(IOException ignored){ }
+                for(Socket socket:new ArrayList<>(connections)){closeSocket(socket);releaseConnection(socket);}
                 for(PendingDownload pd:pendingDownloads){pd.ready.countDown();pd.done.countDown();}pendingDownloads.clear();
                 cancelReverseRequests();
                 pendingTcpTargets.clear();
+                probeCooldowns.clear();
                 listener.networkReset();
                 listener.peersChanged();
                 networkState(false,"网络已断开，等待 Wi-Fi、热点或以太网恢复");
@@ -531,15 +580,21 @@ public final class LanNode implements AutoCloseable {
         try{return socketBinding.allows(address);}catch(IOException e){return false;}
     }
     public void probe(InetSocketAddress to) throws IOException {
-        probe(to,false);
+        probe(to,false,true);
     }
     private void probe(InetSocketAddress to,boolean broadcast) throws IOException {
+        probe(to,broadcast,false);
+    }
+    private void probe(InetSocketAddress to,boolean broadcast,boolean urgent) throws IOException {
         IOException udpFailure=null;
         try {
             send(encode(Protocol.ENTRY|Protocol.CAP_UTF8|Protocol.FILE,Protocol.field(nickname),Protocol.field(group)),to);
         } catch(IOException error) {udpFailure=error;}
         if(!broadcast && started && heartbeatRetry>=TimeUnit.SECONDS.toNanos(1) && routeAllowed(to.getAddress())) {
             synchronized(gate) {
+                if(urgent)probeCooldowns.remove(to);
+                ProbeCooldown cooldown=probeCooldowns.get(to);
+                if(cooldown!=null&&System.nanoTime()-cooldown.next<0){if(udpFailure!=null)throw udpFailure;return;}
                 if(!closed && udp!=null && (pendingTcpTargets.size()<256 || pendingTcpTargets.contains(to))) {
                     pendingTcpTargets.add(to);
                     scheduleTcpFallback();
@@ -558,9 +613,9 @@ public final class LanNode implements AutoCloseable {
         }
     }
     public void refresh() throws IOException {
-        revalidate();fastRefreshUntil=System.nanoTime()+TimeUnit.SECONDS.toNanos(10);refreshNow();
+        revalidate();fastRefreshUntil=System.nanoTime()+TimeUnit.SECONDS.toNanos(10);refreshNow(true);
     }
-    private synchronized void refreshNow() throws IOException {
+    private synchronized void refreshNow(boolean urgent) throws IOException {
         if(closed || !started)return;
         refreshAt=System.nanoTime();
         Object key=this;
@@ -600,7 +655,7 @@ public final class LanNode implements AutoCloseable {
             for(Peer peer:peers.values())targets.add(peer.endpoint);
         }
         for(InetSocketAddress target:targets) {
-            try {probe(target);} catch(IOException ignored) { }
+            try {probe(target,false,urgent);} catch(IOException ignored) { }
         }
         networkState(true,broadcastSent?"":"广播受限，可手动添加 IP");
     }
@@ -615,7 +670,7 @@ public final class LanNode implements AutoCloseable {
             Protocol.Packet packet=Protocol.parse(Arrays.copyOf(datagram.getData(),datagram.getLength()));
             if (packet==null || !(datagram.getAddress() instanceof Inet4Address)) continue;
             if (isSelf(packet,new InetSocketAddress(datagram.getAddress(),datagram.getPort()))) continue;
-            synchronized(gate) {if(source==udp)handle(packet,new InetSocketAddress(datagram.getAddress(),datagram.getPort()));}
+            synchronized(gate) {if(source==udp){probeCooldowns.keySet().removeIf(target->target.getAddress().equals(datagram.getAddress()));handle(packet,new InetSocketAddress(datagram.getAddress(),datagram.getPort()));}}
         } catch (IOException e) { if (!closed && source==udp) { networkChanged(); try { Thread.sleep(100); } catch (InterruptedException stop) { return; } } }
           catch (RuntimeException e) { if (!closed) listener.error("消息处理失败："+e.getMessage()); }
     }
@@ -771,17 +826,12 @@ public final class LanNode implements AutoCloseable {
             long wall=System.currentTimeMillis();if(!loopback&&wall-lastMaintenance>30000){switchNetwork(null);networkDirty.set(true);}lastMaintenance=wall;
             boolean dirty=networkDirty.getAndSet(false);
             long interval=now-fastRefreshUntil<0?TimeUnit.SECONDS.toNanos(1):TimeUnit.SECONDS.toNanos(networkAvailable?30:3);
-            if(dirty || now-refreshAt>=interval)refreshNow();
+            if(dirty || now-refreshAt>=interval)refreshNow(dirty);
             List<Offer> expired=new ArrayList<>();synchronized (gate) {
                 Iterator<Pending> it=pending.values().iterator();
                 while (it.hasNext()) {
                     Pending p=it.next(); if (p.canceled||p.sending.get()||p.transmitting.get()||p.delivered||now-p.last<TimeUnit.SECONDS.toNanos(2)) continue;
                     if (p.attempts>=4) { it.remove(); p.message.state="未确认送达，请检查网络后重发";listener.message(p.peer,p.message.copy(),true); }
-                    else {
-                        p.attempts++;
-                        p.last=now;
-                        fileWorkers.execute(()->sessions.sendSecurePending(p));
-                    }
                 }
                 seen.entrySet().removeIf(e->now-e.getValue()>TimeUnit.MINUTES.toNanos(10));
                 offers.entrySet().removeIf(entry->{Offer offer=entry.getValue();if(offer.expires>=now||!offer.activeSockets.isEmpty())return false;offer.canceled=true;expired.add(offer);return true;});
@@ -804,7 +854,8 @@ public final class LanNode implements AutoCloseable {
                 }
             }
             for(Offer offer:expired)offerStore.endOffer(offer,"邀请已过期，请重新发送");
-            for (InetSocketAddress target:probes) try { probe(target); } catch (IOException ignored) { }
+            sessions.schedulePending();
+            for (InetSocketAddress target:probes) try { probe(target,false); } catch (IOException ignored) { }
             for (Peer target:syncTargets) sessions.scheduleSync(target);
             for (Peer target:idleTargets) sessions.scheduleSync(target,false,true);
             retryReleases();
@@ -826,10 +877,14 @@ public final class LanNode implements AutoCloseable {
             pendingTcpTargets.clear();
         }
         for(InetSocketAddress target:batch) {
+            boolean cold;int epoch;
+            synchronized(gate){cold=peers.values().stream().noneMatch(peer->peer.endpoint.equals(target));epoch=transportEpoch;}
             try {
-                probeWorkers.execute(()->{
-                    try {probeTcp(target);}
-                    finally {synchronized(gate){activeTcpProbes.remove(target);}}
+                (cold?coldProbeWorkers:probeWorkers).execute(()->{
+                    boolean acquired=false;
+                    try {probeSlots.acquire();acquired=true;synchronized(gate){if(closed||epoch!=transportEpoch)return;}probeTcp(target);}
+                    catch(InterruptedException stopped){Thread.currentThread().interrupt();}
+                    finally {if(acquired)probeSlots.release();synchronized(gate){activeTcpProbes.remove(target);}}
                 });
             } catch(RejectedExecutionException e) {
                 synchronized(gate){activeTcpProbes.remove(target);}
@@ -846,16 +901,17 @@ public final class LanNode implements AutoCloseable {
             if(closed)return;
             for(Peer candidate:peers.values())if(candidate.endpoint.equals(target)){known=candidate;break;}
             long now=System.nanoTime();
+            ProbeCooldown cooldown=probeCooldowns.get(target);if(cooldown!=null&&now-cooldown.next<0)return;
             if(known!=null&&known.online&&known.misses==0&&known.lastSeen-verifyFrom>=0&&now-known.lastSeen<TimeUnit.SECONDS.toNanos(1))return;
         }
         boolean connected=false, discovered=false;
         Socket socket=new Socket(Proxy.NO_PROXY);
         synchronized(gate){
+            if(!registerConnection(socket,ConnectionClass.CONTROL,true)){closeSocket(socket);return;}
             probeSockets.add(socket);
-            if(closed){probeSockets.remove(socket);closeSocket(socket);return;}
         }
         try {
-            socket=connectSocket(socket,target,probeSockets,null,(active,endpoint)->active.connect(endpoint,1200));
+            socket=connectSocket(socket,target,probeSockets,null,discoveryConnector);
             Socket active=socket;connected=true;active.setSoTimeout(1500);
             OutputStream out=active.getOutputStream();
             out.write(new byte[]{'F','Q','D','\n'});
@@ -867,9 +923,18 @@ public final class LanNode implements AutoCloseable {
                 if(!isSelf(packet,from)){Peer latest=upsertPeer(packet,from,false);if(latest!=null){known=latest;discovered=true;}}
             }
         } catch(IOException|RuntimeException ignored) { }
-        finally {closeSocket(socket);synchronized(gate){probeSockets.remove(socket);}}
+        finally {
+            closeSocket(socket);releaseConnection(socket);
+            synchronized(gate) {
+                if(discovered)probeCooldowns.remove(target);
+                else if(!closed){
+                    ProbeCooldown cooldown=probeCooldowns.get(target);
+                    if(cooldown==null&&probeCooldowns.size()<2000){cooldown=new ProbeCooldown();probeCooldowns.put(target,cooldown);}
+                    if(cooldown!=null){cooldown.failures=Math.min(4,cooldown.failures+1);cooldown.next=System.nanoTime()+TimeUnit.SECONDS.toNanos(3L<<(cooldown.failures-1));}
+                }
+            }
+        }
         if(connected&&!discovered&&known!=null&&security!=null&&known.fingerprint!=null&&security.isTrusted(known.deviceId,known.fingerprint)) {
-            try {verifyPeer(known);}catch(IOException|RuntimeException ignored){ }
             sessions.scheduleSync(known);
         }
     }
@@ -881,31 +946,31 @@ public final class LanNode implements AutoCloseable {
     private void acceptLoop() {
         while (!closed && tcp!=null && !tcp.isClosed()) try {
             Socket client=tcp.accept();
-            synchronized(gate) {
-                connections.add(client);
-                if(closed||connections.size()>8){connections.remove(client);client.close();continue;}
-            }
+            if(!registerConnection(client,ConnectionClass.CONTROL,false)){client.close();continue;}
             if(!loopback && socketBinding!=null) try { socketBinding.bindAccepted(client); } catch(IOException ignored) { }
-            try { fileWorkers.execute(()->dispatchConnection(client)); } catch (RejectedExecutionException e) { synchronized (gate) { connections.remove(client); } client.close(); }
+            try { controlWorkers.execute(()->dispatchConnection(client)); } catch (RejectedExecutionException e) { releaseConnection(client); client.close(); }
         } catch (IOException e) { if (!closed && tcp!=null && !tcp.isClosed()) listener.error("文件监听失败："+e.getMessage()); }
     }
-    private void dispatchConnection(Socket client) {
+    private boolean dispatchConnection(Socket client) {
         boolean handedOff=false;
         try {
-            if(closed)return;
-            if(!loopback&&socketBinding!=null&&!socketBinding.allows(client.getInetAddress()))return;
+            if(closed)return false;
+            if(!loopback&&socketBinding!=null&&!socketBinding.allows(client.getInetAddress()))return false;
             RequestInput prefix=new RequestInput(client);prefix.begin(5000);
-            if(prefix.read()!='F'||prefix.read()!='Q')return;
-            int operation=prefix.read();if(prefix.read()!='\n')return;
+            if(prefix.read()!='F'||prefix.read()!='Q')return false;
+            int operation=prefix.read();if(prefix.read()!='\n')return false;
             if(operation=='D')serveDiscovery(client,prefix);
-            else if(operation=='2'&&security!=null)sessions.serveSecure(client);
+            else if(operation=='2'&&security!=null)handedOff=sessions.serveSecure(client);
             else if(operation=='R'&&security!=null)handedOff=acceptReverse(client,prefix);
         } catch(IOException|RuntimeException ignored) { }
         finally {if(!handedOff){closeSocket(client);releaseConnection(client);}}
+        return handedOff;
     }
     private boolean acceptReverse(Socket socket,InputStream input)throws IOException {
         byte[] bytes=new byte[32];new DataInputStream(input).readFully(bytes);String ticket=new String(bytes,java.nio.charset.StandardCharsets.US_ASCII);
         synchronized(gate){ReverseRequest request=reverseRequests.get(ticket);if(request==null||!security.isTrusted(request.deviceId,request.fingerprint))return false;
+            closeSocket(request.direct);releaseConnection(request.direct);
+            if(!moveConnection(socket,request.kind))return false;
             reverseRequests.remove(ticket);request.client=socket;connectionFingerprints.put(socket,request.fingerprint);closeSocket(request.direct);request.ready.countDown();return true;}
     }
     /** 回连只改变 TCP 建连方向，TLS 配对与共享、远控权限仍走原有检查。 */
@@ -913,11 +978,14 @@ public final class LanNode implements AutoCloseable {
         return connectPeer(peer,targetPort,new ConnectCancellation());
     }
     public Socket connectPeer(Peer peer,int targetPort,ConnectCancellation cancellation)throws IOException {
+        return connectPeer(peer,targetPort,cancellation,false);
+    }
+    Socket connectPeer(Peer peer,int targetPort,ConnectCancellation cancellation,boolean control)throws IOException {
         Socket direct=new Socket(Proxy.NO_PROXY);ReverseRequest request=null;String ticket=UUID.randomUUID().toString().replace("-","");
         java.util.concurrent.atomic.AtomicReference<Socket> connecting=new java.util.concurrent.atomic.AtomicReference<>(direct);
         synchronized(gate){
-            connections.add(direct);
-            if(closed||cancellation.isCancelled()||connections.size()>8){connections.remove(direct);direct.close();throw new IOException("服务已关闭或连接任务过多");}
+            if(closed||cancellation.isCancelled()){direct.close();throw new IOException("连接已取消");}
+            if(!registerConnection(direct,control?ConnectionClass.CONTROL:ConnectionClass.TOOL,true)){direct.close();throw new ConnectionCapacityException();}
             connectionFingerprints.put(direct,peer.fingerprint);
             if(security.isTrusted(peer.deviceId,peer.fingerprint)){
                 request=new ReverseRequest();
@@ -925,6 +993,7 @@ public final class LanNode implements AutoCloseable {
                 request.fingerprint=peer.fingerprint;
                 request.port=targetPort;
                 request.direct=direct;
+                request.kind=control?ConnectionClass.CONTROL:ConnectionClass.TOOL;
                 reverseRequests.put(ticket,request);
             }
             }
@@ -987,16 +1056,21 @@ public final class LanNode implements AutoCloseable {
         }
         finally{cancellation.detach();if(nudge!=null)nudge.cancel(false);synchronized(gate){reverseRequests.remove(ticket);}}
     }
-    public void releaseConnection(Socket socket){synchronized(gate){connections.remove(socket);connectionFingerprints.remove(socket);}}
+    public void releaseConnection(Socket socket){synchronized(gate){
+        ConnectionClass kind=connectionClasses.remove(socket);
+        if(kind==ConnectionClass.CONTROL)controlActive--;else if(kind==ConnectionClass.DATA)dataActive--;else if(kind==ConnectionClass.TOOL)toolActive--;
+        outboundControls.remove(socket);connections.remove(socket);connectionFingerprints.remove(socket);probeSockets.remove(socket);
+    }}
 
     void serveReverse(InetSocketAddress endpoint,int servicePort,String ticket,String id,String fingerprint,int epoch) {
         int sharePort=port==65535?65534:port+1,phonePort=port>=65534?port-2:port+2;
         if(servicePort!=port&&servicePort!=sharePort&&servicePort!=phonePort)return;
         Socket socket=new Socket(Proxy.NO_PROXY);
         synchronized(gate){
-            connections.add(socket);
-            if(closed||epoch!=transportEpoch||connections.size()>8||!security.isTrusted(id,fingerprint)){connections.remove(socket);closeSocket(socket);return;}
+            if(closed||epoch!=transportEpoch||!security.isTrusted(id,fingerprint)||!registerConnection(socket,servicePort==port?ConnectionClass.CONTROL:ConnectionClass.TOOL,true)){closeSocket(socket);return;}
+            connectionFingerprints.put(socket,fingerprint);
         }
+        boolean handedOff=false;
         try {
             socket=connectSocket(socket,endpoint,connections,s->{
                 synchronized(gate){
@@ -1008,9 +1082,9 @@ public final class LanNode implements AutoCloseable {
             },(active,target)->active.connect(target,8000));
             socket.setSoTimeout(5000);
             socket.getOutputStream().write(("FQR\n"+ticket).getBytes(java.nio.charset.StandardCharsets.US_ASCII));
-            if(servicePort==port)dispatchConnection(socket);else security.acceptReverse(servicePort,socket);
+            if(servicePort==port)handedOff=dispatchConnection(socket);else security.acceptReverse(servicePort,socket);
         }catch(IOException|RuntimeException ignored){}
-        finally{closeSocket(socket);releaseConnection(socket);}
+        finally{if(!handedOff){closeSocket(socket);releaseConnection(socket);}}
     }
     private void serveDiscovery(Socket client,InputStream input)throws IOException {
         Protocol.Packet packet=Protocol.parse(SecureIdentity.readFrame(input,60000));
@@ -1029,11 +1103,14 @@ public final class LanNode implements AutoCloseable {
         return secureConnect(endpoint,null);
     }
     Socket secureConnect(InetSocketAddress endpoint,java.util.function.Consumer<Socket> beforeConnect)throws IOException {
+        return secureConnect(endpoint,beforeConnect,ConnectionClass.CONTROL);
+    }
+    Socket secureConnect(InetSocketAddress endpoint,java.util.function.Consumer<Socket> beforeConnect,ConnectionClass kind)throws IOException {
         if(loopback&&!endpoint.getAddress().isLoopbackAddress())throw new IOException("测试模式不能访问局域网");
         Socket socket=new Socket(Proxy.NO_PROXY);
         synchronized(gate){
-            connections.add(socket);
-            if(closed||connections.size()>8){connections.remove(socket);socket.close();throw new IOException("服务已关闭或连接任务过多");}
+            if(closed){socket.close();throw new IOException("服务已关闭");}
+            if(!registerConnection(socket,kind,true)){socket.close();throw new ConnectionCapacityException();}
         }
         try {
             socket=connectSocket(socket,endpoint,connections,beforeConnect,(active,target)->active.connect(target,8000));
@@ -1104,11 +1181,11 @@ public final class LanNode implements AutoCloseable {
             for (Socket socket:probeSockets) try { socket.close(); } catch (IOException ignored) { }
             for (PendingDownload pd:pendingDownloads) { pd.ready.countDown(); pd.done.countDown(); } pendingDownloads.clear();
             cancelReverseRequests();
-            connections.clear();connectionFingerprints.clear(); probeSockets.clear(); pendingTcpTargets.clear(); offers.clear();
+            connections.clear();connectionClasses.clear();outboundControls.clear();controlActive=dataActive=toolActive=0;connectionFingerprints.clear(); probeSockets.clear(); pendingTcpTargets.clear(); offers.clear();
             releaseQueue.removeReleases(item->true);
             for (Pending p:pending.values()) { p.message.state="已断开，未确认送达"; listener.message(p.peer,p.message.copy(),true); } pending.clear();
         }}
-        timer.shutdownNow(); fileWorkers.shutdownNow(); probeWorkers.shutdownNow();idleSyncWorkers.shutdownNow();
+        timer.shutdownNow(); fileWorkers.shutdownNow();controlWorkers.shutdownNow();messageWorkers.shutdownNow();probeWorkers.shutdownNow();coldProbeWorkers.shutdownNow();idleSyncWorkers.shutdownNow();urgentSyncWorkers.shutdownNow();
         if(security!=null)security.removeRevocationObserver(transportRevoked);
     }
 }

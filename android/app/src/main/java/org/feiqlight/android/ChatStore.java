@@ -118,6 +118,7 @@ final class ChatStore extends SQLiteOpenHelper {
     }
     boolean message(LanNode.Peer p,LanNode.Message m,boolean update,boolean visible) {
         SQLiteDatabase db=getWritableDatabase(); db.beginTransaction();
+        boolean contentChanged=false,committed=false;
         try {
             filterDeletedAttachments(p.id(),m);
             peer(p); ContentValues v=new ContentValues(); v.put("peer",p.id()); v.put("packet",m.number); v.put("outgoing",m.outgoing?1:0);
@@ -127,8 +128,10 @@ final class ChatStore extends SQLiteOpenHelper {
             // REPLACE 会删除旧行再分配 id，导致同毫秒消息在 ACK 后换序；原位更新保持排序稳定。
             String[] key={p.id(),Long.toString(m.number),m.outgoing?"1":"0"}; boolean inserted;
             if(DatabaseUtils.longForQuery(db,"SELECT COUNT(*) FROM deleted_messages WHERE peer=? AND packet=? AND outgoing=?",key)>0){db.setTransactionSuccessful();return false;}
-            try(Cursor existing=db.rawQuery("SELECT id,state FROM messages WHERE peer=? AND packet=? AND outgoing=? LIMIT 1",key)) {
+            try(Cursor existing=db.rawQuery("SELECT id,state,time,text,files,reply_packet,reply_outgoing,reply_sender,reply_preview FROM messages WHERE peer=? AND packet=? AND outgoing=? LIMIT 1",key)) {
                 inserted=!existing.moveToFirst();
+                contentChanged=inserted||update&&(existing.getLong(2)!=m.time||!java.util.Objects.equals(existing.getString(3),m.text)||!java.util.Objects.equals(existing.getString(4),Protocol.files(m.files))
+                    ||existing.getLong(5)!=m.replyPacket||(existing.getInt(6)!=0)!=m.replyOutgoing||!java.util.Objects.equals(existing.getString(7),m.replySender)||!java.util.Objects.equals(existing.getString(8),m.replyPreview));
                 // 网络线程传来的是状态快照；取消落库后，旧失败或 ACK 快照不能覆盖这个本机终态。
                 if(!inserted&&m.outgoing&&"已取消发送".equals(existing.getString(1)))v.put("state","已取消发送");
             }
@@ -142,9 +145,9 @@ final class ChatStore extends SQLiteOpenHelper {
                 preview=MessageText.normalizeLineBreaks(preview).replace('\n',' ');
                 db.execSQL("UPDATE peers SET preview=?, time=?, unread=unread+?, hidden=0 WHERE id=?",new Object[]{preview,m.time,(!m.outgoing&&!visible)?1:0,p.id()});
             }
-            db.setTransactionSuccessful();
+            db.setTransactionSuccessful();committed=true;
             return inserted;
-        } finally { db.endTransaction(); historyChanged.run(); }
+        } finally { db.endTransaction();if(committed&&contentChanged)historyChanged.run(); }
     }
     void recoverPending() { getWritableDatabase().execSQL("UPDATE messages SET state='上次退出，未确认送达' WHERE state='等待确认'"); }
     private void filterDeletedAttachments(String peer,LanNode.Message message) {

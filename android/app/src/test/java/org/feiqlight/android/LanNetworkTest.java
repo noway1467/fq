@@ -31,7 +31,7 @@ public final class LanNetworkTest {
     }
     @org.robolectric.annotation.Implements(ConnectivityManager.class)
     public static class SnapshotConnectivity extends ShadowConnectivityManager {
-        Network[] snapshot;
+        volatile Network[] snapshot;
         @org.robolectric.annotation.Implementation protected Network[] getAllNetworks() {return snapshot==null?super.getAllNetworks():snapshot;}
     }
     @Test @Config(shadows=SnapshotConnectivity.class)
@@ -104,10 +104,12 @@ public final class LanNetworkTest {
             node.setSocketBinding(new org.feiqlight.android.core.LanNode.SocketBinding(){public void bind(DatagramSocket s){fail("回环测试碰到真实网络");}public void bind(Socket s){fail("回环测试碰到真实网络");}});node.start();node.refresh();
         }
     }
-    @Test public void ipv6VpnCallbacksKeepCurrentWifiTcpAndUdpListeners() throws Exception {
+    @Test @Config(shadows=SnapshotConnectivity.class)
+    public void ipv6VpnCallbacksKeepCurrentWifiTcpAndUdpListeners() throws Exception {
         ConnectivityManager cm=RuntimeEnvironment.getApplication().getSystemService(ConnectivityManager.class);shadowOf(cm).clearAllNetworks();
         // 注入回环 /32，执行正式绑定路径但不向宿主真实局域网广播。
         Network wifi=add(cm,906,NetworkCapabilities.TRANSPORT_WIFI,"127.0.0.1",32);LanNetwork route=new LanNetwork(cm,NO_LOCAL);
+        SnapshotConnectivity manager=org.robolectric.shadow.api.Shadow.extract(cm);manager.snapshot=new Network[]{wifi};
         int port=TestPorts.chat();
         org.feiqlight.android.core.LanNode.Listener listener=new org.feiqlight.android.core.LanNode.Listener() {
             public void peersChanged(){}public void message(org.feiqlight.android.core.LanNode.Peer peer,org.feiqlight.android.core.LanNode.Message message,boolean update){}public void error(String text){fail(text);}
@@ -118,9 +120,11 @@ public final class LanNetworkTest {
             Object originalTcp=tcp.get(node),originalUdp=udp.get(node);
             for(int i=0;i<3;i++) {
                 Network vpn=add(cm,907+i,NetworkCapabilities.TRANSPORT_VPN,"fd12:3456::2",64);
+                // 系统返回完整网络快照；避免 Shadow 的 HashMap 在后台枚举时被测试线程直接改写。
+                manager.snapshot=new Network[]{wifi,vpn};
                 node.networkChanged();node.refresh();assertEquals(wifi,route.select());assertEquals(key,route.networkKey());
                 assertSame(originalTcp,tcp.get(node));assertSame(originalUdp,udp.get(node));assertEquals(0,shadowOf(vpn).boundSocketCount());
-                shadowOf(cm).removeNetwork(vpn);node.networkChanged();node.refresh();
+                manager.snapshot=new Network[]{wifi};shadowOf(cm).removeNetwork(vpn);node.networkChanged();node.refresh();
                 assertSame(originalTcp,tcp.get(node));assertSame(originalUdp,udp.get(node));assertTrue(node.networkAvailable());
             }
         }

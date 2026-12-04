@@ -14,7 +14,7 @@ import java.util.*;
 final class SendFiles {
     static int limit(SharedPreferences prefs,String key,int fallback){int value=prefs.getInt(key,fallback);return value>=100&&value<=50000?value:fallback;}
     static int batchLimit(Context context){return limit(context.getSharedPreferences("settings",Context.MODE_PRIVATE),"batch_file_limit",5000);}
-    static final class Entry {final Uri uri;final String relative;Entry(Uri uri,String relative){this.uri=uri;this.relative=relative;}}
+    static final class Entry {final Uri uri;final String relative;final long size;Entry(Uri uri,String relative){this(uri,relative,-1);}Entry(Uri uri,String relative,long size){this.uri=uri;this.relative=relative;this.size=size;}}
     static List<Entry> folder(Context context,Uri tree)throws IOException {
         return folder(context,tree,1000);
     }
@@ -33,12 +33,12 @@ final class SendFiles {
     private static void walk(ContentResolver resolver,Uri tree,String parent,String relative,List<Entry> files,Set<String> visited,int limit,LanNode.Transfer task,CancellationSignal signal)throws IOException {
         if(task!=null)ChatService.checkTransfer(task);
         if(!Protocol.safeRelativePath(relative)||!visited.add(parent))throw new IOException("文件夹包含循环或不安全路径");
-        try(Cursor cursor=resolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree,parent),new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID,DocumentsContract.Document.COLUMN_DISPLAY_NAME,DocumentsContract.Document.COLUMN_MIME_TYPE},null,signal)){
+        try(Cursor cursor=resolver.query(DocumentsContract.buildChildDocumentsUriUsingTree(tree,parent),new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID,DocumentsContract.Document.COLUMN_DISPLAY_NAME,DocumentsContract.Document.COLUMN_MIME_TYPE,DocumentsContract.Document.COLUMN_SIZE},null,signal)){
             if(cursor==null)throw new IOException("文件夹不可读");while(cursor.moveToNext()){
                 if(task!=null)ChatService.checkTransfer(task);
                 String path=relative+"/"+cursor.getString(1),id=cursor.getString(0);if(!Protocol.safeRelativePath(path))throw new IOException("文件夹层级或名称不安全");
                 if(DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(2)))walk(resolver,tree,id,path,files,visited,limit,task,signal);
-                else {if(files.size()>=limit)throw new IOException("单批最多 "+limit+" 个文件，可在设置中调整");files.add(new Entry(DocumentsContract.buildDocumentUriUsingTree(tree,id),path));}
+                else {if(files.size()>=limit)throw new IOException("单批最多 "+limit+" 个文件，可在设置中调整");int sizeColumn=cursor.getColumnIndex(DocumentsContract.Document.COLUMN_SIZE);files.add(new Entry(DocumentsContract.buildDocumentUriUsingTree(tree,id),path,sizeColumn<0||cursor.isNull(sizeColumn)?-1:cursor.getLong(sizeColumn)));}
             }
         }
     }

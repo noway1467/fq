@@ -44,17 +44,15 @@ namespace FeiqLight
                 foreach(TcpClient client in connectionFingerprints.Where(item=>item.Value==fingerprint).Select(item=>item.Key).ToArray())
                 {
                     clients.Add(client);
-                    connections.Remove(client);
-                    probeSockets.Remove(client);
-                    connectionFingerprints.Remove(client);
+                    ReleaseConnection(client);
                 }
                 foreach(string ticket in reverseRequests.Where(item=>item.Value.Fingerprint==fingerprint).Select(item=>item.Key).ToArray())
                 {
                     ReverseRequest request=reverseRequests[ticket];
                     reverseRequests.Remove(ticket);
                     clients.Add(request.Direct);
-                    connections.Remove(request.Direct);
-                    if(request.Client!=null){clients.Add(request.Client);connections.Remove(request.Client);}
+                    ReleaseConnection(request.Direct);
+                    if(request.Client!=null){clients.Add(request.Client);ReleaseConnection(request.Client);}
                     signals.Add(request.Ready);
                 }
                 foreach(PendingDownload download in pendingDownloads.Where(item=>item.Fingerprint==fingerprint))
@@ -96,6 +94,7 @@ namespace FeiqLight
             }
         }
         private readonly SemaphoreSlim idleSyncSlots=new SemaphoreSlim(2,2);
+        private readonly SemaphoreSlim urgentSyncSlots=new SemaphoreSlim(4,4);
         private readonly HashSet<string> queuedIdleSync=new HashSet<string>();
         private void ScheduleSync(Peer peer,bool movedCandidate=false,bool idle=false)
         {
@@ -105,7 +104,7 @@ namespace FeiqLight
             lock(gate){if(activeSyncPeers.Contains(key)||!(idle?queuedIdleSync:activeSyncPeers).Add(key))return;epoch=transportEpoch;}
             Task.Run(async () =>
             {
-                SemaphoreSlim lane=idle?idleSyncSlots:probeConcurrency;await lane.WaitAsync().ConfigureAwait(false);
+                SemaphoreSlim lane=idle?idleSyncSlots:urgentSyncSlots;await lane.WaitAsync().ConfigureAwait(false);
                 bool claimed=!idle;
                 try {
                     lock(gate){
@@ -125,7 +124,7 @@ namespace FeiqLight
             if (LoopbackOnly && !IPAddress.IsLoopback(target.Address)) return;
             if (!LoopbackOnly && LanNetwork.Route(links, target.Address) == null) return;
             TcpClient client = new TcpClient(AddressFamily.InterNetwork);
-            lock (gate) { if (disposed) { client.Close(); return; } probeSockets.Add(client); }
+            lock (gate) { if (!RegisterConnection(client,ConnectionClass.Control)) { client.Close(); return; } probeSockets.Add(client); }
             RegisterConnectionFingerprint(client,peer.Fingerprint);
             try
             {
@@ -166,7 +165,7 @@ namespace FeiqLight
                                 if (f.Length >= 3 && Int64.TryParse(f[0], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out number)
                                     && Int32.TryParse(f[1], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out id)
                                     && Int64.TryParse(f[2], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out offset))
-                                    Task.Run(() => PushSecureFile(peer, number, id, offset));
+                                    Task.Factory.StartNew(() => PushSecureFile(peer, number, id, offset),CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
                             }
                             else if(cmd.StartsWith("R\n",StringComparison.Ordinal))
                             {
@@ -174,7 +173,7 @@ namespace FeiqLight
                                 if(fields.Length!=2||Protocol.NormalizeDeviceId(fields[0])==null||!Int32.TryParse(fields[1],out port))throw new IOException("回连请求无效。");
                                 string ticket=fields[0];string key=peer.DeviceId+":"+ticket;int epoch;
                                 lock(gate){if(activeReverseRequests.Count>=8||!activeReverseRequests.Add(key))continue;epoch=transportEpoch;}
-                                Task.Run(()=>{try{ServeReverse(target,port,ticket,peer.DeviceId,peer.Fingerprint,epoch);}finally{lock(gate)activeReverseRequests.Remove(key);}});
+                                Task.Factory.StartNew(()=>{try{ServeReverse(target,port,ticket,peer.DeviceId,peer.Fingerprint,epoch);}finally{lock(gate)activeReverseRequests.Remove(key);}},CancellationToken.None,port==Port?TaskCreationOptions.None:TaskCreationOptions.LongRunning,TaskScheduler.Default);
                             }
                             else throw new IOException("未知同步响应。");
                         }
@@ -182,7 +181,7 @@ namespace FeiqLight
                 }
             }
             catch (Exception) { }
-            finally { lock (gate) {probeSockets.Remove(client);connectionFingerprints.Remove(client);} }
+            finally { ReleaseConnection(client); }
         }
         private void PushSecureFile(Peer peer, long number, int fileId, long offset)
         {
@@ -193,7 +192,7 @@ namespace FeiqLight
             TcpClient connection = null;
             try
             {
-                using (TcpClient client = connection = SecureConnect(peer.Endpoint,c=>RegisterConnectionFingerprint(c,peer.Fingerprint)))
+                using (TcpClient client = connection = SecureConnect(peer.Endpoint,c=>RegisterConnectionFingerprint(c,peer.Fingerprint),ConnectionClass.Data))
                 using (SslStream stream = Security.Client(client, peer.Fingerprint))
                 {
                     client.ReceiveTimeout = 45000; stream.ReadTimeout = 45000;
@@ -210,13 +209,29 @@ namespace FeiqLight
             finally
             {
                 Interlocked.Exchange(ref offer.Pushing, 0);
-                if (connection != null) lock (gate) connections.Remove(connection);
+                if (connection != null) ReleaseConnection(connection);
             }
         }
 
+        private void SchedulePending()
+        {
+            lock(gate)
+            {
+                if(disposed)return;
+                foreach(Pending item in pending.Values.OrderBy(value=>value.Record.Packet))
+                {
+                    if(outgoingActive>=6)break;
+                    if(item.Canceled||item.Delivered||item.Sending!=0||item.Transmitting!=0||item.Attempts>=4
+                        ||(DateTime.UtcNow-item.Last).TotalSeconds<(item.LocalDeferred?.1:2))continue;
+                    string key=item.DeviceId??item.Endpoint.ToString();int count;
+                    outgoingPeers.TryGetValue(key,out count);if(count>=2)continue;
+                    item.Sending=1;outgoingActive++;outgoingPeers[key]=count+1;
+                    Task.Run(()=>SendSecurePending(item));
+                }
+            }
+        }
         private void SendSecurePending(Pending item)
         {
-            if(item.Delivered||item.Canceled||Interlocked.CompareExchange(ref item.Sending,1,0)!=0)return;
             item.AttemptStarted=clock.Elapsed;
             item.DirectFailed=false;
             TcpClient connection=null;
@@ -226,6 +241,7 @@ namespace FeiqLight
                     try{Send(Encode(Protocol.Entry|Protocol.CapUtf8|Protocol.FileAttach,Protocol.Field(Settings.Nickname),Protocol.Field(Settings.Group)),item.Endpoint);}catch{}
             }, TaskScheduler.Default);
             try {
+                if(item.Delivered||item.Canceled)return;
                 using(TcpClient client=connection=SecureConnect(item.Endpoint,c=>{
                     RegisterConnectionFingerprint(c,item.Fingerprint);
                     lock(gate){
@@ -234,6 +250,7 @@ namespace FeiqLight
                             throw new IOException("已取消发送。");
                         }
                         item.ConnectingClient=c;
+                        item.Attempts++;item.LocalDeferred=false;
                     }
                 }))using(SslStream stream=Security.Client(client,item.Fingerprint)) {
                     if(item.Delivered||item.Canceled)return;
@@ -263,6 +280,8 @@ namespace FeiqLight
                         Interlocked.Exchange(ref item.Transmitting,0);
                     }
                 }
+            } catch(ConnectionCapacityException) {
+                item.LocalDeferred=true;
             } catch(Exception error) {
                 item.DirectFailed=true;
                 if(item.Delivered||item.Canceled)return;
@@ -286,32 +305,41 @@ namespace FeiqLight
                 }
                 if(!disposed&&!item.Delivered&&!item.Canceled)Report("加密发送未完成："+baseErr.Message);
             }
-            finally {lock(gate)item.ConnectingClient=null;if(connection!=null)lock(gate)connections.Remove(connection);item.Last=DateTime.UtcNow;Interlocked.Exchange(ref item.Sending,0);}
+            finally {
+                if(connection!=null)ReleaseConnection(connection);
+                lock(gate){
+                    item.ConnectingClient=null;item.Last=DateTime.UtcNow;item.Sending=0;outgoingActive--;
+                    string key=item.DeviceId??item.Endpoint.ToString();int remaining=outgoingPeers[key]-1;
+                    if(remaining==0)outgoingPeers.Remove(key);else outgoingPeers[key]=remaining;
+                }
+                SchedulePending();
+            }
         }
 
-        private void ServeSecure(TcpClient client)
+        private bool ServeSecure(TcpClient client)
         {
+            bool handedOff=false;
             SslStream stream;
             try { stream=Security.Server(client,true); }
             // SslStream 在握手中收到 EOF 时可抛出没有内部 SocketException 的 IOException。
             // 仅在握手的网络 IO 阶段归类为中断；后续身份校验和协议错误仍正常报告。
-            catch(IOException) { ReportConnectionInterrupted(); return; }
-            using(stream) {
+            catch(IOException) { ReportConnectionInterrupted(); return false; }
+            try {
                 RegisterConnectionFingerprint(client,SecureIdentity.RemoteFingerprint(stream));
                 client.ReceiveTimeout=45000;stream.ReadTimeout=45000;client.SendTimeout=45000;stream.WriteTimeout=45000;
                 Packet identity=AuthenticateSecureServer(stream,((IPEndPoint)client.Client.RemoteEndPoint).Address.ToString());
-                if(identity==null)return;
+                if(identity==null)return false;
                 RequestInput input=new RequestInput(client,stream);input.Begin(5000);
                 string[] header=SecureIdentity.ReadText(input,128).Split('\n');int senderPort;
                 if(header.Length!=2||!Int32.TryParse(header[1],out senderPort)||senderPort<1024||senderPort>65535)throw new IOException("安全报文端口无效。");
-                if(header[0]=="C"){SecureIdentity.WriteText(stream,AcceptClipboard(identity,input));return;}
+                if(header[0]=="C"){SecureIdentity.WriteText(stream,AcceptClipboard(identity,input));return false;}
                 Packet packet;if(!Protocol.TryParse(SecureIdentity.ReadFrame(input,60000),out packet))throw new IOException("安全报文无效。");
                 string fingerprint=SecureIdentity.RemoteFingerprint(stream);
                 if(packet.DeviceId!=identity.DeviceId||packet.Fingerprint!=fingerprint||packet.Login!=identity.Login)throw new IOException("报文身份与证书不一致。");
                 client.ReceiveTimeout=45000;stream.ReadTimeout=45000;
                 IPEndPoint endpoint=new IPEndPoint(((IPEndPoint)client.Client.RemoteEndPoint).Address,senderPort);
-                if(header[0]=="M"&&(packet.Mode==Protocol.SendMessage||packet.Mode==Protocol.ReleaseFiles)) {Handle(packet,endpoint,true);SecureIdentity.WriteText(stream,"OK");return;}
-                if(header[0]=="V"&&packet.Mode==Protocol.Entry){Upsert(packet,endpoint,true);SecureIdentity.WriteText(stream,"OK");return;}
+                if(header[0]=="M"&&(packet.Mode==Protocol.SendMessage||packet.Mode==Protocol.ReleaseFiles)) {Handle(packet,endpoint,true);SecureIdentity.WriteText(stream,"OK");return false;}
+                if(header[0]=="V"&&packet.Mode==Protocol.Entry){Upsert(packet,endpoint,true);SecureIdentity.WriteText(stream,"OK");return false;}
                 if(header[0]=="S"&&(packet.Mode==Protocol.Entry||packet.Mode==Protocol.Absence))
                 {
                         Upsert(packet,endpoint,true);
@@ -387,7 +415,7 @@ namespace FeiqLight
                             lock(gate)requests=reverseRequests.Where(p=>p.Value.DeviceId==packet.DeviceId&&p.Value.Fingerprint==fingerprint).ToList();
                             foreach(var request in requests)SecureIdentity.WriteText(stream,"R\n"+request.Key+":"+request.Value.Port);}
                         SecureIdentity.WriteText(stream,"OK");
-                        return;
+                        return false;
                 }
                 if(header[0]=="P"&&packet.Mode==Protocol.GetFile)
                 {
@@ -400,17 +428,32 @@ namespace FeiqLight
                     lock(gate) {
                         foreach(PendingDownload pd in pendingDownloads) {
                             if(pd.DeviceId==packet.DeviceId&&pd.Fingerprint==fingerprint&&pd.Packet==pNum&&pd.FileId==pFileId&&pd.Offset==pOff&&Interlocked.CompareExchange(ref pd.Claimed,1,0)==0) {
+                                // 反向连接替代本任务的直连额度，双向六路满载时不额外占第十三个文件槽。
+                                if(pd.DirectClient!=null){pd.DirectClient.Close();ReleaseConnection(pd.DirectClient);}
+                                if(!MoveConnection(client,ConnectionClass.Data)){Interlocked.Exchange(ref pd.Claimed,0);return false;}
                                 match=pd;pendingDownloads.Remove(pd);pd.PushedClient=client;pd.PushedStream=stream;direct=pd.DirectClient;pd.Ready.Set();break;
                             }
                         }
                     }
-                    if(match==null)return;
+                    if(match==null)return false;
+                    handedOff=true;
                     if(direct!=null)try{direct.Close();}catch{}
-                    while(!match.Done.Wait(1000)&&!disposed&&client.Connected){}
-                    return;
+                    return true;
                 }
                 if(header[0]!="F"||packet.Mode!=Protocol.GetFile)throw new IOException("未知安全操作。");
+                if(!MoveConnection(client,ConnectionClass.Data))return false;
                 Upsert(identity,endpoint,true);
+                // 长文件流占用专用线程，不能耗尽处理消息与撤销通知的线程池。
+                Task.Factory.StartNew(()=>{
+                    try{ServeFiles(client,stream,identity,packet,input,senderPort,fingerprint);}
+                    catch(IOException error){if(!disposed&&!(error is EndOfStreamException||error.GetBaseException() is SocketException))Report("文件连接未完成："+error.Message);}
+                    catch(ObjectDisposedException){}
+                    finally{client.Close();ReleaseConnection(client);stream.Dispose();}
+                },CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
+                handedOff=true;return true;
+            } finally {if(!handedOff)stream.Dispose();}
+        }
+        private void ServeFiles(TcpClient client,SslStream stream,Packet identity,Packet packet,RequestInput input,int senderPort,string fingerprint) {
                 if(identity.BatchFiles)lock(gate)fileBatchPeers[client]=identity.DeviceId;
                 try {
                     int limit=identity.BatchFiles?BatchFileLimit:1;
@@ -426,6 +469,7 @@ namespace FeiqLight
                         SecureIdentity.WriteText(stream,index+1==limit?"DONE":"NEXT");
                         if(index+1==limit)break;
                         input.Begin(BatchRequestMilliseconds);
+                        string[] header;
                         try{header=SecureIdentity.ReadText(input,128).Split('\n');}
                         catch(EndOfStreamException){return;}
                         catch(IOException error){if(error.GetBaseException() is SocketException||error.Message=="请求读取超时")return;throw;}
@@ -434,8 +478,10 @@ namespace FeiqLight
                             ||!Protocol.TryParse(SecureIdentity.ReadFrame(input,60000),out packet)||packet.Mode!=Protocol.GetFile
                             ||packet.DeviceId!=identity.DeviceId||packet.Fingerprint!=fingerprint||packet.Login!=identity.Login)throw new IOException("批量文件报文身份或边界无效。");
                     }
-                } finally {lock(gate)fileBatchPeers.Remove(client);if(identity.BatchFiles)FlushOfferCompletions();}
-            }
+                } finally {
+                    client.Close();ReleaseConnection(client);lock(gate)fileBatchPeers.Remove(client);
+                    if(identity.BatchFiles)FlushOfferCompletions();
+                }
         }
         private byte[] SecureHello() {
             return Protocol.Encode(0,Login,Host,Protocol.Entry|Protocol.Utf8,Protocol.Field(Settings.Nickname),Protocol.Field(Settings.Group),Settings.DeviceId,null,
@@ -446,7 +492,7 @@ namespace FeiqLight
                 Security.Fingerprint).Concat(System.Text.Encoding.ASCII.GetBytes("FQREV=1\0FQAVH="+SecureIdentity.Hash(System.Text.Encoding.UTF8.GetBytes(Settings.Avatar??"default"))+"\0")).ToArray();
         }
         private TcpClient SecurePeerConnect(Peer peer,CancellationToken cancellation = default(CancellationToken)){
-            TcpClient client=ConnectPeer(peer,peer.Endpoint.Port,cancellation);
+            TcpClient client=ConnectPeer(peer,peer.Endpoint.Port,cancellation,true);
             try{
                 client.GetStream().Write(new byte[]{
                     70,81,50,10
@@ -476,7 +522,7 @@ namespace FeiqLight
                 }
             }
             finally{
-                lock(gate)connections.Remove(client);
+                ReleaseConnection(client);
             }
         }
         public string ForgetSecurity(Peer peer){

@@ -368,6 +368,7 @@ namespace FeiqLight
     public sealed class ChatRecord
     {
         internal volatile bool RetryInvalidated=false;
+        internal bool RetrySubmitted;
         internal bool CanRetryManually {get {string state=State??"";return Outgoing&&!state.Contains("取消")&&(state.Contains("未确认")||state=="发送失败");}}
         public long Packet { get; set; }
         public string PeerId { get; set; }
@@ -496,6 +497,61 @@ namespace FeiqLight
         private readonly Dictionary<string, HashSet<string>> deletedRecords = new Dictionary<string, HashSet<string>>();
         private readonly Dictionary<string, Dictionary<string,HashSet<int>>> deletedAttachments = new Dictionary<string, Dictionary<string,HashSet<int>>>();
         private readonly Dictionary<string, RecentHistory> largeHistories = new Dictionary<string, RecentHistory>();
+        private readonly Dictionary<string,Dictionary<string,ChatRecord>> replyTargets=new Dictionary<string,Dictionary<string,ChatRecord>>();
+        private int replyRevision;
+        private void CacheReply(ChatRecord record) {
+            Dictionary<string,ChatRecord> cache;
+            if(!replyTargets.TryGetValue(record.PeerId,out cache)) {
+                if(replyTargets.Count>=32)replyTargets.Clear();replyTargets[record.PeerId]=cache=new Dictionary<string,ChatRecord>();
+            }
+            string key=RecordKey(record);
+            if(cache.Count>=512&&!cache.ContainsKey(key))cache.Remove(cache.Keys.First());
+            cache[key]=record.Deleted?null:new ChatRecord{PeerId=record.PeerId,Packet=record.Packet,Outgoing=record.Outgoing,Sender=record.Sender,Text=record.ReplySummary()};
+        }
+        internal ChatRecord FindReplyTarget(string peerId,long packet,bool outgoing) {
+            string key=outgoing+":"+packet;byte[] marker=Encoding.ASCII.GetBytes("\"Packet\":"+packet.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            int[] skip=Enumerable.Repeat(marker.Length,256).ToArray();for(int i=marker.Length-1;i>0;i--)skip[marker[i]]=i;
+            for(int attempt=0;attempt<3;attempt++) {
+                string path;int revision;Dictionary<string,ChatRecord> cache;ChatRecord found=null;
+                lock(gate){if(replyTargets.TryGetValue(peerId,out cache)&&cache.TryGetValue(key,out found))return found;path=HistoryPath(peerId);revision=replyRevision;}
+                if(!File.Exists(path))return null;
+                var decoder=new JavaScriptSerializer{MaxJsonLength=8*1024*1024};
+                using(var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete,65536,FileOptions.RandomAccess)) {
+                    byte[] block=new byte[131072];int suffix=0;long position=input.Length;
+                    while(position>0) {
+                        int length=(int)Math.Min(65536,position);position-=length;int available=length+suffix;
+                        if(available>block.Length)Array.Resize(ref block,available);
+                        Buffer.BlockCopy(block,0,block,length,suffix);input.Position=position;
+                        int read=0;while(read<length){int count=input.Read(block,read,length-read);if(count==0)throw new IOException("历史文件在读取时发生变化。");read+=count;}
+                        int first=position==0?-1:Array.IndexOf(block,(byte)10,0,length);
+                        int end=first<0&&position>0?available:first+1;
+                        if(end<available) {
+                            // 倒序跳跃预筛原始字节，避免为每块未命中的正文分配和解码字符串。
+                            int offset=available-marker.Length;
+                            while(offset>=end) {
+                                int matched=0;while(matched<marker.Length&&block[offset+matched]==marker[matched])matched++;
+                                if(matched<marker.Length){offset-=skip[block[offset]];continue;}
+                                int next=offset+marker.Length;if(next<available&&block[next]>='0'&&block[next]<='9'){offset--;continue;}
+                                int start=offset,finish=next;while(start>end&&block[start-1]!=10)start--;while(finish<available&&block[finish]!=10)finish++;
+                                string line=Encoding.UTF8.GetString(block,start,finish-start);offset=start-1;
+                                if(found!=null&&line.IndexOf("\"Deleted\":true",StringComparison.Ordinal)<0)continue;
+                                try{ChatRecord match=decoder.Deserialize<ChatRecord>(line);if(match!=null&&match.PeerId==peerId&&match.Packet==packet&&match.Outgoing==outgoing){if(match.Deleted){found=match;break;}if(found==null)found=match;}}
+                                catch(ArgumentException){}catch(InvalidOperationException){}
+                            }
+                        }
+                        if(found!=null&&found.Deleted)break;
+                        if(end>8*1024*1024)throw new IOException("历史单条记录超过安全读取范围。");
+                        suffix=end;
+                    }
+                }
+                lock(gate){
+                    if(revision!=replyRevision)continue;
+                    ChatRecord current;if(replyTargets.TryGetValue(peerId,out cache)&&cache.TryGetValue(key,out current))return current;
+                    if(found==null||found.Deleted)return null;CacheReply(found);return replyTargets[peerId][key];
+                }
+            }
+            throw new IOException("历史记录正在变更，请稍后重试。");
+        }
         private Dictionary<string, ReceivedFileRegistration> receivedFiles;
         private volatile bool preserveUnreadableSettings;
         public string Warning { get; private set; }
@@ -556,6 +612,26 @@ namespace FeiqLight
                 if (!File.Exists(path)) return "";
                 if (new FileInfo(path).Length > 4L * MessageText.InputLimit) throw new IOException("草稿文件超过大小限制。");
                 string text = File.ReadAllText(path, Encoding.UTF8); return Protocol.Prefix(text, MessageText.InputLimit);
+            }
+        }
+        internal void SavePreparationDraft(string peerId,string id,ChatRecord record) {
+            lock(gate){string path=Path.ChangeExtension(HistoryPath(peerId),"prepare-"+id+".json");
+                if(record==null){if(File.Exists(path))File.Delete(path);}
+                else SecureIdentity.AtomicBytes(path,Encoding.UTF8.GetBytes(json.Serialize(record)));
+            }
+        }
+        internal Dictionary<string,ChatRecord> LoadPreparationDrafts(string peerId) {
+            lock(gate){
+                string prefix=Path.GetFileNameWithoutExtension(HistoryPath(peerId))+".prepare-";var drafts=new Dictionary<string,ChatRecord>();
+                foreach(string path in Directory.GetFiles(HistoryRoot,prefix+"*.json")) {
+                    string name=Path.GetFileNameWithoutExtension(path),id=name.Substring(prefix.Length);Guid key;
+                    if(!Guid.TryParseExact(id,"N",out key))continue;
+                    if(drafts.Count>=100||new FileInfo(path).Length>32L*1024*1024)throw new IOException("未发送附件草稿超过读取限制，原文件保留。");
+                    ChatRecord record=json.Deserialize<ChatRecord>(File.ReadAllText(path,Encoding.UTF8));
+                    if(record==null||record.PeerId!=peerId||record.Text==null||record.Text.Length>MessageText.InputLimit)throw new IOException("未发送附件草稿无效，原文件保留。");
+                    drafts.Add(id,record);
+                }
+                return drafts;
             }
         }
         public void SaveDraft(string peerId, string text)
@@ -625,6 +701,7 @@ namespace FeiqLight
                     else activePending.Remove(key);
                 }
                 if(!compactionChecked.Contains(record.PeerId)) {int appended;compactionAppends.TryGetValue(record.PeerId,out appended);compactionAppends[record.PeerId]=++appended;ScheduleHistoryCompaction(record.PeerId,historyBytes,appended);}
+                CacheReply(record);
             }
         }
         public void CompletePending()
@@ -702,7 +779,7 @@ namespace FeiqLight
                     }
                     DeletedAttachmentKeys(record.PeerId)[RecordKey(record)]=removed;
                 }
-                record.RemoveAttachments(removed);largeHistories.Remove(record.PeerId);
+                record.RemoveAttachments(removed);largeHistories.Remove(record.PeerId);replyRevision++;replyTargets.Remove(record.PeerId);CacheReply(record);
             }
         }
         private void DeleteHistoryRecords(string peerId,HashSet<string> keys)
@@ -741,6 +818,7 @@ namespace FeiqLight
                     }
                     File.Replace(temporary, path, null);
                     largeHistories.Remove(peerId);
+                    replyRevision++;replyTargets.Remove(peerId);
                     HashSet<string> deleted;
                     if (deletedRecords.TryGetValue(peerId, out deleted)) deleted.UnionWith(written);
                     foreach(string key in activePending.Where(p=>p.Value.PeerId==peerId&&written.Contains(RecordKey(p.Value))).Select(p=>p.Key).ToArray())activePending.Remove(key);

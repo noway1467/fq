@@ -46,6 +46,7 @@ final class ClipboardSync implements AutoCloseable {
         revision++;pending=null;attempted.clear();delivered.clear();lastHash=null;
         if(!enabled)service.shizukuClipboard.suspend();
         service.backgroundSettingsChanged();
+        service.shizukuClipboard.stateChanged();
         if(node!=null)service.startService(new Intent(service,ChatService.class));
         if(enabled)readCurrent();
     }

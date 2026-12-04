@@ -13,9 +13,10 @@ namespace FeiqLight
         {
             internal Peer Target;
             internal int Epoch, Submitted, Total;
-            internal bool WasTrusted, FromEditor, WorkFinished, Abandoned;
+            internal bool WasTrusted, FromEditor, WorkFinished, Abandoned, DetachedDraft;
             internal string Text, Title, BadgeName;
             internal string PreparationStatus;
+            internal string DraftId;
             internal string[] Paths;
             internal string[] OrphanedPaste;
             internal ChatRecord Retry;
@@ -27,23 +28,38 @@ namespace FeiqLight
         private readonly Queue<QueuedSend> sendQueue = new Queue<QueuedSend>();
         private QueuedSend activeSend;
         private readonly List<string> sendErrors = new List<string>();
+        private readonly List<QueuedSend> failedPreparations=new List<QueuedSend>();
+        private QueuedSend editorPreparationDraft;
+        private bool textSending;
         private int failedSendCount;
         internal bool HasPreparingSends { get { return sendQueue.Count != 0; } }
 
         private void SendMessage()
         {
-            if (HasPreparingSends || editor.IsComposing || String.IsNullOrWhiteSpace(editor.Text) && attachments.Count == 0) return;
+            if (textSending || editor.IsComposing || String.IsNullOrWhiteSpace(editor.Text) && attachments.Count == 0) return;
+            if(attachments.Count==0&&!MessageText.AsFile(editor.Text)){SendText();return;}
             EnqueueSend(editor.Text, attachments.ToArray(), true, null);
+        }
+        private async void SendText() {
+            string text=editor.Text;ChatRecord reply=replyTarget;int epoch=network.TransportEpoch;
+            var target=new Peer{ConversationId=peer.Id,DeviceId=peer.DeviceId,Fingerprint=peer.Fingerprint,Login=peer.Login,Nickname=peer.DisplayName,Endpoint=peer.Endpoint};
+            bool trusted=network.Security!=null&&network.Security.IsTrusted(target.DeviceId,target.Fingerprint);textSending=true;sendButton.Enabled=false;
+            try {
+                ChatRecord record=await Task.Run(()=>network.SendContent(target,text,new string[0],store.Root,null,epoch,trusted,default(CancellationToken),null,reply));
+                if(main.IsDisposed)return;main.Sent(target,record);if(IsDisposed)return;
+                Append(record);history.ScrollToLatest();if(editor.Text==text){editor.Clear();SaveDraft();}if(replyTarget==reply)SetReply(null);
+            }catch(Exception error){if(!IsDisposed)main.FileReceiveStatus("文字未发送，草稿保留："+error.GetBaseException().Message);}
+            finally{textSending=false;if(!IsDisposed)sendButton.Enabled=true;}
         }
         internal bool ForwardContent(string text, string[] paths) { return EnqueueSend(text, paths, false, null); }
         private void RetryMessage(ChatRecord previous)
         {
             if (!HasPreparingSends && previous.CanRetryManually) EnqueueSend("", previous.GetLocalFiles(), false, previous);
         }
-        private bool EnqueueSend(string text, string[] paths, bool fromEditor, ChatRecord retry)
+        private bool EnqueueSend(string text, string[] paths, bool fromEditor, ChatRecord retry,ChatRecord reply=null,bool retainOnFailure=false)
         {
             string rejection = null;
-            if (sendQueue.Count >= MaxQueuedSends) rejection = "此会话正在准备或排队的批次已达 " + MaxQueuedSends + " 批，请稍后再拖入。";
+            if (sendQueue.Count+failedPreparations.Count >= MaxQueuedSends) rejection = "此会话正在准备或排队的批次已达 " + MaxQueuedSends + " 批，请稍后再拖入。";
             else if (paths.Length > network.Settings.BatchFileLimit) rejection = "单批最多选择 " + network.Settings.BatchFileLimit + " 项，请分批选择。";
             else if (sendQueue.Sum(entry => entry.Paths.Length) + (long)paths.Length > network.Settings.PendingFileLimit) rejection = "本地准备队列将超过待处理上限 " + network.Settings.PendingFileLimit + " 项，请稍后再发送。";
             if (rejection != null)
@@ -58,18 +74,29 @@ namespace FeiqLight
             if (paths.Length > 0) title = String.IsNullOrEmpty(name) ? paths[0] : name;
             var target = new Peer { ConversationId = peer.Id, DeviceId = peer.DeviceId, Fingerprint = peer.Fingerprint, Login = peer.Login, Nickname = peer.DisplayName, Endpoint = peer.Endpoint };
             var request = new QueuedSend { Target = target, Epoch = network.TransportEpoch, WasTrusted = network.Security != null && network.Security.IsTrusted(target.DeviceId, target.Fingerprint),
-                Text = text, Paths = paths, FromEditor = fromEditor, Retry = retry==null?null:main.BeginRetry(retry), RetrySource=retry,BadgeName = name ?? title,
+                Text = text, Paths = paths, FromEditor = fromEditor, DetachedDraft=retainOnFailure, Retry = retry==null?null:main.BeginRetry(retry), RetrySource=retry,BadgeName = name ?? title,
                 Title = paths.Length > 1 ? title + " 等 " + paths.Length + " 项" : title };
-            request.Reply=fromEditor?replyTarget:null;
+            request.Reply=fromEditor?replyTarget:reply;
+            if(retainOnFailure||fromEditor&&(paths.Length>0||longText)) {
+                request.DraftId=Guid.NewGuid().ToString("N");
+                try{store.SavePreparationDraft(peer.Id,request.DraftId,new ChatRecord{PeerId=peer.Id,Text=text,LocalFiles=paths,
+                    ReplyPacket=request.Reply==null?0:request.Reply.Packet,ReplyOutgoing=request.Reply!=null&&request.Reply.Outgoing,
+                    ReplySender=request.Reply==null?null:request.Reply.Sender,ReplyPreview=request.Reply==null?null:request.Reply.ReplySummary()});}
+                catch(Exception error){request.Cancellation.Dispose();Error("附件草稿未保存",error.Message);return false;}
+            }
+            sendQueue.Enqueue(request);
+            if(fromEditor&&(paths.Length>0||longText)) {
+                request.DetachedDraft=true;editor.Clear();attachments.Clear();SaveDraft();UpdateQueued();SetReply(null);
+            }
             if (retry != null || start && paths.Length == 0 && !longText) request.Title = null;
             if (showingArchive && request.Title != null) LoadLatest();
-            sendQueue.Enqueue(request); UpdatePreparations(true);
+            UpdatePreparations(true);
             StartNextSend();
             return true;
         }
         private void UpdatePreparations(bool reveal)
         {
-            sendHint.Text = HasPreparingSends ? "准备中…" : "Enter 发送";
+            sendHint.Text = "Enter 发送";
             var rows = new List<BubbleHistory.Preparation>();
             if (!showingArchive) foreach (QueuedSend entry in sendQueue)
             {
@@ -80,6 +107,12 @@ namespace FeiqLight
                 if(entry==activeSend&&entry.PreparationStatus!=null)status=entry.PreparationStatus;
                 rows.Add(new BubbleHistory.Preparation { Name = entry.BadgeName, Title = entry.Title, Status = status, Cancel = () => CancelPreparingSend(entry) });
             }
+            if(!showingArchive)foreach(QueuedSend failed in failedPreparations.ToArray())rows.Add(new BubbleHistory.Preparation{
+                Name=failed.BadgeName,Title=failed.Title??failed.BadgeName,Status="未发送，配文和附件已保留",ActionText="重发此批",Cancel=()=>{
+                    failedPreparations.Remove(failed);
+                    if(!EnqueueSend(failed.Text,failed.Paths,false,null,failed.Reply,true))failedPreparations.Add(failed);else RemovePreparationDraft(failed);
+                    UpdatePreparations(false);
+                }});
             history.SetPreparations(rows.ToArray(), reveal);
         }
         private void CancelPreparingSend(QueuedSend request)
@@ -92,6 +125,7 @@ namespace FeiqLight
             {
                 QueuedSend[] remaining = sendQueue.Where(entry => entry != request).ToArray();
                 sendQueue.Clear();foreach (QueuedSend entry in remaining) sendQueue.Enqueue(entry);
+                RestorePreparedDraft(request);
                 request.Cancellation.Dispose();
             }
             UpdatePreparations(false);
@@ -103,6 +137,7 @@ namespace FeiqLight
             main.Sent(peer, record);
             if (IsDisposed || Disposing) return;
             request.Submitted = submitted; request.Total = total;
+            RemovePreparationDraft(request);
             pastedImages.ExceptWith(record.GetLocalFiles());
             if (submitted == total) request.Title = null;
             UpdatePreparations(false);
@@ -114,8 +149,10 @@ namespace FeiqLight
             request.Cancellation.Token.ThrowIfCancellationRequested();
             if (request.Retry != null)
             {
-                if (request.Paths.Any(path => !File.Exists(path))) throw new IOException("原附件已移动或删除，请重新选择文件发送。");
-                network.RetryMessage(request.Target, request.Retry, request.Epoch, request.WasTrusted);
+                network.RetryMessage(request.Target, request.Retry, request.Epoch, request.WasTrusted,request.Cancellation.Token,new UiProgress(main,value=>{
+                    if(IsDisposed||request!=activeSend||request.Cancellation.IsCancellationRequested)return;
+                    request.PreparationStatus=value.Stage+" "+value.Percent+"%";UpdatePreparations(false);
+                }));
                 return;
             }
             Action<ChatRecord,int,int> published = (record, submitted, total) => main.Invoke((Action)(() => PublishSend(request, record, submitted, total)));
@@ -132,7 +169,7 @@ namespace FeiqLight
         {
             if (activeSend != null || !HasPreparingSends) return;
             QueuedSend request = sendQueue.Peek(); activeSend = request;
-            sendButton.Enabled = false;
+            sendButton.Enabled = !textSending;
             Task.Run(() => {
                 Exception error = null;
                 try { PrepareSend(request); }
@@ -150,7 +187,7 @@ namespace FeiqLight
                 try
                 {
                     if (request.Retry != null) { main.MergeRetry(request.RetrySource,request.Retry); history.ScrollToLatest(); }
-                    if (request.FromEditor)
+                    if (request.FromEditor&&!request.DetachedDraft)
                     {
                         if (editor.Text == request.Text) editor.Clear();
                         var sentPaths = new HashSet<string>(request.Paths, StringComparer.OrdinalIgnoreCase);
@@ -161,6 +198,7 @@ namespace FeiqLight
                 }
                 catch (Exception failure) { error = failure.GetBaseException(); }
             }
+            if((error!=null||canceled)&&request.Submitted==0)RestorePreparedDraft(request);
             if (error != null && !canceled)
             {
                 string reason = (request.Title ?? "消息") + "：" + error.Message;
@@ -170,26 +208,52 @@ namespace FeiqLight
                 main.FileReceiveStatus("发送未完成：" + reason);
             }
             if(request.Retry!=null)main.EndRetry(request.Retry);
-            sendQueue.Dequeue(); UpdatePreparations(false);
+            sendQueue.Dequeue(); SaveDraft(); UpdatePreparations(false);
             request.Cancellation.Dispose();
             if (pastedImages.Count != 0) ClearPastedImages(true);
             activeSend = null;
             if (HasPreparingSends) { StartNextSend(); return; }
             string description = String.Join("\n", sendErrors) + (failedSendCount > 4 ? "\n共 " + failedSendCount + " 批未完成。" : "");
             sendErrors.Clear(); failedSendCount = 0;
-            sendButton.Enabled = true;
+            sendButton.Enabled = !textSending;
             if (description.Length != 0)
             {
                 if (main.ActiveChat == this && Visible) Error("发送失败", description); else main.FileReceiveStatus("发送未完成：" + description);
             }
         }
+        private void RestorePreparedDraft(QueuedSend request) {
+            if(!request.DetachedDraft)return;
+            request.DetachedDraft=false;
+            if(String.IsNullOrEmpty(editor.Text)&&attachments.Count==0){
+                editor.Text=request.Text;attachments.AddRange(request.Paths);SetReply(request.Reply);UpdateQueued();
+                editorPreparationDraft=request;SaveDraft();
+            }
+            else failedPreparations.Add(request);
+        }
+        private void RemovePreparationDraft(QueuedSend request) {
+            if(request.DraftId==null)return;
+            try{store.SavePreparationDraft(peer.Id,request.DraftId,null);request.DraftId=null;}
+            catch(Exception error){main.FileReceiveStatus("已提交邀请，未发送草稿副本未清理："+error.Message);}
+        }
+        private void RestorePreparationDrafts() {
+            foreach(var item in store.LoadPreparationDrafts(peer.Id)) {
+                ChatRecord saved=item.Value;var request=new QueuedSend{Text=saved.Text,Paths=saved.GetLocalFiles(),DraftId=item.Key,BadgeName="未发送的附件",Title="未发送的附件"};
+                if(saved.ReplyPacket>0)request.Reply=new ChatRecord{PeerId=peer.Id,Packet=saved.ReplyPacket,Outgoing=saved.ReplyOutgoing,Sender=saved.ReplySender,Text=saved.ReplyPreview};
+                request.Cancellation.Dispose();failedPreparations.Add(request);
+            }
+            UpdatePreparations(false);
+        }
         private void StopSendQueue() {
+            if(editorPreparationDraft!=null&&editorPreparationDraft.DraftId!=null)pastedImages.ExceptWith(attachments);
+            foreach(QueuedSend saved in failedPreparations.Where(entry=>entry.DraftId!=null))pastedImages.ExceptWith(saved.Paths);
+            failedPreparations.Clear();
             while(sendQueue.Count>0) {
                 QueuedSend request=sendQueue.Dequeue();
                 if(request.Retry!=null){request.Retry.RetryInvalidated=true;main.EndRetry(request.Retry);}
                 lock(request){
                     request.Abandoned=true;request.Cancellation.Cancel();
-                    if(request==activeSend){request.OrphanedPaste=request.Paths.Where(pastedImages.Contains).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();pastedImages.ExceptWith(request.OrphanedPaste);}
+                    if(request.DraftId!=null)pastedImages.ExceptWith(request.Paths);
+                    else if(request==activeSend){request.OrphanedPaste=request.Paths.Where(pastedImages.Contains).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();pastedImages.ExceptWith(request.OrphanedPaste);}
                     if(request!=activeSend||request.WorkFinished)ReleaseAbandonedSend(request);
                 }
             }

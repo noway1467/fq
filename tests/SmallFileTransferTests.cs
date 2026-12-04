@@ -122,7 +122,11 @@ namespace FeiqLight.Tests
             Console.OutputEncoding=new UTF8Encoding(false);string root=Path.GetFullPath(args[0]);Directory.CreateDirectory(root);
             if(args.Length>1&&args[1]=="crash-writer") {CrashWriter(root);return 1;}
             string selected=args.Length>1?args[1]:"all";
+            if(selected=="all"||selected=="quota")Run("控制与文件配额隔离、满额不扣重试和50条消息连续送达",()=>ControlQuota(Path.Combine(root,"control-quota")));
+            if(selected=="all"||selected=="quota")Run("50个冷地址超时期间两台可信设备持续在线",()=>ColdPresence(Path.Combine(root,"cold-presence")));
+            if(selected=="all"||selected=="quota")Run("反向P在文件额度满时替换同任务直连并归还额度",()=>ReverseAtCapacity(Path.Combine(root,"reverse-capacity")));
             if(selected=="all"||selected=="cancel-retry") {
+                Run("同进程重试复用文件身份与摘要、已保存源缺失不阻塞其余项",()=>RetryDigest(Path.Combine(root,"retry-digest")));
                 Run("逐文件拒收：保存项与其他邀请保留，重启重试不重新开放拒收项",()=>RefusedRetry(Path.Combine(root,"refused-retry")));
                 Run("旧附件历史的缺失与空状态数组保留原号和完整元数据",()=>LegacyRetry(Path.Combine(root,"legacy-retry")));
                 foreach(bool automatic in new[]{false,true})foreach(bool textOnly in new[]{false,true}) {
@@ -156,6 +160,93 @@ namespace FeiqLight.Tests
                 Run("旧批量连接断开后单次操作经反向P完成",()=>StaleReverse(Path.Combine(root,"stale-reverse")));
             }
             Console.WriteLine("WINDOWS SMALL FILE: "+passed+" passed, "+failed+" failed");return failed==0?0:1;
+        }
+        private static void ControlQuota(string root)
+        {
+            using(var pair=new Pair(root)) {
+                var register=typeof(LanService).GetMethod("RegisterConnection",BindingFlags.Instance|BindingFlags.NonPublic);
+                Type kind=typeof(LanService).GetNestedType("ConnectionClass",BindingFlags.NonPublic);
+                var slots=(SemaphoreSlim)Field(pair.A,"probeConcurrency");for(int i=0;i<4;i++)slots.Wait();
+                try {
+                    pair.Target.Online=false;Stopwatch latency=Stopwatch.StartNew();
+                    typeof(LanService).GetMethod("ScheduleSync",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(pair.A,new object[]{pair.Target,false,false});
+                    Wait(()=>pair.Target.Online,"高优同步被探测阻塞");Check(latency.ElapsedMilliseconds<1000,"高优同步超过1秒");
+                    Console.WriteLine("METRIC Windows urgent_sync_ms="+latency.ElapsedMilliseconds);
+                }finally{slots.Release(4);}
+                int probes=0;pair.A.DiscoveryConnector=(socket,target)=>{Interlocked.Increment(ref probes);throw new SocketException((int)SocketError.TimedOut);};
+                var missing=new IPEndPoint(IPAddress.Loopback,LoopbackPorts.Chat());var probe=typeof(LanService).GetMethod("ProbeTcp",BindingFlags.Instance|BindingFlags.NonPublic);
+                probe.Invoke(pair.A,new object[]{missing});probe.Invoke(pair.A,new object[]{missing});Check(probes==1,"失败探测没有退避");
+                pair.A.Probe(missing);Wait(()=>Volatile.Read(ref probes)==2,"人工探测没有绕过退避");
+                var data=new List<Tuple<LanService,TcpClient>>();var controls=new List<TcpClient>();
+                try {
+                    foreach(LanService node in new[]{pair.A,pair.B})for(int i=0;i<12;i++){
+                        var socket=new TcpClient();Check((bool)register.Invoke(node,new object[]{socket,Enum.Parse(kind,"Data"),true}),"文件配额未填满");data.Add(Tuple.Create(node,socket));
+                    }
+                    var text=pair.A.SendMessage(pair.Target,"数据额度满仍可发消息",null);IncomingMessage incoming;
+                    Check(pair.Incoming.TryTake(out incoming,2000),"文件配额影响文字到达");Wait(()=>text.State=="已送达","文件配额影响ACK");
+                    HoldReverseSync(pair.A,BId);HoldReverseSync(pair.B,AId);
+                    Wait(()=>{lock(Field(pair.A,"gate"))return (int)Field(pair.A,"controlActive")==0;},"控制连接尚未空闲");
+                    for(int i=0;i<16;i++){
+                        var socket=new TcpClient();Check((bool)register.Invoke(pair.A,new object[]{socket,Enum.Parse(kind,"Control"),true}),"控制配额未填满");controls.Add(socket);
+                    }
+                    var queued=pair.A.SendMessage(pair.Target,"等待本地配额",null);Thread.Sleep(250);
+                    lock(Field(pair.A,"gate")) {
+                        var pending=(IDictionary)Field(pair.A,"pending");Check(pending.Count==1&&(int)Field(pending[queued.Packet],"Attempts")==0,"本地满额消耗重试次数");
+                    }
+                    foreach(TcpClient socket in controls){socket.Close();pair.A.ReleaseConnection(socket);}controls.Clear();
+                    Check(pair.Incoming.TryTake(out incoming,3000),"额度释放后没有恢复投递");Wait(()=>queued.State=="已送达","额度释放后未确认");
+                    var messages=new List<ChatRecord>();for(int i=0;i<50;i++)messages.Add(pair.A.SendMessage(pair.Target,"批量消息 "+i,null));
+                    var numbers=new HashSet<long>();for(int i=0;i<50;i++){Check(pair.Incoming.TryTake(out incoming,3000),"批量消息缺失");numbers.Add(incoming.Record.Packet);}
+                    Check(numbers.Count==50,"批量消息重复");Wait(()=>messages.All(message=>message.State=="已送达"),"批量消息未全部确认");
+                }finally{
+                    foreach(TcpClient socket in controls){socket.Close();pair.A.ReleaseConnection(socket);}
+                    foreach(var item in data){item.Item2.Close();item.Item1.ReleaseConnection(item.Item2);}
+                }
+                pair.A.Dispose();pair.B.Dispose();Check((int)Field(pair.A,"controlActive")+(int)Field(pair.A,"dataActive")+(int)Field(pair.A,"toolActive")==0,"关闭后分类额度泄漏");
+            }
+        }
+        private static void ColdPresence(string root) {
+            using(var pair=new Pair(root))using(var third=Node(Path.Combine(root,"c"),new string('3',32))) {
+                Peer other=Find(pair.A,third);pair.A.VerifyPeer(other);
+                pair.A.Settings.KnownPeers=Enumerable.Range(2,50).Select(index=>"127.0.1."+index+":"+pair.A.Port).ToArray();int probes=0;
+                pair.A.DiscoveryConnector=(socket,target)=>{if(!target.Address.Equals(IPAddress.Loopback)){Interlocked.Increment(ref probes);Thread.Sleep(1200);throw new SocketException((int)SocketError.TimedOut);}if(!socket.ConnectAsync(target.Address,target.Port).Wait(1200))throw new IOException("超时");};
+                var before=pair.Target.Seen;var beforeOther=other.Seen;Stopwatch elapsed=Stopwatch.StartNew();pair.A.Refresh();pair.A.Revalidate();
+                Wait(()=>pair.Target.Seen>before&&other.Seen>beforeOther,"冷地址挡住可信设备认证");Check(elapsed.ElapsedMilliseconds<=1000,"两台可信设备同步超过1秒");
+                while(elapsed.ElapsedMilliseconds<15000){Check(pair.Target.Online&&other.Online,"冷地址探测造成可信设备假离线");Thread.Sleep(20);}
+                Check(probes>0&&probes<=28,"冷历史并发没有限制到两路");Console.WriteLine("METRIC Windows cold50_probes_15s="+probes);
+            }
+        }
+        private static void ReverseAtCapacity(string root) {
+            using(var pair=new Pair(root)) {
+                var file=pair.Send(1).Single();var held=new List<TcpClient>();var stalled=new TcpListener(IPAddress.Loopback,0);stalled.Start();
+                var register=typeof(LanService).GetMethod("RegisterConnection",BindingFlags.Instance|BindingFlags.NonPublic);Type kind=typeof(LanService).GetNestedType("ConnectionClass",BindingFlags.NonPublic);
+                try {
+                    for(int i=0;i<11;i++){var socket=new TcpClient();Check((bool)register.Invoke(pair.B,new object[]{socket,Enum.Parse(kind,"Data"),true}),"占位文件额度失败");held.Add(socket);}
+                    var blocked=new Peer{DeviceId=pair.Back.DeviceId,Fingerprint=pair.Back.Fingerprint,Login=pair.Back.Login,Endpoint=(IPEndPoint)stalled.LocalEndpoint};Task<TcpClient> accept=stalled.AcceptTcpClientAsync();
+                    Task<string> receive=pair.B.ReceiveFileAsync(blocked,file.Item1,file.Item2,Path.Combine(root,"received.bin"),null,CancellationToken.None);
+                    Check(accept.Wait(2000),"直连未进入握手");using(TcpClient direct=accept.Result){
+                        typeof(LanService).GetMethod("ScheduleSync",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(pair.A,new object[]{pair.Target,false,false});
+                        Check(receive.Wait(10000),"满额反向P未完成");Check(File.ReadAllBytes(receive.Result).SequenceEqual(File.ReadAllBytes(pair.Source)),"反向文件内容损坏");
+                    }
+                    Check((int)Field(pair.B,"dataActive")==11,"反向P未归还自己的连接额度");
+                }finally{stalled.Stop();foreach(TcpClient socket in held){socket.Close();pair.B.ReleaseConnection(socket);}}
+            }
+        }
+        private static void RetryDigest(string root) {
+            using(var pair=new Pair(root)) {
+                int hashes=0;pair.A.HashOutgoingFile=path=>{hashes++;return SecureIdentity.HashFile(path);};
+                var files=pair.Send(2);ChatRecord original=pair.A.OutgoingRecord(pair.Target.Id,files[0].Item1);
+                original.State="发送失败";int before=hashes;pair.A.RetryMessage(pair.Target,original);
+                Wait(()=>original.State=="已送达","重试ACK缺失");Check(hashes==before,"同进程未改文件仍重算摘要");Check(pair.Incoming.Count==0,"同号重试产生重复消息");
+                DateTime previousTime=File.GetLastWriteTimeUtc(pair.Source);byte[] edited=File.ReadAllBytes(pair.Source);edited[0]^=1;File.WriteAllBytes(pair.Source,edited);File.SetLastWriteTimeUtc(pair.Source,previousTime);
+                original.State="发送失败";bool sameMetadataRejected=false;try{pair.A.RetryMessage(pair.Target,original);}catch(IOException){sameMetadataRejected=true;}Check(sameMetadataRejected&&hashes>before,"同长编辑并恢复修改时间后复用了旧摘要");
+                File.WriteAllText(pair.Source,"changed");original.State="发送失败";bool rejected=false;try{pair.A.RetryMessage(pair.Target,original);}catch(IOException){rejected=true;}Check(rejected,"源文件变化没有拒绝");
+                File.WriteAllBytes(pair.Source,new byte[]{3,5,7,11});File.SetLastWriteTimeUtc(pair.Source,DateTime.UtcNow);
+                original.State="发送失败";using(var canceled=new CancellationTokenSource()){canceled.Cancel();bool stopped=false;try{pair.A.RetryMessage(pair.Target,original,pair.A.TransportEpoch,false,canceled.Token);}catch(OperationCanceledException){stopped=true;}Check(stopped,"重试没有响应取消");}
+                original.Transfers[0].Status="对方已校验保存";original.Transfers[0].LocalPath=Path.Combine(root,"already-saved-source-gone");
+                pair.A.RetryMessage(pair.Target,original);Wait(()=>original.State=="已送达","完成项跳过后ACK缺失");
+                Check(original.Transfers[0].Status=="对方已校验保存","重试回退已保存项");
+            }
         }
         private static void RefusedRetry(string root)
         {

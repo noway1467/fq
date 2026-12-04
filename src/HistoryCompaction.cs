@@ -71,6 +71,7 @@ namespace FeiqLight
                     }
                     if(CompactionBeforeReplace!=null)CompactionBeforeReplace(temporary);
                     File.Replace(temporary,path,null);
+                    replyRevision++;replyTargets.Remove(peerId);
                     largeHistories.Remove(peerId);deletedRecords.Remove(peerId);compactionAppends.Remove(peerId);compactionChecked.Add(peerId);
                     result.Conversations=1;result.BytesReleased=Math.Max(0,before-new FileInfo(path).Length);return result;
                 }

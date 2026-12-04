@@ -649,6 +649,16 @@ namespace FeiqLight.Tests
                     Check(Json(server,"/api/cancel?id="+ids[1],new{}).Code==200,"取消有效任务失败");Check(Json(server,"/api/prepare",new{name="new-empty.txt",size=0}).Code==200,"取消后未释放1000个文件名额");
                 }
             });
+            Run("访客200MiB上传：分片复用、完整摘要与结束归还句柄",()=>{
+                byte[] block=new byte[1024*1024];new Random(124).NextBytes(block);string folder=Path.Combine(root,"upload-200m");
+                using(var server=new GuestTransfer(new string[0],folder,true,true))using(var digest=System.Security.Cryptography.SHA256.Create()) {
+                    string id=(string)Data(Json(server,"/api/prepare",new{name="payload.bin",size=200L*block.Length}))["id"];var elapsed=System.Diagnostics.Stopwatch.StartNew();
+                    for(int i=0;i<200;i++){Check(Request(server.Port,"/api/chunk?id="+id+"&offset="+((long)i*block.Length),server.Token,block,"POST").Code==200,"200MiB分片失败");digest.TransformBlock(block,0,block.Length,null,0);}
+                    Check(Json(server,"/api/finish?id="+id,new{}).Code==200,"200MiB保存失败");elapsed.Stop();digest.TransformFinalBlock(block,0,0);
+                    Check(new FileInfo(server.SavedFiles.Single()).Length==200L*block.Length&&SecureIdentity.HashFile(server.SavedFiles.Single())==BitConverter.ToString(digest.Hash).Replace("-","").ToLowerInvariant(),"200MiB内容校验失败");
+                    Check(Field<int>(server,"openUploads")==0&&!Directory.GetFiles(folder,"*.part").Any(),"提交遗留句柄或断点");Console.WriteLine("METRIC Windows guest_200MiB_ms="+elapsed.ElapsedMilliseconds);
+                }
+            });
             Run("访客取消历史有硬上限，禁止无限准备任务耗内存",()=>{
                 using(var server=new GuestTransfer(new string[0],Path.Combine(root,"cancel-history"),true,true))
                 {
@@ -870,7 +880,17 @@ namespace FeiqLight.Tests
                         main.Show();main.OpenChat(network.Peers.Single());ChatForm chat=main.ActiveChat;Application.DoEvents();
                         string[] names={"临时浏览器传输","传输任务","聊天记录","会话菜单"};Button[] buttons=names.Select(name=>Controls(chat).OfType<Button>().Single(button=>button.AccessibleName==name)).ToArray();
                         TableLayoutPanel head=Field<TableLayoutPanel>(chat,"head");Check(head.ColumnCount==6,"顶部栏列数未更新");Check(!Controls(chat).Any(control=>control.AccessibleName=="收到的文件"||control.AccessibleName=="收到的文件列表"),"聊天页仍保留收到文件按钮或抽屉");
+                        Peer peer=network.Peers.Single();peer.DuplicateName=true;peer.ConversationNumber=2;chat.RefreshPeer();
+                        Check(!Field<Label>(chat,"peerStatus").Text.Contains(peer.Endpoint.Address.ToString()),"同名联系人顶栏仍显示 IP");
+                        using(var profile=new ContactProfileDialog(peer,note=>true))Check(Controls(profile).Single(control=>control.AccessibleName=="联系人资料地址").Text==peer.Endpoint.ToString(),"资料页丢失地址");
+                        buttons[3].PerformClick();ContextMenuStrip chatMenu=Field<ContextMenuStrip>(chat,"chatMenu");
+                        Check(chatMenu.Items[0].Text=="设置备注…"&&chatMenu.Items[1].Text=="置顶会话","备注和置顶不在菜单顶部");
+                        Check(!chatMenu.Items.Cast<ToolStripItem>().Any(item=>item.Text=="聊天记录"),"聊天记录仍在菜单重复显示");
+                        SaveMenu(chatMenu,"chat-menu-"+dark);chatMenu.Items[1].PerformClick();chatMenu.Close();
+                        Check(peer.Pinned&&store.LoadSettings().Conversations.Single().Pinned,"置顶没有保存");
+                        buttons[3].PerformClick();Check(chatMenu.Items[1].Text=="取消置顶","再次打开菜单未更新置顶文案");chatMenu.Items[1].PerformClick();chatMenu.Close();Check(!peer.Pinned,"取消置顶失效");
                         for(int i=0;i<buttons.Length;i++){Check(head.GetColumn(buttons[i])==i+2,"顶部按钮顺序错误");Check(Field<ToolTip>(chat,"headTips").GetToolTip(buttons[i])==names[i],"顶部按钮缺少提示");}
+                        Check(((RoundedButton)buttons[2]).Glyph=="history","聊天记录入口未使用历史图标");
                         Check(((RoundedButton)buttons[0]).Glyph=="link"&&((RoundedButton)buttons[1]).Glyph=="transfer"&&Theme.MenuGlyph("传输任务…")=="transfer"&&Theme.MenuGlyph("临时浏览器传输…")=="link","传输或访客菜单图标未匹配");
                         foreach(int width in new[]{1120,720})
                         {
@@ -903,8 +923,22 @@ namespace FeiqLight.Tests
                         Button homeGuest=home.Controls.OfType<Button>().Single(button=>button.AccessibleName=="临时浏览器传输"),homeTransfers=home.Controls.OfType<Button>().Single(button=>button.AccessibleName=="传输任务");
                         Check(homeGuest.Right<=homeTransfers.Left,"主页临时传输入口不在任务左边");homeGuest.PerformClick();Check(guest.Visible,"空会话主页入口失效");guest.Hide();
                         Controls(main).OfType<Button>().Single(button=>button.AccessibleName=="菜单").PerformClick();ContextMenuStrip mainMenu=Field<ContextMenuStrip>(main,"mainMenu");
+                        Check(Theme.MenuGlyph("检查更新")=="refresh","检查更新缺少图标");SaveMenu(mainMenu,"main-menu-"+dark);
                         Check(!mainMenu.Items.Cast<ToolStripItem>().Any(item=>item.Text.StartsWith("临时浏览器传输")||item.Text.StartsWith("连接诊断")),"侧栏仍有已移除入口");mainMenu.Close();
                         SaveSnapshot(main,"home-header-"+(dark?"dark":"light"));main.ExitApplication();
+                    }
+                    foreach(float scale in new[]{1F,1.25F})using(var dialog=new AddressDialog(2425,()=>"invalid-test-code")) {
+                        dialog.Show();if(scale!=1F)dialog.Scale(new SizeF(scale,scale));Application.DoEvents();
+                        Check(dialog.ClientSize.Height<280*scale,"添加联系人窗口仍保留多余底部留白");
+                        Button image=Controls(dialog).OfType<Button>().Single(button=>button.Text=="从图片识别…"),own=Controls(dialog).OfType<Button>().Single(button=>button.Text=="我的连接二维码");
+                        Check(Math.Abs(image.Width-own.Width)<=1&&own.Left-image.Right>=8*scale,"二维码按钮不等宽或间距不足");
+                        Check(image.Left==0&&own.Right==own.Parent.ClientSize.Width,"二维码操作行存在多余左右空白");
+                        foreach(Button button in new[]{image,own})Check(button.Width>=TextRenderer.MeasureText(button.Text,button.Font).Width+24*scale,"二维码按钮文字被裁切");
+                        SaveSnapshot(dialog,"add-contact-"+dark+"-"+scale.ToString("0.##",System.Globalization.CultureInfo.InvariantCulture));
+                        int before=dialog.Height;Controls(dialog).OfType<Button>().Single(button=>button.Text=="添加").PerformClick();Application.DoEvents();
+                        Label error=Controls(dialog).OfType<Label>().Single(label=>label.AccessibleName=="添加联系人结果");
+                        Check(error.Height>0&&dialog.Height>before&&error.Bottom<=error.Parent.ClientSize.Height,"地址校验提示被裁切");
+                        SaveSnapshot(dialog,"add-contact-error-"+dark+"-"+scale.ToString("0.##",System.Globalization.CultureInfo.InvariantCulture));dialog.Close();
                     }
                 }
             });

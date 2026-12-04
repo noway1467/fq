@@ -24,6 +24,7 @@ public sealed class MainForm : ModernWindow
         private readonly Dictionary<string, AutoRetryAttempt> autoRetriedReceives = new Dictionary<string, AutoRetryAttempt>(), autoRetriedSends = new Dictionary<string, AutoRetryAttempt>();
         private readonly Queue<string> autoReceiveOrder = new Queue<string>(), autoSendOrder = new Queue<string>();
         private bool autoRetryScanning, autoRetryAgain;
+        private readonly System.Threading.SemaphoreSlim retryPreparationSlots=new System.Threading.SemaphoreSlim(2,2);
         private readonly Timer autoRetryTimer = new Timer { Interval = 2000 };
         private readonly Dictionary<string, int> unread = new Dictionary<string, int>();
         private readonly Dictionary<string, string> previews = new Dictionary<string, string>();
@@ -391,7 +392,7 @@ public sealed class MainForm : ModernWindow
         public MainForm(LanService network, LocalStore store, WindowsStartup startup = null, bool startInTray = false)
         {
             this.startup = startup; this.startInTray = startInTray;
-            Receives = new ReceiveCoordinator(() => network.Settings.ConcurrentReceiveLimit, () => network.Settings.AutoReceiveFiles); Receives.Changed = ReceiveAutomatically;
+            Receives = new ReceiveCoordinator(() => network.Settings.ConcurrentReceiveLimit, () => network.Settings.AutoReceiveFiles, () => network.Settings.AutoRetryTransfers); Receives.Changed = ScheduleReceives;
             diagnostics=new Diagnostics(store.Root,()=>network.Settings.DiagnosticsEnabled);
             this.network = network; this.store = store; Text = "飞Q"; ClientSize = new Size(1120, 760); MinimumSize = new Size(MinimumWindowWidth, MinimumWindowHeight);
             clipboardSync=new ClipboardSync(network,store,FileReceiveStatus);
@@ -550,6 +551,7 @@ public sealed class MainForm : ModernWindow
         // 网关自己在网络回调中同步关闭；延后的 UI 清理只能移除旧实例，不能误关新网关。
         private void OnNetworkReset(){ToolsWindow current=toolsWindow;if(current!=null&&!current.IsDisposed)current.NetworkReset();Ui(()=>{
             networkRecoveryEpoch++; lastOnlinePeers.Clear();
+            foreach(ChatForm chat in chats.Values.ToArray())if(!chat.IsDisposed)chat.NetworkInterrupted();
             gateways.RemoveAll(gateway=>gateway.IsClosed);
             bool anyChanged=false;
             foreach(ChatRecord record in transferRecords.Values) {
@@ -580,7 +582,7 @@ public sealed class MainForm : ModernWindow
         {
             if(!IsHandleCreated||IsDisposed||Disposing||System.Threading.Interlocked.Exchange(ref peersRefreshQueued,1)!=0)return;
             // 广播应答可能成批到达，只排一个刷新，避免联系人快照与配置写入占满 UI 队列。
-            Ui(() => { System.Threading.Interlocked.Exchange(ref peersRefreshQueued,0); RefreshPeers(); foreach (ChatForm chat in chats.Values) if (!chat.IsDisposed) chat.RefreshPeer(); UpdateAutoRetryPresence(); });
+            Ui(() => { System.Threading.Interlocked.Exchange(ref peersRefreshQueued,0); RefreshPeers(); foreach (ChatForm chat in chats.Values) if (!chat.IsDisposed) chat.RefreshPeer(); UpdateAutoRetryPresence(); ScheduleReceives(); });
         }
         private void UpdateAutoRetryPresence()
         {
@@ -633,6 +635,7 @@ public sealed class MainForm : ModernWindow
             try
             {
                 var records = await System.Threading.Tasks.Task.Run(() => peers.ToDictionary(p => p.Id, p => store.AttachmentHistory(p.Id, includeUnconfirmed: true)));
+                var sending=new List<Task>();
                 foreach (Peer snapshot in peers)
                 {
                     if (IsDisposed || exiting || epoch != network.TransportEpoch || recovery != networkRecoveryEpoch || !network.Settings.AutoRetryTransfers) break;
@@ -663,21 +666,15 @@ public sealed class MainForm : ModernWindow
                             AutoRetryReady(autoRetriedSends, peer.Id + "/" + record.Packet, tokens[peer.Id]))
                         {
                             if (network.PendingMessageCount >= 64) { ScheduleAutoRetry(); break; }
+                            if(retrySnapshots.ContainsKey(TransferKey(record)))continue;
+                            if(sending.Count>=64||record.HasAttachments&&retryPreparationSlots.CurrentCount==0){ScheduleAutoRetry();continue;}
                             MarkAutoRetry(autoRetriedSends, autoSendOrder, peer.Id + "/" + record.Packet, tokens[peer.Id]);
-                            try
-                            {
-                                ChatRecord retrySnapshot=BeginRetry(record);
-                                try {
-                                    await System.Threading.Tasks.Task.Run(() => network.RetryMessage(peer, retrySnapshot, epoch, true));
-                                    if (IsDisposed || exiting) break;
-                                    MergeRetry(record,retrySnapshot);
-                                } finally {EndRetry(retrySnapshot);}
-                            }
-                            catch (Exception) { diagnostics.Record(DiagnosticEvent.NetworkError); ScheduleAutoRetry(); }
+                            sending.Add(RetryAutomatically(peer,record,epoch,recovery));
                         }
                     }
                 }
                 ReceiveAutomatically();
+                await Task.WhenAll(sending);
             }
             catch (Exception) { diagnostics.Record(DiagnosticEvent.NetworkError); }
             finally
@@ -685,6 +682,16 @@ public sealed class MainForm : ModernWindow
                 autoRetryScanning = false;
                 if (autoRetryAgain && !IsDisposed) { autoRetryAgain = false; TriggerAutoRetry(); }
             }
+        }
+        private async Task RetryAutomatically(Peer peer,ChatRecord record,int epoch,long recovery) {
+            ChatRecord snapshot=BeginRetry(record);bool fileSlot=record.HasAttachments;
+            if(fileSlot)await retryPreparationSlots.WaitAsync();
+            try {
+                if(IsDisposed||exiting||epoch!=network.TransportEpoch||recovery!=networkRecoveryEpoch||!network.Settings.AutoRetryTransfers||!peer.Online)return;
+                await Task.Run(()=>network.RetryMessage(peer,snapshot,epoch,true));
+                if(!IsDisposed&&!exiting)MergeRetry(record,snapshot);
+            }catch(Exception){diagnostics.Record(DiagnosticEvent.NetworkError);ScheduleAutoRetry();}
+            finally{EndRetry(snapshot);if(fileSlot)retryPreparationSlots.Release();}
         }
         private void OnError(string text) { diagnostics.Record(DiagnosticEvent.NetworkError); Ui(() => status.Text = text); }
         private void OnConnectionInterrupted() { diagnostics.Record(DiagnosticEvent.ConnectionInterrupted); }
@@ -706,7 +713,7 @@ public sealed class MainForm : ModernWindow
         {
             if(message.Record.ReplyPacket>0) {
                 ChatRecord reference=new ChatRecord{PeerId=message.Peer.Id,Packet=message.Record.ReplyPacket,Outgoing=message.Record.ReplyOutgoing};
-                ChatRecord original=store.ReadArchive(message.Peer.Id,"",0,reference,System.Threading.CancellationToken.None).Records.FirstOrDefault(record=>record.Packet==reference.Packet&&record.Outgoing==reference.Outgoing);
+                ChatRecord original=store.FindReplyTarget(message.Peer.Id,reference.Packet,reference.Outgoing);
                 message.Record.ReplySender=original==null?(reference.Outgoing?network.Settings.Nickname:message.Peer.DisplayName):original.Sender;
                 message.Record.ReplyPreview=original==null?"原消息未在本机历史中":original.ReplySummary();
             }
@@ -743,7 +750,11 @@ public sealed class MainForm : ModernWindow
                 if (!visible && network.Settings.Notifications) { tray.BalloonTipTitle = message.Peer.DisplayName; tray.BalloonTipText = message.Files.Count > 0 ? "收到文件" : "收到新消息"; tray.ShowBalloonTip(3000); }
             });
         }
-        private void OnDelivery(ChatRecord record) { diagnostics.Record(DiagnosticEvent.DeliveryChanged); Ui(() => { TrySave(record); ChatForm chat; if (chats.TryGetValue(record.PeerId, out chat) && !chat.IsDisposed) chat.Delivery(record); if (AppSettings.AutoRetrySendState(record.State)) ScheduleAutoRetry(); }); }
+        private void OnDelivery(ChatRecord record) { diagnostics.Record(DiagnosticEvent.DeliveryChanged); Ui(() => {
+            ChatRecord current=CurrentTransferRecord(record);
+            if(record.RetrySubmitted&&!Object.ReferenceEquals(current,record)){MergeRetry(current,record);record=current;}else TrySave(record);
+            ChatForm chat;if(chats.TryGetValue(record.PeerId,out chat)&&!chat.IsDisposed)chat.Delivery(record);if(AppSettings.AutoRetrySendState(record.State))ScheduleAutoRetry();
+        }); }
         internal bool IncomingOfferCanceled(string peerId,long packet,int? fileId=null)
         {
             return canceledIncomingOffers.Contains(peerId+":"+packet)||fileId.HasValue&&canceledIncomingOffers.Contains(peerId+":"+packet+":"+fileId.Value);
@@ -815,15 +826,31 @@ public sealed class MainForm : ModernWindow
         }
         internal ChatRecord BeginRetry(ChatRecord source) {
             string key=TransferKey(source);ChatRecord old;if(retrySnapshots.TryGetValue(key,out old))old.RetryInvalidated=true;
-            ChatRecord snapshot=source.Snapshot();snapshot.RetryInvalidated=false;retrySnapshots[key]=snapshot;return snapshot;
+            ChatRecord snapshot=source.Snapshot();snapshot.RetryInvalidated=false;snapshot.RetrySubmitted=false;retrySnapshots[key]=snapshot;return snapshot;
         }
         internal bool EndRetry(ChatRecord snapshot) {
             string key=TransferKey(snapshot);ChatRecord current;
             return retrySnapshots.TryGetValue(key,out current)&&current==snapshot&&retrySnapshots.Remove(key);
         }
         internal void MergeRetry(ChatRecord source,ChatRecord snapshot) {
-            if(!EndRetry(snapshot)||source.Deleted||source.State=="已送达"||source.State=="已取消发送")return;
-            source.State=snapshot.State;TrySave(source);
+            bool owned=EndRetry(snapshot);
+            if(source.Deleted||source.State=="已取消发送"||!snapshot.RetrySubmitted&&!owned)return;
+            var live=(source.Transfers??new FileTransferState[0]).ToDictionary(file=>file.Id);
+            var removed=new HashSet<int>(source.DeletedAttachmentIds??new int[0]);
+            foreach(FileTransferState incoming in snapshot.Transfers??new FileTransferState[0]) {
+                if(removed.Contains(incoming.Id))continue;
+                FileTransferState current;
+                if(live.TryGetValue(incoming.Id,out current)) {
+                    bool terminal=FileTransferState.OutgoingEnded(current.Status);
+                    bool advanced=current.Session==incoming.Session&&FileTransferState.ActiveStage(current.Status);
+                    if(terminal||advanced&&!FileTransferState.OutgoingEnded(incoming.Status))continue;
+                }
+                live[incoming.Id]=incoming.Copy();
+            }
+            source.Transfers=(source.Transfers??new FileTransferState[0]).Concat(snapshot.Transfers??new FileTransferState[0]).Select(file=>file.Id).Distinct().Where(id=>!removed.Contains(id)).Select(id=>live[id]).ToArray();
+            source.LocalFiles=source.Transfers.Where(file=>!String.IsNullOrEmpty(file.LocalPath)).Select(file=>file.LocalPath).ToArray();
+            if(source.State!="已送达")source.State=snapshot.State;
+            network.RebindRetryRecord(snapshot,source);TrySave(source);
             ChatForm chat;if(chats.TryGetValue(source.PeerId,out chat)&&!chat.IsDisposed)chat.Delivery(source);
         }
         private void InvalidateRetry(ChatRecord record) {
@@ -1034,19 +1061,26 @@ public sealed class MainForm : ModernWindow
             chat.RefreshLocalFilesAsync();
         }
         internal void FileReceiveStatus(string text) { diagnostics.Record(DiagnosticEvent.FileStatus); if (!IsDisposed) status.Text = text; }
+        private bool receivesPosted;
+        internal void ScheduleReceives() {
+            if(receivesPosted||exiting)return;receivesPosted=true;
+            Ui(()=>{receivesPosted=false;ReceiveAutomatically();});
+        }
         internal void ReceiveAutomatically()
         {
             if (automaticReceiving || exiting) return;
             automaticReceiving = true;
             try
             {
+                foreach(ChatForm chat in chats.Values)if(!chat.IsDisposed)chat.RefreshReceiveEligibility();
                 Receives.Drain();
-                while (!exiting)
+                int startedNow=0;
+                while (!exiting&&Receives.ActiveCount<network.Settings.ConcurrentReceiveLimit&&startedNow<network.Settings.ConcurrentReceiveLimit)
                 {
-                    bool automatic=network.Settings.AutoReceiveFiles;
-                    ChatForm next = chats.Values.FirstOrDefault(c => !c.IsDisposed && c.HasQueuedFile) ?? (automatic ? chats.Values.FirstOrDefault(c=>!c.IsDisposed&&c.HasAutomaticFile) : null);
+                    ChatForm next = chats.Values.Where(c=>!c.IsDisposed&&c.HasAutomaticFile).OrderBy(c=>c.ManualReceiveOrder).FirstOrDefault();
                     if (next == null) break;
-                    ObserveReceive(next.HasQueuedFile ? next.ReceiveNextQueuedAsync() : next.ReceiveNextAutomaticAsync());
+                    startedNow++;
+                    ObserveReceive(next.ReceiveNextAutomaticAsync());
                 }
             }
             catch (Exception e) { FileReceiveStatus("自动接收失败：" + e.GetBaseException().Message); }
@@ -1087,23 +1121,26 @@ public sealed class MainForm : ModernWindow
             if(conversationMenu==null)conversationMenu=Theme.Menu();
             foreach(ToolStripItem item in conversationMenu.Items.Cast<ToolStripItem>().ToArray())item.Dispose();
             conversationMenu.Items.Clear();
+            conversationMenu.Items.Add("设置备注…",null,delegate { EditConversation(peer); });
+            conversationMenu.Items.Add(peer.Pinned?"取消置顶":"置顶会话",null,delegate { ToggleConversationPin(peer); });
             if (!managementOnly) {
+                conversationMenu.Items.Add(new ToolStripSeparator());
                 conversationMenu.Items.Add("关联旧会话…",null,delegate{AssociateConversation(peer);});
                 conversationMenu.Items.Add("浏览共享文件…",null,delegate { OpenShared(peer); });
                 conversationMenu.Items.Add("控制 Android 手机…",null,delegate { OpenPhone(peer); });
                 if(network.Security!=null&&peer.Fingerprint!=null)conversationMenu.Items.Add("撤销设备信任…",null,delegate {using(ConfirmDialog confirm=new ConfirmDialog("撤销设备信任？","下次连接将重新核对配对码，并撤销该设备未完成的文件邀请。","撤销",true))if(confirm.ShowDialog(this)==DialogResult.OK){try{RevokeDeviceTrust(peer);}catch(Exception error){OnError(error.Message);}}});
                 conversationMenu.Items.Add(new ToolStripSeparator());
             }
-            conversationMenu.Items.Add("设置备注…",null,delegate { EditConversation(peer); });
-            conversationMenu.Items.Add(peer.Pinned?"取消置顶":"置顶会话",null,delegate {
-                bool old=peer.Pinned;peer.Pinned=!old;if(!RememberPeerAddresses())peer.Pinned=old;fingerprint=null;RefreshPeers();
-            });
             conversationMenu.Items.Add("清空聊天记录…",null,delegate { DeleteConversation(peer,true); });
             conversationMenu.Items.Add("删除联系人…",null,delegate { DeleteConversation(peer,false); });
             Theme.StyleMenu(conversationMenu); conversationMenu.PerformLayout();
             conversationMenu.Show(Cursor.Position);
         }
-        private void EditConversation(Peer peer)
+        internal void ToggleConversationPin(Peer peer)
+        {
+            bool old=peer.Pinned;peer.Pinned=!old;if(!RememberPeerAddresses())peer.Pinned=old;fingerprint=null;RefreshPeers();
+        }
+        internal void EditConversation(Peer peer)
         {
             using(ConversationDialog dialog=new ConversationDialog(peer,false))if(dialog.ShowDialog(this)==DialogResult.OK) SaveConversationNote(peer, dialog.Note);
         }

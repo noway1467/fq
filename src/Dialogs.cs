@@ -441,13 +441,16 @@ namespace FeiqLight
         public string ConnectionString { get; private set; }
         public AddressDialog(int port,Func<string> connectionCode=null)
         {
-            Text = "添加联系人"; ResizeWindow = false; ClientSize = new Size(460, 300); MinimumSize = new Size(368, 260); StartPosition = FormStartPosition.CenterParent;
+            Text = "添加联系人"; ResizeWindow = false; MinimumSize = new Size(368, 264); ClientSize = new Size(460, 264); StartPosition = FormStartPosition.CenterParent;
             Panel body = DialogLayout.Body(this);
             Label label = Theme.Label("对方 IP 地址或连接码串", Theme.Section, Theme.Ink); label.Dock=DockStyle.Top;label.Height=26;body.Controls.Add(label);
             RoundedInput input = new RoundedInput {Dock=DockStyle.Top,Height=44}; address = input.Input; address.AccessibleName = "好友 IP 地址"; input.Placeholder = "例如 192.168.1.100（默认端口 " + port + "）"; body.Controls.Add(input);input.BringToFront();
-            Label error = Theme.Label("", Theme.Small, Theme.Danger); error.Dock=DockStyle.Top;error.Height=28;error.Padding=new Padding(2,6,0,0);error.TextAlign=ContentAlignment.TopLeft;body.Controls.Add(error);error.BringToFront();
+            Label error = Theme.Label("", Theme.Small, Theme.Danger); error.Dock=DockStyle.Top;error.Height=0;error.Padding=new Padding(2,8,0,0);error.TextAlign=ContentAlignment.TopLeft;error.AccessibleName="添加联系人结果";
             address.MaxLength=1024;
-            FlowLayoutPanel alternatives=new FlowLayoutPanel{Dock=DockStyle.Top,Height=48,WrapContents=false};body.Controls.Add(alternatives);alternatives.BringToFront();
+            TableLayoutPanel alternatives=new TableLayoutPanel{Dock=DockStyle.Top,Height=56,Padding=new Padding(0,12,0,0),Margin=Padding.Empty,ColumnCount=connectionCode==null?1:2,RowCount=1};
+            alternatives.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,connectionCode==null?100:50));
+            if(connectionCode!=null)alternatives.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,50));
+            alternatives.RowStyles.Add(new RowStyle(SizeType.Percent,100));body.Controls.Add(alternatives);alternatives.BringToFront();
             Button image=Theme.Button("从图片识别…",async delegate {
                 using(OpenFileDialog picker=new OpenFileDialog{Filter="二维码图片|*.png;*.jpg;*.jpeg;*.bmp",Title="选择连接二维码图片"}) {
                     if(picker.ShowDialog(this)!=DialogResult.OK)return;
@@ -455,8 +458,13 @@ namespace FeiqLight
                         if(IsDisposed)return;if(value==null)throw new ArgumentException("未找到二维码，请选择清晰的完整图片。");PairingCode.Parse(value);address.Text=value;error.Text="已识别，点击添加完成配对。";
                     }catch(Exception failure){if(!IsDisposed)error.Text=failure.GetBaseException().Message;}
                 }
-            },false);image.Width=142;alternatives.Controls.Add(image);
-            if(connectionCode!=null){Button own=Theme.Button("我的连接二维码",delegate{try{using(var dialog=new ConnectionCodeDialog(connectionCode()))dialog.ShowDialog(this);}catch(Exception failure){error.Text=failure.Message;}},false);own.Width=162;alternatives.Controls.Add(own);}
+            },false);DialogLayout.StyleSecondary(image);image.Dock=DockStyle.Fill;image.Margin=new Padding(0,0,connectionCode==null?0:6,0);alternatives.Controls.Add(image,0,0);
+            if(connectionCode!=null){Button own=Theme.Button("我的连接二维码",delegate{try{using(var dialog=new ConnectionCodeDialog(connectionCode()))dialog.ShowDialog(this);}catch(Exception failure){error.Text=failure.Message;}},false);DialogLayout.StyleSecondary(own);own.Dock=DockStyle.Fill;own.Margin=new Padding(6,0,0,0);alternatives.Controls.Add(own,1,0);}
+            body.Controls.Add(error);error.BringToFront();
+            error.TextChanged+=delegate {
+                int height=String.IsNullOrEmpty(error.Text)?0:TextRenderer.MeasureText(error.Text,error.Font,new Size(Math.Max(1,body.ClientSize.Width-body.Padding.Horizontal-2),Int32.MaxValue),TextFormatFlags.WordBreak).Height+(int)(8*DeviceDpi/96F);
+                int difference=height-error.Height;error.Height=height;ClientSize=new Size(ClientSize.Width,ClientSize.Height+difference);
+            };
             Button add = Theme.Button("添加", delegate { try { if(address.Text.StartsWith("feiq://",StringComparison.Ordinal)){ConnectionString=PairingCode.Parse(address.Text).ToString();}else Endpoint = Parse(address.Text, port); DialogResult = DialogResult.OK; } catch (Exception e) { error.Text = e.Message; address.Focus(); } }, true);
             Button cancel=Theme.Button("取消",delegate {DialogResult=DialogResult.Cancel;},false);DialogLayout.Actions(this,add,cancel);Shown+=delegate {address.Focus();};
         }

@@ -3,6 +3,10 @@ package org.feiqlight.android;
 import android.database.Cursor;
 import android.database.DatabaseUtils;
 import android.database.sqlite.SQLiteDatabase;
+import android.content.Context;
+import android.util.JsonReader;
+import android.util.JsonWriter;
+import android.util.JsonToken;
 import org.json.*;
 import org.feiqlight.android.core.*;
 import java.io.*;
@@ -11,6 +15,124 @@ import java.util.*;
 
 final class HistoryArchive {
     private HistoryArchive(){}
+    static void writeStream(ChatStore store,OutputStream output)throws IOException {
+        JsonWriter writer=new JsonWriter(new OutputStreamWriter(output,StandardCharsets.UTF_8));
+        writer.beginObject().name("format").value(1).name("contacts").beginArray();
+        for(ChatStore.Conversation item:store.backupConversations()) {
+            LanNode.Peer peer=item.peer;writer.beginObject();
+            writer.name("id").value(peer.id()).name("name").value(peer.name).name("note").value(item.note).name("avatar").value(peer.avatar)
+                .name("deviceId").value(peer.deviceId).name("endpoint").value(peer.endpoint.getAddress().getHostAddress()+":"+peer.endpoint.getPort())
+                .name("login").value(peer.login).name("host").value(peer.host).name("group").value(peer.group).name("messages").beginArray();
+            try(Cursor rows=store.getReadableDatabase().rawQuery("SELECT packet,outgoing,time,text,files,reply_packet,reply_outgoing,reply_sender,reply_preview FROM messages WHERE peer=? ORDER BY time,id",new String[]{peer.id()})) {
+                while(rows.moveToNext()) {
+                    writer.beginObject().name("packet").value(rows.getLong(0)).name("outgoing").value(rows.getInt(1)!=0).name("time").value(rows.getLong(2))
+                        .name("text").value(rows.getString(3)).name("sender").value(rows.getInt(1)!=0?"我":peer.name).name("files").beginArray();
+                    for(Protocol.Attachment file:Protocol.parseStoredFiles(rows.getString(4)))writer.beginObject().name("id").value(file.id).name("name").value(file.name).name("size").value(file.size).endObject();
+                    writer.endArray().name("replyPacket").value(rows.getLong(5)).name("replyOutgoing").value(rows.getInt(6)!=0).name("replySender").value(rows.getString(7)).name("replyPreview").value(rows.getString(8)).endObject();
+                }
+            }
+            writer.endArray().endObject();
+        }
+        writer.endArray().endObject();writer.flush();
+    }
+    static final class Backup implements Closeable {
+        final File path;final SQLiteDatabase database;final JSONArray contacts=new JSONArray();
+        Backup(Context context)throws IOException {
+            path=File.createTempFile("history-import-",".db",context.getCacheDir());database=SQLiteDatabase.openOrCreateDatabase(path,null);
+            database.execSQL("CREATE TABLE contacts (position INTEGER PRIMARY KEY,id TEXT UNIQUE,metadata TEXT,count INTEGER)");
+            database.execSQL("CREATE TABLE entries (contact INTEGER,packet INTEGER,outgoing INTEGER,entry TEXT,PRIMARY KEY(contact,packet,outgoing))");
+        }
+        public void close(){database.close();SQLiteDatabase.deleteDatabase(path);}
+    }
+    static Backup readStream(Context context,InputStream encrypted)throws IOException {
+        Backup backup=new Backup(context);boolean complete=false;backup.database.beginTransaction();
+        try {
+        try(InputStream raw=encrypted;InputStream plain=HistoryCipher.decodeStream(raw);JsonReader reader=new JsonReader(new InputStreamReader(plain,StandardCharsets.UTF_8))) {
+            int format=0,index=0;boolean contactsRead=false;reader.beginObject();
+            while(reader.hasNext()) {
+                String name=reader.nextName();
+                if(name.equals("format"))format=reader.nextInt();
+                else if(name.equals("contacts")) {
+                    if(contactsRead)throw new IOException("备份联系人字段重复");contactsRead=true;reader.beginArray();
+                    while(reader.hasNext()) {
+                        if(index>=2000)throw new IOException("单份备份最多 2000 个联系人");JSONObject metadata=new JSONObject();int count=0;boolean messagesRead=false;
+                        reader.beginObject();
+                        while(reader.hasNext()) {
+                            String field=reader.nextName();
+                            if(field.equals("messages")) {
+                                if(messagesRead)throw new IOException("备份消息字段重复");messagesRead=true;reader.beginArray();
+                                while(reader.hasNext()) {
+                                    JSONObject entry=(JSONObject)readValue(reader,0);
+                                    JSONObject single=new JSONObject().put("id","validation").put("messages",new JSONArray().put(entry));
+                                    validate(new JSONObject().put("format",1).put("contacts",new JSONArray().put(single)));
+                                    backup.database.execSQL("INSERT INTO entries VALUES(?,?,?,?)",new Object[]{index,entry.getLong("packet"),entry.getBoolean("outgoing")?1:0,entry.toString()});count++;
+                                }
+                                reader.endArray();
+                            }else metadata.put(field,readValue(reader,0));
+                        }
+                        reader.endObject();if(!messagesRead)throw new IOException("备份缺少消息列表");metadata.put("messages",new JSONArray());
+                        validate(new JSONObject().put("format",1).put("contacts",new JSONArray().put(metadata)));
+                        backup.database.execSQL("INSERT INTO contacts VALUES(?,?,?,?)",new Object[]{index,metadata.getString("id"),metadata.toString(),count});
+                        metadata.put("messageCount",count);backup.contacts.put(metadata);index++;
+                    }
+                    reader.endArray();
+                }else throw new IOException("备份包含未知顶层字段");
+            }
+            reader.endObject();if(format!=1||!contactsRead||reader.peek()!=JsonToken.END_DOCUMENT)throw new IOException("备份格式无效");
+        }
+            backup.database.setTransactionSuccessful();complete=true;return backup;
+        }catch(JSONException|RuntimeException error){throw new IOException("备份内容无效，原记录未更改",error);}
+        finally{backup.database.endTransaction();if(!complete)backup.close();}
+    }
+    private static Object readValue(JsonReader reader,int depth)throws IOException,JSONException {
+        if(depth>8)throw new IOException("备份嵌套层级过深");
+        switch(reader.peek()) {
+            case BEGIN_OBJECT:
+                JSONObject object=new JSONObject();reader.beginObject();int fields=0;
+                while(reader.hasNext()){String key=reader.nextName();if(++fields>32||object.has(key))throw new IOException("备份字段无效或重复");object.put(key,readValue(reader,depth+1));}reader.endObject();return object;
+            case BEGIN_ARRAY:
+                JSONArray array=new JSONArray();reader.beginArray();while(reader.hasNext()){if(array.length()>=20)throw new IOException("备份附件超过限制");array.put(readValue(reader,depth+1));}reader.endArray();return array;
+            case STRING:
+                String text=reader.nextString();if(text.length()>MessageText.INPUT_LIMIT)throw new IOException("备份单字段过长");return text;
+            case NUMBER:return reader.nextLong();
+            case BOOLEAN:return reader.nextBoolean();
+            case NULL:reader.nextNull();return JSONObject.NULL;
+            default:throw new IOException("备份JSON字段无效");
+        }
+    }
+    static int importSelected(ChatStore store,Backup backup,Set<String> selected)throws IOException {
+        return importSelected(store,backup,selected,()->true);
+    }
+    static int importSelected(ChatStore store,Backup backup,Set<String> selected,java.util.function.BooleanSupplier active)throws IOException {
+        SQLiteDatabase target=store.getWritableDatabase();target.beginTransaction();int added=0;boolean any=false;
+        try(Cursor contacts=backup.database.rawQuery("SELECT position,metadata FROM contacts WHERE count>0 ORDER BY position",null)) {
+            while(contacts.moveToNext()) {
+                if(!active.getAsBoolean())throw new IOException("服务已停止，导入已取消");
+                JSONObject contact=new JSONObject(contacts.getString(1));String id=contact.getString("id");if(!selected.contains(id))continue;any=true;
+                LanNode.Peer peer=store.findPeer(id);
+                if(peer==null){java.net.InetSocketAddress endpoint;try{endpoint=LanNode.endpoint(string(contact,"endpoint"));}catch(IOException|IllegalArgumentException invalid){endpoint=LanNode.endpoint("127.0.0.1:2425");}
+                    peer=new LanNode.Peer(endpoint,string(contact,"login"),string(contact,"host"),string(contact,"name"),string(contact,"group"));peer.conversationId=id;peer.deviceId=Protocol.normalizeDeviceId(string(contact,"deviceId"));peer.avatar=Protocol.normalizeAvatar(string(contact,"avatar"));store.peer(peer);store.edit(id,string(contact,"note"),false);
+                }
+                try(Cursor entries=backup.database.rawQuery("SELECT entry FROM entries WHERE contact=? ORDER BY rowid",new String[]{Integer.toString(contacts.getInt(0))});
+                    android.database.sqlite.SQLiteStatement insert=target.compileStatement("INSERT OR IGNORE INTO messages(peer,packet,outgoing,time,text,state,files,local_files,reply_packet,reply_outgoing,reply_sender,reply_preview) SELECT ?,?,?,?,?,'已导入记录',?,'[]',?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM deleted_messages WHERE peer=? AND packet=? AND outgoing=?)")) {
+                    while(entries.moveToNext()) {
+                        if(!active.getAsBoolean())throw new IOException("服务已停止，导入已取消");
+                        JSONObject entry=new JSONObject(entries.getString(0));long packet=entry.getLong("packet");boolean outgoing=entry.getBoolean("outgoing");List<Protocol.Attachment> files=new ArrayList<>();JSONArray attached=entry.getJSONArray("files");
+                        for(int f=0;f<attached.length();f++){JSONObject file=attached.getJSONObject(f);files.add(new Protocol.Attachment(file.getInt("id"),file.getString("name"),file.getLong("size"),0));}
+                        insert.clearBindings();insert.bindString(1,id);insert.bindLong(2,packet);insert.bindLong(3,outgoing?1:0);insert.bindLong(4,entry.getLong("time"));insert.bindString(5,entry.getString("text"));insert.bindString(6,Protocol.files(files));
+                        insert.bindLong(7,entry.optLong("replyPacket"));insert.bindLong(8,entry.optBoolean("replyOutgoing")?1:0);insert.bindString(9,string(entry,"replySender"));insert.bindString(10,string(entry,"replyPreview"));insert.bindString(11,id);insert.bindLong(12,packet);insert.bindLong(13,outgoing?1:0);
+                        if(insert.executeInsert()<0)continue;added++;
+                        for(Protocol.Attachment file:files)store.transfer(ChatService.fileKey(id,packet,file.id,outgoing),id,packet,0,"已导入记录");
+                    }
+                }
+                try(Cursor last=target.rawQuery("SELECT text,files,time FROM messages WHERE peer=? ORDER BY time DESC,id DESC LIMIT 1",new String[]{id})) {
+                    if(last.moveToFirst()){String preview=last.getString(0);List<Protocol.Attachment> files=Protocol.parseStoredFiles(last.getString(1));if(preview.isEmpty()&&!files.isEmpty())preview="[文件] "+files.get(0).name;target.execSQL("UPDATE peers SET preview=?,time=? WHERE id=?",new Object[]{MessageText.normalizeLineBreaks(preview).replace('\n',' '),last.getLong(2),id});}
+                }
+            }
+            if(!any)throw new IOException("所选联系人没有可导入的聊天记录");if(!active.getAsBoolean())throw new IOException("服务已停止，导入已取消");target.setTransactionSuccessful();return added;
+        }catch(JSONException|RuntimeException error){throw new IOException("导入未完成，原记录已回滚",error);}
+        finally{target.endTransaction();}
+    }
     static String string(JSONObject object,String key){return object.isNull(key)?"":object.optString(key,"");}
     static JSONObject contact(ChatStore.Conversation item)throws JSONException {
         LanNode.Peer peer=item.peer;
@@ -45,7 +167,7 @@ final class HistoryArchive {
     static byte[] encode(JSONObject bundle)throws IOException {return HistoryCipher.encode(validate(bundle).toString().getBytes(StandardCharsets.UTF_8));}
     static JSONArray contactsWithMessages(JSONArray contacts)throws JSONException {
         JSONArray result=new JSONArray();
-        for(int i=0;i<contacts.length();i++){JSONObject contact=contacts.getJSONObject(i);if(contact.getJSONArray("messages").length()>0)result.put(contact);}
+        for(int i=0;i<contacts.length();i++){JSONObject contact=contacts.getJSONObject(i);if(contact.optLong("messageCount",contact.getJSONArray("messages").length())>0)result.put(contact);}
         return result;
     }
     static JSONObject export(ChatStore store,Set<String> selected)throws IOException {

@@ -225,7 +225,7 @@ public final class RemoteReuseTest {
             finally{peer.releaseScreen.countDown();caller.shutdownNow();}
         }
     }
-    @Test public void idleSlotsCountAgainstNodeLimit8AndNetworkGenerationCannotReuseThem()throws Exception{
+    @Test public void idleSlotsCountAgainstToolLimit12AndNetworkGenerationCannotReuseThem()throws Exception{
         File root=temporary.newFolder();
         LanNode.Listener listener=new LanNode.Listener(){public void peersChanged(){}public void error(String text){}public void message(LanNode.Peer peer,LanNode.Message message,boolean update){}};
         try(Peer peer=new Peer(root);LanNode node=new LanNode(org.feiqlight.android.TestPorts.chat(),true,"pool-node","host","pool-node","",listener)){
@@ -234,7 +234,7 @@ public final class RemoteReuseTest {
             try(ToolsGateway gateway=new ToolsGateway(peer.client,target,peer.port(),null,node)){
                 String url=gateway.url(),cookie=login(url);assertEquals(200,screen(url,cookie).code);assertEquals(200,input(url,cookie,peer.token).code);
                 java.lang.reflect.Field field=LanNode.class.getDeclaredField("connections");field.setAccessible(true);Set<?> connections=(Set<?>)field.get(node);assertEquals(2,connections.size());List<Socket> extra=new ArrayList<>();
-                try{for(int i=0;i<6;i++)extra.add(node.connectPeer(target,peer.port()));try(Socket ignored=node.connectPeer(target,peer.port())){fail("复用绕过节点上限 8");}catch(IOException expected){}assertEquals(8,connections.size());}
+                try{for(int i=0;i<10;i++)extra.add(node.connectPeer(target,peer.port()));try(Socket ignored=node.connectPeer(target,peer.port())){fail("复用绕过工具上限 12");}catch(IOException expected){}assertEquals(12,connections.size());}
                 finally{for(Socket raw:extra){raw.close();node.releaseConnection(raw);}}
                 java.lang.reflect.Method reset=LanNode.class.getDeclaredMethod("switchNetwork",Object.class);reset.setAccessible(true);reset.invoke(node,new Object[]{null});int screens=peer.screens.get();assertNotEquals(200,screen(url,cookie).code);assertEquals(screens,peer.screens.get());
                 long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(1);while(!connections.isEmpty()&&System.nanoTime()<until)Thread.sleep(5);assertTrue("切网后旧槽未释放节点额度",connections.isEmpty());

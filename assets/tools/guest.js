@@ -30,13 +30,13 @@
     if (/^(apk|exe|msi|dmg|deb|rpm)$/.test(ext)) return 'app';
     return 'other';
   };
-  async function api(path, method = 'GET', body, signal) {
+  async function api(path, method = 'GET', body, signal, timeout = 20000) {
     const headers = { 'X-FQ-Guest': token };
     if (body && !(body instanceof Blob)) { headers['Content-Type'] = 'application/json'; body = JSON.stringify(body); }
     const controller = new AbortController();
     const abort = () => controller.abort();
     if (signal) { if (signal.aborted) controller.abort(); else signal.addEventListener('abort', abort, { once: true }); }
-    const timer = setTimeout(() => controller.abort(), 20000);
+    const timer = setTimeout(() => controller.abort(), timeout);
     try {
       const response = await fetch(path, { method, headers, body, signal: controller.signal, cache: 'no-store', redirect: 'error' });
       const data = await response.json();
@@ -356,7 +356,23 @@
         task.view.meta.textContent = pct + '% · ' + size(task.offset) + ' / ' + size(task.file.size) + ' · ' + size(rate) + '/s';
       }
       if (task.state !== 'sending') return;
-      task.view.meta.textContent = '正在校验保存…'; const saved = await api('/api/finish?id=' + task.id, 'POST', undefined, task.controller.signal);
+      task.view.meta.textContent = '对方正在保存文件…';
+      let saved;
+      try {
+        const timeout = Math.max(60000, Math.min(600000, 30000 + task.file.size / 262144 * 1000));
+        saved = await api('/api/finish?id=' + task.id, 'POST', undefined, task.controller.signal, timeout);
+      } catch (failure) {
+        if (task.controller.signal.aborted || ended) throw failure;
+        let state = await api('/api/upload-status?id=' + task.id, 'GET', undefined, task.controller.signal);
+        while (state.saving && task.state === 'sending' && !ended) {
+          task.view.meta.textContent = '对方正在保存文件…';
+          await new Promise(resolve => setTimeout(resolve, 1000));
+          if (task.state !== 'sending' || ended) return;
+          state = await api('/api/upload-status?id=' + task.id, 'GET', undefined, task.controller.signal);
+        }
+        if (!state.complete) throw failure;
+        saved = state;
+      }
       if(task.state!=='sending')return;
       task.state = 'done'; task.bar.value = task.file.size || 1; task.bar.classList.add('done'); task.view.meta.className = 'meta done'; task.view.meta.textContent = size(task.file.size) + ' · 对方已保存' + (saved.warning?' · '+saved.warning:''); task.cancel.hidden = true;
     } catch (e) {

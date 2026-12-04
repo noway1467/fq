@@ -21,6 +21,7 @@ namespace FeiqLight
         }
         private string[] HistoryFiles() {
             return Directory.GetFiles(HistoryRoot,"history-*.jsonl").Concat(Directory.GetFiles(HistoryRoot,"history-*.draft.txt"))
+                .Concat(Directory.GetFiles(HistoryRoot,"history-*.prepare-*.json"))
                 .Concat(File.Exists(Path.Combine(HistoryRoot,"history-contacts.json"))?new[]{Path.Combine(HistoryRoot,"history-contacts.json")}:new string[0]).ToArray();
         }
         private string CopyHistoryDirectory(string parent) {
@@ -38,7 +39,7 @@ namespace FeiqLight
         private void SwitchHistoryDirectory(string destination) {
             if(BeforeHistorySwitch!=null)BeforeHistorySwitch(destination);
             SecureIdentity.AtomicBytes(Path.Combine(Root,"history-location.json"),Encoding.UTF8.GetBytes(json.Serialize(destination)));
-            HistoryRoot=destination;largeHistories.Clear();deletedRecords.Clear();deletedAttachments.Clear();incomingPackets.Clear();compactionAppends.Clear();compactionChecked.Clear();
+            HistoryRoot=destination;largeHistories.Clear();deletedRecords.Clear();deletedAttachments.Clear();incomingPackets.Clear();compactionAppends.Clear();compactionChecked.Clear();replyTargets.Clear();replyRevision++;
         }
         internal string MigrateHistory(string parent) {
             lock(gate) {

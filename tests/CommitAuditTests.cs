@@ -88,6 +88,7 @@ namespace FeiqLight.Tests
             object item = pending.Items.Cast<object>().Single(value => (long)Field(value, "Packet") == packet && ((Attachment)Field(value, "File")).Id == fileId);
             // 夹具关闭自动接收；复用用户「接收」操作的手动排队，不伪装成普通自动项。
             chat.QueueTask((ChatRecord)Field(item,"Record"),fileId);
+            ((MainForm)Field(chat,"main")).ReceiveAutomatically();
             var finished=(TaskCompletionSource<bool>)Field(item,"Finished");
             Check(finished!=null,"显式排队没有启动接收任务");return finished.Task;
         }
@@ -351,10 +352,12 @@ namespace FeiqLight.Tests
                 var store=new LocalStore(Path.Combine(root,"history-source"));var first=new Peer{DeviceId=new string('1',32),Endpoint=new IPEndPoint(IPAddress.Loopback,2425),Login="first",Nickname="中文 English 😀",Avatar="builtin:5"};var second=new Peer{DeviceId=new string('2',32),Endpoint=new IPEndPoint(IPAddress.Loopback,2426),Login="second",Nickname="另一联系人"};
                 string repeated=String.Concat(Enumerable.Repeat("聊天记录 中文 English 😀\n",100));
                 store.Append(new ChatRecord{PeerId=first.Id,Packet=101,Time=DateTime.Now,Text=repeated,Sender="甲",State="已收到"});store.Append(new ChatRecord{PeerId=second.Id,Packet=202,Time=DateTime.Now,Text="另一会话",Sender="乙",State="已收到"});store.SaveDraft(first.Id,"未发送草稿");
+                string draftId=Guid.NewGuid().ToString("N");store.SavePreparationDraft(first.Id,draftId,new ChatRecord{PeerId=first.Id,Text="待发配文",LocalFiles=new[]{Path.Combine(root,"source.bin")}});
                 string original=store.HistoryRoot;store.BeforeHistorySwitch=path=>{throw new IOException("注入切换失败");};bool rejectedMigration=false;try{store.MigrateHistory(Path.Combine(root,"history-failed"));}catch(IOException){rejectedMigration=true;}
                 Check(rejectedMigration&&store.HistoryRoot==original&&new LocalStore(store.Root).History(first.Id,10).Count==1,"失败迁移改了生效目录或损失记录");store.BeforeHistorySwitch=null;
                 string next=store.MigrateHistory(Path.Combine(root,"history-moved"));store.Append(new ChatRecord{PeerId=first.Id,Packet=102,Time=DateTime.Now,Text="迁移后新记录",State="已收到"});
                 var reopened=new LocalStore(store.Root);Check(reopened.HistoryRoot==next&&reopened.History(first.Id,10).Count==2&&reopened.LoadDraft(first.Id)=="未发送草稿"&&Directory.GetFiles(original,"history-*.jsonl").Length==2,"迁移丢失新记录、草稿或原副本");
+                Check(reopened.LoadPreparationDrafts(first.Id)[draftId].Text=="待发配文","迁移丢失未发送附件配文");reopened.SavePreparationDraft(first.Id,draftId,null);Check(reopened.LoadPreparationDrafts(first.Id).Count==0,"提交未清理准备草稿");
                 HistoryBackup.Bundle bundle=store.ExportHistory(new[]{first,second});byte[] encoded=HistoryBackup.Encode(bundle);Check(encoded.Length<Encoding.UTF8.GetByteCount(repeated)&&!Encoding.UTF8.GetString(encoded).Contains("English"),"备份未压缩或泄露正文");
                 Check(!encoded.SequenceEqual(HistoryBackup.Encode(bundle)),"不同导出复用了随机量");HistoryBackup.Bundle decoded=HistoryBackup.Decode(encoded);Check(decoded.contacts.Length==2&&decoded.contacts[0].messages.Length==2,"加解密丢记录");
                 byte[] damaged=(byte[])encoded.Clone();damaged[45]^=1;bool rejectedBackup=false;try{HistoryBackup.Decode(damaged);}catch(IOException){rejectedBackup=true;}Check(rejectedBackup,"损坏备份仍被接受");

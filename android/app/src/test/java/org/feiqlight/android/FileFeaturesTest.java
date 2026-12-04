@@ -270,7 +270,7 @@ public final class FileFeaturesTest {
     private static final int FLAGS=Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
     private static Object field(Object o,String name)throws Exception { Field f=o.getClass().getDeclaredField(name); f.setAccessible(true); return f.get(o); }
     private static void set(Object o,String name,Object value)throws Exception { Field f=o.getClass().getDeclaredField(name); f.setAccessible(true); f.set(o,value); }
-    private static void settle(ChatService s)throws Exception { for(int i=0;i<3;i++) { ((ExecutorService)field(s,"io")).submit(()->{}).get(5,TimeUnit.SECONDS); shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100)); } }
+    private static void settle(ChatService s)throws Exception { for(int i=0;i<3;i++) { ((ExecutorService)field(s,"io")).submit(()->{}).get(5,TimeUnit.SECONDS);s.archive.submit(()->{}).get(5,TimeUnit.SECONDS);shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100)); } }
     private static void waitFor(ChatService s,BooleanSupplier done)throws Exception { long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(8); do { settle(s); if(done.getAsBoolean()) return; Thread.sleep(15); } while(System.nanoTime()<end); assertTrue("异步接收超时",done.getAsBoolean()); }
     private static int port()throws Exception {
         for(int attempt=0;attempt<20;attempt++) {
@@ -291,7 +291,8 @@ public final class FileFeaturesTest {
     public static final class Docs extends DocumentsProvider {
         final Map<String,File> files=new LinkedHashMap<>();final Map<String,String> names=new LinkedHashMap<>(),parents=new LinkedHashMap<>();final Set<String> directories=new HashSet<>();
         int sequence,missingResponse;boolean deny,failOpen,reuse,refuseDelete,corruptRead;CountDownLatch openedGate,releaseGate,queryGate,queryRelease;String blockedQuery;
-        boolean forbidMainQueries;
+        boolean forbidMainQueries,stableMetadata;
+        final java.util.concurrent.atomic.AtomicInteger sizeOnlyQueries=new java.util.concurrent.atomic.AtomicInteger();
         final java.util.concurrent.atomic.AtomicInteger queries=new java.util.concurrent.atomic.AtomicInteger();
         @Override public boolean onCreate() { return true; }
         private void check() { if(deny) throw new SecurityException("授权已撤销"); }
@@ -302,10 +303,12 @@ public final class FileFeaturesTest {
             else if(cols[i].equals(DocumentsContract.Document.COLUMN_MIME_TYPE)) data[i]=id.equals("root")||directories.contains(id)?DocumentsContract.Document.MIME_TYPE_DIR:"text/plain";
             else if(cols[i].equals(DocumentsContract.Document.COLUMN_FLAGS)) data[i]=id.equals("root")||directories.contains(id)?DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE:DocumentsContract.Document.FLAG_SUPPORTS_WRITE;
             else if(cols[i].equals(DocumentsContract.Document.COLUMN_SIZE)) data[i]=files.containsKey(id)?files.get(id).length():0L;
+            else if(cols[i].equals(DocumentsContract.Document.COLUMN_LAST_MODIFIED)&&stableMetadata) data[i]=files.containsKey(id)?files.get(id).lastModified():1L;
         } c.addRow(data); }
         @Override public Cursor queryRoots(String[] p) { return new MatrixCursor(new String[]{DocumentsContract.Root.COLUMN_ROOT_ID}); }
         @Override public Cursor queryDocument(String id,String[] p)throws FileNotFoundException {
             queries.incrementAndGet();
+            if(p!=null&&p.length==1&&DocumentsContract.Document.COLUMN_SIZE.equals(p[0]))sizeOnlyQueries.incrementAndGet();
             if(forbidMainQueries&&Looper.myLooper()==Looper.getMainLooper())throw new AssertionError("SAF 查询阻塞了主线程");
             check();
             if(id.equals(blockedQuery)){queryGate.countDown();try{if(!queryRelease.await(5,TimeUnit.SECONDS))throw new FileNotFoundException("查询超时");}catch(InterruptedException e){Thread.currentThread().interrupt();throw new FileNotFoundException("已取消查询");}}
@@ -337,6 +340,56 @@ public final class FileFeaturesTest {
     static Docs provider(Context context) {
         Docs docs=new Docs();ProviderInfo info=new ProviderInfo();info.authority="feiq.documents";info.exported=true;info.grantUriPermissions=true;info.readPermission=info.writePermission="android.permission.MANAGE_DOCUMENTS";docs.attachInfo(context,info);ShadowContentResolver.registerProviderInternal(info.authority,docs);
         android.content.pm.ResolveInfo resolved=new android.content.pm.ResolveInfo();resolved.providerInfo=info;shadowOf(context.getPackageManager()).addResolveInfoForIntent(new Intent(DocumentsContract.PROVIDER_INTERFACE),resolved);return docs;
+    }
+    @Test public void retryRejectsReplacedDocumentWithSameSizeAndModifiedTime()throws Exception {
+        Context context=RuntimeEnvironment.getApplication();Docs docs=provider(context);docs.stableMetadata=true;
+        context.getContentResolver().takePersistableUriPermission(TREE,Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        String id=docs.createDocument("root","application/octet-stream","source.bin");File original=docs.files.get(id);Files.write(original.toPath(),new byte[]{1,2,3,4});assertTrue(original.setLastModified(2000000));
+        Uri uri=DocumentsContract.buildDocumentUriUsingTree(TREE,id);
+        SharedFiles.FileStat stat=descriptor->{File current=docs.files.get(id);long time=current.lastModified()/1000;return new android.system.StructStat(1,current.getAbsolutePath().hashCode(),android.system.OsConstants.S_IFREG,1,0,0,0,current.length(),time,time,time,4096,1);};
+        DocumentSource source=new DocumentSource(context,uri,TREE,stat);assertTrue(source.verifiedUnchanged());
+        java.util.concurrent.BlockingQueue<LanNode.Message> received=new java.util.concurrent.LinkedBlockingQueue<>(),updates=new java.util.concurrent.LinkedBlockingQueue<>();
+        LanNode.Listener first=new LanNode.Listener(){public void peersChanged(){}public void error(String text){}public void message(LanNode.Peer peer,LanNode.Message message,boolean update){if(update)updates.add(message);}};
+        LanNode.Listener second=new LanNode.Listener(){public void peersChanged(){}public void error(String text){}public void message(LanNode.Peer peer,LanNode.Message message,boolean update){if(!update)received.add(message);}};
+        try(LanNode a=new LanNode(port(),true,"document-retry-a","host","A","",first);LanNode b=new LanNode(port(),true,"document-retry-b","host","B","",second)) {
+            TlsFilePeer.enable(a);TlsFilePeer.enable(b);a.setSourceResolver(key->new DocumentSource(context,Uri.parse(key),TREE,stat));a.start();b.start();a.probe(LanNode.endpoint("127.0.0.1:"+b.port()));
+            long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);while((a.peers().size()!=1||b.peers().size()!=1)&&System.nanoTime()<end)Thread.sleep(5);assertEquals(1,a.peers().size());LanNode.Peer peer=a.peers().get(0);a.verifyPeer(peer);
+            LanNode.Message sent=a.sendSources(peer,Collections.singletonList(source));assertNotNull(received.poll(3,TimeUnit.SECONDS));assertNotNull(updates.poll(3,TimeUnit.SECONDS));
+            File replacement=File.createTempFile("replacement-",".bin",context.getCacheDir());Files.write(replacement.toPath(),new byte[]{9,8,7,6});assertTrue(replacement.setLastModified(original.lastModified()));docs.files.put(id,replacement);
+            assertTrue("新构造的来源只能核验新文件自身",new DocumentSource(context,uri,TREE,stat).verifiedUnchanged());
+            sent.state="未确认送达";assertThrows(IOException.class,()->a.retryMessage(peer,sent));assertThrows(IOException.class,source::verifiedUnchanged);
+        }
+    }
+    @Test public void folderUsesStableGrantedSourcesAndGuestAllowsTwelveHundred()throws Exception {
+        Context context=RuntimeEnvironment.getApplication();Docs docs=provider(context);docs.stableMetadata=true;
+        context.getSharedPreferences("settings",0).edit().putBoolean("auto_connect",false).putBoolean("connection_enabled",false).putBoolean(ReceivedStorage.AUTO,false).commit();
+        context.getContentResolver().takePersistableUriPermission(TREE,Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        for(int i=0;i<1200;i++)docs.createDocument("root","text/plain","item-"+i+".txt");
+        List<SendFiles.Entry> entries=SendFiles.folder(context,TREE,StoreZipWriter.MAX_ENTRIES,new LanNode.Transfer());assertEquals(1200,entries.size());assertEquals(0,entries.get(0).size);
+        List<LanNode.Source> sources=new ArrayList<>();Map<String,String> relatives=new HashMap<>();for(SendFiles.Entry entry:entries){sources.add(new DocumentSource(context,entry.uri,TREE,entry.relative));relatives.put(entry.uri.toString(),entry.relative);}
+        try(GuestTransfer guest=new GuestTransfer(context,sources,relatives,false,true,null)){assertTrue(guest.active());}
+        List<LanNode.Source> excessive=new ArrayList<>();for(int i=0;i<5001;i++)excessive.add(sources.get(0));assertThrows(IOException.class,()->new GuestTransfer(context,excessive,false,true));
+        ServiceController<ChatService> guestController=Robolectric.buildService(ChatService.class).create();ChatService guestService=guestController.get();
+        LanNode.Listener guestQuiet=new LanNode.Listener(){public void peersChanged(){}public void error(String text){}public void message(LanNode.Peer peer,LanNode.Message message,boolean update){}};
+        try(LanNode node=new LanNode(port(),true,"guest-folder","host","本机","",guestQuiet)) {
+            settle(guestService);node.start();guestService.node=node;java.util.concurrent.atomic.AtomicInteger selected=new java.util.concurrent.atomic.AtomicInteger();
+            guestService.guestFactory=(items,paths,upload,route,text)->{selected.set(items.size());return new GuestTransfer(guestService,items,paths,upload,true,null,text);};
+            List<Boolean> result=new CopyOnWriteArrayList<>();guestService.startGuest(Collections.singletonList(TREE),false,result::add);waitFor(guestService,()->!result.isEmpty());
+            assertEquals(Collections.singletonList(true),result);assertEquals(1200,selected.get());assertTrue(guestService.guestTransfer().active());guestService.stopGuest();
+        }finally{guestService.node=null;guestController.destroy();}
+        // 本次发送500个文件，接收方只核验邀请，避免把接收保存工作混入来源预检计数。
+        for(String id:new ArrayList<>(docs.files.keySet()).subList(500,1200))docs.deleteDocument(id);
+        ServiceController<ChatService> controller=Robolectric.buildService(ChatService.class).create();ChatService service=controller.get();
+        java.util.concurrent.atomic.AtomicInteger received=new java.util.concurrent.atomic.AtomicInteger();
+        LanNode.Listener quiet=new LanNode.Listener(){public void peersChanged(){}public void error(String text){}public void message(LanNode.Peer peer,LanNode.Message message,boolean update){if(!update)received.addAndGet(message.files.size());}};
+        try(LanNode a=new LanNode(port(),true,"folder-a","host","A","",quiet);LanNode b=new LanNode(port(),true,"folder-b","host","B","",quiet)) {
+            TlsFilePeer.enable(a);TlsFilePeer.enable(b);a.start();b.start();a.probe(LanNode.endpoint("127.0.0.1:"+b.port()));service.node=a;
+            waitFor(service,()->a.peers().size()==1&&b.peers().size()==1);a.verifyPeer(a.peers().get(0));docs.sizeOnlyQueries.set(0);service.sendFolder(a.peers().get(0),TREE);
+            long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(30);while(received.get()<500&&System.nanoTime()<until){settle(service);Thread.sleep(10);}assertEquals(500,received.get());
+            ((ExecutorService)field(service,"transferWorker")).submit(()->{}).get(5,TimeUnit.SECONDS);settle(service);
+            assertEquals(0,docs.sizeOnlyQueries.get());try(java.util.stream.Stream<java.nio.file.Path> files=Files.walk(service.directory("offers").toPath())){assertEquals(0,files.filter(Files::isRegularFile).count());}
+            assertTrue(context.getContentResolver().getPersistedUriPermissions().stream().anyMatch(permission->permission.getUri().equals(TREE)));
+        }finally{service.node=null;controller.destroy();}
     }
     @Test public void directoryGrantPersistsAndSameNamesNeverOverwrite()throws Exception {
         Context c=RuntimeEnvironment.getApplication(); Docs docs=provider(c); ReceivedStorage storage=new ReceivedStorage(c);

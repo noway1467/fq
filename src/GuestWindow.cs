@@ -409,7 +409,7 @@ namespace FeiqLight
             timer.Tick += delegate
             {
                 GuestTransfer current = session;
-                if (current != null && !current.Active) { current.End(GuestTransfer.StopReason.Expired); FinishSession(current); }
+                if (current != null && !current.Active) { EndSession(current,GuestTransfer.StopReason.Expired); }
                 else if (current != null) { SetState(StateText(), false); UpdateActions(); }
             };
             timer.Start();
@@ -1031,8 +1031,14 @@ namespace FeiqLight
         internal void Stop()
         {
             GuestTransfer current=session;
-            if(current!=null){current.End(GuestTransfer.StopReason.Manual);FinishSession(current);}
+            if(current!=null){EndSession(current,GuestTransfer.StopReason.Manual);}
             else {ReloadAddresses();UpdateActions();}
+        }
+        private GuestTransfer ending;
+        private void EndSession(GuestTransfer current,GuestTransfer.StopReason reason) {
+            if(ending==current){FinishSession(current);return;}
+            ending=current;current.RequestEnd(reason);UpdateActions();
+            System.Threading.Tasks.Task.Run(()=>{current.End(reason);main.Ui(()=>FinishSession(current));});
         }
         private void FinishSession(GuestTransfer ended)
         {
@@ -1059,8 +1065,8 @@ namespace FeiqLight
         {
             GuestTransfer current=session;
             if(current==null){main.Ui(()=>{if(!IsDisposed&&!Disposing&&session==null)ReloadAddresses();});return;}
-            current.End(GuestTransfer.StopReason.Network);
-            main.Ui(()=>FinishSession(current));
+            current.RequestEnd(GuestTransfer.StopReason.Network);
+            main.Ui(()=>EndSession(current,GuestTransfer.StopReason.Network));
         }
 
         protected override void OnLoad(EventArgs e)
@@ -1134,7 +1140,7 @@ namespace FeiqLight
                 tips.Dispose();
                 monoFont.Dispose();
                 if(textWindow!=null){textWindow.ClearAndClose();textWindow=null;}
-                if (session != null) { session.Dispose(); session = null; }
+                if (session != null) {GuestTransfer current=session;session=null;current.RequestEnd(GuestTransfer.StopReason.Manual);System.Threading.Tasks.Task.Run(()=>current.Dispose());}
             }
             base.Dispose(disposing);
         }

@@ -10,6 +10,116 @@ import java.util.*;
 import java.util.concurrent.*;
 
 public final class CoreTest {
+    @Test public void reversePushReplacesDirectSlotWhenDataQuotaIsFull()throws Exception {
+        Inbox incoming=new Inbox();ExecutorService worker=Executors.newSingleThreadExecutor();List<Socket> held=new ArrayList<>();
+        try(LanNode a=node(new Inbox(),port(),"reverse-full-a");LanNode b=node(incoming,port(),"reverse-full-b");ServerSocket stalled=new ServerSocket(0,1,InetAddress.getLoopbackAddress())) {
+            a.probe(LanNode.endpoint("127.0.0.1:"+b.port()));LanNode.Peer target=waitPeer(a,"reverse-full-b"),back=waitPeer(b,"reverse-full-a");a.verifyPeer(target);
+            Path root=Files.createTempDirectory("reverse-full");File source=Files.write(root.resolve("source.txt"),"反向满额校验".getBytes(StandardCharsets.UTF_8)).toFile();a.sendMessage(target,"",Collections.singletonList(source));LanNode.Message message=incoming.messages.poll(3,TimeUnit.SECONDS);assertNotNull(message);
+            for(int i=0;i<11;i++){Socket socket=new Socket();assertTrue(b.registerConnection(socket,LanNode.ConnectionClass.DATA,true));held.add(socket);}
+            LanNode.Peer blocked=new LanNode.Peer(new InetSocketAddress(InetAddress.getLoopbackAddress(),stalled.getLocalPort()),back.login,back.host,back.name,back.group);blocked.deviceId=back.deviceId;blocked.fingerprint=back.fingerprint;File saved=root.resolve("saved.txt").toFile();
+            Future<?> receive=worker.submit(()->{try{b.receiveFile(blocked,message.number,message.files.get(0),saved,new LanNode.Transfer(),null);}catch(IOException error){throw new UncheckedIOException(error);}});
+            stalled.setSoTimeout(2000);try(Socket direct=stalled.accept()){a.sessions.scheduleSync(target);receive.get(10,TimeUnit.SECONDS);}
+            assertArrayEquals(Files.readAllBytes(source.toPath()),Files.readAllBytes(saved.toPath()));assertEquals(11,b.dataActive);
+            for(Socket socket:held){socket.close();b.releaseConnection(socket);}held.clear();
+        }finally{for(Socket socket:held)socket.close();worker.shutdownNow();}
+    }
+    @Test public void fiftyColdAddressesDoNotInterruptTwoTrustedPeers()throws Exception {
+        try(LanNode a=node(new Inbox(),port(),"cold-a");LanNode b=node(new Inbox(),port(),"cold-b");LanNode c=node(new Inbox(),port(),"cold-c")) {
+            a.probe(LanNode.endpoint("127.0.0.1:"+b.port()));a.probe(LanNode.endpoint("127.0.0.1:"+c.port()));LanNode.Peer first=waitPeer(a,"cold-b"),second=waitPeer(a,"cold-c");a.verifyPeer(first);a.verifyPeer(second);
+            List<InetSocketAddress> cold=new ArrayList<>();for(int i=2;i<52;i++)cold.add(LanNode.endpoint("127.0.1."+i+":"+a.port()));a.rememberEndpoints(cold);
+            java.util.concurrent.atomic.AtomicInteger attempts=new java.util.concurrent.atomic.AtomicInteger();a.discoveryConnector=(socket,target)->{if(!target.getAddress().equals(InetAddress.getLoopbackAddress())){attempts.incrementAndGet();try{Thread.sleep(1200);}catch(InterruptedException stop){Thread.currentThread().interrupt();}throw new SocketTimeoutException("注入冷地址");}socket.connect(target,1200);};
+            long before=first.lastSeen,beforeOther=second.lastSeen,started=System.nanoTime();a.refresh();
+            while((first.lastSeen<=before||second.lastSeen<=beforeOther)&&System.nanoTime()-started<TimeUnit.SECONDS.toNanos(1))Thread.sleep(5);
+            assertTrue(first.lastSeen>before&&second.lastSeen>beforeOther);
+            while(System.nanoTime()-started<TimeUnit.SECONDS.toNanos(15)){assertTrue("冷地址造成可信设备离线",first.online&&second.online);Thread.sleep(20);}
+            assertTrue(attempts.get()>0&&attempts.get()<=28);System.out.println("METRIC Android cold50_probes_15s="+attempts.get());
+        }
+    }
+    @Test public void retryReusesVerifiedSourceWithoutReadingAndRejectsChangedContent()throws Exception {
+        Inbox first=new Inbox(),second=new Inbox();java.util.concurrent.atomic.AtomicLong read=new java.util.concurrent.atomic.AtomicLong(),modified=new java.util.concurrent.atomic.AtomicLong(1000);
+        byte[] content=new byte[1024*1024];
+        LanNode.Source source=new LanNode.Source(){
+            public String key(){return "fixture:verified";}public String name(){return "verified.bin";}public long size(){return content.length;}public long modified(){return modified.get();}
+            public boolean verifiedUnchanged(){return true;}
+            public InputStream open(long offset){ByteArrayInputStream input=new ByteArrayInputStream(content);input.skip(offset);return new FilterInputStream(input){public int read(byte[] bytes,int start,int count)throws IOException{int n=super.read(bytes,start,count);if(n>0)read.addAndGet(n);return n;}};}
+        };
+        try(LanNode a=new LanNode(port(),true,"hash-a","host","A","",first);LanNode b=node(second,port(),"hash-b")) {
+            TlsFilePeer.enable(a);a.setSourceResolver(key->source);a.start();a.probe(LanNode.endpoint("127.0.0.1:"+b.port()));LanNode.Peer peer=waitPeer(a,"hash-b");waitPeer(b,"hash-a");
+            LanNode.Message sent=a.sendSources(peer,Collections.singletonList(source));assertNotNull(second.messages.poll(3,TimeUnit.SECONDS));assertNotNull(first.updates.poll(3,TimeUnit.SECONDS));
+            sent.state="未确认送达";long before=read.get();a.retryMessage(peer,sent);LanNode.Message update;
+            do{update=first.updates.poll(3,TimeUnit.SECONDS);assertNotNull(update);}while(!"已送达".equals(update.state));
+            assertEquals("同进程重试重读未变来源",before,read.get());
+            modified.incrementAndGet();content[0]=1;sent.state="未确认送达";assertThrows(IOException.class,()->a.retryMessage(peer,sent));assertTrue(read.get()>before);
+        }
+    }
+    @Test public void urgentSyncBypassesBusyProbePoolAndManualProbeBypassesCooldown()throws Exception {
+        Inbox first=new Inbox(),second=new Inbox();CountDownLatch unblock=new CountDownLatch(1),entered=new CountDownLatch(4);
+        try(LanNode a=node(first,port(),"probe-a");LanNode b=node(second,port(),"probe-b")) {
+            a.probe(LanNode.endpoint("127.0.0.1:"+b.port()));LanNode.Peer target=waitPeer(a,"probe-b");waitPeer(b,"probe-a");a.verifyPeer(target);
+            for(int i=0;i<4;i++)a.probeWorkers.execute(()->{entered.countDown();try{unblock.await(5,TimeUnit.SECONDS);}catch(InterruptedException stop){Thread.currentThread().interrupt();}});
+            assertTrue(entered.await(2,TimeUnit.SECONDS));target.online=false;long begin=System.nanoTime();a.sessions.scheduleSync(target);
+            long until=begin+TimeUnit.SECONDS.toNanos(1);while(!target.online&&System.nanoTime()<until)Thread.sleep(5);assertTrue("可信同步被TCP探测占住",target.online);
+            System.out.println("METRIC urgent_sync_ms="+TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-begin));unblock.countDown();
+            java.util.concurrent.atomic.AtomicInteger attempts=new java.util.concurrent.atomic.AtomicInteger();a.discoveryConnector=(socket,endpoint)->{attempts.incrementAndGet();throw new SocketTimeoutException("注入不可达");};
+            InetSocketAddress missing=LanNode.endpoint("127.0.0.1:"+port());
+            java.lang.reflect.Method probe=LanNode.class.getDeclaredMethod("probeTcp",InetSocketAddress.class);probe.setAccessible(true);probe.invoke(a,missing);probe.invoke(a,missing);assertEquals(1,attempts.get());
+            a.probe(missing);until=System.nanoTime()+TimeUnit.SECONDS.toNanos(2);while(attempts.get()<2&&System.nanoTime()<until)Thread.sleep(5);assertEquals("人工探测被退避拦住",2,attempts.get());
+        }finally{unblock.countDown();}
+    }
+    @Test public void fiftyColdEndpointsKeepTwoTrustedPeersOnlineForFifteenSeconds()throws Exception {
+        Inbox first=new Inbox(),second=new Inbox(),third=new Inbox();
+        try(LanNode a=node(first,port(),"cold-a");LanNode b=node(second,port(),"cold-b");LanNode c=node(third,port(),"cold-c")) {
+            a.probe(LanNode.endpoint("127.0.0.1:"+b.port()));a.probe(LanNode.endpoint("127.0.0.1:"+c.port()));LanNode.Peer one=waitPeer(a,"cold-b"),two=waitPeer(a,"cold-c");a.verifyPeer(one);a.verifyPeer(two);
+            java.util.concurrent.atomic.AtomicInteger attempts=new java.util.concurrent.atomic.AtomicInteger();
+            a.discoveryConnector=(socket,target)->{
+                if(!"127.0.0.1".equals(target.getAddress().getHostAddress())){
+                    attempts.incrementAndGet();try{Thread.sleep(1200);}catch(InterruptedException stopped){Thread.currentThread().interrupt();throw new IOException("冷地址测试已停止",stopped);}throw new SocketTimeoutException("注入冷地址不可达");
+                }
+                socket.connect(target,1200);
+            };
+            List<InetSocketAddress> missing=new ArrayList<>();for(int i=2;i<52;i++)missing.add(LanNode.endpoint("127.0.1."+i+":"+a.port()));a.rememberEndpoints(missing);
+            long beforeOne=one.lastSeen,beforeTwo=two.lastSeen,start=System.nanoTime();a.refresh();a.revalidate();
+            long until=start+TimeUnit.SECONDS.toNanos(1);while((one.lastSeen<=beforeOne||two.lastSeen<=beforeTwo)&&System.nanoTime()<until)Thread.sleep(5);
+            assertTrue("冷地址阻塞可信设备同步",one.lastSeen>beforeOne&&two.lastSeen>beforeTwo);
+            while(System.nanoTime()-start<TimeUnit.SECONDS.toNanos(15)){assertTrue("冷地址造成可信设备假离线",one.online&&two.online);Thread.sleep(20);}
+            assertTrue("冷历史地址未限制到两路",attempts.get()>0&&attempts.get()<=28);System.out.println("METRIC Android cold50_probes_15s="+attempts.get());
+        }
+    }
+    @Test public void dataSaturationKeepsMessagesAndLocalCapacityDoesNotSpendAttempts()throws Exception {
+        Inbox first=new Inbox(),second=new Inbox();
+        try(LanNode a=new LanNode(port(),true,"quota-a","host","A","",first);LanNode b=new LanNode(port(),true,"quota-b","host","B","",second)) {
+            TlsFilePeer.enable(a);TlsFilePeer.enable(b);a.start();b.start();a.probe(LanNode.endpoint("127.0.0.1:"+b.port()));
+            LanNode.Peer target=waitPeer(a,"quota-b");waitPeer(b,"quota-a");a.verifyPeer(target);
+            List<Socket> data=new ArrayList<>(),controls=new ArrayList<>();
+            try {
+                for(LanNode node:new LanNode[]{a,b})for(int i=0;i<12;i++){Socket socket=new Socket();assertTrue(node.registerConnection(socket,LanNode.ConnectionClass.DATA,true));data.add(socket);}
+                LanNode.Message text=a.sendMessage(target,"文件额度满时仍能聊天",Collections.emptyList());
+                assertNotNull(second.messages.poll(2,TimeUnit.SECONDS));assertEquals(text.number,first.updates.poll(2,TimeUnit.SECONDS).number);
+                for(LanNode node:new LanNode[]{a,b}) {
+                    LanNode.Peer peer=node==a?target:waitPeer(b,"quota-a");
+                    long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);boolean held=false;
+                    while(!held&&System.nanoTime()<until){synchronized(node.gate){held=node.activeSyncPeers.add(peer.deviceId);}if(!held)Thread.sleep(5);}
+                    assertTrue("未隔离反向同步测试通道",held);
+                }
+                long quiet=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);
+                while(a.controlActive>0&&System.nanoTime()<quiet)Thread.sleep(5);
+                for(int i=0;i<16;i++){Socket socket=new Socket();if(a.registerConnection(socket,LanNode.ConnectionClass.CONTROL,true))controls.add(socket);else socket.close();}
+                a.sendMessage(target,"额度恢复后发送",Collections.emptyList());Thread.sleep(250);
+                synchronized(a.gate){assertEquals(1,a.pending.size());assertEquals(0,a.pending.values().iterator().next().attempts);}
+                for(Socket socket:controls){socket.close();a.releaseConnection(socket);}controls.clear();
+                assertNotNull(second.messages.poll(3,TimeUnit.SECONDS));first.updates.poll(3,TimeUnit.SECONDS);
+                for(int i=0;i<50;i++)a.sendMessage(target,"批量消息 "+i,Collections.emptyList());
+                Set<Long> numbers=new HashSet<>();for(int i=0;i<50;i++){LanNode.Message message=second.messages.poll(3,TimeUnit.SECONDS);assertNotNull(message);numbers.add(message.number);}
+                assertEquals(50,numbers.size());
+                for(int i=0;i<50;i++)assertNotNull(first.updates.poll(3,TimeUnit.SECONDS));
+                synchronized(a.gate){assertEquals(0,a.pending.size());}
+            }finally{
+                for(Socket socket:controls){socket.close();a.releaseConnection(socket);}
+                for(int i=0;i<data.size();i++){data.get(i).close();(i<12?a:b).releaseConnection(data.get(i));}
+            }
+            a.close();b.close();assertEquals(0,a.controlActive+a.dataActive+a.toolActive);assertEquals(0,b.controlActive+b.dataActive+b.toolActive);
+        }
+    }
     @Test public void completionSnapshotOnlyClearsCoveredJournal()throws Exception {
         Path root=Files.createTempDirectory("fq-coverage");File saved=root.resolve("transfer-offers.dat").toFile();Path journal=root.resolve("transfer-offer-completions.log");
         try{Files.write(journal,new byte[]{1,10});long covered=Files.size(journal);Files.write(journal,new byte[]{2,10},StandardOpenOption.APPEND);

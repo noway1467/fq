@@ -31,7 +31,7 @@ namespace FeiqLight
         [DllImport("kernel32.dll", SetLastError=true)]
         [return:MarshalAs(UnmanagedType.Bool)]
         private static extern bool GetFileInformationByHandle(SafeFileHandle file,out HandleInfo info);
-        private sealed class Upload { internal string Id,Name,Partial,Saved,Relative; internal long Size,Offset; internal bool Canceled; }
+        private sealed class Upload { internal string Id,Name,Partial,Saved,Relative; internal long Size,Offset,Flushed,Touched; internal bool Canceled; internal FileStream Output; }
         internal sealed class TextEntry
         {
             internal readonly int Sequence;
@@ -47,6 +47,7 @@ namespace FeiqLight
         private readonly object gate=new object();
         private readonly ToolsHttp http;
         private readonly Timer expiry;
+        private readonly Timer uploadIdle;
         private readonly System.Diagnostics.Stopwatch lifetime = System.Diagnostics.Stopwatch.StartNew();
         private readonly long lifetimeMilliseconds;
         private readonly string destination;
@@ -62,15 +63,17 @@ namespace FeiqLight
         internal const int TextIntervalMilliseconds=250;
         private long reserved;
         private int activeUploads;
+        private int openUploads;
         private bool archiveBusy;
         private FileStream archiveInput;
         private volatile bool closed;
+        private volatile bool stopping;
         internal const long UploadQuota=100L*1024*1024*1024;
         internal const int UploadFileLimit=1000, UploadTaskLimit=4096;
         internal readonly string Token;
         internal readonly DateTime Until;
         internal int Port { get { return http.Port; } }
-        internal long RemainingMilliseconds { get { return closed ? 0 : Math.Max(0, lifetimeMilliseconds - lifetime.ElapsedMilliseconds); } }
+        internal long RemainingMilliseconds { get { return closed||stopping ? 0 : Math.Max(0, lifetimeMilliseconds - lifetime.ElapsedMilliseconds); } }
         internal bool Active { get { bool active=RemainingMilliseconds>0;if(!active)ClearTexts();return active; } }
         internal string[] SavedFiles { get { lock(gate)return uploads.Values.Where(u=>u.Saved!=null).Select(u=>u.Saved).ToArray(); } }
         internal string CleanupError { get; private set; }
@@ -121,6 +124,11 @@ namespace FeiqLight
             lifetimeMilliseconds=lifetimeMinutes*60000L;lifetime.Restart();
             http=new ToolsHttp(0,loopback,Handle,null,1048576);
             expiry=new Timer(_=>End(StopReason.Expired),null,TimeSpan.FromMinutes(lifetimeMinutes),Timeout.InfiniteTimeSpan);
+            uploadIdle=new Timer(_=>{
+                Upload[] current;lock(gate)current=uploads.Values.ToArray();
+                foreach(Upload upload in current)if(Monitor.TryEnter(upload))try{if(upload.Output!=null&&lifetime.ElapsedMilliseconds-upload.Touched>=5000)CloseUpload(upload,true);}
+                    catch(IOException error){CleanupError="上传缓冲写入失败："+error.Message;}finally{Monitor.Exit(upload);}
+            },null,1000,1000);
         }
         internal string Url(string address) { return "http://"+address+":"+Port+"/#"+Token; }
         private void Check() { if(!Active)throw new ToolsHttp.HttpError(410,"临时传输已结束，请让对方重新开启。","sessionEnded"); }
@@ -194,7 +202,7 @@ namespace FeiqLight
                 if(request.Method=="GET"&&request.Path=="/api/upload-status"){response.Json(new{offset=current.Offset,complete=current.Saved!=null});return;}
                 if(request.Method=="POST"&&request.Path=="/api/cancel") {
                     if(current.Saved!=null)throw new ToolsHttp.HttpError(409,"文件已保存。");
-                    File.Delete(current.Partial);
+                    CloseUpload(current,false);File.Delete(current.Partial);
                     lock(gate){current.Canceled=true;reserved=Math.Max(0,reserved-current.Size);activeUploads--;}
                     response.Json(new{ok=true});return;
                 }
@@ -202,14 +210,18 @@ namespace FeiqLight
                 if(request.Method=="POST"&&request.Path=="/api/chunk") {
                     long offset;if(!Int64.TryParse(request.Parameter("offset"),out offset)||offset!=current.Offset||request.Body.Length==0||request.Body.LongLength>current.Size-current.Offset)throw new ToolsHttp.HttpError(409,"上传位置已变化，请重试。");
                     if(new DriveInfo(Path.GetPathRoot(destination)).AvailableFreeSpace<request.Body.LongLength+16L*1024*1024)throw new ToolsHttp.HttpError(409,"接收设备空间不足。");
-                    using(FileStream output=new FileStream(current.Partial,FileMode.Open,FileAccess.Write,FileShare.None)){output.Position=current.Offset;output.Write(request.Body,0,request.Body.Length);output.Flush(true);current.Offset=output.Length;}
+                    if(current.Output==null){lock(gate){if(openUploads>=4)throw new ToolsHttp.HttpError(429,"同时上传的文件过多，请稍后重试。");openUploads++;}
+                        try{current.Output=new FileStream(current.Partial,FileMode.Open,FileAccess.Write,FileShare.None);}catch{lock(gate)openUploads--;throw;}}
+                    current.Output.Position=current.Offset;current.Output.Write(request.Body,0,request.Body.Length);current.Offset=current.Output.Length;current.Touched=lifetime.ElapsedMilliseconds;
+                    if(current.Offset-current.Flushed>=8L*1024*1024){current.Output.Flush(true);current.Flushed=current.Offset;}
                     response.Json(new{offset=current.Offset});return;
                 }
                 if(request.Method=="POST"&&request.Path=="/api/finish") {
                     if(current.Offset!=current.Size)throw new ToolsHttp.HttpError(409,"文件尚未完整上传。");
+                    CloseUpload(current,true);
                     string target=SendBatch.Destination(destination,new Attachment{Name=current.Name,RelativePath=current.Relative}),original=target;int suffix=0;
                     if(ReceiveStorage.LinkedDirectory(Path.GetDirectoryName(target)))throw new IOException("接收目录不能是链接。");
-                    lock(gate){while(true){Check();try{File.Move(current.Partial,target);break;}catch(IOException){if((!File.Exists(target)&&!Directory.Exists(target))||++suffix>10000)throw;target=Path.Combine(Path.GetDirectoryName(original),Path.GetFileNameWithoutExtension(original)+" ("+suffix+")"+Path.GetExtension(original));}}current.Saved=target;}
+                    while(true){Check();try{File.Move(current.Partial,target);break;}catch(IOException){if((!File.Exists(target)&&!Directory.Exists(target))||++suffix>10000)throw;target=Path.Combine(Path.GetDirectoryName(original),Path.GetFileNameWithoutExtension(original)+" ("+suffix+")"+Path.GetExtension(original));}}lock(gate)current.Saved=target;
                     if(Received!=null)Received(target,Path.GetFileName(target));response.Json(new{complete=true,name=Path.GetFileName(target)});return;
                 }
                 throw new ToolsHttp.HttpError(404,"没有此操作。");
@@ -370,14 +382,21 @@ namespace FeiqLight
                 byte[] buffer=new byte[262144];while(left>0){Check();int count=input.Read(buffer,0,(int)Math.Min(left,buffer.Length));if(count==0)throw new EndOfStreamException();response.Write(buffer,count);left-=count;}
             }
         }
+        private void CloseUpload(Upload upload,bool flush) {
+            if(upload.Output==null)return;FileStream output=upload.Output;upload.Output=null;
+            try{if(flush)output.Flush(true);}finally{try{output.Dispose();}finally{lock(gate)openUploads--;}}
+        }
+        internal void RequestEnd(StopReason reason){EndReason=reason;stopping=true;ClearTexts();}
         public void Dispose() { End(StopReason.Manual); }
         internal void End(StopReason reason)
         {
+            RequestEnd(reason);
             Upload[] pending;FileStream input;lock(gate){if(closed)return;EndReason=reason;closed=true;pending=uploads.Values.ToArray();input=archiveInput;archiveInput=null;}
             ClearTexts();
             http.Dispose();if(expiry!=null)expiry.Dispose();
+            if(uploadIdle!=null)uploadIdle.Dispose();
             if(input!=null)input.Dispose();
-            foreach(Upload upload in pending)lock(upload)if(upload.Saved==null&&upload.Partial!=null)try{File.Delete(upload.Partial);}catch(IOException e){CleanupError="未完成文件清理失败："+e.Message;}catch(UnauthorizedAccessException e){CleanupError="未完成文件清理失败："+e.Message;}
+            foreach(Upload upload in pending)lock(upload)try{CloseUpload(upload,false);if(upload.Saved==null&&upload.Partial!=null)File.Delete(upload.Partial);}catch(IOException e){CleanupError="未完成文件清理失败："+e.Message;}catch(UnauthorizedAccessException e){CleanupError="未完成文件清理失败："+e.Message;}
             CleanupComplete=true;
         }
     }

@@ -33,6 +33,7 @@ public final class NetworkStatusTest {
         for(int i=0;i<4;i++) {
             ((ExecutorService)field(service,"io")).submit(()->{}).get(5,TimeUnit.SECONDS);
             ((ExecutorService)field(service,"discovery")).submit(()->{}).get(5,TimeUnit.SECONDS);
+            ((ExecutorService)field(service,"guestTasks")).submit(()->{}).get(5,TimeUnit.SECONDS);
             shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100));
         }
     }
@@ -48,7 +49,7 @@ public final class NetworkStatusTest {
             Method state=LanNode.class.getDeclaredMethod("networkState",boolean.class,String.class);state.setAccessible(true);
             state.invoke(node,true,"广播受限，可手动添加 IP");settle(service);
             assertTrue(service.online());assertTrue(service.connectionDetails().contains("已监听 · 广播受限"));
-            assertTrue(((TextView)field(activity,"subtitle")).getText().toString().contains("添加 IP"));
+            assertEquals("0 人在线",((TextView)field(activity,"subtitle")).getText().toString());
             Notification limited=shadowOf(service.getSystemService(NotificationManager.class)).getNotification(1);
             assertTrue(limited.extras.getString(Notification.EXTRA_TEXT).contains("广播受限"));
             Method addPeer=MainActivity.class.getDeclaredMethod("addPeer");addPeer.setAccessible(true);addPeer.invoke(activity);
@@ -57,7 +58,8 @@ public final class NetworkStatusTest {
                 if(waiting) {
                     Method switchNetwork=LanNode.class.getDeclaredMethod("switchNetwork",Object.class);switchNetwork.setAccessible(true);switchNetwork.invoke(node,new Object[]{null});settle(service);
                     assertFalse(service.online());assertTrue(service.canDisconnect());assertTrue(ChatService.shouldRestoreConnection(service));
-                    assertTrue(((TextView)field(activity,"subtitle")).getText().toString().contains("等待 Wi-Fi"));
+                    assertEquals("0 人在线",((TextView)field(activity,"subtitle")).getText().toString());
+                    assertTrue(service.connectionDetails().contains("等待 Wi-Fi"));
                     assertEquals("重试",((Button)field(activity,"connect")).getText().toString());
                     Notification notification=shadowOf(service.getSystemService(NotificationManager.class)).getNotification(1);
                     assertTrue(notification.extras.getString(Notification.EXTRA_TEXT).contains("等待 Wi-Fi"));

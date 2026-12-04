@@ -387,7 +387,7 @@ namespace FeiqLight.Tests
                     peer.ReleaseScreen.Set(); Console.WriteLine("METRIC Windows gateway_" + (revoke ? "revoke" : "stop") + "_ms=" + watch.ElapsedMilliseconds);
                 }
             });
-            run("WP-4 TLS：空闲双槽计入节点上限 8，网络代次更新清空旧槽", () => {
+            run("WP-4 TLS：空闲双槽计入工具上限 12，网络代次更新清空旧槽", () => {
                 string profile = Profile(root);
                 using (TlsPeer peer = new TlsPeer(profile))
                 using (LanService node = new LanService(new AppSettings { DeviceId = ClientId, ReceiveFolder = Path.Combine(profile, "received") }, LoopbackPorts.Chat(), true, "remote-pool"))
@@ -402,9 +402,9 @@ namespace FeiqLight.Tests
                         try
                         {
                             Peer target = new Peer { DeviceId = ServerId, Fingerprint = peer.Server.Fingerprint, Endpoint = new IPEndPoint(IPAddress.Loopback, peer.Port) };
-                            for (int i = 0; i < 6; i++) extra.Add(node.ConnectPeer(target, peer.Port));
+                            for (int i = 0; i < 10; i++) extra.Add(node.ConnectPeer(target, peer.Port));
                             bool rejected = false; try { using (TcpClient ignored = node.ConnectPeer(target, peer.Port)) { } } catch (IOException) { rejected = true; }
-                            Check(rejected && connections.Count == 8, "复用绕过了节点并发上限 8");
+                            Check(rejected && connections.Count == 12, "复用绕过了工具并发上限 12");
                         }
                         finally { foreach (TcpClient client in extra) { client.Close(); node.ReleaseConnection(client); } }
                         typeof(LanService).GetMethod("ResetNetwork", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance).Invoke(node, null);

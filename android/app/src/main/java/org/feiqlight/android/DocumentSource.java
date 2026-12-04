@@ -14,10 +14,26 @@ final class DocumentSource implements LanNode.Source {
     private final Uri uri,grant;
     private final String name;
     private final long size,modified;
+    private final SharedFiles.FileStat fileStat;
+    private android.system.StructStat identity;
+    private String relative;
     DocumentSource(Context context,Uri uri)throws IOException {
-        this(context,uri,uri);
+        this(context,uri,findGrant(context,uri));
     }
+    private static Uri findGrant(Context context,Uri uri) {
+        for(UriPermission permission:context.getContentResolver().getPersistedUriPermissions())if(permission.isReadPermission()){
+            Uri grant=permission.getUri();if(grant.equals(uri))return grant;
+            if(DocumentsContract.isTreeUri(grant)&&DocumentsContract.isTreeUri(uri)&&java.util.Objects.equals(grant.getAuthority(),uri.getAuthority())
+                &&DocumentsContract.getTreeDocumentId(grant).equals(DocumentsContract.getTreeDocumentId(uri)))return grant;
+        }
+        return uri;
+    }
+    DocumentSource(Context context,Uri uri,Uri grant,String relative)throws IOException {this(context,uri,grant);this.relative=relative;}
     DocumentSource(Context context,Uri uri,Uri grant)throws IOException {
+        this(context,uri,grant,android.system.Os::fstat);
+    }
+    DocumentSource(Context context,Uri uri,Uri grant,SharedFiles.FileStat fileStat)throws IOException {
+        this.fileStat=fileStat;
         resolver=context.getContentResolver();this.uri=uri;this.grant=grant;
         if(uri==null||!"content".equals(uri.getScheme())||!DocumentsContract.isDocumentUri(context,uri))throw new IOException("来源不是可恢复的系统文档");
         if(!uri.equals(grant)&&(!DocumentsContract.isTreeUri(grant)||!DocumentsContract.isTreeUri(uri)||!java.util.Objects.equals(uri.getAuthority(),grant.getAuthority())||!DocumentsContract.getTreeDocumentId(uri).equals(DocumentsContract.getTreeDocumentId(grant))))throw new IOException("文件不在授权目录内");
@@ -29,6 +45,8 @@ final class DocumentSource implements LanNode.Source {
         try(InputStream ignored=open(0)){}
     }
     public String key(){return uri.toString();}public String name(){return name;}public long size(){return size;}public long modified(){return modified;}
+    public boolean verifiedUnchanged()throws IOException {if(identity==null)return false;try(InputStream ignored=open(0)){return true;}}
+    public String relativePath(){return relative;}
     void check()throws IOException {check(null);}
     void check(CancellationSignal cancellation)throws IOException {
         if(cancellation!=null)cancellation.throwIfCanceled();
@@ -46,6 +64,21 @@ final class DocumentSource implements LanNode.Source {
         try{descriptor=resolver.openFileDescriptor(uri,"r",cancellation);}
         catch(RuntimeException error){throw new IOException("文件来源权限已失效",error);}
         if(descriptor==null)throw new IOException("文件来源不可读");ParcelFileDescriptor.AutoCloseInputStream input=new ParcelFileDescriptor.AutoCloseInputStream(descriptor);
-        try{if(cancellation!=null)cancellation.throwIfCanceled();if(descriptor.getStatSize()!=size)throw new IOException("文件大小已改变");input.getChannel().position(offset);return input;}catch(IOException|RuntimeException e){input.close();throw new IOException("文件来源不支持续传或已变化",e);}
+        try{
+            if(cancellation!=null)cancellation.throwIfCanceled();if(descriptor.getStatSize()!=size)throw new IOException("文件大小已改变");
+            if(android.os.Build.VERSION.SDK_INT>=27)try {
+                android.system.StructStat current=fileStat.read(descriptor.getFileDescriptor());
+                if(android.system.OsConstants.S_ISREG(current.st_mode)&&current.st_ino!=0) {
+                    if(identity!=null&&(identity.st_dev!=current.st_dev||identity.st_ino!=current.st_ino||identity.st_size!=current.st_size
+                        ||identity.st_mtim.tv_sec!=current.st_mtim.tv_sec||identity.st_mtim.tv_nsec!=current.st_mtim.tv_nsec
+                        ||identity.st_ctim.tv_sec!=current.st_ctim.tv_sec||identity.st_ctim.tv_nsec!=current.st_ctim.tv_nsec))throw new IOException("文件来源已修改或替换，请重新选择发送");
+                    if(identity==null)identity=current;
+                }else if(identity!=null)throw new IOException("无法核对原文件身份，请重新选择发送");
+            }catch(android.system.ErrnoException unavailable){
+                // 描述符不提供可靠身份时继续完整哈希；已核验的旧身份不能在重试时降级放行。
+                if(identity!=null)throw new IOException("无法核对原文件身份，请重新选择发送",unavailable);
+            }
+            input.getChannel().position(offset);return input;
+        }catch(IOException|RuntimeException e){input.close();throw new IOException("文件来源不支持续传或已变化",e);}
     }
 }

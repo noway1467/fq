@@ -25,6 +25,87 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=35)
 public class HistoryArchiveTest {
+    @Test public void importRejectedAfterServiceStopCleansStagingAndResetsUi()throws Exception {
+        Context context=RuntimeEnvironment.getApplication();context.getSharedPreferences("settings",0).edit().putBoolean("auto_connect",false).putBoolean("connection_enabled",false).commit();
+        ServiceController<ChatService> sc=Robolectric.buildService(ChatService.class).create();ChatService service=sc.get();
+        Shadows.shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(new ComponentName(service,ChatService.class),service.onBind(new Intent()));
+        try(ActivityController<MainActivity> ac=Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity host=ac.get();host.service=service;FileFeaturesTest.Docs docs=FileFeaturesTest.provider(context);LanNode.Peer peer=peer("first");
+            byte[] bytes=service.io.submit(()->{service.store.message(peer,message(1,"待导入"),false,true);return HistoryArchive.encode(HistoryArchive.export(service.store,null));}).get();
+            String document=docs.createDocument("root","application/octet-stream","backup.fqh");Files.write(docs.files.get(document).toPath(),bytes);Uri uri=DocumentsContract.buildDocumentUriUsingTree(DocumentsContract.buildTreeDocumentUri("feiq.documents","root"),document);
+            HistoryStorageUi ui=new HistoryStorageUi(host);ui.result(HistoryStorageUi.IMPORT,android.app.Activity.RESULT_OK,new Intent().setData(uri));
+            java.lang.reflect.Field pending=HistoryStorageUi.class.getDeclaredField("pendingImport");pending.setAccessible(true);waitFor(()->{try{return pending.get(ui)!=null;}catch(IllegalAccessException error){throw new AssertionError(error);}});
+            HistoryArchive.Backup staged=(HistoryArchive.Backup)pending.get(ui);org.robolectric.shadows.ShadowDialog.getLatestDialog().dismiss();Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertFalse("关闭选择窗未清理临时库",staged.path.exists());assertNull(pending.get(ui));
+            ui.result(HistoryStorageUi.IMPORT,android.app.Activity.RESULT_OK,new Intent().setData(uri));waitFor(()->{try{return pending.get(ui)!=null;}catch(IllegalAccessException error){throw new AssertionError(error);}});
+            staged=(HistoryArchive.Backup)pending.get(ui);service.stopped=true;button(org.robolectric.shadows.ShadowDialog.getLatestDialog(),"导入所选").performClick();
+            assertFalse(staged.path.exists());java.lang.reflect.Field busy=HistoryStorageUi.class.getDeclaredField("busy");busy.setAccessible(true);assertFalse(busy.getBoolean(ui));assertNull(pending.get(ui));ui.close();
+        }finally{sc.destroy();}
+    }
+    @Test public void streamedImportClosesFailedInputAndCancellationRollsBack()throws Exception {
+        Context context=RuntimeEnvironment.getApplication();LanNode.Peer peer=peer("first");byte[] encoded;
+        try(ChatStore source=new ChatStore(context)) {
+            for(int i=1;i<=8;i++)source.message(peer,message(i,"取消导入"),false,true);
+            encoded=HistoryArchive.encode(HistoryArchive.export(source,null));
+        }
+        assertTrue(context.deleteDatabase("chat.db"));
+        Set<String> before=new HashSet<>(Arrays.asList(Objects.requireNonNull(context.getCacheDir().list())));
+        InputStream brokenClose=new ByteArrayInputStream(encoded){public void close()throws IOException{throw new IOException("模拟提供方关闭失败");}};
+        assertThrows(IOException.class,()->HistoryArchive.readStream(context,brokenClose));
+        assertEquals(before,new HashSet<>(Arrays.asList(Objects.requireNonNull(context.getCacheDir().list()))));
+        try(HistoryArchive.Backup staged=HistoryArchive.readStream(context,new ByteArrayInputStream(encoded));ChatStore target=new ChatStore(context)) {
+            java.util.concurrent.atomic.AtomicInteger checks=new java.util.concurrent.atomic.AtomicInteger();
+            assertThrows(IOException.class,()->HistoryArchive.importSelected(target,staged,Collections.singleton(peer.id()),()->checks.incrementAndGet()<5));
+            assertNull(target.findPeer(peer.id()));assertTrue(target.history(peer.id()).isEmpty());
+        }
+    }
+    @Test public void slowMirrorKeepsOnlyOneQueuedSaveAndCloseIsIdempotent()throws Exception {
+        ServiceController<ChatService> controller=Robolectric.buildService(ChatService.class).create();ChatService service=controller.get();FileFeaturesTest.Docs docs=FileFeaturesTest.provider(service);
+        CountDownLatch release=new CountDownLatch(1),started=new CountDownLatch(1);
+        java.lang.reflect.Field field=HistoryMirror.class.getDeclaredField("writer");field.setAccessible(true);ExecutorService writer=(ExecutorService)field.get(service.historyMirror);
+        try {
+            Uri tree=DocumentsContract.buildTreeDocumentUri("feiq.documents","root");service.getSharedPreferences("history_storage",0).edit().putString("tree",tree.toString()).commit();
+            writer.execute(()->{started.countDown();try{release.await(10,TimeUnit.SECONDS);}catch(InterruptedException error){Thread.currentThread().interrupt();}});assertTrue(started.await(2,TimeUnit.SECONDS));
+            int before=docs.sequence;
+            for(int i=0;i<80;i++){service.historyMirror.changed();Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));}
+            release.countDown();writer.submit(()->{}).get(10,TimeUnit.SECONDS);assertEquals("慢保存期间重复排队整库导出",before+1,docs.sequence);
+            service.historyMirror.close();service.historyMirror.close();service.historyMirror.changed();Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(60));
+            assertTrue(writer.awaitTermination(5,TimeUnit.SECONDS));assertEquals(before+1,docs.sequence);
+        }finally{release.countDown();controller.destroy();}
+    }
+    @Test public void streamedMirrorRestores105001MessagesAndCoalescesTwentySeconds()throws Exception {
+        ServiceController<ChatService> controller=Robolectric.buildService(ChatService.class).create();ChatService service=controller.get();FileFeaturesTest.Docs docs=FileFeaturesTest.provider(service);
+        Uri tree=DocumentsContract.buildTreeDocumentUri("feiq.documents","root");LanNode.Peer peer=peer("first");
+        try {
+            service.io.submit(()->{
+                service.store.peer(peer);android.database.sqlite.SQLiteDatabase db=service.store.getWritableDatabase();db.beginTransaction();
+                try(android.database.sqlite.SQLiteStatement insert=db.compileStatement("INSERT INTO messages(peer,packet,outgoing,time,text,state,files,local_files) VALUES(?,?,0,?,'streamed message','已收到','','[]')")) {
+                    for(int i=1;i<=105001;i++){insert.bindString(1,peer.id());insert.bindLong(2,i);insert.bindLong(3,i);insert.executeInsert();}db.setTransactionSuccessful();
+                }finally{db.endTransaction();}
+            }).get(20,TimeUnit.SECONDS);
+            List<String> results=new CopyOnWriteArrayList<>();service.historyMirror.migrate(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION,results::add);waitFor(()->!results.isEmpty());
+            String current=service.getSharedPreferences("history_storage",0).getString("current","");assertFalse(results.toString(),current.isEmpty());File backup=docs.files.get(DocumentsContract.getDocumentId(Uri.parse(current)));
+            long before=System.nanoTime();
+            try(InputStream input=new FileInputStream(backup);HistoryArchive.Backup staged=HistoryArchive.readStream(service,input)) {
+                assertEquals(105001,staged.contacts.getJSONObject(0).getLong("messageCount"));
+                service.io.submit(()->{
+                    service.store.getWritableDatabase().delete("messages",null,null);return HistoryArchive.importSelected(service.store,staged,Collections.singleton(peer.id()));
+                }).get(60,TimeUnit.SECONDS);
+                assertEquals(105001,service.io.submit(()->android.database.DatabaseUtils.queryNumEntries(service.store.getReadableDatabase(),"messages")).get().longValue());
+                assertEquals(0,service.io.submit(()->HistoryArchive.importSelected(service.store,staged,Collections.singleton(peer.id()))).get(60,TimeUnit.SECONDS).intValue());
+                service.io.submit(()->service.store.deleteMessages(peer.id(),Collections.singletonList(service.store.findMessage(peer.id(),1,false)))).get();
+                assertEquals(0,service.io.submit(()->HistoryArchive.importSelected(service.store,staged,Collections.singleton(peer.id()))).get(60,TimeUnit.SECONDS).intValue());
+            }
+            System.out.println("METRIC streamed_105001_roundtrip_ms="+TimeUnit.NANOSECONDS.toMillis(System.nanoTime()-before));
+            java.lang.reflect.Field writer=HistoryMirror.class.getDeclaredField("writer");writer.setAccessible(true);ExecutorService background=(ExecutorService)writer.get(service.historyMirror);
+            int files=docs.files.size();
+            for(int i=0;i<20;i++){service.historyMirror.changed();Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));}
+            background.submit(()->{}).get(15,TimeUnit.SECONDS);assertEquals("20秒持续变更被提前整库导出",files,docs.files.size());
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(15));background.submit(()->{}).get(20,TimeUnit.SECONDS);assertEquals(files+1,docs.files.size());
+            byte[] broken=Files.readAllBytes(backup.toPath());broken[broken.length-1]^=1;
+            assertThrows(IOException.class,()->{try(HistoryArchive.Backup ignored=HistoryArchive.readStream(service,new ByteArrayInputStream(broken))) {}});
+        }finally{controller.destroy();}
+    }
     private static void waitFor(BooleanSupplier done)throws Exception {long end=System.nanoTime()+TimeUnit.SECONDS.toNanos(10);while(!done.getAsBoolean()&&System.nanoTime()<end){Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(40));Thread.sleep(10);}assertTrue("等待历史操作超时",done.getAsBoolean());}
     private static LanNode.Peer peer(String name)throws Exception {LanNode.Peer peer=new LanNode.Peer(LanNode.endpoint("127.0.0.1:31245"),name,"host",name,"");peer.deviceId=(name.equals("first")?"1":"2").repeat(32);peer.avatar="builtin:5";return peer;}
     private static LanNode.Message message(long id,String body){LanNode.Message message=new LanNode.Message();message.number=id;message.time=1700000000000L+id;message.text=body;message.state="已收到";return message;}
@@ -74,6 +155,41 @@ public class HistoryArchiveTest {
     }
     private static List<View> views(View root){List<View> found=new ArrayList<>();found.add(root);if(root instanceof ViewGroup)for(int i=0;i<((ViewGroup)root).getChildCount();i++)found.addAll(views(((ViewGroup)root).getChildAt(i)));return found;}
     private static Button button(Dialog dialog,String label){return (Button)views(dialog.getWindow().getDecorView()).stream().filter(view->view instanceof Button&&label.contentEquals(((Button)view).getText())).findFirst().orElseThrow();}
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(qualifiers="w320dp-h640dp-xhdpi")
+    @ConscryptMode(ConscryptMode.Mode.OFF)
+    public void associationUsesAvatarRowsAndConfirmsBeforeMergingInBothThemes()throws Exception {
+        Context context=RuntimeEnvironment.getApplication();
+        context.getSharedPreferences("settings",0).edit().putBoolean("auto_connect",false).putBoolean("connection_enabled",false).commit();
+        ServiceController<ChatService> sc=Robolectric.buildService(ChatService.class).create();ChatService service=sc.get();
+        Shadows.shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(new ComponentName(service,ChatService.class),service.onBind(new Intent()));
+        LanNode.Listener quiet=new LanNode.Listener(){public void peersChanged(){}public void error(String text){}public void message(LanNode.Peer peer,LanNode.Message message,boolean update){}};
+        try(LanNode node=new LanNode(TestPorts.chat(),true,"associate-ui","host","本机","",quiet)) {
+            TlsFilePeer.enable(node);service.node=node;
+            LanNode.Peer old=peer("first"),current=peer("second");old.name="旧电脑 中文 English 很长的联系人名称";current.fingerprint="a".repeat(64);
+            assertTrue(node.security().ensureTrusted(current.deviceId,current.fingerprint,current.name));
+            service.queue(()->{service.store.message(old,message(1,"旧会话消息"),false,true);service.store.message(current,message(2,"当前消息"),false,true);service.publish();});
+            waitFor(()->service.conversations().size()==2);
+            for(boolean dark:new boolean[]{false,true}) {
+                context.getSharedPreferences("settings",0).edit().putBoolean("dark_mode",dark).putBoolean("follow_system_theme",false).commit();
+                try(ActivityController<MainActivity> ac=Robolectric.buildActivity(MainActivity.class).setup()) {
+                    MainActivity activity=ac.get();waitFor(()->activity.service==service);
+                    ChatStore.Conversation target=service.conversations().stream().filter(c->c.peer.id().equals(current.id())).findFirst().orElseThrow();
+                    HistoryStorageUi ui=new HistoryStorageUi(activity);ui.associate(target);
+                    waitFor(()->{Dialog dialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();return dialog!=null&&dialog.isShowing()&&views(dialog.getWindow().getDecorView()).stream().anyMatch(v->v.getContentDescription()!=null&&v.getContentDescription().toString().startsWith("关联旧会话："));});
+                    Dialog picker=org.robolectric.shadows.ShadowDialog.getLatestDialog();View decor=picker.getWindow().getDecorView();
+                    List<View> rows=new ArrayList<>();for(View view:views(decor))if(view.getContentDescription()!=null&&view.getContentDescription().toString().startsWith("关联旧会话："))rows.add(view);
+                    assertEquals(1,rows.size());assertTrue(views(rows.get(0)).stream().anyMatch(v->v.getBackground() instanceof AvatarDrawable&&"builtin:5".equals(((AvatarDrawable)v.getBackground()).avatarValue())));
+                    decor.measure(View.MeasureSpec.makeMeasureSpec(640,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(1280,View.MeasureSpec.EXACTLY));decor.layout(0,0,640,1280);
+                    for(View view:views(rows.get(0)))if(view.getParent() instanceof ViewGroup)assertTrue(view.getRight()<=((ViewGroup)view.getParent()).getWidth());
+                    android.graphics.Bitmap bitmap=android.graphics.Bitmap.createBitmap(640,1280,android.graphics.Bitmap.Config.ARGB_8888);decor.draw(new android.graphics.Canvas(bitmap));
+                    File folder=new File(System.getProperty("feiq.previewDir"));assertTrue(folder.isDirectory()||folder.mkdirs());try(OutputStream output=new FileOutputStream(new File(folder,"associate-"+dark+".png"))){bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG,100,output);}bitmap.recycle();
+                    rows.get(0).performClick();assertFalse(picker.isShowing());Dialog confirm=org.robolectric.shadows.ShadowDialog.getLatestDialog();assertNotSame(picker,confirm);
+                    button(confirm,"关联并合并").performClick();waitFor(()->{try(ChatStore store=new ChatStore(context)){return store.history(current.id()).size()==2;}});
+                    try(ChatStore store=new ChatStore(context)){assertEquals(1,store.history(old.id()).size());assertEquals("已导入记录",store.history(current.id()).stream().filter(m->m.text.equals("旧会话消息")).findFirst().orElseThrow().state);}
+                }
+            }
+        }finally{service.node=null;sc.destroy();}
+    }
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
     public void avatarSelectionSupportsOneManyAllAndEmptyInBothThemes()throws Exception {
         Context context=RuntimeEnvironment.getApplication();

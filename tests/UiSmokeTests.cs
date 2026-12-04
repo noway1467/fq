@@ -18,6 +18,16 @@ namespace FeiqLight.Tests
 {
     internal static class UiSmokeTests
     {
+        private static IDataObject CaptureClipboard() {
+            IDataObject original=Clipboard.GetDataObject();if(original==null)return null;var snapshot=new DataObject();
+            // 必须在首次覆盖前物化延迟渲染数据，结束时不能再向失效的OLE来源取数据。
+            foreach(string format in original.GetFormats(false)) {
+                object value=original.GetData(format,false);MemoryStream bytes=value as MemoryStream;
+                if(bytes!=null)value=new MemoryStream(bytes.ToArray());
+                if(value!=null)snapshot.SetData(format,false,value);
+            }
+            return snapshot;
+        }
         [StructLayout(LayoutKind.Sequential)] private struct DropPoint {public int X,Y;}
         [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int DropData(IntPtr self,[MarshalAs(UnmanagedType.Interface)]System.Runtime.InteropServices.ComTypes.IDataObject data,uint keys,DropPoint point,ref uint effect);
         [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int DropOver(IntPtr self,uint keys,DropPoint point,ref uint effect);
@@ -72,7 +82,7 @@ namespace FeiqLight.Tests
                     waitingPath = Path.Combine(droppedPath, "20.txt");
                 }
                 sender.HashOutgoingFile = path => {
-                    if (path == waitingPath) { hashing.Set(); if (!resume.Wait(15000)) throw new TimeoutException("校验未放行"); }
+                    if (path == waitingPath) { hashing.Set(); if (!resume.Wait(15000)) throw new TimeoutException("校验未放行");if(failure)throw new IOException("注入最后一件来源不可用"); }
                     return SecureIdentity.HashFile(path);
                 };
                 var other = new Peer { DeviceId = Guid.NewGuid().ToString("N"), Endpoint = new IPEndPoint(IPAddress.Loopback, Port()), Login = "other", Nickname = "另一个会话" };
@@ -90,7 +100,7 @@ namespace FeiqLight.Tests
                     Check(store.History(target.Id, 20).Count == (failure ? 1 : 0) && main.TransferRecords.Length == (failure ? 1 : 0), "准备项提前进入正式历史或任务列表");
                     NativeFileDrop(history, new[]{second}); history.Update();
                     Check(chat.HasPreparingSends && history.AccessibleDescription.Contains(Path.GetFileName(second)) && history.AccessibleDescription.Contains("已排队"), "第二次拖放未显示对应排队气泡");
-                    Check(All(chat).OfType<Label>().Any(label=>label.Text=="准备中…") && !Find<Button>(chat,"发送消息").Enabled,"准备期间仍提示 Enter 可发送");
+                    Check(All(chat).OfType<Label>().Any(label=>label.Text=="Enter 发送") && Find<Button>(chat,"发送消息").Enabled,"准备期间未开放后续文字发送");
                     if (!failure)
                     {
                         history.SelectAllMessages(); Check(history.SelectedMessages.Length == 0, "准备气泡可作为真实消息操作"); history.EndSelection();
@@ -104,7 +114,6 @@ namespace FeiqLight.Tests
                         Render(main, "prepare-queued-" + theme);
                     }
                     main.OpenChat(other); Find<RichTextBox>(main.ActiveChat, "消息输入框").Text = "另一个会话的草稿";
-                    if (failure) File.Delete(waitingPath);
                 }
                 finally { resume.Set(); }
                 Pump(() => !chat.HasPreparingSends && delivered.Count == 2, "失败或切会话后后续批次未各提交一次");
@@ -119,15 +128,12 @@ namespace FeiqLight.Tests
                 if (!failure && !dark)
                 {
                     main.OpenChat(target); int next = 1;
-                    EventHandler onIdle = delegate { if (submit.Enabled && next < 8) chat.ForwardContent("接续 " + next++, new string[0]); };
-                    submit.EnabledChanged += onIdle;
-                    try
-                    {
+                    using(var nextBatch=new System.Windows.Forms.Timer{Interval=10}) {
+                        nextBatch.Tick+=delegate {if(!chat.HasPreparingSends&&next<8)chat.ForwardContent("接续 "+next++,new string[0]);};nextBatch.Start();
                         chat.ForwardContent("接续 0",new string[0]);
                         Pump(() => !chat.HasPreparingSends && delivered.Count == 10,"队列刚结束时连续加入的批次丢失或重复");
                         Check(delivered.Select(item=>item.Record.Packet).Distinct().Count()==10 && crossThreadUpdates==0,"连续发送出现重复包或跨线程收尾");
                     }
-                    finally { submit.EnabledChanged -= onIdle; }
                 }
                 if (failure)
                 {
@@ -394,9 +400,12 @@ namespace FeiqLight.Tests
                 };
                 try
                 {
-                    openMenu(); ToolStripDropDown menu = OpenMenu(); timer.Start();
-                    if (keyboard) { menu.Items.Cast<ToolStripItem>().Single(i => i.Text == item).Select(); MenuKey(menu, Keys.Enter); }
-                    else ClickMenu(menu, item);
+                    if(item==null) { timer.Start();openMenu(); }
+                    else {
+                        openMenu(); ToolStripDropDown menu = OpenMenu(); timer.Start();
+                        if (keyboard) { menu.Items.Cast<ToolStripItem>().Single(i => i.Text == item).Select(); MenuKey(menu, Keys.Enter); }
+                        else ClickMenu(menu, item);
+                    }
                     Application.DoEvents(); if (asynchronous != null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(asynchronous).Throw(); Check(shown, "菜单没有打开目标对话框：" + item);
                 }
                 // .NET Framework 的 add_ThreadException 替换而非叠加处理器；移除局部处理后恢复全局失败捕获。
@@ -559,7 +568,7 @@ namespace FeiqLight.Tests
                         {
                             dialog.Show(main); BubbleHistory stored = Find<BubbleHistory>(dialog, "聊天记录");
                             SelectHistoryPacket(stored,single.Packet);
-                            IDataObject clipboard = Clipboard.GetDataObject();
+                            IDataObject clipboard = CaptureClipboard();
                             try { stored.ContextMenuStrip.Show(stored, new Point(20, 20)); ClickMenu(stored.ContextMenuStrip, "复制文件路径"); Check(File.Exists(Clipboard.GetText()), "历史右键未复制真实路径"); }
                             finally { if (clipboard != null) Clipboard.SetDataObject(clipboard, true); else Clipboard.Clear(); }
                             dialog.Close();
@@ -614,7 +623,7 @@ namespace FeiqLight.Tests
                 Theme.Change(false, "blue");
             });
             test("长按消息：悬浮菜单、选字手柄、复制引用转发删除及多选入口", () => {
-                IDataObject clipboard=Clipboard.GetDataObject();Point previousCursor=Cursor.Position,lastCursor=previousCursor;
+                IDataObject clipboard=CaptureClipboard();Point previousCursor=Cursor.Position,lastCursor=previousCursor;
                 try {
                     foreach(bool dark in new[]{false,true})using(Form form=new Form{ClientSize=new Size(620,470)})using(BubbleHistory history=new BubbleHistory{Dock=DockStyle.Fill}) {
                         Theme.Configure(dark,"blue");form.Controls.Add(history);form.Show();form.Activate();
@@ -626,7 +635,12 @@ namespace FeiqLight.Tests
                         var bounds=(List<Rectangle>)typeof(BubbleHistory).GetField("bounds",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(history);
                         Point point=new Point(bounds[0].Left+18,bounds[0].Bottom-8);
                         Action<string,Point> mouse=(method,at)=>{
-                            if(method=="OnMouseDown") {lastCursor=history.PointToScreen(at);Cursor.Position=lastCursor;Application.DoEvents();Check(Cursor.Position==lastCursor,"桌面光标未移动到测试位置");}
+                            if(method=="OnMouseDown") {
+                                lastCursor=history.PointToScreen(at);Cursor.Position=lastCursor;
+                                // 先核对设置光标的结果，再处理消息，避免把期间真实鼠标的轻微移动误判成设置失败。
+                                Check(Cursor.Position==lastCursor,"桌面光标未移动到测试位置：目标="+lastCursor+"，实际="+Cursor.Position+"，窗口="+form.Bounds+"，可移动区域="+Cursor.Clip);
+                                Application.DoEvents();
+                            }
                             typeof(BubbleHistory).GetMethod(method,BindingFlags.Instance|BindingFlags.NonPublic).Invoke(history,new object[]{new MouseEventArgs(MouseButtons.Left,1,at.X,at.Y,0)});
                         };
                         Action wait=()=>{Stopwatch clock=Stopwatch.StartNew();while(clock.ElapsedMilliseconds<650){Application.DoEvents();Thread.Sleep(10);}};
@@ -982,6 +996,7 @@ namespace FeiqLight.Tests
                     ((NotifyIcon)typeof(MainForm).GetField("tray", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(main)).Visible=false;
                     var peer = new Peer { DeviceId=new string('a',32), Fingerprint=new string('b',64), Login="queue",
                         Nickname="排队检查 中文 English", Endpoint=new IPEndPoint(IPAddress.Loopback,Port()) };
+                    peer.Online=true;node.Security.EnsureTrusted(peer.DeviceId,peer.Fingerprint,peer.Nickname);
                     var held = new TaskCompletionSource<bool>();
                     Task holder = main.Receives.Enqueue("held", () => held.Task, true);
                     try
@@ -1031,7 +1046,7 @@ namespace FeiqLight.Tests
         public static void Run(string directory, Action<string, Action> test)
         {
             test("剪贴板同步：开关持久化、去重回传、关闭与后台推送",()=>{
-                IDataObject original=Clipboard.GetDataObject();
+                IDataObject original=CaptureClipboard();
                 string folder=Path.Combine(directory,"clipboard-sync");var store=new LocalStore(folder);
                 try {
                     using(var a=new LanService(new AppSettings{Notifications=false,CloseToTray=false},Port(),true,"sync-a"))
@@ -1095,6 +1110,88 @@ namespace FeiqLight.Tests
                 }
             });
             test("接收排队：取消终态、自动开关、手动接管与恢复",()=>QueuedReceiveRegression(directory));
+            test("接收恢复：早期邀请动态恢复、切网保留七项断点且静默续传",()=>{
+                var store=new LocalStore(Path.Combine(directory,"network-receive"));var settings=new AppSettings{AutoReceiveFiles=false,AutoRetryTransfers=false,ConcurrentReceiveLimit=2,CloseToTray=false,Notifications=false,ReceiveFolder=Path.Combine(store.Root,"received")};
+                using(var a=new LanService(settings,Port(),true,"recovery-a"))using(var b=new LanService(new AppSettings{AutoReceiveFiles=false},Port(),true,"recovery-b")) {
+                    a.ConfigureSecurity(store.Root,(name,code)=>true);b.ConfigureSecurity(Path.Combine(store.Root,"b"),(name,code)=>true);a.Start();b.Start();a.Probe(new IPEndPoint(IPAddress.Loopback,b.Port));Pump(()=>a.Peers.Count==1&&b.Peers.Count==1,"恢复节点未发现");Peer peer=a.Peers.Single();a.VerifyPeer(peer);
+                    var incoming=new ConcurrentQueue<IncomingMessage>();a.MessageReceived+=incoming.Enqueue;
+                    string source=Path.Combine(store.Root,"source.bin");File.WriteAllBytes(source,Enumerable.Range(0,131072).Select(i=>(byte)i).ToArray());b.SendMessage(b.Peers.Single(),"",new[]{source});Pump(()=>incoming.Count==1,"早期邀请未收到");IncomingMessage old;incoming.TryDequeue(out old);
+                    old.Record.Transfers=old.Files.Select(file=>new FileTransferState{Id=file.Id,Name=file.Name,Size=file.Size,Modified=file.Modified,Sha256=file.Sha256,Status="待接收 · 点击接收"}).ToArray();store.AppendIncoming(old.Record);
+                    for(int i=0;i<160;i++)store.Append(new ChatRecord{PeerId=peer.Id,Packet=old.Record.Packet+1000+i,Text="后续消息",Time=DateTime.Now});
+                    using(var main=new MainForm(a,store)) {
+                        main.Show();main.PrepareNetworkCallbacks();main.NetworkStarted();main.OpenChat(peer);ChatForm chat=main.ActiveChat;Check(chat.PendingFileCount==0,"早期邀请不应依赖150条预加载");
+                        BubbleHistory history=Find<BubbleHistory>(chat,"聊天记录");var request=(Action<ChatRecord,int>)typeof(BubbleHistory).GetField("FileRequested",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(history);request(old.Record,0);
+                        Pump(()=>store.History(peer.Id,1000).Any(row=>row.Packet==old.Record.Packet&&row.Transfers!=null&&row.Transfers[0].Status=="已保存"),"早期附件点击未动态恢复");
+                        b.SendMessage(b.Peers.Single(),"",Enumerable.Repeat(source,7).ToArray());Pump(()=>incoming.Count==1,"七项邀请未收到");IncomingMessage batch;incoming.TryDequeue(out batch);batch.Record.Transfers=batch.Files.Select(file=>new FileTransferState{Id=file.Id,Name=file.Name,Size=file.Size,Modified=file.Modified,Sha256=file.Sha256,Status="连接已断开"}).ToArray();main.TrySave(batch.Record);
+                        var partials=new List<string>();foreach(Attachment file in batch.Files){string destination=SendBatch.Destination(settings.ReceiveFolder,file);string part=LanService.PartialPath(peer,batch.Record.Packet,file,destination);File.WriteAllBytes(part,File.ReadAllBytes(source).Take(32).ToArray());partials.Add(part);}
+                        int entered=0;using(var release=new ManualResetEventSlim()) {
+                            a.VerificationRead=count=>{Interlocked.Increment(ref entered);Check(release.Wait(10000),"未释放接收测试门闩");};
+                            try {
+                                foreach(Attachment file in batch.Files)chat.QueueTask(batch.Record,file.Id);Pump(()=>Volatile.Read(ref entered)==2,"没有两路实际接收占位");
+                                Stopwatch elapsed=Stopwatch.StartNew();typeof(LanService).GetMethod("ResetNetwork",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(a,null);
+                                Pump(()=>batch.Record.Transfers.All(file=>file.Status=="连接已断开"),"切网未收敛全部七项");Check(elapsed.ElapsedMilliseconds<1000&&partials.All(path=>new FileInfo(path).Length>0),"切网收敛过慢或删除断点");
+                                Check(!Application.OpenForms.OfType<NoticeDialog>().Any(),"切网弹出模态错误窗");
+                            }finally{release.Set();}
+                            Pump(()=>main.Receives.ActiveCount==0,"旧接收任务没有结束");
+                        }
+                        a.VerificationRead=null;a.VerifyPeer(peer);settings.AutoRetryTransfers=true;main.TriggerAutoRetry();
+                        Pump(()=>batch.Record.Transfers.All(file=>file.Status=="已保存"),"七项断点未自动恢复");Check(partials.All(path=>!File.Exists(path)),"恢复后仍留下断点");main.ExitApplication();
+                    }
+                }
+            });
+            test("引用快查：5万行冷读、跨块UTF8与删除失效",()=>{
+                var store=new LocalStore(Path.Combine(directory,"reply-fast"));store.AutomaticHistoryCompaction=false;
+                string path=(string)typeof(LocalStore).GetMethod("HistoryPath",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(store,new object[]{"peer"});
+                var serializer=new System.Web.Script.Serialization.JavaScriptSerializer{MaxJsonLength=8*1024*1024};
+                using(var writer=new StreamWriter(path,false,new System.Text.UTF8Encoding(false)))for(int i=1;i<=50000;i++)writer.WriteLine(serializer.Serialize(new ChatRecord{PeerId="peer",Packet=i,Sender="发送者",Text=i==25000?String.Concat(Enumerable.Repeat("中文😀",20000)):"消息 "+i+new string('x',480),Time=DateTime.Now}));
+                Stopwatch elapsed=Stopwatch.StartNew();ChatRecord first=store.FindReplyTarget("peer",1,false);elapsed.Stop();
+                Check(first!=null&&first.Text.StartsWith("消息 1"),"冷读未找到最早消息");Console.WriteLine("METRIC reply_50000_cold_ms="+elapsed.ElapsedMilliseconds);Check(elapsed.ElapsedMilliseconds<100,"引用冷读超过100ms");
+                Check(store.FindReplyTarget("peer",25000,false).Text.StartsWith("中文😀"),"跨块UTF8内容损坏");Check(store.FindReplyTarget("peer",50000,false).Text.StartsWith("消息 50000"),"最新消息查找失败");
+                var incomingStore=new LocalStore(store.Root);var latencies=new ConcurrentQueue<long>();var queries=new ConcurrentQueue<long>();var submits=new List<long>();var started=new ConcurrentDictionary<string,Stopwatch>();
+                using(var sender=new LanService(new AppSettings{Notifications=false},Port(),true,"reply-sender"))using(var receiver=new LanService(new AppSettings{Notifications=false},Port(),true,"reply-receiver")) {
+                    sender.ConfigureSecurity(Path.Combine(store.Root,"a"),(name,code)=>true);receiver.ConfigureSecurity(Path.Combine(store.Root,"b"),(name,code)=>true);sender.Start();receiver.Start();sender.Probe(new IPEndPoint(IPAddress.Loopback,receiver.Port));Pump(()=>sender.Peers.Count==1,"引用延迟节点未发现");Peer target=sender.Peers.Single();sender.VerifyPeer(target);
+                    // 先完成发送路径首次JIT；引用缓存仍为空，计时包含真实TLS与第一次全文件查询。
+                    ChatRecord warm=sender.SendMessage(target,"预热发送路径",null);Pump(()=>warm.State=="已送达","发送路径预热未确认");
+                    receiver.MessageReceived+=message=>{var query=Stopwatch.StartNew();ChatRecord reference=incomingStore.FindReplyTarget("peer",message.Record.ReplyPacket,false);queries.Enqueue(query.ElapsedMilliseconds);Check(reference!=null&&reference.Sender=="发送者"&&reference.Text.StartsWith("消息 "+message.Record.ReplyPacket),"引用正文或发送者错误");};
+                    sender.DeliveryChanged+=record=>{Stopwatch timer;if(record.State=="已送达"&&started.TryRemove(record.Text,out timer))latencies.Enqueue(timer.ElapsedMilliseconds);};
+                    for(int i=0;i<20;i++){long number=i%2==0?1:50000;string text="引用检查 "+i;var submit=Stopwatch.StartNew();started[text]=submit;sender.SendReply(target,text,null,new ChatRecord{Packet=number,Outgoing=true,Text="引用目标"});submits.Add(submit.ElapsedMilliseconds);int expected=i+1;Pump(()=>latencies.Count==expected,"引用消息ACK超时");}
+                }
+                Console.WriteLine("METRIC reply_20_tls_ack_ms="+String.Join(",",latencies)+" query_ms="+String.Join(",",queries)+" submit_ms="+String.Join(",",submits));Check(latencies.Max()<100,"引用消息P99 ACK超过100ms");
+                store.DeleteRecords("peer",new[]{new ChatRecord{PeerId="peer",Packet=1}});Check(store.FindReplyTarget("peer",1,false)==null,"删除后引用缓存没有失效");
+            });
+            test("重试合并：早ACK、实时进度与取消终态不倒退",()=>{
+                var store=new LocalStore(Path.Combine(directory,"retry-merge"));
+                using(var node=new LanService(new AppSettings{CloseToTray=false,Notifications=false},Port(),true,"retry-merge"))using(var main=new MainForm(node,store)) {
+                    main.Show();var source=new ChatRecord{PeerId="merge",Packet=1,Outgoing=true,State="发送失败",Text="附件",Time=DateTime.Now,HasAttachments=true,Transfers=new[]{new FileTransferState{Id=8,Name="waiting",Session="old",Status="等待对方接收"},new FileTransferState{Id=3,Name="sending",Session="old",Status="发送中"},new FileTransferState{Id=4,Name="canceled",Status="已取消发送"}}};main.TrackTransfer(source);
+                    ChatRecord snapshot=main.BeginRetry(source);snapshot.RetrySubmitted=true;snapshot.State="已送达";foreach(var file in snapshot.Transfers){file.MarkCurrent();if(file.Id!=4)file.Status="等待对方接收";}
+                    source.Transfers[1].MarkCurrent();source.Transfers[1].Percent=63;source.Transfers[1].Status="发送中";source.State="已送达";main.TrySave(source);
+                    main.MergeRetry(source,snapshot);Check(source.State=="已送达"&&source.Transfers[0].DisplayStatus()=="等待对方接收","早ACK导致跳过附件合并");
+                    Check(source.Transfers[1].Status=="发送中"&&source.Transfers[1].Percent==63&&source.Transfers[2].Status=="已取消发送","重试合并倒退实时进度或取消终态");
+                    Check(source.Transfers.Select(file=>file.Id).SequenceEqual(new[]{8,3,4}),"合并改变原附件顺序");main.ExitApplication();
+                }
+            });
+            test("批量接收调度：2000项合批入队、三态开关与手动FIFO",()=>{
+                bool retry=true,automatic=false,online=false;var order=new List<string>();var held=new TaskCompletionSource<bool>();
+                var scheduler=new ReceiveCoordinator(()=>1,()=>automatic,()=>retry);
+                Task holder=scheduler.Enqueue("hold",()=>held.Task,true);
+                Task deferred=scheduler.Enqueue("offline",()=>{order.Add("offline");return Task.FromResult(true);},ReceiveCoordinator.Source.AutoRetry,()=>online);
+                Task first=scheduler.Enqueue("first",()=>{order.Add("first");return Task.FromResult(true);},true);
+                Task second=scheduler.Enqueue("second",()=>{order.Add("second");return Task.FromResult(true);},true);
+                held.SetResult(true);Pump(()=>first.IsCompleted&&second.IsCompleted,"离线自动项阻塞手动接收");Check(order.SequenceEqual(new[]{"first","second"}),"手动任务顺序不是FIFO");
+                online=true;scheduler.Drain();Pump(()=>deferred.IsCompleted,"关闭自动接收阻止了独立自动重试");
+                Check(holder.IsCompleted&&order.Last()=="offline","自动重试没有恢复");
+                var blocker=new TaskCompletionSource<bool>();scheduler.Enqueue("hold-again",()=>blocker.Task,true);bool dropped=false;
+                Task dropping=scheduler.Enqueue("drop",()=>Task.FromResult(true),ReceiveCoordinator.Source.AutoRetry,()=>true,()=>dropped=true);
+                retry=false;scheduler.Drain();Check(dropped&&dropping.IsCompleted&&!blocker.Task.IsCompleted,"关闭重试未立即收敛等待项");blocker.SetResult(true);
+                var store=new LocalStore(Path.Combine(directory,"queue-performance"));var settings=new AppSettings{AutoReceiveFiles=false,AutoRetryTransfers=true,Notifications=false,CloseToTray=false};
+                using(var node=new LanService(settings,Port(),true,"queue-performance"))using(var main=new MainForm(node,store)) {
+                    main.ShowInTaskbar=false;main.Opacity=0;main.Show();var peer=new Peer{Endpoint=new IPEndPoint(IPAddress.Loopback,Port()),Login="offline",Nickname="离线设备",DeviceId=new string('a',32),Fingerprint=new string('b',64)};main.OpenChat(peer);ChatForm chat=main.ActiveChat;
+                    var records=Enumerable.Range(0,100).Select(packet=>new ChatRecord{PeerId=peer.Id,Packet=packet+1,Time=DateTime.Now,Text="恢复文件",Transfers=Enumerable.Range(0,20).Select(id=>new FileTransferState{Id=id,Name="file-"+id,Size=1,Sha256=new string('c',64),Status="连接已断开"}).ToArray()}).ToArray();
+                    Stopwatch elapsed=Stopwatch.StartNew();foreach(ChatRecord record in records)foreach(FileTransferState file in record.Transfers)Check(chat.QueueAutoRetryTask(record,file.Id),"待恢复附件没有入队");elapsed.Stop();
+                    Console.WriteLine("METRIC Windows queue_2000_ms="+elapsed.ElapsedMilliseconds);Check(elapsed.ElapsedMilliseconds<200,"2000项入队阻塞超过200ms");Check(chat.PendingFileCount==2000&&main.Receives.ActiveCount==0,"离线自动项启动了网络请求");
+                    settings.AutoRetryTransfers=false;main.ReceiveAutomatically();Check(records.All(record=>record.Transfers.All(file=>file.Status=="连接已断开")),"关闭开关未立即还原轻量等待项");main.ExitApplication();
+                }
+            });
             test("协作界面：引用草稿、分类二维码及手动并发补位",()=>{
                 foreach(bool dark in new[]{false,true}) {
                     Theme.Configure(dark,"blue");string folder=Path.Combine(directory,"collaboration-"+dark);var store=new LocalStore(folder);
@@ -1123,10 +1220,39 @@ namespace FeiqLight.Tests
             test("自动重试：默认值、设置回显、未打开会话断点恢复及原号幂等重发",()=>AutoRetryRegression(directory));
             test("聊天文件徽章：六类格式浅深配色及各传输状态渲染",()=>BadgeRegression(directory));
             test("文件夹准备：连接等待可取消、原文件草稿保留及按钮恢复",()=>CancelFolderPreparation(directory));
+            test("发送解耦：附件哈希期间文字送达、取消恢复附件且保留新草稿",()=>{
+                var store=new LocalStore(Path.Combine(directory,"send-independent"));string source=Path.Combine(store.Root,"large.bin");File.WriteAllBytes(source,new byte[1024]);
+                using(var a=new LanService(new AppSettings{CloseToTray=false,Notifications=false,AutoReceiveFiles=false},Port(),true,"send-independent-a"))using(var b=new LanService(new AppSettings{AutoReceiveFiles=false},Port(),true,"send-independent-b"))using(var main=new MainForm(a,store))using(var hashing=new ManualResetEventSlim())using(var release=new ManualResetEventSlim()) {
+                    a.ConfigureSecurity(store.Root,(name,code)=>true);b.ConfigureSecurity(Path.Combine(store.Root,"b"),(name,code)=>true);a.Start();b.Start();a.Probe(new IPEndPoint(IPAddress.Loopback,b.Port));Pump(()=>a.Peers.Count==1&&b.Peers.Count==1,"发送测试节点未发现");Peer peer=a.Peers.Single();a.VerifyPeer(peer);main.Show();main.NetworkStarted();main.OpenChat(peer);
+                    var received=new ConcurrentQueue<IncomingMessage>();b.MessageReceived+=received.Enqueue;ChatForm chat=main.ActiveChat;RichTextBox editor=Find<RichTextBox>(chat,"消息输入框");Button send=Find<Button>(chat,"发送消息");
+                    a.HashOutgoingFile=path=>{hashing.Set();Check(release.Wait(10000),"准备测试未释放");return SecureIdentity.HashFile(path);};
+                    editor.Text="附件的配文";chat.QueueSharedFiles(new[]{source});send.PerformClick();Pump(()=>hashing.IsSet,"附件未进入哈希");Check(editor.TextLength==0&&send.Enabled,"附件准备未腾出编辑器");
+                    editor.Text="先发一句文字";send.PerformClick();Pump(()=>received.Any(message=>message.Record.Text=="先发一句文字"),"哈希期间纯文本未送达");Pump(()=>send.Enabled,"文字发送未恢复按钮");
+                    editor.Text="后输入的新草稿";var history=Find<BubbleHistory>(chat,"聊天记录");var preparations=(BubbleHistory.Preparation[])typeof(BubbleHistory).GetField("preparations",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(history);preparations.Single().Cancel();release.Set();Pump(()=>!chat.HasPreparingSends,"取消后准备任务未结束");
+                    Check(editor.Text=="后输入的新草稿"&&File.Exists(source),"取消附件覆盖新草稿或删除原文件");preparations=(BubbleHistory.Preparation[])typeof(BubbleHistory).GetField("preparations",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(history);Check(preparations.Single().ActionText=="重发此批","取消的附件与配文未保留重发入口");
+                    Check(received.Count==1,"取消附件仍提交了邀请");main.ExitApplication();
+                    Check(store.LoadDraft(peer.Id)=="后输入的新草稿","退出丢失新草稿");var preserved=store.LoadPreparationDrafts(peer.Id).Values.Single();Check(preserved.Text=="附件的配文"&&preserved.GetLocalFiles().SequenceEqual(new[]{source}),"退出丢失准备卡片的配文或附件");
+                }
+            });
+            test("取消准备：编辑器附件与配文跨退出恢复",()=>{
+                var store=new LocalStore(Path.Combine(directory,"cancel-editor-draft"));string source=Path.Combine(store.Root,"source.bin");File.WriteAllBytes(source,new byte[1024]);Peer peer;
+                using(var a=new LanService(new AppSettings{CloseToTray=false,Notifications=false,AutoReceiveFiles=false},Port(),true,"cancel-editor-a"))using(var b=new LanService(new AppSettings{AutoReceiveFiles=false},Port(),true,"cancel-editor-b"))using(var main=new MainForm(a,store))using(var hashing=new ManualResetEventSlim())using(var release=new ManualResetEventSlim()) {
+                    a.ConfigureSecurity(store.Root,(name,code)=>true);b.ConfigureSecurity(Path.Combine(store.Root,"b"),(name,code)=>true);a.Start();b.Start();a.Probe(new IPEndPoint(IPAddress.Loopback,b.Port));Pump(()=>a.Peers.Count==1&&b.Peers.Count==1,"草稿节点未发现");peer=a.Peers.Single();a.VerifyPeer(peer);main.Show();main.NetworkStarted();main.OpenChat(peer);
+                    ChatForm chat=main.ActiveChat;RichTextBox editor=Find<RichTextBox>(chat,"消息输入框");a.HashOutgoingFile=path=>{hashing.Set();Check(release.Wait(10000),"草稿准备测试未释放");return SecureIdentity.HashFile(path);};
+                    editor.Text="取消前的配文";chat.QueueSharedFiles(new[]{source});Find<Button>(chat,"发送消息").PerformClick();Pump(()=>hashing.IsSet,"草稿未进入准备");
+                    var history=Find<BubbleHistory>(chat,"聊天记录");var preparations=(BubbleHistory.Preparation[])typeof(BubbleHistory).GetField("preparations",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(history);preparations.Single().Cancel();release.Set();Pump(()=>!chat.HasPreparingSends,"取消准备未结束");
+                    var attachments=(List<string>)typeof(ChatForm).GetField("attachments",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(chat);Check(editor.Text=="取消前的配文"&&attachments.SequenceEqual(new[]{source}),"取消后未恢复编辑器附件与配文");
+                    editor.Text="取消后修改的配文";chat.SaveDraft();main.ExitApplication();
+                }
+                ChatRecord saved=store.LoadPreparationDrafts(peer.Id).Values.Single();Check(saved.Text=="取消后修改的配文"&&saved.GetLocalFiles().SequenceEqual(new[]{source})&&File.Exists(source),"退出丢失编辑器附件或最后配文");
+                using(var resumed=new LanService(store.LoadSettings(),Port(),true,"cancel-editor-resumed"))using(var main=new MainForm(resumed,store)) {
+                    main.Show();main.OpenChat(peer);var history=Find<BubbleHistory>(main.ActiveChat,"聊天记录");var preparations=(BubbleHistory.Preparation[])typeof(BubbleHistory).GetField("preparations",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(history);Check(preparations.Single().ActionText=="重发此批","重开后未恢复附件草稿入口");main.ExitApplication();
+                }
+            });
             RunSettingsMessageTests(directory, test);
             test("图片粘贴：快捷键与右键、真实 PNG 传输、移除清理及已发保留",()=>{
                 string folder=Path.Combine(directory,"clipboard-image");LocalStore store=new LocalStore(Path.Combine(folder,"profile"));
-                IDataObject clipboard=Clipboard.GetDataObject();
+                IDataObject clipboard=CaptureClipboard();
                 try {
                     using(LanService a=new LanService(new AppSettings {Notifications=false,CloseToTray=false,AutoReceiveFiles=false},Port(),true,"paste-a"))
                     using(LanService b=new LanService(new AppSettings {Notifications=false,AutoReceiveFiles=false},Port(),true,"paste-b"))
@@ -1265,7 +1391,7 @@ namespace FeiqLight.Tests
                 using(MessageTextDialog dialog=new MessageTextDialog(text)) {
                     dialog.Show();Application.DoEvents();RichTextBox content=Find<RichTextBox>(dialog,"消息全文（可选择复制）");
                     Check(content.ReadOnly&&content.Text==text,"全文截断或可编辑");content.Select(3,2);Check(content.SelectedText=="中文","选区不是指定文字");
-                    IDataObject clipboard=Clipboard.GetDataObject();try{content.Copy();Check(Clipboard.GetText()=="中文","复制了全文而非选区");}finally{if(clipboard!=null)Clipboard.SetDataObject(clipboard,true,10,100);else Clipboard.Clear();}
+                    IDataObject clipboard=CaptureClipboard();try{content.Copy();Check(Clipboard.GetText()=="中文","复制了全文而非选区");}finally{if(clipboard!=null)Clipboard.SetDataObject(clipboard,true,10,100);else Clipboard.Clear();}
                     content.Select(content.TextLength,0);content.ScrollToCaret();Point end=content.GetPositionFromCharIndex(content.TextLength-1);Check(end.Y>=0&&end.Y<content.ClientSize.Height,"全文不能滚到尾部");
                     content.Select(0,0);content.ScrollToCaret();Button close=All(dialog).OfType<Button>().Single(b=>b.Text=="关闭");Check(!All(dialog).OfType<Label>().Any(l=>l.Parent==close.Parent&&l.Bounds.IntersectsWith(close.Bounds)),"全文底栏遮住关闭按钮");Render(dialog,"preview-full-text-selection");dialog.Close();
                 }
@@ -1626,10 +1752,10 @@ namespace FeiqLight.Tests
                                 foreach(bool dark in new[]{false,true}) {
                                     Theme.Change(dark,"blue");Find<Button>(chatA,"会话菜单").PerformClick();ContextMenuStrip menu=(ContextMenuStrip)OpenMenu();
                                     var actions=menu.Items.OfType<ToolStripMenuItem>().ToArray();var glyphs=actions.Select(i=>Theme.MenuGlyph(i.Text)).ToArray();
-                                    Check(glyphs.Length==10&&glyphs.All(s=>s.Length>0&&s!="more"),"聊天菜单图标缺失");Check(actions.Any(i=>i.Text=="剪贴板同步"&&i.Tag as string=="switch"&&Theme.MenuGlyph(i.Text)=="paste")&&!actions.Any(i=>i.Text=="媒体、文件与链接"),"同步开关、图标或合并分类入口不正确");Check(actions.Any(i=>i.Text=="发送文件夹…"&&Theme.MenuGlyph(i.Text)=="folder"),"缺少发送文件夹入口或图标");
+                                    Check(glyphs.Length==11&&glyphs.All(s=>s.Length>0&&s!="more"),"聊天菜单图标缺失");Check(actions[0].Text=="设置备注…"&&actions[1].Text.Contains("置顶")&&!actions.Any(i=>i.Text.Contains("聊天记录")),"备注置顶未居前或聊天记录仍重复出现在菜单");Check(actions.Any(i=>i.Text=="剪贴板同步"&&i.Tag as string=="switch"&&Theme.MenuGlyph(i.Text)=="paste")&&!actions.Any(i=>i.Text=="媒体、文件与链接"),"同步开关、图标或合并分类入口不正确");Check(actions.Any(i=>i.Text=="发送文件夹…"&&Theme.MenuGlyph(i.Text)=="folder"),"缺少发送文件夹入口或图标");
                                     Check(actions.Any(i=>i.Text=="浏览共享文件…"&&Theme.MenuGlyph(i.Text)=="folder"),"缺少共享文件入口或图标");
                                     Check(actions.Any(i=>i.Text=="控制 Android 手机…"&&Theme.MenuGlyph(i.Text)=="monitor"),"缺少手机远控入口或图标");
-                                    Check(menu.Items.OfType<ToolStripSeparator>().Count()==2&&menu.Width>=220,"菜单分组或宽度未生效");CheckMenuText(menu,"preview-chat-menu-text-"+(dark?"dark":"light"));
+                                    Check(menu.Items.OfType<ToolStripSeparator>().Count()==3&&menu.Width>=220,"菜单分组或宽度未生效");CheckMenuText(menu,"preview-chat-menu-text-"+(dark?"dark":"light"));
                                     ToolStripMenuItem font=actions.Single(i=>i.Text=="字号");font.ShowDropDown();Application.DoEvents();
                                     ToolStripDropDown sizes=font.DropDown;var options=sizes.Items.OfType<ToolStripMenuItem>().ToArray();
                                     Check(options.All(i=>Theme.MenuGlyph(i.Text)=="")&&options.Count(i=>i.Checked)==1,"字号菜单有装饰图标或单选标记错误");
@@ -1673,13 +1799,7 @@ namespace FeiqLight.Tests
                         test("输入菜单：复制、剪切、纯文本粘贴、全选、删除、撤销与菜单复用", () =>
                         {
                             RichTextBox editor = Find<RichTextBox>(chatA, "消息输入框"); ContextMenuStrip menu = editor.ContextMenuStrip; Check(menu != null, "输入框未配置菜单"); ownedMenus.Add(menu);
-                            IDataObject originalClipboard=Clipboard.GetDataObject();DataObject clipboard=null;
-                            // IDataObject 可能是其他进程的延迟渲染对象；先取出各格式，不能覆盖后再回读失效的 COM 来源。
-                            if(originalClipboard!=null){clipboard=new DataObject();foreach(string format in originalClipboard.GetFormats(false)){
-                                object value=originalClipboard.GetData(format,false);MemoryStream bytes=value as MemoryStream;
-                                if(bytes!=null)value=new MemoryStream(bytes.ToArray());
-                                if(value!=null)clipboard.SetData(format,false,value);
-                            }}
+                            IDataObject clipboard=CaptureClipboard();
                             try
                             {
                                 editor.Text = "剪切文本"; editor.Select(0, 2); menu.Show(editor, new Point(2, 2)); CheckMenuText(menu, "preview-edit-menu"); ClickMenu(menu, "复制"); Check(Clipboard.GetText() == "剪切", "复制选区失败");
@@ -1693,7 +1813,7 @@ namespace FeiqLight.Tests
                                 Check(!menu.IsDisposed && Object.ReferenceEquals(menu, editor.ContextMenuStrip), "输入菜单提前释放或未复用");
                                 TextBox search = Find<TextBox>(mainA, "查找联系人"); Check(search.ContextMenuStrip != null, "搜索输入未统一菜单");
                             }
-                            finally { editor.ReadOnly = false; editor.Clear(); chatA.SaveDraft(); if (clipboard != null) Clipboard.SetDataObject(clipboard, true); else Clipboard.Clear(); }
+                            finally { editor.ReadOnly = false; editor.Clear(); chatA.SaveDraft(); if (clipboard != null) Clipboard.SetDataObject(clipboard, true,25,100); else Clipboard.Clear(); }
                         });
                         test("原生 UI：发送按钮到远端记录、ACK、历史持久化", () =>
                         {
@@ -1930,7 +2050,9 @@ namespace FeiqLight.Tests
                                 {
                                     Find<Button>(chatA, "会话菜单").PerformClick(); ToolStripDropDown current = OpenMenu();
                                     if (first == null) { first = current; ownedMenus.Add(first); } else Check(Object.ReferenceEquals(first, current), "会话菜单未复用");
-                                }, "聊天记录", dialog => Check(!first.IsDisposed, "打开聊天记录期间菜单被释放"), i % 2 == 1);
+                                    Check(!current.Items.Cast<ToolStripItem>().Any(item=>item.Text=="聊天记录"),"聊天记录仍在会话菜单重复显示");
+                                    current.Close();Find<Button>(chatA,"聊天记录").PerformClick();
+                                }, null, dialog => Check(!first.IsDisposed, "打开聊天记录期间菜单被释放"));
                             Find<Button>(chatA, "会话菜单").PerformClick(); ClickMenu(OpenMenu(), "关闭会话");
                             Check(!chatA.Visible && !first.IsDisposed, "收起会话错误释放了菜单");
                             mainA.OpenChat(a.Peers.Single(p => p.Login == "ui-b"));

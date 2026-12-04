@@ -430,10 +430,19 @@ namespace FeiqLight.Tests
                     foreach(ChatRecord record in records)store.Append(record);
                     for(int round=0;round<7;round++)foreach(ChatRecord record in records){if(record.Transfers!=null){record.Transfers[0].Percent=round*10;record.Transfers[0].Status="已暂停";}store.Append(record);}
                     store.DeleteRecords(peer,records.Take(3));string path=Directory.GetFiles(store.Root,"history-*.jsonl").Single();File.AppendAllText(path,"{broken\n",new UTF8Encoding(false));
-                    var json=new System.Web.Script.Serialization.JavaScriptSerializer();string[] before=store.ReadArchive(peer,"",0,null,CancellationToken.None).Records.Select(json.Serialize).ToArray();string[] older=store.ReadArchive(peer,"",1,null,CancellationToken.None).Records.Select(json.Serialize).ToArray();
+                    var json=new System.Web.Script.Serialization.JavaScriptSerializer();
+                    // JavaScriptSerializer的属性枚举顺序可随反射缓存变化，比较全部字段值与数组顺序。
+                    Func<object,object> canonical=null;canonical=value=>{var fields=value as Dictionary<string,object>;if(fields!=null)return new SortedDictionary<string,object>(fields.ToDictionary(pair=>pair.Key,pair=>canonical(pair.Value)),StringComparer.Ordinal);var array=value as object[];return array==null?value:array.Select(canonical).ToArray();};
+                    Func<ChatRecord,string> snapshot=record=>json.Serialize(canonical(json.DeserializeObject(json.Serialize(record))));
+                    string[] before=store.ReadArchive(peer,"",0,null,CancellationToken.None).Records.Select(snapshot).ToArray();string[] older=store.ReadArchive(peer,"",1,null,CancellationToken.None).Records.Select(snapshot).ToArray();
                     byte[] original=File.ReadAllBytes(path);HistoryCompactionResult result=store.CompactHistory(peer);
                     Assert(result.Conversations==1&&result.BeforeLines>1000&&result.AfterLines==150&&result.BytesReleased>0,"整理未清除冗余快照");
-                    Assert(before.SequenceEqual(store.ReadArchive(peer,"",0,null,CancellationToken.None).Records.Select(json.Serialize))&&older.SequenceEqual(store.ReadArchive(peer,"",1,null,CancellationToken.None).Records.Select(json.Serialize)),"整理改变了分页顺序或字段");
+                    string[] after=store.ReadArchive(peer,"",0,null,CancellationToken.None).Records.Select(snapshot).ToArray(),afterOlder=store.ReadArchive(peer,"",1,null,CancellationToken.None).Records.Select(snapshot).ToArray();
+                    if(!before.SequenceEqual(after)||!older.SequenceEqual(afterOlder)){
+                        string[] expected=before.Concat(older).ToArray(),actual=after.Concat(afterOlder).ToArray();int changed=Enumerable.Range(0,Math.Min(expected.Length,actual.Length)).FirstOrDefault(index=>expected[index]!=actual[index]);
+                        Console.WriteLine("DETAIL compact before="+expected[changed]+" after="+actual[changed]);
+                    }
+                    Assert(before.SequenceEqual(after)&&older.SequenceEqual(afterOlder),"整理改变了分页顺序或字段");
                     Assert(result.Backup!=null&&File.ReadAllBytes(result.Backup).SequenceEqual(original),"坏行未保留原始备份");store.Append(records[0]);Assert(store.History(peer,200).Count==147,"整理后旧记录复活");
                     store.ClearHistory(peer);store.Append(new ChatRecord{PeerId=peer,Packet=999,Text="同毫秒的新消息",Time=time,State="已收到"});store.CompactHistory(peer);Assert(store.History(peer,100).Single().Packet==999,"清空标记屏蔽了新消息");
                 });

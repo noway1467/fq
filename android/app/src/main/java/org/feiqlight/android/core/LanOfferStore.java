@@ -446,6 +446,7 @@ final class LanOfferStore {
             if(task!=null&&task.preparation!=null)task.preparation.stage("正在准备"+(sources.size()>1?"（"+(id+1)+"/"+sources.size()+"）":""));
             String hash=hashSource(source,task);
             Protocol.Attachment file=new Protocol.Attachment(id,source.name(),source.size(),source.modified()/1000);
+            file.relativePath=source.relativePath();if(file.relativePath!=null&&!Protocol.safeRelativePath(file.relativePath))throw new IOException("文件夹相对路径无效");
             file.sha256=hash;
             m.files.add(file);
             m.localPaths.add("uri:"+source.key());
@@ -462,6 +463,7 @@ final class LanOfferStore {
             o.deviceId=item.deviceId;
             o.fingerprint=item.fingerprint;
             o.sha256=hash;
+            o.verifiedSource=true;
             additions.put(m.number+":"+id,o);
         }
         item.message=m;
@@ -501,24 +503,31 @@ final class LanOfferStore {
         for(int index=0;index<m.files.size();index++) {
             Protocol.Attachment attachment=m.files.get(index);
             if(m.canceledFileIds.contains(attachment.id))continue;
-            synchronized(node.gate){Offer existing=node.offers.get(m.number+":"+attachment.id);
+            Offer existing;synchronized(node.gate){existing=node.offers.get(m.number+":"+attachment.id);
                 if(isOfferCompleted(existing)&&item.deviceId.equals(existing.deviceId)&&item.fingerprint.equals(existing.fingerprint)&&Objects.equals(attachment.sha256,existing.sha256))continue;}
             String origin=m.localPaths.get(index);Offer offer=new Offer();String hash;
             try {
+                boolean reuse=existing!=null&&existing.verifiedSource&&!existing.canceled&&!existing.sourceMissing&&existing.expires>=System.nanoTime()
+                    &&item.deviceId.equals(existing.deviceId)&&item.fingerprint.equals(existing.fingerprint)&&Objects.equals(existing.sha256,attachment.sha256)&&Objects.equals(origin,existing.storedOrigin);
                 if(origin.startsWith("uri:")) {
                     if(node.sourceResolver==null)throw new IOException("文件来源不可用");
                     offer.source=node.sourceResolver.resolve(origin.substring(4));
-                    offer.size=offer.source.size();offer.modified=offer.source.modified();hash=hashSource(offer.source);
+                    offer.size=offer.source.size();offer.modified=offer.source.modified();
+                    reuse=reuse&&offer.size==existing.size&&offer.modified==existing.modified&&existing.source!=null&&existing.source.verifiedUnchanged();
+                    hash=reuse?existing.sha256:hashSource(offer.source);
                 } else {
                     offer.file=new File(origin);
                     if(!offer.file.isFile())throw new IOException("文件不存在");
-                    offer.size=offer.file.length();offer.modified=offer.file.lastModified();hash=SecureIdentity.hashFile(offer.file);
+                    offer.size=offer.file.length();offer.modified=offer.file.lastModified();
+                    reuse=reuse&&offer.size==existing.size&&offer.modified==existing.modified&&node.dataRoot!=null
+                        &&offer.file.getCanonicalPath().startsWith(new File(node.dataRoot,"offers").getCanonicalPath()+File.separator);
+                    if(reuse)try(InputStream ignored=new FileInputStream(offer.file)){hash=existing.sha256;}else hash=SecureIdentity.hashFile(offer.file);
                 }
                 if(offer.size!=attachment.size || !SecureIdentity.validFingerprint(attachment.sha256) || !hash.equals(attachment.sha256) || !sourceUnchanged(offer))throw new IOException("文件已改变");
             } catch(IOException|SecurityException e) { throw new IOException("原文件不可访问或已改变，请重新选择原文件发送",e); }
             offer.storedOrigin=origin;offer.expires=System.nanoTime()+TimeUnit.DAYS.toNanos(7);
             offer.peer=peer;offer.message=m;offer.packet=m.number;offer.id=attachment.id;
-            offer.deviceId=item.deviceId;offer.fingerprint=item.fingerprint;offer.sha256=hash;
+            offer.deviceId=item.deviceId;offer.fingerprint=item.fingerprint;offer.sha256=hash;offer.verifiedSource=true;
             additions.put(m.number+":"+attachment.id,offer);
         }
         item.message=m;
@@ -570,7 +579,7 @@ final class LanOfferStore {
             o.message=m;
             additions.put(m.number+":"+id,o);
             o.peer=peer; o.packet=m.number; o.id=id;
-            o.deviceId=item.deviceId;o.fingerprint=item.fingerprint;o.sha256=hash;
+            o.deviceId=item.deviceId;o.fingerprint=item.fingerprint;o.sha256=hash;o.verifiedSource=true;
         }
         byte[] bytes=Protocol.encode(m.number,node.login,node.host,Protocol.MESSAGE|Protocol.CHECK|Protocol.UTF8|(paths.isEmpty()?0:Protocol.FILE),text,
             paths.isEmpty()?null:Protocol.files(m.files),node.deviceId,null,node.security.fingerprint,m.replyOutgoing?node.deviceId:peer.deviceId,m.replyPacket);
@@ -610,7 +619,7 @@ final class LanOfferStore {
             Message notification=message.copy();
             synchronized(node.gate){node.offers.keySet().removeAll(trim);node.offers.putAll(additions);node.pending.put(message.number,item);}
             node.listener.message(item.peer,notification,retry);
-            node.fileWorkers.execute(()->node.sessions.sendSecurePending(item));return message.copy();
+            node.sessions.schedulePending();return message.copy();
         }
     }
 

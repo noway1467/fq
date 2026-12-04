@@ -275,6 +275,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         super.onStop();
     }
     @Override protected void onDestroy() {
+        historyStorageUi.close();
         if(systemSharePicker!=null)systemSharePicker.dismiss();
         if(guestTextDialog!=null)guestTextDialog.dismiss();
         if(tasksDialog!=null)tasksDialog.dismiss();
@@ -498,6 +499,11 @@ public final class MainActivity extends Activity implements ChatService.Observer
         IconButton transfers=new IconButton(this,"transfer","传输任务",MUTED);
         toolbar.addView(transfers,new LinearLayout.LayoutParams(dp(48),dp(48)));
         transfers.setOnClickListener(v->{if(selected.isEmpty())showTasks();else showTasks("peer:"+selected);});
+        if(!selected.isEmpty()) {
+            IconButton history=new IconButton(this,"history","聊天记录",MUTED);
+            toolbar.addView(history,new LinearLayout.LayoutParams(dp(48),dp(48)));
+            history.setOnClickListener(v->{ChatStore.Conversation c=conversation(selected);if(c!=null)showHistory(c);});
+        }
         IconButton action=new IconButton(this,selected.isEmpty()?"add":"more",selected.isEmpty()?"手动添加联系人":"会话菜单",MUTED);
         toolbar.addView(action,new LinearLayout.LayoutParams(dp(48),dp(48)));
         action.setOnClickListener(v->{
@@ -901,7 +907,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
                 title.setText(item==null?"聊天":item.displayName());
                 if(chatAvatar!=null) bindAvatar(chatAvatar,selected,item==null?"?":item.displayName(),item!=null&&
                         item.peer.online,item==null?null:item.peer.avatar);
-                subtitle.setText(item==null?"正在读取会话…":(item.peer.online?"在线":"离线")+item.nameSuffix()+" · "+item.peer.endpoint.getAddress().getHostAddress()+":"+item.peer.endpoint.getPort());
+                subtitle.setText(item==null?"正在读取会话…":(item.peer.online?"在线":"离线"));
                 if(item!=null)title.setContentDescription(item.displayName()+" · "+item.peer.id());
                 if(service!=null) {
                     transferStatus.setText(service.transferStatus().isEmpty()?"":service.transferStatus()+ (service.busy()?" · 点击取消":""));
@@ -1557,27 +1563,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         options.addView(footer);
         for(ChatStore.Conversation c:service.conversations()) {
             if(!c.peer.online)continue;
-            LinearLayout item=row();
-            item.setMinimumHeight(dp(72));
-            item.setPadding(dp(4),dp(6),dp(10),dp(6));
-            item.setBackground(shape(SURFACE,CONTROL_RADIUS));
-            TextView avatar=text("",19,Color.WHITE);
-            avatar.setGravity(Gravity.CENTER);
-            bindAvatar(avatar,c.peer.id(),c.displayName(),true,c.peer.avatar);
-            item.addView(avatar,new LinearLayout.LayoutParams(dp(56),dp(56)));
-            LinearLayout identity=column();
-            LinearLayout.LayoutParams ip=weight();
-            ip.leftMargin=dp(10);
-            item.addView(identity,ip);
-            TextView name=text(c.displayName(),16,INK);
-            name.setSingleLine();
-            name.setEllipsize(c.duplicateName?TextUtils.TruncateAt.MIDDLE:TextUtils.TruncateAt.END);
-            identity.addView(name);
-            TextView address=text(c.peer.endpoint.getAddress().getHostAddress()+":"+c.peer.endpoint.getPort(),12,MUTED);
-            address.setSingleLine();
-            address.setEllipsize(TextUtils.TruncateAt.END);
-            address.setPadding(0,dp(4),0,0);
-            identity.addView(address);
+            LinearLayout item=conversationChoice(c,true);
             TextView mark=text("",18,BLUE);
             mark.setGravity(Gravity.CENTER);
             item.addView(mark,new LinearLayout.LayoutParams(dp(28),dp(40)));
@@ -1626,6 +1612,26 @@ public final class MainActivity extends Activity implements ChatService.Observer
                 }
             });
         });
+    }
+    LinearLayout conversationChoice(ChatStore.Conversation c,boolean online) {
+        LinearLayout item=row();
+        item.setMinimumHeight(dp(72));
+        item.setPadding(dp(4),dp(6),dp(10),dp(6));
+        item.setBackground(new android.graphics.drawable.RippleDrawable(android.content.res.ColorStateList.valueOf(BUBBLE),shape(SURFACE,CONTROL_RADIUS),null));
+        item.setFocusable(true);
+        TextView avatar=text("",19,Color.WHITE);
+        avatar.setGravity(Gravity.CENTER);
+        bindAvatar(avatar,c.peer.id(),c.displayName(),online,c.peer.avatar);
+        item.addView(avatar,new LinearLayout.LayoutParams(dp(56),dp(56)));
+        LinearLayout identity=column();
+        LinearLayout.LayoutParams slot=weight();slot.leftMargin=dp(10);item.addView(identity,slot);
+        TextView name=text(c.displayName(),16,INK);
+        name.setSingleLine();name.setEllipsize(c.duplicateName?TextUtils.TruncateAt.MIDDLE:TextUtils.TruncateAt.END);
+        identity.addView(name,new LinearLayout.LayoutParams(-1,-2));
+        TextView address=text(c.peer.endpoint.getAddress().getHostAddress()+":"+c.peer.endpoint.getPort(),12,MUTED);
+        address.setSingleLine();address.setEllipsize(TextUtils.TruncateAt.END);address.setPadding(0,dp(4),0,0);
+        identity.addView(address,new LinearLayout.LayoutParams(-1,-2));
+        return item;
     }
     private void showFullText(String value) {
         TextView content=text(MessageText.normalizeLineBreaks(value),messageSize(),INK);
@@ -2067,7 +2073,18 @@ public final class MainActivity extends Activity implements ChatService.Observer
     }
     private void conversationMenu(ChatStore.Conversation c) {
         LinearLayout options=column();Dialog menu=sheet(c.displayName(),options,null,null);
-        fileAction(options,menu,"聊天记录",()->showHistory(c));
+        fileAction(options,menu,"设置备注",()->{
+            LinearLayout box=column();
+            EditText note=formField(box,"仅本机显示，留空恢复昵称",c.note==null?"":c.note);
+            note.setFilters(new InputFilter[]{new InputFilter.LengthFilter(64)});
+            sheet("联系人备注",box,"保存",dialog->{
+                if(service!=null)service.editConversation(c.peer.id(),note.getText().toString(),c.pinned);
+                dialog.dismiss();
+            });
+        });
+        fileAction(options,menu,c.pinned?"取消置顶":"置顶会话",()->{
+            if(service!=null)service.editConversation(c.peer.id(),c.note,!c.pinned);
+        });
         fileAction(options,menu,"关联旧会话",()->historyStorageUi.associate(c));
         Switch sync=settingSwitch("剪贴板同步",service!=null&&service.clipboardSync.enabled(c.peer));
         sync.setContentDescription("剪贴板同步");
@@ -2110,18 +2127,6 @@ public final class MainActivity extends Activity implements ChatService.Observer
         fileAction(options,menu,"浏览共享文件",()->openTools(c,false));
         fileAction(options,menu,"控制 Windows 桌面",()->openTools(c,true));
         fileAction(options,menu,"控制 Android 手机",()->openPhone(c));
-        fileAction(options,menu,"设置备注",()->{
-            LinearLayout box=column();
-            EditText note=formField(box,"仅本机显示，留空恢复昵称",c.note==null?"":c.note);
-            note.setFilters(new InputFilter[]{new InputFilter.LengthFilter(64)});
-            sheet("联系人备注",box,"保存",dialog->{
-                if(service!=null)service.editConversation(c.peer.id(),note.getText().toString(),c.pinned);
-                dialog.dismiss();
-            });
-        });
-        fileAction(options,menu,c.pinned?"取消置顶":"置顶会话",()->{
-            if(service!=null)service.editConversation(c.peer.id(),c.note,!c.pinned);
-        });
         fileAction(options,menu,"清空聊天记录",()->deleteConversation(c,true));
         fileAction(options,menu,"删除联系人",()->deleteConversation(c,false));
     }
@@ -4084,8 +4089,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         footer.setPadding(dp(20),dp(10),dp(20),dp(14));
         footer.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
         Button done=button("保存",true);
-        done.setMinimumWidth(dp(112));
-        footer.addView(done,new LinearLayout.LayoutParams(-2,-2));
+        footer.addView(done,new LinearLayout.LayoutParams(-1,-2));
         done.setOnClickListener(v->handler.accept(dialog));
         frame.addView(footer);
         select.accept(0);
@@ -4498,7 +4502,9 @@ public final class MainActivity extends Activity implements ChatService.Observer
             ChatStore.Conversation peer=conversation(pickerPeer);
             if(service==null||peer==null){error("联系人已失效");return;}
             try{
-                getContentResolver().takePersistableUriPermission(data.getData(),Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                Uri tree=data.getData();List<UriPermission> permissions=getContentResolver().getPersistedUriPermissions();
+                boolean held=permissions.stream().anyMatch(permission->permission.isReadPermission()&&permission.getUri().equals(tree));
+                if(!held&&permissions.size()<96)try{getContentResolver().takePersistableUriPermission(tree,Intent.FLAG_GRANT_READ_URI_PERMISSION);}catch(SecurityException unavailable){/* 临时读取授权仍可走受限暂存副本。 */}
                 service.sendFolder(peer.peer,data.getData());
             }catch(RuntimeException e){error("目录授权失败："+e.getMessage());}
             return;

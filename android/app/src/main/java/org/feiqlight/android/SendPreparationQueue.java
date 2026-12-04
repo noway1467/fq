@@ -111,9 +111,9 @@ final class SendPreparationQueue {
         return sendFiles(peer,Collections.singletonList(uri),keyboardMime,finished);
     }
     void sendFiles(LanNode.Peer peer,List<Uri> uris) { sendFiles(peer,uris,null,()->{}); }
-    void sendFolder(LanNode.Peer peer,Uri tree){sendBatch(peer,task->SendFiles.folder(service,tree,SendFiles.batchLimit(service),task));}
+    void sendFolder(LanNode.Peer peer,Uri tree){sendBatch(peer,tree,task->SendFiles.folder(service,tree,SendFiles.batchLimit(service),task));}
     private interface BatchSource {List<SendFiles.Entry> read(LanNode.Transfer task)throws IOException;}
-    private void sendBatch(LanNode.Peer peer,BatchSource source){
+    private void sendBatch(LanNode.Peer peer,Uri tree,BatchSource source){
         Preparation preparation=begin(peer,"发送文件夹",1);if(preparation==null)return;
         service.transferJob(task->{
             LanNode current=service.requireNode();
@@ -122,7 +122,14 @@ final class SendPreparationQueue {
             if(task.preparation!=null){task.preparation.stage("正在展开文件夹");task.preparation.update(0);}
             List<SendFiles.Entry> entries=source.read(task);checkTransfer(task);validate(preparation);
             current.checkOfferCapacity(entries.size());
-            preflightCopies(entries.stream().map(e->e.uri).collect(java.util.stream.Collectors.toList()),task);
+            List<LanNode.Source> direct=new ArrayList<>();
+            for(SendFiles.Entry entry:entries)try{direct.add(new DocumentSource(service,entry.uri,tree,entry.relative));}catch(IOException unavailable){direct.clear();break;}
+            if(direct.size()==entries.size()) {
+                for(int start=0;start<direct.size();start+=20){checkTransfer(task);validate(preparation);current.awaitSendSlot(task);current.sendSources(peer,direct.subList(start,Math.min(start+20,direct.size())),task,start==0?preparation.reply:null);service.main.post(()->service.clearReply(peer.id(),preparation.reply));}
+                return;
+            }
+            long total=0;for(SendFiles.Entry entry:entries)if(entry.size>0){if(entry.size>Long.MAX_VALUE-total)throw new IOException("所选文件总大小超出支持范围");total+=entry.size;}
+            LanNode.requireSpace(service.directory("offers"),total);
             int sent=0;
             for(int start=0;start<entries.size();start+=20){List<File> copies=new ArrayList<>();Map<String,String> relatives=new HashMap<>();boolean published=false;
                 try {

@@ -73,7 +73,7 @@ final class LanReleaseQueue {
 
     void attemptRelease(PendingRelease item,Peer peer) {
         synchronized(node.gate){if(node.closed||item.done||!item.sending.compareAndSet(false,true))return;item.attempts++;item.lastAttempt=System.nanoTime();}
-        try {node.fileWorkers.execute(()->{
+        try {node.controlWorkers.execute(()->{
             try {deliverRelease(peer,item.body,item);}
             catch(IOException|RuntimeException failure){if(item.attempts==1&&(Character.isDigit(item.body.charAt(0))||item.body.startsWith("reject:")))node.listener.error("已本地拒收，待网络恢复后自动同步给对方");}
             finally {item.sending.set(false);}

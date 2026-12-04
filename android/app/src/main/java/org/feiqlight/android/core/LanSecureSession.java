@@ -43,7 +43,7 @@ final class LanSecureSession {
         String key=movedCandidate?peer.deviceId+":candidate":peer.deviceId;
         int epoch;synchronized(node.gate){if(node.activeSyncPeers.contains(key)||!(idle?node.queuedIdleSync:node.activeSyncPeers).add(key))return;epoch=node.transportEpoch;}
         try {
-            (idle?node.idleSyncWorkers:node.probeWorkers).execute(()->{
+            (idle?node.idleSyncWorkers:node.urgentSyncWorkers).execute(()->{
                 boolean claimed=!idle;
                 try {
                     synchronized(node.gate){if(node.closed||node.transportEpoch!=epoch)return;
@@ -67,8 +67,9 @@ final class LanSecureSession {
         catch(IOException ignored){return;}
         Socket raw=new Socket(Proxy.NO_PROXY);
         synchronized(node.gate){
+            if(!node.registerConnection(raw,ConnectionClass.CONTROL,true)){LanNode.closeSocket(raw);return;}
             node.probeSockets.add(raw);
-            if(node.closed){node.probeSockets.remove(raw);LanNode.closeSocket(raw);return;}
+            node.connectionFingerprints.put(raw,peer.fingerprint);
         }
         try {
             raw=node.connectSocket(raw,target,node.probeSockets,null,(active,endpoint)->active.connect(endpoint,2500));
@@ -102,7 +103,7 @@ final class LanSecureSession {
                         String ticket=fields[0],key=peer.deviceId+":"+ticket;int servicePort=Integer.parseInt(fields[1]),epoch;
                         synchronized(node.gate){if(node.activeReverseRequests.size()>=8||!node.activeReverseRequests.add(key))continue;epoch=node.transportEpoch;}
                         try{
-                            node.fileWorkers.execute(()->{
+                            (servicePort==node.port?node.controlWorkers:node.fileWorkers).execute(()->{
                                 try{
                                     node.serveReverse(target,servicePort,ticket,peer.deviceId,peer.fingerprint,epoch);
                                 }
@@ -118,7 +119,7 @@ final class LanSecureSession {
                 }
             }
         } catch(IOException|RuntimeException ignored) { }
-        finally {LanNode.closeSocket(raw);synchronized(node.gate){node.probeSockets.remove(raw);node.connectionFingerprints.remove(raw);}}
+        finally {LanNode.closeSocket(raw);node.releaseConnection(raw);}
     }
 
     SSLSocket authenticatedClient(Socket raw,String fingerprint)throws IOException {
@@ -126,13 +127,30 @@ final class LanSecureSession {
         return node.security.client(raw,fingerprint);
     }
 
+    void schedulePending() {
+        synchronized(node.gate) {
+            if(node.closed)return;
+            List<Pending> due=new ArrayList<>(node.pending.values());due.sort(Comparator.comparingLong(item->item.message.number));
+            for(Pending item:due) {
+                if(node.outgoingActive>=6)break;
+                long delay=item.localDeferred?TimeUnit.MILLISECONDS.toNanos(100):TimeUnit.SECONDS.toNanos(2);
+                if(item.canceled||item.delivered||item.sending.get()||item.transmitting.get()||item.attempts>=4
+                    ||(item.attempts>0||item.localDeferred)&&System.nanoTime()-item.last<delay)continue;
+                String key=item.deviceId==null?item.endpoint.toString():item.deviceId;int count=node.outgoingPeers.getOrDefault(key,0);if(count>=2)continue;
+                item.sending.set(true);node.outgoingActive++;node.outgoingPeers.put(key,count+1);
+                try{node.messageWorkers.execute(()->sendSecurePending(item));}
+                catch(RejectedExecutionException stopped){item.sending.set(false);node.outgoingActive--;if(count==0)node.outgoingPeers.remove(key);else node.outgoingPeers.put(key,count);}
+            }
+        }
+    }
     void sendSecurePending(Pending item) {
-        if(item.delivered||item.canceled||!item.sending.compareAndSet(false,true))return;
         item.attemptStarted=System.nanoTime();
         item.directFailed=false;
         Socket raw=null;
         ScheduledFuture<?> nudge=null;
+        boolean[] counted={false};
         try {
+            if(item.delivered||item.canceled)return;
             nudge=node.timer.schedule(()->{
                 if(!item.delivered&&!item.canceled&&item.connectingSocket!=null&&!node.closed) {
                     try{node.send(node.encode(Protocol.ENTRY|Protocol.CAP_UTF8|Protocol.FILE,Protocol.field(node.nickname),Protocol.field(node.group)),item.endpoint);}catch(IOException ignored){}
@@ -145,6 +163,8 @@ final class LanSecureSession {
                         throw new UncheckedIOException(new IOException("已取消发送"));
                     }
                     item.connectingSocket=s;
+                    node.connectionFingerprints.put(s,item.fingerprint);
+                    if(!counted[0]){item.attempts++;counted[0]=true;}item.localDeferred=false;
                 }
             });
             if(item.delivered||item.canceled)return;
@@ -179,6 +199,8 @@ final class LanSecureSession {
                     item.transmitting.set(false);
                 }
             }
+        } catch(ConnectionCapacityException full) {
+            item.localDeferred=true;
         } catch(IOException|RuntimeException e) {
             if(e instanceof UncheckedIOException&&item.canceled)return;
             item.directFailed=true;
@@ -200,31 +222,35 @@ final class LanSecureSession {
             if(!node.closed&&!item.delivered&&!item.canceled)node.listener.error("加密发送未完成："+e.getMessage());
         } finally {
             if(nudge!=null)nudge.cancel(false);
-            synchronized(node.gate){item.connectingSocket=null;}
             if(raw!=null){LanNode.closeSocket(raw);node.releaseConnection(raw);}
-            item.last=System.nanoTime();
-            item.sending.set(false);
+            synchronized(node.gate){
+                item.connectingSocket=null;item.last=System.nanoTime();item.sending.set(false);node.outgoingActive--;
+                String key=item.deviceId==null?item.endpoint.toString():item.deviceId;int count=node.outgoingPeers.get(key)-1;
+                if(count==0)node.outgoingPeers.remove(key);else node.outgoingPeers.put(key,count);
+            }
+            schedulePending();
         }
     }
 
-    void serveSecure(Socket client)throws IOException {
+    boolean serveSecure(Socket client)throws IOException {
+        boolean handedOff=false;
         SSLSocket socket=node.security.server(client,true);try {
             synchronized(node.gate){node.connectionFingerprints.put(client,SecureIdentity.remoteFingerprint(socket));}
-            socket.setSoTimeout(45000);Protocol.Packet identity=authenticateSecureServer(socket);if(identity==null)return;
+            socket.setSoTimeout(45000);Protocol.Packet identity=authenticateSecureServer(socket);if(identity==null)return false;
             RequestInput input=new RequestInput(socket);
             input.begin(5000);
             String[] header=SecureIdentity.readText(input,128).split("\\n",-1);
             if(header.length!=2)throw new IOException("安全报文无效");
             int senderPort=Integer.parseInt(header[1]);
             if(senderPort<1024||senderPort>65535)throw new IOException("安全端口无效");
-            if("C".equals(header[0])){SecureIdentity.writeText(socket.getOutputStream(),LanClipboard.receive(node,identity,input));return;}
+            if("C".equals(header[0])){SecureIdentity.writeText(socket.getOutputStream(),LanClipboard.receive(node,identity,input));return false;}
             Protocol.Packet packet=Protocol.parse(SecureIdentity.readFrame(input,60000));
             if(packet==null||!identity.deviceId.equals(packet.deviceId)||!identity.login.equals(packet.login))throw new IOException("安全报文无效");
             String fingerprint=SecureIdentity.remoteFingerprint(socket);
             if(!fingerprint.equals(packet.fingerprint))throw new IOException("报文身份与证书不一致");
             socket.setSoTimeout(45000);InetSocketAddress endpoint=new InetSocketAddress(socket.getInetAddress(),senderPort);
-            if("M".equals(header[0])&&(packet.mode()==Protocol.MESSAGE||packet.mode()==Protocol.RELEASE)){node.handle(packet,endpoint,true);SecureIdentity.writeText(socket.getOutputStream(),"OK");return;}
-            if("V".equals(header[0])&&packet.mode()==Protocol.ENTRY){node.upsertPeer(packet,endpoint,true);SecureIdentity.writeText(socket.getOutputStream(),"OK");return;}
+            if("M".equals(header[0])&&(packet.mode()==Protocol.MESSAGE||packet.mode()==Protocol.RELEASE)){node.handle(packet,endpoint,true);SecureIdentity.writeText(socket.getOutputStream(),"OK");return false;}
+            if("V".equals(header[0])&&packet.mode()==Protocol.ENTRY){node.upsertPeer(packet,endpoint,true);SecureIdentity.writeText(socket.getOutputStream(),"OK");return false;}
             if("S".equals(header[0])&&(packet.mode()==Protocol.ENTRY||packet.mode()==Protocol.ABSENCE)) {
                     node.upsertPeer(packet,endpoint,true);
                     long waitNs=0;
@@ -305,7 +331,7 @@ final class LanSecureSession {
                         }
                         for(Map.Entry<String,ReverseRequest> entry:requests.entrySet())SecureIdentity.writeText(socket.getOutputStream(),"R\n"+entry.getKey()+":"+entry.getValue().port);}
                     SecureIdentity.writeText(socket.getOutputStream(),"OK");
-                    return;
+                    return false;
             }
             if("P".equals(header[0])&&packet.mode()==Protocol.GET_FILE) {
                 node.upsertPeer(identity,endpoint,true);
@@ -315,17 +341,29 @@ final class LanSecureSession {
                 synchronized(node.gate) {
                     for(PendingDownload pd:node.pendingDownloads) {
                         if(packet.deviceId.equals(pd.deviceId)&&fingerprint.equals(pd.fingerprint)&&pd.packet==number&&pd.fileId==id&&pd.offset==offset&&pd.claimed.compareAndSet(false,true)) {
+                            if(pd.directSocket!=null){LanNode.closeSocket(pd.directSocket);node.releaseConnection(pd.directSocket);}
+                            if(!node.moveConnection(client,ConnectionClass.DATA)){pd.claimed.set(false);return false;}
                             match=pd;node.pendingDownloads.remove(pd);pd.pushedClient=client;pd.pushedSocket=socket;direct=pd.directSocket;pd.ready.countDown();break;
                         }
                     }
                 }
-                if(match==null)return;
+                if(match==null)return false;
+                handedOff=true;
                 if(direct!=null)try{direct.close();}catch(IOException ignored){}
-                try{while(!match.done.await(1,TimeUnit.SECONDS)&&!node.closed&&!client.isClosed()){} }catch(InterruptedException e){Thread.currentThread().interrupt();}
-                return;
+                return true;
             }
             if(!"F".equals(header[0])||packet.mode()!=Protocol.GET_FILE)throw new IOException("未知安全操作");
+            if(!node.moveConnection(client,ConnectionClass.DATA))return false;
             node.upsertPeer(identity,endpoint,true);
+            node.fileWorkers.execute(()->{
+                try{serveFiles(client,socket,identity,packet,input,senderPort,fingerprint);}
+                catch(IOException|RuntimeException failure){if(!node.closed&&!(failure instanceof EOFException||failure instanceof SocketException))node.listener.error("文件连接未完成："+failure.getMessage());}
+                finally{LanNode.closeSocket(socket);LanNode.closeSocket(client);node.releaseConnection(client);}
+            });
+            handedOff=true;return true;
+        }finally{if(!handedOff)socket.close();}
+    }
+    private void serveFiles(Socket client,SSLSocket socket,Protocol.Packet identity,Protocol.Packet packet,RequestInput input,int senderPort,String fingerprint)throws IOException {
             if(identity.batchFiles)synchronized(node.gate){node.fileBatchPeers.put(client,identity.deviceId);}
             try {
                 int limit=identity.batchFiles?LanNode.BATCH_FILE_LIMIT:1;
@@ -341,14 +379,18 @@ final class LanSecureSession {
                     SecureIdentity.writeText(socket.getOutputStream(),index+1==limit?"DONE":"NEXT");
                     if(index+1==limit)break;
                     input.begin(LanNode.BATCH_REQUEST_MILLISECONDS);
+                    String[] header;
                     try{header=SecureIdentity.readText(input,128).split("\\n",-1);}
                     catch(EOFException|SocketTimeoutException idle){return;}
                     packet=Protocol.parse(SecureIdentity.readFrame(input,60000));
                     if(header.length!=2||!"F".equals(header[0])||Integer.parseInt(header[1])!=senderPort||packet==null||packet.mode()!=Protocol.GET_FILE||
                         !identity.deviceId.equals(packet.deviceId)||!identity.login.equals(packet.login)||!fingerprint.equals(packet.fingerprint))throw new IOException("批量文件报文身份或边界无效");
                 }
-            } finally {synchronized(node.gate){node.fileBatchPeers.remove(client);}if(identity.batchFiles)node.offerStore.flushOfferCompletions();}
-        }finally{socket.close();}
+            } finally {
+                LanNode.closeSocket(socket);LanNode.closeSocket(client);node.releaseConnection(client);
+                synchronized(node.gate){node.fileBatchPeers.remove(client);}
+                if(identity.batchFiles)node.offerStore.flushOfferCompletions();
+            }
     }
 
     byte[] secureHello(){
@@ -365,7 +407,7 @@ final class LanSecureSession {
     }
 
     Socket securePeerConnect(Peer peer)throws IOException{
-        Socket socket=node.connectPeer(peer,peer.endpoint.getPort());
+        Socket socket=node.connectPeer(peer,peer.endpoint.getPort(),new ConnectCancellation(),true);
         try{
             socket.getOutputStream().write(new byte[]{
                 'F','Q','2','\n'
@@ -395,7 +437,7 @@ final class LanSecureSession {
         ConnectCancellation cancellation=new ConnectCancellation();Socket raw=null;
         if(transfer!=null)synchronized(transfer){if(transfer.isCancelled())throw new IOException("已取消发送");transfer.connecting=cancellation;}
         try {
-        raw=node.connectPeer(peer,peer.endpoint.getPort(),cancellation);
+        raw=node.connectPeer(peer,peer.endpoint.getPort(),cancellation,true);
         if(transfer!=null)transfer.attach(raw);
         raw.getOutputStream().write(new byte[]{'F','Q','2','\n'});
         try(SSLSocket tls=authenticatedClient(raw,peer.fingerprint)){

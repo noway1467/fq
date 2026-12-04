@@ -15,6 +15,43 @@ namespace FeiqLight
 {
     public sealed partial class LanService
     {
+        // 全部 socket 仍归同一注册表；分类额度防止长文件流挤掉消息与撤销通知。
+        private bool RegisterConnection(TcpClient client,ConnectionClass kind,bool outbound=true)
+        {
+            lock(gate)
+            {
+                if(disposed)return false;
+                if(kind==ConnectionClass.Data)
+                    while(dataActive>=12&&idleFileConnections.Count>0)CloseFileConnection(idleFileConnections[0]);
+                if(kind==ConnectionClass.Control&&(controlActive>=32||outbound&&outboundControls.Count>=16)
+                    ||kind==ConnectionClass.Data&&dataActive>=12||kind==ConnectionClass.Tool&&toolActive>=12)return false;
+                connections.Add(client);connectionClasses.Add(client,kind);
+                if(kind==ConnectionClass.Control){controlActive++;if(outbound)outboundControls.Add(client);}
+                else if(kind==ConnectionClass.Data)dataActive++;
+                else toolActive++;
+                return true;
+            }
+        }
+        private bool MoveConnection(TcpClient client,ConnectionClass kind)
+        {
+            lock(gate)
+            {
+                ConnectionClass previous;
+                if(disposed||!connectionClasses.TryGetValue(client,out previous))return false;
+                if(previous==kind)return true;
+                if(kind==ConnectionClass.Data)
+                    while(dataActive>=12&&idleFileConnections.Count>0)CloseFileConnection(idleFileConnections[0]);
+                if(kind==ConnectionClass.Data&&dataActive>=12||kind==ConnectionClass.Tool&&toolActive>=12)return false;
+                if(previous==ConnectionClass.Control){controlActive--;outboundControls.Remove(client);}
+                else if(previous==ConnectionClass.Data)dataActive--;
+                else toolActive--;
+                connectionClasses[client]=kind;
+                if(kind==ConnectionClass.Control)controlActive++;
+                else if(kind==ConnectionClass.Data)dataActive++;
+                else toolActive++;
+                return true;
+            }
+        }
         private void CancelReverseRequests(){CloseFileBatches(null);transportEpoch++;foreach(ReverseRequest request in reverseRequests.Values)request.Ready.Set();reverseRequests.Clear();}
 
         private void Send(byte[] bytes, IPEndPoint endpoint)
@@ -39,7 +76,7 @@ namespace FeiqLight
                 try
                 {
                     TcpClient client = tcp.AcceptTcpClient();
-                    lock (gate) { if (connections.Count >= 8 || disposed) { client.Close(); continue; } connections.Add(client); }
+                    if(!RegisterConnection(client,ConnectionClass.Control,false)){client.Close();continue;}
                     Task.Run(() => DispatchConnection(client));
                 }
                 catch (ObjectDisposedException) { break; }
@@ -47,16 +84,16 @@ namespace FeiqLight
             }
         }
 
-        private void DispatchConnection(TcpClient client)
+        private bool DispatchConnection(TcpClient client)
         {
             bool handedOff=false;
             try {
-                if(!LoopbackOnly&&LanNetwork.Route(links,((IPEndPoint)client.Client.RemoteEndPoint).Address)==null)return;
+                if(!LoopbackOnly&&LanNetwork.Route(links,((IPEndPoint)client.Client.RemoteEndPoint).Address)==null)return false;
                 RequestInput prefix=new RequestInput(client);prefix.Begin(5000);
-                if(prefix.ReadByte()!='F'||prefix.ReadByte()!='Q')return;
-                int operation=prefix.ReadByte();if(prefix.ReadByte()!='\n')return;
+                if(prefix.ReadByte()!='F'||prefix.ReadByte()!='Q')return false;
+                int operation=prefix.ReadByte();if(prefix.ReadByte()!='\n')return false;
                 if(operation=='D')ServeDiscovery(client,prefix);
-                else if(operation=='2'&&Security!=null)ServeSecure(client);
+                else if(operation=='2'&&Security!=null)handedOff=ServeSecure(client);
                 else if(operation=='R'&&Security!=null)handedOff=AcceptReverse(client,prefix);
             }
             catch(IOException e) {
@@ -73,24 +110,27 @@ namespace FeiqLight
             catch(ObjectDisposedException) {}
             catch(System.ComponentModel.Win32Exception e){Report("TLS 系统凭据失败："+e.NativeErrorCode+" "+e.Message);}
             catch(CryptographicException e){Report("TLS 证书失败："+e.Message);}
-            finally {if(!handedOff){client.Close();lock(gate)connections.Remove(client);}}
+            finally {if(!handedOff){client.Close();ReleaseConnection(client);}}
+            return handedOff;
         }
         private bool AcceptReverse(TcpClient client,Stream input)
         {
             string ticket=System.Text.Encoding.ASCII.GetString(SecureIdentity.ReadBytes(input,32));
             lock(gate){ReverseRequest request;if(!reverseRequests.TryGetValue(ticket,out request)||!Security.IsTrusted(request.DeviceId,request.Fingerprint))return false;
+                request.Direct.Close();ReleaseConnection(request.Direct);
+                if(!MoveConnection(client,request.Kind))return false;
                 reverseRequests.Remove(ticket);request.Client=client;RegisterConnectionFingerprint(client,request.Fingerprint);request.Direct.Close();request.Ready.Set();return true;}
         }
         // 回连只改变 TCP 建连方向，调用方仍执行原有 TLS、设备配对和业务权限检查。
-        internal TcpClient ConnectPeer(Peer peer,int port,CancellationToken cancellation = default(CancellationToken))
+        internal TcpClient ConnectPeer(Peer peer,int port,CancellationToken cancellation = default(CancellationToken),bool control=false)
         {
             cancellation.ThrowIfCancellationRequested();
             TcpClient direct=new TcpClient(AddressFamily.InterNetwork);ReverseRequest request=null;string ticket=Guid.NewGuid().ToString("N");
-            lock(gate){if(disposed||connections.Count>=8){direct.Close();throw new IOException("服务已关闭或连接任务过多。");}connections.Add(direct);
+            lock(gate){if(!RegisterConnection(direct,control?ConnectionClass.Control:ConnectionClass.Tool)){direct.Close();if(disposed)throw new ObjectDisposedException("LanService");throw new ConnectionCapacityException();}
                 RegisterConnectionFingerprint(direct,peer.Fingerprint);
                 if(Security.IsTrusted(peer.DeviceId,peer.Fingerprint)){
                     request=new ReverseRequest{
-                        DeviceId=peer.DeviceId,Fingerprint=peer.Fingerprint,Port=port,Direct=direct
+                        DeviceId=peer.DeviceId,Fingerprint=peer.Fingerprint,Port=port,Direct=direct,Kind=control?ConnectionClass.Control:ConnectionClass.Tool
                     };
                     reverseRequests.Add(ticket,request);
                 }
@@ -98,8 +138,8 @@ namespace FeiqLight
             CancellationTokenRegistration registration=cancellation.Register(()=>{
                 lock(gate)
                 {
-                    reverseRequests.Remove(ticket);direct.Close();connections.Remove(direct);
-                    if(request!=null){if(request.Client!=null){request.Client.Close();connections.Remove(request.Client);}request.Ready.Set();}
+                    reverseRequests.Remove(ticket);direct.Close();ReleaseConnection(direct);
+                    if(request!=null){if(request.Client!=null){request.Client.Close();ReleaseConnection(request.Client);}request.Ready.Set();}
                 }
             });
             try {
@@ -129,31 +169,46 @@ namespace FeiqLight
                 cancellation.ThrowIfCancellationRequested();
                 lock(gate){if(request.Client==null||disposed||!Security.IsTrusted(request.DeviceId,request.Fingerprint))throw new IOException("连接已取消或设备信任已撤销。");}
                 request.Client.ReceiveTimeout=45000;request.Client.SendTimeout=15000;return request.Client;
-            }catch{direct.Close();ReleaseConnection(direct);lock(gate)if(request!=null&&request.Client!=null){request.Client.Close();connections.Remove(request.Client);}throw;}
+            }catch{direct.Close();ReleaseConnection(direct);lock(gate)if(request!=null&&request.Client!=null){request.Client.Close();ReleaseConnection(request.Client);}throw;}
             finally{registration.Dispose();lock(gate)reverseRequests.Remove(ticket);}
         }
-        internal void ReleaseConnection(TcpClient client){lock(gate){connections.Remove(client);connectionFingerprints.Remove(client);}}
+        internal void ReleaseConnection(TcpClient client)
+        {
+            lock(gate)
+            {
+                ConnectionClass kind;
+                if(connectionClasses.TryGetValue(client,out kind))
+                {
+                    if(kind==ConnectionClass.Control)controlActive--;
+                    else if(kind==ConnectionClass.Data)dataActive--;
+                    else toolActive--;
+                    connectionClasses.Remove(client);
+                }
+                outboundControls.Remove(client);connections.Remove(client);connectionFingerprints.Remove(client);probeSockets.Remove(client);
+            }
+        }
         private void ServeReverse(IPEndPoint endpoint,int servicePort,string ticket,string id,string fingerprint,int epoch)
         {
             int sharePort=Port==65535?65534:Port+1,phonePort=Port>=65534?Port-2:Port+2;
             if(servicePort!=Port&&servicePort!=sharePort&&servicePort!=phonePort)return;
             TcpClient client=new TcpClient(AddressFamily.InterNetwork);
-            lock(gate){if(disposed||epoch!=transportEpoch||connections.Count>=8||!Security.IsTrusted(id,fingerprint)){client.Close();return;}connections.Add(client);}
+            lock(gate){if(disposed||epoch!=transportEpoch||!Security.IsTrusted(id,fingerprint)||!RegisterConnection(client,servicePort==Port?ConnectionClass.Control:ConnectionClass.Tool)){client.Close();return;}}
             RegisterConnectionFingerprint(client,fingerprint);
+            bool handedOff=false;
             try {
                 BindClient(client,endpoint.Address);if(!client.ConnectAsync(endpoint.Address,endpoint.Port).Wait(8000))throw new IOException("回连超时。");
                 client.ReceiveTimeout=5000;client.SendTimeout=15000;
                 byte[] prefix=System.Text.Encoding.ASCII.GetBytes("FQR\n"+ticket);client.GetStream().Write(prefix,0,prefix.Length);
-                if(servicePort==Port)DispatchConnection(client);else Security.AcceptReverse(servicePort,client);
+                if(servicePort==Port)handedOff=DispatchConnection(client);else Security.AcceptReverse(servicePort,client);
             }catch(IOException){}catch(SocketException){}catch(ObjectDisposedException){}catch(AggregateException){}
-            finally{client.Close();ReleaseConnection(client);}
+            finally{if(!handedOff){client.Close();ReleaseConnection(client);}}
         }
 
-        private TcpClient SecureConnect(IPEndPoint endpoint, Action<TcpClient> beforeConnect = null)
+        private TcpClient SecureConnect(IPEndPoint endpoint, Action<TcpClient> beforeConnect = null,ConnectionClass kind=ConnectionClass.Control)
         {
             if(LoopbackOnly&&!IPAddress.IsLoopback(endpoint.Address))throw new IOException("回环模式禁止连接局域网。");
             TcpClient client=new TcpClient(AddressFamily.InterNetwork);
-            lock(gate){if(disposed||connections.Count>=8){client.Close();throw new IOException("服务已关闭或连接任务过多。");}connections.Add(client);}
+            if(!RegisterConnection(client,kind)){client.Close();if(disposed)throw new ObjectDisposedException("LanService");throw new ConnectionCapacityException();}
             try {
                 if(beforeConnect!=null)beforeConnect(client);
                 BindClient(client,endpoint.Address);
@@ -162,7 +217,7 @@ namespace FeiqLight
                 if(!connecting.Wait(8000))throw new IOException("加密连接超时。");
                 client.ReceiveTimeout=5000;client.SendTimeout=15000;client.GetStream().Write(new byte[]{70,81,50,10},0,4);return client;
             }
-            catch{client.Close();lock(gate)connections.Remove(client);throw;}
+            catch{client.Close();ReleaseConnection(client);throw;}
         }
         private void BindClient(TcpClient client,IPAddress destination)
         {

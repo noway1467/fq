@@ -23,6 +23,7 @@ namespace FeiqLight
             internal string Token, Address, Mode, Fingerprint;
             internal long Last, NextCapture;
             internal bool Listing;
+            internal int ListEpoch;
             internal readonly List<ListSnapshot> Snapshots = new List<ListSnapshot>();
         }
         private sealed class SharedEntry
@@ -42,6 +43,7 @@ namespace FeiqLight
             internal string TargetId, Name, Query, Sort, Order;
             internal SharedEntry Parent;
             internal int Revision, Scanned;
+            internal int ScanEpoch;
             internal long Created;
             internal bool Truncated;
             internal readonly List<ListItem> Items = new List<ListItem>();
@@ -474,12 +476,13 @@ namespace FeiqLight
             if(comparison==0)comparison=StringComparer.Ordinal.Compare(EntryKey(first.Source),EntryKey(second.Source));
             return comparison;
         }
-        private void CheckListing(Session session,int revision)
+        private void CheckListing(Session session,int revision,int scanEpoch=0)
         {
             lock(gate)
             {
                 if(!Valid(session))throw new ToolsHttp.HttpError(401,"共享已关闭");
                 if(revision!=shareRevision)throw new ToolsHttp.HttpError(409,"共享目录已变化，请从首页刷新");
+                if(scanEpoch!=0&&scanEpoch!=session.ListEpoch)throw new ToolsHttp.HttpError(429,"目录请求已更新，请稍后重试");
             }
         }
         private void ListDirectory(ToolsHttp.Request request,ToolsHttp.Response response,Session session)
@@ -506,10 +509,11 @@ namespace FeiqLight
                 }
                 else
                 {
-                    if(session.Listing)throw new ToolsHttp.HttpError(429,"目录正在读取，请稍后刷新");
+                    if(session.Listing){session.ListEpoch++;throw new ToolsHttp.HttpError(429,"目录正在切换，请稍后重试");}
                     SharedEntry parent=target.Length==0&&folders.Length>1?null:Resolve(target);
                     snapshot=new ListSnapshot { Parent=parent,TargetId=target,Name=parent==null?"共享文件夹":FolderName(parent.Path),Revision=shareRevision,Query=query,Sort=sort,Order=order,Created=clock.ElapsedMilliseconds };
                     session.Listing=true;
+                    snapshot.ScanEpoch=++session.ListEpoch;
                 }
             }
             if(cursor.Length==0)
@@ -521,7 +525,7 @@ namespace FeiqLight
                     if(paging)snapshot.Items.Sort((a,b)=>CompareItems(a,b,sort,order));
                     lock(gate)
                     {
-                        CheckListing(session,snapshot.Revision);
+                        CheckListing(session,snapshot.Revision,snapshot.ScanEpoch);
                         if(paging)
                         {
                             while(session.Snapshots.Count>=SnapshotLimit||session.Snapshots.Sum(item=>item.Scanned)+snapshot.Scanned>SessionScanLimit)session.Snapshots.RemoveAt(0);
@@ -534,7 +538,7 @@ namespace FeiqLight
             object result;
             lock(gate)
             {
-                CheckListing(session,snapshot.Revision);
+                CheckListing(session,snapshot.Revision,cursor.Length==0?snapshot.ScanEpoch:0);
                 List<object> page=new List<object>();
                 foreach(ListItem item in snapshot.Items.Skip(offset).Take(paging?limit:1000))
                     page.Add(new {id=Id(item.Source),name=item.Name,dir=item.Directory,size=item.Size,mtime=item.Modified,seek=true});
@@ -570,7 +574,7 @@ namespace FeiqLight
                 foreach(KeyValuePair<SharedEntry,FileSystemInfo> entry in sources)
                 {
                     SharedEntry source=entry.Key;FileSystemInfo info=entry.Value;
-                    CheckListing(session,snapshot.Revision);response.CheckConnection();
+                    CheckListing(session,snapshot.Revision,snapshot.ScanEpoch);response.CheckConnection();
                     if(!paging&&snapshot.Scanned>=1000)throw new ToolsHttp.HttpError(409,"此目录超过 1000 项，请使用支持分页的网页或共享更小的文件夹");
                     if(snapshot.Scanned>=ListScanLimit||scan.ElapsedMilliseconds>=ListScanMilliseconds||characters>=4*1024*1024)
                     {

@@ -116,12 +116,14 @@ public final class SecureIdentity {
     }
     public SSLSocket client(Socket socket,String expected)throws IOException{
         if(!validFingerprint(expected))throw new IOException("未取得对方设备证书，不能建立加密连接");
+        socket.setTcpNoDelay(true);
         java.util.concurrent.atomic.AtomicBoolean certificateRejected=new java.util.concurrent.atomic.AtomicBoolean();
         try{SSLSocket tls=(SSLSocket)context(expected,certificateRejected).getSocketFactory().createSocket(socket,"Feiq",socket.getPort(),true);tls.setEnabledProtocols(new String[]{"TLSv1.2"});tls.setUseClientMode(true);handshake(tls);return tls;}
         catch(IOException error){if(certificateRejected.get())throw new TrustException("设备证书无效或指纹不一致");throw error;}
         catch(GeneralSecurityException e){throw new IOException("无法建立加密连接",e);}
     }
     public SSLSocket server(Socket socket,boolean requireClient)throws IOException{
+        socket.setTcpNoDelay(true);
         try{SSLSocket tls=(SSLSocket)context(null,null).getSocketFactory().createSocket(socket,null,socket.getPort(),true);tls.setEnabledProtocols(new String[]{"TLSv1.2"});tls.setUseClientMode(false);tls.setNeedClientAuth(requireClient);handshake(tls);return tls;}
         catch(GeneralSecurityException e){throw new IOException("无法建立加密连接",e);}
     }

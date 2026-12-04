@@ -11,7 +11,7 @@ namespace FeiqLight
 {
     public sealed partial class ChatForm : Form
     {
-        private sealed class ReceivedFile { public long Packet; public Attachment File; public ChatRecord Record; public readonly HashSet<string> PartialPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase); public readonly Dictionary<string, string> PartialRoots = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); public bool AutomaticPending = true, AutoRetry, OfferCanceled, Rejected, CancelRequested, PauseRequested, ShutdownRequested; public CancellationTokenSource Cancellation; public TaskCompletionSource<bool> Finished; public string Status = "待接收"; public override string ToString() { return File.Name; } }
+        private sealed class ReceivedFile { public long Packet; public Attachment File; public ChatRecord Record; public readonly HashSet<string> PartialPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase); public readonly Dictionary<string, string> PartialRoots = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); public bool AutomaticPending = true, AutoRetry, OfferCanceled, Rejected, CancelRequested, PauseRequested, ShutdownRequested, NetworkInterrupted; public int NetworkEpoch; public ReceiveCoordinator.Source Origin = ReceiveCoordinator.Source.AutoReceive; public long QueueOrder; public CancellationTokenSource Cancellation; public TaskCompletionSource<bool> Finished; public string Status = "待接收"; public override string ToString() { return File.Name; } }
         private readonly Peer peer;
         private readonly LanService network;
         private readonly LocalStore store;
@@ -23,6 +23,30 @@ namespace FeiqLight
         private int locationVersion;
         private readonly ChatEditor editor = new ChatEditor();
         private readonly ListBox files = new ListBox();
+        private readonly Dictionary<string,ReceivedFile> receivedFiles = new Dictionary<string,ReceivedFile>();
+        private readonly Dictionary<long,ChatRecord> queuedChanges = new Dictionary<long,ChatRecord>();
+        private static long nextReceiveOrder;
+        private bool queueFlushPosted;
+        private ReceivedFile FindReceived(long packet,int fileId) { ReceivedFile item;receivedFiles.TryGetValue(packet+":"+fileId,out item);return item; }
+        private void AddReceived(ReceivedFile item) { receivedFiles.Add(item.Packet+":"+item.File.Id,item);files.Items.Add(item); }
+        private void RemoveReceived(ReceivedFile item) { receivedFiles.Remove(item.Packet+":"+item.File.Id);files.Items.Remove(item); }
+        private void QueueState(ReceivedFile item,string status)
+        {
+            item.Status=status;
+            FileTransferState state=(item.Record.Transfers??new FileTransferState[0]).FirstOrDefault(file=>file.Id==item.File.Id);
+            if(state==null)return;
+            state.Status=status;state.MarkCurrent();queuedChanges[item.Packet]=item.Record;
+            if(queueFlushPosted)return;
+            queueFlushPosted=true;main.Ui(FlushQueueChanges);
+        }
+        private void FlushQueueChanges()
+        {
+            queueFlushPosted=false;if(IsDisposed)return;
+            ChatRecord[] batch=queuedChanges.Values.Take(8).ToArray();
+            foreach(ChatRecord record in batch){queuedChanges.Remove(record.Packet);main.TrySave(record);}
+            history.Deliveries(batch);
+            if(queuedChanges.Count>0){queueFlushPosted=true;main.Ui(FlushQueueChanges);}
+        }
         private readonly Label queued = Theme.Label("", Theme.Small, Theme.Muted);
         private readonly Label fileStatus = Theme.Label("", Theme.Small, Theme.Muted);
         private readonly Button emojiButton, attachButton, sendButton;
@@ -76,7 +100,7 @@ namespace FeiqLight
             avatar.Click += delegate { main.ShowContactProfile(peer); };
             Button guestButton = Theme.IconButton("link", "临时浏览器传输", delegate { main.OpenGuest(); }, false); guestButton.Dock = DockStyle.Fill; guestButton.Margin = Padding.Empty; head.Controls.Add(guestButton, 2, 0);
             Button transferButton = Theme.IconButton("transfer", "传输任务", delegate { main.OpenTransfers(peer.Id); }, false); transferButton.Dock = DockStyle.Fill; transferButton.Margin = Padding.Empty; head.Controls.Add(transferButton, 3, 0);
-            Button search = Theme.IconButton("search", "聊天记录", ShowHistory, false); search.Dock = DockStyle.Fill; search.Margin = Padding.Empty; head.Controls.Add(search, 4, 0);
+            Button search = Theme.IconButton("history", "聊天记录", ShowHistory, false); search.Dock = DockStyle.Fill; search.Margin = Padding.Empty; head.Controls.Add(search, 4, 0);
             Button menu = Theme.IconButton("more", "会话菜单", ShowMenu, false); menu.Dock = DockStyle.Fill; menu.Margin = Padding.Empty; head.Controls.Add(menu, 5, 0);
             foreach (Button button in new[] { guestButton, transferButton, search, menu }) headTips.SetToolTip(button, button.AccessibleName);
             root.Controls.Add(head, 0, 0);
@@ -103,9 +127,9 @@ namespace FeiqLight
                     record = main.CurrentTransferRecord(record);
                     FileTransferState requested = (record.Transfers ?? new FileTransferState[0]).FirstOrDefault(file => file.Id == id);
                     if (!record.Outgoing && requested != null && (requested.Status == "本机文件已删除" || main.IsLocalFileMissing(requested.LocalPath))) { QueueTask(record, id); return; }
-                    ReceivedFile item = files.Items.Cast<ReceivedFile>().FirstOrDefault(f => f.Packet == record.Packet && f.File.Id == id);
+                    ReceivedFile item = FindReceived(record.Packet,id);
                     if (item == null) {
-                        main.FileReceiveStatus("此文件邀请已结束；未保存的附件请让对方重新发送。");
+                        QueueTask(record,id);
                         return;
                     }
                     if (TaskReceiving(item.Packet,item.File.Id))
@@ -151,7 +175,7 @@ namespace FeiqLight
             root.Controls.Add(middle, 0, 1);
             queue = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(18, 2, 10, 2), Margin = Padding.Empty, Visible = false, BackColor = Theme.SurfaceContainerLow }; queue.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); queue.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 36)); queue.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             queue.Paint += delegate(object sender, PaintEventArgs e) { using (Pen line = new Pen(Theme.Line)) e.Graphics.DrawLine(line, 0, 0, queue.Width, 0); };
-            queued.Dock = DockStyle.Fill; queued.AutoEllipsis = true; queue.Controls.Add(queued, 0, 0); Button remove = Theme.IconButton("close", "移除附件", delegate { ClearPastedImages(); attachments.Clear(); UpdateQueued(); }, false); remove.Dock = DockStyle.Fill; remove.Margin = Padding.Empty; queue.Controls.Add(remove, 1, 0); root.Controls.Add(queue, 0, 2);
+            queued.Dock = DockStyle.Fill; queued.AutoEllipsis = true; queue.Controls.Add(queued, 0, 0); Button remove = Theme.IconButton("close", "移除附件", delegate { ClearPastedImages(); attachments.Clear(); UpdateQueued(); SaveDraft(); }, false); remove.Dock = DockStyle.Fill; remove.Margin = Padding.Empty; queue.Controls.Add(remove, 1, 0); root.Controls.Add(queue, 0, 2);
             compose = new BufferedLayoutTable { Dock = DockStyle.Bottom, ColumnCount = 4, RowCount = 1, Height = 46, Padding = new Padding(0, 6, 0, 0), Margin = Padding.Empty };
             compose.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 40)); compose.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 40)); compose.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); compose.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 40)); compose.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             emojiButton = Theme.IconButton("smile", "表情", ShowEmoji, false); emojiButton.Anchor = AnchorStyles.Left; emojiButton.Margin = Padding.Empty; compose.Controls.Add(emojiButton, 0, 0);
@@ -197,9 +221,10 @@ namespace FeiqLight
                     if(file.Status=="已拒绝"||file.Status=="对方已取消发送"||file.Status=="本机文件已删除"||file.Status=="已保存"||!String.IsNullOrEmpty(file.LocalPath)||!SecureIdentity.ValidFingerprint(file.Sha256))continue;
                     if(FileTransferState.ActiveStage(file.Status)||file.Status=="排队中")file.Status="已恢复 · 点击续传";
                     file.MarkCurrent();
-                    files.Items.Add(new ReceivedFile{Packet=record.Packet,Record=record,File=new Attachment{Id=file.Id,Name=file.Name,Size=file.Size,Modified=file.Modified,Sha256=file.Sha256,RelativePath=file.RelativePath},AutomaticPending=false,Status=file.Status});
+                    AddReceived(new ReceivedFile{Packet=record.Packet,Record=record,File=new Attachment{Id=file.Id,Name=file.Name,Size=file.Size,Modified=file.Modified,Sha256=file.Sha256,RelativePath=file.RelativePath},AutomaticPending=false,Status=file.Status});
                 }
                 if(files.Items.Count>0)files.SelectedIndex=0;
+                RestorePreparationDrafts();
             } catch (Exception e) { Error("本地记录", e.Message); }
             RefreshLocalFilesAsync();
             storageTimer.Tick += delegate {
@@ -270,12 +295,24 @@ namespace FeiqLight
                 root.PerformLayout();inputShell.PerformLayout();
             } finally {resizingComposer=false;}
         }
-        public void SaveDraft() { draftTimer.Stop(); if (editor.IsComposing) { if (!Disposing) draftTimer.Start(); return; } main.SaveDraft(peer.Id, editor.Text); }
+        public void SaveDraft() {
+            draftTimer.Stop();if(editor.IsComposing){if(!Disposing)draftTimer.Start();return;}
+            main.SaveDraft(peer.Id,editor.Text);
+            if(editorPreparationDraft==null||editorPreparationDraft.DraftId==null)return;
+            if(attachments.Count==0&&!MessageText.AsFile(editor.Text)){
+                RemovePreparationDraft(editorPreparationDraft);editorPreparationDraft=null;return;
+            }
+            try {
+                store.SavePreparationDraft(peer.Id,editorPreparationDraft.DraftId,new ChatRecord{PeerId=peer.Id,Text=editor.Text,LocalFiles=attachments.ToArray(),
+                    ReplyPacket=replyTarget==null?0:replyTarget.Packet,ReplyOutgoing=replyTarget!=null&&replyTarget.Outgoing,
+                    ReplySender=replyTarget==null?null:replyTarget.Sender,ReplyPreview=replyTarget==null?null:replyTarget.ReplySummary()});
+            }catch(Exception error){main.FileReceiveStatus("附件草稿未保存，原副本保留："+error.Message);}
+        }
         public void RefreshPeer()
         {
             history.SetAvatars(peer.Id, peer.Avatar, "device:" + network.Settings.DeviceId, network.Settings.Avatar);
             Text = peer.DisplayName; peerName.Text = peer.DisplayName;
-            peerStatus.Text = (peer.Online ? "在线" : "离线") + (peer.Fingerprint==null?" · 旧版不支持":" · TLS 加密") + (peer.DuplicateName ? peer.NameSuffix+" · "+peer.Endpoint : "");
+            peerStatus.Text = (peer.Online ? "在线" : "离线") + (peer.Fingerprint==null?" · 旧版不支持":" · TLS 加密");
             peerStatus.ForeColor = peer.Online ? Theme.Online : Theme.Muted;
             peerName.AccessibleDescription=peer.DisplayName+" · "+peer.Id;
             avatar.AccessibleDescription = peer.Online ? "在线" : "离线";
@@ -359,11 +396,11 @@ namespace FeiqLight
         internal void PauseTask(ChatRecord record, int fileId)
         {
             if(record.Outgoing||record.PeerId!=peer.Id)return;
-            ReceivedFile item = files.Items.Cast<ReceivedFile>().FirstOrDefault(f => f.Packet == record.Packet && f.File.Id == fileId);
+            ReceivedFile item = FindReceived(record.Packet,fileId);
             if(item!=null)record=item.Record;
             FileTransferState state=(record.Transfers??new FileTransferState[0]).FirstOrDefault(f=>f.Id==fileId);
             if(state==null||!String.IsNullOrEmpty(state.LocalPath)||new[]{"已拒绝","对方已取消发送","本机文件已删除","已保存"}.Contains(state.Status)||item!=null&&(item.Rejected||item.CancelRequested))return;
-            if(item==null){item=new ReceivedFile{Packet=record.Packet,Record=record,File=new Attachment{Id=state.Id,Name=state.Name,Size=state.Size,Modified=state.Modified,Sha256=state.Sha256,RelativePath=state.RelativePath}};files.Items.Add(item);}
+            if(item==null){item=new ReceivedFile{Packet=record.Packet,Record=record,File=new Attachment{Id=state.Id,Name=state.Name,Size=state.Size,Modified=state.Modified,Sha256=state.Sha256,RelativePath=state.RelativePath}};AddReceived(item);}
             item.AutomaticPending = false;
             if (item.Cancellation != null) { bool active=TaskReceiving(item.Packet,item.File.Id);item.PauseRequested = true; item.Cancellation.Cancel(); main.Receives.CancelWaiting(ReceiveCoordinator.Key(peer.Id,item.Packet,item.File.Id));if(!active){item.Status="已暂停";FileState(item,null,"已暂停");main.TrySave(item.Record);} }
             else { item.Status = "已暂停"; FileState(item, null, "已暂停"); main.TrySave(item.Record); }
@@ -371,11 +408,11 @@ namespace FeiqLight
         internal async Task CancelReceiveTask(ChatRecord record, int fileId)
         {
             if(record.Outgoing||record.PeerId!=peer.Id)return;
-            ReceivedFile item=files.Items.Cast<ReceivedFile>().FirstOrDefault(f=>f.Packet==record.Packet&&f.File.Id==fileId);
+            ReceivedFile item=FindReceived(record.Packet,fileId);
             if(item!=null)record=item.Record;
             FileTransferState state=(record.Transfers??new FileTransferState[0]).FirstOrDefault(f=>f.Id==fileId);
             if(state==null||!String.IsNullOrEmpty(state.LocalPath)||new[]{"已保存","本机文件已删除","已拒绝","对方已取消发送"}.Contains(state.Status))return;
-            if(item==null){item=new ReceivedFile{Packet=record.Packet,Record=record,File=new Attachment{Id=state.Id,Name=state.Name,Size=state.Size,Modified=state.Modified,Sha256=state.Sha256,RelativePath=state.RelativePath}};files.Items.Add(item);}
+            if(item==null){item=new ReceivedFile{Packet=record.Packet,Record=record,File=new Attachment{Id=state.Id,Name=state.Name,Size=state.Size,Modified=state.Modified,Sha256=state.Sha256,RelativePath=state.RelativePath}};AddReceived(item);}
             if(item.Rejected||item.CancelRequested)return;
             item.AutomaticPending=false;item.CancelRequested=true;
             if(!main.InvokeRequired&&SynchronizationContext.Current==null)SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
@@ -424,7 +461,7 @@ namespace FeiqLight
                 // 重新接收途中拒绝：此前已保存过的附件回到删除态，不抹掉接收历史。
                 state.LocalPath=null;state.Percent=0;state.Status=state.SavedBefore?"本机文件已删除":"已拒绝";state.BytesPerSecond=0;state.Error=null;state.MarkCurrent();
             }
-            foreach(ReceivedFile item in pending)files.Items.Remove(item);
+            foreach(ReceivedFile item in pending)RemoveReceived(item);
             if(files.Items.Count>0&&files.SelectedIndex<0)files.SelectedIndex=0;
             if(!hasSaved&&!fileId.HasValue)record.State="已拒绝";
             main.TrySave(record);history.Delivery(record);fileStatus.Text="已拒绝";
@@ -437,30 +474,34 @@ namespace FeiqLight
         {
             if(record.State=="已导入记录"){main.FileReceiveStatus("备份只包含附件记录，请让对方重新发送文件。");return;}
             if(record.Outgoing||record.PeerId!=peer.Id||main.IncomingOfferCanceled(peer.Id,record.Packet,fileId))return;
-            ReceivedFile item = files.Items.Cast<ReceivedFile>().FirstOrDefault(f => f.Packet == record.Packet && f.File.Id == fileId);
+            ReceivedFile item = FindReceived(record.Packet,fileId);
             record = main.CurrentTransferRecord(item != null ? item.Record : record);
             if (item != null) item.Record = record;
             FileTransferState state = (record.Transfers ?? new FileTransferState[0]).FirstOrDefault(f => f.Id == fileId);
             if (state != null && !String.IsNullOrEmpty(state.LocalPath) && main.IsLocalFileMissing(state.LocalPath)) main.CommitMissingReceivedFileForRetry(record, fileId);
             if (state == null || !String.IsNullOrEmpty(state.LocalPath) || new[] { "已拒绝", "对方已取消发送", "已保存" }.Contains(state.Status) || item!=null&&(item.Rejected||item.CancelRequested)) return;
             if (item == null) {
+                if(PendingFileCount>=network.Settings.PendingFileLimit){main.FileReceiveStatus("待接收文件已达设置上限，请先处理现有任务或调大上限。");return;}
+                if(!SecureIdentity.ValidFingerprint(state.Sha256)){main.FileReceiveStatus("此文件缺少有效校验信息，请让对方重新发送。");return;}
                 item = new ReceivedFile { Packet = record.Packet, Record = record, File = new Attachment { Id = state.Id, Name = state.Name, Size = state.Size, Modified = state.Modified, Sha256 = state.Sha256, RelativePath = state.RelativePath } };
-                files.Items.Add(item);
+                AddReceived(item);
             }
             if(TaskReceiving(record.Packet,fileId))return;
             if(state.Status=="本机文件已删除")state.SavedBefore=true;
             if (item.Cancellation != null)
             {
                 item.AutoRetry = autoRetry;
-                main.Receives.PromoteWaiting(ReceiveCoordinator.Key(peer.Id,item.Packet,item.File.Id));
+                if(!autoRetry){item.Origin=ReceiveCoordinator.Source.Manual;main.Receives.PromoteWaiting(ReceiveCoordinator.Key(peer.Id,item.Packet,item.File.Id));}
                 return;
             }
-            item.AutoRetry = autoRetry; item.AutomaticPending = true; item.Status = "排队中"; FileState(item, null, "排队中"); main.TrySave(item.Record);
-            main.ReceiveAutomatically();
+            ReceiveCoordinator.Source origin=autoRetry?ReceiveCoordinator.Source.AutoRetry:ReceiveCoordinator.Source.Manual;
+            if(!item.AutomaticPending||item.QueueOrder==0||item.Origin!=origin)item.QueueOrder=++nextReceiveOrder;
+            item.AutoRetry=autoRetry;item.Origin=origin;
+            item.AutomaticPending=true;QueueState(item,"排队中");main.ScheduleReceives();
         }
         internal bool QueueAutoRetryTask(ChatRecord record, int fileId)
         {
-            ReceivedFile existing = files.Items.Cast<ReceivedFile>().FirstOrDefault(f => f.Packet == record.Packet && f.File.Id == fileId);
+            ReceivedFile existing = FindReceived(record.Packet,fileId);
             if (existing != null) record = existing.Record;
             FileTransferState state = (record.Transfers ?? new FileTransferState[0]).FirstOrDefault(f => f.Id == fileId);
             if (state == null || !String.IsNullOrEmpty(state.LocalPath) || !AppSettings.AutoRetryReceiveState(state.Status, network.Settings.AutoReceiveFiles) ||
@@ -470,9 +511,21 @@ namespace FeiqLight
         }
         public void AddAttachments(IncomingMessage message)
         {
-            foreach (Attachment file in message.Files) {if(main.IncomingOfferCanceled(peer.Id,message.Record.Packet,file.Id))continue;ReceivedFile restored=files.Items.Cast<ReceivedFile>().FirstOrDefault(f=>f.Packet==message.Record.Packet&&f.File.Id==file.Id);if(restored!=null){restored.AutomaticPending=restored.Cancellation==null;continue;}if (files.Items.Count >= network.Settings.PendingFileLimit) { fileStatus.Text = "待接收文件已达设置上限，可在设置中调大"; break; } files.Items.Add(new ReceivedFile { Packet = message.Record.Packet, File = file, Record = message.Record }); }
+            foreach(Attachment file in message.Files) {
+                if(main.IncomingOfferCanceled(peer.Id,message.Record.Packet,file.Id))continue;
+                ReceivedFile restored=FindReceived(message.Record.Packet,file.Id);
+                if(restored!=null){
+                    // 首次入站先落盘再创建聊天页，构造函数已经预加载了同一邀请。
+                    restored.Record=message.Record;restored.AutomaticPending=true;restored.Origin=ReceiveCoordinator.Source.AutoReceive;restored.QueueOrder=++nextReceiveOrder;
+                    if(network.Settings.AutoReceiveFiles)QueueState(restored,"排队中");
+                    continue;
+                }
+                if(files.Items.Count>=network.Settings.PendingFileLimit){fileStatus.Text="待接收文件已达设置上限，可在设置中调大";break;}
+                var item=new ReceivedFile{Packet=message.Record.Packet,File=file,Record=message.Record,QueueOrder=++nextReceiveOrder};AddReceived(item);
+                if(network.Settings.AutoReceiveFiles)QueueState(item,"排队中");
+            }
             if (files.Items.Count > 0 && files.SelectedIndex < 0) files.SelectedIndex = 0;
-            main.ReceiveAutomatically();
+            main.ScheduleReceives();
         }
         private void QueueFiles(IEnumerable<string> paths)
         {
@@ -480,7 +533,7 @@ namespace FeiqLight
             {
                 if (attachments.Count >= network.Settings.BatchFileLimit) { Error("附件数量", "单批最多 "+network.Settings.BatchFileLimit+" 项，可在设置中调整。"); break; }
                 if ((File.Exists(path)||Directory.Exists(path)) && !attachments.Contains(path)) attachments.Add(path);
-            } UpdateQueued();
+            } UpdateQueued();if(editorPreparationDraft!=null)SaveDraft();
         }
         internal void QueueSharedFiles(IEnumerable<string> paths){QueueFiles(paths);}
         private void PasteClipboard()
@@ -517,6 +570,7 @@ namespace FeiqLight
         {
             // 只清理本会话尚未发送的副本；已发图片保留给文件服务、历史打开和向外拖动。
             var inPreparation = new HashSet<string>(sendQueue.SelectMany(entry => entry.Paths), StringComparer.OrdinalIgnoreCase);
+            if(onlyRemoved)inPreparation.UnionWith(failedPreparations.SelectMany(entry=>entry.Paths));
             if (onlyRemoved) inPreparation.UnionWith(attachments);
             foreach(string path in pastedImages.Where(path => !inPreparation.Contains(path)).ToArray())try {File.Delete(path);pastedImages.Remove(path);}catch(IOException){}catch(UnauthorizedAccessException){}
         }
@@ -578,7 +632,11 @@ namespace FeiqLight
             if (chatMenu == null)
             {
                 chatMenu = Theme.Menu(); chatMenu.MinimumSize = new Size((int)(236 * DeviceDpi / 96F), 0);
-                chatMenu.Items.Add("发送文件", null, SelectFiles); chatMenu.Items.Add("聊天记录", null, ShowHistory);
+                chatMenu.Items.Add("设置备注…", null, delegate { main.EditConversation(peer); });
+                ToolStripItem pin = chatMenu.Items.Add(peer.Pinned ? "取消置顶" : "置顶会话", null, delegate { main.ToggleConversationPin(peer); });
+                chatMenu.Opening += delegate { pin.Text = peer.Pinned ? "取消置顶" : "置顶会话"; };
+                chatMenu.Items.Add(new ToolStripSeparator());
+                chatMenu.Items.Add("发送文件", null, SelectFiles);
                 var sync=new ToolStripMenuItem("剪贴板同步"){AccessibleName="剪贴板同步",Tag="switch"};
                 bool syncBusy=false;
                 sync.Click+=async delegate {
@@ -677,12 +735,23 @@ namespace FeiqLight
         }
         private void Error(string title, string text) { using (NoticeDialog dialog = new NoticeDialog(title, text)) dialog.ShowDialog(main); }
         public int PendingFileCount { get { return files.Items.Count; } }
-        public bool HasAutomaticFile { get { return files.Items.Cast<ReceivedFile>().Any(f => f.AutomaticPending&&f.Cancellation==null); } }
-        internal bool HasQueuedFile { get { return files.Items.Cast<ReceivedFile>().Any(f => f.AutomaticPending&&f.Cancellation==null && f.Status == "排队中"); } }
-        internal Task ReceiveNextQueuedAsync() { return ReceiveAsync(files.Items.Cast<ReceivedFile>().First(f => f.AutomaticPending && f.Status == "排队中"), true); }
+        private bool CanStartAutomatic(ReceivedFile item) {
+            if(!item.AutomaticPending||item.Cancellation!=null)return false;
+            if(item.Origin==ReceiveCoordinator.Source.Manual)return true;
+            return (item.Origin==ReceiveCoordinator.Source.AutoRetry?network.Settings.AutoRetryTransfers:network.Settings.AutoReceiveFiles)
+                &&peer.Online&&network.Security!=null&&network.Security.IsTrusted(peer.DeviceId,peer.Fingerprint);
+        }
+        public bool HasAutomaticFile { get { return receivedFiles.Values.Any(CanStartAutomatic); } }
+        internal bool HasQueuedFile { get { return receivedFiles.Values.Any(item=>item.AutomaticPending&&item.Cancellation==null&&item.Status=="排队中"); } }
+        internal long ManualReceiveOrder { get { return receivedFiles.Values.Where(item=>CanStartAutomatic(item)&&item.Origin==ReceiveCoordinator.Source.Manual).Select(item=>item.QueueOrder).DefaultIfEmpty(Int64.MaxValue).Min(); } }
+        internal void RefreshReceiveEligibility() {
+            if(network.Settings.AutoRetryTransfers)return;
+            foreach(ReceivedFile item in receivedFiles.Values)if(item.AutomaticPending&&item.Origin==ReceiveCoordinator.Source.AutoRetry&&item.Cancellation==null){item.AutomaticPending=false;QueueState(item,"连接已断开");}
+        }
         public Task ReceiveNextAutomaticAsync()
         {
-            return ReceiveAsync(files.Items.Cast<ReceivedFile>().First(f => f.AutomaticPending), true);
+            ReceivedFile next=receivedFiles.Values.Where(CanStartAutomatic).OrderBy(item=>item.Origin==ReceiveCoordinator.Source.Manual?0:1).ThenBy(item=>item.QueueOrder).First();
+            return ReceiveAsync(next,true);
         }
         private sealed class UiProgress : IProgress<TransferProgress>
         {
@@ -696,12 +765,13 @@ namespace FeiqLight
             if (IsDisposed || selected.OfferCanceled || selected.Rejected || selected.CancelRequested || main.IncomingOfferCanceled(peer.Id,selected.Packet,selected.File.Id)) { selected.AutomaticPending=false; return; }
             if (selected.Cancellation != null)
             {
-                if (!automatic) main.Receives.PromoteWaiting(ReceiveCoordinator.Key(peer.Id,selected.Packet,selected.File.Id));
+                if (!automatic) {selected.AutoRetry=false;selected.Origin=ReceiveCoordinator.Source.Manual;main.Receives.PromoteWaiting(ReceiveCoordinator.Key(peer.Id,selected.Packet,selected.File.Id));}
                 return;
             }
             if (!main.InvokeRequired && !(SynchronizationContext.Current is WindowsFormsSynchronizationContext)) SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
-            bool queued = selected.AutomaticPending && selected.Status == "排队中";
+            if(!automatic){selected.AutoRetry=false;selected.Origin=ReceiveCoordinator.Source.Manual;}
             selected.AutomaticPending=false;selected.Status="排队中";selected.PauseRequested=false;
+            selected.NetworkInterrupted=false;selected.NetworkEpoch=network.TransportEpoch;
             CancellationTokenSource cancel=new CancellationTokenSource();selected.Cancellation=cancel;
             var finished=new TaskCompletionSource<bool>();selected.Finished=finished;
             FileState(selected,null,"排队中");
@@ -710,7 +780,7 @@ namespace FeiqLight
                 if(selected.AutoRetry&&!network.Settings.AutoRetryTransfers){selected.Status="连接已断开";FileState(selected,null,selected.Status);main.TrySave(selected.Record);return;}
                 if(epoch!=network.TransportEpoch){selected.Status="连接已断开";FileState(selected,null,selected.Status);main.TrySave(selected.Record);return;}
                 await ReceiveStartedAsync(selected,automatic,cancel);
-            },!automatic || queued); }
+            },selected.Origin,()=>peer.Online&&network.Security!=null&&network.Security.IsTrusted(peer.DeviceId,peer.Fingerprint),()=>QueueState(selected,"连接已断开")); }
             finally { selected.Cancellation=null;selected.Finished=null;cancel.Dispose();finished.TrySetResult(true);main.ScheduleAutoRetry(); }
         }
         private async Task ReceiveStartedAsync(ReceivedFile selected,bool automatic,CancellationTokenSource cancel)
@@ -731,7 +801,7 @@ namespace FeiqLight
                         selected.Status = p.Percent + "% · " + (p.Stage ?? (p.BytesPerSecond > 0 ? Theme.SizeText((long)p.BytesPerSecond) + "/s" : "接收中"));
                         fileStatus.Text = selected.Status; files.Invalidate();
                     }
-                }), () => (selected.PauseRequested||selected.ShutdownRequested) && !selected.OfferCanceled && !selected.Rejected && !selected.CancelRequested,selected.AutoRetry);
+                }), () => (selected.PauseRequested||selected.ShutdownRequested||selected.NetworkInterrupted||selected.NetworkEpoch!=network.TransportEpoch) && !selected.OfferCanceled && !selected.Rejected && !selected.CancelRequested,selected.AutoRetry);
                 if (IsDisposed) return;
                 selected.Status = "已保存";
                 selected.Record.LocalFiles = selected.Record.GetLocalFiles().Concat(new[] { saved }).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -739,13 +809,13 @@ namespace FeiqLight
                 selected.Record.State=ReceivedBatchStatus(selected.Record.Transfers);
                 // 完成状态与本地附件回写原邀请，不另造一条聊天消息或重复媒体卡片。
                 main.TrySave(selected.Record); history.Delivery(selected.Record);
-                files.SelectedIndex=-1;files.Items.Remove(selected); if (files.Items.Count > 0) files.SelectedIndex = 0;
+                files.SelectedIndex=-1;RemoveReceived(selected); if (files.Items.Count > 0) files.SelectedIndex = 0;
                 fileStatus.Text = "已保存"; main.FileReceiveStatus("文件已保存：" + Path.GetFileName(saved));
             }
             catch (OfferRevokedException) { if (!IsDisposed) OfferCanceled(selected.Packet,selected.File.Id); }
             catch (OperationCanceledException) {
                 if (!IsDisposed && !selected.OfferCanceled && !selected.Rejected) {
-                    bool keep=selected.PauseRequested||selected.ShutdownRequested&&!selected.CancelRequested;
+                    bool keep=(selected.PauseRequested||selected.ShutdownRequested||selected.NetworkInterrupted||selected.NetworkEpoch!=network.TransportEpoch)&&!selected.CancelRequested;
                     selected.Status=selected.PauseRequested?"已暂停":keep?"连接已断开":"已取消 · 点击重试";
                     fileStatus.Text=keep?selected.Status+"，保留断点":"已取消，可重新接收";
                     FileState(selected,keep?(int?)null:0,selected.Status);main.TrySave(selected.Record);
@@ -755,6 +825,7 @@ namespace FeiqLight
             {
                 if (!IsDisposed && !selected.OfferCanceled && !selected.Rejected && !selected.CancelRequested)
                 {
+                    if(selected.NetworkInterrupted||selected.NetworkEpoch!=network.TransportEpoch){selected.Status=selected.PauseRequested?"已暂停":"连接已断开";FileState(selected,null,selected.Status);main.TrySave(selected.Record);return;}
                     selected.Status = "失败，可续传"; fileStatus.Text = "重试时继续已有断点";
                     FileTransferState failed=selected.Record.Transfers.FirstOrDefault(f=>f.Id==selected.File.Id);if(failed!=null)failed.Error=error.GetBaseException().Message;
                     FileState(selected, null, "接收失败 · 点击续传"); main.TrySave(selected.Record);
@@ -805,12 +876,19 @@ namespace FeiqLight
                 if (!TaskReceiving(item.Packet,item.File.Id))
                     try { DeletePartials(item); }
                     catch (Exception e) { main.FileReceiveStatus("对方已取消发送；断点清理未完成：" + e.Message); }
-                files.Items.Remove(item);
+                RemoveReceived(item);
             }
             main.CancelIncomingOffer(peer, record, !active,fileId); history.Delivery(record);
             fileStatus.Text = (record.Transfers ?? new FileTransferState[0]).Any(f => f.Status == "对方已取消发送") ? "对方已取消发送" : "原邀请已失效，请让对方重新发送";
         }
-        internal void PrepareForShutdown() {foreach(ReceivedFile item in files.Items.Cast<ReceivedFile>())item.ShutdownRequested=true;}
+        internal void NetworkInterrupted() {
+            foreach(ReceivedFile item in receivedFiles.Values.ToArray()) {
+                if(item.OfferCanceled||item.Rejected||item.CancelRequested||item.PauseRequested||!item.AutomaticPending&&item.Cancellation==null)continue;
+                item.NetworkInterrupted=true;item.AutomaticPending=false;QueueState(item,"连接已断开");
+                if(item.Cancellation!=null){item.Cancellation.Cancel();main.Receives.CancelWaiting(ReceiveCoordinator.Key(peer.Id,item.Packet,item.File.Id));}
+            }
+        }
+        internal void PrepareForShutdown() {foreach(ReceivedFile item in files.Items.Cast<ReceivedFile>())item.ShutdownRequested=true;foreach(ChatRecord record in queuedChanges.Values)main.TrySave(record);queuedChanges.Clear();}
         private void CancelAllReceives() { PrepareForShutdown();foreach(ReceivedFile item in files.Items.Cast<ReceivedFile>().ToArray())if(item.Cancellation!=null){item.Cancellation.Cancel();main.Receives.CancelWaiting(ReceiveCoordinator.Key(peer.Id,item.Packet,item.File.Id));} }
         protected override void OnFormClosing(FormClosingEventArgs e) { if (e.CloseReason == CloseReason.UserClosing) { e.Cancel = true; main.CloseChat(this); return; } CancelAllReceives(); base.OnFormClosing(e); }
         private void FileState(ReceivedFile item, int? percent, string status, string path = null, double bytesPerSecond = 0)
