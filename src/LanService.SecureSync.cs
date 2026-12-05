@@ -488,12 +488,18 @@ namespace FeiqLight
                 }
         }
         private byte[] SecureHello() {
-            return Protocol.Encode(0,Login,Host,Protocol.Entry|Protocol.Utf8,Protocol.Field(Settings.Nickname),Protocol.Field(Settings.Group),Settings.DeviceId,null,
-                Security.Fingerprint).Concat(System.Text.Encoding.ASCII.GetBytes("FQBATCH=1\0FQCLIPIMG=1\0FQAVH="+SecureIdentity.Hash(System.Text.Encoding.UTF8.GetBytes(Settings.Avatar??"default"))+"\0")).ToArray();
+            string capabilities = "FQBATCH=1\0FQCLIPIMG=1\0FQCLIPREASON=1\0FQAVH="
+                + SecureIdentity.Hash(System.Text.Encoding.UTF8.GetBytes(Settings.Avatar ?? "default")) + "\0";
+            return Protocol.Encode(0, Login, Host, Protocol.Entry | Protocol.Utf8,
+                Protocol.Field(Settings.Nickname), Protocol.Field(Settings.Group), Settings.DeviceId, null,
+                Security.Fingerprint).Concat(System.Text.Encoding.ASCII.GetBytes(capabilities)).ToArray();
         }
         private byte[] SecureSyncHello() {
-            return Protocol.Encode(0,Login,Host,Protocol.Absence|Protocol.Utf8,Protocol.Field(Settings.Nickname),Protocol.Field(Settings.Group),Settings.DeviceId,null,
-                Security.Fingerprint).Concat(System.Text.Encoding.ASCII.GetBytes("FQREV=1\0FQAVH="+SecureIdentity.Hash(System.Text.Encoding.UTF8.GetBytes(Settings.Avatar??"default"))+"\0")).ToArray();
+            string capabilities = "FQREV=1\0FQCLIPIMG=1\0FQCLIPREASON=1\0FQAVH="
+                + SecureIdentity.Hash(System.Text.Encoding.UTF8.GetBytes(Settings.Avatar ?? "default")) + "\0";
+            return Protocol.Encode(0, Login, Host, Protocol.Absence | Protocol.Utf8,
+                Protocol.Field(Settings.Nickname), Protocol.Field(Settings.Group), Settings.DeviceId, null,
+                Security.Fingerprint).Concat(System.Text.Encoding.ASCII.GetBytes(capabilities)).ToArray();
         }
         private TcpClient SecurePeerConnect(Peer peer,CancellationToken cancellation = default(CancellationToken)){
             TcpClient client=ConnectPeer(peer,peer.Endpoint.Port,cancellation,true);

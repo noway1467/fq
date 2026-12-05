@@ -1,0 +1,330 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+
+namespace FeiqLight
+{
+    public sealed partial class MainForm
+    {
+        private sealed class AutoRetryAttempt
+        {
+            internal string Token;
+            internal int Count;
+            internal DateTime Next;
+        }
+
+        private long networkRecoveryEpoch;
+        private readonly Dictionary<string, long> peerOnlineGeneration = new Dictionary<string, long>();
+        private HashSet<string> lastOnlinePeers = new HashSet<string>();
+        private readonly Dictionary<string, AutoRetryAttempt> autoRetriedReceives =
+            new Dictionary<string, AutoRetryAttempt>();
+        private readonly Dictionary<string, AutoRetryAttempt> autoRetriedSends =
+            new Dictionary<string, AutoRetryAttempt>();
+        private readonly Queue<string> autoReceiveOrder = new Queue<string>();
+        private readonly Queue<string> autoSendOrder = new Queue<string>();
+        private bool autoRetryScanning;
+        private bool autoRetryAgain;
+        private readonly SemaphoreSlim retryPreparationSlots = new SemaphoreSlim(2, 2);
+        private readonly System.Windows.Forms.Timer autoRetryTimer = new System.Windows.Forms.Timer { Interval = 2000 };
+        private readonly Dictionary<string, ChatRecord> retrySnapshots = new Dictionary<string, ChatRecord>();
+
+        internal void RestoreCompletedOutgoingHistory()
+        {
+            foreach (var group in network.CompletedOutgoingRecords().GroupBy(record => record.PeerId))
+            {
+                Dictionary<long, ChatRecord> saved = store.AttachmentHistory(group.Key)
+                    .Where(record => record.Outgoing && !record.Deleted)
+                    .ToDictionary(record => record.Packet);
+                foreach (ChatRecord completed in group)
+                {
+                    ChatRecord current;
+                    if (!saved.TryGetValue(completed.Packet, out current)) continue;
+                    bool changed = false;
+                    foreach (FileTransferState restored in completed.Transfers ?? new FileTransferState[0])
+                    {
+                        if (restored.Status != "对方已校验保存" || restored.Percent != 100) continue;
+                        FileTransferState file = current.Transfers.FirstOrDefault(
+                            value => value.Id == restored.Id &&
+                                value.Size == restored.Size &&
+                                value.Sha256 == restored.Sha256);
+                        if (file == null || (file.Status == restored.Status && file.Percent == 100)) continue;
+                        file.Status = restored.Status;
+                        file.Percent = 100;
+                        file.BytesPerSecond = 0;
+                        file.Error = null;
+                        file.MarkCurrent();
+                        changed = true;
+                    }
+                    if (changed) TrySave(current);
+                }
+            }
+        }
+
+        private void UpdateAutoRetryPresence()
+        {
+            var online = new HashSet<string>(network.Peers.Where(p => p.Online).Select(p => p.Id));
+            bool newOnline = false;
+            foreach (string id in online.Except(lastOnlinePeers))
+            {
+                long generation;
+                peerOnlineGeneration.TryGetValue(id, out generation);
+                peerOnlineGeneration[id] = generation + 1;
+                newOnline = true;
+            }
+            lastOnlinePeers = online;
+            if (newOnline) TriggerAutoRetry();
+        }
+
+        private bool AutoRetryReady(Dictionary<string, AutoRetryAttempt> tried, string key, string token)
+        {
+            AutoRetryAttempt previous;
+            if (!tried.TryGetValue(key, out previous) || previous.Token != token) return true;
+            if (previous.Count >= 4) return false;
+            if (DateTime.UtcNow >= previous.Next) return true;
+            ScheduleAutoRetry();
+            return false;
+        }
+
+        private static void MarkAutoRetry(
+            Dictionary<string, AutoRetryAttempt> tried, Queue<string> order, string key, string token)
+        {
+            AutoRetryAttempt previous;
+            if (!tried.ContainsKey(key))
+            {
+                if (tried.Count >= 4096) tried.Remove(order.Dequeue());
+                order.Enqueue(key);
+            }
+            if (!tried.TryGetValue(key, out previous) || previous.Token != token)
+            {
+                previous = new AutoRetryAttempt { Token = token };
+            }
+            previous.Count++;
+            previous.Next = DateTime.UtcNow.AddSeconds(previous.Count == 1 ? 2 : previous.Count == 2 ? 5 : 15);
+            tried[key] = previous;
+        }
+
+        internal void ScheduleAutoRetry()
+        {
+            // 上线回调可能早于旧任务失败；收尾后再扫，真正启动前不消耗尝试次数。
+            if (!IsDisposed && !exiting && started && network.Settings.AutoRetryTransfers && !autoRetryTimer.Enabled)
+            {
+                autoRetryTimer.Start();
+            }
+        }
+
+        internal async void TriggerAutoRetry()
+        {
+            if (exiting || !started || !network.Settings.AutoRetryTransfers || !network.NetworkAvailable) return;
+            if (autoRetryScanning)
+            {
+                autoRetryAgain = true;
+                return;
+            }
+            autoRetryScanning = true;
+            int epoch = network.TransportEpoch;
+            long recovery = networkRecoveryEpoch;
+            Peer[] peers = network.Peers
+                .Where(p => p.Online && SecureIdentity.ValidFingerprint(p.Fingerprint))
+                .ToArray();
+            Dictionary<string, string> tokens = peers.ToDictionary(
+                p => p.Id,
+                p => recovery + ":" + (peerOnlineGeneration.ContainsKey(p.Id) ? peerOnlineGeneration[p.Id] : 0));
+            try
+            {
+                Dictionary<string, List<ChatRecord>> records = await Task.Run(
+                    () => peers.ToDictionary(p => p.Id, p => store.AttachmentHistory(p.Id, includeUnconfirmed: true)));
+                var sending = new List<Task>();
+                foreach (Peer snapshot in peers)
+                {
+                    if (IsDisposed || exiting ||
+                        epoch != network.TransportEpoch ||
+                        recovery != networkRecoveryEpoch ||
+                        !network.Settings.AutoRetryTransfers)
+                    {
+                        break;
+                    }
+                    Peer peer = TransferPeer(snapshot.Id);
+                    if (peer == null || !peer.Online || peer.Fingerprint != snapshot.Fingerprint) continue;
+                    // 静默恢复只沿用已核对的身份，不在后台打开配对确认框。
+                    if (!network.Security.IsTrusted(peer.DeviceId, peer.Fingerprint)) continue;
+                    foreach (ChatRecord saved in records[peer.Id].OrderBy(r => r.Time))
+                    {
+                        if (epoch != network.TransportEpoch ||
+                            recovery != networkRecoveryEpoch ||
+                            !network.Settings.AutoRetryTransfers ||
+                            !peer.Online)
+                        {
+                            break;
+                        }
+                        ChatRecord record;
+                        if (!transferRecords.TryGetValue(TransferKey(saved), out record)) record = saved;
+                        if (!record.Outgoing)
+                        {
+                            foreach (FileTransferState file in record.Transfers ?? new FileTransferState[0])
+                            {
+                                if (!chats.ContainsKey(peer.Id) &&
+                                    (FileTransferState.ActiveStage(file.Status) || file.Status == "排队中"))
+                                {
+                                    file.Status = "已恢复 · 点击续传";
+                                }
+                                if (!String.IsNullOrEmpty(file.LocalPath) ||
+                                    !SecureIdentity.ValidFingerprint(file.Sha256) ||
+                                    !AppSettings.AutoRetryReceiveState(file.Status, network.Settings.AutoReceiveFiles))
+                                {
+                                    continue;
+                                }
+                                string key = peer.Id + "/" + record.Packet + "/" + file.Id;
+                                if (AutoRetryReady(autoRetriedReceives, key, tokens[peer.Id]))
+                                {
+                                    if (GetOrCreateChat(peer).QueueAutoRetryTask(record, file.Id))
+                                    {
+                                        MarkAutoRetry(autoRetriedReceives, autoReceiveOrder, key, tokens[peer.Id]);
+                                    }
+                                    else
+                                    {
+                                        ScheduleAutoRetry();
+                                    }
+                                }
+                            }
+                        }
+                        else if (AppSettings.AutoRetrySendState(record.State, true) &&
+                            AutoRetryReady(autoRetriedSends, peer.Id + "/" + record.Packet, tokens[peer.Id]))
+                        {
+                            if (network.PendingMessageCount >= 64)
+                            {
+                                ScheduleAutoRetry();
+                                break;
+                            }
+                            if (retrySnapshots.ContainsKey(TransferKey(record))) continue;
+                            if (sending.Count >= 64 || (record.HasAttachments && retryPreparationSlots.CurrentCount == 0))
+                            {
+                                ScheduleAutoRetry();
+                                continue;
+                            }
+                            MarkAutoRetry(
+                                autoRetriedSends, autoSendOrder, peer.Id + "/" + record.Packet, tokens[peer.Id]);
+                            sending.Add(RetryAutomatically(peer, record, epoch, recovery));
+                        }
+                    }
+                }
+                ReceiveAutomatically();
+                await Task.WhenAll(sending);
+            }
+            catch (Exception)
+            {
+                diagnostics.Record(DiagnosticEvent.NetworkError);
+            }
+            finally
+            {
+                autoRetryScanning = false;
+                if (autoRetryAgain && !IsDisposed)
+                {
+                    autoRetryAgain = false;
+                    TriggerAutoRetry();
+                }
+            }
+        }
+
+        private async Task RetryAutomatically(Peer peer, ChatRecord record, int epoch, long recovery)
+        {
+            ChatRecord snapshot = BeginRetry(record);
+            bool fileSlot = record.HasAttachments;
+            if (fileSlot) await retryPreparationSlots.WaitAsync();
+            try
+            {
+                if (IsDisposed || exiting ||
+                    epoch != network.TransportEpoch ||
+                    recovery != networkRecoveryEpoch ||
+                    !network.Settings.AutoRetryTransfers ||
+                    !peer.Online)
+                {
+                    return;
+                }
+                await Task.Run(() => network.RetryMessage(peer, snapshot, epoch, true));
+                if (!IsDisposed && !exiting) MergeRetry(record, snapshot);
+            }
+            catch (Exception)
+            {
+                diagnostics.Record(DiagnosticEvent.NetworkError);
+                ScheduleAutoRetry();
+            }
+            finally
+            {
+                EndRetry(snapshot);
+                if (fileSlot) retryPreparationSlots.Release();
+            }
+        }
+
+        internal ChatRecord BeginRetry(ChatRecord source)
+        {
+            string key = TransferKey(source);
+            ChatRecord old;
+            if (retrySnapshots.TryGetValue(key, out old)) old.RetryInvalidated = true;
+            ChatRecord snapshot = source.Snapshot();
+            snapshot.RetryInvalidated = false;
+            snapshot.RetrySubmitted = false;
+            retrySnapshots[key] = snapshot;
+            return snapshot;
+        }
+
+        internal bool EndRetry(ChatRecord snapshot)
+        {
+            string key = TransferKey(snapshot);
+            ChatRecord current;
+            return retrySnapshots.TryGetValue(key, out current) &&
+                current == snapshot &&
+                retrySnapshots.Remove(key);
+        }
+
+        internal void MergeRetry(ChatRecord source, ChatRecord snapshot)
+        {
+            bool owned = EndRetry(snapshot);
+            if (source.Deleted || source.State == "已取消发送" || (!snapshot.RetrySubmitted && !owned)) return;
+            Dictionary<int, FileTransferState> live = (source.Transfers ?? new FileTransferState[0])
+                .ToDictionary(file => file.Id);
+            var removed = new HashSet<int>(source.DeletedAttachmentIds ?? new int[0]);
+            foreach (FileTransferState incoming in snapshot.Transfers ?? new FileTransferState[0])
+            {
+                if (removed.Contains(incoming.Id)) continue;
+                FileTransferState current;
+                if (live.TryGetValue(incoming.Id, out current))
+                {
+                    bool terminal = FileTransferState.OutgoingEnded(current.Status);
+                    bool advanced = current.Session == incoming.Session &&
+                        FileTransferState.ActiveStage(current.Status);
+                    if (terminal || (advanced && !FileTransferState.OutgoingEnded(incoming.Status))) continue;
+                }
+                live[incoming.Id] = incoming.Copy();
+            }
+            source.Transfers = (source.Transfers ?? new FileTransferState[0])
+                .Concat(snapshot.Transfers ?? new FileTransferState[0])
+                .Select(file => file.Id)
+                .Distinct()
+                .Where(id => !removed.Contains(id))
+                .Select(id => live[id])
+                .ToArray();
+            source.LocalFiles = source.Transfers
+                .Where(file => !String.IsNullOrEmpty(file.LocalPath))
+                .Select(file => file.LocalPath)
+                .ToArray();
+            if (source.State != "已送达") source.State = snapshot.State;
+            network.RebindRetryRecord(snapshot, source);
+            TrySave(source);
+            ChatForm chat;
+            if (chats.TryGetValue(source.PeerId, out chat) && !chat.IsDisposed) chat.Delivery(source);
+        }
+
+        private void InvalidateRetry(ChatRecord record)
+        {
+            string key = TransferKey(record);
+            ChatRecord snapshot;
+            if (retrySnapshots.TryGetValue(key, out snapshot))
+            {
+                snapshot.RetryInvalidated = true;
+                retrySnapshots.Remove(key);
+            }
+        }
+    }
+}

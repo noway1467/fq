@@ -38,6 +38,34 @@ public final class ProtocolVectorTest {
     private static Object execute(JSONObject test)throws Exception {
         String input=text(test,"input");
         switch(test.getString("op")) {
+            case "clipboardCapabilities":
+                Protocol.Packet capabilities = Protocol.parse(Base64.getDecoder().decode(input));
+                if (capabilities == null) return null;
+                return new JSONObject().put("clipboardImages", capabilities.clipboardImages)
+                        .put("clipboardReasons", capabilities.clipboardReasons)
+                        .put("batchFiles", capabilities.batchFiles)
+                        .put("reverseConnections", capabilities.reverseConnections);
+            case "clipboardText":
+                JSONObject clipboard = test.getJSONObject("input");
+                String clipboardText = text(clipboard, "body");
+                if (clipboard.has("bodyUtf16")) {
+                    JSONArray units = clipboard.getJSONArray("bodyUtf16");
+                    char[] chars = new char[units.length()];
+                    for (int i = 0; i < chars.length; i++) chars[i] = (char) units.getInt(i);
+                    clipboardText = new String(chars);
+                }
+                return new JSONObject().put("utf8Bytes", LanClipboard.encode(clipboardText).length);
+            case "clipboardImageDimensions":
+                JSONObject dimensions = test.getJSONObject("input");
+                LanClipboard.imageDimensions(dimensions.getLong("width"), dimensions.getLong("height"));
+                return true;
+            case "clipboardImage":
+                return LanClipboard.image(Base64.getDecoder().decode(input)).length;
+            case "clipboardResult":
+                JSONObject resultInput = test.getJSONObject("input");
+                Protocol.Packet identity = new Protocol.Packet();
+                identity.clipboardReasons = resultInput.getBoolean("reasons");
+                return LanClipboard.result(identity, resultInput.getString("result"));
             case "field":return Protocol.field(input);
             case "prefix":return Protocol.prefix(input,test.getInt("length"));
             case "device":return Protocol.normalizeDeviceId(input);
@@ -97,6 +125,11 @@ public final class ProtocolVectorTest {
         assertEquals("MaxAvatarJpegBytes",c.getInt("maxAvatarJpegBytes"),Protocol.MAX_AVATAR_JPEG_BYTES);
         assertEquals("MaxAttachmentsPerMessage",c.getInt("maxAttachmentsPerMessage"),Protocol.MAX_ATTACHMENTS_PER_MESSAGE);
         assertEquals("HelloFrameBytes",c.getInt("helloFrameBytes"),Protocol.HELLO_FRAME_BYTES);
+        assertEquals(c.getInt("maxClipboardTextChars"), LanClipboard.MAX_TEXT_CHARS);
+        assertEquals(c.getInt("maxClipboardTextUtf8Bytes"), LanClipboard.MAX_TEXT_UTF8_BYTES);
+        assertEquals(c.getInt("maxClipboardImageBytes"), LanClipboard.MAX_IMAGE_BYTES);
+        assertEquals(c.getInt("maxClipboardImageSide"), LanClipboard.MAX_IMAGE_SIDE);
+        assertEquals(c.getInt("maxClipboardImagePixels"), LanClipboard.MAX_IMAGE_PIXELS);
         assertEquals("默认端口",c.getInt("defaultChatPort"),LanNode.endpoint("127.0.0.1").getPort());
         int hello=c.getInt("helloFrameBytes");
         for(int length:new int[]{hello,hello+1}) {
@@ -115,7 +148,10 @@ public final class ProtocolVectorTest {
         for(String candidate:new String[]{"../../tests/protocol-vectors.json","../tests/protocol-vectors.json","tests/protocol-vectors.json"})if(Files.isRegularFile(Paths.get(candidate))){vector=Paths.get(candidate).toAbsolutePath().normalize();break;}
         assertNotNull("未找到共用协议向量文件 tests/protocol-vectors.json",vector);
         JSONObject data=new JSONObject(new String(Files.readAllBytes(vector),StandardCharsets.UTF_8));assertEquals(2,data.getInt("version"));constants(data.getJSONObject("constants"));int count=0;
-        for(String group:new String[]{"fieldCases","prefixCases","deviceIdAndPairCodeCases","avatarCases","fileNameAndRelativePathCases","packetCases","attachmentListCases","frameCases","wireValidationCases","historyCases"}) {
+        for (String group : new String[]{
+                "fieldCases", "prefixCases", "deviceIdAndPairCodeCases", "avatarCases",
+                "fileNameAndRelativePathCases", "packetCases", "attachmentListCases", "frameCases",
+                "wireValidationCases", "historyCases", "clipboardCases"}) {
             JSONArray cases=data.getJSONArray(group);assertTrue("向量组不能为空："+group,cases.length()>0);
             for(int i=0;i<cases.length();i++){JSONObject test=cases.getJSONObject(i);runCase(test,test.get("expected"));count++;}
             System.out.println("PASS protocol "+group+" "+cases.length());

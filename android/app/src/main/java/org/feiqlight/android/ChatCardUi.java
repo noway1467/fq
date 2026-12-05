@@ -1,0 +1,389 @@
+package org.feiqlight.android;
+
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Typeface;
+import android.graphics.drawable.InsetDrawable;
+import android.net.Uri;
+import android.text.TextPaint;
+import android.text.TextUtils;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+import org.feiqlight.android.core.LanNode;
+import org.feiqlight.android.core.Protocol;
+import org.feiqlight.android.core.TransferStage;
+
+/** 负责聊天气泡内的文件卡片、媒体缩略图、状态徽章、多文件总进度、失败重试行与时间胶囊。 */
+final class ChatCardUi {
+    private final MainActivity a;
+
+    ChatCardUi(MainActivity activity) {
+        this.a = activity;
+    }
+
+    ChatService.FileProgress chatProgress(LanNode.Message message, Protocol.Attachment file) {
+        ChatService.FileProgress live = a.service == null ? null
+                : a.service.progress(a.selected, message.number, file.id, message.outgoing);
+        return live != null ? live
+                : a.chatFileProgress.get(
+                        ChatService.fileKey(a.selected, message.number, file.id, message.outgoing));
+    }
+
+    boolean chatSaved(LanNode.Message message, Protocol.Attachment file) {
+        String key = ChatService.fileKey(a.selected, message.number, file.id, message.outgoing);
+        ChatService.FileProgress progress = a.service == null ? null
+                : a.service.progress(a.selected, message.number, file.id, message.outgoing);
+        // 后台快照之后的新保存/删除结果优先，旧进度不能覆盖重新检查的文件存在性。
+        if (progress != null
+                && progress != a.chatFileProgress.get(key)
+                && ChatService.wasStored(progress.state)) {
+            return !progress.state.equals("本机文件已删除");
+        }
+        return a.chatFiles.get(key) != null;
+    }
+
+    CardState cardState(
+            LanNode.Message message, Protocol.Attachment file, ChatStore.Conversation conversation) {
+        CardState card = new CardState();
+        ChatService.FileProgress progress = chatProgress(message, file);
+        int fileIndex = message.files.indexOf(file);
+        boolean outgoingUnavailable = message.outgoing
+                && fileIndex < message.localPaths.size()
+                && a.chatFiles.get(ChatService.fileKey(a.selected, message.number, file.id, true)) == null;
+        boolean saved = !message.outgoing && conversation != null && chatSaved(message, file);
+        int percent = progress != null ? progress.percent : saved ? 100 : 0;
+        String state = progress != null ? progress.state
+                : message.outgoing
+                        ? (a.service.offering(a.selected, message.number, file.id)
+                                ? "等待对方接收" : "历史邀请 · 无活动传输")
+                        : saved ? "已保存" : "待接收 · 点击接收";
+        if (!message.outgoing && (progress == null || !MainActivity.taskActive(progress.state))) {
+            if (saved) {
+                state = "已保存";
+                percent = 100;
+            } else if (a.unavailableChatFiles.contains(
+                    ChatService.fileKey(a.selected, message.number, file.id, false))) {
+                state = ReceivedStorage.UNAVAILABLE;
+                percent = 100;
+            } else if (ChatService.wasStored(message.state)
+                    || progress != null && ChatService.wasStored(progress.state)) {
+                state = "本机文件已删除";
+                percent = 0;
+            }
+        }
+        if (outgoingUnavailable
+                && !MainActivity.taskEnded(state)
+                && !state.equals("已发送（非保存确认）")
+                && !state.contains("已撤销")
+                && !(progress != null
+                        && (TransferStage.movingBytes(state) || TransferStage.finishing(state)))) {
+            state = "文件已删除或不可用";
+        }
+        if (MainActivity.taskComplete(state)) percent = 100;
+        card.percent = percent;
+        card.active = progress != null && MainActivity.taskActive(state);
+        card.receivable = !message.outgoing
+                && !saved
+                && !card.active
+                && (state.startsWith("待接收")
+                        || state.contains("重试")
+                        || state.contains("续传")
+                        || state.contains("点击接收"));
+        card.ended = !card.active && !card.receivable && (message.outgoing ? outgoingUnavailable : !saved);
+        String prefix = TransferStage.showsPercent(state, percent) ? percent + "% · " : "";
+        card.label = progress != null && progress.bytesPerSecond > 0 && TransferStage.movingBytes(state)
+                ? prefix + MainActivity.size((long) progress.bytesPerSecond) + "/s · " + state
+                : prefix + state + " · " + MainActivity.size(file.size);
+        return card;
+    }
+
+    FrameLayout addMediaPreview(
+            LinearLayout bubble,
+            LanNode.Message m,
+            Protocol.Attachment f,
+            ChatStore.Conversation conversation,
+            Uri uri,
+            String fileKey,
+            boolean solo,
+            boolean groupFirst,
+            int maxWidth,
+            int mediaInset,
+            int tail,
+            int gap,
+            float density,
+            Runnable actions,
+            Runnable longActions) {
+        int[] original = a.chatMedia.get(fileKey);
+        if (original == null) original = new int[]{1600, 900};
+        int width = Math.min(a.dp(solo ? 280 : 260), maxWidth - (solo ? mediaInset * 2 + tail : a.dp(35)));
+        int[] box = mediaBox(
+                original[0], original[1], width, a.dp(solo ? 320 : 240),
+                a.dp(solo ? 148 : 120), a.dp(solo ? 100 : 76), density);
+        int badgeBand = 0;
+        if (solo) {
+            TextPaint paint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+            paint.setTextSize(TypedValue.applyDimension(
+                    TypedValue.COMPLEX_UNIT_SP, 11, a.getResources().getDisplayMetrics()));
+            badgeBand = a.dp(10) + paint.getFontMetricsInt(null);
+            box[1] = Math.max(box[1], 2 * badgeBand + a.dp(48));
+        }
+        float round = a.dp(solo ? 12 : 10);
+        float sharp = a.dp(4);
+        float[] corners = {round, round, round, round};
+        if (solo) {
+            corners = m.outgoing
+                    ? new float[]{round, groupFirst ? round : sharp, sharp, round}
+                    : new float[]{groupFirst ? round : sharp, round, round, sharp};
+        }
+        int back = m.outgoing ? a.outgoingColor() : a.SURFACE;
+        FrameLayout frame = a.media.thumbnail(
+                uri, f.name,
+                new MediaPreview.Look(
+                        box[0], box[1], corners,
+                        MainActivity.blendColor(a.INK, back, a.isDarkTheme() ? .14f : .07f),
+                        a.MUTED, a.isDarkTheme() ? 0x24ffffff : 0x14000000),
+                () -> a.openFile(uri, f.name, false), longActions);
+        if (solo) ((MediaPreview.Picture) frame.getChildAt(0)).reserveBadges(badgeBand);
+        LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(box[0], box[1]);
+        layout.topMargin = gap;
+        bubble.addView(frame, layout);
+        addMediaStatus(frame, m, f, conversation);
+        if (!solo) {
+            TextView caption = a.text(f.name, 12, m.outgoing ? a.outgoingMeta() : a.MUTED);
+            caption.setSingleLine();
+            caption.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            caption.setMinHeight(a.dp(26));
+            caption.setGravity(Gravity.CENTER_VERTICAL);
+            caption.setContentDescription(f.name + "，文件操作");
+            bubble.addView(caption, new LinearLayout.LayoutParams(box[0], -2));
+            caption.setOnClickListener(v -> actions.run());
+            caption.setOnLongClickListener(v -> {
+                longActions.run();
+                return true;
+            });
+        }
+        return frame;
+    }
+
+    void addFileCard(
+            LinearLayout bubble,
+            LanNode.Message message,
+            Protocol.Attachment file,
+            ChatStore.Conversation conversation,
+            Uri uri,
+            int width,
+            int gap,
+            Runnable tap,
+            Runnable actions) {
+        String peer = a.selected;
+        ChatService source = a.service;
+        LinearLayout card = a.row();
+        card.setMinimumHeight(a.dp(52));
+        LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(width, -2);
+        layout.topMargin = gap;
+        bubble.addView(card, layout);
+        FileBadge badge = new FileBadge(a, file.name);
+        int[] initialColors = FileBadge.kindColors(file.name, a.isDarkTheme());
+        badge.bind(FileBadge.FILE, 0, initialColors[0], initialColors[1]);
+        card.addView(badge, new LinearLayout.LayoutParams(a.dp(44), a.dp(44)));
+        LinearLayout words = a.column();
+        LinearLayout.LayoutParams textLayout = a.weight();
+        textLayout.leftMargin = a.dp(10);
+        card.addView(words, textLayout);
+        TextView name = a.text(file.name, 15, a.INK);
+        name.setTypeface(null, Typeface.BOLD);
+        name.setSingleLine();
+        name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        words.addView(name);
+        TextView label = a.text("", 12, message.outgoing ? a.outgoingMeta() : a.MUTED);
+        label.setMaxLines(2);
+        label.setEllipsize(TextUtils.TruncateAt.END);
+        label.setPadding(0, a.dp(3), 0, 0);
+        words.addView(label);
+        card.setContentDescription(file.name
+                + (message.outgoing && uri == null ? "，文件已删除或不可用"
+                        : uri != null ? "，文件操作" : "，接收文件"));
+        card.setOnClickListener(v -> tap.run());
+        card.setOnLongClickListener(v -> {
+            actions.run();
+            return true;
+        });
+        // 取消接收只放在叉号和状态文字上，点击文件名仍打开操作面板，避免误触清除断点。
+        View.OnClickListener control = v -> {
+            if (a.service != source || source == null || !a.selected.equals(peer)) return;
+            ChatService.FileProgress p = source.progress(peer, message.number, file.id, false);
+            if (!message.outgoing && p != null && p.task != null) {
+                source.cancelFile(peer, message.number, file.id);
+            } else {
+                card.performClick();
+            }
+        };
+        badge.setOnClickListener(control);
+        label.setOnClickListener(control);
+        badge.setOnLongClickListener(v -> card.performLongClick());
+        label.setOnLongClickListener(v -> card.performLongClick());
+        Runnable update = () -> {
+            if (a.service != source || source == null || !a.selected.equals(peer)) return;
+            CardState state = cardState(message, file, conversation);
+            int[] colors = state.ended
+                    ? new int[]{a.PALE, a.MUTED}
+                    : FileBadge.kindColors(file.name, a.isDarkTheme());
+            int icon = state.active
+                    ? (message.outgoing ? FileBadge.SENDING : FileBadge.RECEIVING)
+                    : state.receivable ? FileBadge.DOWNLOAD : FileBadge.FILE;
+            badge.bind(icon, state.percent, colors[0], colors[1]);
+            if (!state.label.contentEquals(label.getText())) {
+                label.setText(state.label);
+                badge.setContentDescription(file.name + "，" + state.label);
+            }
+        };
+        a.fileProgressViews.add(update);
+        update.run();
+    }
+
+    void addMultiFileTotal(
+            LinearLayout bubble,
+            LanNode.Message m,
+            ChatStore.Conversation conversation,
+            int maxWidth,
+            String cardPeer) {
+        TextView total = a.text("", 12, a.MUTED);
+        total.setMaxWidth(maxWidth - a.dp(35));
+        bubble.addView(total);
+        ChatService sourceService = a.service;
+        ChatStore.Conversation sourceConversation = conversation;
+        Runnable update = () -> {
+            if (a.service != sourceService || !cardPeer.equals(a.selected)) return;
+            double bytes = 0;
+            double done = 0;
+            int savedCount = 0;
+            for (Protocol.Attachment file : m.files) {
+                ChatService.FileProgress p = chatProgress(m, file);
+                boolean saved = p != null && MainActivity.taskComplete(p.state);
+                int percent = p == null ? 0 : p.percent;
+                if (!m.outgoing && sourceConversation != null) {
+                    saved = chatSaved(m, file);
+                    if (!saved && (p == null ? ChatService.wasStored(m.state) : ChatService.wasStored(p.state))) {
+                        percent = 0;
+                    }
+                }
+                double weight = Math.max(1, file.size);
+                bytes += weight;
+                done += weight * (saved ? 100 : percent) / 100.0;
+                if (saved) savedCount++;
+            }
+            String label = "总进度 " + (int) (done * 100 / bytes) + "% · 已保存 "
+                    + savedCount + " / " + m.files.size();
+            if (!label.contentEquals(total.getText())) total.setText(label);
+        };
+        a.fileProgressViews.add(update);
+        update.run();
+    }
+
+    void addRetryRow(LinearLayout bubble, LanNode.Message m, ChatStore.Conversation conversation) {
+        TextView retry = a.text("发送未确认 · 点击重试", 13, a.BLUE);
+        retry.setPadding(0, a.dp(8), 0, a.dp(8));
+        bubble.addView(retry);
+        retry.setOnClickListener(v -> {
+            if (conversation == null || a.service == null) return;
+            final LanNode.Peer retryPeer = conversation.peer;
+            final int retryGeneration = a.editorGeneration;
+            a.fileActionsUi.confirm(
+                    "重新发送",
+                    "将更新原消息，不新增气泡；对方旧版客户端可能无法长期去重。",
+                    "重新发送",
+                    () -> {
+                        if (a.service == null
+                                || retryGeneration != a.editorGeneration
+                                || !a.selected.equals(retryPeer.id())) {
+                            return;
+                        }
+                        retry.setEnabled(false);
+                        a.service.retryMessage(retryPeer, m, success -> {
+                            if (a.isDestroyed()) return;
+                            retry.setEnabled(!success);
+                            if (success
+                                    && retryGeneration == a.editorGeneration
+                                    && a.selected.equals(retryPeer.id())) {
+                                a.forceLatest = true;
+                                a.changed();
+                            }
+                        });
+                    });
+        });
+    }
+
+    TextView addTimestampRow(
+            LinearLayout bubble, LanNode.Message m, boolean solo, FrameLayout soloFrame, int maxWidth) {
+        // 时间行保留整行点击高度并延伸到气泡底边，文字在行内垂直居中，气泡底部不再空出一截。
+        TextView stamp = a.text("", 10, solo ? Color.WHITE : m.outgoing ? a.outgoingMeta() : a.MUTED);
+        String timeText = new SimpleDateFormat("HH:mm", Locale.CHINA).format(new Date(m.time));
+        stamp.setText(a.messageMeta(timeText, m, true, solo));
+        stamp.setMaxWidth(maxWidth - a.dp(35));
+        if (soloFrame != null) {
+            int near = a.dp(6);
+            int reach = a.dp(10);
+            stamp.setSingleLine();
+            stamp.setEllipsize(TextUtils.TruncateAt.START);
+            stamp.setGravity(Gravity.CENTER);
+            stamp.setBackground(new InsetDrawable(a.shape(0x73000000, 10), reach, reach, near, near));
+            stamp.setPadding(reach + a.dp(7), reach + a.dp(2), near + a.dp(7), near + a.dp(2));
+            int frameWidth = soloFrame.getLayoutParams().width;
+            stamp.setMaxWidth(MediaPreview.video(m.files.get(0).name) ? frameWidth * 3 / 5 : frameWidth);
+            soloFrame.addView(stamp, new FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM | Gravity.END));
+        } else {
+            stamp.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+            bubble.addView(stamp, new LinearLayout.LayoutParams(-1, -2));
+        }
+        return stamp;
+    }
+
+    private void addMediaStatus(
+            FrameLayout frame,
+            LanNode.Message message,
+            Protocol.Attachment file,
+            ChatStore.Conversation conversation) {
+        String peer = a.selected;
+        ChatService source = a.service;
+        MediaPreview.Picture picture = (MediaPreview.Picture) frame.getChildAt(0);
+        TextView label = a.text("", 11, Color.WHITE);
+        label.setSingleLine();
+        label.setEllipsize(TextUtils.TruncateAt.END);
+        label.setMaxWidth(frame.getLayoutParams().width - a.dp(12));
+        label.setPadding(a.dp(7), a.dp(2), a.dp(7), a.dp(2));
+        label.setBackground(a.shape(0x73000000, 10));
+        FrameLayout.LayoutParams layout = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.START);
+        layout.leftMargin = a.dp(6);
+        layout.topMargin = a.dp(6);
+        frame.addView(label, layout);
+        Runnable update = () -> {
+            if (a.service != source || source == null || !a.selected.equals(peer)) return;
+            CardState state = cardState(message, file, conversation);
+            if (!state.label.contentEquals(label.getText())) {
+                label.setText(state.label);
+                label.setContentDescription(file.name + "，" + state.label);
+            }
+            picture.progress(state.active ? state.percent : -1);
+        };
+        a.fileProgressViews.add(update);
+        update.run();
+    }
+
+    private static int[] mediaBox(
+            int width, int height, int maxWidth, int maxHeight, int minWidth, int minHeight,
+            float density) {
+        // 普通照片保留比例；极长、极宽和小图才限制最小边，用居中裁切填满圆角框。
+        float scale = Math.min(density, Math.min((float) maxWidth / width, (float) maxHeight / height));
+        return new int[]{
+            Math.max(Math.min(minWidth, maxWidth), Math.round(width * scale)),
+            Math.max(Math.min(minHeight, maxHeight), Math.round(height * scale))
+        };
+    }
+}

@@ -398,15 +398,26 @@ final class LanSecureSession {
     }
 
     byte[] secureHello(){
-        byte[] hello=Protocol.encode(0,node.login,node.host,Protocol.ENTRY|Protocol.UTF8,Protocol.field(node.nickname),Protocol.field(node.group),node.deviceId,null,node.security.fingerprint),
-            suffix=("FQBATCH=1\0FQCLIPIMG=1\0FQAVH="+SecureIdentity.hash(node.avatar.getBytes(java.nio.charset.StandardCharsets.UTF_8))+"\0").getBytes(java.nio.charset.StandardCharsets.US_ASCII),result=Arrays.copyOf(hello,hello.length+suffix.length);
-        System.arraycopy(suffix,0,result,hello.length,suffix.length);return result;
+        byte[] hello = Protocol.encode(0, node.login, node.host, Protocol.ENTRY | Protocol.UTF8,
+                Protocol.field(node.nickname), Protocol.field(node.group), node.deviceId, null,
+                node.security.fingerprint);
+        byte[] suffix = ("FQBATCH=1\0FQCLIPIMG=1\0FQCLIPREASON=1\0FQAVH="
+                + SecureIdentity.hash(node.avatar.getBytes(java.nio.charset.StandardCharsets.UTF_8)) + "\0")
+                .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        byte[] result = Arrays.copyOf(hello, hello.length + suffix.length);
+        System.arraycopy(suffix, 0, result, hello.length, suffix.length);
+        return result;
     }
 
     byte[] secureSyncHello(){
-        byte[] hello=Protocol.encode(0,node.login,node.host,Protocol.ABSENCE|Protocol.UTF8,Protocol.field(node.nickname),Protocol.field(node.group),node.deviceId,null,node.security.fingerprint),
-            suffix=("FQREV=1\0FQAVH="+SecureIdentity.hash(node.avatar.getBytes(java.nio.charset.StandardCharsets.UTF_8))+"\0").getBytes(java.nio.charset.StandardCharsets.US_ASCII),result=Arrays.copyOf(hello,hello.length+suffix.length);
-        System.arraycopy(suffix,0,result,hello.length,suffix.length);
+        byte[] hello = Protocol.encode(0, node.login, node.host, Protocol.ABSENCE | Protocol.UTF8,
+                Protocol.field(node.nickname), Protocol.field(node.group), node.deviceId, null,
+                node.security.fingerprint);
+        byte[] suffix = ("FQREV=1\0FQCLIPIMG=1\0FQCLIPREASON=1\0FQAVH="
+                + SecureIdentity.hash(node.avatar.getBytes(java.nio.charset.StandardCharsets.UTF_8)) + "\0")
+                .getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+        byte[] result = Arrays.copyOf(hello, hello.length + suffix.length);
+        System.arraycopy(suffix, 0, result, hello.length, suffix.length);
         return result;
     }
 

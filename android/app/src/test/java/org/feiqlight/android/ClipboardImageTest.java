@@ -116,7 +116,9 @@ public class ClipboardImageTest {
             ClipboardManager clipboard=service.getSystemService(ClipboardManager.class);clipboard.setPrimaryClip(ClipData.newPlainText("baseline","保留原剪贴板"));
             LanNode.Peer peer=new LanNode.Peer(LanNode.endpoint("127.0.0.1:31000"),"peer","host","发送方","");byte[] image=png(0xffaa5533);
             CompletableFuture<String> delayed=CompletableFuture.supplyAsync(()->service.clipboardInbox.receiveImage(peer,image,()->true));
-            assertEquals("REJECTED",delayed.get(6,TimeUnit.SECONDS));Shadows.shadowOf(Looper.getMainLooper()).idle();service.io.submit(()->{}).get();
+            assertEquals("UNAVAILABLE", delayed.get(6, TimeUnit.SECONDS));
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            service.io.submit(() -> { }).get();
             assertEquals("保留原剪贴板",clipboard.getPrimaryClip().getItemAt(0).getText().toString());assertEquals(0,Objects.requireNonNull(folder().listFiles()).length);
         } finally {controller.destroy();}
     }

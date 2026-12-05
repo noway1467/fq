@@ -1,0 +1,510 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.IO;
+using System.Linq;
+using System.Windows.Forms;
+
+namespace FeiqLight
+{
+    internal sealed partial class GuestWindow
+    {
+        private sealed class BufferedCanvas : Panel
+        {
+            internal BufferedCanvas()
+            {
+                DoubleBuffered = true;
+                ResizeRedraw = true;
+            }
+        }
+
+        private sealed class StatusChip : Control
+        {
+            private string caption = "";
+            private Color fill = Theme.Surface;
+            private Color fore = Theme.Muted;
+            private Color dotColor = Theme.Muted;
+
+            internal StatusChip()
+            {
+                DoubleBuffered = true;
+                ResizeRedraw = true;
+                Height = 24;
+                BackColor = Theme.Canvas;
+            }
+
+            internal void Set(string text, bool active)
+            {
+                string nextCaption = text ?? "";
+                Color nextFill = active
+                    ? Theme.Blend(Theme.Online, Theme.Surface, Theme.Dark ? .26F : .14F)
+                    : Theme.Surface;
+                Color nextFore = active
+                    ? (Theme.Dark
+                        ? Theme.Blend(Color.White, Theme.Online, .32F)
+                        : Theme.Blend(Theme.Ink, Theme.Online, .62F))
+                    : Theme.Muted;
+                Color nextDot = active ? Theme.Online : Theme.Muted;
+                if (caption == nextCaption &&
+                    fill.ToArgb() == nextFill.ToArgb() &&
+                    fore.ToArgb() == nextFore.ToArgb() &&
+                    dotColor.ToArgb() == nextDot.ToArgb())
+                {
+                    return;
+                }
+                caption = nextCaption;
+                fill = nextFill;
+                fore = nextFore;
+                dotColor = nextDot;
+                UpdateExtent();
+                Invalidate();
+            }
+
+            internal void UpdateExtent()
+            {
+                using (Graphics g = CreateGraphics())
+                {
+                    float scale = g.DpiX / 96F;
+                    TextFormatFlags flags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix;
+                    int textW = TextRenderer.MeasureText(g, caption, Theme.Small, Size.Empty, flags).Width;
+                    Height = Math.Max(22, (int)Math.Round(24 * scale));
+                    Width = Math.Max((int)Math.Round(64 * scale), textW + (int)Math.Round(26 * scale));
+                }
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                Graphics g = e.Graphics;
+                g.Clear(Parent == null ? Theme.Canvas : Parent.BackColor);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                float scale = g.DpiX / 96F;
+                var chip = new RectangleF(.5F, .5F, Width - 1F, Height - 1F);
+                using (GraphicsPath path = Theme.RoundedF(chip, 6F * scale))
+                using (var brush = new SolidBrush(fill))
+                {
+                    g.FillPath(brush, path);
+                }
+                float dot = 6F * scale;
+                using (var brush = new SolidBrush(dotColor))
+                {
+                    g.FillEllipse(brush, chip.Left + 8F * scale, chip.Top + (chip.Height - dot) / 2F, dot, dot);
+                }
+                var textRect = new Rectangle(
+                    (int)(chip.Left + 18F * scale),
+                    (int)chip.Top,
+                    Math.Max(1, (int)(chip.Width - 24F * scale)),
+                    (int)chip.Height);
+                TextRenderer.DrawText(
+                    g,
+                    caption,
+                    Theme.Small,
+                    textRect,
+                    fore,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
+                    TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+            }
+        }
+
+        // 自绘局域网地址选择器：替代原生 ComboBox（避免固定行高裁切 IP 底边文字）。
+        private sealed class AddressPicker : Control
+        {
+            private readonly List<string> items = new List<string>();
+            private readonly ContextMenuStrip menu = Theme.Menu();
+            private readonly Font font;
+            private int selectedIndex = -1;
+            private bool hovered;
+
+            internal event EventHandler SelectedIndexChanged;
+
+            internal string SelectedItem
+            {
+                get { return selectedIndex >= 0 && selectedIndex < items.Count ? items[selectedIndex] : null; }
+            }
+
+            internal AddressPicker(Font monoFont)
+            {
+                font = monoFont;
+                DoubleBuffered = true;
+                ResizeRedraw = true;
+                TabStop = true;
+                Cursor = Cursors.Hand;
+                AccessibleName = "临时传输网络地址";
+                AccessibleRole = AccessibleRole.ComboBox;
+            }
+
+            internal void SetItems(string[] next)
+            {
+                string previous = SelectedItem;
+                items.Clear();
+                if (next != null) items.AddRange(next);
+                selectedIndex = previous != null ? items.IndexOf(previous) : -1;
+                if (selectedIndex < 0 && items.Count > 0) selectedIndex = 0;
+                Text = SelectedItem ?? "";
+                Invalidate();
+            }
+
+            private void SelectIndex(int index)
+            {
+                if (index < 0 || index >= items.Count || index == selectedIndex) return;
+                selectedIndex = index;
+                Text = SelectedItem ?? "";
+                Invalidate();
+                EventHandler handler = SelectedIndexChanged;
+                if (handler != null) handler(this, EventArgs.Empty);
+            }
+
+            internal void OpenMenu()
+            {
+                if (!Enabled || items.Count == 0) return;
+                foreach (ToolStripItem old in menu.Items.Cast<ToolStripItem>().ToArray()) old.Dispose();
+                menu.Items.Clear();
+                for (int i = 0; i < items.Count; i++)
+                {
+                    int index = i;
+                    var item = new ToolStripMenuItem(items[i]) { Checked = i == selectedIndex };
+                    item.Click += delegate { SelectIndex(index); };
+                    menu.Items.Add(item);
+                }
+                menu.MinimumSize = new Size(Math.Max(140, Width), 0);
+                Theme.StyleMenu(menu);
+                menu.PerformLayout();
+                menu.Show(this, new Point(0, Height + 2));
+            }
+
+            protected override void OnMouseEnter(EventArgs e)
+            {
+                hovered = true;
+                Invalidate();
+                base.OnMouseEnter(e);
+            }
+
+            protected override void OnMouseLeave(EventArgs e)
+            {
+                hovered = false;
+                Invalidate();
+                base.OnMouseLeave(e);
+            }
+
+            protected override void OnGotFocus(EventArgs e)
+            {
+                Invalidate();
+                base.OnGotFocus(e);
+            }
+
+            protected override void OnLostFocus(EventArgs e)
+            {
+                Invalidate();
+                base.OnLostFocus(e);
+            }
+
+            protected override void OnEnabledChanged(EventArgs e)
+            {
+                Cursor = Enabled ? Cursors.Hand : Cursors.Default;
+                Invalidate();
+                base.OnEnabledChanged(e);
+            }
+
+            protected override void OnClick(EventArgs e)
+            {
+                Focus();
+                OpenMenu();
+                base.OnClick(e);
+            }
+
+            protected override void OnKeyDown(KeyEventArgs e)
+            {
+                if (e.KeyCode == Keys.Space || e.KeyCode == Keys.Enter || e.KeyCode == Keys.Down)
+                {
+                    e.Handled = true;
+                    OpenMenu();
+                }
+                base.OnKeyDown(e);
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                Graphics g = e.Graphics;
+                g.Clear(Parent == null ? Theme.Canvas : Parent.BackColor);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                float scale = g.DpiX / 96F;
+                var box = new RectangleF(.5F, .5F, Math.Max(4F, Width - 1F), Math.Max(4F, Height - 1F));
+                Color fill = Enabled
+                    ? (hovered ? Theme.Blend(Theme.Ink, Theme.Surface, .03F) : Theme.Surface)
+                    : Theme.SurfaceContainerLow;
+                using (GraphicsPath path = Theme.RoundedF(box, 8F * scale))
+                {
+                    using (var brush = new SolidBrush(fill)) g.FillPath(brush, path);
+                    if (Focused)
+                    {
+                        using (var pen = new Pen(Theme.Blue, 1.5F)) g.DrawPath(pen, path);
+                    }
+                }
+                int chevronW = (int)Math.Round(28 * scale);
+                int padLeft = (int)Math.Round(12 * scale);
+                string label = SelectedItem ?? "暂无可用局域网地址";
+                Color ink = SelectedItem == null || !Enabled ? Theme.Muted : Theme.Ink;
+                var textRect = new Rectangle(padLeft, 0, Math.Max(1, Width - padLeft - chevronW), Height);
+                TextRenderer.DrawText(
+                    g,
+                    label,
+                    font,
+                    textRect,
+                    ink,
+                    TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
+                    TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                float cx = Width - 14F * scale;
+                float cy = Height / 2F;
+                using (var arrow = new Pen(Theme.Muted, 1.5F * scale)
+                {
+                    StartCap = LineCap.Round,
+                    EndCap = LineCap.Round,
+                    LineJoin = LineJoin.Round
+                })
+                {
+                    g.DrawLines(arrow, new[]
+                    {
+                        new PointF(cx - 4F * scale, cy - 1.5F * scale),
+                        new PointF(cx, cy + 2.5F * scale),
+                        new PointF(cx + 4F * scale, cy - 1.5F * scale)
+                    });
+                }
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                if (disposing) menu.Dispose();
+                base.Dispose(disposing);
+            }
+        }
+
+        private sealed class ShareEntry
+        {
+            internal string FullPath;
+            internal string Name;
+            internal string Folder;
+            internal string Extension;
+            internal string Kind;
+            internal string Relative;
+            internal long Size;
+
+            internal static ShareEntry FromPath(string path)
+            {
+                var info = new FileInfo(path);
+                string ext = (info.Extension ?? "").TrimStart('.').ToUpperInvariant();
+                return new ShareEntry
+                {
+                    FullPath = info.FullName,
+                    Name = info.Name,
+                    Folder = info.DirectoryName ?? "",
+                    Extension = ext.Length == 0 ? "FILE" : ext.Length > 4 ? ext.Substring(0, 4) : ext,
+                    Kind = Classify(ext),
+                    Size = info.Exists ? info.Length : 0
+                };
+            }
+
+            private static string Classify(string ext)
+            {
+                switch (ext)
+                {
+                    case "PNG":
+                    case "JPG":
+                    case "JPEG":
+                    case "GIF":
+                    case "WEBP":
+                    case "BMP":
+                    case "SVG":
+                    case "HEIC":
+                        return "image";
+                    case "MP4":
+                    case "MKV":
+                    case "WEBM":
+                    case "MOV":
+                    case "AVI":
+                    case "FLV":
+                    case "WMV":
+                        return "video";
+                    case "MP3":
+                    case "WAV":
+                    case "FLAC":
+                    case "AAC":
+                    case "OGG":
+                    case "M4A":
+                        return "audio";
+                    case "ZIP":
+                    case "RAR":
+                    case "7Z":
+                    case "TAR":
+                    case "GZ":
+                    case "XZ":
+                        return "archive";
+                    case "PDF":
+                    case "DOC":
+                    case "DOCX":
+                    case "XLS":
+                    case "XLSX":
+                    case "PPT":
+                    case "PPTX":
+                    case "TXT":
+                    case "MD":
+                        return "doc";
+                    case "APK":
+                    case "EXE":
+                    case "MSI":
+                        return "app";
+                    default:
+                        return "other";
+                }
+            }
+
+            public override string ToString()
+            {
+                return FullPath;
+            }
+        }
+
+        private void PaintEmptyFiles(object sender, PaintEventArgs e)
+        {
+            Graphics g = e.Graphics;
+            g.Clear(Theme.Surface);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            float scale = g.DpiX / 96F;
+            int w = emptyPanel.Width;
+            int h = emptyPanel.Height;
+            if (w < 24 || h < 24) return;
+
+            int textWidth = Math.Max(40, w - (int)(48 * scale));
+            int titleH = TextRenderer.MeasureText(
+                g, "暂无待分享文件", Theme.Section, new Size(textWidth, 0), TextFormatFlags.NoPrefix).Height;
+            int subH = TextRenderer.MeasureText(
+                g,
+                "点击添加或拖入文件（也可仅开启接收）",
+                Theme.Small,
+                new Size(textWidth, 0),
+                TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height;
+            bool showIcon = h >= titleH + subH + (int)(74 * scale);
+            float chipSize = showIcon ? 44F * scale : 0F;
+            float gapAfterChip = showIcon ? 12F * scale : 0F;
+            float gapBetweenText = 4F * scale;
+            float totalH = chipSize + gapAfterChip + titleH + gapBetweenText + subH;
+            float startY = Math.Max(6F * scale, (h - totalH) / 2F);
+
+            if (showIcon)
+            {
+                float cx = w / 2F;
+                var chip = new RectangleF(cx - chipSize / 2F, startY, chipSize, chipSize);
+                using (GraphicsPath path = Theme.RoundedF(chip, 10F * scale))
+                using (var brush = new SolidBrush(Theme.Ice))
+                {
+                    g.FillPath(brush, path);
+                }
+                float inset = 10F * scale;
+                var glyphRect = new RectangleF(
+                    chip.Left + inset,
+                    chip.Top + inset,
+                    chip.Width - inset * 2F,
+                    chip.Height - inset * 2F);
+                Theme.Glyph(g, "file", glyphRect, Theme.Blue);
+                startY = chip.Bottom + gapAfterChip;
+            }
+
+            var titleRect = new Rectangle((int)(24 * scale), (int)startY, textWidth, titleH + 2);
+            TextRenderer.DrawText(
+                g,
+                "暂无待分享文件",
+                Theme.Section,
+                titleRect,
+                Theme.Ink,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.NoPrefix);
+            var subRect = new Rectangle((int)(24 * scale), titleRect.Bottom + (int)gapBetweenText, textWidth, subH + 4);
+            TextRenderer.DrawText(
+                g,
+                "点击或拖入文件（也可仅开启接收）",
+                Theme.Small,
+                subRect,
+                Theme.Muted,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.Top |
+                TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+        }
+
+        private void DrawFileItem(object sender, DrawItemEventArgs e)
+        {
+            if (e.Index < 0 || e.Index >= files.Items.Count) return;
+            var entry = (ShareEntry)files.Items[e.Index];
+            float scale = e.Graphics.DpiX / 96F;
+            bool selected = (e.State & DrawItemState.Selected) != 0;
+            e.Graphics.SmoothingMode = SmoothingMode.Default;
+            using (var back = new SolidBrush(Theme.Surface)) e.Graphics.FillRectangle(back, e.Bounds);
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+
+            if (selected)
+            {
+                var highlight = new RectangleF(
+                    e.Bounds.Left,
+                    e.Bounds.Top + 2F * scale,
+                    Math.Max(4F, e.Bounds.Width - 10F * scale),
+                    Math.Max(4F, e.Bounds.Height - 4F * scale));
+                using (GraphicsPath path = Theme.RoundedF(highlight, 8F * scale))
+                using (var fill = new SolidBrush(Theme.Sky))
+                {
+                    e.Graphics.FillPath(fill, path);
+                }
+            }
+
+            int badgeSize = (int)Math.Round(36 * scale);
+            var badge = new Rectangle(
+                e.Bounds.Left + (int)Math.Round(8 * scale),
+                e.Bounds.Top + (e.Bounds.Height - badgeSize) / 2,
+                badgeSize,
+                badgeSize);
+            Theme.DrawFileBadge(e.Graphics, badge, entry.Name);
+
+            int sizeWidth = (int)(74 * scale);
+            int textLeft = (int)(badge.Right + 12F * scale);
+            int textWidth = Math.Max(1, e.Bounds.Right - textLeft - sizeWidth - (int)(20 * scale));
+            var titleRect = new Rectangle(textLeft, e.Bounds.Top + (int)(8 * scale), textWidth, (int)(21 * scale));
+            TextRenderer.DrawText(
+                e.Graphics,
+                entry.Name,
+                Theme.Section,
+                titleRect,
+                selected ? Theme.OnPrimaryContainer : Theme.Ink,
+                TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+            var pathRect = new Rectangle(textLeft, titleRect.Bottom + (int)(2 * scale), textWidth, (int)(17 * scale));
+            TextRenderer.DrawText(
+                e.Graphics,
+                entry.Folder,
+                Theme.Small,
+                pathRect,
+                Theme.Muted,
+                TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.PathEllipsis);
+            var sizeRect = new Rectangle(
+                e.Bounds.Right - sizeWidth - (int)(14 * scale),
+                e.Bounds.Top,
+                sizeWidth,
+                e.Bounds.Height);
+            TextRenderer.DrawText(
+                e.Graphics,
+                Theme.SizeText(entry.Size),
+                Theme.Small,
+                sizeRect,
+                selected ? Theme.OnPrimaryContainer : Theme.Muted,
+                TextFormatFlags.Right | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
+
+            if (!selected && e.Index < files.Items.Count - 1)
+            {
+                e.Graphics.SmoothingMode = SmoothingMode.Default;
+                using (var sep = new Pen(Theme.Line))
+                {
+                    e.Graphics.DrawLine(
+                        sep,
+                        textLeft,
+                        e.Bounds.Bottom - 1,
+                        e.Bounds.Right - (int)(14 * scale),
+                        e.Bounds.Bottom - 1);
+                }
+            }
+        }
+    }
+}

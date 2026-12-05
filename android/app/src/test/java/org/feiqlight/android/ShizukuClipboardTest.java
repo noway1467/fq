@@ -214,6 +214,7 @@ public class ShizukuClipboardTest {
         byte[] png=ClipboardImageTest.png(0xffcc8844);android.net.Uri uri=ClipboardImageProvider.store(service,png);
         Reader imageReader=new Reader(){@Override public Bundle readContent(String previousImageSource)throws RemoteException {
             reads++;Bundle content=new Bundle();content.putString("source",uri.toString());
+            content.putLong("timestamp", System.currentTimeMillis() + 1);
             try{content.putParcelable("image",provider.openFile(uri,"r"));}catch(java.io.FileNotFoundException error){throw new IllegalStateException(error);}
             return content;
         }};

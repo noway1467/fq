@@ -97,7 +97,8 @@ public class CollaborationTest {
             waitFor(allowed::isDone);assertEquals("OK",allowed.get());assertEquals("新文本😀",clipboard.getPrimaryClip().getItemAt(0).getText().toString());
             assertEquals("接收成功不应弹飞Q提示",0,org.robolectric.shadows.ShadowToast.shownToastCount());
             CompletableFuture<String> delayed=CompletableFuture.supplyAsync(()->service.clipboardInbox.receive(peer,"超时文本",()->true));
-            assertEquals("REJECTED",delayed.get(6,TimeUnit.SECONDS));Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertEquals("UNAVAILABLE", delayed.get(6, TimeUnit.SECONDS));
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
             assertEquals("新文本😀",clipboard.getPrimaryClip().getItemAt(0).getText().toString());
             CompletableFuture<String> revoked=CompletableFuture.supplyAsync(()->service.clipboardInbox.receive(peer,"撤权文本",()->false));waitFor(revoked::isDone);
             assertEquals("REJECTED",revoked.get());assertEquals("新文本😀",clipboard.getPrimaryClip().getItemAt(0).getText().toString());

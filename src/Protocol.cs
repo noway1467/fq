@@ -18,6 +18,7 @@ namespace FeiqLight
         public bool ReverseConnections;
         public bool BatchFiles;
         public bool ClipboardImages;
+        public bool ClipboardReasons;
         public bool ScannedPairing;
         public int ReplyPort;
         public string ReplyDeviceId;
@@ -44,6 +45,8 @@ namespace FeiqLight
         internal const int MaxAvatarJpegBytes = 16384;
         internal const int MaxAttachmentsPerMessage = 20;
         internal const int HelloFrameBytes = 4096;
+        public const int MaxClipboardTextChars = 4000;
+        public const int MaxClipboardTextUtf8Bytes = 12000;
         public const int MaxClipboardImageBytes = 8 * 1024 * 1024;
         public const int MaxClipboardImageSide = 8192, MaxClipboardImagePixels = 16 * 1024 * 1024;
         public static readonly Encoding Legacy = Encoding.GetEncoding(936);
@@ -173,6 +176,7 @@ namespace FeiqLight
             packet.ReverseConnections = body.Skip(2).Contains("FQREV=1");
             packet.BatchFiles = body.Skip(2).Contains("FQBATCH=1");
             packet.ClipboardImages = body.Skip(2).Contains("FQCLIPIMG=1");
+            packet.ClipboardReasons = body.Skip(2).Contains("FQCLIPREASON=1");
             packet.ScannedPairing=body.Skip(2).Contains("FQPAIR=1");
             foreach(string field in body.Skip(2))if(field.StartsWith("FQREPLY=",StringComparison.Ordinal)) {
                 string[] reply=field.Substring(8).Split(':');long target;
@@ -182,9 +186,17 @@ namespace FeiqLight
         }
         internal static string ClipboardText(string text)
         {
-            if(String.IsNullOrEmpty(text)||text.Length>4000||text.IndexOf('\0')>=0)throw new System.IO.IOException("剪贴板文字须为 1 至 4000 字，不能包含空字符。");
-            try{if(StrictUtf8.GetByteCount(text)>12000)throw new System.IO.IOException("剪贴板文字超过 12000 字节，请用文件传输。");}
-            catch(EncoderFallbackException){throw new System.IO.IOException("剪贴板文字编码无效。");}
+            if (String.IsNullOrEmpty(text) || text.Length > MaxClipboardTextChars || text.IndexOf('\0') >= 0)
+                throw new IOException("剪贴板文字须为 1 至 4000 字，不能包含空字符。");
+            try
+            {
+                if (StrictUtf8.GetByteCount(text) > MaxClipboardTextUtf8Bytes)
+                    throw new IOException("剪贴板文字超过 12000 字节，请用文件传输。");
+            }
+            catch (EncoderFallbackException)
+            {
+                throw new IOException("剪贴板文字编码无效。");
+            }
             return text;
         }
         public static void ClipboardImageDimensions(long width, long height)

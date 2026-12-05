@@ -1,0 +1,344 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Text;
+using System.Linq;
+using System.Windows.Forms;
+
+namespace FeiqLight
+{
+    public sealed partial class BubbleHistory
+    {
+        private const TextFormatFlags Tight =
+            TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+
+        private int PadX { get { return Dp(11); } }
+        private int PadTop { get { return Dp(7); } }
+        private int PadBottom { get { return Dp(7); } }
+        private int AvatarSize { get { return Dp(54); } }
+        private int FileRow { get { return Dp(52); } }
+        private int Caption { get { return Dp(20); } }
+        private int stampHeight;
+        private int stampDpi;
+        private readonly Dictionary<string, int> stampWidths = new Dictionary<string, int>();
+        private Font stampFont;
+        private int stampWidthDpi;
+
+        private int StampHeight
+        {
+            get
+            {
+                if (stampDpi != DeviceDpi || stampHeight == 0)
+                {
+                    stampDpi = DeviceDpi;
+                    stampHeight = TextRenderer.MeasureText("08:00", Theme.Small, Size.Empty, Tight).Height;
+                }
+                return stampHeight;
+            }
+        }
+
+        private static string StampTime(ChatRecord r)
+        {
+            return r.Time == default(DateTime) ? "" : r.Time.ToString("HH:mm");
+        }
+
+        private int StampWidth(ChatRecord r)
+        {
+            string label = StatusLabel(r);
+            string time = StampTime(r);
+            bool glyph = StatusGlyph(r).Length > 0;
+            // 拖动边框时每帧都要重排全部消息；时间与状态文字只有少数几种，按字体与 DPI 缓存宽度，避免逐条重复测量。
+            if (!ReferenceEquals(stampFont, Theme.Small) || stampWidthDpi != DeviceDpi)
+            {
+                stampWidths.Clear();
+                stampFont = Theme.Small;
+                stampWidthDpi = DeviceDpi;
+            }
+            string key = label + "\u0001" + time + (glyph ? "\u0001g" : "");
+            int width;
+            if (stampWidths.TryGetValue(key, out width)) return width;
+            if (label.Length > 0)
+            {
+                int timeWidth = time.Length > 0
+                    ? TextRenderer.MeasureText(time, Theme.Small, Size.Empty, Tight).Width + Dp(7)
+                    : 0;
+                int labelWidth = TextRenderer.MeasureText(label, Theme.Small, Size.Empty, Tight).Width;
+                width = timeWidth + Dp(10) + labelWidth;
+            }
+            else
+            {
+                width = TextRenderer.MeasureText(time, Theme.Small, Size.Empty, Tight).Width + (glyph ? Dp(19) : 0);
+            }
+            if (stampWidths.Count >= 4096) stampWidths.Clear();
+            stampWidths[key] = width;
+            return width;
+        }
+
+        private static string StatusLabel(ChatRecord r)
+        {
+            return r.Outgoing && (r.State ?? "").Contains("取消") ? "已取消发送" : "";
+        }
+
+        // 状态图标只表达本机能确认的事实：时钟=等待 ACK，单勾=对方程序已收到（不是已读），红色感叹号=未确认送达。
+        private static string StatusGlyph(ChatRecord r)
+        {
+            if (!r.Outgoing) return "";
+            string state = r.State ?? "";
+            if (StatusLabel(r).Length > 0) return "canceled";
+            if (r.CanRetryManually || state.Contains("失败")) return "error";
+            if (state == "等待确认") return "clock";
+            if (state.Contains("送达")) return "check";
+            return "";
+        }
+
+        private static string StateDescription(ChatRecord r)
+        {
+            string state = r.State ?? "";
+            if (!r.Outgoing) return state;
+            if (state == "等待确认") return "等待对方确认";
+            if (state.Contains("送达") && !state.Contains("未确认"))
+            {
+                return state + "（对方程序已收到，不代表已读）";
+            }
+            return state;
+        }
+
+        private static bool Failed(ChatRecord r)
+        {
+            return r.CanRetryManually;
+        }
+
+        private bool CardMedia(ChatRecord record, FileTransferState file)
+        {
+            return HasAvailableLocalFile(record, file) && MediaPreview.Supported(file.LocalPath);
+        }
+
+        private static bool Continues(ChatRecord previous, ChatRecord next)
+        {
+            if (previous.Outgoing != next.Outgoing || (!next.Outgoing && previous.Sender != next.Sender)) return false;
+            double minutes = (next.Time - previous.Time).TotalMinutes;
+            return minutes > -1 && minutes < 5;
+        }
+
+        private static string DateLabel(DateTime time)
+        {
+            DateTime today = DateTime.Today;
+            if (time.Date == today) return "今天";
+            if (time.Date == today.AddDays(-1)) return "昨天";
+            return time.Year == today.Year ? time.ToString("M月d日") : time.ToString("yyyy年M月d日");
+        }
+
+        private Measure MeasureRecord(ChatRecord r, int maxBubble)
+        {
+            string display = DisplayText(r);
+            bool cards = r.Transfers != null && r.Transfers.Length > 0;
+            string[] media = cards
+                ? new string[0]
+                : r.GetLocalFiles().Where(path => !IsMissing(path) && MediaPreview.Supported(path)).ToArray();
+            string[] paths = cards
+                ? r.Transfers.Select(f => CardMedia(r, f) ? f.LocalPath : null).ToArray()
+                : media;
+            int stamp = StampWidth(r);
+            string mediaKey = String.Join("|", paths.Select(p =>
+            {
+                Bitmap image;
+                return p == null
+                    ? "f"
+                    : p + (previews.TryGetValue(p, out image) && image != null ? image.Size.ToString() : "pending");
+            }));
+            string contentKey = display + "\u0001" + Font.Name + Font.Size + Font.Style + Font.Unit +
+                "\u0001" + highlightText + "\u0001" + r.State + "\u0001" + stamp +
+                "\u0001" + mediaKey + "\u0001" + DeviceDpi;
+            if (cards)
+            {
+                contentKey += "\u0001" + String.Join(
+                    "|", r.Transfers.Select(file => EffectiveStatus(r, file) + ":" + HasAvailableLocalFile(r, file)));
+            }
+            contentKey += "\u0001" + r.ReplyPacket + "/" + r.ReplyOutgoing + "/" + r.ReplySender + "/" + r.ReplyPreview;
+            string key = contentKey + "\u0001" + maxBubble;
+            Measure m;
+            if (measures.TryGetValue(r, out m) && m.Key == key) return m;
+            MessageLayout previous = m != null && m.ContentKey == contentKey ? m.Layout : null;
+            m = new Measure { Key = key, ContentKey = contentKey, TextMax = Math.Max(Dp(40), maxBubble - PadX * 2) };
+            m.Solo = r.ReplyPacket == 0 && display.Length == 0 && paths.Length == 1 && paths[0] != null;
+            m.ReplyHeight = r.ReplyPacket > 0 ? Theme.Small.Height * 2 + Dp(16) : 0;
+            int inset = m.Solo ? Dp(3) : PadX;
+            m.Media = paths.Select(p => p == null ? Size.Empty : MediaSize(p, maxBubble - inset * 2, m.Solo)).ToArray();
+            if (display.Length > 0)
+            {
+                m.Layout = previous == null
+                    ? new MessageLayout(display, Font, m.TextMax, highlightText)
+                    : previous.Reflow(m.TextMax);
+                m.TextSize = new Size(m.Layout.Width, m.Layout.Height);
+            }
+            int content = Math.Max(m.TextSize.Width, stamp);
+            if (cards && r.Transfers.Any(f => !CardMedia(r, f))) content = Math.Max(content, Dp(240));
+            foreach (Size size in m.Media) content = Math.Max(content, size.Width);
+            if (m.ReplyHeight > 0) content = Math.Max(content, Dp(220));
+            if (m.Solo)
+            {
+                m.ContentWidth = m.Media[0].Width;
+                m.Width = m.ContentWidth + inset * 2;
+                m.Height = m.Media[0].Height + inset * 2;
+                return m;
+            }
+            m.ContentWidth = Math.Min(Math.Max(content, Dp(24)), m.TextMax);
+            int height = PadTop + m.TextSize.Height + m.ReplyHeight;
+            if (cards)
+            {
+                height += (display.Length > 0 ? Dp(6) : Dp(1)) +
+                    m.Media.Sum(size => size.IsEmpty ? FileRow : size.Height + Caption + Dp(4)) +
+                    Dp(4) * (r.Transfers.Length - 1);
+            }
+            if (cards && r.Transfers.Length > 1) height += Dp(20);
+            if (media.Length > 0)
+            {
+                height += (display.Length > 0 ? Dp(6) : Dp(1)) +
+                    m.Media.Sum(size => size.Height) +
+                    Dp(6) * (media.Length - 1);
+            }
+            // 时间独占底部一行，短数字、单行链接也能清楚区分正文与状态。
+            height += Dp(4) + StampHeight;
+            m.Height = height + PadBottom;
+            m.Width = m.ContentWidth + PadX * 2;
+            return m;
+        }
+
+        private Size MediaSize(string path, int available, bool solo)
+        {
+            Bitmap bitmap;
+            int width = 1600;
+            int height = 900;
+            if (!MediaPreview.Video(path) && previews.TryGetValue(path, out bitmap) && bitmap != null)
+            {
+                width = bitmap.Width;
+                height = bitmap.Height;
+            }
+            int maxWidth = Math.Min(Dp(solo ? 288 : 260), available);
+            int maxHeight = Dp(solo ? 320 : 240);
+            double scale = Math.Min(DpiScale, Math.Min((double)maxWidth / width, (double)maxHeight / height));
+            return new Size(
+                Math.Max(Math.Min(Dp(solo ? 148 : 120), maxWidth), (int)Math.Round(width * scale)),
+                Math.Max(Dp(solo ? 100 : 76), (int)Math.Round(height * scale)));
+        }
+
+        private Size PillSize(string text, Font font)
+        {
+            Size size = TextRenderer.MeasureText(text, font, Size.Empty, Tight);
+            return new Size(size.Width + Dp(20), size.Height + Dp(8));
+        }
+
+        private void Arrange(bool resizing = false)
+        {
+            if (ClientSize.Width < 50) return;
+            int width = ClientSize.Width;
+            int side = Dp(14);
+            int tail = Dp(7);
+            int avatarGutter = peerIdentity == null ? 0 : AvatarSize + Dp(8);
+            int maxBubble = Math.Max(Dp(120), Math.Min(Dp(540), (int)((width - side * 2 - tail) * .78)));
+            if (avatarGutter > 0)
+            {
+                maxBubble = Math.Min(maxBubble, Math.Max(Dp(40) + PadX * 2, width - side * 2 - tail - avatarGutter));
+            }
+            bounds.Clear();
+            textLayouts.Clear();
+            items.Clear();
+            var next = new Dictionary<ChatRecord, Measure>();
+            int y = Dp(10);
+            DateTime day = DateTime.MinValue;
+            for (int i = 0; i < records.Count; i++)
+            {
+                ChatRecord r = records[i];
+                var item = new Item();
+                // 时间为空（旧记录或导入数据）时不画“0001年”日期胶囊，也不显示 00:00。
+                bool newDay = r.Time != default(DateTime) && (i == 0 || r.Time.Date != day);
+                if (newDay)
+                {
+                    item.DateLabel = DateLabel(r.Time);
+                    day = r.Time.Date;
+                    if (i > 0) y += Dp(10);
+                    Size pill = PillSize(item.DateLabel, Theme.Small);
+                    item.DateBounds = new Rectangle((width - pill.Width) / 2, y, pill.Width, pill.Height);
+                    y += pill.Height + Dp(10);
+                }
+                else
+                {
+                    y += i > 0 && Continues(records[i - 1], r) ? Dp(3) : Dp(10);
+                }
+                item.First = i == 0 || item.DateLabel != null || !Continues(records[i - 1], r);
+                Measure m;
+                if (!resizing || arrangedBubbleWidth != maxBubble || !measures.TryGetValue(r, out m))
+                {
+                    m = MeasureRecord(r, maxBubble);
+                }
+                next[r] = m;
+                item.M = m;
+                int rowHeight = Math.Max(m.Height, avatarGutter > 0 ? AvatarSize : 0);
+                int bubbleX = r.Outgoing
+                    ? width - side - tail - avatarGutter - m.Width
+                    : side + tail + avatarGutter;
+                bounds.Add(new Rectangle(bubbleX, y + rowHeight - m.Height, m.Width, m.Height));
+                textLayouts.Add(m.Layout);
+                items.Add(item);
+                y += rowHeight;
+            }
+            for (int i = 0; i < items.Count; i++)
+            {
+                items[i].Last = i == items.Count - 1 || !items[i + 1].First;
+            }
+            if (textSelectionRecord != null)
+            {
+                Measure selectedMeasure;
+                if (!next.TryGetValue(textSelectionRecord, out selectedMeasure) ||
+                    selectedMeasure.Layout == null ||
+                    selectedMeasure.Layout.SourceText.Length == 0)
+                {
+                    ClearTextSelection();
+                }
+                else
+                {
+                    int maxLen = selectedMeasure.Layout.SourceText.Length;
+                    textSelectionAnchor = Math.Max(0, Math.Min(maxLen, textSelectionAnchor));
+                    textSelectionActive = Math.Max(0, Math.Min(maxLen, textSelectionActive));
+                }
+            }
+            measures = next;
+            arrangedBubbleWidth = maxBubble;
+            if (preparations.Length > 0)
+            {
+                int bubbleWidth = Math.Min(maxBubble, Dp(292));
+                int bubbleHeight = Math.Max(Dp(64), Font.Height + Theme.Small.Height + Dp(22));
+                firstPreparation = new Rectangle(
+                    width - side - tail - avatarGutter - bubbleWidth,
+                    y + Dp(8),
+                    bubbleWidth,
+                    bubbleHeight);
+                y += (bubbleHeight + Dp(8)) * preparations.Length;
+            }
+            y += Dp(14);
+            // 内容不足一屏时贴底显示，与聊天输入区相邻。
+            int pad = Math.Max(0, ClientSize.Height - y);
+            if (preparations.Length > 0) firstPreparation.Offset(0, pad);
+            if (pad > 0)
+            {
+                for (int i = 0; i < bounds.Count; i++)
+                {
+                    Rectangle r = bounds[i];
+                    r.Offset(0, pad);
+                    bounds[i] = r;
+                    if (items[i].DateLabel != null)
+                    {
+                        Rectangle d = items[i].DateBounds;
+                        d.Offset(0, pad);
+                        items[i].DateBounds = d;
+                    }
+                }
+            }
+            AutoScrollMinSize = new Size(0, y + pad);
+            UpdateJump();
+        }
+
+        // 尾角与主体使用同一轮廓，选中描边不会在接缝处穿过气泡。
+    }
+}

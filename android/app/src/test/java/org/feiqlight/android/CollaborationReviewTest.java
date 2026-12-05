@@ -23,6 +23,57 @@ import static org.robolectric.Shadows.shadowOf;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk=35)
 public class CollaborationReviewTest {
+    @Test public void clipboardReasonsDistinguishLockedNotificationsAndLegacyFallback() throws Exception {
+        ServiceController<ChatService> controller = Robolectric.buildService(ChatService.class).create();
+        ChatService service = controller.get();
+        try {
+            service.getSharedPreferences("settings", 0).edit().putBoolean("allow_lan_clipboard_push", true).commit();
+            KeyguardManager lock = service.getSystemService(KeyguardManager.class);
+            shadowOf(lock).setKeyguardLocked(true);
+            CompletableFuture<String> locked = CompletableFuture.supplyAsync(
+                    () -> service.clipboardInbox.receive(uncheckedPeer(), "合成文本", () -> true));
+            awaitResult(locked);
+            assertEquals("LOCKED", locked.get());
+            shadowOf(lock).setKeyguardLocked(false);
+            NotificationManager notifications = service.getSystemService(NotificationManager.class);
+            notifications.createNotificationChannel(new NotificationChannel(
+                    "messages", "消息", NotificationManager.IMPORTANCE_NONE));
+            CompletableFuture<String> blocked = CompletableFuture.supplyAsync(
+                    () -> service.clipboardInbox.receive(uncheckedPeer(), "合成文本", () -> true));
+            awaitResult(blocked);
+            assertEquals("NOTIFY_DISABLED", blocked.get());
+            assertEquals("INVALID", service.clipboardInbox.receiveImage(uncheckedPeer(), new byte[45], () -> true));
+            Method result = LanClipboard.class.getDeclaredMethod("result", Protocol.Packet.class, String.class);
+            result.setAccessible(true);
+            Protocol.Packet identity = new Protocol.Packet();
+            for (String reason : new String[]{"LOCKED", "NOTIFY_DISABLED", "INVALID", "UNAVAILABLE"}) {
+                identity.clipboardReasons = false;
+                assertEquals("REJECTED", result.invoke(null, identity, reason));
+                identity.clipboardReasons = true;
+                assertEquals(reason, result.invoke(null, identity, reason));
+                assertFalse(ClipboardInbox.resultText(reason).contains("不支持"));
+            }
+            identity.clipboardReasons = false;
+            assertEquals("DISABLED", result.invoke(null, identity, "DISABLED"));
+            assertEquals(ClipboardInbox.resultText("REJECTED"), ClipboardInbox.resultText("future-code"));
+        } finally {
+            controller.destroy();
+        }
+    }
+
+    private static LanNode.Peer uncheckedPeer() {
+        try { return peer(); }
+        catch (Exception error) { throw new AssertionError(error); }
+    }
+
+    private static void awaitResult(CompletableFuture<String> task) throws Exception {
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        while (!task.isDone() && System.nanoTime() < end) {
+            shadowOf(Looper.getMainLooper()).idle();
+            Thread.sleep(10);
+        }
+        assertTrue(task.isDone());
+    }
     private static Object get(Object target,String name)throws Exception {Field f=target.getClass().getDeclaredField(name);f.setAccessible(true);return f.get(target);}
     private static void put(Object target,String name,Object value)throws Exception {Field f=target.getClass().getDeclaredField(name);f.setAccessible(true);f.set(target,value);}
     private static LanNode.Peer peer()throws Exception{return new LanNode.Peer(LanNode.endpoint("127.0.0.1:32000"),"review","host","审查设备","");}

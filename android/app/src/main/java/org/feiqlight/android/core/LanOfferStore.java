@@ -659,4 +659,123 @@ final class LanOfferStore {
     boolean isOffered(File file) {
         synchronized(node.gate) { for(Offer offer:node.offers.values()) if(file.equals(offer.file)&&offer.expires>=System.nanoTime()) return true; return false; }
     }
+
+    static final class SnapshotRow {
+        final long packet, size, modified, expires;
+        final int id, percent;
+        final String origin, device, fingerprint, sha, address, login, host, name, group, peer;
+        final String state, messageState;
+
+        SnapshotRow(Offer offer, long wall, long monotonic, String terminalState) {
+            packet = offer.packet;
+            id = (int) offer.id;
+            origin = offer.storedOrigin;
+            size = offer.size;
+            modified = offer.modified;
+            expires = wall + TimeUnit.NANOSECONDS.toMillis(offer.expires - monotonic);
+            device = offer.deviceId;
+            fingerprint = offer.fingerprint;
+            sha = offer.sha256;
+            InetSocketAddress endpoint = offer.peer.endpoint;
+            address = endpoint.getAddress().getHostAddress() + ":" + endpoint.getPort();
+            login = offer.peer.login;
+            host = offer.peer.host;
+            name = offer.peer.name;
+            group = offer.peer.group;
+            peer = offer.peer.id();
+            state = terminalState != null ? terminalState : offer.stored ? "对方已校验保存" : offer.state;
+            percent = offer.stored ? 100 : offer.percent;
+            messageState = offer.message == null ? offer.storedMessageState : offer.message.state;
+        }
+    }
+
+    void handleRelease(Protocol.Packet p) throws IOException {
+        synchronized (StoredOffers.writer) {
+            if (!node.security.isTrusted(p.deviceId, p.fingerprint)) return;
+            if (p.body.startsWith("stored:")) {
+                String[] fields = p.body.substring(7).split(":", -1);
+                if (fields.length != 3 || !fields[0].matches("[0-9]+")
+                        || !fields[1].matches("[0-9]+") || !SecureIdentity.validFingerprint(fields[2])) {
+                    return;
+                }
+                long packet;
+                int id;
+                try {
+                    packet = Long.parseLong(fields[0]);
+                    id = Integer.parseInt(fields[1]);
+                } catch (NumberFormatException ignored) {
+                    return;
+                }
+                if (packet <= 0) return;
+                Offer offer;
+                synchronized (node.gate) {
+                    offer = node.offers.get(packet + ":" + id);
+                }
+                if (offer != null && !offer.stored && !offer.canceled
+                        && Objects.equals(offer.deviceId, p.deviceId)
+                        && Objects.equals(offer.fingerprint, p.fingerprint)
+                        && offer.sha256.equals(fields[2])) {
+                    storeOfferCompletion(offer);
+                }
+                return;
+            }
+            long packet;
+            Integer rejectedFileId = null;
+            if (p.body.startsWith("reject:")) {
+                String[] fields = p.body.substring(7).split(":", -1);
+                if (fields.length != 2 || !fields[0].matches("[0-9]+") || !fields[1].matches("[0-9]+")) {
+                    return;
+                }
+                try {
+                    packet = Long.parseLong(fields[0]);
+                    rejectedFileId = Integer.parseInt(fields[1]);
+                } catch (NumberFormatException ignored) {
+                    return;
+                }
+                if (packet <= 0) return;
+            } else {
+                try {
+                    packet = Long.parseLong(p.body);
+                } catch (NumberFormatException ignored) {
+                    return;
+                }
+            }
+            List<Map.Entry<String, Offer>> refused = new ArrayList<>();
+            Map<String, Offer> remaining;
+            synchronized (node.gate) {
+                for (Map.Entry<String, Offer> entry : node.offers.entrySet()) {
+                    Offer offer = entry.getValue();
+                    if (offer.packet == packet
+                            && (rejectedFileId == null || offer.id == rejectedFileId)
+                            && Objects.equals(offer.deviceId, p.deviceId)
+                            && Objects.equals(offer.fingerprint, p.fingerprint)
+                            && !isOfferCompleted(offer)) {
+                        refused.add(entry);
+                    }
+                }
+                if (refused.isEmpty()) return;
+                remaining = new HashMap<>(node.offers);
+                for (Map.Entry<String, Offer> entry : refused) remaining.remove(entry.getKey());
+            }
+            saveRejections(remaining, refused);
+            for (Map.Entry<String, Offer> entry : refused) {
+                Offer offer = entry.getValue();
+                List<Socket> sockets;
+                long version;
+                int percent;
+                synchronized (node.gate) {
+                    node.offers.remove(entry.getKey());
+                    offer.canceled = true;
+                    offer.state = "对方已拒绝";
+                    version = ++offer.progressVersion;
+                    percent = offer.percent;
+                    sockets = new ArrayList<>(offer.activeSockets);
+                    offer.activeSockets.clear();
+                    offer.activeStreams.clear();
+                }
+                for (Socket socket : sockets) LanNode.closeSocket(socket);
+                progress(offer, version, percent, "对方已拒绝");
+            }
+        }
+    }
 }

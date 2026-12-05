@@ -48,6 +48,36 @@ namespace FeiqLight.Tests
         {
             object input = test["input"];
             switch (Text(test, "op")) {
+                case "clipboardCapabilities":
+                    Packet capabilities;
+                    if (!Protocol.TryParse(Convert.FromBase64String((string)input), out capabilities)) return null;
+                    return new Dictionary<string, object> {
+                        {"clipboardImages", capabilities.ClipboardImages},
+                        {"clipboardReasons", capabilities.ClipboardReasons},
+                        {"batchFiles", capabilities.BatchFiles},
+                        {"reverseConnections", capabilities.ReverseConnections}
+                    };
+                case "clipboardText":
+                    var clipboard = Map(input);
+                    string clipboardText = clipboard.ContainsKey("bodyUtf16")
+                        ? new string(((object[])clipboard["bodyUtf16"])
+                            .Select(unit => (char)Convert.ToInt32(unit)).ToArray())
+                        : Text(clipboard, "body");
+                    return new Dictionary<string, object> {
+                        {"utf8Bytes", Encoding.UTF8.GetByteCount(Protocol.ClipboardText(clipboardText))}
+                    };
+                case "clipboardImageDimensions":
+                    var dimensions = Map(input);
+                    Protocol.ClipboardImageDimensions(Number(dimensions, "width"), Number(dimensions, "height"));
+                    return true;
+                case "clipboardImage":
+                    return Protocol.ClipboardImage(Convert.FromBase64String((string)input)).Length;
+                case "clipboardResult":
+                    var resultInput = Map(input);
+                    var identity = new Packet { ClipboardReasons = (bool)resultInput["reasons"] };
+                    var resultMethod = typeof(LanService).GetMethod("ClipboardResult",
+                        System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static);
+                    return resultMethod.Invoke(null, new object[] { identity, Text(resultInput, "result") });
                 case "field": return Protocol.Field((string)input);
                 case "prefix": return Protocol.Prefix((string)input, (int)Number(test, "length"));
                 case "device": return Protocol.NormalizeDeviceId((string)input);
@@ -113,6 +143,11 @@ namespace FeiqLight.Tests
             Equal(constants["maxAvatarJpegBytes"],Protocol.MaxAvatarJpegBytes,"MaxAvatarJpegBytes");
             Equal(constants["maxAttachmentsPerMessage"],Protocol.MaxAttachmentsPerMessage,"MaxAttachmentsPerMessage");
             Equal(constants["helloFrameBytes"],Protocol.HelloFrameBytes,"HelloFrameBytes");
+            Equal(constants["maxClipboardTextChars"], Protocol.MaxClipboardTextChars, "剪贴板 UTF-16 上限");
+            Equal(constants["maxClipboardTextUtf8Bytes"], Protocol.MaxClipboardTextUtf8Bytes, "剪贴板 UTF-8 上限");
+            Equal(constants["maxClipboardImageBytes"], Protocol.MaxClipboardImageBytes, "剪贴板图片字节上限");
+            Equal(constants["maxClipboardImageSide"], Protocol.MaxClipboardImageSide, "剪贴板图片单边上限");
+            Equal(constants["maxClipboardImagePixels"], Protocol.MaxClipboardImagePixels, "剪贴板图片像素上限");
             Equal(Number(constants,"defaultChatPort"),(long)new AppSettings().Port,"默认端口不同");
             int hello=(int)Number(constants,"helloFrameBytes");
             foreach (int length in new[] {hello,hello+1}) {
@@ -137,7 +172,11 @@ namespace FeiqLight.Tests
             var data=Map(Json.DeserializeObject(File.ReadAllText(Path.Combine(directory.FullName,"tests/protocol-vectors.json"),new UTF8Encoding(false,true))));
             Equal(2,data["version"],"向量版本"); Constants(Map(data["constants"]));
             int count=0;
-            foreach(string group in new[]{"fieldCases","prefixCases","deviceIdAndPairCodeCases","avatarCases","fileNameAndRelativePathCases","packetCases","attachmentListCases","frameCases","wireValidationCases","historyCases"}) {
+            foreach (string group in new[] {
+                "fieldCases", "prefixCases", "deviceIdAndPairCodeCases", "avatarCases",
+                "fileNameAndRelativePathCases", "packetCases", "attachmentListCases", "frameCases",
+                "wireValidationCases", "historyCases", "clipboardCases"
+            }) {
                 object[] tests=(object[])data[group]; if(tests.Length==0)throw new Exception("向量组不能为空："+group);
                 foreach(object entry in tests) {var test=Map(entry);Case(test,test["expected"]);count++;}
                 Console.WriteLine("PASS protocol "+group+" "+tests.Length);

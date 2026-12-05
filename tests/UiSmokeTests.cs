@@ -1057,6 +1057,68 @@ namespace FeiqLight.Tests
         }
         public static void Run(string directory, Action<string, Action> test)
         {
+            test("剪贴板原因：真实TLS细化、旧端降级与离线暂存提示", () => {
+                string folder = Path.Combine(directory, "clipboard-reasons");
+                var store = new LocalStore(folder);
+                using (var a = new LanService(new AppSettings { Notifications = false }, Port(), true, "reason-a"))
+                using (var b = new LanService(new AppSettings { Notifications = false }, Port(), true, "reason-b"))
+                {
+                    a.ConfigureSecurity(Path.Combine(folder, "a"), (name, code) => true);
+                    b.ConfigureSecurity(Path.Combine(folder, "b"), (name, code) => true);
+                    a.Start();
+                    b.Start();
+                    a.Probe(new IPEndPoint(IPAddress.Loopback, b.Port));
+                    Pump(() => a.Peers.Count == 1, "原因回归节点未发现");
+                    Peer peer = a.Peers.Single();
+                    a.VerifyPeer(peer);
+                    b.Settings.AllowLanClipboardPush = true;
+                    var identity = new Packet {
+                        DeviceId = a.Settings.DeviceId, Fingerprint = a.Security.Fingerprint,
+                        Login = a.Login, Body = "旧客户端"
+                    };
+                    var accept = typeof(LanService).GetMethod("AcceptClipboard",
+                        BindingFlags.Instance | BindingFlags.NonPublic);
+                    foreach (string reason in new[] { "LOCKED", "NOTIFY_DISABLED", "INVALID", "UNAVAILABLE" })
+                    {
+                        string result = reason;
+                        b.ReceiveClipboard = (sender, content, authorized) => authorized() ? result : "REJECTED";
+                        Check(a.PushClipboard(peer, "新客户端") == result, "TLS 未保留细化结果 " + reason);
+                        using (var frame = new MemoryStream())
+                        using (var client = new TcpClient())
+                        {
+                            SecureIdentity.WriteText(frame, "旧客户端");
+                            frame.Position = 0;
+                            var input = new RequestInput(client, frame);
+                            input.Begin(5000);
+                            Check((string)accept.Invoke(b, new object[] { identity, input }) == "REJECTED",
+                                "旧端未降级 " + reason);
+                        }
+                        Check(!ClipboardDelivery.ResultText(result).Contains("不支持"), "细化结果误报版本不支持");
+                    }
+                    Check(ClipboardDelivery.ResultText("FUTURE") == ClipboardDelivery.ResultText("REJECTED"),
+                        "未知结果误报版本不支持");
+                    IDataObject original = CaptureClipboard();
+                    try
+                    {
+                        a.Settings.ClipboardSyncPeers = new[] { peer.DeviceId + "|" + peer.Fingerprint };
+                        var notices = new List<string>();
+                        using (var sync = new ClipboardSync(a, store, notices.Add))
+                        {
+                            Clipboard.SetText("离线的新剪贴板");
+                            peer.Online = false;
+                            var poll = typeof(ClipboardSync).GetMethod("Poll", BindingFlags.Instance | BindingFlags.NonPublic);
+                            poll.Invoke(sync, null);
+                            poll.Invoke(sync, null);
+                            Check(notices.Count(value => value.Contains("已暂存 1 分钟")) == 1, "离线未提示或重复提示");
+                        }
+                    }
+                    finally
+                    {
+                        if (original != null) Clipboard.SetDataObject(original, true, 10, 100);
+                        else Clipboard.Clear();
+                    }
+                }
+            });
             test("图片剪贴板：截图同步、真实粘贴、去重回传与关闭",()=>{
                 IDataObject original=CaptureClipboard();
                 try {

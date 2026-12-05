@@ -1,0 +1,441 @@
+using System;
+using System.Drawing;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace FeiqLight
+{
+    public sealed class HistoryDialog : ModernWindow
+    {
+        internal ChatRecord LocatedRecord { get; private set; }
+        private CancellationTokenSource reading;
+        private readonly MainForm main;
+        private readonly ToolTip tips = new ToolTip();
+        private readonly System.Windows.Forms.Timer sizeSave = new System.Windows.Forms.Timer { Interval = 500 };
+        private bool loaded;
+        private WindowPlacement placement;
+
+        public HistoryDialog(
+            LocalStore store,
+            Peer peer,
+            MainForm main = null,
+            string initialQuery = "",
+            bool categories = false)
+        {
+            this.main = main;
+            Text = "聊天记录 · " + peer.DisplayName;
+            UseSecondaryChrome();
+            ShowInTaskbar = false;
+            ClientSize = new Size(960, 680);
+            MinimumSize = new Size(560, 480);
+            StartPosition = FormStartPosition.CenterParent;
+            sizeSave.Tick += delegate
+            {
+                sizeSave.Stop();
+                SaveSize();
+            };
+            SizeChanged += delegate
+            {
+                if (!loaded || WindowState == FormWindowState.Minimized) return;
+                Rectangle bounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
+                placement = new WindowPlacement { Width = bounds.Width, Height = bounds.Height };
+                sizeSave.Stop();
+                sizeSave.Start();
+            };
+            Surface.BackColor = Theme.Wallpaper;
+            var top = new Panel
+            {
+                Dock = DockStyle.Top,
+                Height = 88,
+                Padding = new Padding(22, 10, 22, 10),
+                BackColor = Theme.Surface
+            };
+            Label summary = Theme.Label("", Theme.Small, Theme.Muted);
+            summary.Dock = DockStyle.Bottom;
+            summary.Height = 24;
+            summary.AccessibleName = "聊天记录搜索结果";
+            top.Controls.Add(summary);
+            var searchRow = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 2,
+                RowCount = 1,
+                Margin = Padding.Empty,
+                Padding = Padding.Empty
+            };
+            searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 270));
+            searchRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            top.Controls.Add(searchRow);
+            searchRow.BringToFront();
+
+            var input = new SearchBox { Dock = DockStyle.Fill, Margin = Padding.Empty };
+            input.Input.AccessibleName = "搜索聊天记录";
+            input.Input.MaxLength = 200;
+            input.Placeholder = "搜索消息或文件名";
+            searchRow.Controls.Add(input, 0, 0);
+            input.Input.Text = initialQuery;
+
+            var body = new BubbleHistory
+            {
+                Dock = DockStyle.Fill,
+                Margin = new Padding(10),
+                BackColor = Theme.Wallpaper,
+                RecordLimit = 500,
+                CharacterLimit = Int32.MaxValue
+            };
+            if (main != null)
+            {
+                body.IsPathMissing = main.IsLocalFileMissing;
+                body.MissingFileDetected += (record, path) => main.ReportMissingLocalFile(record, path);
+                Action<string[]> refresh = paths =>
+                {
+                    if (!body.IsDisposed) body.NotifyLocalFilesChanged(paths);
+                };
+                main.LocalFilesChanged += refresh;
+                body.Disposed += delegate { main.LocalFilesChanged -= refresh; };
+            }
+            body.RecordActivated += delegate(ChatRecord record)
+            {
+                LocatedRecord = record;
+                DialogResult = DialogResult.OK;
+            };
+            var frame = new Panel
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(10, 0, 10, 10),
+                BackColor = Theme.Wallpaper
+            };
+            frame.Controls.Add(body);
+            Surface.Controls.Add(frame);
+            Surface.Controls.Add(top);
+
+            int category = categories ? 1 : 0;
+            var mediaGrid = new MediaBrowserGrid
+            {
+                Visible = false,
+                BackColor = Theme.SurfaceContainerLow
+            };
+            frame.Controls.Add(mediaGrid);
+            var categoryTabs = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                Padding = new Padding(12, 2, 0, 2),
+                Margin = Padding.Empty,
+                BackColor = Theme.Surface,
+                WrapContents = false
+            };
+            searchRow.Controls.Add(categoryTabs, 1, 0);
+
+            var pageBar = new Panel
+            {
+                Dock = DockStyle.Bottom,
+                Height = 54,
+                Padding = new Padding(18, 9, 18, 9),
+                Visible = false,
+                BackColor = Theme.Surface
+            };
+            pageBar.Paint += delegate(object sender, PaintEventArgs e)
+            {
+                using (var line = new Pen(Theme.Line)) e.Graphics.DrawLine(line, 0, 0, pageBar.Width, 0);
+            };
+            var pages = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                Padding = Padding.Empty,
+                Margin = Padding.Empty,
+                WrapContents = false,
+                BackColor = Theme.Surface
+            };
+            var numbers = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                WrapContents = false,
+                Margin = Padding.Empty,
+                BackColor = Theme.Surface
+            };
+            pages.Controls.Add(numbers);
+
+            int page = 0;
+            int totalPages = 0;
+            Action render = null;
+            string[] names = { "全部记录", "图片 / 视频", "文件", "链接" };
+            string[] glyphs = { "history", "image", "folder", "link" };
+            for (int index = 0; index < names.Length; index++)
+            {
+                int selected = index;
+                Button tab = Theme.IconButton(glyphs[index], names[index], delegate
+                {
+                    category = selected;
+                    page = 0;
+                    render();
+                }, false);
+                tab.Margin = new Padding(0, 0, 4, 0);
+                tips.SetToolTip(tab, names[index]);
+                categoryTabs.Controls.Add(tab);
+            }
+            EventHandler fitSearch = delegate
+            {
+                int buttonsWidth = categoryTabs.Padding.Horizontal +
+                    categoryTabs.Controls.Cast<Control>().Sum(button => button.Width + button.Margin.Horizontal);
+                float width = Math.Max(buttonsWidth, searchRow.ClientSize.Width * .3F);
+                if (Math.Abs(searchRow.ColumnStyles[1].Width - width) > .5F)
+                {
+                    searchRow.ColumnStyles[1].Width = width;
+                }
+            };
+            searchRow.SizeChanged += fitSearch;
+            Shown += fitSearch;
+
+            var destinationShell = new RoundedInput
+            {
+                Width = 74,
+                Height = 34,
+                Padding = new Padding(10, 0, 10, 0),
+                Margin = new Padding(10, 1, 6, 0)
+            };
+            TextBox destination = destinationShell.Input;
+            destination.Text = "1";
+            destination.MaxLength = 6;
+            destination.TextAlign = HorizontalAlignment.Center;
+            destination.AccessibleName = "跳转页码";
+            destinationShell.Placeholder = "页码";
+            Action jump = delegate
+            {
+                int requested;
+                if (!Int32.TryParse(destination.Text.Trim(), out requested) ||
+                    requested < 1 || requested > totalPages)
+                {
+                    summary.Text = "请输入 1 至 " + totalPages + " 的页码";
+                    destination.Focus();
+                    destination.Select(0, destination.Text.Length);
+                    return;
+                }
+                page = requested - 1;
+                render();
+            };
+            Button go = Theme.Button("跳转", delegate { jump(); }, false);
+            go.Width = 66;
+            go.Height = 34;
+            go.Margin = new Padding(0, 1, 0, 0);
+            DialogLayout.StyleSecondary(go);
+            destination.KeyDown += delegate(object sender, KeyEventArgs key)
+            {
+                if (key.KeyCode == Keys.Enter)
+                {
+                    key.SuppressKeyPress = true;
+                    jump();
+                }
+            };
+            pages.Controls.Add(destinationShell);
+            pages.Controls.Add(go);
+            pageBar.Controls.Add(pages);
+            Surface.Controls.Add(pageBar);
+            frame.BringToFront();
+
+            render = async delegate
+            {
+                if (reading != null) reading.Cancel();
+                var request = new CancellationTokenSource();
+                reading = request;
+                string query = input.Input.Text;
+                int wanted = page;
+                int wantedCategory = category;
+                pageBar.Enabled = false;
+                for (int index = 0; index < categoryTabs.Controls.Count; index++)
+                {
+                    Control tab = categoryTabs.Controls[index];
+                    tab.BackColor = index == category ? Theme.Sky : Theme.Surface;
+                    tab.ForeColor = index == category ? Theme.Blue : Theme.Muted;
+                    tab.AccessibleDescription = index == category ? "已选中" : "";
+                }
+                try
+                {
+                    LocalStore.ArchivePage found;
+                    if (store.LargeHistory(peer.Id))
+                    {
+                        summary.Text = "正在读取聊天记录…";
+                        body.SetRecords(new ChatRecord[0], query);
+                        found = await Task.Run(
+                            () => store.ReadArchive(
+                                peer.Id,
+                                query,
+                                wanted,
+                                null,
+                                request.Token,
+                                record => GlobalHistorySearch.MatchesCategory(record, wantedCategory)),
+                            request.Token);
+                    }
+                    else
+                    {
+                        found = store.ReadArchive(
+                            peer.Id,
+                            query,
+                            wanted,
+                            null,
+                            request.Token,
+                            record => GlobalHistorySearch.MatchesCategory(record, wantedCategory));
+                    }
+                    if (request.IsCancellationRequested || IsDisposed) return;
+                    page = found.Page;
+                    body.SetRecords(found.Records, query);
+                    body.Visible = category != 1;
+                    mediaGrid.Visible = category == 1;
+                    while (mediaGrid.Controls.Count > 0) mediaGrid.Controls[0].Dispose();
+                    if (category == 1)
+                    {
+                        foreach (ChatRecord record in found.Records.AsEnumerable().Reverse())
+                        {
+                            FileTransferState[] mediaFiles = (record.Transfers ?? new FileTransferState[0])
+                                .Where(file => MediaPreview.Supported(file.Name))
+                                .ToArray();
+                            var tile = new Panel
+                            {
+                                Width = 164,
+                                Height = 178,
+                                Margin = new Padding(6),
+                                BackColor = Theme.Surface
+                            };
+                            string labelText = (mediaFiles.Length == 0 ? record.ReplySummary() : mediaFiles[0].Name) +
+                                (mediaFiles.Length > 1 ? "（共 " + mediaFiles.Length + " 项）" : "");
+                            Label caption = Theme.Label(labelText, Theme.Small, Theme.Ink);
+                            caption.Dock = DockStyle.Bottom;
+                            caption.Height = 40;
+                            caption.AutoEllipsis = true;
+                            tile.Controls.Add(caption);
+                            var picture = new PictureBox
+                            {
+                                Dock = DockStyle.Fill,
+                                SizeMode = PictureBoxSizeMode.Zoom,
+                                BackColor = Theme.SurfaceContainerLow,
+                                Cursor = Cursors.Hand,
+                                AccessibleName = "定位媒体消息"
+                            };
+                            tile.Controls.Add(picture);
+                            picture.BringToFront();
+                            picture.Disposed += delegate
+                            {
+                                if (picture.Image != null) picture.Image.Dispose();
+                            };
+                            Action locate = () =>
+                            {
+                                LocatedRecord = record;
+                                DialogResult = DialogResult.OK;
+                            };
+                            picture.Click += delegate { locate(); };
+                            caption.Click += delegate { locate(); };
+                            mediaGrid.Controls.Add(tile);
+                            string path = mediaFiles
+                                .Select(file => file.LocalPath)
+                                .FirstOrDefault(value => !String.IsNullOrEmpty(value));
+                            mediaGrid.Register(picture, path);
+                        }
+                    }
+                    if (main != null) main.CheckLocalFilesAsync(found.Records);
+                    totalPages = found.Total == 0 ? 0 : (found.Total - 1) / LocalStore.ArchivePage.Size + 1;
+                    while (numbers.Controls.Count > 0) numbers.Controls[0].Dispose();
+                    int first = Math.Max(1, Math.Min(page, totalPages - 2));
+                    for (int number = first; number <= Math.Min(totalPages, first + 2); number++)
+                    {
+                        int chosen = number;
+                        bool current = chosen == page + 1;
+                        Button pick = Theme.Button(number.ToString(), delegate
+                        {
+                            if (page != chosen - 1)
+                            {
+                                page = chosen - 1;
+                                render();
+                            }
+                        }, current);
+                        if (!current) DialogLayout.StyleSecondary(pick);
+                        pick.AccessibleName = "第 " + number + " 页";
+                        pick.Width = Math.Max(38, TextRenderer.MeasureText(pick.Text, pick.Font).Width + 16);
+                        pick.Height = 34;
+                        pick.Margin = new Padding(0, 1, 6, 0);
+                        numbers.Controls.Add(pick);
+                    }
+                    destination.Text = Math.Max(1, page + 1).ToString();
+                    pageBar.Enabled = true;
+                    pageBar.Visible = totalPages > 1;
+                    summary.Text = names[category] + " · " +
+                        (query.Length == 0 ? "共 " : "找到 ") + found.Total + " 条" +
+                        (query.Length == 0 ? "记录" : "匹配记录") +
+                        (totalPages == 0 ? "" : " · 第 " + (page + 1) + " / " + totalPages + " 页");
+                }
+                catch (OperationCanceledException) { }
+                catch (Exception error)
+                {
+                    if (!request.IsCancellationRequested && !IsDisposed)
+                    {
+                        body.SetRecords(new ChatRecord[0]);
+                        while (mediaGrid.Controls.Count > 0) mediaGrid.Controls[0].Dispose();
+                        summary.Text = "读取失败：" + error.Message;
+                    }
+                }
+                finally
+                {
+                    if (reading == request) reading = null;
+                    request.Dispose();
+                }
+            };
+            input.Input.TextChanged += delegate
+            {
+                page = 0;
+                render();
+            };
+            if (main != null)
+            {
+                body.DeleteRequested += delegate(ChatRecord[] selected)
+                {
+                    if (main.DeleteMessages(peer, selected)) render();
+                };
+            }
+            render();
+        }
+
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            Rectangle area = Screen.FromControl(main ?? (Control)this).WorkingArea;
+            WindowPlacement saved = main == null ? null : main.HistoryWindowPlacement;
+            MinimumSize = new Size(
+                Math.Min(MinimumSize.Width, area.Width),
+                Math.Min(MinimumSize.Height, area.Height));
+            int targetWidth = saved != null && saved.Width > 0 ? saved.Width : Width;
+            int targetHeight = saved != null && saved.Height > 0
+                ? saved.Height
+                : Math.Min(Height, (int)(area.Height * .84));
+            Size = new Size(
+                Math.Min(area.Width, Math.Max(MinimumSize.Width, targetWidth)),
+                Math.Min(area.Height, Math.Max(MinimumSize.Height, targetHeight)));
+            Location = new Point(
+                Math.Max(area.Left, Math.Min(Left, area.Right - Width)),
+                Math.Max(area.Top, Math.Min(Top, area.Bottom - Height)));
+            loaded = true;
+        }
+
+        private void SaveSize()
+        {
+            if (placement != null && main != null && !main.IsDisposed && !main.Disposing)
+            {
+                main.SaveHistoryWindowPlacement(placement);
+                placement = null;
+            }
+        }
+
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing)
+            {
+                if (reading != null) reading.Cancel();
+                sizeSave.Stop();
+                SaveSize();
+                sizeSave.Dispose();
+                tips.Dispose();
+            }
+            base.Dispose(disposing);
+        }
+    }
+}

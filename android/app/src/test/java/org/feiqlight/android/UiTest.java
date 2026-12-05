@@ -57,16 +57,39 @@ public final class UiTest {
             }finally{sc.destroy();}
         }
     }
-    @Test public void shizukuPanelShowsPermissionStateAndKeepsSwitchAcrossReopen()throws Exception {
-        ServiceController<ChatService> sc=Robolectric.buildService(ChatService.class).create();ChatService service=sc.get();
-        shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(new ComponentName(service,ChatService.class),service.onBind(new Intent()));
-        try(ActivityController<MainActivity> ac=Robolectric.buildActivity(MainActivity.class).setup()){
-            MainActivity activity=ac.get();settle(service);Method open=MainActivity.class.getDeclaredMethod("showShizukuClipboard");open.setAccessible(true);open.invoke(activity);
-            Dialog dialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();View root=dialog.getWindow().getDecorView();
-            Switch toggle=(Switch)descendants(root).stream().filter(v->v instanceof Switch).findFirst().get();assertFalse(toggle.isChecked());toggle.setChecked(true);
-            assertTrue(service.shizukuClipboard.enabled());assertTrue(descendants(root).stream().filter(v->v instanceof TextView).anyMatch(v->((TextView)v).getText().toString().contains("等待 Shizuku")));
-            dialog.dismiss();open.invoke(activity);dialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();root=dialog.getWindow().getDecorView();toggle=(Switch)descendants(root).stream().filter(v->v instanceof Switch).findFirst().get();assertTrue(toggle.isChecked());toggle.setChecked(false);assertFalse(service.shizukuClipboard.enabled());dialog.dismiss();
-        }finally{sc.destroy();}
+    @Test public void shizukuPanelShowsPermissionStateAndKeepsSwitchAcrossReopen() throws Exception {
+        ServiceController<ChatService> sc = Robolectric.buildService(ChatService.class).create();
+        ChatService service = sc.get();
+        shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(
+                new ComponentName(service, ChatService.class), service.onBind(new Intent()));
+        try (ActivityController<MainActivity> ac = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity activity = ac.get();
+            settle(service);
+            Method open = MainActivity.class.getDeclaredMethod("showShizukuClipboard");
+            open.setAccessible(true);
+            open.invoke(activity);
+            Dialog dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            View root = dialog.getWindow().getDecorView();
+            Switch toggle = (Switch) descendants(root).stream().filter(view -> view instanceof Switch
+                    && "使用 Shizuku 后台读取剪贴板".contentEquals(view.getContentDescription())).findFirst().get();
+            assertFalse(toggle.isChecked());
+            toggle.setChecked(true);
+            assertTrue(service.shizukuClipboard.enabled());
+            assertTrue(descendants(root).stream().filter(view -> view instanceof TextView)
+                    .anyMatch(view -> ((TextView) view).getText().toString().contains("等待 Shizuku")));
+            dialog.dismiss();
+            open.invoke(activity);
+            dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            root = dialog.getWindow().getDecorView();
+            toggle = (Switch) descendants(root).stream().filter(view -> view instanceof Switch
+                    && "使用 Shizuku 后台读取剪贴板".contentEquals(view.getContentDescription())).findFirst().get();
+            assertTrue(toggle.isChecked());
+            toggle.setChecked(false);
+            assertFalse(service.shizukuClipboard.enabled());
+            dialog.dismiss();
+        } finally {
+            sc.destroy();
+        }
     }
     @Test @org.robolectric.annotation.ConscryptMode(org.robolectric.annotation.ConscryptMode.Mode.OFF)
     public void conversationClipboardSyncHasIconAndConfirmsTrustBeforeEnabling()throws Exception {
@@ -181,6 +204,10 @@ public final class UiTest {
             io.submit(()->{for(int i=0;i<120;i++){LanNode.Message message=new LanNode.Message();message.number=i+1;message.time=i+1;message.state="已收到";message.text="搜索 中文 English 😊 "+i+"\n"+"长内容 ".repeat(80);if(i%2==0)message.files.add(new Protocol.Attachment(0,"附件 "+i+".txt",10,0));store.message(peer,message,false,false);}}).get();
             service.active(peer.id());settle(service);invoke(activity,"open",String.class,peer.id());settle(service);invoke(activity,"showHistory",ChatStore.Conversation.class,service.conversations().get(0));settle(service);
             android.app.Dialog dialog=(android.app.Dialog)field(activity,"historyDialog");ListView list=(ListView)descendants(dialog.getWindow().getDecorView()).stream().filter(view->view instanceof ListView).findFirst().get();
+            assertEquals("聊天记录应占满宽度", ViewGroup.LayoutParams.MATCH_PARENT,
+                    dialog.getWindow().getAttributes().width);
+            assertEquals("聊天记录应与传输任务一样使用全高", ViewGroup.LayoutParams.MATCH_PARENT,
+                    dialog.getWindow().getAttributes().height);
             assertEquals(100,list.getCount());android.widget.ListAdapter adapter=list.getAdapter();View row=adapter.getView(0,null,list);TextView body=(TextView)descendants(row).stream().filter(view->view instanceof TextView&&((TextView)view).getText().toString().contains("长内容")).findFirst().get();
             CharSequence prepared=body.getText();long start=System.nanoTime();
             for(int i=0;i<100;i++)assertSame(row,adapter.getView(0,row,list));

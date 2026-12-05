@@ -78,7 +78,10 @@ public final class NetworkStatusTest {
             assertFalse(service.status().contains("等待"));assertEquals(View.GONE,((View)field(activity,"connectionBar")).getVisibility());
             ConnectivityManager.NetworkCallback old=(ConnectivityManager.NetworkCallback)field(service,"callback");
             service.disconnect();settle(service);old.onAvailable(ShadowNetwork.newInstance(921));settle(service);
-            assertFalse(service.online());assertFalse(service.canDisconnect());assertFalse(ChatService.shouldRestoreConnection(service));assertEquals("已断开",service.status());
+            assertFalse("断开后节点仍在线", service.online());
+            assertFalse("断开后仍连接中", service.canDisconnect());
+            assertFalse("主动断开后仍保留恢复意愿", ChatService.shouldRestoreConnection(service));
+            assertEquals("已断开", service.status());
         } finally {if(ac!=null)ac.pause().stop().destroy();sc.destroy();}
     }
     @Test public void hotspotBroadcastTriggersRecoveryAndDisconnectUnregisters()throws Exception {

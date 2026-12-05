@@ -200,8 +200,10 @@ public final class ClipboardUserService extends IClipboardReader.Stub {
         if(remoteCall)closeLastReturnedImage();
         long identity=Binder.clearCallingIdentity();
         try {
-            Bundle result=new Bundle();ClipData clip=readPrimaryClip();
-            if(clip==null||clip.getItemCount()==0)return result;
+            Bundle result = new Bundle();
+            ClipData clip = readPrimaryClip();
+            if (clip == null || clip.getItemCount() == 0) return result;
+            result.putLong("timestamp", clip.getDescription().getTimestamp());
             Uri uri=clip.getItemAt(0).getUri();
             if(uri!=null&&clip.getDescription().hasMimeType("image/*")) {
                 String source=uri+"|"+clip.getDescription().getTimestamp();result.putString("source",source);
