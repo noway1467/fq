@@ -2,6 +2,7 @@ package org.feiqlight.android;
 
 import android.app.PendingIntent;
 import android.content.Intent;
+import android.graphics.drawable.Icon;
 import android.os.Build;
 import android.service.quicksettings.Tile;
 import android.service.quicksettings.TileService;
@@ -15,6 +16,8 @@ public final class FeiQTileService extends TileService {
     static void refreshListening() {
         if (listening != null) listening.refresh();
     }
+
+    @Override public void onTileAdded() { refresh(); }
 
     @Override public void onStartListening() {
         listening = this;
@@ -37,6 +40,7 @@ public final class FeiQTileService extends TileService {
         if (tile == null) return;
         BackgroundRuntime runtime = BackgroundRuntime.get(this);
         tile.setLabel("飞Q");
+        tile.setIcon(Icon.createWithResource(this, R.drawable.ic_notify));
         tile.setState(runtime.active() ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
         if (Build.VERSION.SDK_INT >= 29) tile.setSubtitle(runtime.status());
         if (Build.VERSION.SDK_INT >= 30) tile.setStateDescription(runtime.status());
@@ -50,13 +54,13 @@ public final class FeiQTileService extends TileService {
             if (request != clickGeneration) return;
             BackgroundRuntime runtime = BackgroundRuntime.get(this);
             if (runtime.busy() && !runtime.enabled()) return;
-            if (!runtime.bound() && !runtime.enabled()) {
+            if (!runtime.bound() && !runtime.enabled() && !runtime.canRecoverAssist()) {
                 openSettings();
                 return;
             }
             try {
-                if (runtime.enabled() && runtime.sameBoot()) runtime.setEnabled(false);
-                else if (!runtime.bound()) openSettings();
+                if (runtime.enabled() && runtime.sameBoot() && !runtime.canRetry()) runtime.setEnabled(false);
+                else if (!runtime.bound() && !runtime.canRecoverAssist()) openSettings();
                 else runtime.setEnabled(true);
             } catch (IOException failure) {
                 Toast.makeText(this, failure.getMessage(), Toast.LENGTH_LONG).show();

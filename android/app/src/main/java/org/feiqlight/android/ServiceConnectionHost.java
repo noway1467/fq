@@ -42,9 +42,10 @@ final class ServiceConnectionHost {
         return builder.build();
     }
 
-    void connect() {
+    void connect() throws IOException {
         synchronized (service.connectionLock) {
             if (service.stopped || service.node != null || service.connecting) return;
+            BackgroundRuntime.get(service).explicitConnectionStarted();
             service.diagnostics.record(Diagnostics.Event.Connecting);
             service.networkReady = false;
             long epoch = ++service.connectionEpoch;
@@ -62,9 +63,6 @@ final class ServiceConnectionHost {
         LanNode next = null;
         try {
             SharedPreferences prefs = service.getSharedPreferences("settings", ChatService.MODE_PRIVATE);
-            if (!prefs.contains("connection_enabled")) {
-                prefs.edit().putBoolean("connection_enabled", prefs.contains("login")).apply();
-            }
             String login = prefs.getString("login", null);
             if (login == null) {
                 login = "android-" + UUID.randomUUID().toString().substring(0, 8);
@@ -202,7 +200,6 @@ final class ServiceConnectionHost {
 
     private void finishConnectOnMain(long epoch, LanNode connected, LanNetwork route, SharedPreferences prefs) {
         if (!service.currentConnection(epoch) || service.node != connected) return;
-        prefs.edit().putBoolean("connection_enabled", true).apply();
         try {
             WifiManager wifi = (WifiManager) service.getApplicationContext()
                     .getSystemService(ChatService.WIFI_SERVICE);

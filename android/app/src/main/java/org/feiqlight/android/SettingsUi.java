@@ -307,6 +307,19 @@ final class SettingsUi {
                         ? prefs.getBoolean("dark_mode", false)
                         : appearance.dark.isChecked();
         String nextBgImage = prefs.getString("background_image", "");
+        boolean nextAutomatic = filesSettings.automatic == null
+                ? a.receivedStorage.automatic() : filesSettings.automatic.isChecked();
+        boolean nextAutoRetry = filesSettings.autoRetry == null
+                ? a.receivedStorage.autoRetry() : filesSettings.autoRetry.isChecked();
+        String oldAvatar = Protocol.normalizeAvatar(prefs.getString("avatar", "default"));
+        boolean profileChanged = !avatarValue.equals(oldAvatar == null ? "default" : oldAvatar)
+                || !n.equals(prefs.getString("name", Build.MODEL))
+                || !g.equals(prefs.getString("group", "我的局域网"));
+        boolean receiveChanged = concurrentCount != ChatService.concurrentReceiveLimit(prefs)
+                || pendingCount != SendFiles.limit(prefs, "pending_file_limit", 10000)
+                || nextAutomatic != a.receivedStorage.automatic()
+                || nextAutoRetry != a.receivedStorage.autoRetry();
+        boolean protectionChanged = keepBackground.isChecked() != prefs.getBoolean("keep_background", true);
         Map<String, ?> previousSettings = prefs.getAll();
         boolean saved = prefs.edit()
                 .putInt("batch_file_limit", batchCount)
@@ -319,12 +332,8 @@ final class SettingsUi {
                 .putBoolean("auto_connect", autoConnect.isChecked())
                 .putBoolean("keep_background", keepBackground.isChecked())
                 .putBoolean("diagnostics", diagnosticValue)
-                .putBoolean(ReceivedStorage.AUTO,
-                        filesSettings.automatic == null
-                                ? a.receivedStorage.automatic() : filesSettings.automatic.isChecked())
-                .putBoolean(ReceivedStorage.AUTO_RETRY,
-                        filesSettings.autoRetry == null
-                                ? a.receivedStorage.autoRetry() : filesSettings.autoRetry.isChecked())
+                .putBoolean(ReceivedStorage.AUTO, nextAutomatic)
+                .putBoolean(ReceivedStorage.AUTO_RETRY, nextAutoRetry)
                 .putBoolean("follow_system_theme", nextFollow)
                 .putBoolean("dark_mode", nextDark)
                 .putString("accent", accentKey)
@@ -352,24 +361,21 @@ final class SettingsUi {
             return;
         }
         if (a.service != null) {
-            a.service.receiveSettingsChanged();
-            a.service.profileSettingsChanged();
-            a.service.backgroundSettingsChanged();
-            a.service.clipboardSettingsChanged();
+            if (receiveChanged) a.service.receiveSettingsChanged();
+            if (profileChanged) a.service.profileSettingsChanged();
+            if (protectionChanged) a.service.backgroundSettingsChanged();
         }
         dialog.dismiss();
-        boolean visualChanged = nextDark != a.isDarkTheme()
+        boolean layoutChanged = nextDark != a.isDarkTheme()
                 || !accentKey.equals(initialAccent)
-                || nextSize != initialFontSize
-                || !backdropKey.equals(initialBackground)
+                || nextSize != initialFontSize;
+        boolean wallpaperChanged = !backdropKey.equals(initialBackground)
                 || !nextBgImage.equals(initialBackgroundImage);
-        if (visualChanged) {
+        if (layoutChanged) {
             a.rerenderPreservingState();
         } else {
-            if (!a.selected.isEmpty() && a.messages != null && !a.messageRows.isEmpty()) {
-                a.renderMessages(a.messageRows);
-            }
-            a.changed();
+            if (wallpaperChanged && !a.selected.isEmpty()) a.body.setBackground(a.chatWallpaper());
+            if (profileChanged || receiveChanged || protectionChanged || !wallpaperChanged) a.changed();
         }
         a.error("已保存；昵称、头像、主题和接收选项立即生效，端口下次连接生效");
     }

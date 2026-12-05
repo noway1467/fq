@@ -107,6 +107,8 @@ namespace FeiqLight
             ChatWallpaper.Release(wallpaperImage);wallpaperImage=next;wallpaperPattern=nextPattern;wallpaperKey=next==null?"":next.Key;wallpaperThemeVersion=Theme.Version;Invalidate();
         }
         private readonly Dictionary<string,Bitmap> previews = new Dictionary<string,Bitmap>();
+        private readonly List<string> previewOrder = new List<string>();
+        private readonly Dictionary<string, Size> previewSizes = new Dictionary<string, Size>();
         private readonly HashSet<string> missingPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         public Func<string, bool> IsPathMissing;
         public event Action<ChatRecord, string> MissingFileDetected;
@@ -146,7 +148,10 @@ namespace FeiqLight
             foreach (string path in previews.Keys.Where(path => paths.Contains(MainForm.NormalizeLocalPath(path))).ToArray())
             {
                 Bitmap bitmap = previews[path]; previews.Remove(path); if (bitmap != null) bitmap.Dispose();
+                previewOrder.Remove(path);
             }
+            foreach (string path in previewSizes.Keys.Where(path => paths.Contains(MainForm.NormalizeLocalPath(path))).ToArray())
+                previewSizes.Remove(path);
             bool bottom = AtBottom(Dp(55)); var anchor = bottom ? null : TopAnchor();
             Arrange(); if (bottom) JumpTo(AutoScrollMinSize.Height); else Restore(anchor); Invalidate();
         }
@@ -164,20 +169,73 @@ namespace FeiqLight
         }
         private readonly HashSet<string> pending = new HashSet<string>();
         private readonly List<Tuple<Rectangle,string>> mediaHits = new List<Tuple<Rectangle,string>>();
+        private int previewRequestEdge;
         private void LoadPreview(string path)
         {
-            if(previews.ContainsKey(path)||pending.Contains(path)||pending.Count>=8||previews.Count>=64) return;
+            int edge = Math.Min(1536, Dp(320));
+            if (previewRequestEdge != edge)
+            {
+                previewRequestEdge = edge;
+                foreach (Bitmap previous in previews.Values) if (previous != null) previous.Dispose();
+                previews.Clear();
+                previewOrder.Clear();
+                measures.Clear();
+            }
+            if (previews.ContainsKey(path))
+            {
+                previewOrder.Remove(path);
+                previewOrder.Add(path);
+                return;
+            }
+            if (pending.Contains(path) || pending.Count >= 8) return;
             pending.Add(path);
-            System.Threading.Tasks.Task.Run(()=>MediaPreview.Thumbnail(path)).ContinueWith(task=>{
-                Bitmap bitmap=task.Status==System.Threading.Tasks.TaskStatus.RanToCompletion?task.Result:null;
-                if(IsDisposed||!IsHandleCreated) {if(bitmap!=null)bitmap.Dispose();return;}
-                try {BeginInvoke((MethodInvoker)delegate{
-                    pending.Remove(path);if(IsDisposed||IsMissing(path)){if(bitmap!=null)bitmap.Dispose();return;}previews[path]=bitmap;
-                    // 缩略图就绪后按比例重排，仍保留正在阅读的消息和相对位置。
-                    bool bottom=AtBottom(Dp(55));Tuple<ChatRecord,int> anchor=bottom?null:TopAnchor();
-                    Arrange();if(bottom)JumpTo(AutoScrollMinSize.Height);else Restore(anchor);Invalidate();
-                });}
-                catch(InvalidOperationException){if(bitmap!=null)bitmap.Dispose();}
+            System.Threading.Tasks.Task.Run(() => MediaPreview.Thumbnail(path, edge, edge)).ContinueWith(task =>
+            {
+                Bitmap bitmap = task.Status == System.Threading.Tasks.TaskStatus.RanToCompletion ? task.Result : null;
+                if (IsDisposed || !IsHandleCreated)
+                {
+                    if (bitmap != null) bitmap.Dispose();
+                    return;
+                }
+                try
+                {
+                    BeginInvoke((MethodInvoker)delegate
+                    {
+                        pending.Remove(path);
+                        if (IsDisposed || IsMissing(path) || edge != previewRequestEdge)
+                        {
+                            if (bitmap != null) bitmap.Dispose();
+                            if (!IsDisposed) Invalidate();
+                            return;
+                        }
+                        while (previews.Count >= 64)
+                        {
+                            string oldest = previewOrder[0];
+                            previewOrder.Remove(oldest);
+                            Bitmap retired = previews[oldest];
+                            previews.Remove(oldest);
+                            if (retired != null) retired.Dispose();
+                        }
+                        previews[path] = bitmap;
+                        previewOrder.Remove(path);
+                        previewOrder.Add(path);
+                        if (bitmap != null)
+                        {
+                            // 淘汰位图不改变已测得的比例，避免旧消息在新预览就绪时突然变高。
+                            if (previewSizes.Count >= 512 && !previewSizes.ContainsKey(path))
+                                previewSizes.Remove(previewSizes.Keys.First(key => !previews.ContainsKey(key)));
+                            previewSizes[path] = bitmap.Size;
+                        }
+                        // 缩略图就绪后按比例重排，仍保留正在阅读的消息和相对位置。
+                        bool bottom = AtBottom(Dp(55));
+                        Tuple<ChatRecord, int> anchor = bottom ? null : TopAnchor();
+                        Arrange();
+                        if (bottom) JumpTo(AutoScrollMinSize.Height);
+                        else Restore(anchor);
+                        Invalidate();
+                    });
+                }
+                catch (InvalidOperationException) { if (bitmap != null) bitmap.Dispose(); }
             });
         }
         private int previousHeight;

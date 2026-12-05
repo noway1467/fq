@@ -28,6 +28,121 @@ final class MediaPreview {
         int orientation="image/jpeg".equals(o.outMimeType)?orientation(context,uri):1;
         try(InputStream in=context.getContentResolver().openInputStream(uri)) { Bitmap bitmap=BitmapFactory.decodeStream(in,null,o); if(bitmap==null) throw new IOException("无法解码图片"); return upright(bitmap,orientation); }
     }
+
+    @SuppressWarnings("deprecation")
+    static Bitmap image(Context context, Uri uri, int width, int height) throws IOException {
+        int[] target = previewSize(width, height);
+        BitmapFactory.Options options = new BitmapFactory.Options();
+        options.inJustDecodeBounds = true;
+        try (InputStream input = context.getContentResolver().openInputStream(uri)) {
+            BitmapFactory.decodeStream(input, null, options);
+        }
+        if (options.outWidth <= 0 || options.outHeight <= 0
+                || (long) options.outWidth * options.outHeight > 100000000) {
+            throw new IOException("图片尺寸过大或格式不支持");
+        }
+        int rotation = "image/jpeg".equals(options.outMimeType) ? orientation(context, uri) : 1;
+        int rawWidth = rotation >= 5 && rotation <= 8 ? target[1] : target[0];
+        int rawHeight = rotation >= 5 && rotation <= 8 ? target[0] : target[1];
+        Rect region = centerCrop(options.outWidth, options.outHeight, rawWidth, rawHeight);
+        options.inJustDecodeBounds = false;
+        options.inSampleSize = 1;
+        while (region.width() / (options.inSampleSize * 2) >= rawWidth
+                && region.height() / (options.inSampleSize * 2) >= rawHeight) {
+            options.inSampleSize *= 2;
+        }
+        Bitmap bitmap;
+        BitmapRegionDecoder decoder = null;
+        try (InputStream input = context.getContentResolver().openInputStream(uri)) {
+            decoder = BitmapRegionDecoder.newInstance(input, false);
+            if (decoder == null) throw new IOException("图片格式不支持区域解码");
+            bitmap = decoder.decodeRegion(region, options);
+            if (bitmap == null) throw new IOException("无法解码图片");
+        } catch (IOException unsupportedRegion) {
+            // GIF 等格式没有区域解码；回退仍限制整图采样后的像素，避免长图耗尽内存。
+            while ((long) (options.outWidth / options.inSampleSize)
+                    * (options.outHeight / options.inSampleSize) > 4194304
+                    || Math.max(options.outWidth, options.outHeight) / options.inSampleSize > 8192) {
+                options.inSampleSize *= 2;
+            }
+            try (InputStream input = context.getContentResolver().openInputStream(uri)) {
+                bitmap = BitmapFactory.decodeStream(input, null, options);
+            }
+            if (bitmap == null) throw new IOException("无法解码图片", unsupportedRegion);
+        } finally {
+            if (decoder != null) decoder.recycle();
+        }
+        return fitThumbnail(upright(bitmap, rotation), target[0], target[1]);
+    }
+
+    private static int[] previewSize(int width, int height) {
+        double scale = Math.min(1, 1536.0 / Math.max(width, height));
+        scale = Math.min(scale, Math.sqrt(1048576.0 / width / height));
+        return new int[]{Math.max(1, (int) (width * scale)), Math.max(1, (int) (height * scale))};
+    }
+
+    private static Rect centerCrop(int width, int height, int targetWidth, int targetHeight) {
+        double ratio = (double) targetWidth / targetHeight;
+        int croppedWidth = width;
+        int croppedHeight = height;
+        if ((double) width / height > ratio) croppedWidth = Math.max(1, (int) Math.round(height * ratio));
+        else croppedHeight = Math.max(1, (int) Math.round(width / ratio));
+        int left = (width - croppedWidth) / 2;
+        int top = (height - croppedHeight) / 2;
+        return new Rect(left, top, left + croppedWidth, top + croppedHeight);
+    }
+
+    private static Bitmap fitThumbnail(Bitmap bitmap, int width, int height) {
+        Rect region = centerCrop(bitmap.getWidth(), bitmap.getHeight(), width, height);
+        if (region.width() != bitmap.getWidth() || region.height() != bitmap.getHeight()) {
+            Bitmap cropped = Bitmap.createBitmap(bitmap, region.left, region.top, region.width(), region.height());
+            if (cropped != bitmap) bitmap.recycle();
+            bitmap = cropped;
+        }
+        double scale = Math.min(1, Math.min((double) width / bitmap.getWidth(), (double) height / bitmap.getHeight()));
+        if (scale >= 1) return bitmap;
+        Bitmap result = Bitmap.createScaledBitmap(bitmap,
+                Math.max(1, (int) (bitmap.getWidth() * scale)),
+                Math.max(1, (int) (bitmap.getHeight() * scale)), true);
+        if (result != bitmap) bitmap.recycle();
+        return result;
+    }
+
+    private static Bitmap videoThumbnail(MediaMetadataRetriever retriever, int width, int height) {
+        int[] target = previewSize(width, height);
+        Bitmap bitmap;
+        if (Build.VERSION.SDK_INT >= 27) {
+            String rawWidth = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
+            String rawHeight = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
+            int sourceWidth = rawWidth == null ? 0 : Integer.parseInt(rawWidth);
+            int sourceHeight = rawHeight == null ? 0 : Integer.parseInt(rawHeight);
+            String rotation = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_ROTATION);
+            if ("90".equals(rotation) || "270".equals(rotation)) {
+                int previousWidth = sourceWidth;
+                sourceWidth = sourceHeight;
+                sourceHeight = previousWidth;
+            }
+            int requestWidth = target[0] * 2;
+            int requestHeight = target[1] * 2;
+            if (sourceWidth > 0 && sourceHeight > 0) {
+                double scale = Math.min(1, Math.max((double) target[0] / sourceWidth,
+                        (double) target[1] / sourceHeight));
+                scale = Math.min(scale, 4096.0 / Math.max(sourceWidth, sourceHeight));
+                scale = Math.min(scale, Math.sqrt(4194304.0 / sourceWidth / sourceHeight));
+                requestWidth = Math.max(1, (int) Math.ceil(sourceWidth * scale));
+                requestHeight = Math.max(1, (int) Math.ceil(sourceHeight * scale));
+            }
+            bitmap = retriever.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                    requestWidth, requestHeight);
+        } else {
+            String rawWidth = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH);
+            String rawHeight = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
+            if (rawWidth == null || rawHeight == null
+                    || (long) Integer.parseInt(rawWidth) * Integer.parseInt(rawHeight) > 8294400) return null;
+            bitmap = retriever.getFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
+        }
+        return bitmap == null ? null : fitThumbnail(bitmap, target[0], target[1]);
+    }
     /** 只读文件头，得到按 EXIF 方向校正后的宽高，供后台快照预先确定预览框比例；不可读或不是图片返回 null。 */
     static int[] bounds(Context context,Uri uri) {
         BitmapFactory.Options o=new BitmapFactory.Options(); o.inJustDecodeBounds=true;
@@ -142,17 +257,10 @@ final class MediaPreview {
                     try {
                         retriever.setDataSource(activity,uri); String duration=retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
                         long seconds=duration==null?0:Long.parseLong(duration)/1000;
-                        if(Build.VERSION.SDK_INT>=27) result=retriever.getScaledFrameAtTime(0,MediaMetadataRetriever.OPTION_CLOSEST_SYNC,480,320);
-                        else {
-                            String w=retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH), h=retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT);
-                            if(w!=null&&h!=null&&(long)Integer.parseInt(w)*Integer.parseInt(h)<=8294400) {
-                                Bitmap frameBitmap=retriever.getFrameAtTime(0,MediaMetadataRetriever.OPTION_CLOSEST_SYNC);
-                                if(frameBitmap!=null) {float scale=Math.min(480f/frameBitmap.getWidth(),320f/frameBitmap.getHeight());result=Bitmap.createScaledBitmap(frameBitmap,Math.max(1,Math.round(frameBitmap.getWidth()*scale)),Math.max(1,Math.round(frameBitmap.getHeight()*scale)),true);if(result!=frameBitmap)frameBitmap.recycle();}
-                            }
-                        }
+                        result = videoThumbnail(retriever, look.width, look.height);
                         length=duration==null?"":String.format(java.util.Locale.ROOT,"%d:%02d",seconds/60,seconds%60);
                     } finally {retriever.release();}
-                } else result=image(activity,uri,480);
+                } else result = image(activity, uri, look.width, look.height);
                 if(result==null) caption="预览不可用 · 点击尝试打开";
             } catch(Exception|OutOfMemoryError e) { caption="预览不可用 · 长按文件操作"; }
             Bitmap bitmap=result; String text=caption,time=length;

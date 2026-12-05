@@ -49,6 +49,22 @@ public class BackgroundRuntimeTest {
     @After public void close() {
         CollaborationTest.FailingCommitEditor.failures = 0;
         if (assist != null) assist.destroy();
+        runtime.assistRecovery.close();
+    }
+
+    @Test @Config(shadows = CollaborationTest.FailingCommitEditor.class)
+    public void taskVisibilityPreferenceIsIndependentAndFailedSaveRestoresMissingKey() throws Exception {
+        assertTrue(runtime.hideRecents());
+        prefs.edit().putString("unrelated", "保留").commit();
+        CollaborationTest.FailingCommitEditor.failures = 1;
+        assertThrows(IOException.class, () -> runtime.setHideRecents(false));
+        assertFalse(prefs.contains(BackgroundRuntime.HIDE_RECENTS));
+        assertTrue(runtime.hideRecents());
+        runtime.setHideRecents(false);
+        assertFalse(runtime.hideRecents());
+        runtime.stopIntent();
+        assertFalse("关闭常驻不覆盖卡片偏好", runtime.hideRecents());
+        assertEquals("保留", prefs.getString("unrelated", ""));
     }
 
     @Test public void defaultsRequireAssistAndUserStopInvalidatesDelayedStart() throws Exception {

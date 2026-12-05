@@ -31,6 +31,7 @@ final class ConversationAdapter extends BaseAdapter {
     void refresh() {
         items.clear();
         String query=host.search==null?"":host.search.getText().toString().toLowerCase(Locale.ROOT);
+        host.empty.setText(query.isEmpty() ? "暂无会话" : "没有结果");
         if(host.service!=null) {
             for(ChatStore.Conversation c:host.service.conversations()) {
                 String searchable=c.displayName()+" "+c.peer.name+" "+c.peer.id()+" "+c.preview;

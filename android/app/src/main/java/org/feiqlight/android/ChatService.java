@@ -484,15 +484,16 @@ public final class ChatService extends Service {
         }
         SharedPreferences prefs = getSharedPreferences("settings", MODE_PRIVATE);
         BackgroundRuntime background = BackgroundRuntime.get(this);
-        if (intent != null && !BackgroundRuntime.START.equals(intent.getAction())) {
-            background.explicitConnectionStarted();
-        }
         if (intent != null && BackgroundRuntime.START.equals(intent.getAction()) && !background.accepts(intent)) {
             if (node == null && !connecting) stopSelf(startId);
             return START_NOT_STICKY;
         }
         if (intent == null && background.enabled() && !background.allowed()) {
             stopSelf(startId);
+            return START_NOT_STICKY;
+        }
+        if (stopped || (intent != null && "restore".equals(intent.getAction()) && !shouldRestoreConnection(this))) {
+            if (node == null && !connecting) stopSelf(startId);
             return START_NOT_STICKY;
         }
         boolean keepBackground = prefs.getBoolean("keep_background", true)
@@ -502,16 +503,14 @@ public final class ChatService extends Service {
             stopSelf(startId);
             return START_NOT_STICKY;
         }
-        if (stopped || (intent != null && "restore".equals(intent.getAction()) && !shouldRestoreConnection(this))) {
-            stopSelf(startId);
-            return START_NOT_STICKY;
-        }
         // 系统回收后可恢复用户仍开启的连接；手动断开后不能被粘性服务重新拉起。
         try {
+            background.explicitConnectionStarted();
             startForeground(1, connections.notification("connection", "局域网连接", "正在连接…", true));
             connections.connect();
-        } catch (RuntimeException error) {
+        } catch (IOException | RuntimeException error) {
             fail(error);
+            stopForeground(STOP_FOREGROUND_REMOVE);
             stopSelf();
             return START_NOT_STICKY;
         }
@@ -530,7 +529,11 @@ public final class ChatService extends Service {
     }
     void receiveSettingsChanged() {
         LanNode current = node;
-        if (current != null) current.setConcurrentReceiveLimit(concurrentReceiveLimit());
+        if (current != null) {
+            current.setConcurrentReceiveLimit(concurrentReceiveLimit());
+            current.setPendingFileLimit(SendFiles.limit(getSharedPreferences("settings", MODE_PRIVATE),
+                    "pending_file_limit", 10000));
+        }
         autoRetry.onSettingsChanged(storage.autoRetry());
         drainReceives();
         changed();
@@ -698,7 +701,7 @@ public final class ChatService extends Service {
             throws IOException {
         transfers.sendContent(peer, text, files, reply);
     }
-    private void connect() { connections.connect(); }
+    private void connect() throws IOException { connections.connect(); }
     void disconnect() {
         try {
             BackgroundRuntime.get(this).stopIntent();

@@ -142,10 +142,10 @@ namespace FeiqLight
             int stamp = StampWidth(r);
             string mediaKey = String.Join("|", paths.Select(p =>
             {
-                Bitmap image;
+                Size image;
                 return p == null
                     ? "f"
-                    : p + (previews.TryGetValue(p, out image) && image != null ? image.Size.ToString() : "pending");
+                    : p + (previewSizes.TryGetValue(p, out image) ? image.ToString() : "pending");
             }));
             string contentKey = display + "\u0001" + Font.Name + Font.Size + Font.Style + Font.Unit +
                 "\u0001" + highlightText + "\u0001" + r.State + "\u0001" + stamp +
@@ -207,10 +207,10 @@ namespace FeiqLight
 
         private Size MediaSize(string path, int available, bool solo)
         {
-            Bitmap bitmap;
+            Size bitmap;
             int width = 1600;
             int height = 900;
-            if (!MediaPreview.Video(path) && previews.TryGetValue(path, out bitmap) && bitmap != null)
+            if (!MediaPreview.Video(path) && previewSizes.TryGetValue(path, out bitmap))
             {
                 width = bitmap.Width;
                 height = bitmap.Height;

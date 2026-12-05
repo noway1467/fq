@@ -112,7 +112,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
     RadioGroup wallpaperChoices;
     String editorSavedText = "";
     boolean visible, resumed, sending;
-    private boolean bound, rendering, restoreAttempted;
+    private boolean bound, rendering;
     String sendingPeer = "";
     TextView sendStatus, replyLabel;
     LinearLayout replyBar;
@@ -188,6 +188,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
     final SettingsUi settingsUi = new SettingsUi(this);
     final ClipboardSettingsUi clipboardSettingsUi = new ClipboardSettingsUi(this);
     final BackgroundSettingsUi backgroundSettingsUi = new BackgroundSettingsUi(this);
+    final ConnectionRestore connectionRestore = new ConnectionRestore(this);
     final FileActionsUi fileActionsUi = new FileActionsUi(this);
 
     private final Runnable refreshChatProgress = () -> {
@@ -215,7 +216,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
 
         @Override public void onServiceDisconnected(ComponentName name) {
             service = null;
-            restoreAttempted = false;
+            connectionRestore.serviceDisconnected();
             renderPage();
         }
     };
@@ -368,6 +369,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         BackgroundRuntime.get(this).openedByUser();
         backgroundSettingsUi.handleIntent(getIntent());
         resumed = true;
+        connectionRestore.resumed();
         if (service != null) service.clipboardInbox.copyPending(getIntent());
         restoreConnection();
         if (taskAdapter != null) {
@@ -379,6 +381,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
 
     @Override protected void onPause() {
         resumed = false;
+        connectionRestore.pause();
         if (taskAdapter != null) taskAdapter.stop();
         super.onPause();
     }
@@ -412,6 +415,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
     }
 
     @Override protected void onDestroy() {
+        connectionRestore.pause();
         historyStorageUi.close();
         if (systemSharePicker != null) systemSharePicker.dismiss();
         if (guestTextDialog != null) guestTextDialog.dismiss();
@@ -688,6 +692,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
     }
 
     @Override public void changed() {
+        connectionRestore.check();
         navigationMenusUi.acceptSystemShare();
         messageActionsUi.updateReplyBar();
         if (resumed && service != null) service.clipboardInbox.copyPending(getIntent());
@@ -828,15 +833,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
     }
 
     private void restoreConnection() {
-        if (!resumed || !visible || service == null || restoreAttempted) return;
-        if (!ChatService.shouldRestoreConnection(this) || service.connectionActive()) return;
-        // 安装器返回和服务绑定可能早于 onResume；页面真正回到前台后再启动前台服务。
-        try {
-            startForegroundService(new Intent(this, ChatService.class).setAction("restore"));
-            restoreAttempted = true;
-        } catch (RuntimeException e) {
-            error("自动连接失败，可在菜单中重试：" + e.getMessage());
-        }
+        connectionRestore.check();
     }
 
     // --- Activity 回调与公共辅助 ---

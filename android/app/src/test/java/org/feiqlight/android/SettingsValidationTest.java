@@ -5,11 +5,16 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.graphics.Bitmap;
+import android.graphics.Color;
+import android.net.Uri;
 import android.os.Looper;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import android.widget.EditText;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
@@ -28,6 +33,135 @@ import static org.robolectric.Shadows.shadowOf;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=35)
 public final class SettingsValidationTest {
+    @Test public void backgroundImageSwapUpdatesWallpaperOwnerWithoutOverlayingScroll() throws Exception {
+        android.app.Application app = RuntimeEnvironment.getApplication();
+        SharedPreferences prefs = app.getSharedPreferences("settings", 0);
+        prefs.edit().clear().putBoolean("auto_connect", false).commit();
+        ServiceController<ChatService> controller = Robolectric.buildService(ChatService.class).create();
+        ChatService service = controller.get();
+        ActivityController<MainActivity> activity = null;
+        int port = TestPorts.chat();
+        try {
+            ConnectionRestoreTest.settle(service);
+            service.connectionFactory = (settings, listener) -> new org.feiqlight.android.core.LanNode(
+                    port, true, "wallpaper-owner", "host", "背景验证", "", listener);
+            service.onStartCommand(new Intent(), 0, 1);
+            ConnectionRestoreTest.settle(service);
+            org.feiqlight.android.core.LanNode.Peer peer = new org.feiqlight.android.core.LanNode.Peer(
+                    org.feiqlight.android.core.LanNode.endpoint("127.0.0.1:24250"), "wallpaper-peer", "host", "背景", "");
+            org.feiqlight.android.core.LanNode.Message message = new org.feiqlight.android.core.LanNode.Message();
+            message.number = 1;
+            message.text = "中文 English";
+            message.time = System.currentTimeMillis();
+            service.io.submit(() -> service.store.message(peer, message, false, false))
+                    .get(5, java.util.concurrent.TimeUnit.SECONDS);
+            ConnectionRestoreTest.settle(service);
+            shadowOf(app).setComponentNameAndServiceForBindService(
+                    new ComponentName(service, ChatService.class), service.onBind(new Intent()));
+            activity = Robolectric.buildActivity(MainActivity.class).setup();
+            activity.get().open(peer.id());
+            ConnectionRestoreTest.settle(service);
+            MainActivity page = activity.get();
+            View root = page.root;
+            View messages = page.messages;
+            android.graphics.drawable.Drawable previous = page.body.getBackground();
+            for (int color : new int[]{Color.GREEN, Color.CYAN}) {
+                File image = new File(app.getCacheDir(), "wallpaper-" + color + ".png");
+                Bitmap bitmap = Bitmap.createBitmap(120, 80, Bitmap.Config.ARGB_8888);
+                try (FileOutputStream output = new FileOutputStream(image)) {
+                    bitmap.eraseColor(color);
+                    assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, output));
+                } finally {
+                    bitmap.recycle();
+                }
+                page.settingsUi.settings();
+                Dialog dialog = ShadowDialog.getLatestDialog();
+                View decor = dialog.getWindow().getDecorView();
+                decor.findViewWithTag("settings-tab:1").performClick();
+                prefs.edit().putString("background_image", Uri.fromFile(image).toString()).commit();
+                decor.findViewWithTag("image").performClick();
+                Button save = (Button) views(decor).stream()
+                        .filter(view -> view instanceof Button && "保存".contentEquals(((Button) view).getText()))
+                        .findFirst().orElseThrow();
+                save.performClick();
+                assertFalse(dialog.isShowing());
+                assertNotSame("背景所属容器没有更新", previous, page.body.getBackground());
+                assertNull("透明滚动层不应叠加另一份背景", page.scroll.getBackground());
+                assertSame(root, page.root);
+                assertSame(messages, page.messages);
+                assertTrue(service.online());
+                previous = page.body.getBackground();
+            }
+        } finally {
+            if (activity != null) activity.pause().stop().destroy();
+            controller.destroy();
+            assertTrue(service.io.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS));
+        }
+    }
+
+    @Test public void searchUpdatesEmptyStateWithoutWaitingForConnectionRefresh() {
+        Context context = RuntimeEnvironment.getApplication();
+        context.getSharedPreferences("settings", 0).edit().clear()
+                .putBoolean("auto_connect", false).putBoolean("connection_enabled", false).commit();
+        ServiceController<ChatService> service = Robolectric.buildService(ChatService.class).create();
+        shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(
+                new ComponentName(context, ChatService.class), service.get().onBind(new Intent()));
+        try (ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity page = activity.get();
+            assertEquals("暂无会话", page.empty.getText().toString());
+            page.search.setText("不存在的 English empty");
+            assertEquals("没有结果", page.empty.getText().toString());
+            page.search.setText("");
+            assertEquals("暂无会话", page.empty.getText().toString());
+        } finally {
+            service.destroy();
+        }
+    }
+
+    @Test public void backgroundOnlySaveKeepsConnectionLocksAndPage() throws Exception {
+        android.app.Application app = RuntimeEnvironment.getApplication();
+        app.getSharedPreferences("settings", 0).edit().clear()
+                .putBoolean("auto_connect", false).putString("chat_background", "orbits").commit();
+        ServiceController<ChatService> controller = Robolectric.buildService(ChatService.class).create();
+        ChatService service = controller.get();
+        ActivityController<MainActivity> activity = null;
+        Dialog dialog = null;
+        int port = TestPorts.chat();
+        try {
+            ConnectionRestoreTest.settle(service);
+            service.connectionFactory = (prefs, listener) -> new org.feiqlight.android.core.LanNode(
+                    port, true, "settings-background", "host", "设置测试", "", listener);
+            service.onStartCommand(new Intent(), 0, 1);
+            ConnectionRestoreTest.settle(service);
+            android.os.PowerManager.WakeLock lock = service.cpuLock;
+            assertNotNull(lock);
+            shadowOf(app).setComponentNameAndServiceForBindService(
+                    new ComponentName(service, ChatService.class), service.onBind(new Intent()));
+            activity = Robolectric.buildActivity(MainActivity.class).setup();
+            ConnectionRestoreTest.settle(service);
+            View originalPage = activity.get().root;
+            activity.get().settingsUi.settings();
+            dialog = ShadowDialog.getLatestDialog();
+            View decor = dialog.getWindow().getDecorView();
+            decor.findViewWithTag("settings-tab:1").performClick();
+            decor.findViewWithTag("none").performClick();
+            Button save = (Button) views(decor).stream()
+                    .filter(view -> view instanceof Button && "保存".contentEquals(((Button) view).getText()))
+                    .findFirst().orElseThrow();
+            save.performClick();
+            assertFalse(dialog.isShowing());
+            assertSame("只换背景重新释放申请了连接锁", lock, service.cpuLock);
+            assertTrue(lock.isHeld());
+            assertSame("只换背景重建了整个页面", originalPage, activity.get().root);
+            assertTrue(service.online());
+        } finally {
+            if (dialog != null && dialog.isShowing()) dialog.dismiss();
+            if (activity != null) activity.pause().stop().destroy();
+            controller.destroy();
+            assertTrue(service.io.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS));
+        }
+    }
+
     @Test @Config(shadows=CollaborationTest.FailingCommitEditor.class)
     public void failedSaveRestoresAutomaticSwitchesAndUntouchedSettings()throws Exception {
         Context context=RuntimeEnvironment.getApplication();SharedPreferences prefs=context.getSharedPreferences("settings",0);

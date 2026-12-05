@@ -16,6 +16,37 @@ import static org.junit.Assert.*;
 @RunWith(org.robolectric.RobolectricTestRunner.class)
 @Config(sdk = 35, shadows = QuickSettingsTileTest.TileHost.class)
 public class QuickSettingsTileTest {
+    @Test @Config(shadows = {TileHost.class, ShizukuClipboardTest.ShizukuApi.class},
+            instrumentedPackages = {"rikka.shizuku"})
+    public void authorizedTileRestoresAssistInPlaceWithoutOpeningSettings() throws Exception {
+        Field instance = BackgroundRuntime.class.getDeclaredField("instance");
+        instance.setAccessible(true);
+        BackgroundRuntime previous = (BackgroundRuntime) instance.get(null);
+        if (previous != null) previous.assistRecovery.close();
+        instance.set(null, null);
+        Context context = RuntimeEnvironment.getApplication();
+        context.getSharedPreferences("settings", 0).edit().clear().commit();
+        ShizukuClipboardTest.ShizukuApi.running = true;
+        ShizukuClipboardTest.ShizukuApi.authorized = true;
+        ShizukuClipboardTest.ShizukuApi.binds = 0;
+        BackgroundRuntime runtime = BackgroundRuntime.get(context);
+        runtime.bootCount = () -> 7;
+        ServiceController<FeiQTileService> controller = Robolectric.buildService(FeiQTileService.class).create();
+        try {
+            controller.get().onClick();
+            assertTrue(runtime.enabled());
+            assertTrue(runtime.assistRecovery.busy());
+            assertEquals(1, ShizukuClipboardTest.ShizukuApi.binds);
+            assertNull(Shadows.shadowOf(RuntimeEnvironment.getApplication()).getNextStartedActivity());
+            controller.get().onClick();
+            assertFalse("恢复途中仍允许快捷按钮关闭", runtime.enabled());
+            assertFalse(runtime.assistRecovery.busy());
+        } finally {
+            runtime.assistRecovery.close();
+            controller.get().onDestroy();
+        }
+    }
+
     // Robolectric 4.16 的 ShadowTileService 未继承 ShadowService，销毁时会类型转换失败。
     @org.robolectric.annotation.Implements(android.service.quicksettings.TileService.class)
     public static class TileHost extends org.robolectric.shadows.ShadowService {

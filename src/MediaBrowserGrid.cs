@@ -23,6 +23,14 @@ namespace FeiqLight
             picture.Tag=String.IsNullOrEmpty(path)?"尚未保存 · 点击定位":"预览加载中…";
             picture.Paint+=delegate(object sender,PaintEventArgs e){if(picture.Image==null)TextRenderer.DrawText(e.Graphics,picture.Tag as string,Theme.Small,picture.ClientRectangle,Theme.Muted,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.WordBreak);};
             if(!String.IsNullOrEmpty(path))sources[picture]=path;
+            picture.SizeChanged += delegate
+            {
+                completed.Remove(picture);
+                Image previous = picture.Image;
+                picture.Image = null;
+                if (previous != null) previous.Dispose();
+                Schedule();
+            };
             picture.Disposed+=delegate{sources.Remove(picture);completed.Remove(picture);loading.Remove(picture);};Schedule();
         }
         private void Schedule(){if(!IsDisposed){refresh.Stop();refresh.Start();}}
@@ -40,10 +48,21 @@ namespace FeiqLight
         }
         private async void Load(PictureBox picture,string path)
         {
-            Bitmap bitmap=await Task.Run(()=>MediaPreview.Thumbnail(path));loading.Remove(picture);
-            if(IsDisposed||!InViewport(picture)||!sources.ContainsKey(picture)){if(bitmap!=null)bitmap.Dispose();}
-            else {picture.Image=bitmap;picture.Tag=bitmap==null?"预览不可用 · 点击定位":"";completed.Add(picture);picture.Invalidate();}
-            if(!IsDisposed)Schedule();
+            Size size = picture.ClientSize;
+            Bitmap bitmap = await Task.Run(() => MediaPreview.Thumbnail(path, size.Width, size.Height));
+            loading.Remove(picture);
+            if (IsDisposed || !InViewport(picture) || !sources.ContainsKey(picture) || picture.ClientSize != size)
+            {
+                if (bitmap != null) bitmap.Dispose();
+            }
+            else
+            {
+                picture.Image = bitmap;
+                picture.Tag = bitmap == null ? "预览不可用 · 点击定位" : "";
+                completed.Add(picture);
+                picture.Invalidate();
+            }
+            if (!IsDisposed) Schedule();
         }
         protected override void Dispose(bool disposing){if(disposing)refresh.Dispose();base.Dispose(disposing);}
     }

@@ -18,15 +18,45 @@ namespace FeiqLight
         // 系统缩略图提供方负责图片/视频格式，不在 UI 线程解码或加载整个大图。
         public static Bitmap Thumbnail(string path)
         {
-            if(!File.Exists(path)||!Supported(path)) return null;
-            ImageFactory factory=null; IntPtr handle=IntPtr.Zero;
-            try {
-                Guid iid=typeof(ImageFactory).GUID;
-                if(SHCreateItemFromParsingName(Path.GetFullPath(path),IntPtr.Zero,ref iid,out factory)!=0) return null;
-                if(factory.GetImage(new NativeSize { Width=480,Height=320 },8,out handle)!=0||handle==IntPtr.Zero) return null;
-                using(Bitmap source=Image.FromHbitmap(handle)) return new Bitmap(source);
-            } catch(Exception) { return null; }
-            finally { if(handle!=IntPtr.Zero) DeleteObject(handle); if(factory!=null) Marshal.ReleaseComObject(factory); }
+            return Thumbnail(path, 480, 320);
+        }
+
+        public static Bitmap Thumbnail(string path, int width, int height)
+        {
+            if (!File.Exists(path) || !Supported(path)) return null;
+            width = Math.Max(1, Math.Min(1536, width));
+            height = Math.Max(1, Math.Min(1536, height));
+            ImageFactory factory = null;
+            IntPtr handle = IntPtr.Zero;
+            try
+            {
+                Guid iid = typeof(ImageFactory).GUID;
+                if (SHCreateItemFromParsingName(Path.GetFullPath(path), IntPtr.Zero, ref iid, out factory) != 0)
+                    return null;
+                // BIGGERSIZEOK 保留较大缓存的细节；请求尺寸由实际显示像素决定。
+                if (factory.GetImage(new NativeSize { Width = width, Height = height }, 9, out handle) != 0
+                    || handle == IntPtr.Zero) return null;
+                using (Bitmap source = Image.FromHbitmap(handle))
+                {
+                    double scale = Math.Min(1, 1536.0 / Math.Max(source.Width, source.Height));
+                    scale = Math.Min(scale, Math.Sqrt(1048576.0 / source.Width / source.Height));
+                    if (scale >= 1) return new Bitmap(source);
+                    Bitmap result = new Bitmap(
+                        Math.Max(1, (int)(source.Width * scale)), Math.Max(1, (int)(source.Height * scale)));
+                    using (Graphics graphics = Graphics.FromImage(result))
+                    {
+                        graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                        graphics.DrawImage(source, new Rectangle(Point.Empty, result.Size));
+                    }
+                    return result;
+                }
+            }
+            catch (Exception) { return null; }
+            finally
+            {
+                if (handle != IntPtr.Zero) DeleteObject(handle);
+                if (factory != null) Marshal.ReleaseComObject(factory);
+            }
         }
         public static void Open(Control owner,string path) { OpenFile(owner,path,false); }
         public static void OpenFile(Control owner,string path,bool choose) { OpenFileAndCheckMissing(owner,path,choose); }

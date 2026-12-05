@@ -1,6 +1,6 @@
 # 飞Q项目文档
 
-本次整理：2026-12-05，包含 0.9.9 同版修订的模块拆分、剪贴板增强与 Android 后台常驻。当前版本以 [Windows](../src/AssemblyInfo.cs) / [Android](../android/app/build.gradle) 为准，版本变化见 [变更记录](变更记录.md)；安装包与设备验收状态按实际交付记录核对。
+本次整理：2026-12-06，包含 0.9.9 同版修订的后台恢复、图片预览与设置修复。当前版本以 [Windows](../src/AssemblyInfo.cs) / [Android](../android/app/build.gradle) 为准，版本变化见 [变更记录](变更记录.md)；安装包与设备验收状态按实际交付记录核对。
 
 ## 阅读入口
 
@@ -41,9 +41,11 @@
 | 消息列表、绘制和操作 | [BubbleHistory.cs](../src/BubbleHistory.cs)、[BubbleHistory.Layout.cs](../src/BubbleHistory.Layout.cs)、[BubbleHistory.Paint.cs](../src/BubbleHistory.Paint.cs) | [ChatMessageListUi.java](../android/app/src/main/java/org/feiqlight/android/ChatMessageListUi.java)、[ChatCardUi.java](../android/app/src/main/java/org/feiqlight/android/ChatCardUi.java)、[ChatMessageActionsUi.java](../android/app/src/main/java/org/feiqlight/android/ChatMessageActionsUi.java) |
 | 历史、任务和文件界面 | [HistoryDialog.cs](../src/HistoryDialog.cs) | [HistorySearchUi.java](../android/app/src/main/java/org/feiqlight/android/HistorySearchUi.java)、[TransferTasksUi.java](../android/app/src/main/java/org/feiqlight/android/TransferTasksUi.java)、[FileActionsUi.java](../android/app/src/main/java/org/feiqlight/android/FileActionsUi.java) |
 | 连接与发现 | LanService 同名部分类型 | [ServiceConnectionHost.java](../android/app/src/main/java/org/feiqlight/android/ServiceConnectionHost.java)、[LanConnectionPool.java](../android/app/src/main/java/org/feiqlight/android/core/LanConnectionPool.java)、[LanDiscovery.java](../android/app/src/main/java/org/feiqlight/android/core/LanDiscovery.java)、[LanOfferStore.java](../android/app/src/main/java/org/feiqlight/android/core/LanOfferStore.java) |
+| 应用恢复与媒体预览 | [MediaPreview.cs](../src/MediaPreview.cs)、[MediaBrowserGrid.cs](../src/MediaBrowserGrid.cs) | [ConnectionRestore.java](../android/app/src/main/java/org/feiqlight/android/ConnectionRestore.java)、[MediaPreview.java](../android/app/src/main/java/org/feiqlight/android/MediaPreview.java) |
 | 访客与共享入口 | [GuestWindow.Controls.cs](../src/GuestWindow.Controls.cs) | [GuestToolsHost.java](../android/app/src/main/java/org/feiqlight/android/GuestToolsHost.java)、[GuestSharingUi.java](../android/app/src/main/java/org/feiqlight/android/GuestSharingUi.java) |
 | 截图监听与同步设置 | 系统图片剪贴板监听沿用 ClipboardSync | [ScreenshotSync.java](../android/app/src/main/java/org/feiqlight/android/ScreenshotSync.java)、[ClipboardSettingsUi.java](../android/app/src/main/java/org/feiqlight/android/ClipboardSettingsUi.java) |
 | 快捷按钮与后台常驻 | 沿用托盘连接 | [BackgroundRuntime.java](../android/app/src/main/java/org/feiqlight/android/BackgroundRuntime.java)、[BackgroundAssistService.java](../android/app/src/main/java/org/feiqlight/android/BackgroundAssistService.java)、[BackgroundKeepAliveOverlay.java](../android/app/src/main/java/org/feiqlight/android/BackgroundKeepAliveOverlay.java)、[FeiQTileService.java](../android/app/src/main/java/org/feiqlight/android/FeiQTileService.java)、[BackgroundSettingsUi.java](../android/app/src/main/java/org/feiqlight/android/BackgroundSettingsUi.java) |
+| 授权辅助恢复 | 无 | [BackgroundAssistRecovery.java](../android/app/src/main/java/org/feiqlight/android/BackgroundAssistRecovery.java)、[BackgroundAssistUserService.java](../android/app/src/main/java/org/feiqlight/android/BackgroundAssistUserService.java)、[IBackgroundAssistControl.aidl](../android/app/src/main/aidl/org/feiqlight/android/IBackgroundAssistControl.aidl) |
 
 ## 版本管理与本地资料
 

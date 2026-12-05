@@ -516,11 +516,14 @@ namespace FeiqLight
                     !String.Equals(
                         previous.BackgroundImage ?? "", next.BackgroundImage ?? "", StringComparison.OrdinalIgnoreCase);
                 bool avatarChanged = !String.Equals(previous.Avatar ?? "", next.Avatar ?? "", StringComparison.Ordinal);
+                bool profileChanged = avatarChanged
+                    || !String.Equals(previous.Nickname, next.Nickname, StringComparison.Ordinal)
+                    || !String.Equals(previous.Group, next.Group, StringComparison.Ordinal);
                 if (themeChanged) Theme.Change(nextDark, nextAccent);
                 if (appearanceChanged) ApplyWallpaper();
                 if (appearanceChanged || avatarChanged) foreach (ChatForm chat in chats.Values) chat.ApplyAppearance();
                 RefreshFilters();
-                RefreshNetwork();
+                if (profileChanged) RefreshNetwork();
                 ReceiveAutomatically();
                 if (next.AutoRetryTransfers && !previous.AutoRetryTransfers)
                 {

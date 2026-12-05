@@ -41,6 +41,11 @@ final class BackgroundSettingsUi {
         Button assist = activity.button(assistAction(), false);
         box.addView(assist, activity.settingsUi.settingSpacing(0, 8));
         assist.setOnClickListener(view -> {
+            if (runtime.canRecoverAssist()) {
+                try { runtime.setEnabled(true); }
+                catch (IOException failure) { activity.error(failure.getMessage()); }
+                return;
+            }
             awaitingAssist = true;
             openAssist();
         });
@@ -64,10 +69,22 @@ final class BackgroundSettingsUi {
                 Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)));
         dialog = activity.sheet("后台常驻", box, null, null);
         boolean[] restoring = {false};
+        Switch hide = activity.settingsUi.settingSwitch("常驻时隐藏任务卡片", runtime.hideRecents());
+        box.addView(hide, activity.settingsUi.settingSpacing(0, 8));
+        box.addView(activity.text("隐藏后可从通知或桌面返回。已授权 Shizuku 时，常驻期间自动恢复后台辅助。",
+                12, activity.MUTED), activity.settingsUi.settingSpacing(0, 12));
+        hide.setOnCheckedChangeListener((button, checked) -> {
+            if (restoring[0]) return;
+            try { runtime.setHideRecents(checked); }
+            catch (IOException failure) { activity.error(failure.getMessage()); }
+            restoring[0] = true;
+            hide.setChecked(runtime.hideRecents());
+            restoring[0] = false;
+        });
         enabled.setOnCheckedChangeListener((button, checked) -> {
             if (restoring[0]) return;
             try {
-                if (checked && !runtime.bound()) {
+                if (checked && !runtime.bound() && !runtime.canRecoverAssist()) {
                     awaitingAssist = true;
                     openAssist();
                 } else {
@@ -101,6 +118,7 @@ final class BackgroundSettingsUi {
                 clipboardStatus.setText(runtime.clipboardStatus());
                 restoring[0] = true;
                 enabled.setChecked(runtime.enabled());
+                hide.setChecked(runtime.hideRecents());
                 restoring[0] = false;
                 updates.postDelayed(this, 1000);
             }
@@ -114,6 +132,8 @@ final class BackgroundSettingsUi {
     }
 
     private String assistAction() {
+        BackgroundRuntime runtime = BackgroundRuntime.get(activity);
+        if (runtime.canRecoverAssist()) return "恢复后台辅助";
         AccessibilityManager manager = activity.getSystemService(AccessibilityManager.class);
         ComponentName component = new ComponentName(activity, BackgroundAssistService.class);
         if (manager != null) {

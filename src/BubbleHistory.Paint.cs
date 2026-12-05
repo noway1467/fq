@@ -620,6 +620,7 @@ namespace FeiqLight
         private void DrawPreview(
             Graphics g, Rectangle preview, string path, FileTransferState progress, Item solo, bool outgoing)
         {
+            LoadPreview(path);
             using (GraphicsPath shape = solo == null
                 ? Theme.RoundedF(preview, Dp(10))
                 : BubbleShape(preview, Dp(12), Dp(solo.First ? 12 : 4), Dp(4), 0, outgoing))
@@ -643,7 +644,6 @@ namespace FeiqLight
                 }
                 else
                 {
-                    if (!previews.ContainsKey(path)) LoadPreview(path);
                     int icon = Dp(34);
                     Theme.Glyph(
                         g,
