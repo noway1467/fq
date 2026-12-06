@@ -40,7 +40,7 @@ pwsh -NoProfile -File tests/small-file-bench.ps1 -Count 300 -Size 4096 -Label af
 pwsh -NoProfile -File tests/small-file-transfer.ps1 -Case batch
 ```
 
-`-Case` 支持 `all`（默认）、`batch`、`boundary`、`recovery`、`eviction`、`phase2`、`progress`、`sync`、`m1`、`cancel-retry`、`quota`。可用 `-WindowsOnly` 或 `-AndroidOnly` 选择一端；`-TemporaryDirectory` 必须在项目 `build/tmp/` 下，默认日志位于 `build/tmp/wp5/regress/logs/`。
+`-Case` 支持 `all`（默认）、`batch`、`boundary`、`recovery`、`eviction`、`phase2`、`progress`、`sync`、`m1`、`cancel-retry`、`quota`。可用 `-WindowsOnly` 或 `-AndroidOnly` 选择一端；`quota` 必须配合 `-WindowsOnly`，Android 对应 `CoreTest.dataSaturationKeepsMessagesAndLocalCapacityDoesNotSpendAttempts`。`-TemporaryDirectory` 必须在项目 `build/tmp/` 下，默认日志位于 `build/tmp/wp5/regress/logs/`。
 
 用例覆盖批量能力、连接边界、逐件授权、撤信、崩溃与确认日志恢复、完成项淘汰、进度及同步。`m1` 在双端覆盖单附件取消与零偏移哈希，Windows 另覆盖动态接收额度与并发空间预留；`cancel-retry` 覆盖取消/拒收跨重启后原号重试。按改动选择用例；SAF、平台 UI 和新旧端兼容仍须运行对应互通及平台测试，不能用吞吐基准代替。
 

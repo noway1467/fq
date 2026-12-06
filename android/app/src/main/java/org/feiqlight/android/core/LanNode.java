@@ -504,6 +504,8 @@ public final class LanNode implements AutoCloseable {
     public void refresh() throws IOException { discovery.refresh(); }
     public void probe(InetSocketAddress to) throws IOException { discovery.probe(to, false, true); }
     static void closeSocket(Socket socket) {
+        // 建连失败、取消或额度不足时还未取得连接，收尾不能覆盖原始失败原因。
+        if (socket == null) return;
         try {
             socket.close();
         } catch (IOException ignored) { }
