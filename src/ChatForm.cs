@@ -175,7 +175,7 @@ namespace FeiqLight
             root.Controls.Add(middle, 0, 1);
             queue = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(18, 2, 10, 2), Margin = Padding.Empty, Visible = false, BackColor = Theme.SurfaceContainerLow }; queue.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); queue.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 36)); queue.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             queue.Paint += delegate(object sender, PaintEventArgs e) { using (Pen line = new Pen(Theme.Line)) e.Graphics.DrawLine(line, 0, 0, queue.Width, 0); };
-            queued.Dock = DockStyle.Fill; queued.AutoEllipsis = true; queue.Controls.Add(queued, 0, 0); Button remove = Theme.IconButton("close", "移除附件", delegate { ClearPastedImages(); attachments.Clear(); UpdateQueued(); SaveDraft(); }, false); remove.Dock = DockStyle.Fill; remove.Margin = Padding.Empty; queue.Controls.Add(remove, 1, 0); root.Controls.Add(queue, 0, 2);
+            queued.Dock = DockStyle.Fill; queued.AutoEllipsis = true; queue.Controls.Add(queued, 0, 0); Button remove = Theme.IconButton("close", "移除附件", delegate { attachments.Clear(); ClearPastedImages(true); UpdateQueued(); SaveDraft(); }, false); remove.Dock = DockStyle.Fill; remove.Margin = Padding.Empty; queue.Controls.Add(remove, 1, 0); root.Controls.Add(queue, 0, 2);
             compose = new BufferedLayoutTable { Dock = DockStyle.Bottom, ColumnCount = 4, RowCount = 1, Height = 46, Padding = new Padding(0, 6, 0, 0), Margin = Padding.Empty };
             compose.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 40)); compose.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 40)); compose.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); compose.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 40)); compose.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             emojiButton = Theme.IconButton("smile", "表情", ShowEmoji, false); emojiButton.Anchor = AnchorStyles.Left; emojiButton.Margin = Padding.Empty; compose.Controls.Add(emojiButton, 0, 0);
@@ -235,8 +235,16 @@ namespace FeiqLight
         private bool resizingComposer;
         private async Task PushClipboardText(string text)
         {
-            try {string result=await Task.Run(()=>network.PushClipboard(peer,text));main.FileReceiveStatus(ClipboardDelivery.ResultText(result));}
-            catch(Exception error){Error("推送剪贴板未完成",error.GetBaseException().Message);}
+            try
+            {
+                string result=await Task.Run(()=>network.PushClipboard(peer,text));
+                if(IsDisposed||Disposing||main.IsDisposed||main.Disposing)return;
+                main.FileReceiveStatus(ClipboardDelivery.ResultText(result));
+            }
+            catch(Exception error)
+            {
+                if(!IsDisposed&&!Disposing&&!main.IsDisposed&&!main.Disposing)Error("推送剪贴板未完成",error.GetBaseException().Message);
+            }
         }
         private void SetReply(ChatRecord record)
         {
@@ -570,9 +578,9 @@ namespace FeiqLight
         }
         private void ClearPastedImages(bool onlyRemoved = false)
         {
-            // 只清理本会话尚未发送的副本；已发图片保留给文件服务、历史打开和向外拖动。
+            // 只清理本会话尚未发送的副本；已发图片和待重发草稿保留给文件服务、历史打开与重发。
             var inPreparation = new HashSet<string>(sendQueue.SelectMany(entry => entry.Paths), StringComparer.OrdinalIgnoreCase);
-            if(onlyRemoved)inPreparation.UnionWith(failedPreparations.SelectMany(entry=>entry.Paths));
+            inPreparation.UnionWith(failedPreparations.SelectMany(entry=>entry.Paths));
             if (onlyRemoved) inPreparation.UnionWith(attachments);
             foreach(string path in pastedImages.Where(path => !inPreparation.Contains(path)).ToArray())try {File.Delete(path);pastedImages.Remove(path);}catch(IOException){}catch(UnauthorizedAccessException){}
         }
@@ -735,7 +743,7 @@ namespace FeiqLight
             RefreshLocalFilesAsync();
             return history.RevealRecord(target);
         }
-        private void Error(string title, string text) { using (NoticeDialog dialog = new NoticeDialog(title, text)) dialog.ShowDialog(main); }
+        private void Error(string title, string text) { if (IsDisposed || Disposing || main.IsDisposed || main.Disposing) return; using (NoticeDialog dialog = new NoticeDialog(title, text)) dialog.ShowDialog(main); }
         public int PendingFileCount { get { return files.Items.Count; } }
         private bool CanStartAutomatic(ReceivedFile item) {
             if(!item.AutomaticPending||item.Cancellation!=null)return false;

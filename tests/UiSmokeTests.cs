@@ -1256,6 +1256,56 @@ namespace FeiqLight.Tests
                     }
                 }finally{if(original!=null)Clipboard.SetDataObject(original,true,10,100);else Clipboard.Clear();}
             });
+            test("剪贴板文本同步：繁忙与超时未确认时再次复制可补发，已确认与远端写入不回传",()=>{
+                IDataObject original=CaptureClipboard();
+                string folder=Path.Combine(directory,"clipboard-text-retry");var store=new LocalStore(folder);
+                try {
+                    using(var a=new LanService(new AppSettings{Notifications=false,CloseToTray=false},Port(),true,"text-retry-a"))
+                    using(var b=new LanService(new AppSettings{Notifications=false,AllowLanClipboardPush=true},Port(),true,"text-retry-b"))
+                    using(var owner=new Form()) {
+                        owner.Show();a.ConfigureSecurity(Path.Combine(folder,"a"),(name,code)=>true);b.ConfigureSecurity(Path.Combine(folder,"b"),(name,code)=>true);
+                        a.Start();b.Start();a.Probe(new IPEndPoint(IPAddress.Loopback,b.Port));Pump(()=>a.Peers.Count==1&&b.Peers.Count==1,"文本重传节点未发现");
+                        Peer peer=a.Peers.Single();a.VerifyPeer(peer);Peer reverse=b.Peers.Single();b.VerifyPeer(reverse);
+                        b.Settings.ClipboardSyncPeers=new[]{reverse.DeviceId+"|"+reverse.Fingerprint};
+                        Clipboard.Clear();int attempts=0,delivered=0;string mode="BUSY";
+                        using(var sync=new ClipboardSync(a,store,message=>{})) {
+                            b.ReceiveClipboard=(sender,text,authorized)=>{
+                                if(!authorized())return "REJECTED";
+                                Interlocked.Increment(ref attempts);
+                                if(mode!="OK")return mode;
+                                Interlocked.Increment(ref delivered);return "OK";
+                            };
+                            sync.SetEnabled(peer,true);
+                            Clipboard.SetText("繁忙补发文本 中文😀");
+                            Pump(()=>attempts==1,"首次文本未触发推送");
+                            Stopwatch wait=Stopwatch.StartNew();while(wait.ElapsedMilliseconds<200){Application.DoEvents();Thread.Sleep(10);}
+                            Check(delivered==0,"繁忙响应被误记为已确认");
+                            mode="OK";
+                            Clipboard.SetText("繁忙补发文本 中文😀");
+                            Pump(()=>delivered==1,"再次复制相同文本未补发未确认对端");
+                            Clipboard.SetText("繁忙补发文本 中文😀");
+                            wait.Restart();while(wait.ElapsedMilliseconds<1100){Application.DoEvents();Thread.Sleep(10);}
+                            Check(attempts==2&&delivered==1,"已确认对端再次复制相同文本重复推送");
+                            // 远端写入的文本即使本机随后写入同内容也不回传。
+                            Clipboard.SetText("远端文本不回传");sync.Received("远端文本不回传");
+                            Clipboard.SetText("远端文本不回传");
+                            wait.Restart();while(wait.ElapsedMilliseconds<1100){Application.DoEvents();Thread.Sleep(10);}
+                            Check(attempts==2,"远端写入的相同文本被回传");
+                            // 离线超过 1 分钟超时后，再次复制同一文本仍可重新进入补发。
+                            peer.Online=false;typeof(ClipboardSync).GetMethod("Poll",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(sync,null);
+                            Clipboard.SetText("超时补发文本");
+                            typeof(ClipboardSync).GetMethod("Poll",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(sync,null);
+                            typeof(ClipboardSync).GetField("expires",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(sync,DateTime.UtcNow.AddMinutes(-1));
+                            typeof(ClipboardSync).GetMethod("Poll",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(sync,null);
+                            peer.Online=true;typeof(ClipboardSync).GetMethod("Poll",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(sync,null);
+                            wait.Restart();while(wait.ElapsedMilliseconds<300){Application.DoEvents();Thread.Sleep(10);}
+                            Check(delivered==1,"已超时文本不应在未重复制时自动发送");
+                            Clipboard.SetText("超时补发文本");
+                            Pump(()=>delivered==2,"超时后再次复制相同文本未重新同步");
+                        }
+                    }
+                }finally{if(original!=null)Clipboard.SetDataObject(original,true,10,100);else Clipboard.Clear();}
+            });
             test("历史分类：统一入口、空态、搜索与窗口尺寸记忆",()=>{
                 foreach(bool dark in new[]{false,true}){
                     Theme.Configure(dark,"blue");string folder=Path.Combine(directory,"history-tabs-"+dark);var store=new LocalStore(folder);
@@ -1333,6 +1383,43 @@ namespace FeiqLight.Tests
                 }
                 Console.WriteLine("METRIC reply_20_tls_ack_ms="+String.Join(",",latencies)+" query_ms="+String.Join(",",queries)+" submit_ms="+String.Join(",",submits));Check(latencies.Max()<100,"引用消息P99 ACK超过100ms");
                 store.DeleteRecords("peer",new[]{new ChatRecord{PeerId="peer",Packet=1}});Check(store.FindReplyTarget("peer",1,false)==null,"删除后引用缓存没有失效");
+            });
+            test("消息回调异常回滚去重键与引用查询IOException降级不丢消息",()=>{
+                string folder=Path.Combine(directory,"seen-rollback-reply-io");
+                using(var sender=new LanService(new AppSettings{Notifications=false,CloseToTray=false},Port(),true,"seen-a"))
+                using(var receiver=new LanService(new AppSettings{Notifications=false,CloseToTray=false},Port(),true,"seen-b")) {
+                    sender.ConfigureSecurity(Path.Combine(folder,"a"),(name,code)=>true);receiver.ConfigureSecurity(Path.Combine(folder,"b"),(name,code)=>true);
+                    sender.Start();receiver.Start();sender.Probe(new IPEndPoint(IPAddress.Loopback,receiver.Port));Pump(()=>sender.Peers.Count==1&&receiver.Peers.Count==1,"回滚去重测试节点未发现");
+                    Peer target=sender.Peers.Single();sender.VerifyPeer(target);
+                    int calls=0;var delivered=new ConcurrentQueue<string>();
+                    receiver.MessageReceived+=msg=>{if(Interlocked.Increment(ref calls)==1)throw new IOException("模拟首轮回调异常");delivered.Enqueue(msg.Record.Text);};
+                    ChatRecord sent=sender.SendMessage(target,"回滚去重重试必达",null);
+                    Pump(()=>sent.State=="已送达"&&delivered.Count==1,"回调异常后重试未真正送达或误判送达");
+                    Check(calls>=2&&delivered.ToArray().Single()=="回滚去重重试必达","首轮失败后未触发重试或内容不符");
+                }
+                var mainStore=new LocalStore(Path.Combine(folder,"main-store"));
+                using(var sender=new LanService(new AppSettings{Notifications=false,CloseToTray=false},Port(),true,"reply-io-a"))
+                using(var receiver=new LanService(new AppSettings{Notifications=false,CloseToTray=false},Port(),true,"reply-io-b"))
+                using(var main=new MainForm(receiver,mainStore)) {
+                    sender.ConfigureSecurity(Path.Combine(folder,"ma"),(name,code)=>true);receiver.ConfigureSecurity(Path.Combine(folder,"mb"),(name,code)=>true);
+                    main.Show();sender.Start();receiver.Start();sender.Probe(new IPEndPoint(IPAddress.Loopback,receiver.Port));Pump(()=>sender.Peers.Count==1&&receiver.Peers.Count==1,"引用降级节点未发现");
+                    Peer target=sender.Peers.Single();sender.VerifyPeer(target);Peer senderOnReceiver=receiver.Peers.Single();
+                    string historyPath=(string)typeof(LocalStore).GetMethod("HistoryPath",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(mainStore,new object[]{senderOnReceiver.Id});
+                    File.WriteAllText(historyPath,"",new System.Text.UTF8Encoding(false));
+                    ChatRecord replySent;
+                    // 模拟网络线程读取引用历史时遭遇短暂文件占用 IOException；待发端收到 ACK 后释放句柄再让 UI 回调落盘。
+                    using(new FileStream(historyPath,FileMode.Open,FileAccess.Read,FileShare.Write)) {
+                        replySent=sender.SendReply(target,"引用读取失败仍应送达",null,new ChatRecord{Packet=999,Outgoing=true,Text="原消息"});
+                        Stopwatch ackWait=Stopwatch.StartNew();
+                        while(replySent.State!="已送达"&&ackWait.ElapsedMilliseconds<5000)Thread.Sleep(10);
+                        Check(replySent.State=="已送达","FindReplyTarget 抛出 IOException 导致回复消息未送达");
+                    }
+                    Pump(()=>mainStore.History(senderOnReceiver.Id,10).Any(r=>r.Text=="引用读取失败仍应送达"),"回复消息未在 UI 回调落盘");
+                    var saved=mainStore.History(senderOnReceiver.Id,10);
+                    ChatRecord received=saved.SingleOrDefault(r=>r.Text=="引用读取失败仍应送达");
+                    Check(received!=null&&received.ReplyPacket==999&&received.ReplyPreview=="原消息未在本机历史中","回复消息丢失或未降级预览");
+                    main.ExitApplication();
+                }
             });
             test("重试合并：早ACK、实时进度与取消终态不倒退",()=>{
                 var store=new LocalStore(Path.Combine(directory,"retry-merge"));

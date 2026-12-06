@@ -1004,6 +1004,82 @@ namespace FeiqLight.Tests
                 }
                 finally { Theme.Configure(false, "blue"); }
             });
+            Run("手动推送剪贴板期间退出程序不抛出 ObjectDisposedException", () => {
+                var store = new LocalStore(Path.Combine(root, "push-clip-exit"));
+                var listener = new System.Net.Sockets.TcpListener(IPAddress.Loopback, 0);
+                listener.Start();
+                int listenerPort = ((IPEndPoint)listener.LocalEndpoint).Port;
+                var accepted = new System.Threading.ManualResetEventSlim(false);
+                var release = new System.Threading.ManualResetEventSlim(false);
+                System.Threading.Tasks.Task server = System.Threading.Tasks.Task.Run(() => {
+                    try {
+                        using (var client = listener.AcceptTcpClient()) {
+                            accepted.Set();
+                            release.Wait(2000);
+                        }
+                    } catch { }
+                });
+                try
+                {
+                    using (var node = new LanService(new AppSettings { Notifications = false, CloseToTray = false }, 24498, true, "push-clip-exit"))
+                    {
+                        node.ConfigureSecurity(Path.Combine(store.Root, "sec"), (name, code) => true);
+                        node.Start();
+                        Peer peer = new Peer { DeviceId = new string('9', 32), Fingerprint = new string('a', 64), Endpoint = new IPEndPoint(IPAddress.Loopback, listenerPort), Login = "slow", Nickname = "慢连接设备", Online = true };
+                        node.Security.EnsureTrusted(peer.DeviceId, peer.Fingerprint, peer.Nickname);
+                        System.Threading.Tasks.Task pushTask;
+                        using (var main = new MainForm(node, store))
+                        {
+                            main.Show(); main.OpenChat(peer); Application.DoEvents();
+                            ChatForm chat = main.ActiveChat;
+                            MethodInfo push = typeof(ChatForm).GetMethod("PushClipboardText", BindingFlags.Instance | BindingFlags.NonPublic);
+                            pushTask = (System.Threading.Tasks.Task)push.Invoke(chat, new object[] { "退出前推送文本" });
+                            Check(accepted.Wait(2000), "推送未连接到受控监听端口");
+                            main.ExitApplication();
+                        }
+                        release.Set();
+                        Stopwatch watch = Stopwatch.StartNew();
+                        while (!pushTask.IsCompleted && watch.ElapsedMilliseconds < 3000) { Application.DoEvents(); System.Threading.Thread.Sleep(15); }
+                        Check(pushTask.IsCompleted && !pushTask.IsFaulted, "退出期间推送剪贴板异常：" + (pushTask.Exception == null ? "" : pushTask.Exception.GetBaseException().ToString()));
+                    }
+                }
+                finally { release.Set(); listener.Stop(); try { server.Wait(1000); } catch { } }
+            });
+            Run("清空输入框附件时保留待重发批次中的粘贴图片临时文件", () => {
+                var store = new LocalStore(Path.Combine(root, "keep-failed-paste"));
+                using (var node = new LanService(new AppSettings { Notifications = false, CloseToTray = false }, 24499, true, "keep-failed-paste"))
+                using (var main = new MainForm(node, store))
+                {
+                    node.Start(); main.Show();
+                    Peer peer = new Peer { DeviceId = new string('8', 32), Endpoint = new IPEndPoint(IPAddress.Loopback, 24497), Login = "paste", Nickname = "粘贴保护", Online = false };
+                    main.OpenChat(peer); Application.DoEvents();
+                    ChatForm chat = main.ActiveChat;
+                    string failedImage = Path.Combine(store.Root, "pasted-failed.png");
+                    string composerImage = Path.Combine(store.Root, "pasted-composer.png");
+                    File.WriteAllBytes(failedImage, new byte[] { 137, 80, 78, 71, 1, 2, 3, 4 });
+                    File.WriteAllBytes(composerImage, new byte[] { 137, 80, 78, 71, 5, 6, 7, 8 });
+                    var pastedImages = (HashSet<string>)Field(chat, "pastedImages");
+                    var attachments = (List<string>)Field(chat, "attachments");
+                    var failedPreparations = (System.Collections.IList)Field(chat, "failedPreparations");
+                    Type queuedType = typeof(ChatForm).GetNestedType("QueuedSend", BindingFlags.NonPublic);
+                    object failedEntry = Activator.CreateInstance(queuedType);
+                    queuedType.GetField("Paths", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(failedEntry, new[] { failedImage });
+                    queuedType.GetField("Text", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(failedEntry, "");
+                    queuedType.GetField("Title", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(failedEntry, "pasted-failed.png");
+                    queuedType.GetField("BadgeName", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(failedEntry, "pasted-failed.png");
+                    failedPreparations.Add(failedEntry);
+                    pastedImages.Add(failedImage);
+                    pastedImages.Add(composerImage);
+                    attachments.Add(composerImage);
+                    typeof(ChatForm).GetMethod("UpdateQueued", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(chat, null);
+                    Button remove = All(chat).OfType<Button>().Single(b => b.AccessibleName == "移除附件");
+                    remove.PerformClick(); Application.DoEvents();
+                    Check(attachments.Count == 0, "点击移除附件未清空输入框附件列表");
+                    Check(!File.Exists(composerImage), "输入框当前粘贴图片未随移除附件清理");
+                    Check(File.Exists(failedImage), "移除输入框附件误删了待重发批次的粘贴图片");
+                    main.ExitApplication();
+                }
+            });
             if (selectedTest != null && passed + failed == 0) { Console.Error.WriteLine("没有匹配的聊天回归：" + selectedTest); return 1; }
             Console.WriteLine("CHAT REGRESSION: "+passed+" passed, "+failed+" failed");return failed==0?0:1;
         }

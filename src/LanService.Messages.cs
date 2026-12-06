@@ -145,21 +145,29 @@ namespace FeiqLight
                 try { Send(Encode(flags, Protocol.Field(Settings.Nickname), Protocol.Field(Settings.Group)), remote); } catch (SocketException) { }
             }
             if (packet.Mode != Protocol.SendMessage) return;
+            string seenKey = peer.Id + ":" + packet.Number;
             lock (gate)
             {
-                string key = peer.Id + ":" + packet.Number;
-                if (seen.ContainsKey(key)) return;
+                if (seen.ContainsKey(seenKey)) return;
                 if (seen.Count >= 8192) seen.Remove(seen.OrderBy(p => p.Value).First().Key);
-                seen[key] = DateTime.UtcNow;
+                seen[seenKey] = DateTime.UtcNow;
             }
-            IncomingMessage message = new IncomingMessage {
-                Peer = peer, Record = new ChatRecord {
-                    Packet = packet.Number, PeerId = peer.Id, Sender = peer.Nickname, Text = packet.Body, Time = DateTime.Now, Outgoing = false, State = "已收到"
-                }
-            };
-            if(packet.ReplyPacket>0&&(packet.ReplyDeviceId==Settings.DeviceId||packet.ReplyDeviceId==peer.DeviceId)){message.Record.ReplyPacket=packet.ReplyPacket;message.Record.ReplyOutgoing=packet.ReplyDeviceId==Settings.DeviceId;}
-            if ((packet.Command & Protocol.FileAttach) != 0) message.Files = Protocol.ParseFiles(packet.Extra);
-            Action<IncomingMessage> handler = MessageReceived; if (handler != null) handler(message);
+            try
+            {
+                IncomingMessage message = new IncomingMessage {
+                    Peer = peer, Record = new ChatRecord {
+                        Packet = packet.Number, PeerId = peer.Id, Sender = peer.Nickname, Text = packet.Body, Time = DateTime.Now, Outgoing = false, State = "已收到"
+                    }
+                };
+                if(packet.ReplyPacket>0&&(packet.ReplyDeviceId==Settings.DeviceId||packet.ReplyDeviceId==peer.DeviceId)){message.Record.ReplyPacket=packet.ReplyPacket;message.Record.ReplyOutgoing=packet.ReplyDeviceId==Settings.DeviceId;}
+                if ((packet.Command & Protocol.FileAttach) != 0) message.Files = Protocol.ParseFiles(packet.Extra);
+                Action<IncomingMessage> handler = MessageReceived; if (handler != null) handler(message);
+            }
+            catch
+            {
+                lock (gate) { seen.Remove(seenKey); }
+                throw;
+            }
         }
         private void Complete(ChatRecord record, string state)
         {

@@ -108,8 +108,8 @@ namespace FeiqLight
                     List<ChatRecord> original=originals[contact.id];HashSet<string> known=knownByContact[contact.id];
                     var additions=contact.messages.Select(entry=>HistoryBackup.ToRecord(contact,entry)).Where(record=>known.Add(RecordKey(record))).ToArray();
                     string target=Path.Combine(destination,Path.GetFileName(HistoryPath(contact.id)));
-                    // 导入使用全新副本；按时间合并旧历史，但相同时间保留已有记录的先后顺序。
-                    ChatRecord[] combined=original.Concat(additions).OrderBy(record=>record.Time).ToArray();
+                    // 导入使用全新副本；统一按 UTC 时间合并旧历史，相同时间保留已有记录的先后顺序。
+                    ChatRecord[] combined=original.Concat(additions).OrderBy(record=>record.Time.ToUniversalTime()).ToArray();
                     using(var stream=new FileStream(target,FileMode.Create,FileAccess.Write,FileShare.Read)) {
                         using(var writer=new StreamWriter(stream,new UTF8Encoding(false),65536,true))foreach(ChatRecord record in combined)writer.WriteLine(json.Serialize(record));
                         stream.Flush(true);

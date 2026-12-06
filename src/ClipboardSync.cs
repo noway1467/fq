@@ -26,7 +26,7 @@ namespace FeiqLight
         private string lastHash;
         private string offlineHash;
         private byte[] pendingImage;
-        private bool lastReceivedImage;
+        private bool lastReceived;
         private DateTime expires;
         private volatile int revision;
         private bool busy;
@@ -74,7 +74,7 @@ namespace FeiqLight
             attempted.Clear();
             delivered.Clear();
             lastHash = null;
-            lastReceivedImage = false;
+            lastReceived = false;
             if (enabled) ReadCurrent();
             status(enabled
                 ? "已开启与 " + peer.DisplayName + " 的剪贴板同步；对方也须开启同步"
@@ -87,7 +87,7 @@ namespace FeiqLight
             CancelSending();
             sequence = GetClipboardSequenceNumber();
             lastHash = "text:" + SecureIdentity.Hash(Encoding.UTF8.GetBytes(text));
-            lastReceivedImage = false;
+            lastReceived = true;
             pending = null;
             pendingImage = null;
             revision++;
@@ -100,7 +100,7 @@ namespace FeiqLight
             CancelSending();
             sequence = GetClipboardSequenceNumber();
             lastHash = "image:" + SecureIdentity.Hash(png);
-            lastReceivedImage = true;
+            lastReceived = true;
             pending = null;
             pendingImage = null;
             revision++;
@@ -143,7 +143,7 @@ namespace FeiqLight
                     if (imageHash == lastHash)
                     {
                         // 再次复制可补发本机未确认图片；远端写入不能因此回传。
-                        if (lastReceivedImage) return;
+                        if (lastReceived) return;
                         attempted.Clear();
                         pending = null;
                         pendingImage = originalPng;
@@ -152,7 +152,7 @@ namespace FeiqLight
                     }
                     CancelSending();
                     lastHash = imageHash;
-                    lastReceivedImage = false;
+                    lastReceived = false;
                     pending = null;
                     pendingImage = originalPng;
                     revision++;
@@ -184,10 +184,10 @@ namespace FeiqLight
                     });
                     if (disposed || version != revision || captured != GetClipboardSequenceNumber()) return;
                     string imageHash = "image:" + SecureIdentity.Hash(png);
-                    if (imageHash == lastHash && lastReceivedImage) return;
+                    if (imageHash == lastHash && lastReceived) return;
                     if (imageHash != lastHash) delivered.Clear();
                     lastHash = imageHash;
-                    lastReceivedImage = false;
+                    lastReceived = false;
                     pendingImage = png;
                     expires = DateTime.UtcNow.AddMinutes(1);
                     return;
@@ -195,10 +195,20 @@ namespace FeiqLight
                 string text = Clipboard.ContainsText() ? Clipboard.GetText() : null;
                 sequence = GetClipboardSequenceNumber();
                 string hash = text == null ? null : "text:" + SecureIdentity.Hash(Encoding.UTF8.GetBytes(text));
-                if (hash == lastHash) return;
+                if (hash == lastHash)
+                {
+                    // 再次复制可补发本机未确认文本；远端写入不能因此回传，已确认设备保留在 delivered 中不重复推送。
+                    if (lastReceived || String.IsNullOrEmpty(text)) return;
+                    Protocol.ClipboardText(text);
+                    attempted.Clear();
+                    pendingImage = null;
+                    pending = text;
+                    expires = DateTime.UtcNow.AddMinutes(1);
+                    return;
+                }
                 CancelSending();
                 lastHash = hash;
-                lastReceivedImage = false;
+                lastReceived = false;
                 pending = null;
                 pendingImage = null;
                 revision++;

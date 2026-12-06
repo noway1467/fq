@@ -37,7 +37,7 @@ namespace FeiqLight
         }
         internal static ChatRecord ToRecord(Contact contact,Entry item) {
             var files=item.files.Select(file=>new FileTransferState{Id=file.id,Name=file.name,Size=file.size,Status="已导入记录"}).ToArray();
-            return new ChatRecord{PeerId=contact.id,Packet=item.packet,Time=DateTimeOffset.FromUnixTimeMilliseconds(item.time).LocalDateTime,Outgoing=item.outgoing,Sender=item.sender??contact.name,
+            return new ChatRecord{PeerId=contact.id,Packet=item.packet,Time=DateTimeOffset.FromUnixTimeMilliseconds(item.time).UtcDateTime,Outgoing=item.outgoing,Sender=item.sender??contact.name,
                 Text=item.text+(files.Length==0?"":(item.text.Length>0?"\n":"")+"[文件] "+String.Join("、",files.Select(file=>file.Name))),State="已导入记录",HasAttachments=files.Length>0,
                 AttachmentNames=files.Select(file=>file.Name).ToArray(),Transfers=files,LocalFiles=new string[0],ReplyPacket=item.replyPacket,ReplyOutgoing=item.replyOutgoing,ReplySender=item.replySender,ReplyPreview=item.replyPreview};
         }

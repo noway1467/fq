@@ -348,6 +348,31 @@ namespace FeiqLight.Tests
                 ChatRecord imported=rows.Single(item=>item.Text=="旧消息"),reply=rows.Single(item=>item.Text=="引用旧消息");Check(imported.State=="已导入记录"&&imported.Packet!=7&&reply.ReplyPacket==imported.Packet,"关联未重映射引用或恢复了传输状态");
                 Check(store.AssociateHistory(old,target)==0,"重复关联产生重复记录");store.DeleteRecords(target.Id,new[]{imported});Check(store.AssociateHistory(old,target)==0&&!store.History(target.Id,10).Any(item=>item.Packet==imported.Packet),"关联复活已删除记录");
             });
+            Run("历史导入与关联按统一 UTC 时间排序：非 UTC 时区不乱序且会话最新消息正确",delegate{
+                var sourceStore=new LocalStore(Path.Combine(root,"tz-order-src"));
+                var targetStore=new LocalStore(Path.Combine(root,"tz-order-dst"));
+                var peer=new Peer{DeviceId=new string('5',32),Endpoint=new IPEndPoint(IPAddress.Loopback,2427),Nickname="时区校验联系人"};
+                var oldPeer=new Peer{DeviceId=new string('6',32),Endpoint=new IPEndPoint(IPAddress.Loopback,2428),Nickname="旧设备联系人"};
+                DateTime baseUtc=new DateTime(2026,12,6,4,0,0,DateTimeKind.Utc);
+                // 目标端已有两条间隔仅 2 小时的消息（小于 UTC+8 的 8 小时偏移）。
+                targetStore.Append(new ChatRecord{PeerId=peer.Id,Packet=10,Time=baseUtc,Text="T1-已有较早",State="已收到"});
+                targetStore.Append(new ChatRecord{PeerId=peer.Id,Packet=12,Time=baseUtc.AddHours(2),Text="T3-已有最新",State="已收到"});
+                // 备份源有早于 T1 的 T0 和介于 T1/T3 之间的 T2。
+                sourceStore.Append(new ChatRecord{PeerId=peer.Id,Packet=9,Time=baseUtc.AddHours(-1),Text="T0-导入最早",State="已收到"});
+                sourceStore.Append(new ChatRecord{PeerId=peer.Id,Packet=11,Time=baseUtc.AddHours(1),Text="T2-导入中间",State="已收到"});
+                HistoryBackup.Bundle bundle=HistoryBackup.Decode(HistoryBackup.Encode(sourceStore.ExportHistory(new[]{peer})));
+                Check(targetStore.ImportHistory(bundle,new HashSet<string>{peer.Id})==2,"导入数量异常");
+                // 旧会话再关联一条介于 T1 与 T2 之间的 T1.5。
+                targetStore.Append(new ChatRecord{PeerId=oldPeer.Id,Packet=100,Time=baseUtc.AddMinutes(30),Text="T1.5-关联中间",State="已收到"});
+                Check(targetStore.AssociateHistory(oldPeer,peer)==1,"关联数量异常");
+                string[] expected=new[]{"T0-导入最早","T1-已有较早","T1.5-关联中间","T2-导入中间","T3-已有最新"};
+                string[] actual=targetStore.History(peer.Id,20).Select(item=>item.Text).ToArray();
+                Check(actual.SequenceEqual(expected),"导入或关联后顺序错乱："+String.Join(",",actual));
+                var reopened=new LocalStore(targetStore.Root);
+                string[] persisted=reopened.History(peer.Id,20).Select(item=>item.Text).ToArray();
+                Check(persisted.SequenceEqual(expected),"重启重读后顺序错乱："+String.Join(",",persisted));
+                Check(reopened.History(peer.Id,1).Single().Text=="T3-已有最新","最新消息预览被旧导入记录顶替");
+            });
             Run("历史迁移与备份：校验切换、失败回滚、密码免输加密、选择联系人与重复导入",delegate {
                 var store=new LocalStore(Path.Combine(root,"history-source"));var first=new Peer{DeviceId=new string('1',32),Endpoint=new IPEndPoint(IPAddress.Loopback,2425),Login="first",Nickname="中文 English 😀",Avatar="builtin:5"};var second=new Peer{DeviceId=new string('2',32),Endpoint=new IPEndPoint(IPAddress.Loopback,2426),Login="second",Nickname="另一联系人"};
                 string repeated=String.Concat(Enumerable.Repeat("聊天记录 中文 English 😀\n",100));

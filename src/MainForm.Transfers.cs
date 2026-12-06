@@ -152,7 +152,9 @@ namespace FeiqLight
                     Packet = message.Record.ReplyPacket,
                     Outgoing = message.Record.ReplyOutgoing
                 };
-                ChatRecord original = store.FindReplyTarget(message.Peer.Id, reference.Packet, reference.Outgoing);
+                ChatRecord original = null;
+                try { original = store.FindReplyTarget(message.Peer.Id, reference.Packet, reference.Outgoing); }
+                catch (IOException) { }
                 message.Record.ReplySender = original == null
                     ? (reference.Outgoing ? network.Settings.Nickname : message.Peer.DisplayName)
                     : original.Sender;
