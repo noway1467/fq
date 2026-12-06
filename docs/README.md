@@ -1,6 +1,6 @@
 # 飞Q项目文档
 
-本次整理：2026-12-06，包含 0.9.9 同版修订的后台恢复、图片预览与设置修复。当前版本以 [Windows](../src/AssemblyInfo.cs) / [Android](../android/app/build.gradle) 为准，版本变化见 [变更记录](变更记录.md)；安装包与设备验收状态按实际交付记录核对。
+本次整理：2026-12-06，包含 0.9.9 同版修订的整批取消修复和侧栏夜间模式。当前版本以 [Windows](../src/AssemblyInfo.cs) / [Android](../android/app/build.gradle) 为准，版本变化见 [变更记录](变更记录.md)；安装包与设备验收状态按实际交付记录核对。
 
 ## 阅读入口
 

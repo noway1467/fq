@@ -215,7 +215,14 @@ namespace FeiqLight
                 nextOffers=new Dictionary<string,Offer>(offers);
                 foreach(KeyValuePair<string,Offer> entry in selected)nextOffers.Remove(entry.Key);
             }
-            if(selected.Count!=0)SaveOffers(nextOffers);
+            if (selected.Count != 0)
+            {
+                // 整批撤销也要保留逐项终态，拦住锁外哈希中的旧重发及重启后的旧快照。
+                Dictionary<string, Offer> cancellations;
+                lock (gate) cancellations = new Dictionary<string, Offer>(canceledOffers);
+                foreach (var entry in selected) cancellations[entry.Key] = entry.Value;
+                SaveOffers(nextOffers, cancellations);
+            }
             lock(gate){
                 if(item!=null) {
                     wasPending=true;item.Canceled=true;pending.Remove(packet);connectingToClose=item.ConnectingClient;item.ConnectingClient=null;stateRecord=item.Record;

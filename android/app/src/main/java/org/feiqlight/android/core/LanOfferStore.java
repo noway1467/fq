@@ -128,7 +128,14 @@ final class LanOfferStore {
             }
             next=new HashMap<>(node.offers);
             for(Map.Entry<String,Offer> entry:selected)next.remove(entry.getKey());
-        }if(!selected.isEmpty())saveOffers(next);
+        }
+        if (!selected.isEmpty()) {
+            // 整批撤销与单项撤销共用持久终态，旧重发不能重新建立已取消的邀请。
+            Map<String, Offer> cancellations;
+            synchronized (node.gate) { cancellations = new HashMap<>(canceledOffers); }
+            for (Map.Entry<String, Offer> entry : selected) cancellations.put(entry.getKey(), entry.getValue());
+            saveOffers(next, cancellations);
+        }
         synchronized(node.gate){
             if(item!=null){item.canceled=true;node.pending.remove(packet);connecting=item.connectingSocket;item.connectingSocket=null;stateMessage=item.message;wasPending=true;}
             for(Map.Entry<String,Offer> entry:selected){

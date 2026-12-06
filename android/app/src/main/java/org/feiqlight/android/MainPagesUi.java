@@ -49,11 +49,19 @@ final class MainPagesUi {
     }
 
     void renderPage() {
-        a.pendingMessageLocation = null;
-        a.locatedMessage = null;
-        a.archiveAnchor = null;
-        a.selectingMessages = false;
-        a.messageMarks.clear();
+        boolean preserveState = a.themeScrollPosition != null;
+        int start = a.editor == null ? -1 : a.editor.getSelectionStart();
+        int end = a.editor == null ? -1 : a.editor.getSelectionEnd();
+        boolean focused = a.editor != null && a.editor.hasFocus();
+        String query = a.search == null ? "" : a.search.getText().toString();
+        // 主题重排必须在发起历史查询之前保留定位，否则会悄悄换成最新一页。
+        if (!preserveState) {
+            a.pendingMessageLocation = null;
+            a.locatedMessage = null;
+            a.archiveAnchor = null;
+            a.selectingMessages = false;
+            a.messageMarks.clear();
+        }
         a.messageViews.clear();
         a.messageRows.clear();
         a.messageAvatarViews.clear();
@@ -116,6 +124,12 @@ final class MainPagesUi {
         a.root.addView(a.body, new LinearLayout.LayoutParams(-1, 0, 1));
         if (a.selected.isEmpty()) renderList();
         else renderChat();
+        if (preserveState && a.editor != null && start >= 0 && end >= 0) {
+            int length = a.editor.length();
+            a.editor.setSelection(Math.min(start, length), Math.min(end, length));
+            if (focused) a.editor.requestFocus();
+        }
+        if (a.search != null && !query.isEmpty()) a.search.setText(query);
         a.changed();
     }
 

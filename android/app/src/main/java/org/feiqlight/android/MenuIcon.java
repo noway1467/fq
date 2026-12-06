@@ -127,6 +127,14 @@ final class MenuIcon extends android.graphics.drawable.Drawable {
             c.drawPath(p,paint);
             c.drawLine(12,13.6f,12,20.5f,paint);
         }
+        else if(label.equals("夜间模式")) {
+            p.moveTo(10,3);
+            p.cubicTo(3,5,2,14,7,18);
+            p.cubicTo(12,23,20,19,21,13);
+            p.cubicTo(14,16,8,10,10,3);
+            p.close();
+            c.drawPath(p,paint);
+        }
         else if(label.contains("设置")) {
             c.drawCircle(12,12,7,paint);
             c.drawCircle(12,12,3,paint);

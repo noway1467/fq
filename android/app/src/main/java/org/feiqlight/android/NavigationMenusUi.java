@@ -53,7 +53,7 @@ final class NavigationMenusUi {
         this.a = activity;
     }
 
-    void showMenu(View anchor) {
+    Dialog showMenu(View anchor) {
         a.finishSelection();
         SharedPreferences prefs = a.getSharedPreferences("settings", MainActivity.MODE_PRIVATE);
         Dialog dialog = new Dialog(a, R.style.AppTheme);
@@ -110,6 +110,7 @@ final class NavigationMenusUi {
             a.service != null && a.service.canDisconnect() ? "断开" : "连接"
         };
         for (String label : labels) {
+            if (label.equals("设置")) addNightMode(options, dialog, anchor);
             a.fileActionsUi.fileAction(options, dialog, label, () -> {
                 if (label.equals("允许控制本机")) {
                     a.startActivity(new Intent(a, PhoneRemoteActivity.class));
@@ -133,6 +134,47 @@ final class NavigationMenusUi {
             });
         }
         a.fileActionsUi.showFullPage(dialog, page, true);
+        return dialog;
+    }
+
+    private void addNightMode(LinearLayout options, Dialog dialog, View anchor) {
+        SharedPreferences prefs = a.getSharedPreferences("settings", MainActivity.MODE_PRIVATE);
+        Switch night = a.settingsUi.settingSwitch("夜间模式", a.isDarkTheme());
+        night.setTag("menu-night-mode");
+        night.setMinHeight(a.dp(52));
+        night.setPadding(a.dp(12), a.dp(10), a.dp(12), a.dp(10));
+        night.setCompoundDrawablesWithIntrinsicBounds(new MenuIcon(a, "夜间模式", a.MUTED), null, null, null);
+        night.setCompoundDrawablePadding(a.dp(14));
+        options.addView(night, a.settingsUi.settingSpacing(2, 2));
+        boolean[] restoring = {false};
+        night.setOnCheckedChangeListener((view, enabled) -> {
+            if (restoring[0]) return;
+            boolean hadDark = prefs.contains("dark_mode");
+            boolean hadFollow = prefs.contains("follow_system_theme");
+            boolean oldDark = prefs.getBoolean("dark_mode", false);
+            boolean oldFollow = prefs.getBoolean("follow_system_theme", false);
+            if (!prefs.edit().putBoolean("dark_mode", enabled).putBoolean("follow_system_theme", false).commit()) {
+                SharedPreferences.Editor rollback = prefs.edit();
+                if (hadDark) rollback.putBoolean("dark_mode", oldDark);
+                else rollback.remove("dark_mode");
+                if (hadFollow) rollback.putBoolean("follow_system_theme", oldFollow);
+                else rollback.remove("follow_system_theme");
+                if (!rollback.commit()) android.util.Log.e("FeiQ", "夜间模式写盘失败，旧配置磁盘回写仍失败");
+                restoring[0] = true;
+                night.setChecked(a.isDarkTheme());
+                restoring[0] = false;
+                a.error("夜间模式未保存，请检查设备存储空间");
+                return;
+            }
+            int position = ((ScrollView) options.getParent()).getScrollY();
+            dialog.dismiss();
+            a.rerenderPreservingState();
+            Dialog refreshed = showMenu(anchor);
+            // 新菜单沿用原滚动位置，连续切换时开关仍留在眼前。
+            View page = refreshed.getWindow().getDecorView().findViewWithTag("main-menu-page");
+            ScrollView next = (ScrollView) ((ViewGroup) page).getChildAt(1);
+            next.post(() -> next.scrollTo(0, position));
+        });
     }
 
     void checkUpdates() {
