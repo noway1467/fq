@@ -539,23 +539,10 @@ final class SettingsUi {
         toggle.setChecked(checked);
         // 与 Windows ToggleSwitch 同一外观：38×22 胶囊轨道，关闭取次要文字淡色、开启取强调色，禁用时向底色减半；
         // 白色 16dp 滑块留 3dp 边距，下方 0.6dp 浅投影。
-        int off = MainActivity.blendColor(a.MUTED, a.SURFACE, a.isDarkTheme() ? .45f : .38f);
         GradientDrawable track = new GradientDrawable();
         track.setCornerRadius(a.dp(11));
         track.setSize(a.dp(38), a.dp(22));
-        track.setColor(new ColorStateList(
-                new int[][]{
-                    new int[]{-android.R.attr.state_enabled, android.R.attr.state_checked},
-                    new int[]{-android.R.attr.state_enabled},
-                    new int[]{android.R.attr.state_checked},
-                    new int[]{}
-                },
-                new int[]{
-                    MainActivity.blendColor(a.BLUE, a.SURFACE, .5f),
-                    MainActivity.blendColor(off, a.SURFACE, .5f),
-                    a.BLUE,
-                    off
-                }));
+        track.setColor(switchTrackColors());
         LayerDrawable trackFrame = new LayerDrawable(new Drawable[]{track});
         trackFrame.setPadding(a.dp(3), 0, a.dp(3), 0);
         GradientDrawable shadow = new GradientDrawable();
@@ -575,6 +562,23 @@ final class SettingsUi {
         toggle.setSwitchMinWidth(a.dp(38));
         toggle.refreshDrawableState();
         return toggle;
+    }
+
+    ColorStateList switchTrackColors() {
+        int off = MainActivity.blendColor(a.MUTED, a.SURFACE, a.isDarkTheme() ? .45f : .38f);
+        return new ColorStateList(
+                new int[][]{
+                    new int[]{-android.R.attr.state_enabled, android.R.attr.state_checked},
+                    new int[]{-android.R.attr.state_enabled},
+                    new int[]{android.R.attr.state_checked},
+                    new int[]{}
+                },
+                new int[]{
+                    MainActivity.blendColor(a.BLUE, a.SURFACE, .5f),
+                    MainActivity.blendColor(off, a.SURFACE, .5f),
+                    a.BLUE,
+                    off
+                });
     }
 
     private void settingsError(Dialog dialog, EditText field, String message) {

@@ -24,6 +24,10 @@ final class IconButton extends View {
         host.getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless,value,true);
         setBackgroundResource(value.resourceId);
     }
+    void setColor(int color) {
+        p.setColor(color);
+        invalidate();
+    }
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         canvas.save();

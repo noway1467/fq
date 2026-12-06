@@ -110,7 +110,7 @@ final class NavigationMenusUi {
             a.service != null && a.service.canDisconnect() ? "断开" : "连接"
         };
         for (String label : labels) {
-            if (label.equals("设置")) addNightMode(options, dialog, anchor);
+            if (label.equals("设置")) addNightMode(options, dialog, page, close);
             a.fileActionsUi.fileAction(options, dialog, label, () -> {
                 if (label.equals("允许控制本机")) {
                     a.startActivity(new Intent(a, PhoneRemoteActivity.class));
@@ -137,7 +137,7 @@ final class NavigationMenusUi {
         return dialog;
     }
 
-    private void addNightMode(LinearLayout options, Dialog dialog, View anchor) {
+    private void addNightMode(LinearLayout options, Dialog dialog, View page, IconButton close) {
         SharedPreferences prefs = a.getSharedPreferences("settings", MainActivity.MODE_PRIVATE);
         Switch night = a.settingsUi.settingSwitch("夜间模式", a.isDarkTheme());
         night.setTag("menu-night-mode");
@@ -166,14 +166,31 @@ final class NavigationMenusUi {
                 a.error("夜间模式未保存，请检查设备存储空间");
                 return;
             }
-            int position = ((ScrollView) options.getParent()).getScrollY();
-            dialog.dismiss();
             a.rerenderPreservingState();
-            Dialog refreshed = showMenu(anchor);
-            // 新菜单沿用原滚动位置，连续切换时开关仍留在眼前。
-            View page = refreshed.getWindow().getDecorView().findViewWithTag("main-menu-page");
-            ScrollView next = (ScrollView) ((ViewGroup) page).getChildAt(1);
-            next.post(() -> next.scrollTo(0, position));
+            // 复用当前窗口和控件；重新 show 会重播侧滑动画并触发全屏尺寸、Insets 重算。
+            page.setBackgroundColor(a.SURFACE);
+            close.setColor(a.MUTED);
+            a.themeScrollbar((ScrollView) options.getParent());
+            night.setTextColor(a.INK);
+            night.getTrackDrawable().setTintList(a.settingsUi.switchTrackColors());
+            night.setCompoundDrawablesWithIntrinsicBounds(new MenuIcon(a, "夜间模式", a.MUTED), null, null, null);
+            for (int index = 0; index < options.getChildCount(); index++) {
+                View child = options.getChildAt(index);
+                if (child instanceof Button && child != night) {
+                    Button item = (Button) child;
+                    String label = item.getText().toString();
+                    boolean danger = label.equals("断开");
+                    item.setTextColor(danger ? 0xffd24e54 : a.INK);
+                    item.setCompoundDrawablesWithIntrinsicBounds(
+                            new MenuIcon(a, label, danger ? 0xffd24e54 : a.MUTED), null, null, null);
+                    RippleDrawable background = (RippleDrawable) item.getBackground();
+                    background.setColor(ColorStateList.valueOf(a.accentSoftColor()));
+                    ((GradientDrawable) background.getDrawable(0)).setColor(a.SURFACE);
+                } else if (!(child instanceof TextView)) {
+                    child.setBackgroundColor(MainActivity.blendColor(a.INK, a.SURFACE, .09f));
+                }
+            }
+            SystemBars.apply(dialog.getWindow(), a.SURFACE, a.isDarkTheme());
         });
     }
 
