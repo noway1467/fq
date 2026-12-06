@@ -483,16 +483,16 @@ public final class SmallFileTransfer {
     private static void closeFailure(Path root)throws Exception {
         Path saved=root.resolve("a/transfer-offers.dat"),blocker=root.resolve("a/transfer-offers.dat.new"),journal=root.resolve("a/transfer-offer-completions.log");
         try(Pair pair=new Pair(root)) {
-            Item first=pair.send(3).get(0);byte[] before;
+            Item first=pair.send(3).get(0);byte[] before;Object offerStore=field(pair.a,"offerStore");
             synchronized(field(pair.a,"gate")) {
                 before=Files.readAllBytes(saved);
                 Object offer=((Map<?,?>)field(pair.a,"offers")).get(first.packet+":"+first.file.id);
-                Method store=LanNode.class.getDeclaredMethod("storeOfferCompletion",offer.getClass());store.setAccessible(true);store.invoke(pair.a,offer);
+                Method store=offerStore.getClass().getDeclaredMethod("storeOfferCompletion",offer.getClass());store.setAccessible(true);store.invoke(offerStore,offer);
                 Files.createDirectory(blocker);pair.a.close();
             }
             check(Arrays.equals(before,Files.readAllBytes(saved))&&Files.size(journal)>0,"失败的最终快照破坏原快照或日志");
             Files.delete(blocker);
-            Method flush=LanNode.class.getDeclaredMethod("flushOfferCompletions");flush.setAccessible(true);flush.invoke(pair.a);
+            Method flush=offerStore.getClass().getDeclaredMethod("flushOfferCompletions");flush.setAccessible(true);flush.invoke(offerStore);
             check(Arrays.equals(before,Files.readAllBytes(saved))&&Files.size(journal)>0,"清空后迟到补刷覆盖原快照");
         }
         java.util.concurrent.atomic.AtomicInteger replayed=new java.util.concurrent.atomic.AtomicInteger();
@@ -512,7 +512,8 @@ public final class SmallFileTransfer {
             pair.a.receiveFile(pair.target,reverse.number,reverse.files.get(0),root.resolve("back1.bin").toFile(),new LanNode.Transfer(),null);
             Object forwardRaw=field(idle(pair.b),"raw"),backRaw=field(idle(pair.a),"raw");
             check(pair.a.cancelOutgoing(pair.target.id(),canceled.packet,null,false),"指定邀请未取消");
-            Method release=LanNode.class.getDeclaredMethod("sendReleaseFiles",LanNode.Peer.class,String.class);release.setAccessible(true);release.invoke(pair.a,pair.target,"cancel:"+canceled.packet);
+            Object releaseQueue=field(pair.a,"releaseQueue");
+            Method release=releaseQueue.getClass().getDeclaredMethod("sendReleaseFiles",LanNode.Peer.class,String.class);release.setAccessible(true);release.invoke(releaseQueue,pair.target,"cancel:"+canceled.packet);
             Item second=forward.get(1);pair.b.receiveFile(pair.back,second.packet,second.file,root.resolve("forward2.bin").toFile(),new LanNode.Transfer(),null);
             check(forwardRaw==field(idle(pair.b),"raw"),"取消甲中断了无关乙连接");
             pair.a.receiveFile(pair.target,reverse.number,reverse.files.get(1),root.resolve("back2.bin").toFile(),new LanNode.Transfer(),null);

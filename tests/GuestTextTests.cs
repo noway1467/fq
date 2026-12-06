@@ -149,13 +149,14 @@ namespace FeiqLight.Tests
                             else {
                                 if(reason=="expiry")typeof(GuestTransfer).GetField("lifetimeMilliseconds",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(current,0L);
                                 else Field<Action>(network,"NetworkReset")();
-                                Tick(Field<System.Windows.Forms.Timer>(window,"timer"));Application.DoEvents();
+                                Tick(Field<System.Windows.Forms.Timer>(window,"timer"));
                             }
+                            Pump(()=>Field<GuestTransfer>(window,"session")==null,"终止后访客会话未完成清理："+reason);
                             Check(!Field<ToggleSwitch>(window,"allowText").Checked,"终止后文本开关未重置："+reason);
                             Field<Button>(window,"start").PerformClick();GuestTransfer next=Field<GuestTransfer>(window,"session");
                             Check(next!=null&&!next.AllowText,"下一次会话继承文本权限："+reason);
                             Check(Request(next.Port,"/api/text",next.Token).Code==403&&Json(next,"/api/text",new{text="禁止继承"}).Code==403,"下一次会话文本API未拒绝："+reason);
-                            window.Stop();
+                            window.Stop();Pump(()=>Field<GuestTransfer>(window,"session")==null,"复测结束后访客会话未完成清理："+reason);
                         }
                         window.Close();main.ExitApplication();
                     }

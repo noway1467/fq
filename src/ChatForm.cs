@@ -397,7 +397,8 @@ namespace FeiqLight
         {
             if(record.Outgoing||record.PeerId!=peer.Id)return;
             ReceivedFile item = FindReceived(record.Packet,fileId);
-            if(item!=null)record=item.Record;
+            record = main.CurrentTransferRecord(item != null ? item.Record : record);
+            if(item!=null)item.Record=record;
             FileTransferState state=(record.Transfers??new FileTransferState[0]).FirstOrDefault(f=>f.Id==fileId);
             if(state==null||!String.IsNullOrEmpty(state.LocalPath)||new[]{"已拒绝","对方已取消发送","本机文件已删除","已保存"}.Contains(state.Status)||item!=null&&(item.Rejected||item.CancelRequested))return;
             if(item==null){item=new ReceivedFile{Packet=record.Packet,Record=record,File=new Attachment{Id=state.Id,Name=state.Name,Size=state.Size,Modified=state.Modified,Sha256=state.Sha256,RelativePath=state.RelativePath}};AddReceived(item);}
@@ -409,7 +410,8 @@ namespace FeiqLight
         {
             if(record.Outgoing||record.PeerId!=peer.Id)return;
             ReceivedFile item=FindReceived(record.Packet,fileId);
-            if(item!=null)record=item.Record;
+            record=main.CurrentTransferRecord(item!=null?item.Record:record);
+            if(item!=null)item.Record=record;
             FileTransferState state=(record.Transfers??new FileTransferState[0]).FirstOrDefault(f=>f.Id==fileId);
             if(state==null||!String.IsNullOrEmpty(state.LocalPath)||new[]{"已保存","本机文件已删除","已拒绝","对方已取消发送"}.Contains(state.Status))return;
             if(item==null){item=new ReceivedFile{Packet=record.Packet,Record=record,File=new Attachment{Id=state.Id,Name=state.Name,Size=state.Size,Modified=state.Modified,Sha256=state.Sha256,RelativePath=state.RelativePath}};AddReceived(item);}

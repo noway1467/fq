@@ -224,7 +224,7 @@ namespace FeiqLight.Tests
                 var records = new List<ChatRecord>();
                 for (int i = 0; i < names.Length; i++)
                 {
-                    var record = new ChatRecord { PeerId = i == 5 || i == 6 ? second.Id : first.Id, Packet = 301 + i, Sender = "批量记录", Time = DateTime.Now.AddMinutes(-i), Text = names[i], Outgoing = i == 4, HasAttachments = true, Transfers = new[] { new FileTransferState { Id = 0, Name = names[i], Size = 4096, Modified = 1, Status = states[i] } } };
+                    var record = new ChatRecord { PeerId = i == 5 || i == 6 ? second.Id : first.Id, Packet = 301 + i, Sender = "批量记录", Time = DateTime.Now.AddMinutes(-i), Text = names[i], Outgoing = i == 4, HasAttachments = true, Transfers = new[] { new FileTransferState { Id = 0, Name = names[i], Size = 4096, Modified = 1, Sha256 = new string('a', 64), Status = states[i] } } };
                     records.Add(record); store.Append(record); main.TrackTransfer(record);
                 }
                 // 保持调度器处于已有接收中，只核验菜单写入了哪些任务，避免不存在的发送方影响断言。
@@ -236,13 +236,13 @@ namespace FeiqLight.Tests
                 RightClickTransfer(list, TransferIndex(list, 301, 0)); ContextMenuStrip menu = Field<ContextMenuStrip>(window, "menu");
                 menu.Items.Cast<ToolStripItem>().Single(item => item.Text == "继续当前列表中的接收").PerformClick(); menu.Close();
                 Check(records[0].Transfers[0].Status == "排队中" && records.Skip(1).Select(record => record.Transfers[0].Status).SequenceEqual(states.Skip(1)), "继续改变了搜索、状态、来源外任务或发送任务");
-                Check(store.IncomingAttachments(first.Id, 301).Single().Transfers[0].Status == "排队中", "继续当前列表没有持久化排队状态");
+                Pump(() => store.IncomingAttachments(first.Id, 301).Single().Transfers[0].Status == "排队中", "继续当前列表没有持久化排队状态");
                 Field<RoundedButton[]>(window, "filters")[1].PerformClick();
                 Check(list.Items.Count == 2 && list.Items.Cast<object>().All(item => new long[] { 301, 303 }.Contains(Field<ChatRecord>(item, "Record").Packet)), "批量暂停夹具没有形成进行中交集");
                 RightClickTransfer(list, TransferIndex(list, 301, 0)); menu.Items.Cast<ToolStripItem>().Single(item => item.Text == "暂停当前列表中的接收").PerformClick(); menu.Close();
                 Check(records[0].Transfers[0].Status == "已暂停" && records[2].Transfers[0].Status == "已暂停", "暂停没有处理当前列表接收");
                 foreach (int index in new[] { 1, 3, 4, 5, 6, 7 }) Check(records[index].Transfers[0].Status == states[index], "暂停越过当前列表或终态边界：" + names[index]);
-                Check(store.IncomingAttachments(first.Id, 303).Single().Transfers[0].Status == "已暂停", "暂停当前列表没有持久化状态");
+                Pump(() => store.IncomingAttachments(first.Id, 303).Single().Transfers[0].Status == "已暂停", "暂停当前列表没有持久化状态");
                 window.Close(); main.ExitApplication();
             }
         }

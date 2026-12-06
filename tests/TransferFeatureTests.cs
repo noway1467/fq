@@ -784,7 +784,7 @@ namespace FeiqLight.Tests
                     Field<ToggleSwitch>(guest,"upload").Checked=true;setItems.Invoke(picker,new object[]{new[]{"192.0.2.91"}});Field<Button>(guest,"start").PerformClick();
                     GuestTransfer session=Field<GuestTransfer>(guest,"session");Check(session!=null&&picker.Text=="127.0.0.1","开启前未刷新失效IP");
                     string id=(string)Data(Json(session,"/api/prepare",new{name="received.txt",size=0}))["id"];Check(Json(session,"/api/finish?id="+id,new{}).Code==200,"窗口接收文件失败");
-                    setItems.Invoke(picker,new object[]{new[]{"192.0.2.92"}});guest.Stop();Check(picker.Text=="127.0.0.1","停止时未刷新局域网地址");
+                    setItems.Invoke(picker,new object[]{new[]{"192.0.2.92"}});guest.Stop();Pump(()=>Field<GuestTransfer>(guest,"session")==null,"停止后访客会话未完成清理");Check(picker.Text=="127.0.0.1","停止时未刷新局域网地址");
                     Check(Field<Button>(guest,"openTasks").Visible,"停止后隐藏了查看已接收入口");PumpFor(100);Check(main.TransferRecords.Any(r=>r.PeerId=="browser-guests"),"完成回调未保存访客任务");
                     Field<Button>(guest,"openTasks").PerformClick();Application.DoEvents();Check(Field<TransferWindow>(main,"transferWindow").Visible,"结束后的查看已接收按钮不能打开任务页");
                     SaveSnapshot(guest,"guest-stopped-received-light");guest.Close();main.ExitApplication();
