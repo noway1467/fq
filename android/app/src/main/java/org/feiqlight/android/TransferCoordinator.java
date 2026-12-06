@@ -403,6 +403,11 @@ final class TransferCoordinator {
             service.showError("文件服务已停止，请重新连接");
             return false;
         }
+        if (preparation != null && !service.preparations.recovery.ready(preparation)) {
+            return service.preparations.enqueue(
+                    () -> transferJob(job, cleanup, completion, cancellation, allowQueue, preparation),
+                    cleanup, preparation);
+        }
         if (!service.busy.compareAndSet(false, true)) {
             // 输入法授权需及时释放，删除/清理也不能延后影响后来收到的文件。
             if (!allowQueue) {
@@ -424,6 +429,7 @@ final class TransferCoordinator {
         service.diagnostics.record(Diagnostics.Event.TaskStarted);
         service.changed();
         if (preparation != null) {
+            if (preparation.trusted) task.requireTrustedPeer();
             preparation.task = task;
             if (preparation.canceled) task.close();
         }
@@ -448,31 +454,50 @@ final class TransferCoordinator {
         try {
             service.transferWorker.execute(() -> {
                 String result = completion;
+                boolean deferred = false;
                 try {
                     ChatService.checkTransfer(task);
                     if (preparation != null) service.preparations.validate(preparation);
+                    if (preparation != null) service.preparations.recovery.begin(preparation);
                     job.run(task);
                     service.diagnostics.record(Diagnostics.Event.TaskCompleted);
                 } catch (Exception error) {
-                    result = completion.isEmpty() && cancellation.isEmpty()
-                            ? ""
-                            : task.isCancelled() ? cancellation : "文件任务失败：" + error.getMessage();
-                    service.diagnostics.record(task.isCancelled()
-                            ? Diagnostics.Event.TaskCancelled
-                            : Diagnostics.Event.TaskFailed);
-                    service.fail(error);
+                    deferred = service.preparations.recovery.defer(preparation, error);
+                    if (deferred) {
+                        result = preparation.state;
+                    } else {
+                        result = completion.isEmpty() && cancellation.isEmpty()
+                                ? ""
+                                : task.isCancelled() ? cancellation : "文件任务失败：" + error.getMessage();
+                        service.diagnostics.record(task.isCancelled()
+                                ? Diagnostics.Event.TaskCancelled
+                                : Diagnostics.Event.TaskFailed);
+                        service.fail(error);
+                    }
                 } finally {
-                    cleanup.run();
+                    if (!deferred) cleanup.run();
                     if (service.transferCleanup == cleanup) service.transferCleanup = null;
+                    if (preparation != null) preparation.task = null;
                     String outcome = result;
+                    boolean resume = deferred;
                     service.transferOutcome = outcome;
                     service.transfer = null;
                     service.busy.set(false);
                     service.main.post(() -> {
+                        // 新任务可能抢先占用空槽；旧批次仍要回队，但不能覆盖新任务的进度。
+                        if (resume) {
+                            if (preparation.canceled || service.stopped || service.disconnecting
+                                    || service.node != preparation.node) cleanup.run();
+                            else service.preparations.enqueue(
+                                    () -> transferJob(job, cleanup, completion, cancellation, allowQueue, preparation),
+                                    cleanup, preparation);
+                        }
                         if (!service.stopped && service.transferEpoch.get() == epoch) {
                             service.transferStatus = outcome;
                             service.changed();
                             if (!service.preparations.startNext()) service.drainReceives();
+                        } else if (resume && !service.stopped && !service.disconnecting) {
+                            service.preparations.startNext();
                         }
                     });
                 }

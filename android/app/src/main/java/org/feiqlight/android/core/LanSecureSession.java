@@ -456,7 +456,8 @@ final class LanSecureSession {
         if(transfer!=null)transfer.attach(raw);
         raw.getOutputStream().write(new byte[]{'F','Q','2','\n'});
         try(SSLSocket tls=authenticatedClient(raw,peer.fingerprint)){
-            Protocol.Packet remote=authenticateSecureClient(tls,peer.deviceId,peer.fingerprint,peer.name);
+            Protocol.Packet remote = authenticateSecureClient(
+                    tls, peer.deviceId, peer.fingerprint, peer.name, false, transfer != null && transfer.requireTrust);
             SecureIdentity.writeText(tls.getOutputStream(),"V\n"+node.port);
             SecureIdentity.writeFrame(tls.getOutputStream(),secureHello());
             if(!"OK".equals(SecureIdentity.readText(tls.getInputStream(),16)))throw new IOException("身份验证未完成");

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -24,12 +25,27 @@ internal static class ReverseInterop
         }
     }
     private static readonly byte[] DeltaFrame={70,81,70,49,0,0,0,0,1,2,255,4,1,144,1,44,0,0};
+    private static readonly byte[] ClipboardPng = Convert.FromBase64String(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aJwAAAABJRU5ErkJggg==");
     public static int Main(string[] args)
     {
         Console.OutputEncoding=Encoding.UTF8;
         try{
             string root=args[0];int port=Int32.Parse(args[1]);Directory.CreateDirectory(root);
             using(LanService node=new LanService(new AppSettings{DeviceId="11111111111111111111111111111111",Nickname="Windows"},port,true,"windows")){
+                var clipboardText = new ConcurrentQueue<string>();
+                var clipboardImages = new ConcurrentQueue<byte[]>();
+                node.Settings.AllowLanClipboardPush = true;
+                node.ReceiveClipboard = (sender, text, authorized) => {
+                    if (!authorized()) return "REJECTED";
+                    clipboardText.Enqueue(text);
+                    return "OK";
+                };
+                node.ReceiveClipboardImage = (sender, png, authorized) => {
+                    if (!authorized()) return "REJECTED";
+                    clipboardImages.Enqueue(png);
+                    return "OK";
+                };
                 node.ConfigureSecurity(Path.Combine(root,"win-security"),(name,code)=>true);node.Start();
                 Action<ToolsHttp.Request,ToolsHttp.Response> handler=(request,response)=>{if(!node.Security.IsTrustedFingerprint(request.Fingerprint))throw new Exception("未认证请求");response.Bytes(request.Path=="/api/screen"?DeltaFrame:request.Method=="POST"?request.Body:Encoding.UTF8.GetBytes(new string('w',131077)),request.Path=="/api/screen"?"application/octet-stream":"text/plain");};
                 using(ToolsHttp share=new ToolsHttp(port+1,true,handler,node.Security))using(ToolsHttp remote=new ToolsHttp(port+2,true,handler,node.Security)){
@@ -38,6 +54,9 @@ internal static class ReverseInterop
                     Wait(()=>node.Peers.Any(p=>p.DeviceId=="22222222222222222222222222222222"));Peer peer=node.Peers.First(p=>p.DeviceId=="22222222222222222222222222222222");node.VerifyPeer(peer);
                     Action<TcpClient,IPEndPoint> original=node.PeerConnector;node.PeerConnector=(client,target)=>{throw new SocketException((int)SocketError.ConnectionRefused);};
                     node.VerifyPeer(peer);
+                    if (node.PushClipboard(peer, "Windows 回连剪贴板 中文 English 😀") != "OK" ||
+                        node.PushClipboardImage(peer, ClipboardPng) != "OK")
+                        throw new Exception("Windows 反向文字或图片剪贴板失败");
                     foreach(int targetPort in new[]{javaPort+1,javaPort+2})using(ToolsGateway gateway=new ToolsGateway(node.Security,peer,targetPort,true,node)){
                         Uri uri=new Uri(gateway.Url);string redirect=Call(uri.Port,uri.PathAndQuery,"");string cookie=redirect.Split(new[]{"\r\n"},StringSplitOptions.None).First(s=>s.StartsWith("Set-Cookie: ")).Substring(12).Split(';')[0];
                         if(!Call(uri.Port,"/",cookie).EndsWith(new string('j',131077),StringComparison.Ordinal))throw new Exception("Windows -> Java 共享/画面不完整");
@@ -48,6 +67,14 @@ internal static class ReverseInterop
                     }
                     Console.WriteLine("PASS Windows -> Java: 回连身份核验、共享/远控双端口、多段正文、UTF-8 POST、FQF1二进制和剪贴板正文");node.PeerConnector=original;
                     File.WriteAllText(Path.Combine(root,"windows-done"),"done");Wait(()=>File.Exists(Path.Combine(root,"java-done")));
+                    string receivedText;
+                    byte[] receivedImage;
+                    if (clipboardText.Count != 1 || !clipboardText.TryDequeue(out receivedText) ||
+                        receivedText != "Android 回连剪贴板 中文 English 😀" ||
+                        clipboardImages.Count != 1 || !clipboardImages.TryDequeue(out receivedImage) ||
+                        !receivedImage.SequenceEqual(ClipboardPng))
+                        throw new Exception("Android 反向剪贴板内容不符或重复提交");
+                    Console.WriteLine("PASS Android -> Windows: 单向阻断下文字与图片剪贴板各提交一次且内容一致");
                 }
             }
             return 0;

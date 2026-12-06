@@ -519,12 +519,14 @@ namespace FeiqLight
             if(deviceId==null||fingerprint==null)throw new IOException("对方版本过旧，不支持加密通信，请升级至 0.8 及以上版本。");
             if(Security==null)throw new IOException("本机加密身份未就绪，请重新连接。");
         }
-        public void VerifyPeer(Peer peer,CancellationToken cancellation = default(CancellationToken)){
+        public void VerifyPeer(Peer peer, CancellationToken cancellation = default(CancellationToken),
+            bool requireTrust = false) {
             RequireSecurePeer(peer.DeviceId,peer.Fingerprint);
             using(TcpClient client=SecurePeerConnect(peer,cancellation))
             using(cancellation.Register(()=>client.Close()))try{
                 using(SslStream stream=Security.Client(client,peer.Fingerprint)){
-                    Packet remote=AuthenticateSecureClient(stream,peer.DeviceId,peer.Fingerprint,peer.DisplayName);
+                    Packet remote = AuthenticateSecureClient(
+                        stream, peer.DeviceId, peer.Fingerprint, peer.DisplayName, false, requireTrust);
                     SecureIdentity.WriteText(stream,"V\n"+Port);
                     SecureIdentity.WriteFrame(stream,SecureHello());
                     if(SecureIdentity.ReadText(stream,16)!="OK")throw new IOException("身份验证未完成。");

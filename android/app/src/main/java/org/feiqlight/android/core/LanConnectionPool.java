@@ -262,6 +262,7 @@ final class LanConnectionPool {
             boolean control) throws IOException {
         Socket direct = new Socket(Proxy.NO_PROXY);
         LanNode.ReverseRequest request = null;
+        int epoch = node.transportEpoch();
         String ticket = UUID.randomUUID().toString().replace("-", "");
         AtomicReference<Socket> connecting = new AtomicReference<>(direct);
         LanNode.ConnectionClass kind = control
@@ -371,12 +372,12 @@ final class LanConnectionPool {
                 throw new IOException("连接已取消", interrupted);
             }
             synchronized (node.gate) {
-                if (cancellation.isCancelled()
-                        || request.client == null
-                        || node.closed
-                        || !node.security.isTrusted(request.deviceId, request.fingerprint)) {
-                    throw new IOException("连接已取消或设备信任已撤销");
+                if (epoch != node.transportEpoch) throw new IOException("网络已切换，连接已中断");
+                if (cancellation.isCancelled() || node.closed) throw new IOException("连接已取消");
+                if (!node.security.isTrusted(request.deviceId, request.fingerprint)) {
+                    throw new SecureIdentity.TrustException("设备信任已撤销");
                 }
+                if (request.client == null) throw new IOException("对方未建立回连，请等待设备重新上线");
                 node.connectionFingerprints.put(request.client, peer.fingerprint);
             }
             request.client.setSoTimeout(45000);

@@ -8,7 +8,6 @@ import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CancellationException;
-import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
@@ -138,22 +137,21 @@ public final class LanClipboard {
             throws IOException {
         byte[] bytes = encode(text);
         if (!node.isPeerTrusted(peer)) throw new IOException("请先与此设备完成配对");
-        Socket raw = node.secureConnect(peer.endpoint);
-        try (SSLSocket socket = node.sessions.authenticatedClient(raw, peer.fingerprint)) {
-            node.sessions.authenticateSecureClient(
-                    socket, peer.deviceId, peer.fingerprint, peer.name, true, true);
-            if (!current.getAsBoolean()) throw new CancellationException();
-            SecureIdentity.writeText(socket.getOutputStream(), "C\n" + node.port);
-            SecureIdentity.writeFrame(socket.getOutputStream(), bytes);
-            socket.setSoTimeout(6000);
-            try {
-                return SecureIdentity.readText(socket.getInputStream(), 32);
-            } catch (EOFException unsupported) {
-                throw new IOException("对方版本不支持剪贴板同步，请更新对方飞Q", unsupported);
+        try (Connection connection = new Connection(node, peer, current)) {
+            Socket raw = connection.open();
+            try (SSLSocket socket = node.sessions.authenticatedClient(raw, peer.fingerprint)) {
+                node.sessions.authenticateSecureClient(
+                        socket, peer.deviceId, peer.fingerprint, peer.name, true, true);
+                connection.check();
+                SecureIdentity.writeText(socket.getOutputStream(), "C\n" + node.port);
+                SecureIdentity.writeFrame(socket.getOutputStream(), bytes);
+                socket.setSoTimeout(6000);
+                try {
+                    return SecureIdentity.readText(socket.getInputStream(), 32);
+                } catch (EOFException unsupported) {
+                    throw new IOException("对方版本不支持剪贴板同步，请更新对方飞Q", unsupported);
+                }
             }
-        } finally {
-            LanNode.closeSocket(raw);
-            node.releaseConnection(raw);
         }
     }
 
@@ -162,16 +160,8 @@ public final class LanClipboard {
             throws IOException {
         image(png);
         if (!node.isPeerTrusted(peer)) throw new IOException("请先与此设备完成配对");
-        Socket raw = node.secureConnect(peer.endpoint);
-        ScheduledFuture<?> cancellation = null;
-        try {
-            cancellation = node.timer.scheduleAtFixedRate(
-                    () -> {
-                        if (!current.getAsBoolean()) LanNode.closeSocket(raw);
-                    },
-                    0,
-                    50,
-                    TimeUnit.MILLISECONDS);
+        try (Connection connection = new Connection(node, peer, current)) {
+            Socket raw = connection.open();
             try (SSLSocket socket = node.sessions.authenticatedClient(raw, peer.fingerprint)) {
                 Protocol.Packet remote = node.sessions.authenticateSecureClient(
                         socket, peer.deviceId, peer.fingerprint, peer.name, true, true);
@@ -181,25 +171,67 @@ public final class LanClipboard {
                 if (!node.moveConnection(raw, LanNode.ConnectionClass.DATA)) {
                     throw new LanNode.ConnectionCapacityException();
                 }
-                if (!current.getAsBoolean()) throw new CancellationException();
+                connection.check();
                 socket.setSoTimeout(15000);
                 SecureIdentity.writeText(socket.getOutputStream(), "I\n" + node.port);
                 String result = SecureIdentity.readText(socket.getInputStream(), 32);
                 if (!"READY".equals(result)) return result;
-                if (!current.getAsBoolean()) throw new CancellationException();
+                connection.check();
                 SecureIdentity.writeFrame(socket.getOutputStream(), png, MAX_IMAGE_BYTES);
-                if (!current.getAsBoolean()) throw new CancellationException();
+                connection.check();
                 SecureIdentity.writeText(socket.getOutputStream(), "APPLY");
                 return SecureIdentity.readText(socket.getInputStream(), 32);
             }
         } catch (EOFException unsupported) {
             throw new IOException("对方版本不支持剪贴板同步，请更新对方飞Q", unsupported);
-        } catch (RejectedExecutionException stopped) {
-            throw new CancellationException();
-        } finally {
-            if (cancellation != null) cancellation.cancel(false);
-            LanNode.closeSocket(raw);
-            node.releaseConnection(raw);
+        }
+    }
+
+    /** 建连方向可回退，剪贴板正文只在一次认证成功的连接上提交。 */
+    private static final class Connection implements AutoCloseable {
+        private final LanNode node;
+        private final LanNode.Peer peer;
+        private final BooleanSupplier current;
+        private final int epoch;
+        private final LanNode.ConnectCancellation cancellation = new LanNode.ConnectCancellation();
+        private final ScheduledFuture<?> monitor;
+        private volatile Socket socket;
+
+        Connection(LanNode node, LanNode.Peer peer, BooleanSupplier current) {
+            this.node = node;
+            this.peer = peer;
+            this.current = current;
+            epoch = node.transportEpoch();
+            check();
+            monitor = node.timer.scheduleAtFixedRate(() -> {
+                if (!valid()) {
+                    cancellation.close();
+                    LanNode.closeSocket(socket);
+                }
+            }, 0, 50, TimeUnit.MILLISECONDS);
+        }
+
+        private boolean valid() {
+            return !node.closed && epoch == node.transportEpoch() && current.getAsBoolean()
+                    && node.isPeerTrusted(peer);
+        }
+
+        void check() {
+            if (!valid()) throw new CancellationException();
+        }
+
+        Socket open() throws IOException {
+            socket = node.connectPeer(peer, peer.endpoint.getPort(), cancellation, true);
+            check();
+            socket.getOutputStream().write(new byte[] {'F', 'Q', '2', '\n'});
+            return socket;
+        }
+
+        @Override public void close() {
+            monitor.cancel(false);
+            cancellation.close();
+            LanNode.closeSocket(socket);
+            if (socket != null) node.releaseConnection(socket);
         }
     }
 }

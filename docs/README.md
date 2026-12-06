@@ -1,6 +1,6 @@
 # 飞Q项目文档
 
-本次整理：2026-12-06，已核对 0.9.9 同版修订的连接清理、整批取消、侧栏主题与更新检测边界。当前版本以 [Windows](../src/AssemblyInfo.cs) / [Android](../android/app/build.gradle) 为准，版本变化见 [变更记录](变更记录.md)；安装包与设备验收状态按实际交付记录核对。
+本次整理：2026-12-06，补齐 0.9.10 切网待发恢复与剪贴板回连入口。当前版本以 [Windows](../src/AssemblyInfo.cs) / [Android](../android/app/build.gradle) 为准，版本变化见 [变更记录](变更记录.md)；安装包与设备验收状态按实际交付记录核对。
 
 ## 阅读入口
 
@@ -31,6 +31,8 @@
 | 共享与远控 | [ToolsService.cs](../src/ToolsService.cs)、[ToolsGateway.cs](../src/ToolsGateway.cs)、[RemoteDesktop.cs](../src/RemoteDesktop.cs) | [SharedFiles.java](../android/app/src/main/java/org/feiqlight/android/SharedFiles.java)、[PhoneRemoteService.java](../android/app/src/main/java/org/feiqlight/android/PhoneRemoteService.java)、[app.js](../assets/tools/app.js) |
 
 拆分后的职责入口：
+
+未提交文件的等待恢复：[ChatForm.SendRecovery.cs](../src/ChatForm.SendRecovery.cs) 与 [SendPreparationRecovery.java](../android/app/src/main/java/org/feiqlight/android/SendPreparationRecovery.java)；复用原队列和取消状态。Android 剪贴板的认证回连入口为 [LanClipboard.java](../android/app/src/main/java/org/feiqlight/android/core/LanClipboard.java)。
 
 | 职责 | Windows | Android |
 | --- | --- | --- |

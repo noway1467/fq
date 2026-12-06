@@ -116,7 +116,9 @@ namespace FeiqLight
 
         internal async void TriggerAutoRetry()
         {
-            if (exiting || !started || !network.Settings.AutoRetryTransfers || !network.NetworkAvailable) return;
+            if (exiting || !started) return;
+            foreach (ChatForm chat in chats.Values.ToArray()) chat.ResumeSendPreparations();
+            if (!network.Settings.AutoRetryTransfers || !network.NetworkAvailable) return;
             if (autoRetryScanning)
             {
                 autoRetryAgain = true;
@@ -225,6 +227,13 @@ namespace FeiqLight
                     TriggerAutoRetry();
                 }
             }
+        }
+
+        internal string PreparationRecoveryToken(string peerId)
+        {
+            long generation;
+            peerOnlineGeneration.TryGetValue(peerId, out generation);
+            return network.TransportEpoch + ":" + networkRecoveryEpoch + ":" + generation;
         }
 
         private async Task RetryAutomatically(Peer peer, ChatRecord record, int epoch, long recovery)

@@ -353,7 +353,7 @@ namespace FeiqLight
             if(longText&&expanded.Count>=limit)throw new IOException("超长正文需要一个 TXT 附件位置，请最多选择 "+(limit-1)+" 个文件。");
             CheckOfferCapacity(expanded.Count+(longText?1:0),null);
             CheckSendTarget(epoch,peer.DeviceId,peer.Fingerprint,requireTrust);
-            VerifyPeer(peer,cancellation);
+            VerifyPeer(peer, cancellation, requireTrust);
             List<ChatRecord> records=new List<ChatRecord>();
             for(int offset=0;offset<expanded.Count;){
                 TimeSpan deadline=clock.Elapsed+TimeSpan.FromSeconds(30);

@@ -125,6 +125,7 @@ namespace FeiqLight
         internal TcpClient ConnectPeer(Peer peer,int port,CancellationToken cancellation = default(CancellationToken),bool control=false)
         {
             cancellation.ThrowIfCancellationRequested();
+            int epoch = TransportEpoch;
             TcpClient direct=new TcpClient(AddressFamily.InterNetwork);ReverseRequest request=null;string ticket=Guid.NewGuid().ToString("N");
             lock(gate){if(!RegisterConnection(direct,control?ConnectionClass.Control:ConnectionClass.Tool)){direct.Close();if(disposed)throw new ObjectDisposedException("LanService");throw new ConnectionCapacityException();}
                 RegisterConnectionFingerprint(direct,peer.Fingerprint);
@@ -167,7 +168,14 @@ namespace FeiqLight
                 if(request==null)throw new IOException("无法连接对方。",failure);
                 if(!request.Ready.Wait(8000))throw new IOException("无法连接对方，请确认双方已升级并允许局域网连接。",failure);
                 cancellation.ThrowIfCancellationRequested();
-                lock(gate){if(request.Client==null||disposed||!Security.IsTrusted(request.DeviceId,request.Fingerprint))throw new IOException("连接已取消或设备信任已撤销。");}
+                lock (gate)
+                {
+                    if (epoch != transportEpoch) throw new IOException("网络已切换，连接已中断。");
+                    if (disposed) throw new IOException("连接已取消。");
+                    if (!Security.IsTrusted(request.DeviceId, request.Fingerprint))
+                        throw new SecureIdentity.TrustException("设备信任已撤销。");
+                    if (request.Client == null) throw new IOException("对方未建立回连，请等待设备重新上线。");
+                }
                 request.Client.ReceiveTimeout=45000;request.Client.SendTimeout=15000;return request.Client;
             }catch{direct.Close();ReleaseConnection(direct);lock(gate)if(request!=null&&request.Client!=null){request.Client.Close();ReleaseConnection(request.Client);}throw;}
             finally{registration.Dispose();lock(gate)reverseRequests.Remove(ticket);}

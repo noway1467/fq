@@ -14,6 +14,10 @@ namespace FeiqLight
             internal Peer Target;
             internal int Epoch, Submitted, Total;
             internal bool WasTrusted, FromEditor, WorkFinished, Abandoned, DetachedDraft;
+            internal bool Waiting, Verifying;
+            internal int Attempts;
+            internal string AttemptToken;
+            internal DateTime NextAttempt;
             internal string Text, Title, BadgeName;
             internal string PreparationStatus;
             internal string DraftId;
@@ -104,7 +108,7 @@ namespace FeiqLight
                 string status = "本地准备中 · 尚未发送";
                 if (entry != sendQueue.Peek()) status = "已排队 · 尚未发送";
                 else if (entry.Submitted > 0) status = "已提交 " + entry.Submitted + " / " + entry.Total + " 个文件，继续准备";
-                if(entry==activeSend&&entry.PreparationStatus!=null)status=entry.PreparationStatus;
+                if (entry == sendQueue.Peek() && entry.PreparationStatus != null) status = entry.PreparationStatus;
                 rows.Add(new BubbleHistory.Preparation { Name = entry.BadgeName, Title = entry.Title, Status = status, Cancel = () => CancelPreparingSend(entry) });
             }
             if(!showingArchive)foreach(QueuedSend failed in failedPreparations.ToArray())rows.Add(new BubbleHistory.Preparation{
@@ -147,6 +151,13 @@ namespace FeiqLight
         {
             network.CheckSendTarget(request.Epoch, request.Target.DeviceId, request.Target.Fingerprint, request.WasTrusted);
             request.Cancellation.Token.ThrowIfCancellationRequested();
+            if (CanRecoverPreparation(request))
+            {
+                request.Verifying = true;
+                network.VerifyPeer(request.Target, request.Cancellation.Token, true);
+                request.Verifying = false;
+                network.CheckSendTarget(request.Epoch, request.Target.DeviceId, request.Target.Fingerprint, true);
+            }
             if (request.Retry != null)
             {
                 network.RetryMessage(request.Target, request.Retry, request.Epoch, request.WasTrusted,request.Cancellation.Token,new UiProgress(main,value=>{
@@ -168,7 +179,18 @@ namespace FeiqLight
         private void StartNextSend()
         {
             if (activeSend != null || !HasPreparingSends) return;
-            QueuedSend request = sendQueue.Peek(); activeSend = request;
+            QueuedSend request = sendQueue.Peek();
+            if (!PreparationReady(request)) return;
+            activeSend = request;
+            request.WorkFinished = false;
+            if (request.Waiting && !network.Settings.AutoRetryTransfers)
+            {
+                FinishSend(request, new IOException("自动重试已关闭，配文和附件已保留。"));
+                return;
+            }
+            request.Waiting = false;
+            request.Verifying = false;
+            request.Attempts++;
             sendButton.Enabled = !textSending;
             Task.Run(() => {
                 Exception error = null;
@@ -182,6 +204,13 @@ namespace FeiqLight
         {
             if (IsDisposed || Disposing) return;
             bool canceled = request.Cancellation.IsCancellationRequested;
+            if (!canceled && DeferPreparation(request, error))
+            {
+                activeSend = null;
+                UpdatePreparations(false);
+                main.ScheduleAutoRetry();
+                return;
+            }
             if (error == null && !canceled)
             {
                 try

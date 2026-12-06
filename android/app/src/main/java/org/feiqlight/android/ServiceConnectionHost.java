@@ -100,8 +100,7 @@ final class ServiceConnectionHost {
                             service.shizukuClipboard.suspend();
                             service.screenshotSync.suspend();
                             service.receives.networkReset();
-                            service.cancelQueuedTransfers();
-                            service.preparations.cancelActive();
+                            service.preparations.networkReset();
                             service.guestHost.stopGuest();
                             service.guestHost.closeSharing();
                         }
