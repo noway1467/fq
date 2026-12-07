@@ -202,7 +202,9 @@ final class SharedFiles implements AutoCloseable {
         if(request.path.equals("/file")){file(request,response,authorize(request));return;}
         if(request.path.equals("/favicon.ico")||request.path.startsWith("/native/")){response.bytes(204,"image/x-icon",new byte[0],"");return;}
         String asset=request.path.equals("/")?"index.html":request.path.substring(1);
-        if(!asset.equals("index.html")&&!asset.equals("app.js")&&!asset.equals("app.css"))throw new ToolsHttp.Failure(404,"没有此页面");
+        if (!asset.equals("index.html") && !asset.equals("app.js") &&
+                !asset.equals("terminal.js") && !asset.equals("app.css"))
+            throw new ToolsHttp.Failure(404, "没有此页面");
         try(InputStream input=context.getAssets().open(asset);ByteArrayOutputStream output=new ByteArrayOutputStream()) {
             byte[] buffer=new byte[8192];int count;while((count=input.read(buffer))!=-1)output.write(buffer,0,count);
             response.bytes(200,asset.endsWith(".js")?"application/javascript; charset=utf-8":asset.endsWith(".css")?"text/css; charset=utf-8":"text/html; charset=utf-8",output.toByteArray(),"");

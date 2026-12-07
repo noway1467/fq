@@ -401,6 +401,30 @@ public final class FileFeaturesTest {
         assertEquals(saved,new ReceivedStorage(c).existingSaved(file));assertEquals(saved,storage.save(file,"报告.txt",new LanNode.Transfer()));assertEquals(2,docs.files.size());
         storage.useDefault();assertNull(storage.tree());assertEquals(saved,storage.existingSaved(file));assertEquals(saved,storage.save(file,"报告.txt",new LanNode.Transfer()));
     }
+    @Test public void outgoingFolderChildrenUseOnlyMatchingPersistedReadGrant() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        Docs docs = provider(context);
+        String id = docs.createDocument("root", "text/plain", "原文件.txt");
+        Uri child = DocumentsContract.buildDocumentUriUsingTree(TREE, id);
+        LanNode.Message message = new LanNode.Message();
+        message.localPaths.add("uri:" + child);
+        message.files.add(new Protocol.Attachment(0, "原文件.txt", 0, 0));
+        ReceivedStorage storage = new ReceivedStorage(context);
+        assertNull(storage.outgoingUri(message, 0));
+        context.getContentResolver().takePersistableUriPermission(TREE, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        assertEquals(child, storage.outgoingUri(message, 0));
+        try (InputStream input = context.getContentResolver().openInputStream(storage.outgoingUri(message, 0))) {
+            assertNotNull(input);
+        }
+        message.localPaths.set(0, "uri:" + DocumentsContract.buildDocumentUriUsingTree(
+                DocumentsContract.buildTreeDocumentUri(TREE.getAuthority(), "other"), id));
+        assertNull(storage.outgoingUri(message, 0));
+        message.localPaths.set(0, "uri:" + child.buildUpon().authority("other.documents").build());
+        assertNull(storage.outgoingUri(message, 0));
+        message.localPaths.set(0, "uri:" + child);
+        context.getContentResolver().releasePersistableUriPermission(TREE, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        assertNull(storage.outgoingUri(message, 0));
+    }
     @Test public void revokedPermissionAndFailedWriteKeepPrivateCopy()throws Exception {
         Context c=RuntimeEnvironment.getApplication();Docs docs=provider(c);ReceivedStorage storage=new ReceivedStorage(c);storage.choose(TREE,FLAGS);File file=receivedSource(c,"保留完整文件");
         fails(()->storage.choose(TREE,Intent.FLAG_GRANT_READ_URI_PERMISSION)); assertEquals(TREE,storage.tree());

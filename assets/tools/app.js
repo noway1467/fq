@@ -5,8 +5,38 @@
   const queryParams = new URLSearchParams(location.search);
   const gatewayAccess = queryParams.get('gateway') || queryParams.get('access') || '';
   let token = '', generation = 0, frameTimer = 0, drag = false, frameFailures = 0;
-  let lastSeq = 0, chordSupported = false, actionNoticeUntil = 0;
+  let lastSeq = 0, chordSupported = false, muteSupported = false, terminalSupported = false, actionNoticeUntil = 0;
+  let frameCycle = 0;
   const modifiers = new Set();
+  const rail = window.createFeiqRail({
+    sendChord,
+    mute: done => input({type: 'key', key: 'mute'}, done),
+    notice: () => {
+      status('已切换电脑静音');
+      actionNoticeUntil = Date.now() + 2000;
+    }
+  });
+  const terminal = window.createFeiqTerminal({
+    connected: () => Boolean(token) && mode === 'remote',
+    supported: () => terminalSupported,
+    request: (path, data, timeout, abort) => request(path, data, timeout, token, abort),
+    recover: () => recoverRemoteSession(generation),
+    suspendScreen: () => {
+      frameCycle++;
+      clearTimeout(frameTimer);
+      if (frameAbort) frameAbort.abort();
+      document.body.classList.remove('rail-drawer-open', 'controls-hidden');
+      $('restore-panel').hidden = true;
+      $('remote-text').blur();
+      rail.sync();
+    },
+    resumeScreen: () => {
+      frameCycle++;
+      clearTimeout(frameTimer);
+      lastSeq = 0;
+      if (token && mode === 'remote') frames(generation);
+    }
+  });
   Object.defineProperties($('screen'), {naturalWidth:{get(){return this.width;}}, naturalHeight:{get(){return this.height;}}});
   let frameAbort=null;
   let display = 0, displayVersion = 0, zoomLevel = 0;
@@ -91,7 +121,11 @@
   const status = (text, error = false) => {
     const activeRemote=mode==='remote'&&Boolean(token);
     $('status').textContent=text;$('status').hidden=!text||activeRemote;$('status').classList.toggle('error',error);
-    if(mode==='remote'){$('remote-error').textContent=text;$('remote-error').hidden=!text||!activeRemote;}
+    if (mode === 'remote') {
+      $('remote-error').textContent = text;
+      $('remote-error').hidden = !text || !activeRemote;
+      $('remote-error').classList.toggle('error', error);
+    }
   };
   const clamp = (n, limit) => Math.max(-limit, Math.min(limit, Math.round(n)));
   if (mode === 'remote') {
@@ -170,8 +204,18 @@
     $('type-text').disabled = false;
     $('clipboard-send').disabled = $('clipboard-read').disabled = false;
     lastSeq = 0; resetModifiers(); actionNoticeUntil = 0;
+    muteSupported = false;
+    terminalSupported = false;
+    terminal.reset();
+    $('mute-key').hidden = true; $('open-terminal').hidden = true;
+    $('rail-desktop').hidden = $('rail-taskview').hidden = $('rail-terminal').hidden = $('rail-mute').hidden = true;
     $('connect').disabled = $('reconnect').disabled = false;
-    document.body.classList.remove('remote-active','controls-hidden','typing-mode'); $('restore-panel').hidden = true; $('remote-text').blur(); $('keyboard').textContent = '键盘'; $('keyboard').setAttribute('aria-pressed','false');
+    document.body.classList.remove('remote-active', 'controls-hidden', 'typing-mode', 'rail-drawer-open');
+    rail.sync();
+    $('restore-panel').hidden = true;
+    $('remote-text').blur();
+    $('keyboard').textContent = '键盘';
+    $('keyboard').setAttribute('aria-pressed', 'false');
     zoomLevel=0; $('screen-wrap').classList.remove('zoomed','zoom-large'); $('zoom').textContent='放大';
     scale=1; fillHeight=false; screenPoints.clear(); screenDown=null; pinch=null;
     $('remote-error').hidden=true;
@@ -202,6 +246,11 @@
         phone=screens.platform==='android'; document.body.classList.toggle('phone-target',phone);$('phone-controls').hidden=!phone;$('phone-enter').hidden=!phone||!screens.imeEnter;
         chordSupported=!phone&&screens.chord===true; $('chord-controls').hidden=!chordSupported;
         document.querySelectorAll('[data-chord]').forEach(button=>button.hidden=!chordSupported);
+        muteSupported=!phone&&screens.mute===true; $('mute-key').hidden=!muteSupported;
+        terminalSupported=!phone&&screens.terminal===true; $('open-terminal').hidden=!terminalSupported;
+        $('rail-desktop').hidden=!chordSupported; $('rail-taskview').hidden=!chordSupported;
+        $('rail-terminal').hidden=!terminalSupported; $('rail-mute').hidden=!muteSupported;
+        rail.sync();
         $('clipboard-send').hidden=screens.clipboardWrite!==true; $('clipboard-read').hidden=phone||screens.clipboardRead!==true;
         $('remote-text').setAttribute('aria-label',phone?'输入到手机':'输入到电脑'); lastSeq=0;
         $('display').replaceChildren(); screens.items.forEach((item,index) => { const option = document.createElement('option'); option.value = item.id; option.textContent = '屏幕 ' + (index+1); $('display').append(option); });
@@ -473,21 +522,21 @@
     } finally { images.forEach(image=>{if(image.close)image.close();}); }
   }
   async function frames(version) {
-    if (!token || version !== generation) return;
-    const screenVersion = displayVersion;
+    if (!token || version !== generation || terminal.isOpen()) return;
+    const screenVersion = displayVersion, cycle = frameCycle;
     try {
       const blob = await request('/api/screen?display=' + display + '&delta=1&since=' + lastSeq, undefined, 8000);
-      if (!token || version !== generation) return;
+      if (!token || version !== generation || cycle !== frameCycle) return;
       if (screenVersion !== displayVersion) { frameTimer = setTimeout(() => frames(version), 0); return; }
       let legacy;
       try { legacy=await drawFrame(blob,version,screenVersion); }
       catch(error){if(version===generation&&screenVersion===displayVersion)lastSeq=0;error.retryable=true;throw error;}
-      if(!token||version!==generation)return;
+      if(!token||version!==generation||cycle!==frameCycle)return;
       frameFailures=0;recoveryAttempts=0;
       if(!recoveryNotice&&Date.now()>actionNoticeUntil)status('');
       frameTimer = setTimeout(() => frames(version), legacy ? 250 : 16);
     } catch (error) {
-      if(version!==generation)return;
+      if(version!==generation||cycle!==frameCycle)return;
       if(error.status===401){recoverRemoteSession(version);return;}
       if((error.retryable||error.status===409)&&frameFailures<6) {
         const wait=[250,500,1000,2000,4000,8000][frameFailures++];
@@ -541,6 +590,7 @@
   $('chord-send').onclick=()=>sendChord($('chord-key').value.trim().toLowerCase());
   $('chord-key').onkeydown=event=>{if(event.key==='Enter'&&!event.isComposing){event.preventDefault();$('chord-send').click();}};
   document.querySelectorAll('[data-key]').forEach(button => { button.onclick = () => {
+    if(button.dataset.key==='mute'){input({type:'key',key:'mute'},()=>{status('已切换电脑静音');actionNoticeUntil=Date.now()+2000;});return;}
     if(chordSupported&&modifiers.size) {
       const fixed={selectall:['ctrl','a'],copy:['ctrl','c'],paste:['ctrl','v'],undo:['ctrl','z'],find:['ctrl','f'],switch:['alt','tab'],ctrlenter:['ctrl','enter'],newline:['shift','enter']};
       const keys=fixed[button.dataset.key]||[button.dataset.key];sendChord(keys[keys.length-1],[...modifiers,...keys.slice(0,-1)]);
@@ -552,7 +602,11 @@
     try {
       if(read) {
         const data=await request('/api/clipboard',undefined,5000);if(version!==generation)return;
-        $('remote-text').value=data.text;document.body.classList.add('typing-mode');$('keyboard').textContent='鼠标';$('keyboard').setAttribute('aria-pressed','true');
+        $('remote-text').value = data.text;
+        document.body.classList.add('typing-mode', 'rail-drawer-open');
+        $('keyboard').textContent = '鼠标';
+        $('keyboard').setAttribute('aria-pressed', 'true');
+        rail.sync();
         status(data.empty?'对方剪贴板没有文本':'已读取到输入框，可选择并复制');
       } else {
         let text=$('remote-text').value;
@@ -674,10 +728,19 @@
   $('zoom').onclick=()=>{scale=scale>1.01?1:2;sizeScreen();};
   $('fit-screen').onclick=()=>{fillHeight=!fillHeight;scale=1;$('screen-wrap').scrollLeft=0;$('screen-wrap').scrollTop=0;sizeScreen();};
   $('keyboard').onclick = () => {
-    const typing = document.body.classList.toggle('typing-mode'); $('keyboard').setAttribute('aria-pressed',String(typing)); $('keyboard').textContent = typing ? '鼠标' : '键盘';
+    const typing = document.body.classList.toggle('typing-mode');
+    $('keyboard').setAttribute('aria-pressed', String(typing));
+    $('keyboard').textContent = typing ? '鼠标' : '键盘';
     if (typing) $('remote-text').focus(); else $('remote-text').blur();
+    rail.sync();
   };
-  $('panels').onclick = $('restore-panel').onclick = () => { const hidden = document.body.classList.toggle('controls-hidden'); $('restore-panel').hidden = !hidden; if (hidden) $('remote-text').blur(); };
+  $('panels').onclick = $('restore-panel').onclick = () => {
+    const hidden = document.body.classList.toggle('controls-hidden');
+    if (hidden) document.body.classList.remove('rail-drawer-open');
+    rail.sync();
+    $('restore-panel').hidden = !hidden;
+    if (hidden) $('remote-text').blur();
+  };
   const setLayout = stacked => { document.body.classList.toggle('layout-stacked', stacked); $('layout').textContent = stacked ? '左右布局' : '上下布局'; $('layout').setAttribute('aria-pressed', String(stacked)); };
   try { setLayout(localStorage.getItem('fq-remote-layout') === 'stacked'); } catch (_) { setLayout(false); }
   $('layout').onclick = () => { const stacked = !document.body.classList.contains('layout-stacked'); setLayout(stacked); try { localStorage.setItem('fq-remote-layout', stacked ? 'stacked' : 'side'); } catch (_) { /* 无痕或禁用存储时只保留本次布局。 */ } };
@@ -700,7 +763,8 @@
   $('fullscreen').onclick = async () => { try { if (document.fullscreenElement) await document.exitFullscreen(); else await $('remote').requestFullscreen(); } catch (_) { $('fullscreen').hidden = true; } };
   document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'remote') end('页面已切到后台，远控已断开。'); });
   document.addEventListener('keydown', event => {
-    if (!token || phone || mode !== 'remote' || event.isComposing || !['screen-wrap','touchpad'].includes(document.activeElement.id)) return;
+    if (!token || phone || terminal.isOpen() || mode !== 'remote' || event.isComposing ||
+        !['screen-wrap','touchpad'].includes(document.activeElement.id)) return;
     const keys = {Escape:'escape',Tab:'tab',Backspace:'backspace',ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down',PageUp:'pageup',PageDown:'pagedown',Home:'home',End:'end'};
     const chords = {a:'selectall',c:'copy',v:'paste',z:'undo',f:'find'};
     if(chordSupported) {

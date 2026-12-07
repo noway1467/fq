@@ -56,6 +56,23 @@ namespace FeiqLight
             finally{textSending=false;if(!IsDisposed)sendButton.Enabled=true;}
         }
         internal bool ForwardContent(string text, string[] paths) { return EnqueueSend(text, paths, false, null); }
+        private async void CancelSendMessage(ChatRecord record)
+        {
+            if (record == null || !record.Outgoing || !network.CanCancelOutgoing(peer.Id, record.Packet)) return;
+            string detail = record.HasAttachments
+                ? "将停止发送并撤销对方尚未接收的文件邀请；本机原文件会保留。"
+                : "将停止继续发送这条尚未确认送达的消息。";
+            using (var confirm = new ConfirmDialog("取消发送？", detail, "取消发送", true))
+                if (confirm.ShowDialog(main) != System.Windows.Forms.DialogResult.OK) return;
+            main.FileReceiveStatus("正在取消发送…");
+            try
+            {
+                bool canceled = await Task.Run(() => network.CancelOutgoing(peer.Id, record.Packet, record.State, true));
+                if (!main.IsDisposed && !main.Disposing)
+                    main.FileReceiveStatus(canceled ? "已取消发送。" : "此消息已发送完成或已结束，无需取消。");
+            }
+            catch (Exception error) { Error("取消发送失败", error.Message); }
+        }
         private void RetryMessage(ChatRecord previous)
         {
             if (!HasPreparingSends && previous.CanRetryManually) EnqueueSend("", previous.GetLocalFiles(), false, previous);
@@ -134,6 +151,7 @@ namespace FeiqLight
             }
             UpdatePreparations(false);
             main.FileReceiveStatus(request.Submitted > 0 ? "已取消继续准备，已提交的文件邀请保留。" : "已取消发送准备，原文件和草稿保留。");
+            StartNextSend();
         }
         private void PublishSend(QueuedSend request, ChatRecord record, int submitted, int total)
         {
@@ -208,7 +226,7 @@ namespace FeiqLight
             {
                 activeSend = null;
                 UpdatePreparations(false);
-                main.ScheduleAutoRetry();
+                StartNextSend();
                 return;
             }
             if (error == null && !canceled)
@@ -273,6 +291,11 @@ namespace FeiqLight
             UpdatePreparations(false);
         }
         private void StopSendQueue() {
+            if (preparationRetryTimer != null)
+            {
+                preparationRetryTimer.Dispose();
+                preparationRetryTimer = null;
+            }
             if(editorPreparationDraft!=null&&editorPreparationDraft.DraftId!=null)pastedImages.ExceptWith(attachments);
             foreach(QueuedSend saved in failedPreparations.Where(entry=>entry.DraftId!=null))pastedImages.ExceptWith(saved.Paths);
             failedPreparations.Clear();

@@ -2,6 +2,9 @@ package org.feiqlight.android;
 
 import android.os.SystemClock;
 import java.io.IOException;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
 import org.feiqlight.android.core.LanNode;
 import org.feiqlight.android.core.SecureIdentity;
 
@@ -18,7 +21,6 @@ final class SendPreparationRecovery {
         wake = () -> {
             scheduled = false;
             if (!service.stopped && !service.disconnecting) queue.startNext();
-            schedule();
         };
     }
 
@@ -36,12 +38,7 @@ final class SendPreparationRecovery {
                 .findFirst().orElse(null);
         boolean online = item.node.networkAvailable() && live != null;
         int epoch = item.node.transportEpoch();
-        if (epoch != item.attemptEpoch || online && !item.lastOnline) {
-            item.attemptEpoch = epoch;
-            item.attempts = 0;
-            item.nextAttempt = 0;
-        }
-        item.lastOnline = online;
+        updatePresence(item, online, epoch);
         if (!online || item.attempts >= 4 || SystemClock.elapsedRealtime() < item.nextAttempt) {
             item.waiting = true;
             item.state = item.attempts >= 4
@@ -78,10 +75,47 @@ final class SendPreparationRecovery {
     }
 
     void schedule() {
-        if (scheduled || service.stopped || service.disconnecting
-                || queue.preparing.stream().noneMatch(item -> item.waiting && !item.canceled)) return;
+        close();
+        if (service.stopped || service.disconnecting) return;
+        long now = SystemClock.elapsedRealtime(), next = Long.MAX_VALUE;
+        for (SendPreparationQueue.Preparation item : queue.preparing) {
+            if (!item.waiting || !allowed(item) || item.attempts >= 4 || item.nextAttempt <= now ||
+                    !item.node.networkAvailable()) continue;
+            boolean online = item.node.peers().stream().anyMatch(peer -> peer.online &&
+                    item.target.deviceId.equals(peer.deviceId) && item.target.fingerprint.equals(peer.fingerprint));
+            if (online) next = Math.min(next, item.nextAttempt);
+        }
+        if (next == Long.MAX_VALUE) return;
         scheduled = true;
-        service.main.postDelayed(wake, 2000);
+        service.main.postDelayed(wake, Math.max(1, next - now));
+    }
+
+    void peersChanged(LanNode node, Map<String, LanNode.Peer> peers) {
+        if (node == null) return;
+        int epoch = node.transportEpoch();
+        Set<String> online = new HashSet<>();
+        if (node.networkAvailable()) {
+            for (LanNode.Peer peer : peers.values()) {
+                if (peer.online) online.add(peer.deviceId + "/" + peer.fingerprint);
+            }
+        }
+        service.main.post(() -> {
+            if (service.stopped || service.disconnecting || service.node != node || epoch != node.transportEpoch()) return;
+            for (SendPreparationQueue.Preparation item : queue.preparing) {
+                if (item.node == node)
+                    updatePresence(item, online.contains(item.target.deviceId + "/" + item.target.fingerprint), epoch);
+            }
+            queue.startNext();
+        });
+    }
+
+    private static void updatePresence(SendPreparationQueue.Preparation item, boolean online, int epoch) {
+        if (epoch != item.attemptEpoch || online && !item.lastOnline) {
+            item.attemptEpoch = epoch;
+            item.attempts = 0;
+            item.nextAttempt = 0;
+        }
+        item.lastOnline = online;
     }
 
     void close() {

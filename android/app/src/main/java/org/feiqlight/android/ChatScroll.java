@@ -41,5 +41,14 @@ final class ChatScroll extends ScrollView {
         movedAt=android.os.SystemClock.uptimeMillis();
         host.chatUpdates.removeCallbacks(settled);
         host.chatUpdates.postDelayed(settled,120);
+        host.messageListUi.updateScrollToBottom();
+    }
+    @Override protected void onLayout(boolean changed,int l,int t,int r,int b){
+        super.onLayout(changed,l,t,r,b);
+        host.messageListUi.updateScrollToBottom();
+    }
+    @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){
+        super.onSizeChanged(w,h,oldW,oldH);
+        host.messageListUi.updateScrollToBottom();
     }
 }

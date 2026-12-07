@@ -80,7 +80,9 @@ final class ReceivedStorage {
         String origin=message.localPaths.get(index);
         if(origin.startsWith("uri:")) {
             Uri uri=Uri.parse(origin.substring(4));if(!"content".equals(uri.getScheme()))return null;
-            for(UriPermission permission:context.getContentResolver().getPersistedUriPermissions())if(permission.isReadPermission()&&permission.getUri().equals(uri))return uri;
+            for (UriPermission permission : context.getContentResolver().getPersistedUriPermissions()) {
+                if (permission.isReadPermission() && DocumentSource.covers(permission.getUri(), uri)) return uri;
+            }
             return null;
         }
         File file=new File(origin);if(!file.isFile())return null;

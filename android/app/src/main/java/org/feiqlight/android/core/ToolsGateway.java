@@ -73,7 +73,9 @@ public final class ToolsGateway implements AutoCloseable {
         List<String> cookies=new ArrayList<>();boolean cookieAllowed=false;
         for(String item:request.header("Cookie").split(";")){String cookie=item.trim();if(cookie.equals(guard+"="+access))cookieAllowed=true;if(cookie.startsWith(prefix))cookies.add(cookie.substring(prefix.length()));}
         boolean tokenAllowed=request.parameter("gateway").equals(access)||request.parameter("access").equals(access)||request.header("X-FQ-Gateway").equals(access);
-        boolean staticShell=(request.method.equals("GET")||request.method.equals("HEAD"))&&(request.path.equals("/app.css")||request.path.equals("/app.js")||request.path.equals("/favicon.ico"));
+        boolean staticShell = (request.method.equals("GET") || request.method.equals("HEAD")) &&
+                (request.path.equals("/app.css") || request.path.equals("/app.js") ||
+                 request.path.equals("/terminal.js") || request.path.equals("/favicon.ico"));
         if(!cookieAllowed&&!tokenAllowed&&!staticShell)throw new ToolsHttp.Failure(403,"请从飞Q联系人重新打开");
         // 远控登录可能等待对端本机确认，回环入口须保留相同的人工等待窗口。
         if(request.method.equals("POST")&&(request.path.equals("/api/login")||request.path.equals("/api/reconnect")))response.waitingForUser();

@@ -127,6 +127,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
     String pendingMessageLocation, locatedMessage;
     LanNode.Message archiveAnchor;
     Button returnToLatest;
+    ScrollBottomButton scrollToBottom;
     boolean shareHandled;
     Dialog systemSharePicker, updateDialog;
     private final SecureIdentity.Confirmation securityPrompt = this::confirmSecurity;
@@ -398,6 +399,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
 
     @Override protected void onStop() {
         pendingMessageLocation = null;
+        messageActionsUi.cancelLocatedHighlight(true);
         scrollPositionVersion++;
         historyAppliedVersion = ++historyRequestVersion;
         visible = false;

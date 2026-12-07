@@ -105,8 +105,7 @@ try {
     foreach ($previous in $previousPackages) { Assert-AndroidUpgrade $previous $candidate }
     if ($previousPackages.Count -gt 0) { Write-Output 'PASS Android 包名、签名及覆盖升级版本检查；无需卸载旧应用。' }
     else { Write-Warning '未找到 dist 中的旧 APK，本次无法验证签名升级兼容。' }
-    $metadata = Get-Content -LiteralPath "$appBuild/outputs/apk/preview/output-metadata.json" -Raw | ConvertFrom-Json
-    $apk = Join-Path $out ("飞Q-android-" + $metadata.elements[0].versionName + '.apk')
+    $apk = Join-Path $out 'FeiQ-android.apk'
     $archivePrevious=if($Publish){$previousApks}
     Install-BuildPackage -Source "$appBuild/outputs/apk/preview/app-preview.apk" -Destination $apk -Previous $archivePrevious -Project $root
     Get-Item -LiteralPath $apk | Select-Object FullName,Length

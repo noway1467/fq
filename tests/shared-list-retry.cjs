@@ -18,7 +18,7 @@ const server=http.createServer((req,res)=>{
     return setTimeout(()=>json(data),query==='old'?500:10);
   }
   const name=url.pathname==='/'?'index.html':url.pathname.slice(1);
-  if(!['index.html','app.js','app.css','qrcodegen.js'].includes(name)){res.writeHead(404);return res.end();}
+  if(!['index.html','app.js','terminal.js','app.css','qrcodegen.js'].includes(name)){res.writeHead(404);return res.end();}
   res.writeHead(200,{'Content-Type':name.endsWith('.js')?'text/javascript':name.endsWith('.css')?'text/css':'text/html'});res.end(fs.readFileSync(path.join(root,'assets/tools',name)));
 });
 (async()=>{

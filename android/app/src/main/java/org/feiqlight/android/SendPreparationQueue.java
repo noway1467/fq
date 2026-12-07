@@ -67,6 +67,8 @@ final class SendPreparationQueue {
         item.canceled=true;if(item.task!=null)item.task.close();
         for(ChatService.QueuedTransfer entry:new ArrayList<>(queued))if(entry.preparation==item){queued.remove(entry);entry.cleanup.run();}
         service.changed();
+        // 等当前批量取消操作全部完成，再启动剩余批次。
+        service.main.post(this::startNext);
     }
     void cancelPeer(String peer){for(Preparation item:preparing)if(item.peer.equals(peer))cancel(item.id);}
     void cancelActive(){for(Preparation item:preparing)if(item.task!=null)cancel(item.id);}
@@ -94,7 +96,7 @@ final class SendPreparationQueue {
     }
 
     boolean startNext() {
-        if (service.busy.get()) return false;
+        if (service.stopped || service.disconnecting || service.busy.get()) return false;
         Set<String> blocked = new HashSet<>();
         for (int remaining = queued.size(); remaining > 0; remaining--) {
             ChatService.QueuedTransfer next = queued.removeFirst();
@@ -183,7 +185,15 @@ final class SendPreparationQueue {
             List<SendFiles.Entry> entries=source.read(task);checkTransfer(task);validate(preparation);
             current.checkOfferCapacity(entries.size());
             List<LanNode.Source> direct=new ArrayList<>();
-            for(SendFiles.Entry entry:entries)try{direct.add(new DocumentSource(service,entry.uri,tree,entry.relative));}catch(IOException unavailable){direct.clear();break;}
+            for (SendFiles.Entry entry : entries) {
+                checkTransfer(task);
+                try { direct.add(new DocumentSource(service, entry.uri, tree, entry.relative, task)); }
+                catch (IOException unavailable) {
+                    checkTransfer(task);
+                    direct.clear();
+                    break;
+                }
+            }
             if(direct.size()==entries.size()) {
                 for (int start = 0; start < direct.size(); start += 20) {
                     checkTransfer(task);
@@ -251,12 +261,14 @@ final class SendPreparationQueue {
             if(keyboardMime==null){
                 List<LanNode.Source> direct=new ArrayList<>();
                 boolean stable=true;
-                for(Uri uri:batch)try{
-                    direct.add(new DocumentSource(service,uri));
-                }
-                catch(IOException unavailable){
-                    stable=false;
-                    break;
+                for (Uri uri : batch) {
+                    checkTransfer(task);
+                    try { direct.add(new DocumentSource(service, uri, task)); }
+                    catch (IOException unavailable) {
+                        checkTransfer(task);
+                        stable = false;
+                        break;
+                    }
                 }
                 if(stable){
                     for(int start=0;start<direct.size();

@@ -355,15 +355,6 @@ namespace FeiqLight
         internal void RefreshHistory(){LoadLatest();}
         public void ClearHistory() { locationVersion++;showingArchive=false;SetReturnToLatestVisible(false);history.Clear(); }
         private void DeleteMessages(ChatRecord[] records) { main.DeleteMessages(peer, records); }
-        private void CancelSendMessage(ChatRecord record)
-        {
-            if(record==null||!record.Outgoing||!network.CanCancelOutgoing(peer.Id,record.Packet))return;
-            using(ConfirmDialog confirm=new ConfirmDialog("取消发送？",record.HasAttachments?"将停止发送并撤销对方尚未接收的文件邀请；本机原文件会保留。":"将停止继续发送这条尚未确认送达的消息。","取消发送",true)) {
-                if(confirm.ShowDialog(main)!=DialogResult.OK)return;
-                try { if(!network.CancelOutgoing(peer.Id,record.Packet,record.State,true))main.FileReceiveStatus("此消息已发送完成或已结束，无需取消。"); }
-                catch(Exception error) { Error("取消发送失败",error.Message); }
-            }
-        }
         internal void RemoveMessages(ChatRecord[] records) { history.RemoveRecords(records); }
         internal void EndSelection() { history.EndSelection(); }
         internal bool HasPendingMessages(ChatRecord[] records) {

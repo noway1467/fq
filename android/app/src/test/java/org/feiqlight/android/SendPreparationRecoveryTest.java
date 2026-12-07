@@ -2,6 +2,7 @@ package org.feiqlight.android;
 
 import android.net.Uri;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.graphics.Bitmap;
@@ -123,6 +124,7 @@ public final class SendPreparationRecoveryTest {
             f.enqueue();
             assertEquals("等待上线自动发送", f.service.preparing(f.target.id()).get(0).state);
             assertFalse(f.service.busy());
+            assertFalse("离线等待不能安排周期性唤醒", (boolean) field(f.service.preparations.recovery, "scheduled"));
             assertTrue(f.service.store.history(f.target.id()).isEmpty());
             f.switchNetwork();
             assertEquals(1, f.service.preparing(f.target.id()).size());
@@ -139,6 +141,36 @@ public final class SendPreparationRecoveryTest {
         }
     }
 
+    @Test public void exhaustedAttemptsWaitForPresenceAndBackoffUsesDeadline() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.online();
+            SendPreparationQueue.Preparation item =
+                    new SendPreparationQueue.Preparation(f.service, f.target, "等待重试", 1);
+            f.service.preparations.preparing.add(item);
+            SendPreparationRecovery recovery = f.service.preparations.recovery;
+            assertTrue(recovery.ready(item));
+            item.attempts = 4;
+            item.nextAttempt = SystemClock.elapsedRealtime() + 15000;
+            assertFalse(recovery.ready(item));
+            assertFalse((boolean) field(recovery, "scheduled"));
+            recovery.peersChanged(f.local, Collections.emptyMap());
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertFalse(item.lastOnline);
+            LanNode.Peer live = f.local.peers().get(0);
+            recovery.peersChanged(f.local, Collections.singletonMap(live.id(), live));
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertEquals(0, item.attempts);
+            item.attempts = 1;
+            item.nextAttempt = SystemClock.elapsedRealtime() + 5000;
+            assertFalse(recovery.ready(item));
+            assertTrue((boolean) field(recovery, "scheduled"));
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(2100));
+            assertTrue("不能用固定两秒反复唤醒", (boolean) field(recovery, "scheduled"));
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(3000));
+            assertFalse((boolean) field(recovery, "scheduled"));
+        }
+    }
+
     @Test public void canceledWaitingBatchNeverResumes() throws Exception {
         try (Fixture f = new Fixture()) {
             f.enqueue();
@@ -147,6 +179,43 @@ public final class SendPreparationRecoveryTest {
             f.online();
             waitFor(f.service, () -> f.service.preparing(f.target.id()).isEmpty());
             assertNull(f.inbox.poll(250, TimeUnit.MILLISECONDS));
+        }
+    }
+
+    @Test public void cancelingExhaustedHeadStartsNextBatchForSameContact() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.online();
+            f.service.busy.set(true);
+            f.enqueue();
+            f.enqueue();
+            SendPreparationQueue.Preparation first = f.service.preparing(f.target.id()).get(0);
+            first.attempts = 4;
+            f.service.busy.set(false);
+            assertFalse(f.service.preparations.startNext());
+            assertEquals("等待再次上线重试", first.state);
+            f.service.cancelPreparation(first.id);
+            waitFor(f.service, () -> f.inbox.size() == 1 && f.service.preparing(f.target.id()).isEmpty());
+            assertEquals(1, f.inbox.size());
+            assertTrue(f.errors.isEmpty());
+        }
+    }
+
+    @Test public void stalePresenceCannotResetRetryBudgetAfterNetworkChanges() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.online();
+            SendPreparationQueue.Preparation item =
+                    new SendPreparationQueue.Preparation(f.service, f.target, "旧网络事件", 1);
+            f.service.preparations.preparing.add(item);
+            item.attempts = 4;
+            item.lastOnline = false;
+            LanNode.Peer live = f.local.peers().get(0);
+            f.service.preparations.recovery.peersChanged(f.local, Collections.singletonMap(live.id(), live));
+            Field epoch = LanNode.class.getDeclaredField("transportEpoch");
+            epoch.setAccessible(true);
+            epoch.setInt(f.local, epoch.getInt(f.local) + 1);
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertEquals("旧网在线回调不能改写新网络重试状态", 4, item.attempts);
+            assertFalse(item.lastOnline);
         }
     }
 

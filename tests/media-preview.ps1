@@ -26,7 +26,7 @@ foreach ($resource in @(
     @('assets/avatars/catalog.txt', 'FeiqLight.Avatars.txt'))) {
     $common += '/resource:' + (Join-Path $root $resource[0]) + ',' + $resource[1]
 }
-foreach ($asset in @('index.html','app.css','app.js','guest.html','guest.css','guest.js','qrcodegen.js')) {
+foreach ($asset in @('index.html','app.css','app.js','terminal.js','guest.html','guest.css','guest.js','qrcodegen.js')) {
     $common += '/resource:' + (Join-Path $root "assets/tools/$asset") + ',FeiqLight.Tools.' + $asset
 }
 $executable = Join-Path $temporary 'MediaPreviewRegressionTests.exe'

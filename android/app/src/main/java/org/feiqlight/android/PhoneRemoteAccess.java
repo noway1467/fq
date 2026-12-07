@@ -134,7 +134,9 @@ final class PhoneRemoteAccess implements AutoCloseable {
         if(request.path.startsWith("/api/")||request.path.equals("/file"))throw new ToolsHttp.Failure(404,"没有此操作");
         if(request.path.equals("/favicon.ico")||request.path.startsWith("/native/")){response.bytes(204,"image/x-icon",new byte[0],"");return;}
         String asset=request.path.equals("/")?"index.html":request.path.substring(1);
-        if(!asset.equals("index.html")&&!asset.equals("app.css")&&!asset.equals("app.js"))throw new ToolsHttp.Failure(404,"没有此页面");
+        if (!asset.equals("index.html") && !asset.equals("app.css") &&
+                !asset.equals("app.js") && !asset.equals("terminal.js"))
+            throw new ToolsHttp.Failure(404, "没有此页面");
         try(InputStream stream=context.getAssets().open(asset);ByteArrayOutputStream output=new ByteArrayOutputStream()){
             byte[] bytes=new byte[8192];int count;while((count=stream.read(bytes))!=-1)output.write(bytes,0,count);
             response.bytes(200,asset.endsWith(".js")?"application/javascript; charset=utf-8":asset.endsWith(".css")?"text/css; charset=utf-8":"text/html; charset=utf-8",output.toByteArray(),"");

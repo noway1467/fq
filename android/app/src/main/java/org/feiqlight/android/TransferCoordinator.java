@@ -249,6 +249,7 @@ final class TransferCoordinator {
             for (LanNode.Peer peer : peers) live.put(peer.id(), peer);
         }
         service.autoRetry.updateOnlinePeers(live);
+        service.preparations.recovery.peersChanged(current, live);
         List<ChatStore.Conversation> list = service.store.conversations();
         for (ChatStore.Conversation item : list) {
             if (live.containsKey(item.peer.id())) item.peer = live.get(item.peer.id());

@@ -1,0 +1,304 @@
+package org.feiqlight.android;
+
+import android.content.ComponentName;
+import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.os.Looper;
+import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.TimeUnit;
+import org.feiqlight.android.core.LanNode;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.android.controller.ServiceController;
+import org.robolectric.annotation.Config;
+import org.robolectric.annotation.GraphicsMode;
+import static org.junit.Assert.*;
+import static org.robolectric.Shadows.shadowOf;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk = 35, qualifiers = "w393dp-h852dp-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+public final class ChatScrollAndHighlightTest {
+    private static void disableAutoConnect() {
+        RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit()
+                .putBoolean("auto_connect", false)
+                .putBoolean("connection_enabled", false)
+                .putBoolean("dark_mode", false)
+                .putBoolean("follow_system_theme", false)
+                .commit();
+    }
+
+    private static void bind(ChatService service) {
+        shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(
+                new ComponentName(service, ChatService.class), service.onBind(new Intent()));
+    }
+
+    private static void settle(ChatService service) throws Exception {
+        for (int i = 0; i < 4; i++) {
+            service.io.submit(() -> { }).get(5, TimeUnit.SECONDS);
+            service.archive.submit(() -> { }).get(5, TimeUnit.SECONDS);
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(80));
+        }
+    }
+
+    private static void drainNow(ChatService service) throws Exception {
+        for (int i = 0; i < 4; i++) {
+            service.io.submit(() -> { }).get(5, TimeUnit.SECONDS);
+            service.archive.submit(() -> { }).get(5, TimeUnit.SECONDS);
+            shadowOf(Looper.getMainLooper()).idle();
+        }
+    }
+
+    private static void layout(View view, int width, int height) {
+        view.measure(
+                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+        view.layout(0, 0, width, height);
+    }
+
+    private static void snapshot(View view, String name) throws Exception {
+        String previewDir = System.getProperty("feiq.previewDir");
+        if (previewDir == null || previewDir.isEmpty()) return;
+        java.io.File dir = new java.io.File(previewDir);
+        assertTrue(dir.isDirectory() || dir.mkdirs());
+        Bitmap bitmap = Bitmap.createBitmap(view.getWidth(), view.getHeight(), Bitmap.Config.ARGB_8888);
+        try {
+            view.draw(new Canvas(bitmap));
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(new java.io.File(dir, name + ".png"))) {
+                assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, out));
+            }
+        } finally {
+            bitmap.recycle();
+        }
+    }
+
+    private static List<View> descendants(View root) {
+        List<View> all = new ArrayList<>();
+        all.add(root);
+        if (root instanceof android.view.ViewGroup) {
+            android.view.ViewGroup group = (android.view.ViewGroup) root;
+            for (int i = 0; i < group.getChildCount(); i++) all.addAll(descendants(group.getChildAt(i)));
+        }
+        return all;
+    }
+
+    @Test
+    public void scrollBottomButtonAppearsWhenScrolledUpShowsUnseenAndJumpsToBottom() throws Exception {
+        disableAutoConnect();
+        ServiceController<ChatService> sc = Robolectric.buildService(ChatService.class).create();
+        ChatService service = sc.get();
+        LanNode.Peer peer = new LanNode.Peer(LanNode.endpoint("127.0.0.1:32425"), "scrollpeer", "host", "测试联系人", "");
+        try {
+            service.io.submit(() -> {
+                for (int i = 1; i <= 40; i++) {
+                    LanNode.Message message = new LanNode.Message();
+                    message.number = i;
+                    message.outgoing = i % 2 == 0;
+                    message.time = 1000L * i;
+                    message.state = message.outgoing ? "已送达" : "";
+                    message.text = "第 " + i + " 条聊天记录，用来撑开足够的可滚动内容高度。";
+                    service.store.message(peer, message, false, false);
+                }
+                service.publish();
+            }).get(5, TimeUnit.SECONDS);
+            bind(service);
+            try (ActivityController<MainActivity> ac = Robolectric.buildActivity(MainActivity.class).setup()) {
+                MainActivity activity = ac.get();
+                settle(service);
+                activity.open(peer.id());
+                settle(service);
+                layout(activity.root, 786, 1704);
+                activity.scroll.getViewTreeObserver().dispatchOnPreDraw();
+
+                int maxScroll = activity.messages.getHeight() - activity.scroll.getHeight();
+                assertTrue("消息列表高度不足以产生滚动", maxScroll > activity.scroll.getHeight());
+                assertEquals(maxScroll, activity.scroll.getScrollY());
+                assertNotNull(activity.scrollToBottom);
+                assertEquals(View.INVISIBLE, activity.scrollToBottom.getVisibility());
+
+                // 向上滚动至顶部，回到底部按钮应显示且尺寸满足触控要求。
+                activity.scroll.scrollTo(0, 0);
+                layout(activity.root, 786, 1704);
+                assertEquals(View.VISIBLE, activity.scrollToBottom.getVisibility());
+                assertTrue(activity.scrollToBottom.getWidth() >= activity.dp(48));
+                assertTrue(activity.scrollToBottom.getHeight() >= activity.dp(48));
+                assertEquals("回到聊天底部", activity.scrollToBottom.getContentDescription());
+
+                // 停留在旧消息位置时收到新来消息，不抢滚并累计未读角标。
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
+                service.io.submit(() -> {
+                    LanNode.Message incoming = new LanNode.Message();
+                    incoming.number = 41;
+                    incoming.outgoing = false;
+                    incoming.time = 41000L;
+                    incoming.text = "向上浏览时到达的新消息";
+                    service.store.message(peer, incoming, false, false);
+                    service.publish();
+                }).get(5, TimeUnit.SECONDS);
+                settle(service);
+                layout(activity.root, 786, 1704);
+                activity.scroll.getViewTreeObserver().dispatchOnPreDraw();
+                assertEquals(0, activity.scroll.getScrollY());
+                assertEquals(View.VISIBLE, activity.scrollToBottom.getVisibility());
+                assertEquals(1, activity.scrollToBottom.unseenCount());
+                assertEquals("回到聊天底部，1 条新消息", activity.scrollToBottom.getContentDescription());
+                snapshot(activity.root, "android-scroll-bottom-light");
+
+                // 切换夜间模式后仍保持滚在上方，且按钮继续可见。
+                RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0)
+                        .edit().putBoolean("dark_mode", true).putBoolean("follow_system_theme", false).commit();
+                activity.rerenderPreservingState();
+                settle(service);
+                layout(activity.root, 786, 1704);
+                activity.scroll.getViewTreeObserver().dispatchOnPreDraw();
+                assertEquals(0, activity.scroll.getScrollY());
+                assertEquals(View.VISIBLE, activity.scrollToBottom.getVisibility());
+                assertEquals(1, activity.scrollToBottom.unseenCount());
+                android.graphics.Rect buttonBounds = new android.graphics.Rect();
+                assertTrue("换主题后按钮必须实际位于可见区域",
+                        activity.scrollToBottom.getGlobalVisibleRect(buttonBounds));
+                assertTrue("按钮宽度必须已完成布局", buttonBounds.width() >= activity.dp(48));
+                snapshot(activity.root, "android-scroll-bottom-dark");
+
+                // 点击按钮回到最底部、清零未读角标并隐藏按钮。
+                activity.scrollToBottom.performClick();
+                for (int step = 0; step < 8; step++) {
+                    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(60));
+                    activity.scroll.computeScroll();
+                }
+                int nextMax = activity.messages.getHeight() - activity.scroll.getHeight();
+                assertEquals(nextMax, activity.scroll.getScrollY());
+                assertEquals(0, activity.scrollToBottom.unseenCount());
+                assertEquals(View.INVISIBLE, activity.scrollToBottom.getVisibility());
+            }
+        } finally {
+            sc.destroy();
+            assertTrue(service.io.awaitTermination(5, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    public void quoteClickHighlightsFullRowWithTranslucentBlueAndFadesOutAfterTwoSeconds() throws Exception {
+        disableAutoConnect();
+        ServiceController<ChatService> sc = Robolectric.buildService(ChatService.class).create();
+        ChatService service = sc.get();
+        LanNode.Peer peer = new LanNode.Peer(LanNode.endpoint("127.0.0.1:32425"), "quotepeer", "host", "引用联系人", "");
+        try {
+            service.io.submit(() -> {
+                for (int i = 1; i <= 30; i++) {
+                    LanNode.Message message = new LanNode.Message();
+                    message.number = i;
+                    message.outgoing = i % 2 == 1;
+                    message.time = 1000L * i;
+                    message.state = message.outgoing ? "已送达" : "";
+                    message.text = "历史消息 #" + i;
+                    if (i == 30) {
+                        message.replyPacket = 3;
+                        message.replyOutgoing = true;
+                        message.replySender = "我";
+                        message.replyPreview = "历史消息 #3";
+                    } else if (i == 29) {
+                        message.replyPacket = 4;
+                        message.replyOutgoing = false;
+                        message.replySender = "引用联系人";
+                        message.replyPreview = "历史消息 #4";
+                    }
+                    service.store.message(peer, message, false, false);
+                }
+                service.publish();
+            }).get(5, TimeUnit.SECONDS);
+            bind(service);
+            try (ActivityController<MainActivity> ac = Robolectric.buildActivity(MainActivity.class).setup()) {
+                MainActivity activity = ac.get();
+                settle(service);
+                activity.open(peer.id());
+                settle(service);
+                layout(activity.root, 786, 1704);
+                activity.scroll.getViewTreeObserver().dispatchOnPreDraw();
+
+                View bubble30 = activity.messageViews.get("30:false");
+                assertNotNull(bubble30);
+                View quoteView = descendants(bubble30).stream()
+                        .filter(v -> v instanceof TextView && ((TextView) v).getText().toString().contains("历史消息 #3"))
+                        .map(v -> (View) v.getParent())
+                        .findFirst()
+                        .orElseThrow();
+                quoteView.performClick();
+                drainNow(service);
+                layout(activity.root, 786, 1704);
+                activity.scroll.getViewTreeObserver().dispatchOnPreDraw();
+                layout(activity.root, 786, 1704);
+                snapshot(activity.root, "android-quote-highlight-light");
+
+                assertEquals("3:true", activity.locatedMessage);
+                View targetBubble = activity.messageViews.get("3:true");
+                LinearLayout targetRow = activity.chatRows.get("3:true").row;
+                LinearLayout otherRow = activity.chatRows.get("4:false").row;
+                assertNull("定位高亮不应在气泡上绘制矩形前景色边框", targetBubble.getForeground());
+                assertEquals("高亮行应铺满视口整行宽度", activity.scroll.getWidth(), targetRow.getWidth());
+                assertTrue(targetRow.getBackground() instanceof ColorDrawable);
+                int color = ((ColorDrawable) targetRow.getBackground()).getColor();
+                assertEquals(Color.red(activity.BLUE), Color.red(color));
+                assertEquals(Color.green(activity.BLUE), Color.green(color));
+                assertEquals(Color.blue(activity.BLUE), Color.blue(color));
+                assertTrue("淡蓝背景应为半透明", Color.alpha(color) >= 32 && Color.alpha(color) <= 70);
+                assertNull(otherRow.getBackground());
+
+                // 1 秒内保持高亮。
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1000));
+                assertEquals("3:true", activity.locatedMessage);
+                assertTrue(targetRow.getBackground() instanceof ColorDrawable);
+
+                // 约 2 秒后自动淡出并清除。
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(1200));
+                assertNull(activity.locatedMessage);
+                assertNull(targetRow.getBackground());
+
+                // 连续点击不同引用时，前一条高亮立即清除，新目标获得完整 2 秒高亮。
+                quoteView.performClick();
+                drainNow(service);
+                activity.scroll.getViewTreeObserver().dispatchOnPreDraw();
+                assertEquals("3:true", activity.locatedMessage);
+                assertTrue(targetRow.getBackground() instanceof ColorDrawable);
+
+                View bubble29 = activity.messageViews.get("29:true");
+                View quoteView2 = descendants(bubble29).stream()
+                        .filter(v -> v instanceof TextView && ((TextView) v).getText().toString().contains("历史消息 #4"))
+                        .map(v -> (View) v.getParent())
+                        .findFirst()
+                        .orElseThrow();
+                shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(800));
+                quoteView2.performClick();
+                drainNow(service);
+                activity.scroll.getViewTreeObserver().dispatchOnPreDraw();
+                assertEquals("4:false", activity.locatedMessage);
+                assertNull(targetRow.getBackground());
+                assertTrue(otherRow.getBackground() instanceof ColorDrawable);
+
+                // 进入多选时取消定位高亮，多选行显示整行背景且无气泡矩形前景色边框。
+                LanNode.Message msg5 = activity.messageRows.stream().filter(m -> m.number == 5).findFirst().orElseThrow();
+                activity.messageActionsUi.beginMessageSelection(msg5);
+                assertNull(activity.locatedMessage);
+                assertNull(otherRow.getBackground());
+                assertTrue(activity.chatRows.get("5:true").row.getBackground() instanceof ColorDrawable);
+                assertNull(activity.messageViews.get("5:true").getForeground());
+            }
+        } finally {
+            sc.destroy();
+            assertTrue(service.io.awaitTermination(5, TimeUnit.SECONDS));
+        }
+    }
+}

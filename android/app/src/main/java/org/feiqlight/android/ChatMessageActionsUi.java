@@ -1,11 +1,18 @@
 package org.feiqlight.android;
 
+import android.animation.Animator;
+import android.animation.AnimatorListenerAdapter;
+import android.animation.ValueAnimator;
 import android.app.Dialog;
 import android.content.res.ColorStateList;
+import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.drawable.GradientDrawable;
+import android.graphics.Paint;
+import android.graphics.Rect;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.ActionMode;
@@ -38,7 +45,14 @@ final class ChatMessageActionsUi {
         "⚽ 🏀 🎾 🏆 🎮 🎯 🎵 🎧 🎤 🎸 🚀 ✈️ 🚗 🚲 🏠 🌍 💡 📚 ✏️ 📎 📁 ✅ ❌ 🇨🇳"
     };
 
+    private static final long LOCATED_HOLD_MS = 1500L;
+    private static final long LOCATED_FADE_MS = 500L;
+
     private final MainActivity a;
+    private float locatedHighlightAlpha;
+    private ValueAnimator locatedFadeAnimator;
+    private final Runnable startLocatedFade = this::beginLocatedFade;
+    private final Runnable finishLocatedFallback = () -> cancelLocatedHighlight(true);
 
     ChatMessageActionsUi(MainActivity activity) {
         this.a = activity;
@@ -357,6 +371,7 @@ final class ChatMessageActionsUi {
 
     void beginMessageSelection(LanNode.Message message) {
         a.finishSelection();
+        cancelLocatedHighlight(true);
         a.selectingMessages = true;
         a.messageMarks.clear();
         a.messageMarks.add(MainActivity.messageKey(message));
@@ -375,6 +390,123 @@ final class ChatMessageActionsUi {
         updateMessageSelection();
     }
 
+    void highlightLocatedMessage(String key) {
+        cancelLocatedHighlight(false);
+        a.locatedMessage = key;
+        locatedHighlightAlpha = 1f;
+        updateMessageSelection();
+        a.chatUpdates.postDelayed(startLocatedFade, LOCATED_HOLD_MS);
+    }
+
+    void cancelLocatedHighlight(boolean clearKey) {
+        a.chatUpdates.removeCallbacks(startLocatedFade);
+        a.chatUpdates.removeCallbacks(finishLocatedFallback);
+        if (locatedFadeAnimator != null) {
+            ValueAnimator running = locatedFadeAnimator;
+            locatedFadeAnimator = null;
+            running.cancel();
+        }
+        if (clearKey) {
+            a.locatedMessage = null;
+            locatedHighlightAlpha = 0f;
+            updateMessageSelection();
+        }
+    }
+
+    private void beginLocatedFade() {
+        if (a.locatedMessage == null || a.selectingMessages || a.isDestroyed() || a.isFinishing()) {
+            cancelLocatedHighlight(true);
+            return;
+        }
+        if (Build.VERSION.SDK_INT >= 26 && !ValueAnimator.areAnimatorsEnabled()) {
+            a.chatUpdates.postDelayed(finishLocatedFallback, LOCATED_FADE_MS);
+            return;
+        }
+        ValueAnimator fade = ValueAnimator.ofFloat(locatedHighlightAlpha, 0f);
+        fade.setDuration(LOCATED_FADE_MS);
+        fade.addUpdateListener(animation -> {
+            locatedHighlightAlpha = (Float) animation.getAnimatedValue();
+            applyLocatedRowHighlight();
+        });
+        fade.addListener(new AnimatorListenerAdapter() {
+            private boolean canceled;
+
+            @Override public void onAnimationCancel(Animator animation) {
+                canceled = true;
+            }
+
+            @Override public void onAnimationEnd(Animator animation) {
+                if (locatedFadeAnimator == animation) locatedFadeAnimator = null;
+                if (!canceled) {
+                    a.locatedMessage = null;
+                    locatedHighlightAlpha = 0f;
+                    updateMessageSelection();
+                }
+            }
+        });
+        locatedFadeAnimator = fade;
+        fade.start();
+    }
+
+    private int rowHighlightColor(float factor) {
+        int baseAlpha = a.isDarkTheme() ? 60 : 42;
+        int alpha = Math.max(0, Math.min(255, Math.round(baseAlpha * factor)));
+        return Color.argb(alpha, Color.red(a.BLUE), Color.green(a.BLUE), Color.blue(a.BLUE));
+    }
+
+    private static final class RowHighlightDrawable extends ColorDrawable {
+        private final Paint paint = new Paint();
+        private int bleed;
+
+        RowHighlightDrawable(int color, int bleed) {
+            super(color);
+            this.bleed = bleed;
+        }
+
+        void setBleed(int bleed) {
+            this.bleed = bleed;
+        }
+
+        @Override public void draw(Canvas canvas) {
+            Rect bounds = getBounds();
+            int color = getColor();
+            if (bounds.isEmpty() || Color.alpha(color) == 0) return;
+            paint.setColor(color);
+            canvas.drawRect(bounds.left, bounds.top - bleed, bounds.right, bounds.bottom + bleed, paint);
+        }
+    }
+
+    private void applyRowHighlight(View row, int color, int bleed) {
+        if (row.getBackground() instanceof RowHighlightDrawable) {
+            RowHighlightDrawable drawable = (RowHighlightDrawable) row.getBackground();
+            drawable.setColor(color);
+            drawable.setBleed(bleed);
+            row.invalidate();
+        } else {
+            row.setBackground(new RowHighlightDrawable(color, bleed));
+        }
+        invalidateRowBleed(row);
+    }
+
+    private void clearRowHighlight(View row) {
+        if (row.getBackground() != null) {
+            row.setBackground(null);
+            invalidateRowBleed(row);
+        }
+    }
+
+    private void invalidateRowBleed(View row) {
+        if (row.getParent() instanceof View) ((View) row.getParent()).invalidate();
+    }
+
+    private void applyLocatedRowHighlight() {
+        if (a.selectingMessages || a.locatedMessage == null) return;
+        ChatRow chatRow = a.chatRows.get(a.locatedMessage);
+        if (chatRow == null || chatRow.row == null) return;
+        if (locatedHighlightAlpha <= 0.005f) clearRowHighlight(chatRow.row);
+        else applyRowHighlight(chatRow.row, rowHighlightColor(locatedHighlightAlpha), a.dp(2));
+    }
+
     void updateMessageSelection() {
         if (a.messageSelectionBar != null) {
             a.messageSelectionBar.setVisibility(a.selectingMessages ? View.VISIBLE : View.GONE);
@@ -385,15 +517,23 @@ final class ChatMessageActionsUi {
                             && !message.outgoing && !message.files.isEmpty()));
         }
         for (Map.Entry<String, View> entry : a.messageViews.entrySet()) {
-            boolean highlighted = a.selectingMessages
-                    ? a.messageMarks.contains(entry.getKey())
-                    : entry.getKey().equals(a.locatedMessage);
-            if (highlighted) {
-                GradientDrawable border = a.shape(Color.TRANSPARENT, MainActivity.CONTROL_RADIUS);
-                border.setStroke(a.dp(2), a.BLUE);
-                entry.getValue().setForeground(border);
-            } else {
-                entry.getValue().setForeground(null);
+            String key = entry.getKey();
+            View bubble = entry.getValue();
+            ChatRow chatRow = a.chatRows.get(key);
+            View row = chatRow != null ? chatRow.row
+                    : (bubble.getParent() instanceof View ? (View) bubble.getParent() : null);
+            boolean marked = a.selectingMessages && a.messageMarks.contains(key);
+            boolean located = !a.selectingMessages
+                    && key.equals(a.locatedMessage)
+                    && locatedHighlightAlpha > 0.005f;
+            if (row != null) {
+                if (marked) applyRowHighlight(row, rowHighlightColor(1f), a.dp(1));
+                else if (located) applyRowHighlight(row, rowHighlightColor(locatedHighlightAlpha), a.dp(2));
+                else clearRowHighlight(row);
+            }
+            bubble.setForeground(null);
+            if (bubble.getBackground() instanceof BubbleDrawable) {
+                ((BubbleDrawable) bubble.getBackground()).setBorder(marked ? a.dp(2) : 0, a.BLUE);
             }
         }
     }

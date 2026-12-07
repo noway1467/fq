@@ -35,9 +35,18 @@ import org.feiqlight.android.core.Protocol;
 /** 负责聊天页消息列表渲染、气泡构建、文件/媒体卡片、进度刷新与历史定位滚动。 */
 final class ChatMessageListUi {
     private final MainActivity a;
+    private final Set<Long> displayedIncoming = new HashSet<>();
+    private long latestDisplayedTime = Long.MIN_VALUE;
+    private int unseenIncoming;
 
     ChatMessageListUi(MainActivity activity) {
         this.a = activity;
+    }
+
+    void resetScrollTracking(boolean preserveState) {
+        displayedIncoming.clear();
+        latestDisplayedTime = Long.MIN_VALUE;
+        if (!preserveState) unseenIncoming = 0;
     }
 
     void renderChatPage(ChatService.ChatPage page) {
@@ -106,13 +115,36 @@ final class ChatMessageListUi {
 
         a.fileProgressViews.clear();
         a.progressPeer = a.selected;
-        a.displayedOutgoing.clear();
-        for (LanNode.Message m : rows) {
-            if (m.outgoing) a.displayedOutgoing.add(m.number);
-        }
         int previousY = a.scroll.getScrollY();
         boolean bottom = a.scroll.getChildAt(0).getHeight() - previousY - a.scroll.getHeight() < a.dp(100);
         boolean first = a.historySignature.isEmpty();
+        if (!first && !bottom && a.archiveAnchor == null) {
+            int tail = -1;
+            for (int i = rows.size() - 1; i >= 0; i--) {
+                LanNode.Message m = rows.get(i);
+                boolean known = m.outgoing ? a.displayedOutgoing.contains(m.number)
+                        : displayedIncoming.contains(m.number);
+                if (known) {
+                    tail = i;
+                    break;
+                }
+            }
+            for (int i = tail + 1; i < rows.size(); i++) {
+                LanNode.Message m = rows.get(i);
+                if (!m.outgoing && !displayedIncoming.contains(m.number)
+                        && (tail >= 0 || m.time >= latestDisplayedTime)) {
+                    unseenIncoming++;
+                }
+            }
+        }
+        a.displayedOutgoing.clear();
+        displayedIncoming.clear();
+        latestDisplayedTime = Long.MIN_VALUE;
+        for (LanNode.Message m : rows) {
+            if (m.outgoing) a.displayedOutgoing.add(m.number);
+            else displayedIncoming.add(m.number);
+            if (m.time > latestDisplayedTime) latestDisplayedTime = m.time;
+        }
         a.historySignature = fingerprint.toString();
         a.messageViews.clear();
         a.messageAvatarViews.clear();
@@ -174,6 +206,7 @@ final class ChatMessageListUi {
             latest = false;
             a.themeScrollPosition = null;
         }
+        if (latest) unseenIncoming = 0;
         positionBeforeDraw(latest, previousY);
     }
 
@@ -231,7 +264,7 @@ final class ChatMessageListUi {
                 ? a.scroll.getWidth()
                 : a.getResources().getDisplayMetrics().widthPixels;
         int avatarSlot = a.dp(48) + a.dp(6);
-        int rowWidth = viewport - a.messages.getPaddingLeft() - a.messages.getPaddingRight();
+        int rowWidth = viewport - a.dp(8);
         return Math.max(a.dp(120), Math.min(a.dp(540), rowWidth - avatarSlot * 2));
     }
 
@@ -278,6 +311,8 @@ final class ChatMessageListUi {
 
         LinearLayout messageRow = a.row();
         messageRow.setGravity((m.outgoing ? Gravity.END : Gravity.START) | Gravity.BOTTOM);
+        messageRow.setPadding(a.dp(4), 0, a.dp(4), 0);
+        messageRow.setClipToPadding(false);
         LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-1, -2);
         rp.bottomMargin = a.dp(groupLast ? 10 : 3);
         messageRow.setLayoutParams(rp);
@@ -570,6 +605,7 @@ final class ChatMessageListUi {
             if (preparation == null) {
                 preparation = a.row();
                 preparation.setGravity(Gravity.END);
+                preparation.setPadding(a.dp(4), 0, a.dp(4), 0);
                 preparation.setTag("preparation:" + item.id);
                 LinearLayout.LayoutParams spacing = new LinearLayout.LayoutParams(-1, -2);
                 spacing.bottomMargin = a.dp(10);
@@ -700,15 +736,49 @@ final class ChatMessageListUi {
                                 a.dp(12),
                                 (available - Math.min(bounds.height(), available - a.dp(24))) / 2);
                         target.scrollTo(0, a.messages.getTop() + bounds.top - offset);
-                        a.locatedMessage = key;
-                        a.updateMessageSelection();
+                        a.messageActionsUi.highlightLocatedMessage(key);
                     } else {
                         target.scrollTo(0, latest ? target.getChildAt(0).getHeight() : previousY);
+                        if (latest) unseenIncoming = 0;
                     }
+                    updateScrollToBottom();
                 }
                 return true;
             }
         });
         target.invalidate();
+    }
+
+    void updateScrollToBottom() {
+        if (a.scroll == null || a.scrollToBottom == null) return;
+        int contentHeight = a.scroll.getChildCount() == 0 ? 0 : a.scroll.getChildAt(0).getHeight();
+        int viewportHeight = a.scroll.getHeight();
+        int maxScroll = Math.max(0, contentHeight - viewportHeight);
+        int remaining = Math.max(0, maxScroll - a.scroll.getScrollY());
+        if (viewportHeight > 0
+                && contentHeight > 0
+                && !a.historySignature.isEmpty()
+                && a.themeScrollPosition == null
+                && remaining < a.dp(24)) {
+            unseenIncoming = 0;
+        }
+        int threshold = unseenIncoming > 0 ? a.dp(120) : Math.max(a.dp(120), viewportHeight / 2);
+        boolean show = viewportHeight > 0 && maxScroll > 0 && remaining > threshold;
+        a.scrollToBottom.setUnseenCount(unseenIncoming);
+        a.scrollToBottom.setVisibility(show ? View.VISIBLE : View.INVISIBLE);
+    }
+
+    void jumpToBottom() {
+        if (a.scroll == null || a.scroll.getChildCount() == 0) return;
+        unseenIncoming = 0;
+        if (a.archiveAnchor != null) {
+            a.forceLatest = true;
+            a.changed();
+            return;
+        }
+        int maxScroll = Math.max(0, a.scroll.getChildAt(0).getHeight() - a.scroll.getHeight());
+        if (a.deferredChatRows != null) a.forceLatest = true;
+        a.scroll.smoothScrollTo(0, maxScroll);
+        updateScrollToBottom();
     }
 }

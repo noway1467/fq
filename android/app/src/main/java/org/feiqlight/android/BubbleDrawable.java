@@ -7,11 +7,29 @@ import android.graphics.drawable.Drawable;
  *  尾巴与底部投影都留在自身 bounds 内，避免父容器裁掉；正文另留侧边内距。 */
 final class BubbleDrawable extends Drawable {
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG),shade=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint border=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Path path=new Path();
     private final float density;
     private final boolean outgoing,first,last;
+    private float borderWidth;
     BubbleDrawable(int color,float density,boolean outgoing) { this(color,0,density,outgoing,true,true); }
-    BubbleDrawable(int color,int shadow,float density,boolean outgoing,boolean first,boolean last) { paint.setColor(color);shade.setColor(shadow);this.density=density;this.outgoing=outgoing;this.first=first;this.last=last; }
+    BubbleDrawable(int color, int shadow, float density, boolean outgoing, boolean first, boolean last) {
+        paint.setColor(color);
+        shade.setColor(shadow);
+        border.setStyle(Paint.Style.STROKE);
+        this.density = density;
+        this.outgoing = outgoing;
+        this.first = first;
+        this.last = last;
+    }
+
+    void setBorder(float width, int color) {
+        if (borderWidth == width && border.getColor() == color) return;
+        borderWidth = width;
+        border.setStrokeWidth(width * 2f);
+        border.setColor(color);
+        invalidateSelf();
+    }
     @Override protected void onBoundsChange(Rect bounds) {
         float t=7*density,big=15*density,small=6*density,w=bounds.width()-t,h=bounds.height()-(Color.alpha(shade.getColor())>0?density:0);
         float radius=Math.min(big,h/2),top=Math.min(first?big:small,h/2);
@@ -29,6 +47,12 @@ final class BubbleDrawable extends Drawable {
     @Override public void draw(Canvas canvas) {
         if(Color.alpha(shade.getColor())>0) { canvas.save();canvas.translate(0,density);canvas.drawPath(path,shade);canvas.restore(); }
         canvas.drawPath(path,paint);
+        if (borderWidth > 0 && Color.alpha(border.getColor()) > 0) {
+            canvas.save();
+            canvas.clipPath(path);
+            canvas.drawPath(path, border);
+            canvas.restore();
+        }
     }
     @Override public void setAlpha(int alpha) { paint.setAlpha(alpha);invalidateSelf(); }
     @Override public void setColorFilter(ColorFilter filter) { paint.setColorFilter(filter);shade.setColorFilter(filter);invalidateSelf(); }

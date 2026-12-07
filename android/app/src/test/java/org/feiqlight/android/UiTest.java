@@ -309,7 +309,7 @@ public final class UiTest {
                 shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300));assertFalse(dialog.isShowing());settle(service);
                 measure(root,786,1704,true);ScrollView scroll=(ScrollView)field(activity,"scroll");scroll.getViewTreeObserver().dispatchOnPreDraw();
                 assertEquals("3:"+outgoing,field(activity,"locatedMessage"));assertNull(field(activity,"pendingMessageLocation"));assertEquals("搜索定位保留草稿",editor.getText().toString());
-                Map<?,?> views=(Map<?,?>)field(activity,"messageViews");View target=(View)views.get("3:"+outgoing);assertNotNull(target.getForeground());assertNull(((View)views.get("3:"+!outgoing)).getForeground());
+                Map<?,?> views=(Map<?,?>)field(activity,"messageViews");View target=(View)views.get("3:"+outgoing);View targetRow=(View)target.getParent();View otherRow=(View)((View)views.get("3:"+!outgoing)).getParent();assertNull(target.getForeground());assertTrue(targetRow.getBackground() instanceof android.graphics.drawable.ColorDrawable);assertNull(otherRow.getBackground());
                 int[] messagePosition=new int[2],viewportPosition=new int[2];target.getLocationInWindow(messagePosition);scroll.getLocationInWindow(viewportPosition);
                 assertTrue("定位消息未滚进视口",messagePosition[1]+target.getHeight()>viewportPosition[1]&&messagePosition[1]<viewportPosition[1]+scroll.getHeight());
                 screenshot(activity,"android-search-location-"+outgoing);

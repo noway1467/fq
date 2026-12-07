@@ -47,6 +47,7 @@ namespace FeiqLight
         }
         private readonly ToolsService service;
         private readonly RemoteDesktop desktop = new RemoteDesktop();
+        private readonly RemoteTerminal terminal = new RemoteTerminal();
         private readonly StatusPill sharePill, remotePill;
         private readonly Label shareCode, codeCaption, remoteCode, connection;
         private readonly Panel emptyPanel;
@@ -64,7 +65,15 @@ namespace FeiqLight
         internal ToolsWindow(int port, bool loopback, string root = null,SecureIdentity security=null)
         {
             Text = "共享与远控"; ClientSize = new Size(820, 720); MinimumSize = new Size(640, 560); UseSecondaryChrome();
-            service = new ToolsService(ToolsHttp.PortFor(port), loopback, root,security); service.Capture = desktop.Capture; service.CaptureDelta = desktop.CaptureDelta; service.Displays = desktop.Displays; service.Input = desktop.Apply; service.ReleaseInput = desktop.Release; service.ConfirmRemoteDevice = Confirm; service.ClipboardText = AccessClipboard;
+            service = new ToolsService(ToolsHttp.PortFor(port), loopback, root, security);
+            service.Capture = desktop.Capture;
+            service.CaptureDelta = desktop.CaptureDelta;
+            service.Displays = read => desktop.Displays(read, true);
+            service.Input = desktop.Apply;
+            service.ReleaseInput = desktop.Release;
+            service.Terminal = terminal;
+            service.ConfirmRemoteDevice = Confirm;
+            service.ClipboardText = AccessClipboard;
             // 保持 Surface 下仅包含 body 一个顶层 Panel，兼容窗口布局回归检测。
             TableLayoutPanel body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(24, 16, 24, 14), Margin = Padding.Empty, AutoScroll = true, AutoScrollMinSize = new Size(0, 510) };
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -382,7 +391,16 @@ namespace FeiqLight
             else if (remoteValue.Length == 6 && remoteValue.All(ch=>ch>='0'&&ch<='9')) { remotePill.Set("等待连接", Theme.Blue); remoteCode.Text = remoteValue; }
             else { remotePill.Set("等待已配对设备", Theme.Blue); remoteCode.Text = ""; }
             connection.Text = restoreError ?? "TCP " + service.Port + " · 关闭窗口后继续运行"; connection.ForeColor = restoreError == null ? Theme.Muted : Theme.Danger; tips.SetToolTip(connection, restoreError ?? "关闭窗口只隐藏，需在此处或远控浮条手动停止。已配对设备可在电脑重启后连接上次。");
-            if (!active && banner != null) { Form old = banner; banner = null; old.Dispose(); }
+            if (!active)
+            {
+                service.CleanupExpiredRemote();
+                if (banner != null)
+                {
+                    Form old = banner;
+                    banner = null;
+                    old.Dispose();
+                }
+            }
         }
         protected override void WndProc(ref Message message) { if (message.Msg == 0x312 && message.WParam.ToInt32() == 941) StopRemote(); base.WndProc(ref message); }
         protected override void OnFormClosing(FormClosingEventArgs e)
@@ -393,7 +411,26 @@ namespace FeiqLight
         }
         protected override void Dispose(bool disposing)
         {
-            if (disposing) { Theme.Changed -= ApplyTheme; timer.Stop(); timer.Dispose(); tips.Dispose(); codeFont.Dispose(); SystemEvents.SessionSwitch -= OnSessionSwitch; SystemEvents.DisplaySettingsChanging -= OnDisplayChange; SystemEvents.DisplaySettingsChanged -= OnDisplayChanged; if (hotkey) UnregisterHotKey(Handle, 941); service.Dispose(); desktop.Dispose(); if (banner != null) { banner.Dispose(); banner = null; } }
+            if (disposing)
+            {
+                Theme.Changed -= ApplyTheme;
+                timer.Stop();
+                timer.Dispose();
+                tips.Dispose();
+                codeFont.Dispose();
+                SystemEvents.SessionSwitch -= OnSessionSwitch;
+                SystemEvents.DisplaySettingsChanging -= OnDisplayChange;
+                SystemEvents.DisplaySettingsChanged -= OnDisplayChanged;
+                if (hotkey) UnregisterHotKey(Handle, 941);
+                service.Dispose();
+                terminal.Dispose();
+                desktop.Dispose();
+                if (banner != null)
+                {
+                    banner.Dispose();
+                    banner = null;
+                }
+            }
             base.Dispose(disposing);
         }
     }

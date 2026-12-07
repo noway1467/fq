@@ -11,7 +11,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace FeiqLight
 {
-    internal sealed class ToolsService : IDisposable
+    internal sealed partial class ToolsService : IDisposable
     {
         internal const int ListScanLimit = 20000;
         internal const int ListScanMilliseconds = 2000;
@@ -99,12 +99,20 @@ namespace FeiqLight
         internal Func<string, Func<bool>, string> ClipboardText;
         internal Action<Dictionary<string, object>> Input;
         internal Action ReleaseInput;
+        internal RemoteTerminal Terminal;
         internal int Port { get { return http.Port; } }
         internal string Folder { get { lock (gate) return folders.FirstOrDefault(); } }
         internal string[] Folders { get { lock (gate) return folders.ToArray(); } }
         internal string ShareCode { get { lock (gate) return clock.ElapsedMilliseconds < shareUntil ? shareCode : "已过期，请重新开启"; } }
         internal string RemoteCode { get { lock (gate) return clock.ElapsedMilliseconds < remoteUntil ? remoteCode : "已使用或过期"; } }
         internal bool RemoteActive { get { lock (gate) return sessions.Any(s => s.Mode == "remote" && Valid(s)); } }
+        internal void CleanupExpiredRemote()
+        {
+            lock (gate)
+            {
+                if (!sessions.Any(s => s.Mode == "remote" && Valid(s)) && Terminal != null) Terminal.Close();
+            }
+        }
         internal string RemoteAddress { get { lock (gate) { Session session = sessions.FirstOrDefault(s => s.Mode == "remote" && Valid(s)); return session == null ? "" : session.Address; } } }
         internal bool RemoteEnabled { get { lock (gate) return remoteEnabled; } }
         internal bool RemoteClipboardRead { get { lock (gate) return preferences.Value.RemoteClipboardRead; } }
@@ -123,6 +131,7 @@ namespace FeiqLight
                 if(remotePending&&pendingRemoteFingerprint==fingerprint){remoteEpoch++;remotePending=false;pendingRemoteFingerprint=null;}
                 Monitor.PulseAll(gate);
                 if(remote&&ReleaseInput!=null)ReleaseInput();
+                if(remote&&Terminal!=null)Terminal.Close();
                 pairings.ForgetFingerprint(fingerprint);
             }
         }
@@ -135,7 +144,9 @@ namespace FeiqLight
                 remoteEpoch++;shareEpoch++;remotePending=false;pendingRemoteFingerprint=null;
                 if(folders.Length>0 && now<shareUntil && shareCode.Length==6){shareCode=ConnectionCode();shareUntil=now+600000;}
                 if(remoteEnabled && now<remoteUntil && remoteCode.Length==6){remoteCode=ConnectionCode();remoteUntil=now+600000;}
-                http.DisconnectClients();if(ReleaseInput!=null)ReleaseInput();
+                http.DisconnectClients();
+                if (ReleaseInput != null) ReleaseInput();
+                if (Terminal != null) Terminal.Close();
             }
         }
         internal string RestoreSettings()
@@ -226,7 +237,20 @@ namespace FeiqLight
         // 锁屏、注销和显示器切换只结束当前会话，不能把用户保存的开机恢复意愿改成关闭。
         internal void SuspendRemote() { lock (gate) EndRemote(); }
         internal void ResumeRemote() { lock (gate) { if (!closed && preferences.Value.RemoteEnabled && !remoteEnabled) StartRemote(false); } }
-        private void EndRemote() { remoteEpoch++; remoteEnabled = false; remotePending = false; pendingRemoteFingerprint = null; remoteCode = ""; remoteUntil = 0; sessions.RemoveAll(s => s.Mode == "remote"); http.DisconnectRemoteClients(); Monitor.PulseAll(gate); if (ReleaseInput != null) ReleaseInput(); }
+        private void EndRemote()
+        {
+            remoteEpoch++;
+            remoteEnabled = false;
+            remotePending = false;
+            pendingRemoteFingerprint = null;
+            remoteCode = "";
+            remoteUntil = 0;
+            sessions.RemoveAll(s => s.Mode == "remote");
+            http.DisconnectRemoteClients();
+            Monitor.PulseAll(gate);
+            if (ReleaseInput != null) ReleaseInput();
+            if (Terminal != null) Terminal.Close();
+        }
         internal void ForgetPairings() { lock (gate) { pairings.Clear(); shareEpoch++; StopRemote(); CancelArchives(archive=>true); sessions.Clear(); } }
         private string Scope(string mode) { return mode == "remote" ? "remote" : ShareScope(folders); }
         private static string ShareScope(string[] folders)
@@ -265,7 +289,11 @@ namespace FeiqLight
             string expected, scope, remembered = Cookie(request, PairCookie(mode)); int epoch; bool trusted;
             lock (gate)
             {
-                foreach(Session expired in sessions.Where(s=>s.Mode=="remote"&&!Valid(s)))http.DisconnectRemoteClients(expired.Token);
+                foreach (Session expired in sessions.Where(s => s.Mode == "remote" && !Valid(s)))
+                {
+                    http.DisconnectRemoteClients(expired.Token);
+                    if (Terminal != null) Terminal.Close(expired.Token);
+                }
                 CancelArchives(archive=>!Valid(archive.Session));
                 sessions.RemoveAll(s => !Valid(s));
                 if (clock.ElapsedMilliseconds - attemptsSince >= 60000) { attemptsSince = clock.ElapsedMilliseconds; attempts = 0; }
@@ -311,110 +339,6 @@ namespace FeiqLight
             try { if (new UTF8Encoding(false, true).GetByteCount(text) > 12000) throw new ToolsHttp.HttpError(400, "剪贴板文字超过 12000 字节，请用文件传输"); }
             catch (EncoderFallbackException) { throw new ToolsHttp.HttpError(400, "剪贴板文字编码无效"); }
             return text;
-        }
-        private void WaitForFrame(Session session, int milliseconds)
-        {
-            long until = clock.ElapsedMilliseconds + milliseconds;
-            lock (gate)
-            {
-                while (true)
-                {
-                    if (!Valid(session)) throw new ToolsHttp.HttpError(401, "控制已停止");
-                    int left = (int)(until - clock.ElapsedMilliseconds); if (left <= 0) return;
-                    Monitor.Wait(gate, left);
-                }
-            }
-        }
-        private void Handle(ToolsHttp.Request request, ToolsHttp.Response response)
-        {
-            if (request.Method != "GET" && request.Method != "HEAD" && request.Method != "POST") throw new ToolsHttp.HttpError(405, "不支持此操作");
-            if (request.Method == "GET" && request.Path == "/api/status")
-            {
-                lock (gate)
-                {
-                    string sharePair = Cookie(request, PairCookie("share")), remotePair = Cookie(request, PairCookie("remote"));
-                    bool sharePaired = !closed && folders.Length > 0 && pairings.Contains(sharePair, request.PairScope(Scope("share")));
-                    bool remotePaired = !closed && remoteEnabled && pairings.Contains(remotePair, request.PairScope(Scope("remote")));
-                    response.Json(new { remote = remoteEnabled, share = folders.Length > 0, paired = sharePaired, remotePaired = remotePaired, trusted = remotePaired && pairings.AlwaysAllows(remotePair, request.PairScope(Scope("remote"))), platform = "windows", listPaging = true, directoryArchive = true, entryCheck = true, clipboardWrite = true, clipboardRead = preferences.Value.RemoteClipboardRead });
-                }
-                return;
-            }
-            if (request.Method == "POST" && (request.Path == "/api/login" || request.Path == "/api/reconnect")) { Login(request, response, request.Path == "/api/reconnect"); return; }
-            if (request.Method == "POST" && request.Path == "/api/logout")
-            {
-                string mode = Text(request.Json(), "mode"); if (mode != "share" && mode != "remote") throw new ToolsHttp.HttpError(400, "无效类型");
-                Session session = Authorize(request, mode); lock (gate) { sessions.Remove(session); CancelArchives(archive=>archive.Session==session); if (mode == "remote") http.DisconnectRemoteClients(session.Token); Monitor.PulseAll(gate); if (mode == "remote" && ReleaseInput != null) ReleaseInput(); } response.Json(new { ok = true }); return;
-            }
-            if (request.Path == "/api/input" && request.Method == "POST")
-            {
-                Session session = Authorize(request, "remote"); Dictionary<string, object> data = request.Json();
-                lock (gate) { if (!Valid(session)) throw new ToolsHttp.HttpError(401, "控制已停止"); if (Input == null) throw new ToolsHttp.HttpError(503, "控制不可用"); Input(data); }
-                response.Json(new { ok = true }); return;
-            }
-            if (request.Path == "/api/clipboard" && (request.Method == "GET" || request.Method == "POST"))
-            {
-                Session session = Authorize(request, "remote"); bool read = request.Method == "GET";
-                if (read && !RemoteClipboardRead) throw new ToolsHttp.HttpError(403, "对方未开启远控读取剪贴板");
-                if (ClipboardText == null) throw new ToolsHttp.HttpError(503, "剪贴板不可用");
-                string text = read ? null : ValidateClipboardText(Text(request.Json(), "text"));
-                // UI Invoke 期间不持有 gate；UI 定时刷新与停止操作也需要该锁。
-                string result = ClipboardText(text, () => { lock (gate) return Valid(session) && (!read || preferences.Value.RemoteClipboardRead); });
-                lock (gate)
-                {
-                    if (!Valid(session)) throw new ToolsHttp.HttpError(401, "控制已停止");
-                    if (read && !preferences.Value.RemoteClipboardRead) throw new ToolsHttp.HttpError(403, "对方未开启远控读取剪贴板");
-                }
-                if (read) response.Json(new { text = result, empty = result.Length == 0 });
-                else response.Json(new { ok = true });
-                return;
-            }
-            if (request.Method == "POST") throw new ToolsHttp.HttpError(404, "没有此操作");
-            if (request.Path == "/api/displays")
-            {
-                Authorize(request, "remote"); if (Displays == null) throw new ToolsHttp.HttpError(503, "屏幕列表不可用"); response.Json(Displays(RemoteClipboardRead)); return;
-            }
-            if (request.Path == "/api/screen")
-            {
-                Session session = Authorize(request, "remote"); byte[] frame;
-                int display; string selected = request.Parameter("display");
-                if (selected.Length == 0) display = 0;
-                else if (!Int32.TryParse(selected, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out display)) throw new ToolsHttp.HttpError(400, "屏幕编号无效");
-                bool delta = request.Parameter("delta") == "1" && CaptureDelta != null;
-                uint since = 0;
-                if (delta && !UInt32.TryParse(request.Parameter("since"), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out since)) throw new ToolsHttp.HttpError(400, "帧序号无效");
-                // JPEG 编码不能占用共享授权锁，否则同时播放的视频每段读取都要等截图。
-                lock (captureGate)
-                {
-                    lock (gate) { if (!Valid(session) || (!delta && Capture == null)) throw new ToolsHttp.HttpError(401, "控制已停止"); }
-                    if (delta)
-                    {
-                        WaitForFrame(session, (int)Math.Max(0, session.NextCapture - clock.ElapsedMilliseconds));
-                        session.NextCapture = clock.ElapsedMilliseconds + 80;
-                        frame = CaptureDelta(display, since);
-                        long unchangedUntil = clock.ElapsedMilliseconds + 300;
-                        for (int i = 0; frame[4] == 0 && i < 4 && clock.ElapsedMilliseconds < unchangedUntil; i++)
-                        {
-                            WaitForFrame(session, (int)Math.Min(75, unchangedUntil - clock.ElapsedMilliseconds));
-                            frame = CaptureDelta(display, since);
-                        }
-                    }
-                    else frame = Capture(display);
-                }
-                lock (gate) { if (!Valid(session)) throw new ToolsHttp.HttpError(401, "控制已停止"); }
-                response.Bytes(frame, delta ? "application/octet-stream" : "image/jpeg"); return;
-            }
-            if (request.Path == "/api/list" || request.Path == "/api/files") { ListDirectory(request, response, Authorize(request, "share")); return; }
-            if(request.Path=="/api/share-status") {Authorize(request,"share");lock(gate)response.Json(new {revision=shareRevision,listPaging=true,directoryArchive=true});return;}
-            if(request.Path=="/api/entry") {Authorize(request,"share");lock(gate){Resolve(request.Parameter("id"));response.Json(new {ok=true});}return;}
-            if (request.Path == "/file") { FileResponse(request, response, Authorize(request, "share")); return; }
-            if (request.Path == "/favicon.ico" || request.Path.StartsWith("/native/", StringComparison.Ordinal)) { response.Bytes(new byte[0], "image/x-icon", 204); return; }
-            string asset = request.Path == "/" ? "index.html" : request.Path.TrimStart('/');
-            if (asset != "index.html" && asset != "app.js" && asset != "app.css") throw new ToolsHttp.HttpError(404, "没有此页面");
-            using (Stream resource = typeof(ToolsService).Assembly.GetManifestResourceStream("FeiqLight.Tools." + asset))
-            {
-                if (resource == null) throw new ToolsHttp.HttpError(500, "页面资源缺失");
-                using (MemoryStream buffer = new MemoryStream()) { resource.CopyTo(buffer); response.Bytes(buffer.ToArray(), asset.EndsWith(".js") ? "application/javascript; charset=utf-8" : asset.EndsWith(".css") ? "text/css; charset=utf-8" : "text/html; charset=utf-8"); }
-            }
         }
         private SharedEntry Resolve(string id)
         {

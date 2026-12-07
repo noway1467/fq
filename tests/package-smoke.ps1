@@ -8,7 +8,7 @@ $env:JAVA_TOOL_OPTIONS='-Djava.io.tmpdir="'+$workspaceTemp+'"'
 if(!$ExecutablePath) { $ExecutablePath=(Get-WindowsPackage -Directory (Join-Path $root 'dist')).Path }
 if(!$ExecutablePath){throw '未找到 Windows 安装包'}
 $version = [Diagnostics.FileVersionInfo]::GetVersionInfo($ExecutablePath).ProductVersion
-$zip = if($ArchivePath) { [IO.Path]::GetFullPath($ArchivePath) } else { Join-Path $root "build\archives\飞Q-$version-portable.zip" }
+$zip = if($ArchivePath) { [IO.Path]::GetFullPath($ArchivePath) } else { Join-Path $root 'build\out\FeiQ-portable.zip' }
 $sandbox = Join-Path $env:TEMP ('FeiqLight-package-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $sandbox | Out-Null
 $oldTestRoot=$env:FEIQ_TEST_DATA_ROOT

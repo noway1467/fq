@@ -123,6 +123,69 @@ public class ShizukuClipboardTest {
             service.shizukuClipboard.setEnabled(false);java.lang.reflect.Field poll=ShizukuClipboard.class.getDeclaredField("poll");poll.setAccessible(true);assertFalse(service.main.hasCallbacks((Runnable)poll.get(service.shizukuClipboard)));
         }finally{oldRelease.countDown();freshRelease.countDown();}
     }
+    @Test public void successfulReadResetsConsecutiveTimeoutsAndBinderRebuildsStoppedWorker() throws Exception {
+        service.shizukuClipboard.setEnabled(true);
+        Reader reader = new Reader();
+        connect(reader);
+        java.lang.reflect.Field count = ShizukuClipboard.class.getDeclaredField("timedOutWorkers");
+        count.setAccessible(true);
+        count.setInt(service.shizukuClipboard, 2);
+        tick(1000);
+        await(() -> {
+            try { return reader.reads > 0 && count.getInt(service.shizukuClipboard) == 0; }
+            catch (IllegalAccessException error) { throw new AssertionError(error); }
+        });
+        java.lang.reflect.Field workerField = ShizukuClipboard.class.getDeclaredField("worker");
+        workerField.setAccessible(true);
+        ExecutorService worker = (ExecutorService) workerField.get(service.shizukuClipboard);
+        worker.shutdownNow();
+        assertTrue(worker.awaitTermination(2, TimeUnit.SECONDS));
+        count.setInt(service.shizukuClipboard, 3);
+        int previous = ShizukuApi.binds;
+        ShizukuApi.received.onBinderReceived();
+        assertEquals(previous + 1, ShizukuApi.binds);
+        assertEquals(0, count.getInt(service.shizukuClipboard));
+        assertNotSame(worker, workerField.get(service.shizukuClipboard));
+        connect(new Reader());
+        assertTrue(service.shizukuClipboard.status().startsWith("已授权"));
+        count.setInt(service.shizukuClipboard, 2);
+        service.shizukuClipboard.requestPermission();
+        assertEquals(0, count.getInt(service.shizukuClipboard));
+    }
+
+    @Test public void threeStuckReadsStopAndLateWorkersMustExitBeforeBinderRecovery() throws Exception {
+        CountDownLatch release = new CountDownLatch(1);
+        try {
+            service.shizukuClipboard.setEnabled(true);
+            for (int attempt = 0; attempt < 3; attempt++) {
+                CountDownLatch entered = new CountDownLatch(1);
+                Reader blocked = new Reader() {
+                    @Override public String readText() {
+                        entered.countDown();
+                        while (release.getCount() > 0) {
+                            try { release.await(); }
+                            catch (InterruptedException ignored) { }
+                        }
+                        return null;
+                    }
+                };
+                connect(blocked);
+                tick(1000);
+                assertTrue(entered.await(2, TimeUnit.SECONDS));
+                tick(5500);
+                if (attempt < 2) tick(2500);
+            }
+            assertTrue(service.shizukuClipboard.status().contains("连续无响应"));
+            int binds = ShizukuApi.binds;
+            ShizukuApi.received.onBinderReceived();
+            tick(1000);
+            assertEquals("旧线程卡住时不能继续创建线程", binds, ShizukuApi.binds);
+            release.countDown();
+            await(() -> ShizukuApi.binds == binds + 1);
+            connect(new Reader());
+            assertTrue(service.shizukuClipboard.status().startsWith("已授权"));
+        } finally { release.countDown(); }
+    }
     @Test public void enablingAgainKeepsPendingReadCompletionAndClosedServiceRejectsChange()throws Exception {
         CountDownLatch started=new CountDownLatch(1),finish=new CountDownLatch(1);
         Reader slow=new Reader(){public String readText(){started.countDown();try{finish.await(5,TimeUnit.SECONDS);}catch(InterruptedException stopped){Thread.currentThread().interrupt();}return null;}};

@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <title>飞Q · 共享与远控</title>
   <link rel="stylesheet" href="/app.css">
+  <script src="/terminal.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -64,12 +65,13 @@
       </div>
     </section>
     <section id="remote" hidden>
+      <p id="remote-error" role="alert" hidden></p>
       <div id="screen-wrap" tabindex="0" aria-label="远程画面"><div id="screen-stage"><canvas id="screen" width="0" height="0" aria-label="远程屏幕"></canvas></div></div>
       <aside id="control-panel">
-        <p id="remote-error" role="alert" hidden></p>
         <div class="remote-toolbar">
           <button id="remote-disconnect">断开</button><button id="layout" aria-pressed="false">上下布局</button><button id="rotate" class="native-only">竖屏</button><button id="fullscreen">全屏</button>
           <button id="keyboard" aria-pressed="false">键盘</button><button id="panels">专注</button><button id="zoom">放大</button><button id="fit-screen" title="默认完整显示远程桌面；可切换满高并左右拖动画面">满高</button>
+          <button id="open-terminal" hidden>终端</button>
           <select id="display" aria-label="显示器" hidden></select>
         </div>
         <div class="remote-controls">
@@ -92,7 +94,7 @@
       <div class="desktop-keys">
       <div class="shortcuts" aria-label="常用快捷键">
         <button data-key="escape">Esc</button><button data-key="tab">Tab</button><button data-key="backspace">退格</button><button data-key="selectall">全选</button><button data-key="copy">复制</button><button data-key="paste">粘贴</button><button data-key="undo">撤销</button><button data-key="find">查找</button><button data-key="switch">切换窗口</button><button data-key="up">↑</button><button data-key="down">↓</button><button data-key="left">←</button><button data-key="right">→</button><button data-key="pageup">上一页</button><button data-key="pagedown">下一页</button><button data-key="ctrlenter">Ctrl+Enter</button>
-        <button data-chord="win" hidden>Win</button><button data-chord="alt+f4" hidden>Alt+F4</button><button data-chord="win+d" hidden>Win+D</button><button data-chord="ctrl+shift+escape" hidden>Ctrl+Shift+Esc</button><button data-chord="delete" hidden>Del</button>
+        <button data-chord="win" hidden>Win</button><button data-chord="alt+f4" hidden>Alt+F4</button><button data-chord="win+d" hidden>显示桌面</button><button data-chord="win+tab" hidden>任务视图</button><button data-chord="ctrl+shift+escape" hidden>Ctrl+Shift+Esc</button><button data-chord="delete" hidden>Del</button><button id="mute-key" data-key="mute" hidden>静音</button>
       </div>
       <div id="chord-controls" hidden>
         <div class="modifiers" aria-label="单次组合修饰键"><button data-modifier="ctrl" aria-pressed="false">Ctrl</button><button data-modifier="alt" aria-pressed="false">Alt</button><button data-modifier="shift" aria-pressed="false">Shift</button><button data-modifier="win" aria-pressed="false">Win</button></div>
@@ -100,7 +102,80 @@
       </div>
       </div>
       </aside>
+      <nav id="remote-rail" aria-label="远控右侧快捷栏">
+        <button id="rail-panel" type="button" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="5.5" rx="2.75"/><circle cx="8.5" cy="7.75" r="1.5" fill="currentColor" stroke="none"/><rect x="4" y="13.5" width="16" height="5.5" rx="2.75"/><circle cx="15.5" cy="16.25" r="1.5" fill="currentColor" stroke="none"/></svg>
+          <span>操作</span>
+        </button>
+        <button id="rail-keyboard" type="button" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5.5" width="18" height="13" rx="2.2"/><path d="M7 10h.01M10.5 10h.01M14 10h.01M17.5 10h.01M7 13h.01M10.5 13h.01M14 13h.01M17.5 13h.01M8 16h8"/></svg>
+          <span>键盘</span>
+        </button>
+        <button id="rail-desktop" type="button" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="12.5" rx="2"/><path d="M9 20h6M12 17v3M7 8.5h.01M10 8.5h.01M7 11.5h.01M10 11.5h.01"/></svg>
+          <span>显示桌面</span>
+        </button>
+        <button id="rail-taskview" type="button" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M3.5 11.5h17M12 4.5v15"/></svg>
+          <span>任务视图</span>
+        </button>
+        <button id="rail-terminal" type="button" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2.2"/><path d="M7.5 9.5l3 2.5-3 2.5M12.5 15h4"/></svg>
+          <span>终端</span>
+        </button>
+        <button id="rail-mute" type="button" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5.5L6.5 9.5H3.5v5h3L11 18.5V5.5z"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>
+          <span>静音</span>
+        </button>
+      </nav>
       <button id="restore-panel" hidden>操作</button>
+      <section id="terminal-view" aria-label="远程终端" hidden>
+        <header class="terminal-topbar">
+          <button id="terminal-back" class="term-icon-btn" type="button" aria-label="返回控制界面" title="返回控制界面">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+          </button>
+          <div class="terminal-title-wrap">
+            <span id="terminal-dot" class="term-dot" aria-hidden="true"></span>
+            <strong id="terminal-title">终端</strong>
+          </div>
+          <div class="terminal-actions">
+            <button id="terminal-to-remote" class="term-nav-btn" type="button" aria-label="返回控制界面" title="返回控制界面">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4.5" width="18" height="12.5" rx="2"/><path d="M10.5 8.5l4 2.25-4 2.25V8.5zM8.5 20h7"/></svg>
+              <span>控制</span>
+            </button>
+            <button id="terminal-more" class="term-icon-btn" type="button" aria-label="更多终端操作" aria-expanded="false" aria-controls="terminal-menu">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="18" cy="12" r="1.6" fill="currentColor" stroke="none"/></svg>
+            </button>
+          </div>
+          <div id="terminal-menu" class="terminal-menu" hidden>
+            <button id="terminal-menu-interrupt" type="button">中断命令 (Ctrl+C)</button>
+            <button id="terminal-menu-clear" type="button">清空输出</button>
+            <button id="terminal-menu-restart" type="button">重启终端</button>
+            <button id="terminal-menu-close" type="button" class="danger">关闭终端</button>
+          </div>
+        </header>
+        <p id="terminal-status" role="status" aria-live="polite" hidden></p>
+        <div id="terminal-scroll" tabindex="0"><pre id="terminal-output"><span id="terminal-text"></span><span id="terminal-cursor" class="term-cursor" aria-hidden="true"></span></pre></div>
+        <div class="terminal-dock">
+          <div class="terminal-quick" aria-label="终端快捷操作">
+            <button id="terminal-ctrlc" type="button">Ctrl+C</button>
+            <button id="terminal-hist-up" type="button" aria-label="上一条命令">↑</button>
+            <button id="terminal-hist-down" type="button" aria-label="下一条命令">↓</button>
+            <button id="terminal-clear-btn" type="button">清屏</button>
+          </div>
+          <div class="terminal-composer">
+            <textarea id="terminal-input" rows="1" maxlength="4000" aria-label="输入终端命令" placeholder="输入命令，回车执行…" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
+            <div class="terminal-composer-bar">
+              <button id="terminal-clear-input" class="term-circle-btn" type="button" aria-label="清空输入">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7l10 10M17 7L7 17"/></svg>
+              </button>
+              <button id="terminal-send" class="term-circle-btn send" type="button" aria-label="发送命令">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 3L10 14"/><path d="M21 3l-7 18-4-7-7-4 18-7z"/></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+      </section>
     </section>
   </main>
 </body>

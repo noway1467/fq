@@ -527,16 +527,91 @@ namespace FeiqLight.Tests
                     Assert(Request(server.Port,"/native/paired").Code==204&&Request(server.Port,"/native/unavailable").Code==204,"原生状态通知端点应返回 204");
                 }
             });
+            run("远控快捷键与远程终端：鉴权、中文命令、Ctrl+C中断子进程、重启与会话结束回收", () => {
+                ushort[] taskView = RemoteDesktop.ParseChord(new Dictionary<string, object> { { "modifiers", new object[] { "win" } }, { "key", "tab" } });
+                Assert(taskView.SequenceEqual(new ushort[] { 0x5b, 0x09 }), "Win+Tab 任务视图键码无效");
+                ushort[] showDesktop = RemoteDesktop.ParseChord(new Dictionary<string, object> { { "modifiers", new object[] { "win" } }, { "key", "d" } });
+                Assert(showDesktop.SequenceEqual(new ushort[] { 0x5b, 0x44 }), "Win+D 显示桌面键码无效");
+                bool unlocked = true;
+                using (RemoteDesktop desktop = new RemoteDesktop())
+                using (RemoteTerminal terminal = new RemoteTerminal(() => unlocked))
+                using (ToolsService server = new ToolsService(0, true))
+                {
+                    server.Displays = read => desktop.Displays(read, true);
+                    server.Terminal = terminal;
+                    server.ConfirmRemote = address => true;
+                    server.AllowRemote();
+                    Assert(Request(server.Port, "/api/terminal").Code == 401, "未登录访问终端未拒绝");
+                    string cookie = Login(server, "remote");
+                    Dictionary<string, object> displays = Request(server.Port, "/api/displays", cookie).Json();
+                    Assert((bool)displays["mute"] && (bool)displays["terminal"] && (bool)displays["chord"], "远控能力通告缺少静音或终端");
+                    Assert(Request(server.Port, "/api/terminal", cookie, "{\"action\":\"open\"}").Code == 403, "终端 POST 缺少 CSRF Token 未拒绝");
+                    unlocked = false;
+                    Assert(Request(server.Port, "/api/terminal", cookie, "{\"action\":\"open\"}", TokenHeader(cookie)).Code == 409, "锁屏状态下仍允许打开终端");
+                    unlocked = true;
+                    Reply opened = Request(server.Port, "/api/terminal", cookie, "{\"action\":\"open\"}", TokenHeader(cookie));
+                    Assert(opened.Code == 200 && (bool)opened.Json()["running"], "打开远程终端失败");
+                    int sid = Convert.ToInt32(opened.Json()["session"]);
+                    long offset = Convert.ToInt64(opened.Json()["offset"]);
+                    string collected = (string)opened.Json()["output"];
+                    Reply sendEcho = Request(server.Port, "/api/terminal", cookie, "{\"action\":\"input\",\"text\":\"echo 你好终端127\\n\"}", TokenHeader(cookie));
+                    Assert(sendEcho.Code == 200, "发送终端命令失败");
+                    Stopwatch wait = Stopwatch.StartNew();
+                    while (wait.ElapsedMilliseconds < 4000 && !collected.Contains("你好终端127"))
+                    {
+                        Reply poll = Request(server.Port, "/api/terminal?since=" + offset + "&session=" + sid, cookie);
+                        Assert(poll.Code == 200, "轮询终端输出失败");
+                        var data = poll.Json();
+                        offset = Convert.ToInt64(data["offset"]);
+                        collected = (bool)data["reset"] ? (string)data["output"] : collected + (string)data["output"];
+                    }
+                    Assert(collected.Contains("你好终端127"), "终端未返回中文输出：" + collected);
+                    Reply longCmd = Request(server.Port, "/api/terminal", cookie, "{\"action\":\"input\",\"text\":\"ping -n 30 127.0.0.1\\n\"}", TokenHeader(cookie));
+                    Assert(longCmd.Code == 200, "启动子进程命令失败");
+                    Thread.Sleep(450);
+                    Reply interrupted = Request(server.Port, "/api/terminal", cookie, "{\"action\":\"interrupt\"}", TokenHeader(cookie));
+                    Assert(interrupted.Code == 200 && Convert.ToInt32(interrupted.Json()["interrupted"]) >= 1 && (bool)interrupted.Json()["running"], "Ctrl+C 未中断子进程或误杀终端本身");
+                    Reply afterCtrlC = Request(server.Port, "/api/terminal", cookie, "{\"action\":\"input\",\"text\":\"echo 终端恢复正常\\n\"}", TokenHeader(cookie));
+                    Assert(afterCtrlC.Code == 200, "中断后终端无法继续输入");
+                    wait.Restart();
+                    while (wait.ElapsedMilliseconds < 4000 && !collected.Contains("终端恢复正常"))
+                    {
+                        Reply poll = Request(server.Port, "/api/terminal?since=" + offset + "&session=" + sid, cookie);
+                        var data = poll.Json();
+                        offset = Convert.ToInt64(data["offset"]);
+                        collected = (bool)data["reset"] ? (string)data["output"] : collected + (string)data["output"];
+                    }
+                    Assert(collected.Contains("终端恢复正常"), "中断子进程后终端未能继续执行命令");
+                    Reply cleared = Request(server.Port, "/api/terminal", cookie, "{\"action\":\"clear\"}", TokenHeader(cookie));
+                    Assert(cleared.Code == 200, "清空终端输出失败");
+                    Reply restarted = Request(server.Port, "/api/terminal", cookie, "{\"action\":\"restart\"}", TokenHeader(cookie));
+                    Assert(restarted.Code == 200 && Convert.ToInt32(restarted.Json()["session"]) > sid, "重启终端未递增会话号");
+                    Assert(Request(server.Port, "/api/logout", cookie, "{\"mode\":\"remote\"}", TokenHeader(cookie)).Code == 200, "远控登出失败");
+                    Assert(Request(server.Port, "/api/terminal", cookie).Code == 401, "登出后仍可读取终端");
+                    server.AllowRemote();
+                    string secondCookie = Login(server, "remote");
+                    Reply afterLogout = Request(server.Port, "/api/terminal?since=0&session=0", secondCookie);
+                    Assert(afterLogout.Code == 200 && !(bool)afterLogout.Json()["running"], "登出后旧终端进程未关闭");
+                }
+            });
             Console.WriteLine("RESULT " + passed + " passed, " + failed + " failed"); return failed == 0 ? 0 : 1;
         }
         private static void Serve(string root)
         {
             File.WriteAllText(Path.Combine(root, "input-events.jsonl"), "", new UTF8Encoding(false));
             using (ToolsService service = new ToolsService(0, true))
+            using (RemoteTerminal terminal = new RemoteTerminal(() => true))
             {
                 service.Share(Path.Combine(root, "shared")); service.ConfirmRemote = address => true;
                 service.Capture = display => { using (Bitmap bitmap = new Bitmap(1200, 720)) using (Graphics g = Graphics.FromImage(bitmap)) using (MemoryStream output = new MemoryStream()) { g.Clear(Color.FromArgb(23, 33, 43)); g.DrawString("Remote input test fixture / not a live desktop", SystemFonts.DefaultFont, Brushes.White, 40, 60); bitmap.Save(output, System.Drawing.Imaging.ImageFormat.Jpeg); return output.ToArray(); } };
-                service.Displays = read => new { items = new[] { new { id = 0, name = "主屏幕 · 1200 × 720" }, new { id = 1, name = "测试副屏 · 1200 × 720" } } };
+                service.Terminal = terminal;
+                service.SetRemoteClipboardRead(true);
+                service.ClipboardText = (text, valid) => text == null ? "合成剪贴板" : "";
+                service.Displays = read => new
+                {
+                    chord = true, mute = true, terminal = true, clipboardWrite = true, clipboardRead = read,
+                    items = new[] { new { id = 0, name = "主屏幕 · 1200 × 720" }, new { id = 1, name = "测试副屏 · 1200 × 720" } }
+                };
                 service.Input = data => File.AppendAllText(Path.Combine(root, "input-events.jsonl"), new JavaScriptSerializer().Serialize(data) + "\n", new UTF8Encoding(false)); service.AllowRemote();
                 File.WriteAllText(Path.Combine(root, "server.json"), new JavaScriptSerializer().Serialize(new { port = service.Port, share = service.ShareCode, remote = service.RemoteCode }), new UTF8Encoding(false));
                 bool added=false,removed=false;

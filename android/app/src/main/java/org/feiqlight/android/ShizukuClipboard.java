@@ -13,6 +13,8 @@ import android.os.RemoteException;
 import android.os.SystemClock;
 import android.util.Log;
 import java.io.IOException;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import org.feiqlight.android.core.LanNode;
@@ -33,6 +35,8 @@ final class ShizukuClipboard implements AutoCloseable {
     private long bindingSince;
     private long busySince;
     private int timedOutWorkers;
+    private final List<ExecutorService> retiredWorkers = new ArrayList<>();
+    private boolean recoveringWorker;
     private long retryAt;
     private int retryDelay = 1500;
     private String error;
@@ -40,6 +44,11 @@ final class ShizukuClipboard implements AutoCloseable {
     private final Shizuku.OnBinderReceivedListener received = () -> {
         if (closed) return;
         release();
+        if (!resumeWorker()) {
+            recoveringWorker = true;
+            stateChanged();
+            return;
+        }
         error = null;
         retryAt = 0;
         retryDelay = 1500;
@@ -106,6 +115,7 @@ final class ShizukuClipboard implements AutoCloseable {
 
     void suspend() {
         release();
+        timedOutWorkers = 0;
         error = null;
         retryAt = 0;
         retryDelay = 1500;
@@ -139,10 +149,12 @@ final class ShizukuClipboard implements AutoCloseable {
         error = null;
         retryAt = 0;
         retryDelay = 1500;
+        if (previous != enabled) timedOutWorkers = 0;
         if (!enabled) {
             service.clipboardSync.cancelPending();
             release();
         } else {
+            if (!previous && !resumeWorker()) return;
             refresh();
         }
         stateChanged();
@@ -151,18 +163,28 @@ final class ShizukuClipboard implements AutoCloseable {
     void requestPermission() {
         if (closed) throw new IllegalStateException("连接服务已停止，请重新连接飞Q");
         if (!running()) throw new IllegalStateException("请先安装并启动 Shizuku 13 或更高版本");
-        if (worker.isShutdown()) {
-            if (!worker.isTerminated()) {
-                throw new IllegalStateException("后台读取仍无响应，请先重启 Shizuku");
-            }
-            worker = newWorker();
-        }
+        if (!resumeWorker()) throw new IllegalStateException(error);
         release();
         error = null;
         retryAt = 0;
         retryDelay = 1500;
         if (authorized()) refresh();
         else Shizuku.requestPermission(REQUEST);
+    }
+
+    private boolean resumeWorker() {
+        retiredWorkers.removeIf(ExecutorService::isTerminated);
+        if (worker.isShutdown()) {
+            if (!worker.isTerminated() || retiredWorkers.size() >= 3) {
+                error = "后台读取仍无响应，请先重启 Shizuku";
+                retryAt = 0;
+                return false;
+            }
+            worker = newWorker();
+        }
+        timedOutWorkers = 0;
+        recoveringWorker = false;
+        return true;
     }
 
     String status() {
@@ -207,14 +229,19 @@ final class ShizukuClipboard implements AutoCloseable {
             return;
         }
         if (worker.isShutdown()) {
-            error = "后台读取已停止，请重启 Shizuku 后点击重试";
-            retryAt = 0;
-            return;
+            if (!recoveringWorker || !resumeWorker()) {
+                error = "后台读取已停止，请重启 Shizuku 后点击重试";
+                retryAt = 0;
+                return;
+            }
+            error = null;
         }
         if (busy && SystemClock.elapsedRealtime() - busySince >= 5000) {
             worker.shutdownNow();
+            retiredWorkers.removeIf(ExecutorService::isTerminated);
+            retiredWorkers.add(worker);
             timedOutWorkers++;
-            if (timedOutWorkers > 2) {
+            if (timedOutWorkers > 2 || retiredWorkers.size() >= 3) {
                 release();
                 error = "后台读取连续无响应，请重启 Shizuku 后重试";
                 retryAt = 0;
@@ -274,6 +301,7 @@ final class ShizukuClipboard implements AutoCloseable {
                 String problem = content == null ? null : content.getString("image_error");
                 String resolvedSource = imageSource;
                 service.main.post(() -> {
+                    if (request == generation && source == reader) timedOutWorkers = 0;
                     if (request == generation
                             && source == reader
                             && active()
@@ -293,7 +321,7 @@ final class ShizukuClipboard implements AutoCloseable {
                                 service.clipboardSync.acceptImage(png);
                             }
                         }
-                        else service.clipboardSync.acceptText(text);
+                        else service.clipboardSync.acceptText(text, timestamp, false);
                     }
                 });
             } catch (IOException invalid) {

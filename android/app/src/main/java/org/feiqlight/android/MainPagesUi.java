@@ -55,9 +55,10 @@ final class MainPagesUi {
         boolean focused = a.editor != null && a.editor.hasFocus();
         String query = a.search == null ? "" : a.search.getText().toString();
         // 主题重排必须在发起历史查询之前保留定位，否则会悄悄换成最新一页。
+        a.messageActionsUi.cancelLocatedHighlight(true);
+        a.messageListUi.resetScrollTracking(preserveState);
         if (!preserveState) {
             a.pendingMessageLocation = null;
-            a.locatedMessage = null;
             a.archiveAnchor = null;
             a.selectingMessages = false;
             a.messageMarks.clear();
@@ -89,6 +90,7 @@ final class MainPagesUi {
         a.editor = null;
         a.search = null;
         a.messages = null;
+        a.scrollToBottom = null;
         a.list = null;
         a.chatAvatar = null;
         a.ownAvatar = null;
@@ -405,13 +407,24 @@ final class MainPagesUi {
 
     void renderChat() {
         a.body.setBackground(a.chatWallpaper());
+        FrameLayout scrollContainer = new FrameLayout(a);
         a.scroll = new ChatScroll(a);
         a.scroll.setFillViewport(true);
         a.scroll.setClipToPadding(false);
         a.messages = a.column();
-        a.messages.setPadding(a.dp(4), a.dp(18), a.dp(4), a.dp(18));
+        a.messages.setClipChildren(false);
+        a.messages.setPadding(0, a.dp(18), 0, a.dp(18));
         a.scroll.addView(a.messages, new ScrollView.LayoutParams(-1, -2));
-        a.body.addView(a.scroll, new LinearLayout.LayoutParams(-1, 0, 1));
+        scrollContainer.addView(a.scroll, new FrameLayout.LayoutParams(-1, -1));
+
+        a.scrollToBottom = new ScrollBottomButton(a);
+        FrameLayout.LayoutParams jumpParams = new FrameLayout.LayoutParams(
+                a.dp(52), a.dp(58), Gravity.END | Gravity.BOTTOM);
+        jumpParams.rightMargin = a.dp(12);
+        jumpParams.bottomMargin = a.dp(11);
+        scrollContainer.addView(a.scrollToBottom, jumpParams);
+        a.scrollToBottom.setOnClickListener(view -> a.messageListUi.jumpToBottom());
+        a.body.addView(scrollContainer, new LinearLayout.LayoutParams(-1, 0, 1));
 
         a.returnToLatest = a.button("回到最新消息", false);
         a.returnToLatest.setTextSize(13.5f);

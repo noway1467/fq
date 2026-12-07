@@ -16,7 +16,11 @@ const server = JSON.parse(fs.readFileSync(path.join(data, 'server.json'), 'utf8'
 const results = [], errors = [], expectedResponses=[];
 const inputLog=path.join(data,'input-events.jsonl'),initialInputLength=fs.readFileSync(inputLog,'utf8').length;
 const inputEvents=()=>fs.readFileSync(inputLog,'utf8').slice(initialInputLength).trim().split('\n').filter(Boolean).map(JSON.parse);
-const check = (name, value) => {assert.ok(value, name);results.push(name);};
+const check = (name, value) => {
+  assert.ok(value, name);
+  results.push(name);
+  fs.writeFileSync(resultFile,JSON.stringify({passed:results.length,results,errors,expectedResponses},null,2));
+};
 (async () => {
   const browser = await chromium.launchPersistentContext(path.join(temporary, 'profile'), {executablePath: process.env.EDGE_PATH, headless: true, viewport: {width: 360, height: 800}, hasTouch: true, isMobile:true, acceptDownloads: true, downloadsPath:temporary});
   const page = await browser.newPage();
@@ -31,6 +35,8 @@ const check = (name, value) => {assert.ok(value, name);results.push(name);};
   });
   const fileFetches=[];page.on('request',request=>{if(new URL(request.url()).pathname==='/file'&&request.resourceType()==='fetch')fileFetches.push(request.url());});
   try {
+    let events;
+    if (process.env.FQ_BROWSER_SECTION !== 'rail') {
     const sampleDir = path.join(data, 'shared', '演示子目录');
     folderFixtures(data,true);
     await page.goto(`http://127.0.0.1:${server.port}/#share`);
@@ -114,8 +120,6 @@ const check = (name, value) => {assert.ok(value, name);results.push(name);};
     await page.emulateMedia({colorScheme:'dark'}); await page.screenshot({path:path.join(output,'remote-dark.png'),fullPage:true});
     await page.emulateMedia({colorScheme:'light'});
     await resize({width:800,height:360});
-    await page.evaluate(() => {document.documentElement.dataset.native='true';});
-    check('native container does not show unsupported browser fullscreen', await page.locator('#fullscreen').isHidden());
     await page.locator('#fit-screen').click();
     await page.locator('#fit-screen').click();
     check('complete desktop remains available',await page.locator('#screen').evaluate(image=>{const r=image.getBoundingClientRect(),wrap=image.parentElement.parentElement.getBoundingClientRect();return r.width<=wrap.width+.5&&r.height<=wrap.height+.5;}));
@@ -138,7 +142,7 @@ const check = (name, value) => {assert.ok(value, name);results.push(name);};
     await resize({width:1280,height:800});
     await page.locator('#remote-text').fill('中文提示词\n第二行 😀'); await page.locator('#type-text').click();
     await page.waitForFunction(() => document.querySelector('#remote-text').value === '');
-    let events = inputEvents();
+    events = inputEvents();
     check('Chinese text preserved', events.some(event => event.type==='text' && event.text==='中文提示词\n第二行 😀'));
     check('text does not auto submit', !events.some(event => event.type==='key' && event.key==='enter'));
     await page.getByRole('button',{name:'Enter',exact:true}).click();
@@ -187,6 +191,92 @@ const check = (name, value) => {assert.ok(value, name);results.push(name);};
     check('reconnect resets text submission button',await page.locator('#type-text').isEnabled());
     await page.locator('#type-text').click();release();await page.waitForFunction(()=>document.querySelector('#remote-text').value==='');
     check('old input response cannot strand new connection queue',fs.readFileSync(path.join(data,'input-events.jsonl'),'utf8').includes('新连接输入'));
+    } else {
+      await page.goto(`http://127.0.0.1:${server.port}/#remote`);
+      await page.locator('#code').fill(server.remote);
+      await page.locator('#connect').click();
+      await page.waitForFunction(()=>document.querySelector('#screen').naturalWidth===1200);
+    }
+    if (await page.evaluate(()=>document.body.classList.contains('typing-mode'))) await page.locator('#keyboard').click();
+    await page.evaluate(() => {document.documentElement.dataset.native='true';});
+    await resize({width:800,height:360});
+    check('native container hides browser fullscreen', await page.locator('#fullscreen').isHidden());
+    check('native rail exposes six controls', await page.locator('#remote-rail button:visible').count()===6);
+    check('native controls start folded', await page.locator('#control-panel').isHidden());
+    await page.locator('#rail-panel').click();
+    check('native action drawer opens', await page.locator('#control-panel').isVisible());
+    await page.locator('#rail-keyboard').click();
+    await page.locator('#clipboard-read').click();
+    await page.waitForFunction(()=>document.querySelector('#remote-text').value==='合成剪贴板');
+    check('clipboard read updates rail keyboard state',
+      await page.locator('#rail-keyboard').getAttribute('aria-pressed')==='true');
+    await page.locator('#rail-keyboard').click();
+    await page.locator('#rail-desktop').click();
+    await page.locator('#rail-taskview').click();
+    await page.locator('#rail-mute').click();
+    await page.waitForTimeout(300);
+    events=inputEvents();
+    check('rail sends desktop task view and mute',
+      events.some(e=>e.type==='chord'&&e.key==='d') && events.some(e=>e.type==='chord'&&e.key==='tab') &&
+      events.some(e=>e.type==='key'&&e.key==='mute'));
+    for (const theme of ['light','dark']) {
+      await page.emulateMedia({colorScheme:theme});
+      await page.screenshot({path:path.join(output,'native-rail-'+theme+'.png'),fullPage:true});
+    }
+    let opens=0;
+    const terminalRequests=request=>{
+      if (new URL(request.url()).pathname==='/api/terminal' && request.method()==='POST' &&
+          request.postDataJSON().action==='open') opens++;
+    };
+    page.on('request',terminalRequests);
+    await page.locator('#rail-terminal').evaluate(button=>{button.click();button.click();});
+    await page.locator('#terminal-input').fill('echo FQ-terminal-中文');
+    await page.locator('#terminal-send').click();
+    await page.waitForFunction(()=>document.querySelector('#terminal-text').textContent.includes('FQ-terminal-中文'));
+    check('double terminal open submits once',opens===1);
+    await page.locator('#terminal-ctrlc').click();
+    await page.waitForFunction(()=>document.querySelector('#terminal-send').disabled===false);
+    await page.locator('#terminal-hist-up').click();
+    check('terminal command history', await page.locator('#terminal-input').inputValue()==='echo FQ-terminal-中文');
+    await page.screenshot({path:path.join(output,'native-terminal-landscape.png'),fullPage:true});
+    await resize({width:360,height:800});
+    await page.screenshot({path:path.join(output,'native-terminal-portrait.png'),fullPage:true});
+    await page.locator('#terminal-to-remote').click();
+    await page.waitForResponse(response=>new URL(response.url()).pathname==='/api/screen');
+    check('return to control resumes screen',await page.locator('#terminal-view').isHidden());
+    await page.locator('#rail-terminal').click();
+    let releaseTerminal,terminalAccepted,terminalHandled;
+    const heldTerminal=new Promise(resolve=>releaseTerminal=resolve);
+    const acceptedTerminal=new Promise(resolve=>terminalAccepted=resolve);
+    const handledTerminal=new Promise(resolve=>terminalHandled=resolve);
+    await page.route('**/api/terminal',async route=>{
+      if(route.request().postDataJSON().action!=='input')return route.continue();
+      const response=await route.fetch();
+      terminalAccepted();
+      await heldTerminal;
+      await route.fulfill({response});
+      terminalHandled();
+    });
+    await page.locator('#terminal-input').fill('echo old-session');
+    await page.locator('#terminal-send').click();
+    await acceptedTerminal;
+    await page.evaluate(()=>window.feiqStop());
+    await page.locator('#reconnect').click();
+    await page.waitForFunction(()=>document.querySelector('#screen').naturalWidth===1200);
+    await page.locator('#rail-terminal').click();
+    await page.locator('#terminal-input').fill('echo new-session');
+    check('reconnected terminal restores send button',await page.locator('#terminal-send').isEnabled());
+    releaseTerminal();
+    await handledTerminal;
+    await page.unroute('**/api/terminal');
+    await page.locator('#terminal-send').click();
+    await page.waitForFunction(()=>document.querySelector('#terminal-text').textContent.includes('new-session'));
+    await page.locator('#terminal-more').click();
+    await page.locator('#terminal-menu-close').click();
+    await page.waitForResponse(response=>new URL(response.url()).pathname==='/api/screen');
+    check('closing terminal returns control',await page.locator('#terminal-view').isHidden());
+    page.off('request',terminalRequests);
+    await page.locator('#rail-panel').click();
     await page.locator('#remote-disconnect').click();
     check('file and directory downloads never fetch blob bodies',fileFetches.length===0);
     const phoneFixture=Buffer.from(await page.evaluate(()=>{const canvas=document.createElement('canvas');canvas.width=360;canvas.height=720;const graphics=canvas.getContext('2d');graphics.fillStyle='#17212b';graphics.fillRect(0,0,360,720);graphics.fillStyle='white';graphics.font='18px sans-serif';graphics.fillText('Phone input test fixture',24,64);graphics.fillText('Not a live phone',24,100);return canvas.toDataURL('image/png').split(',')[1];}),'base64');
@@ -195,6 +285,7 @@ const check = (name, value) => {assert.ok(value, name);results.push(name);};
     await page.locator('#reconnect').click();await page.waitForFunction(()=>document.querySelector('#screen').naturalWidth===360);
     await resize({width:360,height:800});await page.waitForTimeout(100);
     check('phone exposes only supported controls',await page.locator('#phone-controls').isVisible()&&await page.locator('.pointer-controls').isHidden()&&await page.locator('.shortcuts').isHidden());
+    check('phone target hides desktop rail and terminal',await page.locator('#remote-rail').isHidden()&&await page.locator('#open-terminal').isHidden());
     const phoneLayout=await page.evaluate(()=>Object.fromEntries(['control-panel','phone-controls','remote-text','phone-enter'].map(id=>{const element=document.getElementById(id),r=element.getBoundingClientRect(),c=getComputedStyle(element);return [id,{top:r.top,bottom:r.bottom,height:r.height,minHeight:c.minHeight,flex:c.flex}];})));
     check('phone portrait confirmation fits without scrolling '+JSON.stringify(phoneLayout),await page.locator('#phone-enter').evaluate(button=>button.getBoundingClientRect().bottom<=innerHeight));
     await page.screenshot({path:path.join(output,'phone-portrait.png'),fullPage:true});

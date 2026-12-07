@@ -42,6 +42,8 @@ final class ClipboardSync implements AutoCloseable {
     private String lastImageSource;
     private Uri receivedImageUri;
     private boolean lastReceivedImage;
+    private boolean lastReceivedText;
+    private long lastTextTimestamp;
     private long expires;
     private volatile int revision;
     private volatile boolean closed;
@@ -54,7 +56,7 @@ final class ClipboardSync implements AutoCloseable {
     private String baselineHash;
     private final Set<Long> mediaImages = new LinkedHashSet<>();
     private final Set<Long> screenshotImages = new LinkedHashSet<>();
-    private final ClipboardManager.OnPrimaryClipChangedListener listener = this::readCurrent;
+    private final ClipboardManager.OnPrimaryClipChangedListener listener = () -> readCurrent(true);
     private final Runnable tick = new Runnable() {
         @Override
         public void run() {
@@ -119,6 +121,8 @@ final class ClipboardSync implements AutoCloseable {
         lastImageSource = null;
         receivedImageUri = null;
         lastReceivedImage = false;
+        lastReceivedText = false;
+        lastTextTimestamp = 0;
         if (enabled) {
             restoring = false;
             baselineHash = null;
@@ -134,6 +138,8 @@ final class ClipboardSync implements AutoCloseable {
         restoring = false;
         baselineHash = null;
         lastHash = "text:" + SecureIdentity.hash(text.getBytes(StandardCharsets.UTF_8));
+        lastReceivedText = true;
+        lastTextTimestamp = 0;
         lastReceivedImage = false;
         pending = null;
         pendingImage = null;
@@ -171,6 +177,10 @@ final class ClipboardSync implements AutoCloseable {
     }
 
     void readCurrent() {
+        readCurrent(false);
+    }
+
+    private void readCurrent(boolean copyEvent) {
         if (closed || clipboard == null || !anyEnabled() || !service.clipboardForeground()) return;
         KeyguardManager keyguard = service.getSystemService(KeyguardManager.class);
         if (keyguard != null && keyguard.isKeyguardLocked()) return;
@@ -215,7 +225,7 @@ final class ClipboardSync implements AutoCloseable {
                 });
                 return;
             }
-            acceptText(text);
+            acceptText(text, clip.getDescription().getTimestamp(), copyEvent);
         } catch (SecurityException unavailable) {
             // 返回拥有焦点的应用窗口后再次检查。
         }
@@ -243,13 +253,29 @@ final class ClipboardSync implements AutoCloseable {
     }
 
     void acceptText(String text) {
+        acceptText(text, 0, true);
+    }
+
+    void acceptText(String text, long timestamp, boolean copyEvent) {
         if (closed || !anyEnabled()) return;
         try {
             String hash = text == null
                     ? null
                     : "text:" + SecureIdentity.hash(text.getBytes(StandardCharsets.UTF_8));
-            if (Objects.equals(lastHash, hash)) return;
+            boolean newCopy = timestamp > 0 ? timestamp != lastTextTimestamp : copyEvent;
+            lastTextTimestamp = timestamp;
+            if (Objects.equals(lastHash, hash)) {
+                if (lastReceivedText || !newCopy || text == null || text.isEmpty()) return;
+                LanClipboard.encode(text);
+                attempted.clear();
+                pending = text;
+                pendingImage = null;
+                expires = SystemClock.elapsedRealtime() + 60000;
+                sendPending();
+                return;
+            }
             lastHash = hash;
+            lastReceivedText = false;
             lastReceivedImage = false;
             pending = null;
             pendingImage = null;

@@ -37,7 +37,7 @@ internal static class VideoHttpBench
         byte[] block = Enumerable.Range(0, 262144).Select(i => (byte)(i * 31)).ToArray();
         using (FileStream output = File.Create(file)) for (int i = 0; i < 256; i++) output.Write(block, 0, block.Length);
         JavaScriptSerializer json = new JavaScriptSerializer(); double duration;
-        using (ToolsService server = new ToolsService(0, true))
+        using (ToolsService server = new ToolsService(0, true, Path.Combine(root, "config")))
         {
             server.Share(root);
             var login = json.Deserialize<System.Collections.Generic.Dictionary<string, object>>(Encoding.UTF8.GetString(Get(server.Port, "/api/login", "", "{\"mode\":\"share\",\"code\":\"" + server.ShareCode + "\"}", null, out duration)));

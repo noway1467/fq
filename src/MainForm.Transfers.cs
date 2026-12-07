@@ -111,22 +111,6 @@ namespace FeiqLight
             return chat.RejectTransfer(record, fileId);
         }
 
-        internal bool CanCancelTransfer(ChatRecord record, int fileId)
-        {
-            return record.Outgoing && network.CanCancelOutgoingFile(record.PeerId, record.Packet, fileId);
-        }
-
-        internal void CancelTransfer(ChatRecord record, int fileId)
-        {
-            using (var confirm = new ConfirmDialog(
-                "取消发送此文件？", "同批其他文件不受影响，本机原文件保留。", "取消此文件", true))
-            {
-                if (confirm.ShowDialog(this) == DialogResult.OK)
-                {
-                    network.CancelOutgoingFile(record.PeerId, record.Packet, fileId, record.State, true);
-                }
-            }
-        }
 
         internal void OpenTransfers(string sourceId = null)
         {
@@ -545,7 +529,7 @@ namespace FeiqLight
                 }
                 if (record.Outgoing)
                 {
-                    network.CancelOutgoingFile(peer.Id, record.Packet, fileId, record.State, true);
+                    await Task.Run(() => network.CancelOutgoingFile(peer.Id, record.Packet, fileId, record.State, true));
                 }
                 else
                 {

@@ -53,7 +53,7 @@ public final class ChatService extends Service {
         final LanNode.Peer peer;
         final long packet;
         final Protocol.Attachment file;
-        volatile boolean offerCanceled, rejected, rejectWholeOffer, connectionInterrupted;
+        volatile boolean offerCanceled, rejected, rejectWholeOffer, connectionInterrupted, cancelRequested;
         boolean autoRetry;
         Runnable afterReject;
         volatile LanNode.Transfer task;

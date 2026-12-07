@@ -7,6 +7,8 @@ namespace FeiqLight
 {
     public sealed partial class ChatForm
     {
+        private System.Windows.Forms.Timer preparationRetryTimer;
+
         private bool CanRecoverPreparation(QueuedSend request)
         {
             return request.Retry == null && request.Submitted == 0 && request.WasTrusted &&
@@ -36,7 +38,9 @@ namespace FeiqLight
                     ? "等待再次上线重试"
                     : "等待上线自动发送";
                 UpdatePreparations(false);
-                main.ScheduleAutoRetry();
+                if (preparationRetryTimer != null) preparationRetryTimer.Stop();
+                if (network.NetworkAvailable && live != null && request.Attempts < 4)
+                    SchedulePreparationRetry(request.NextAttempt);
                 return false;
             }
             request.Target.Endpoint = live.Endpoint;
@@ -62,6 +66,22 @@ namespace FeiqLight
         internal void ResumeSendPreparations()
         {
             if (!IsDisposed && !Disposing) StartNextSend();
+        }
+
+        private void SchedulePreparationRetry(DateTime nextAttempt)
+        {
+            if (preparationRetryTimer == null)
+            {
+                preparationRetryTimer = new System.Windows.Forms.Timer();
+                preparationRetryTimer.Tick += delegate
+                {
+                    preparationRetryTimer.Stop();
+                    ResumeSendPreparations();
+                };
+            }
+            preparationRetryTimer.Interval = (int)Math.Max(1,
+                Math.Min(Int32.MaxValue, Math.Ceiling((nextAttempt - DateTime.UtcNow).TotalMilliseconds)));
+            preparationRetryTimer.Start();
         }
     }
 }

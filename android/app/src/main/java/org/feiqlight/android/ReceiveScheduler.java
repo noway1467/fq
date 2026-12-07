@@ -15,6 +15,13 @@ import static org.feiqlight.android.ChatService.wasStored;
 final class ReceiveScheduler {
     private final ChatService service;
     private final LinkedHashMap<String,ReceiveRequest> waiting;
+    private final Map<String, PendingRejection> rejections = new HashMap<>();
+
+    private static final class PendingRejection {
+        final Set<ReceiveRequest> remaining = new HashSet<>();
+        final Runnable done;
+        PendingRejection(Runnable done) { this.done = done; }
+    }
 
     ReceiveScheduler(ChatService service,LinkedHashMap<String,ReceiveRequest> waiting) {
         this.service=service;
@@ -30,6 +37,7 @@ final class ReceiveScheduler {
         waiting.values().removeIf(r->r.peer.id().equals(peer)&&r.packet==packet&&r.file.id==file);
         ReceiveRequest active=service.activeReceives.get(fileKey(peer,packet,file,false));
         if(active!=null&&active.peer.id().equals(peer)&&active.packet==packet&&active.file.id==file) {
+            active.cancelRequested = true;
             LanNode.Transfer task=active.task;
             if(task!=null)task.close();
             discardReceiveBatch(active);
@@ -56,6 +64,7 @@ final class ReceiveScheduler {
         if(p!=null&&(p.state.equals("已保存")||p.state.equals("已拒绝")||p.state.equals("对方已取消发送")||p.state.equals("本机文件已删除")))return;
         waiting.values().removeIf(r->r.peer.id().equals(peer)&&r.packet==packet&&r.file.id==file);
         ReceiveRequest active=service.activeReceives.get(fileKey(peer,packet,file,false));
+        if (active != null && active.cancelRequested) return;
         if(active!=null&&active.peer.id().equals(peer)&&active.packet==packet&&active.file.id==file) {
             LanNode.Transfer task=active.task;
             if(task!=null)task.pause();
@@ -124,6 +133,7 @@ final class ReceiveScheduler {
         }
     }
     void receive(LanNode.Peer peer,long packet,Protocol.Attachment file,boolean autoRetry) {
+        if (rejections.containsKey(peer.id() + ":" + packet)) return;
         if(autoRetry&&(!service.storage.autoRetry()||service.node==null||!peer.online||!service.node.isPeerTrusted(peer)))return;
         if(service.incomingOfferCanceled(peer.id(),packet,file.id))return;
         File target=service.receivedFile(peer,packet,file);
@@ -208,30 +218,64 @@ final class ReceiveScheduler {
                 if(autoRetry){service.diagnostics.record(Diagnostics.Event.TaskFailed);return;}
                 throw e;
             }
-        },()->{
-            // 排在保存进度回调之后释放，避免迟到的「已保存」覆盖随后删除的状态。
-            service.main.post(()->{service.receivedFileOperations.remove(target);if(!service.stopped)drain();});
-            if(request.offerCanceled||request.rejected)service.queue(()->{
-                try {
-                    boolean saved=service.storage.exists(target),wasBefore=service.receivedBefore.contains(receiveKey);
-                    if(!saved)LanNode.discardPartial(peer,packet,file,target);
-                    if(request.rejected)rejectIncomingOffer(peer,packet,request.rejectWholeOffer?null:file.id);
-                    else finishIncomingOffer(peer,packet,"对方已取消发送",null,file.id);
-                    service.rememberReceivedBefore(receiveKey,false);
-                    if(saved) {
-                        // 拒绝或取消晚于落盘：文件已保留，被标记拦下的「已保存」终态在此补发，卡片不能停在「保存中」。
-                        service.main.post(()->{if(!service.stopped)service.fileProgress(peer.id(),packet,file.id,false,100,"已保存",null);});
-                    } else if(!request.rejected) {
-                        String ended=wasBefore?"本机文件已删除":"对方已取消发送";
-                        service.main.post(()->{FileProgress latest=service.progress(peer.id(),packet,file.id,false);if(!service.stopped&&(latest==null||!"已保存".equals(latest.state)))service.fileProgress(peer.id(),packet,file.id,false,0,ended,null);});
-                    }
-                    if(request.afterReject!=null)request.afterReject.run();
-                }catch(IOException e){service.fail(e);}
-            });
-        });
+        }, () -> finishReceive(request, target));
         // 已有关联消息的任务不再占据输入框上方；复制等无消息任务仍保留公共提示。
         service.transferStatus=""; service.changed();
     }
+    void finishReceive(ReceiveRequest request, File target) {
+        LanNode.Peer peer = request.peer;
+        long packet = request.packet;
+        Protocol.Attachment file = request.file;
+        String receiveKey = fileKey(peer.id(), packet, file.id, false);
+        String batchKey = peer.id() + ":" + packet;
+        PendingRejection batch = rejections.get(batchKey);
+        boolean finishBatch = batch != null && batch.remaining.remove(request) && batch.remaining.isEmpty();
+        // 文件清理与最终状态回写结束后才放行重新接收，避免旧收尾覆盖新任务。
+        Runnable release = () -> {
+            service.receivedFileOperations.remove(target);
+            if (!service.stopped) drain();
+        };
+        if (!request.offerCanceled && !request.rejected && !request.cancelRequested) {
+            service.main.post(release);
+            return;
+        }
+        service.queue(()->{
+            try {
+                boolean saved=service.storage.exists(target),wasBefore=service.receivedBefore.contains(receiveKey);
+                if(!saved)LanNode.discardPartial(peer,packet,file,target);
+                if (request.rejected) {
+                    if (!request.rejectWholeOffer) rejectIncomingOffer(peer, packet, file.id);
+                    else if (finishBatch) rejectIncomingOffer(peer, packet, null);
+                }
+                else if (request.offerCanceled) finishIncomingOffer(peer,packet,"对方已取消发送",null,file.id);
+                if (!request.rejectWholeOffer || finishBatch || saved)
+                    service.rememberReceivedBefore(receiveKey, false);
+                if(saved) {
+                    // 拒绝或取消晚于落盘：文件已保留，被标记拦下的「已保存」终态在此补发，卡片不能停在「保存中」。
+                    service.main.post(() -> {
+                        if (!service.stopped) service.fileProgress(peer.id(), packet, file.id, false, 100, "已保存", null);
+                    });
+                } else if(!request.rejected) {
+                    String ended = wasBefore ? "本机文件已删除"
+                            : request.offerCanceled ? "对方已取消发送" : "已取消 · 点击重试";
+                    service.main.post(() -> {
+                        FileProgress latest = service.progress(peer.id(), packet, file.id, false);
+                        if (!service.stopped && (latest == null || !"已保存".equals(latest.state)))
+                            service.fileProgress(peer.id(), packet, file.id, false, 0, ended, null);
+                    });
+                }
+                if (finishBatch && batch.done != null) batch.done.run();
+                else if (!request.rejectWholeOffer && request.afterReject != null) request.afterReject.run();
+            } catch (IOException e) { service.fail(e); }
+            finally {
+                service.main.post(() -> {
+                    if (finishBatch) rejections.remove(batchKey, batch);
+                    release.run();
+                });
+            }
+        });
+    }
+
     void reject(LanNode.Peer peer,long packet) {
         reject(peer,packet,null);
     }
@@ -239,12 +283,23 @@ final class ReceiveScheduler {
         reject(peer,packet,fileId,null);
     }
     void reject(LanNode.Peer peer,long packet,Integer fileId,Runnable done) {
+        String batchKey = peer.id() + ":" + packet;
+        if (rejections.containsKey(batchKey)) return;
+        PendingRejection batch = fileId == null ? new PendingRejection(done) : null;
+        if (batch != null) {
+            for (ReceiveRequest request : service.activeReceives.values()) {
+                if (request.peer.id().equals(peer.id()) && request.packet == packet) batch.remaining.add(request);
+            }
+            if (!batch.remaining.isEmpty()) rejections.put(batchKey, batch);
+        }
         waiting.values().removeIf(r->r.peer.id().equals(peer.id())&&r.packet==packet&&(fileId==null||r.file.id==fileId));
         boolean active=false;
         for(ReceiveRequest request:service.activeReceives.values())if(request.peer.id().equals(peer.id())&&request.packet==packet&&(fileId==null||request.file.id==fileId)) {
             // 接收线程退出并释放句柄后，再在完成回调中清理断点和拒收，避免删除仍在写入的文件。
-            active=true;request.rejectWholeOffer|=fileId==null;request.rejected=true;
-            if(done!=null)request.afterReject=done;
+            active = true;
+            request.rejectWholeOffer |= fileId == null;
+            request.rejected = true;
+            if (fileId != null && done != null) request.afterReject = done;
             LanNode.Transfer task=request.task;if(task!=null)task.close();discardReceiveBatch(request);
         }
         if(active)return;

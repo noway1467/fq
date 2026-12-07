@@ -98,7 +98,9 @@ namespace FeiqLight
                 bool cookieAllowed=parts.Contains(guard+"="+access);
                 string gwHeader;fields.TryGetValue("X-FQ-Gateway",out gwHeader);
                 bool tokenAllowed=HasAccess(first[1])||gwHeader==access;
-                bool staticShell=(first[0]=="GET"||first[0]=="HEAD")&&(first[1]=="/app.css"||first[1]=="/app.js"||first[1]=="/favicon.ico");
+                bool staticShell = (first[0] == "GET" || first[0] == "HEAD") &&
+                    (first[1] == "/app.css" || first[1] == "/app.js" ||
+                     first[1] == "/terminal.js" || first[1] == "/favicon.ico");
                 if(!cookieAllowed&&!tokenAllowed&&!staticShell)return;
                 int length=0;string bodySize;if(fields.ContainsKey("Transfer-Encoding")||(fields.TryGetValue("Content-Length",out bodySize)&&(!Int32.TryParse(bodySize,out length)||length<0||length>16384)))return;
                 if(!first[1].StartsWith("/",StringComparison.Ordinal)||first[1].StartsWith("//",StringComparison.Ordinal))return;

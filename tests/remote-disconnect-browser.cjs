@@ -33,7 +33,7 @@ const server = http.createServer((request, response) => {
     return response.end(image);
   }
   if (url.pathname === '/api/input' || url.pathname === '/api/logout') return json(200, {ok:true});
-  if (url.pathname === '/' || url.pathname === '/index.html' || ['/app.js','/app.css'].includes(url.pathname)) {
+  if (url.pathname === '/' || url.pathname === '/index.html' || ['/app.js','/terminal.js','/app.css'].includes(url.pathname)) {
     const name = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
     response.writeHead(200, {'Content-Type':name.endsWith('.js')?'application/javascript':name.endsWith('.css')?'text/css':'text/html'});
     return response.end(fs.readFileSync(path.join(root, 'assets/tools', name)));

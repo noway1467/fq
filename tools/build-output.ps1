@@ -28,29 +28,29 @@ function Get-BuildOutputDirectory([string]$Project,[string]$OutputDirectory,[boo
 function Install-BuildPackage([string]$Source,[string]$Destination,[IO.FileInfo[]]$Previous,[string]$Project) {
     $out=[IO.Path]::GetDirectoryName($Destination)
     [IO.Directory]::CreateDirectory($out) | Out-Null
-    # 先归档旧字节，再以同目录重命名提交候选。复制失败时旧交付包仍然可用。
+    # 候选先复制到同目录；旧包移入回收站后提交，项目内不累积历史安装包。
     $oldFiles=@($Previous | Where-Object { $_ })
     if($oldFiles.Count){
         $dist=Resolve-BuildDirectory (Join-Path $Project 'dist')
-        if($out -ne $dist){throw '旧包只能从项目 dist 归档。'}
-        $archive=Join-Path $Project ('build/archives/'+[IO.Path]::GetFileNameWithoutExtension($Destination)+'-'+[Guid]::NewGuid().ToString('N'))
-        [IO.Directory]::CreateDirectory($archive) | Out-Null
+        if($out -ne $dist){throw '旧包只能来自项目 dist。'}
         foreach($file in $oldFiles){
-            if((Resolve-BuildDirectory $file.DirectoryName) -ne $dist -or $file.LinkTarget){throw '旧包归档路径越界。'}
-            $copy=Join-Path $archive $file.Name
-            Copy-Item -LiteralPath $file.FullName -Destination $copy -ErrorAction Stop
-            if((Get-FileHash -LiteralPath $copy).Hash -ne (Get-FileHash -LiteralPath $file.FullName).Hash){throw '旧包归档校验失败。'}
-            Write-Output ('已核对旧包归档 '+$copy)
+            if((Resolve-BuildDirectory $file.DirectoryName) -ne $dist -or $file.LinkTarget){throw '旧包路径越界。'}
+            Write-Output ('已核对待回收旧包 '+$file.FullName)
+            $occupants=@(Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -eq $file.FullName })
+            if($occupants.Count){throw ('旧包仍在运行，保留候选；PID='+($occupants.ProcessId -join ','))}
         }
     }
     $stage=Join-Path $out ([Guid]::NewGuid().ToString('N')+'.tmp')
     try {
         [IO.File]::Copy($Source,$stage)
+        foreach($file in $oldFiles){
+            [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($file.FullName,
+                [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs,
+                [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin,
+                [Microsoft.VisualBasic.FileIO.UICancelOption]::ThrowException)
+        }
         [IO.File]::Move($stage,$Destination,$true)
     } finally {
         if([IO.File]::Exists($stage)){[IO.File]::Delete($stage)}
-    }
-    foreach($file in $oldFiles){
-        if($file.FullName -ne $Destination){Remove-Item -LiteralPath $file.FullName}
     }
 }

@@ -38,7 +38,20 @@ namespace FeiqLight
         {
             Screen[] screens = Screens(); if (display < 0 || display >= screens.Length) throw new ToolsHttp.HttpError(409, "显示器已变化，请重新连接"); return screens[display].Bounds;
         }
-        internal object Displays(bool clipboardRead) { return new { clipboardWrite = true, clipboardRead = clipboardRead, chord = true, items = Screens().Select((s, index) => new { id = index, name = (s.Primary ? "主屏幕" : "屏幕 " + (index + 1)) + " · " + s.Bounds.Width + " × " + s.Bounds.Height }).ToArray() }; }
+        internal object Displays(bool clipboardRead) { return Displays(clipboardRead, false); }
+        internal object Displays(bool clipboardRead, bool terminal)
+        {
+            return new
+            {
+                clipboardWrite = true, clipboardRead = clipboardRead, chord = true, mute = true, terminal = terminal,
+                items = Screens().Select((screen, index) => new
+                {
+                    id = index,
+                    name = (screen.Primary ? "主屏幕" : "屏幕 " + (index + 1)) +
+                        " · " + screen.Bounds.Width + " × " + screen.Bounds.Height
+                }).ToArray()
+            };
+        }
         internal byte[] Capture(int display = 0)
         {
             lock (frameGate) return EncodeJpeg(CaptureBitmap(display));
@@ -160,7 +173,7 @@ namespace FeiqLight
         }
         private static NativeInput Key(ushort key, bool up, bool unicode = false)
         {
-            bool extended = !unicode && (key == 0x5b || (key >= 0x21 && key <= 0x28) || key == 0x2d || key == 0x2e);
+            bool extended = !unicode && (key == 0x5b || key == 0xad || (key >= 0x21 && key <= 0x28) || key == 0x2d || key == 0x2e);
             return new NativeInput { Type = 1, Value = new InputUnion { Key = new KeyboardInput { Key = unicode ? (ushort)0 : key, Scan = unicode ? key : (ushort)0, Flags = (up ? 2U : 0U) | (unicode ? 4U : 0U) | (extended ? 1U : 0U) } } };
         }
         private static void Send(params NativeInput[] values)
@@ -252,6 +265,7 @@ namespace FeiqLight
                     case "undo": Chord(0x11, 0x5a); return; case "find": Chord(0x11, 0x46); return; case "switch": Chord(0x12, 0x09); return;
                     case "left": Chord(0x25); return; case "up": Chord(0x26); return; case "right": Chord(0x27); return; case "down": Chord(0x28); return;
                     case "pageup": Chord(0x21); return; case "pagedown": Chord(0x22); return; case "home": Chord(0x24); return; case "end": Chord(0x23); return;
+                    case "mute": Chord(0xad); return;
                 }
             }
             throw new ToolsHttp.HttpError(400, "不支持的控制操作");

@@ -20,29 +20,60 @@ final class DocumentSource implements LanNode.Source {
     DocumentSource(Context context,Uri uri)throws IOException {
         this(context,uri,findGrant(context,uri));
     }
+    DocumentSource(Context context, Uri uri, LanNode.Transfer task) throws IOException {
+        this(context, uri, findGrant(context, uri), android.system.Os::fstat, task);
+    }
     private static Uri findGrant(Context context,Uri uri) {
         for(UriPermission permission:context.getContentResolver().getPersistedUriPermissions())if(permission.isReadPermission()){
-            Uri grant=permission.getUri();if(grant.equals(uri))return grant;
-            if(DocumentsContract.isTreeUri(grant)&&DocumentsContract.isTreeUri(uri)&&java.util.Objects.equals(grant.getAuthority(),uri.getAuthority())
-                &&DocumentsContract.getTreeDocumentId(grant).equals(DocumentsContract.getTreeDocumentId(uri)))return grant;
+            Uri grant = permission.getUri();
+            if (covers(grant, uri)) return grant;
         }
         return uri;
     }
+    static boolean covers(Uri grant, Uri uri) {
+        return grant.equals(uri) || DocumentsContract.isTreeUri(grant) && DocumentsContract.isTreeUri(uri)
+                && java.util.Objects.equals(grant.getAuthority(), uri.getAuthority())
+                && DocumentsContract.getTreeDocumentId(grant).equals(DocumentsContract.getTreeDocumentId(uri));
+    }
     DocumentSource(Context context,Uri uri,Uri grant,String relative)throws IOException {this(context,uri,grant);this.relative=relative;}
+    DocumentSource(Context context, Uri uri, Uri grant, String relative, LanNode.Transfer task) throws IOException {
+        this(context, uri, grant, android.system.Os::fstat, task);
+        this.relative = relative;
+    }
     DocumentSource(Context context,Uri uri,Uri grant)throws IOException {
         this(context,uri,grant,android.system.Os::fstat);
     }
     DocumentSource(Context context,Uri uri,Uri grant,SharedFiles.FileStat fileStat)throws IOException {
+        this(context, uri, grant, fileStat, null);
+    }
+    private DocumentSource(Context context, Uri uri, Uri grant, SharedFiles.FileStat fileStat,
+                           LanNode.Transfer task) throws IOException {
         this.fileStat=fileStat;
         resolver=context.getContentResolver();this.uri=uri;this.grant=grant;
         if(uri==null||!"content".equals(uri.getScheme())||!DocumentsContract.isDocumentUri(context,uri))throw new IOException("来源不是可恢复的系统文档");
-        if(!uri.equals(grant)&&(!DocumentsContract.isTreeUri(grant)||!DocumentsContract.isTreeUri(uri)||!java.util.Objects.equals(uri.getAuthority(),grant.getAuthority())||!DocumentsContract.getTreeDocumentId(uri).equals(DocumentsContract.getTreeDocumentId(grant))))throw new IOException("文件不在授权目录内");
+        if (!covers(grant, uri)) throw new IOException("文件不在授权目录内");
         boolean granted=false;for(UriPermission permission:resolver.getPersistedUriPermissions())if(permission.isReadPermission()&&permission.getUri().equals(grant))granted=true;
         if(!granted)throw new IOException("来源没有持久只读授权");
-        try(Cursor cursor=resolver.query(uri,new String[]{DocumentsContract.Document.COLUMN_DISPLAY_NAME,DocumentsContract.Document.COLUMN_SIZE,DocumentsContract.Document.COLUMN_LAST_MODIFIED},null,null)) {
-            if(cursor==null||!cursor.moveToFirst()||cursor.isNull(1)||cursor.isNull(2))throw new IOException("来源未提供稳定的大小和修改时间");name=cursor.getString(0);size=cursor.getLong(1);modified=cursor.getLong(2);if(size<0||modified<=0)throw new IOException("来源元数据不稳定");
-        }catch(RuntimeException e){throw new IOException("来源权限或元数据不可用",e);}
-        try(InputStream ignored=open(0)){}
+        CancellationSignal signal = new CancellationSignal();
+        Closeable cancel = signal::cancel;
+        if (task != null) task.attachInput(cancel);
+        try {
+            try (Cursor cursor = resolver.query(uri, new String[] {
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_SIZE,
+                    DocumentsContract.Document.COLUMN_LAST_MODIFIED}, null, signal)) {
+                if (cursor == null || !cursor.moveToFirst() || cursor.isNull(1) || cursor.isNull(2))
+                    throw new IOException("来源未提供稳定的大小和修改时间");
+                name = cursor.getString(0);
+                size = cursor.getLong(1);
+                modified = cursor.getLong(2);
+                if (size < 0 || modified <= 0) throw new IOException("来源元数据不稳定");
+            }
+            try (InputStream ignored = open(0, signal)) { }
+        } catch (RuntimeException error) {
+            throw new IOException("来源读取已取消或权限不可用", error);
+        } finally {
+            if (task != null) task.detachInput(cancel);
+        }
     }
     public String key(){return uri.toString();}public String name(){return name;}public long size(){return size;}public long modified(){return modified;}
     public boolean verifiedUnchanged()throws IOException {if(identity==null)return false;try(InputStream ignored=open(0)){return true;}}

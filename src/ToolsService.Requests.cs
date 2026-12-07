@@ -1,0 +1,242 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Globalization;
+using System.Threading;
+
+namespace FeiqLight
+{
+    internal sealed partial class ToolsService
+    {
+        private void HandleTerminal(ToolsHttp.Request request, ToolsHttp.Response response)
+        {
+            Session session = Authorize(request, "remote");
+            RemoteTerminal terminal = Terminal;
+            if (terminal == null) throw new ToolsHttp.HttpError(503, "远程终端不可用");
+            object result;
+            if (request.Method == "GET")
+            {
+                long since = 0;
+                int clientSession = 0;
+                string sinceText = request.Parameter("since"), sessionText = request.Parameter("session");
+                if (sinceText.Length > 0 && !Int64.TryParse(sinceText, NumberStyles.None,
+                    CultureInfo.InvariantCulture, out since))
+                    throw new ToolsHttp.HttpError(400, "终端偏移量无效");
+                if (sessionText.Length > 0 && !Int32.TryParse(sessionText, NumberStyles.None,
+                    CultureInfo.InvariantCulture, out clientSession))
+                    throw new ToolsHttp.HttpError(400, "终端会话编号无效");
+                result = terminal.Read(session.Token, since, clientSession, 350, () => { lock (gate) return Valid(session); });
+            }
+            else
+            {
+                Dictionary<string, object> data = request.Json();
+                string action = Text(data, "action");
+                if (action == "input") result = terminal.WriteInput(session.Token, Text(data, "text"));
+                else lock (gate)
+                {
+                    // 开启与重启同会话结束串行，已断开的旧请求不能再创建终端。
+                    if (!Valid(session)) throw new ToolsHttp.HttpError(401, "控制已停止");
+                    if (action == "open") result = terminal.Open(session.Token);
+                    else if (action == "interrupt") result = terminal.Interrupt(session.Token);
+                    else if (action == "clear") result = terminal.Clear(session.Token);
+                    else if (action == "restart") result = terminal.Restart(session.Token);
+                    else if (action == "close")
+                    {
+                        terminal.Close(session.Token);
+                        result = new { ok = true, running = false };
+                    }
+                    else throw new ToolsHttp.HttpError(400, "不支持的终端操作");
+                }
+            }
+            lock (gate) { if (!Valid(session)) throw new ToolsHttp.HttpError(401, "控制已停止"); }
+            response.Json(result);
+        }
+        private void WaitForFrame(Session session, int milliseconds)
+        {
+            long until = clock.ElapsedMilliseconds + milliseconds;
+            lock (gate)
+            {
+                while (true)
+                {
+                    if (!Valid(session)) throw new ToolsHttp.HttpError(401, "控制已停止");
+                    int left = (int)(until - clock.ElapsedMilliseconds);
+                    if (left <= 0) return;
+                    Monitor.Wait(gate, left);
+                }
+            }
+        }
+        private void Handle(ToolsHttp.Request request, ToolsHttp.Response response)
+        {
+            if (request.Method != "GET" && request.Method != "HEAD" && request.Method != "POST")
+                throw new ToolsHttp.HttpError(405, "不支持此操作");
+            if (request.Method == "GET" && request.Path == "/api/status")
+            {
+                lock (gate)
+                {
+                    string sharePair = Cookie(request, PairCookie("share")), remotePair = Cookie(request, PairCookie("remote"));
+                    bool sharePaired = !closed && folders.Length > 0 && pairings.Contains(sharePair, request.PairScope(Scope("share")));
+                    bool remotePaired = !closed && remoteEnabled && pairings.Contains(remotePair, request.PairScope(Scope("remote")));
+                    response.Json(new
+                    {
+                        remote = remoteEnabled, share = folders.Length > 0, paired = sharePaired,
+                        remotePaired = remotePaired,
+                        trusted = remotePaired && pairings.AlwaysAllows(remotePair, request.PairScope(Scope("remote"))),
+                        platform = "windows", listPaging = true, directoryArchive = true, entryCheck = true,
+                        clipboardWrite = true, clipboardRead = preferences.Value.RemoteClipboardRead,
+                        terminal = Terminal != null
+                    });
+                }
+                return;
+            }
+            if (request.Method == "POST" && (request.Path == "/api/login" || request.Path == "/api/reconnect"))
+            {
+                Login(request, response, request.Path == "/api/reconnect");
+                return;
+            }
+            if (request.Method == "POST" && request.Path == "/api/logout")
+            {
+                string mode = Text(request.Json(), "mode");
+                if (mode != "share" && mode != "remote") throw new ToolsHttp.HttpError(400, "无效类型");
+                Session session = Authorize(request, mode);
+                lock (gate)
+                {
+                    sessions.Remove(session);
+                    CancelArchives(archive => archive.Session == session);
+                    if (mode == "remote") http.DisconnectRemoteClients(session.Token);
+                    Monitor.PulseAll(gate);
+                    if (mode == "remote" && ReleaseInput != null) ReleaseInput();
+                    if (mode == "remote" && Terminal != null) Terminal.Close(session.Token);
+                }
+                response.Json(new { ok = true });
+                return;
+            }
+            if (request.Path == "/api/terminal" && (request.Method == "GET" || request.Method == "POST"))
+            {
+                HandleTerminal(request, response);
+                return;
+            }
+            if (request.Path == "/api/input" && request.Method == "POST")
+            {
+                Session session = Authorize(request, "remote");
+                Dictionary<string, object> data = request.Json();
+                lock (gate)
+                {
+                    if (!Valid(session)) throw new ToolsHttp.HttpError(401, "控制已停止");
+                    if (Input == null) throw new ToolsHttp.HttpError(503, "控制不可用");
+                    Input(data);
+                }
+                response.Json(new { ok = true });
+                return;
+            }
+            if (request.Path == "/api/clipboard" && (request.Method == "GET" || request.Method == "POST"))
+            {
+                Session session = Authorize(request, "remote");
+                bool read = request.Method == "GET";
+                if (read && !RemoteClipboardRead) throw new ToolsHttp.HttpError(403, "对方未开启远控读取剪贴板");
+                if (ClipboardText == null) throw new ToolsHttp.HttpError(503, "剪贴板不可用");
+                string text = read ? null : ValidateClipboardText(Text(request.Json(), "text"));
+                // UI Invoke 期间不持有 gate；UI 定时刷新与停止操作也需要该锁。
+                string result = ClipboardText(text, () =>
+                {
+                    lock (gate) return Valid(session) && (!read || preferences.Value.RemoteClipboardRead);
+                });
+                lock (gate)
+                {
+                    if (!Valid(session)) throw new ToolsHttp.HttpError(401, "控制已停止");
+                    if (read && !preferences.Value.RemoteClipboardRead) throw new ToolsHttp.HttpError(403, "对方未开启远控读取剪贴板");
+                }
+                if (read) response.Json(new { text = result, empty = result.Length == 0 });
+                else response.Json(new { ok = true });
+                return;
+            }
+            if (request.Method == "POST") throw new ToolsHttp.HttpError(404, "没有此操作");
+            if (request.Path == "/api/displays")
+            {
+                Authorize(request, "remote");
+                if (Displays == null) throw new ToolsHttp.HttpError(503, "屏幕列表不可用");
+                response.Json(Displays(RemoteClipboardRead));
+                return;
+            }
+            if (request.Path == "/api/screen")
+            {
+                Session session = Authorize(request, "remote");
+                byte[] frame;
+                int display;
+                string selected = request.Parameter("display");
+                if (selected.Length == 0) display = 0;
+                else if (!Int32.TryParse(selected, NumberStyles.None, CultureInfo.InvariantCulture, out display))
+                    throw new ToolsHttp.HttpError(400, "屏幕编号无效");
+                bool delta = request.Parameter("delta") == "1" && CaptureDelta != null;
+                uint since = 0;
+                if (delta && !UInt32.TryParse(request.Parameter("since"), NumberStyles.None,
+                    CultureInfo.InvariantCulture, out since)) throw new ToolsHttp.HttpError(400, "帧序号无效");
+                // JPEG 编码不能占用共享授权锁，否则同时播放的视频每段读取都要等截图。
+                lock (captureGate)
+                {
+                    lock (gate) { if (!Valid(session) || (!delta && Capture == null)) throw new ToolsHttp.HttpError(401, "控制已停止"); }
+                    if (delta)
+                    {
+                        WaitForFrame(session, (int)Math.Max(0, session.NextCapture - clock.ElapsedMilliseconds));
+                        session.NextCapture = clock.ElapsedMilliseconds + 80;
+                        frame = CaptureDelta(display, since);
+                        long unchangedUntil = clock.ElapsedMilliseconds + 300;
+                        for (int i = 0; frame[4] == 0 && i < 4 && clock.ElapsedMilliseconds < unchangedUntil; i++)
+                        {
+                            WaitForFrame(session, (int)Math.Min(75, unchangedUntil - clock.ElapsedMilliseconds));
+                            frame = CaptureDelta(display, since);
+                        }
+                    }
+                    else frame = Capture(display);
+                }
+                lock (gate) { if (!Valid(session)) throw new ToolsHttp.HttpError(401, "控制已停止"); }
+                response.Bytes(frame, delta ? "application/octet-stream" : "image/jpeg");
+                return;
+            }
+            if (request.Path == "/api/list" || request.Path == "/api/files")
+            {
+                ListDirectory(request, response, Authorize(request, "share"));
+                return;
+            }
+            if (request.Path == "/api/share-status")
+            {
+                Authorize(request, "share");
+                lock (gate) response.Json(new { revision = shareRevision, listPaging = true, directoryArchive = true });
+                return;
+            }
+            if (request.Path == "/api/entry")
+            {
+                Authorize(request, "share");
+                lock (gate)
+                {
+                    Resolve(request.Parameter("id"));
+                    response.Json(new { ok = true });
+                }
+                return;
+            }
+            if (request.Path == "/file")
+            {
+                FileResponse(request, response, Authorize(request, "share"));
+                return;
+            }
+            if (request.Path == "/favicon.ico" || request.Path.StartsWith("/native/", StringComparison.Ordinal))
+            {
+                response.Bytes(new byte[0], "image/x-icon", 204);
+                return;
+            }
+            string asset = request.Path == "/" ? "index.html" : request.Path.TrimStart('/');
+            if (asset != "index.html" && asset != "app.js" && asset != "terminal.js" && asset != "app.css")
+                throw new ToolsHttp.HttpError(404, "没有此页面");
+            using (Stream resource = typeof(ToolsService).Assembly.GetManifestResourceStream("FeiqLight.Tools." + asset))
+            {
+                if (resource == null) throw new ToolsHttp.HttpError(500, "页面资源缺失");
+                using (MemoryStream buffer = new MemoryStream())
+                {
+                    resource.CopyTo(buffer);
+                    string type = asset.EndsWith(".js") ? "application/javascript; charset=utf-8"
+                        : asset.EndsWith(".css") ? "text/css; charset=utf-8" : "text/html; charset=utf-8";
+                    response.Bytes(buffer.ToArray(), type);
+                }
+            }
+        }
+    }
+}
