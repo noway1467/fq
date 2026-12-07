@@ -1,4 +1,4 @@
-param([string]$TemporaryDirectory, [string]$OutputDirectory)
+param([string]$TemporaryDirectory, [string]$OutputDirectory, [string]$TestFilter)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $temporary = if($TemporaryDirectory){[IO.Path]::GetFullPath($TemporaryDirectory)}else{Join-Path $root 'build/tmp/connection-status'}
@@ -17,5 +17,5 @@ $testSource = Join-Path $root 'tests\ConnectionStatusTests.cs'
 if($LASTEXITCODE -ne 0){throw '连接状态定向回归编译失败'}
 $data = Join-Path $temporary ('data-' + [Guid]::NewGuid().ToString('N'))
 Write-Output "DATA $data"
-& "$temporary/ConnectionStatusTests.exe" $data $output | Tee-Object -FilePath (Join-Path $output 'connection-status.log')
+& "$temporary/ConnectionStatusTests.exe" $data $output $TestFilter | Tee-Object -FilePath (Join-Path $output 'connection-status.log')
 if($LASTEXITCODE -ne 0){throw '连接状态定向回归失败'}

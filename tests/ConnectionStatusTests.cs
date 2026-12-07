@@ -19,7 +19,7 @@ namespace FeiqLight.Tests
 {
     internal static class ConnectionStatusTests
     {
-        private static string root, previews;
+        private static string root, previews, filter;
         private static int passed, failed;
         private static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
         private static object Field(object owner, string name) { return owner.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(owner); }
@@ -108,6 +108,7 @@ namespace FeiqLight.Tests
         }
         private static void Run(string name, Action test)
         {
+            if (!String.IsNullOrEmpty(filter) && !name.Contains(filter)) return;
             try { test(); passed++; Console.WriteLine("PASS " + name); }
             catch (Exception error) { failed++; Console.WriteLine("FAIL " + name + ": " + error); }
         }
@@ -119,6 +120,7 @@ namespace FeiqLight.Tests
             WindowsFormsSynchronizationContext.AutoInstall = false;
             SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
             root = Path.GetFullPath(args[0]); previews = Path.GetFullPath(args[1]);
+            filter = args.Length > 2 ? args[2] : "";
             Directory.CreateDirectory(root); Directory.CreateDirectory(previews);
             Run("TLS 握手中断流不残留安全连接错误", () => {
                 using (Pair pair = new Pair("handshake-eof"))
@@ -251,6 +253,8 @@ namespace FeiqLight.Tests
                 {
                     string senderRoot = Path.Combine(root, "restart", "sender"), fingerprint = pair.Sender.Security.Fingerprint;
                     string id = pair.Sender.Settings.DeviceId;
+                    // 其它场景将空闲心跳延后1小时；本项须恢复短心跳，不能依赖未认证的UDP退出包。
+                    pair.Receiver.HeartbeatIdle = TimeSpan.FromMilliseconds(100);
                     pair.Sender.Dispose();
                     Pump(() => !pair.Back.Online && pair.Status.Text == "0 人在线 · 1 个会话", "真实离线后仍显示在线");
                     Render(pair, "offline-light");

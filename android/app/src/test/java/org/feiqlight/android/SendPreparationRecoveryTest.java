@@ -40,7 +40,7 @@ public final class SendPreparationRecoveryTest {
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100));
             Thread.sleep(10);
         }
-        assertTrue("等待恢复状态超时", done.getAsBoolean());
+        assertTrue("等待恢复状态超时：" + service.transferOutcome, done.getAsBoolean());
     }
 
     private static Object field(Object target, String name) throws Exception {
@@ -93,7 +93,31 @@ public final class SendPreparationRecoveryTest {
             target.fingerprint = remote.security().fingerprint;
             local.security().ensureTrusted(target.deviceId, target.fingerprint, target.name);
             remote.security().ensureTrusted("1".repeat(32), local.security().fingerprint, "本机");
-            Shadows.shadowOf(service.getContentResolver()).registerInputStream(uri, new ByteArrayInputStream(CONTENT));
+            File source = new File(service.getFilesDir(), "recovery-source.txt");
+            Files.write(source.toPath(), CONTENT);
+            android.content.ContentProvider provider = new android.content.ContentProvider() {
+                public boolean onCreate() { return true; }
+                public android.database.Cursor query(Uri value, String[] columns,
+                        String selection, String[] args, String order) { return null; }
+                @Override public android.os.ParcelFileDescriptor openFile(Uri value, String mode)
+                        throws FileNotFoundException {
+                    return android.os.ParcelFileDescriptor.open(source, android.os.ParcelFileDescriptor.MODE_READ_ONLY);
+                }
+                public String getType(Uri value) { return "text/plain"; }
+                public Uri insert(Uri value, android.content.ContentValues values) {
+                    throw new UnsupportedOperationException();
+                }
+                public int update(Uri value, android.content.ContentValues values, String where, String[] args) {
+                    return 0;
+                }
+                public int delete(Uri value, String where, String[] args) { return 0; }
+            };
+            android.content.pm.ProviderInfo info = new android.content.pm.ProviderInfo();
+            info.authority = uri.getAuthority();
+            info.exported = info.grantUriPermissions = true;
+            provider.attachInfo(service, info);
+            // 用真实文件描述符同时覆盖openInputStream和可取消的openAssetFileDescriptor入口。
+            org.robolectric.shadows.ShadowContentResolver.registerProviderInternal(info.authority, provider);
         }
 
         void enqueue() { service.sendFiles(target, Collections.singletonList(uri)); }

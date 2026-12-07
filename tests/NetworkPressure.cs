@@ -47,7 +47,14 @@ public static class NetworkPressure
                 foreach(var entry in receiveJobs.GetConsumingEnumerable()) {
                     var message=entry.Item1;var file=entry.Item2;string path=Path.Combine(received,message.Record.Packet+"-"+file.Id+".bin");
                     IProgress<TransferProgress> hold=message.Record.Text=="long"?new Hold(()=>{Interlocked.Increment(ref blocked);if(!longRelease.Wait(45000))throw new Exception("长流未释放");}):null;
-                    node.ReceiveFileAsync(message.Peer,message.Record.Packet,file,path,null,CancellationToken.None,false,hold).GetAwaiter().GetResult();
+                    try {
+                        node.ReceiveFileAsync(message.Peer,message.Record.Packet,file,path,null,
+                            CancellationToken.None,false,hold).GetAwaiter().GetResult();
+                    } catch(Exception error) {
+                        Console.Error.WriteLine("RECEIVE FAILED packet="+message.Record.Packet+" file="+file.Id+
+                            " name="+file.Name+" saved="+Volatile.Read(ref saved)+": "+error);
+                        throw;
+                    }
                     if(new FileInfo(path).Length!=file.Size||SecureIdentity.HashFile(path)!=file.Sha256)throw new Exception("Windows落盘校验不一致");Interlocked.Increment(ref saved);
                 }
             },TaskCreationOptions.LongRunning)).ToArray();
