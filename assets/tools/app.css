@@ -286,10 +286,10 @@ button.file-open{display:block;max-width:100%;min-height:0;padding:0;border:0;bo
   }
   :root[data-native=true] body.remote-active:not(.phone-target).rail-drawer-open #control-panel {
     top:auto;
-    left:0;
-    right:0;
+    left:auto;
+    right:8px;
     bottom:62px;
-    width:min(var(--remote-panel-width,224px),100%);
+    width:min(var(--remote-panel-width,224px),calc(100% - 16px));
     max-height:58%;
     border-left:0;
     border-top:1px solid var(--line);
@@ -625,9 +625,9 @@ button.file-open{display:block;max-width:100%;min-height:0;padding:0;border:0;bo
 @media(orientation:portrait) {
   :root[data-native=true] body.remote-active.typing-mode:not(.phone-target).rail-drawer-open #control-panel {
     bottom:66px;
-    left:8px;
+    left:auto;
     right:8px;
-    width:auto;
+    width:min(var(--remote-panel-width,280px),calc(100% - 16px));
   }
 }
 .phone-buttons{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}.phone-target .pointer-controls,.phone-target .shortcuts,.phone-target .type-buttons [data-key]{display:none}.phone-target .remote-controls{flex-direction:column;gap:8px}.phone-target .typing-controls{display:flex}.phone-target .type-buttons{grid-template-columns:1fr}.phone-target .typing-controls textarea{min-height:80px}.phone-target #keyboard{display:none}.phone-target #control-panel{display:flex}.phone-target #phone-controls{flex:0}

@@ -106,7 +106,7 @@ final class NavigationMenusUi {
         // 传输任务已移到主页顶栏；刷新改为会话列表下拉，菜单不再重复提供。
         String[] labels = {
             "添加联系人", "共享本机文件夹", "允许控制本机", "已移除的联系人",
-            "设置", "关于", "检查更新",
+            "设置", "关于",
             a.service != null && a.service.canDisconnect() ? "断开" : "连接"
         };
         for (String label : labels) {
@@ -126,8 +126,6 @@ final class NavigationMenusUi {
                     if (a.service != null) a.service.disconnect();
                 } else if (label.equals("关于")) {
                     showAbout();
-                } else if (label.equals("检查更新")) {
-                    checkUpdates();
                 } else {
                     a.connectService();
                 }
@@ -241,6 +239,10 @@ final class NavigationMenusUi {
     }
 
     void showAbout() {
+        a.settingsUi.settings(4);
+    }
+
+    LinearLayout aboutContent() {
         LinearLayout content = a.column();
         LinearLayout brand = a.row();
         brand.setPadding(0, a.dp(4), 0, a.dp(10));
@@ -290,7 +292,11 @@ final class NavigationMenusUi {
         note.setPadding(a.dp(2), a.dp(12), a.dp(2), 0);
         note.setLineSpacing(a.dp(3), 1);
         content.addView(note);
-        a.sheet("关于飞Q", content, "确定", Dialog::dismiss);
+        Button update = a.button("检查更新", false);
+        update.setContentDescription("关于：检查更新");
+        update.setOnClickListener(v -> checkUpdates());
+        content.addView(update, a.settingsUi.settingSpacing(16, 0));
+        return content;
     }
 
     private void hiddenConversations() {

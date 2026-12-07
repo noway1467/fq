@@ -10,7 +10,6 @@ namespace FeiqLight
 {
     public sealed partial class MainForm
     {
-        private bool checkingUpdates;
 
         internal void GuestReceived(string path, string name)
         {
@@ -376,48 +375,6 @@ namespace FeiqLight
             }
         }
 
-        private async void CheckUpdates()
-        {
-            if (checkingUpdates) return;
-            checkingUpdates = true;
-            status.Text = "正在检查更新…";
-            try
-            {
-                UpdateChecker result = await Task.Run(() => UpdateChecker.Check());
-                if (IsDisposed || exiting) return;
-                var current = new Version(typeof(MainForm).Assembly.GetName().Version.ToString(3));
-                if (result.Version > current)
-                {
-                    status.Text = "发现新版 " + result.Version;
-                    using (var notice = new ConfirmDialog(
-                        "发现新版 " + result.Version, "当前版本 " + current, "打开下载页", false))
-                    {
-                        if (notice.ShowDialog(this) == DialogResult.OK)
-                        {
-                            Process.Start(new ProcessStartInfo(result.Page) { UseShellExecute = true });
-                        }
-                    }
-                }
-                else
-                {
-                    status.Text = "当前已是最新版本 " + current;
-                    using (var notice = new NoticeDialog("检查更新", status.Text)) notice.ShowDialog(this);
-                }
-            }
-            catch (Exception error)
-            {
-                if (!IsDisposed && !exiting)
-                {
-                    status.Text = "检查更新失败";
-                    string message = error is IOException ? error.Message : "无法读取更新信息，请稍后重试。";
-                    using (var notice = new NoticeDialog("检查更新失败", message)) notice.ShowDialog(this);
-                }
-            }
-            finally
-            {
-                checkingUpdates = false;
-            }
-        }
 
         internal void SetChatFontSize(int size)
         {
@@ -687,7 +644,6 @@ namespace FeiqLight
                 {
                     using (var dialog = new AboutDialog()) dialog.ShowDialog(this);
                 });
-                mainMenu.Items.Add("检查更新", null, delegate { CheckUpdates(); });
                 mainMenu.Items.Add(new ToolStripSeparator());
                 // 退出会销毁窗口与菜单，先让当前菜单事件返回再执行。
                 mainMenu.Items.Add("退出", null, delegate { Ui(ExitApplication); });

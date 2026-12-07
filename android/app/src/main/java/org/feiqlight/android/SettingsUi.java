@@ -51,6 +51,10 @@ final class SettingsUi {
     void showShizukuClipboard() { a.clipboardSettingsUi.show(); }
 
     void settings() {
+        settings(0);
+    }
+
+    void settings(int initialPage) {
         SharedPreferences prefs = a.getSharedPreferences("settings", MainActivity.MODE_PRIVATE);
         LinearLayout box = a.column();
         settingHeading(box, "个人资料");
@@ -166,10 +170,15 @@ final class SettingsUi {
         diagnosticPlaceholder.setTag((Runnable) () -> buildDiagnosticsPage(
                 (LinearLayout) diagnosticPlaceholder.getParent(), diagnosticPlaceholder, prefs, diagnosticValue));
 
-        a.sheet("设置", box, "保存", dialog -> saveSettings(
+        settingHeading(box, "关于");
+        box.addView(a.navigationMenusUi.aboutContent());
+
+        Dialog settingsDialog = a.sheet("设置", box, "保存", dialog -> saveSettings(
                 dialog, prefs, name, group, port, avatarValue[0], autoConnect, keepBackground,
                 diagnosticValue[0], filesSettings, appearance,
                 initialAccent, initialBackground, initialBackgroundImage, initialFontSize));
+        if (initialPage != 0)
+            settingsDialog.getWindow().getDecorView().findViewWithTag("settings-tab:" + initialPage).performClick();
     }
 
     private void buildDiagnosticsPage(
@@ -630,9 +639,9 @@ final class SettingsUi {
         close.setOnClickListener(v -> dialog.dismiss());
         frame.addView(heading);
 
-        String[] names = {"通用", "外观", "文件", "诊断"};
-        LinearLayout[] pages = new LinearLayout[4];
-        Button[] tabs = new Button[4];
+        String[] names = {"通用", "外观", "文件", "诊断", "关于"};
+        LinearLayout[] pages = new LinearLayout[names.length];
+        Button[] tabs = new Button[names.length];
         LinearLayout original = (LinearLayout) content;
         List<View> fields = new ArrayList<>();
         for (int i = 0; i < original.getChildCount(); i++) fields.add(original.getChildAt(i));
@@ -650,6 +659,7 @@ final class SettingsUi {
             if ("section:外观".equals(tag)) page = 1;
             else if ("section:文件接收".equals(tag) || "section:存储管理".equals(tag)) page = 2;
             else if ("section:故障诊断".equals(tag)) page = 3;
+            else if ("section:关于".equals(tag)) page = 4;
             if (tag instanceof String && ((String) tag).startsWith("section:") && pages[page].getChildCount() > 0) {
                 ((LinearLayout.LayoutParams) field.getLayoutParams()).topMargin = a.dp(24);
             }

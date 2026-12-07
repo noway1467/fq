@@ -138,7 +138,8 @@ final class SendPreparationQueue {
 
     private void preflightCopies(List<Uri> uris,LanNode.Transfer task)throws IOException {
         long total=0;int known=0;
-        for(Uri uri:uris){checkTransfer(task);try(Cursor cursor=service.getContentResolver().query(uri,new String[]{OpenableColumns.SIZE},null,null)){
+        for(Uri uri:uris){checkTransfer(task);try(SendContentAccess content=new SendContentAccess(service,task);
+                Cursor cursor=content.query(uri,new String[]{OpenableColumns.SIZE})){
             if(cursor!=null&&cursor.moveToFirst()){
                 int column=cursor.getColumnIndex(OpenableColumns.SIZE);
                 if(column>=0&&!cursor.isNull(column)){
@@ -218,7 +219,8 @@ final class SendPreparationQueue {
                         if(!dir.mkdir())throw new IOException("无法暂存文件");
                         File copy=new File(dir,name);
                         copies.add(copy);
-                        try(InputStream in=service.getContentResolver().openInputStream(entry.uri);
+                        try(SendContentAccess content=new SendContentAccess(service,task);
+                        InputStream in=content.open(entry.uri);
                         OutputStream out=new FileOutputStream(copy)){
                             service.copy(in,out,task,LanNode.availableSpace(dir),"暂存空间不足");
                         }
@@ -293,7 +295,8 @@ final class SendPreparationQueue {
                     if(task.isCancelled()) throw new IOException("已取消发送");
                     if(uri==null||!"content".equals(uri.getScheme())) throw new IOException("请选择系统文件选择器授权的文件");
                     String name="文件"; long declared=-1;
-                    try(Cursor c=service.getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE},null,null)) {
+                    try(SendContentAccess content=new SendContentAccess(service,task);
+                            Cursor c=content.query(uri,new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE})) {
                         if(c!=null&&c.moveToFirst()) {
                             int nameColumn=c.getColumnIndex(OpenableColumns.DISPLAY_NAME), sizeColumn=c.getColumnIndex(OpenableColumns.SIZE);
                             if(nameColumn>=0) name=c.getString(nameColumn);
@@ -336,7 +339,8 @@ final class SendPreparationQueue {
                         service.changed();
                     }});
                         // 不信任提供方上报大小：未知/错误大小同样在每次写入前受剩余容量限制。
-                        try(InputStream input=service.getContentResolver().openInputStream(uri);
+                        try(SendContentAccess content=new SendContentAccess(service,task);
+                        InputStream input=content.open(uri);
                         OutputStream output=new BufferedOutputStream(new FileOutputStream(file),65536)) {
                             service.copy(input,output,task,available,"暂存空间不足，请清理发送缓存或释放设备空间",copying);
                         }

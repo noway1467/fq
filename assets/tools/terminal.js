@@ -235,12 +235,26 @@ window.createFeiqRail = host => {
     const saved = Number(localStorage.getItem('fq-remote-panel-width'));
     if (Number.isFinite(saved) && saved >= 180 && saved <= 420) panelWidth = saved;
   } catch (_) { /* 页面内仍可调节。 */ }
-  const applyWidth = value => {
-    panelWidth = Math.max(180, Math.min(420, innerWidth - 84, value));
-    document.documentElement.style.setProperty('--remote-panel-width', panelWidth + 'px');
-    grip.setAttribute('aria-valuemin', '180');
-    grip.setAttribute('aria-valuemax', String(Math.min(420, innerWidth - 84)));
-    grip.setAttribute('aria-valuenow', String(Math.round(panelWidth)));
+  const limits = () => {
+    const typing = document.body.classList.contains('typing-mode');
+    const margin = innerHeight > innerWidth ? 16 : typing ? 88 : 84;
+    const maximum = Math.min(420, innerWidth - margin);
+    return {minimum:Math.min(typing ? 280 : 180, maximum), maximum};
+  };
+  const renderWidth = () => {
+    const {minimum, maximum} = limits();
+    const shown = Math.max(minimum, Math.min(maximum, panelWidth));
+    // 旋转和键盘避让只约束当前显示，不覆盖用户选定的宽度。
+    document.documentElement.style.setProperty('--remote-panel-width', shown + 'px');
+    grip.setAttribute('aria-valuemin', String(minimum));
+    grip.setAttribute('aria-valuemax', String(maximum));
+    grip.setAttribute('aria-valuenow', String(Math.round(shown)));
+    return shown;
+  };
+  const resizeTo = value => {
+    const {minimum, maximum} = limits();
+    panelWidth = Math.max(minimum, Math.min(maximum, value));
+    renderWidth();
   };
   const saveWidth = () => {
     try { localStorage.setItem('fq-remote-panel-width', String(Math.round(panelWidth))); }
@@ -250,28 +264,43 @@ window.createFeiqRail = host => {
   };
   grip.onpointerdown = event => {
     event.preventDefault();
-    pointer = {id:event.pointerId,x:event.clientX,width:panelWidth};
+    pointer = {id:event.pointerId,x:event.clientX,width:renderWidth(),original:panelWidth};
     grip.setPointerCapture(event.pointerId);
   };
   grip.onpointermove = event => {
-    if (pointer && pointer.id === event.pointerId) applyWidth(pointer.width + pointer.x - event.clientX);
+    if (pointer && pointer.id === event.pointerId) resizeTo(pointer.width + pointer.x - event.clientX);
   };
-  grip.onpointerup = grip.onpointercancel = () => { pointer = null; saveWidth(); };
+  grip.onpointerup = event => {
+    if (!pointer || pointer.id !== event.pointerId) return;
+    pointer = null;
+    saveWidth();
+  };
+  grip.onpointercancel = () => {
+    if (pointer) panelWidth = pointer.original;
+    pointer = null;
+    renderWidth();
+  };
   grip.onkeydown = event => {
     if (!['ArrowLeft','ArrowRight','Home'].includes(event.key)) return;
     event.preventDefault();
-    applyWidth(event.key === 'Home' ? 224 : panelWidth + (event.key === 'ArrowLeft' ? 16 : -16));
+    resizeTo(event.key === 'Home' ? 224 : renderWidth() + (event.key === 'ArrowLeft' ? 16 : -16));
     saveWidth();
   };
-  applyWidth(panelWidth);
-  window.feiqPanelWidth = value => { if (value >= 180 && value <= 420) applyWidth(value); };
-  window.addEventListener('resize', () => applyWidth(panelWidth));
+  renderWidth();
+  window.feiqPanelWidth = value => {
+    if (value >= 180 && value <= 420) {
+      panelWidth = value;
+      renderWidth();
+    }
+  };
+  window.addEventListener('resize', renderWidth);
   $('floating-close').onclick = () => {
     document.body.classList.remove('typing-mode', 'rail-drawer-open');
     $('remote-text').blur();
     syncRailState();
   };
   function syncRailState() {
+    renderWidth();
     const drawerOpen = document.body.classList.contains('rail-drawer-open');
     const typing = document.body.classList.contains('typing-mode');
     $('rail-panel').setAttribute('aria-pressed', String(drawerOpen && !typing));

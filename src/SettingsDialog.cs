@@ -11,78 +11,10 @@ using System.Windows.Forms;
 
 namespace FeiqLight
 {
-    public enum SettingsPage { General, Appearance, Files, Diagnostics }
+    public enum SettingsPage { General, Appearance, Files, Diagnostics, About }
 
     public sealed partial class SettingsDialog : ModernWindow
     {
-        private readonly Font titleFont = new Font(Theme.Body.FontFamily, 15F, FontStyle.Bold);
-        private readonly string[] tabNames = { "通用", "外观", "文件", "诊断" };
-        private readonly string[] tabSubtitles =
-        {
-            "个人资料、网络端口与窗口行为",
-            "明暗主题、配色预设与聊天背景",
-            "自动接收、发送额度与本地存储",
-            "故障日志记录与本机运行信息"
-        };
-        private readonly string[] tabIcons = { "person", "palette", "folder", "pulse" };
-        private readonly FlowLayoutPanel[] pages = new FlowLayoutPanel[4];
-        private readonly SettingsTabButton[] tabs = new SettingsTabButton[4];
-        private readonly List<RoundedInput> outlinedInputs = new List<RoundedInput>();
-        private readonly List<RoundedButton> actionButtons = new List<RoundedButton>();
-        private int selectedTab;
-        private TextBox mainHotkeyInput;
-        private Keys mainHotkey;
-
-        private void DisplayMainHotkey()
-        {
-            mainHotkeyInput.Text = mainHotkey == Keys.None
-                ? "未设置"
-                : new KeysConverter().ConvertToString(mainHotkey);
-        }
-
-        private void RecordMainHotkey(Keys keys)
-        {
-            Keys key = keys & Keys.KeyCode;
-            if (key == Keys.ControlKey || key == Keys.ShiftKey || key == Keys.Menu) return;
-            mainHotkey = keys == Keys.Back || keys == Keys.Delete ? Keys.None : keys;
-            DisplayMainHotkey();
-        }
-
-        private void SelectTab(int index)
-        {
-            selectedTab = index;
-            body.SuspendLayout();
-            body.AutoScrollPosition = Point.Empty;
-            for (int i = 0; i < pages.Length; i++)
-            {
-                pages[i].Visible = i == index;
-                tabs[i].Active = i == index;
-                tabs[i].AccessibleDescription = i == index ? "当前标签" : "切换标签";
-                tabs[i].Invalidate();
-            }
-            if (pageTitle != null) pageTitle.Text = tabNames[index];
-            if (pageSubtitle != null) pageSubtitle.Text = tabSubtitles[index];
-            body.ResumeLayout(true);
-        }
-
-        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
-        {
-            if (mainHotkeyInput != null && mainHotkeyInput.Focused &&
-                keyData != Keys.Tab && keyData != (Keys.Shift | Keys.Tab) && keyData != Keys.Escape)
-            {
-                RecordMainHotkey(keyData);
-                return true;
-            }
-            if (keyData == (Keys.Control | Keys.Tab) ||
-                keyData == (Keys.Control | Keys.Shift | Keys.Tab))
-            {
-                int next = (selectedTab + ((keyData & Keys.Shift) != 0 ? 3 : 1)) % 4;
-                SelectTab(next);
-                tabs[next].Focus();
-                return true;
-            }
-            return base.ProcessCmdKey(ref msg, keyData);
-        }
 
 
         private readonly OverlayScrollPanel body = new OverlayScrollPanel
@@ -810,104 +742,8 @@ namespace FeiqLight
                 }
             }
 
-            // 侧栏：4 个分类自上而下排列，右侧细线与底栏顶线自然交汇。
-            for (int i = 0; i < tabs.Length; i++)
-            {
-                int index = i;
-                tabs[i] = new SettingsTabButton
-                {
-                    Text = tabNames[i],
-                    Icon = tabIcons[i],
-                    AccessibleName = "设置标签：" + tabNames[i]
-                };
-                tabs[i].SetBounds(0, 14 + i * 48, nav.Width - 1, 44);
-                tabs[i].Click += delegate { SelectTab(index); };
-                tabs[i].KeyDown += delegate(object sender, KeyEventArgs e)
-                {
-                    if (e.KeyCode == Keys.Left || e.KeyCode == Keys.Right ||
-                        e.KeyCode == Keys.Up || e.KeyCode == Keys.Down)
-                    {
-                        int step = e.KeyCode == Keys.Right || e.KeyCode == Keys.Down ? 1 : 3;
-                        int next = (selectedTab + step) % 4;
-                        SelectTab(next);
-                        tabs[next].Focus();
-                        e.Handled = true;
-                    }
-                };
-                nav.Controls.Add(tabs[i]);
-            }
-            string appVersion = typeof(SettingsDialog).Assembly.GetName().Version.ToString(3);
-            Label navFooter = Theme.Label("飞Q 设置 · " + appVersion, Theme.Small, Theme.Muted);
-            navFooter.SetBounds(22, nav.Height - 36, nav.Width - 34, 22);
-            navFooter.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
-            nav.Controls.Add(navFooter);
-
-            applyDynamicRoles = delegate
-            {
-                if (IsDisposed) return;
-                Color inputBack = Theme.Dark ? Theme.Canvas : Theme.SurfaceContainerLow;
-                foreach (RoundedInput box in outlinedInputs)
-                {
-                    box.Input.BackColor = inputBack;
-                    box.Invalidate();
-                }
-                Color actionBack = Theme.Dark ? Theme.SurfaceContainerLow : Theme.Surface;
-                foreach (RoundedButton btn in actionButtons)
-                {
-                    btn.BackColor = actionBack;
-                    btn.ForeColor = Theme.Ink;
-                    btn.Border = Theme.OutlineVariant;
-                    btn.Invalidate();
-                }
-                refreshAccent();
-                refreshPresets();
-                refreshPattern();
-                nav.Invalidate();
-                footer.Invalidate();
-                if (previewPanel != null) previewPanel.Invalidate();
-                foreach (FlowLayoutPanel layout in pages) layout.Invalidate();
-            };
-            onThemeChanged = delegate { applyDynamicRoles(); };
-            Theme.Changed += onThemeChanged;
-            applyDynamicRoles();
-
-            Action fit = delegate
-            {
-                foreach (FlowLayoutPanel layout in pages)
-                {
-                    layout.SuspendLayout();
-                    foreach (Control field in layout.Controls)
-                    {
-                        // 按页面内边距与各自外边距计算宽度：卡片内控件等宽，并为右侧覆盖滚动条预留系统滚动条宽度。
-                        int width = Math.Max(
-                            160,
-                            body.Width - SystemInformation.VerticalScrollBarWidth -
-                            layout.Padding.Horizontal - field.Margin.Horizontal);
-                        field.Width = width;
-                        ToggleSwitch toggle = field as ToggleSwitch;
-                        if (toggle != null)
-                        {
-                            field.Height = toggle.PreferredHeightFor(width);
-                        }
-                        else if (field == info || field == cleanHint || field == portHint)
-                        {
-                            field.Height = TextRenderer.MeasureText(
-                                field.Text,
-                                field.Font,
-                                new Size(width, Int32.MaxValue),
-                                TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl | TextFormatFlags.NoPrefix
-                            ).Height + 4;
-                        }
-                    }
-                    layout.ResumeLayout(true);
-                    layout.Invalidate();
-                }
-            };
-            body.SizeChanged += delegate { fit(); };
-            fit();
-            SelectTab((int)initialPage);
-            // 系统滚动条换成右缘覆盖式细滚动条；内容宽度仍预留系统滚动条宽度，覆盖层落在这段空白上。
-            body.AttachRail();
+            BuildAboutPage();
+            BindPages(nav, footer, refreshAccent, info, cleanHint, portHint, initialPage);
         }
 
         // 预览底色取壁纸四个取色点的平均值；主题预设色板的底色半圆同样使用该色。

@@ -38,6 +38,8 @@
 
 共享远控定向测试入口：[ToolsTests.cs](../tests/ToolsTests.cs)；桌面输入与渲染场景：[ToolsTests.Desktop.cs](../tests/ToolsTests.Desktop.cs)。
 
+Windows设置导航与关于：[SettingsDialog.Navigation.cs](../src/SettingsDialog.Navigation.cs)、[SettingsDialog.About.cs](../src/SettingsDialog.About.cs)、[UpdatePrompt.cs](../src/UpdatePrompt.cs)。Android临时发送来源取消：[SendContentAccess.java](../android/app/src/main/java/org/feiqlight/android/SendContentAccess.java)。Android设置／主题交互回归拆至[UiSettingsFlowTest.java](../android/app/src/test/java/org/feiqlight/android/UiSettingsFlowTest.java)，共用夹具在[UiTestSupport.java](../android/app/src/test/java/org/feiqlight/android/UiTestSupport.java)。
+
 Windows 发送取消操作：[MainForm.TransferActions.cs](../src/MainForm.TransferActions.cs)，后台等待撤销持久化，主窗口只负责确认和结果。
 
 未提交文件的等待恢复：[ChatForm.SendRecovery.cs](../src/ChatForm.SendRecovery.cs) 与 [SendPreparationRecovery.java](../android/app/src/main/java/org/feiqlight/android/SendPreparationRecovery.java)；复用原队列和取消状态。Android 剪贴板的认证回连入口为 [LanClipboard.java](../android/app/src/main/java/org/feiqlight/android/core/LanClipboard.java)。

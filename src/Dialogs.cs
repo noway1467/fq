@@ -422,18 +422,18 @@ namespace FeiqLight
         {
             Text = "关于飞Q";
             ResizeWindow = false;
-            ClientSize = new Size(432, 374);
+            ClientSize = new Size(432, 418);
             MinimumSize = new Size(380, 340);
             StartPosition = FormStartPosition.CenterParent;
             var body = new TableLayoutPanel
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 1,
-                RowCount = 4,
+                RowCount = 5,
                 Padding = new Padding(22, 8, 22, 12)
             };
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            foreach (int height in new[] { 78, 28, 72, 68 })
+            foreach (int height in new[] { 78, 28, 72, 44, 68 })
             {
                 body.RowStyles.Add(new RowStyle(SizeType.Absolute, height));
             }
@@ -507,6 +507,11 @@ namespace FeiqLight
             card.Controls.Add(repository);
             card.Controls.Add(sourceIcon);
             body.Controls.Add(card, 0, 2);
+            Button update = Theme.Button("检查更新", null, false);
+            update.Dock = DockStyle.Fill;
+            update.Margin = new Padding(0, 0, 0, 6);
+            update.Click += async delegate { await UpdatePrompt.Check(this, update); };
+            body.Controls.Add(update, 0, 3);
             Label note = Theme.Label(
                 "新版设备默认 TLS 加密 · 首次核对配对码\n" +
                 "内置表情与头像：Twemoji · CC BY 4.0\n" +
@@ -515,7 +520,7 @@ namespace FeiqLight
                 Theme.Muted);
             note.Dock = DockStyle.Fill;
             note.Margin = Padding.Empty;
-            body.Controls.Add(note, 0, 3);
+            body.Controls.Add(note, 0, 4);
             Surface.Controls.Add(body);
             Button done = Theme.Button("确定", delegate { DialogResult = DialogResult.OK; }, true);
             DialogLayout.Actions(this, done);
