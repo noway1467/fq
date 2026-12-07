@@ -39,7 +39,7 @@ const server=http.createServer(async(request,response)=>{
     response.writeHead(200,{'Content-Type':'application/octet-stream','Content-Length':bytes.length});return response.end(bytes);
   }
   const name=url.pathname==='/'?'index.html':url.pathname.slice(1);
-  if(['index.html','app.js','terminal.js','app.css'].includes(name)){
+  if(['index.html','app.js','terminal.js','remote-input.js','app.css'].includes(name)){
     response.writeHead(200,{'Content-Type':name.endsWith('.js')?'application/javascript':name.endsWith('.css')?'text/css':'text/html'});
     return response.end(fs.readFileSync(path.join(root,'assets/tools',name)));
   }

@@ -20,6 +20,7 @@ namespace FeiqLight
         {
             internal TcpClient Client;
             internal SslStream Tls;
+            internal Stream Input;
             internal int Requests;
             internal long IdleSince;
             internal bool Pooled, Closed;
@@ -100,7 +101,7 @@ namespace FeiqLight
                 bool tokenAllowed=HasAccess(first[1])||gwHeader==access;
                 bool staticShell = (first[0] == "GET" || first[0] == "HEAD") &&
                     (first[1] == "/app.css" || first[1] == "/app.js" ||
-                     first[1] == "/terminal.js" || first[1] == "/favicon.ico");
+                     first[1] == "/terminal.js" || first[1] == "/remote-input.js" || first[1] == "/favicon.ico");
                 if(!cookieAllowed&&!tokenAllowed&&!staticShell)return;
                 int length=0;string bodySize;if(fields.ContainsKey("Transfer-Encoding")||(fields.TryGetValue("Content-Length",out bodySize)&&(!Int32.TryParse(bodySize,out length)||length<0||length>16384)))return;
                 if(!first[1].StartsWith("/",StringComparison.Ordinal)||first[1].StartsWith("//",StringComparison.Ordinal))return;
@@ -144,7 +145,7 @@ namespace FeiqLight
                     // Framework SslStream 的空写入仍会发 TLS 记录；GET 后多出的未读记录会令对端关闭时复位连接。
                     if(body.Length>0)tls.Write(body,0,body.Length);tls.Flush();
                     string response;
-                    do {response=ReadHeader(tls);if(response.StartsWith("HTTP/1.1 102 ",StringComparison.Ordinal)&&(!archive||!response.Contains("\r\nX-FQ-Archive-Progress: 1\r\n")))throw new IOException("归档进展响应无效。");}
+                    do {response=ReadHeader(remote.Input);if(response.StartsWith("HTTP/1.1 102 ",StringComparison.Ordinal)&&(!archive||!response.Contains("\r\nX-FQ-Archive-Progress: 1\r\n")))throw new IOException("归档进展响应无效。");}
                     while(response.StartsWith("HTTP/1.1 102 ",StringComparison.Ordinal));
                     List<string> responseLines=response.Split(new[]{"\r\n"},StringSplitOptions.RemoveEmptyEntries).ToList();
                     string[] status=responseLines[0].Split(new[]{' '},3);int code;
@@ -174,12 +175,12 @@ namespace FeiqLight
                     Write(output,String.Join("\r\n",responseLines)+"\r\n\r\n");
                     // 响应头逐字读取后仍可能留有已解密正文，按声明长度读取，不依赖通用流复制或连接关闭。
                     byte[] buffer=new byte[65536];
-                    while(first[0]!="HEAD"&&remaining>0){int count=tls.Read(buffer,0,(int)Math.Min(buffer.Length,remaining));if(count==0)throw new EndOfStreamException("共享响应正文被截断。");output.Write(buffer,0,count);remaining-=count;}
+                    while(first[0]!="HEAD"&&remaining>0){int count=remote.Input.Read(buffer,0,(int)Math.Min(buffer.Length,remaining));if(count==0)throw new EndOfStreamException("共享响应正文被截断。");output.Write(buffer,0,count);remaining-=count;}
                     remote.Requests++;
                     if(lease!=null&&authenticationRejected)ChangeSession(code==401?"":lease.Cookie,lease.Generation);
                     else if(logout&&code==200)ChangeSession("",generation);
                     else if(logout)ChangeSession(remoteCookie,generation);
-                    reusable=lease!=null&&code==200&&keepAlive&&nextCookie.Length==0&&remote.Requests<16&&responseIds.Length==1&&!timedOut;
+                    reusable=lease!=null&&code==200&&keepAlive&&nextCookie.Length==0&&remote.Requests<128&&responseIds.Length==1&&!timedOut;
                     break;
                     }
                     catch(IOException error)
@@ -269,6 +270,7 @@ namespace FeiqLight
                     if(!raw.ConnectAsync(target.Address,target.Port).Wait(8000))throw new IOException("共享连接超时。");
                 }
                 connection.Tls=security.Client(raw,fingerprint);
+                connection.Input = new BufferedStream(connection.Tls, 8192);
                 if(!Available()||(lease!=null&&!Current(lease)))throw new IOException("远控会话已变更。");
                 return connection;
             }

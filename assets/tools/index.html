@@ -7,6 +7,7 @@
   <title>飞Q · 共享与远控</title>
   <link rel="stylesheet" href="/app.css">
   <script src="/terminal.js" defer></script>
+  <script src="/remote-input.js" defer></script>
   <script src="/app.js" defer></script>
 </head>
 <body>
@@ -68,6 +69,11 @@
       <p id="remote-error" role="alert" hidden></p>
       <div id="screen-wrap" tabindex="0" aria-label="远程画面"><div id="screen-stage"><canvas id="screen" width="0" height="0" aria-label="远程屏幕"></canvas></div></div>
       <aside id="control-panel">
+        <div class="panel-handle-row">
+          <button id="panel-resize" type="button" role="separator" aria-orientation="vertical"
+            aria-label="拖动调节面板宽度" title="左右拖动调节宽度">↔</button>
+          <button id="floating-close" type="button" aria-label="收起输入面板">收起</button>
+        </div>
         <div class="remote-toolbar">
           <button id="remote-disconnect">断开</button><button id="layout" aria-pressed="false">上下布局</button><button id="rotate" class="native-only">竖屏</button><button id="fullscreen">全屏</button>
           <button id="keyboard" aria-pressed="false">键盘</button><button id="panels">专注</button><button id="zoom">放大</button><button id="fit-screen" title="默认完整显示远程桌面；可切换满高并左右拖动画面">满高</button>

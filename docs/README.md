@@ -1,6 +1,6 @@
 # 飞Q项目文档
 
-本次整理：2026-12-07，补齐 0.9.11 远控终端、待发恢复及回归入口。当前版本以 [Windows](../src/AssemblyInfo.cs) / [Android](../android/app/build.gradle) 为准，版本变化见 [变更记录](变更记录.md)；安装包与设备验收状态按实际交付记录核对。
+本次整理：2026-12-07，补齐 0.9.11 同版修订的远控恢复、输入队列及面板宽度入口。当前版本以 [Windows](../src/AssemblyInfo.cs) / [Android](../android/app/build.gradle) 为准，版本变化见 [变更记录](变更记录.md)；安装包与设备验收状态按实际交付记录核对。
 
 ## 阅读入口
 
@@ -33,6 +33,10 @@
 拆分后的职责入口：
 
 远控请求分派：[ToolsService.Requests.cs](../src/ToolsService.Requests.cs)；电脑终端进程：[RemoteTerminal.cs](../src/RemoteTerminal.cs)；终端与原生快捷栏：[terminal.js](../assets/tools/terminal.js)。Android 回到底部按钮：[ScrollBottomButton.java](../android/app/src/main/java/org/feiqlight/android/ScrollBottomButton.java)。
+
+远控输入队列：[remote-input.js](../assets/tools/remote-input.js)；Android 原设备切网恢复：[RemoteConnectionRecovery.java](../android/app/src/main/java/org/feiqlight/android/RemoteConnectionRecovery.java)。
+
+共享远控定向测试入口：[ToolsTests.cs](../tests/ToolsTests.cs)；桌面输入与渲染场景：[ToolsTests.Desktop.cs](../tests/ToolsTests.Desktop.cs)。
 
 Windows 发送取消操作：[MainForm.TransferActions.cs](../src/MainForm.TransferActions.cs)，后台等待撤销持久化，主窗口只负责确认和结果。
 

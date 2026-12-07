@@ -229,6 +229,48 @@ window.createFeiqTerminal = host => {
 
 window.createFeiqRail = host => {
   const $ = id => document.getElementById(id);
+  const grip = $('panel-resize');
+  let panelWidth = 224, pointer = null;
+  try {
+    const saved = Number(localStorage.getItem('fq-remote-panel-width'));
+    if (Number.isFinite(saved) && saved >= 180 && saved <= 420) panelWidth = saved;
+  } catch (_) { /* 页面内仍可调节。 */ }
+  const applyWidth = value => {
+    panelWidth = Math.max(180, Math.min(420, innerWidth - 84, value));
+    document.documentElement.style.setProperty('--remote-panel-width', panelWidth + 'px');
+    grip.setAttribute('aria-valuemin', '180');
+    grip.setAttribute('aria-valuemax', String(Math.min(420, innerWidth - 84)));
+    grip.setAttribute('aria-valuenow', String(Math.round(panelWidth)));
+  };
+  const saveWidth = () => {
+    try { localStorage.setItem('fq-remote-panel-width', String(Math.round(panelWidth))); }
+    catch (_) { /* 浏览器禁用存储时保留本次选择。 */ }
+    if (document.documentElement.dataset.native === 'true')
+      location.href = '/native/panel-width?value=' + Math.round(panelWidth);
+  };
+  grip.onpointerdown = event => {
+    event.preventDefault();
+    pointer = {id:event.pointerId,x:event.clientX,width:panelWidth};
+    grip.setPointerCapture(event.pointerId);
+  };
+  grip.onpointermove = event => {
+    if (pointer && pointer.id === event.pointerId) applyWidth(pointer.width + pointer.x - event.clientX);
+  };
+  grip.onpointerup = grip.onpointercancel = () => { pointer = null; saveWidth(); };
+  grip.onkeydown = event => {
+    if (!['ArrowLeft','ArrowRight','Home'].includes(event.key)) return;
+    event.preventDefault();
+    applyWidth(event.key === 'Home' ? 224 : panelWidth + (event.key === 'ArrowLeft' ? 16 : -16));
+    saveWidth();
+  };
+  applyWidth(panelWidth);
+  window.feiqPanelWidth = value => { if (value >= 180 && value <= 420) applyWidth(value); };
+  window.addEventListener('resize', () => applyWidth(panelWidth));
+  $('floating-close').onclick = () => {
+    document.body.classList.remove('typing-mode', 'rail-drawer-open');
+    $('remote-text').blur();
+    syncRailState();
+  };
   function syncRailState() {
     const drawerOpen = document.body.classList.contains('rail-drawer-open');
     const typing = document.body.classList.contains('typing-mode');

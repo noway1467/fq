@@ -40,6 +40,7 @@ namespace FeiqLight
             private readonly Stream stream;
             private readonly bool head;
             internal bool KeepAlive;
+            internal int KeepAliveLimit = 16;
             private readonly Func<bool> connected;
             private readonly Action disconnect;
             private long remaining;
@@ -69,7 +70,7 @@ namespace FeiqLight
                 string reason = code == 200 ? "OK" : code == 206 ? "Partial Content" : "Error";
                 string policy=type=="image/svg+xml" ? "sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
                     : "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
-                byte[] header = Encoding.ASCII.GetBytes("HTTP/1.1 " + code + " " + reason + "\r\nContent-Type: " + type + "\r\nContent-Length: " + size.ToString(CultureInfo.InvariantCulture) + "\r\nConnection: " + (KeepAlive ? "keep-alive\r\nKeep-Alive: timeout=3, max=16" : "close") + "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: " + policy + "\r\n" + extra + "\r\n");
+                byte[] header = Encoding.ASCII.GetBytes("HTTP/1.1 " + code + " " + reason + "\r\nContent-Type: " + type + "\r\nContent-Length: " + size.ToString(CultureInfo.InvariantCulture) + "\r\nConnection: " + (KeepAlive ? "keep-alive\r\nKeep-Alive: timeout=3, max=" + KeepAliveLimit : "close") + "\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: " + policy + "\r\n" + extra + "\r\n");
                 Started = true; remaining = head ? 0 : size; stream.Write(header, 0, header.Length);
             }
             internal void Bytes(byte[] bytes, string type, int code = 200, string extra = "") { Begin(code, type, bytes.LongLength, extra); Write(bytes, bytes.Length); }
@@ -139,14 +140,14 @@ namespace FeiqLight
                 // 请求头逐字解析，但不再为每个字节调用一次 socket 读取。
                 RequestInput deadline = new RequestInput(client,stream);
                 BufferedStream input = new BufferedStream(deadline, 8192);
-                for (int index = 0; index < 16; index++)
+                for (int index = 0; index < 128; index++)
                 {
                     deadline.Begin(index == 0 ? 5000 : 3000);
                     Request request = Read(input,bodyLimit);
                     request.Fingerprint=fingerprint;
                     if(security!=null&&!security.IsTrustedFingerprint(fingerprint))throw new IOException("设备信任已撤销。");
-                    bool requestedReuse = index < 15 && request.Header("Connection").Equals("keep-alive", StringComparison.OrdinalIgnoreCase);
-                    bool fileReuse = requestedReuse && request.Path == "/file" && (request.Method == "GET" || request.Method == "HEAD");
+                    bool requestedReuse = index < 127 && request.Header("Connection").Equals("keep-alive", StringComparison.OrdinalIgnoreCase);
+                    bool fileReuse = index < 15 && requestedReuse && request.Path == "/file" && (request.Method == "GET" || request.Method == "HEAD");
                     bool remoteReuse = requestedReuse && ((request.Path == "/api/screen" && request.Method == "GET") || (request.Path == "/api/input" && request.Method == "POST"));
                     Socket acceptedSocket=client.Client;
                     response = new Response(stream, request.Method == "HEAD", fileReuse, () => !acceptedSocket.Poll(0, SelectMode.SelectRead) || acceptedSocket.Available > 0, client.Close);
@@ -163,6 +164,7 @@ namespace FeiqLight
                             if (remoteClients.TryGetValue(client, out previous) && previous != token) throw new HttpError(401, "远控会话已变更");
                             remoteClients[client] = token;
                             currentResponse.KeepAlive = remoteReuse;
+                            currentResponse.KeepAliveLimit = 128;
                         }
                     };
                     request.Address = ((IPEndPoint)client.Client.RemoteEndPoint).Address.ToString();

@@ -12,6 +12,7 @@ public final class ToolsGateway implements AutoCloseable {
     private static final class Connection {
         Socket raw;
         SSLSocket tls;
+        InputStream input;
         int requests;
         long idleSince;
         boolean pooled,closed;
@@ -75,7 +76,7 @@ public final class ToolsGateway implements AutoCloseable {
         boolean tokenAllowed=request.parameter("gateway").equals(access)||request.parameter("access").equals(access)||request.header("X-FQ-Gateway").equals(access);
         boolean staticShell = (request.method.equals("GET") || request.method.equals("HEAD")) &&
                 (request.path.equals("/app.css") || request.path.equals("/app.js") ||
-                 request.path.equals("/terminal.js") || request.path.equals("/favicon.ico"));
+                 request.path.equals("/terminal.js") || request.path.equals("/remote-input.js") || request.path.equals("/favicon.ico"));
         if(!cookieAllowed&&!tokenAllowed&&!staticShell)throw new ToolsHttp.Failure(403,"请从飞Q联系人重新打开");
         // 远控登录可能等待对端本机确认，回环入口须保留相同的人工等待窗口。
         if(request.method.equals("POST")&&(request.path.equals("/api/login")||request.path.equals("/api/reconnect")))response.waitingForUser();
@@ -113,8 +114,13 @@ public final class ToolsGateway implements AutoCloseable {
                 if(timedOut.get())throw new SocketTimeoutException("远控响应超时");
                 try{
                 SSLSocket tls=connection.tls;
-                OutputStream out=tls.getOutputStream();out.write(text.toString().getBytes(StandardCharsets.US_ASCII));out.write(request.body);out.flush();
-                InputStream upstream=tls.getInputStream();String header;
+                byte[] head = text.toString().getBytes(StandardCharsets.US_ASCII);
+                byte[] packet = Arrays.copyOf(head, head.length + request.body.length);
+                System.arraycopy(request.body, 0, packet, head.length, request.body.length);
+                OutputStream out = tls.getOutputStream();
+                out.write(packet);
+                out.flush();
+                InputStream upstream=connection.input;String header;
                 do{
                     header=readHeader(upstream);
                     if(header.startsWith("HTTP/1.1 102 ")){
@@ -159,7 +165,7 @@ public final class ToolsGateway implements AutoCloseable {
                 if(lease!=null&&authenticationRejected)changeSession(code==401?"":lease.cookie,lease.generation);
                 else if(logout&&code==200)changeSession("",generation);
                 else if(logout)changeSession(remoteCookie,generation);
-                reusable=lease!=null&&code==200&&keepAlive&&!close&&nextCookie.isEmpty()&&connection.requests<16&&responseId!=null&&!timedOut.get();
+                reusable=lease!=null&&code==200&&keepAlive&&!close&&nextCookie.isEmpty()&&connection.requests<128&&responseId!=null&&!timedOut.get();
                 break;
                 }catch(IOException error){
                     // JVM 也可能将陈旧连接的 EOF 报为 socket reset/abort；超时和 TLS 协议错误不重试。
@@ -225,6 +231,7 @@ public final class ToolsGateway implements AutoCloseable {
             Socket raw=connection.raw;raw.setSoTimeout(45000);raw.setTcpNoDelay(true);
             if(node==null){if(binding!=null)binding.bind(raw,endpoint.getAddress());raw.connect(endpoint,8000);}
             connection.tls=security.client(raw,fingerprint);
+            connection.input = new BufferedInputStream(connection.tls.getInputStream(), 8192);
             if(!available()||(lease!=null&&!current(lease)))throw new IOException("远控会话已变更");
             return connection;
         }catch(IOException|RuntimeException error){closeConnection(connection);throw error;}

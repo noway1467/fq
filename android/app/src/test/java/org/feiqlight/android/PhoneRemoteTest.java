@@ -66,12 +66,12 @@ public final class PhoneRemoteTest {
     private static Reply secureLogin(SecureIdentity[] identity,PhoneRemoteAccess server)throws Exception{return secure(identity,server.port(),"/api/login","",new JSONObject().put("mode","remote").put("code",server.code()).toString(),true);}
     private static boolean closed(SSLSocket tls)throws IOException{try{return tls.getInputStream().read()<0;}catch(IOException expected){return true;}}
     // 沿用项目真实 JVM TLS 回环的 provider；Robolectric Conscrypt 反射受 JDK 17 模块边界限制。
-    @Test @ConscryptMode(ConscryptMode.Mode.OFF) public void authenticatedTlsReuseHas16RequestCapAndRechecksOriginSessionAndCsrf()throws Exception{
+    @Test @ConscryptMode(ConscryptMode.Mode.OFF) public void authenticatedTlsReuseHas128RequestCapAndRechecksOriginSessionAndCsrf()throws Exception{
         SecureIdentity[] identity=identities();Backend backend=new Backend();
         try(PhoneRemoteAccess server=new PhoneRemoteAccess(context,0,true,backend,identity[0],null)){
             Reply login=secureLogin(identity,server);assertEquals(200,login.code);assertTrue(login.header.contains("Connection: close"));String cookie=login.session;
             try(Socket raw=new Socket("127.0.0.1",server.port());SSLSocket tls=identity[1].client(raw,identity[0].fingerprint)){
-                raw.setSoTimeout(4000);for(int i=0;i<16;i++){Reply frame=secure(tls,server.port(),"/api/screen",cookie,null,false,"");assertEquals(200,frame.code);assertTrue(frame.header.contains(i<15?"Connection: keep-alive":"Connection: close"));}assertTrue(closed(tls));
+                raw.setSoTimeout(4000);for(int i=0;i<128;i++){Reply frame=secure(tls,server.port(),"/api/screen",cookie,null,false,"");assertEquals(200,frame.code);assertTrue(frame.header.contains(i<127?"Connection: keep-alive":"Connection: close"));}assertTrue(closed(tls));
             }
             try(Socket raw=new Socket("127.0.0.1",server.port());SSLSocket tls=identity[1].client(raw,identity[0].fingerprint)){
                 raw.setSoTimeout(4000);assertEquals(200,secure(tls,server.port(),"/api/screen",cookie,null,false,"").code);Reply denied=secure(tls,server.port(),"/api/screen",cookie,null,false,"Origin: https://bad.example\r\n");assertEquals(403,denied.code);assertTrue(denied.header.contains("Connection: close"));
@@ -143,6 +143,23 @@ public final class PhoneRemoteTest {
         }
     }
     @Before public void setup()throws Exception{context=RuntimeEnvironment.getApplication();new ToolsPairings(context).clear();}
+    @Test public void pairedControllerReplacesItsOldSessionAcrossTenPageReturns() throws Exception {
+        Backend backend = new Backend();
+        backend.allows = 2;
+        try (PhoneRemoteAccess server = new PhoneRemoteAccess(context, 0, true, backend)) {
+            Reply previous = call(server.port(), "/api/login", "",
+                    "{\"mode\":\"remote\",\"code\":\"" + server.code() + "\"}", false);
+            assertEquals(200, previous.code);
+            String old = previous.session;
+            for (int i = 0; i < 10; i++) {
+                previous = call(server.port(), "/api/reconnect", previous.session + "; " + previous.pair,
+                        "{\"mode\":\"remote\"}", true);
+                assertEquals("同配对返回页面不应被旧会话阻止", 200, previous.code);
+            }
+            assertEquals(1, backend.confirmations);
+            assertEquals(401, call(server.port(), "/api/screen", old, null, false).code);
+        }
+    }
     @Test public void remotePortUsesActiveConnectionAndRejectsDisconnectedService()throws Exception {
         context.getSharedPreferences("settings",0).edit().putBoolean("auto_connect",false).putBoolean("connection_enabled",false).commit();
         org.robolectric.android.controller.ServiceController<ChatService> controller=Robolectric.buildService(ChatService.class).create();

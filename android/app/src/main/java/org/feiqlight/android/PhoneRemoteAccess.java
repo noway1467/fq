@@ -32,6 +32,7 @@ final class PhoneRemoteAccess implements AutoCloseable {
     private final String code=String.format(Locale.ROOT,"%06d",new SecureRandom().nextInt(1000000));
     private final long created=System.nanoTime();
     private String token="",address="",fingerprint;
+    private String currentPairing = "";
     private long last,attemptTime;
     private int attempts,epoch;
     private boolean closed,pending,codeUsed;
@@ -76,13 +77,16 @@ final class PhoneRemoteAccess implements AutoCloseable {
         JSONObject data=json(request);int version;String remembered=cookie(request,pairName());boolean trusted;
         synchronized(gate){
             long now=System.nanoTime();if(now-attemptTime>=60000000000L){attemptTime=now;attempts=0;}
-            if(++attempts>8)throw new ToolsHttp.Failure(429,"尝试过多，请一分钟后重试");
+            boolean pairedReconnect = reconnect && pairings.contains(remembered, request.pairScope("phone-remote"));
+            if(!pairedReconnect&&++attempts>8)throw new ToolsHttp.Failure(429,"尝试过多，请一分钟后重试");
             if(closed)throw new ToolsHttp.Failure(403,"远控已停止");
             request.requireCurrentTrust(security);
             if(!data.optString("mode").equals("remote"))throw new ToolsHttp.Failure(403,"此端口仅供手机远控");
             if(reconnect){if(!request.header("X-FQ-Reconnect").equals("1"))throw new ToolsHttp.Failure(403,"请求校验失败");if(!pairings.contains(remembered,request.pairScope("phone-remote")))throw new ToolsHttp.Failure(401,"请先输入连接码配对");}
             else if(codeUsed||now-created>=600000000000L||!code.equals(data.optString("code")))throw new ToolsHttp.Failure(403,"连接码错误或过期");
-            if(pending||valid())throw new ToolsHttp.Failure(409,"已有控制端或请求等待确认");
+            boolean sameController = reconnect && currentPairing.equals(remembered)
+                    && java.util.Objects.equals(fingerprint, request.fingerprint);
+            if(pending||valid()&&!sameController)throw new ToolsHttp.Failure(409,"已有控制端或请求等待确认");
             trusted=reconnect&&pairings.alwaysAllows(remembered,request.pairScope("phone-remote"));
             // 旧会话已超时；先撤销令牌，避免定时清理误撤销正在等待本机确认的新请求。
             token="";address="";fingerprint=request.fingerprint;pending=true;version=++epoch;http.disconnectRemoteClients();if(!reconnect)codeUsed=true;
@@ -94,6 +98,7 @@ final class PhoneRemoteAccess implements AutoCloseable {
                 if(closed||epoch!=version)throw new ToolsHttp.Failure(403,"远控已停止");
                 request.requireCurrentTrust(security);
                 remembered=pairings.remember(remembered,request.pairScope("phone-remote"));if(approval==2)pairings.allowAlways(remembered);token=SharedFiles.random(32);address=request.address;fingerprint=request.fingerprint;last=System.nanoTime();
+                currentPairing = remembered;
                 response.json(new JSONObject().put("token",token).put("mode","remote").toString(),"Set-Cookie: fq_phone="+token+"; Path=/; HttpOnly; SameSite=Strict\r\nSet-Cookie: "+pairName()+"="+remembered+"; Path=/; HttpOnly; SameSite=Strict; Max-Age=7776000\r\n");
             }
         }finally{synchronized(gate){if(epoch==version)pending=false;}}
@@ -135,7 +140,7 @@ final class PhoneRemoteAccess implements AutoCloseable {
         if(request.path.equals("/favicon.ico")||request.path.startsWith("/native/")){response.bytes(204,"image/x-icon",new byte[0],"");return;}
         String asset=request.path.equals("/")?"index.html":request.path.substring(1);
         if (!asset.equals("index.html") && !asset.equals("app.css") &&
-                !asset.equals("app.js") && !asset.equals("terminal.js"))
+                !asset.equals("app.js") && !asset.equals("terminal.js") && !asset.equals("remote-input.js"))
             throw new ToolsHttp.Failure(404, "没有此页面");
         try(InputStream stream=context.getAssets().open(asset);ByteArrayOutputStream output=new ByteArrayOutputStream()){
             byte[] bytes=new byte[8192];int count;while((count=stream.read(bytes))!=-1)output.write(bytes,0,count);

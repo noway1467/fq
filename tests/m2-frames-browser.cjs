@@ -24,7 +24,7 @@ const server=http.createServer(async(request,response)=>{
     response.writeHead(200,{'Content-Type':'application/octet-stream','Content-Length':frame.length});return response.end(frame);
   }
   const asset=url.pathname==='/'?'index.html':url.pathname.slice(1);
-  if(['index.html','app.js','terminal.js','app.css'].includes(asset)){response.writeHead(200,{'Content-Type':asset.endsWith('.js')?'application/javascript':asset.endsWith('.css')?'text/css':'text/html'});return response.end(fs.readFileSync(path.join(root,'assets','tools',asset)));}
+  if(['index.html','app.js','terminal.js','remote-input.js','app.css'].includes(asset)){response.writeHead(200,{'Content-Type':asset.endsWith('.js')?'application/javascript':asset.endsWith('.css')?'text/css':'text/html'});return response.end(fs.readFileSync(path.join(root,'assets','tools',asset)));}
   response.writeHead(204);response.end();
 });
 (async()=>{

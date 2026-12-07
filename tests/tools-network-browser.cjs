@@ -31,7 +31,7 @@ const server = http.createServer((request, response) => {
     return response.end(Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7','base64'));
   }
   const asset = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
-  if (['index.html','app.js','terminal.js','app.css'].includes(asset)) {
+  if (['index.html','app.js','terminal.js','remote-input.js','app.css'].includes(asset)) {
     response.writeHead(200, {'Content-Type':asset.endsWith('.js') ? 'application/javascript' : asset.endsWith('.css') ? 'text/css' : 'text/html'});
     return response.end(fs.readFileSync(path.join(root,'assets/tools',asset)));
   }

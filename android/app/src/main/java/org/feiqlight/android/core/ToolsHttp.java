@@ -39,6 +39,7 @@ public final class ToolsHttp implements AutoCloseable {
         private final boolean head;
         private final AtomicLong progress;
         private boolean keepAlive;
+        private int keepAliveLimit = 16;
         private final Socket socket;
         private final Socket disconnect;
         private long connectionCheck;
@@ -56,7 +57,7 @@ public final class ToolsHttp implements AutoCloseable {
             if(!requestId.isEmpty())extra+="X-FQ-Request-ID: "+requestId+"\r\n";
             String policy="image/svg+xml".equals(type)?"sandbox; default-src 'none'; style-src 'unsafe-inline'; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
                 :"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'";
-            String header="HTTP/1.1 "+code+" "+(code==200?"OK":code==206?"Partial Content":"Error")+"\r\nContent-Type: "+type+"\r\nContent-Length: "+length+"\r\nConnection: "+(keepAlive?"keep-alive\r\nKeep-Alive: timeout=3, max=16":"close")+"\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: "+policy+"\r\n"+extra+"\r\n";
+            String header="HTTP/1.1 "+code+" "+(code==200?"OK":code==206?"Partial Content":"Error")+"\r\nContent-Type: "+type+"\r\nContent-Length: "+length+"\r\nConnection: "+(keepAlive?"keep-alive\r\nKeep-Alive: timeout=3, max="+keepAliveLimit:"close")+"\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: "+policy+"\r\n"+extra+"\r\n";
             started=true;remaining=head?0:length;output.write(header.getBytes(StandardCharsets.US_ASCII));progress.set(System.nanoTime());
         }
         public void bytes(int code,String type,byte[] bytes,String extra) throws IOException {begin(code,type,bytes.length,extra);write(bytes,bytes.length);}
@@ -149,11 +150,11 @@ public final class ToolsHttp implements AutoCloseable {
             if(security!=null&&!security.isTrustedFingerprint(fingerprint))throw new IOException("请先从联系人核对设备身份");
             // 将请求头批量读入内存，避免每个字节都跨一次系统调用。
             RequestInput deadline=new RequestInput(transport);InputStream input=new BufferedInputStream(deadline,8192);
-            for(int index=0;index<16;index++){
+            for(int index=0;index<128;index++){
             deadline.begin(index==0?5000:3000);
             Request request=read(input,bodyLimit);
-            boolean requestedReuse=index<15&&request.header("Connection").equalsIgnoreCase("keep-alive");
-            boolean fileReuse=requestedReuse&&request.path.equals("/file")&&(request.method.equals("GET")||request.method.equals("HEAD"));
+            boolean requestedReuse=index<127&&request.header("Connection").equalsIgnoreCase("keep-alive");
+            boolean fileReuse=index<15&&requestedReuse&&request.path.equals("/file")&&(request.method.equals("GET")||request.method.equals("HEAD"));
             boolean remoteReuse=requestedReuse&&((request.path.equals("/api/screen")&&request.method.equals("GET"))||(request.path.equals("/api/input")&&request.method.equals("POST")));
             request.fingerprint=fingerprint;request.requireCurrentTrust(security);
             response=new Response(transport.getOutputStream(),request.method.equals("HEAD"),progress,fileReuse,transport,socket);
@@ -167,6 +168,7 @@ public final class ToolsHttp implements AutoCloseable {
                     String previous=remoteClients.get(socket);
                     if(previous!=null&&!previous.equals(token))throw new Failure(401,"远控会话已变更");
                     remoteClients.put(socket,token);currentResponse.keepAlive=remoteReuse;
+                    currentResponse.keepAliveLimit = 128;
                 }
             };
             request.address=socket.getInetAddress().getHostAddress();String expected=socket.getLocalAddress().getHostAddress()+":"+port();

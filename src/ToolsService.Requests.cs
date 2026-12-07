@@ -100,6 +100,7 @@ namespace FeiqLight
                 Session session = Authorize(request, mode);
                 lock (gate)
                 {
+                    if (!Valid(session)) throw new ToolsHttp.HttpError(401, "连接已结束");
                     sessions.Remove(session);
                     CancelArchives(archive => archive.Session == session);
                     if (mode == "remote") http.DisconnectRemoteClients(session.Token);
@@ -177,7 +178,7 @@ namespace FeiqLight
                     if (delta)
                     {
                         WaitForFrame(session, (int)Math.Max(0, session.NextCapture - clock.ElapsedMilliseconds));
-                        session.NextCapture = clock.ElapsedMilliseconds + 80;
+                        session.NextCapture = clock.ElapsedMilliseconds + 50;
                         frame = CaptureDelta(display, since);
                         long unchangedUntil = clock.ElapsedMilliseconds + 300;
                         for (int i = 0; frame[4] == 0 && i < 4 && clock.ElapsedMilliseconds < unchangedUntil; i++)
@@ -224,7 +225,7 @@ namespace FeiqLight
                 return;
             }
             string asset = request.Path == "/" ? "index.html" : request.Path.TrimStart('/');
-            if (asset != "index.html" && asset != "app.js" && asset != "terminal.js" && asset != "app.css")
+            if (asset != "index.html" && asset != "app.js" && asset != "terminal.js" && asset != "remote-input.js" && asset != "app.css")
                 throw new ToolsHttp.HttpError(404, "没有此页面");
             using (Stream resource = typeof(ToolsService).Assembly.GetManifestResourceStream("FeiqLight.Tools." + asset))
             {

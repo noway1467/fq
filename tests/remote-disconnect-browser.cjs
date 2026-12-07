@@ -33,7 +33,7 @@ const server = http.createServer((request, response) => {
     return response.end(image);
   }
   if (url.pathname === '/api/input' || url.pathname === '/api/logout') return json(200, {ok:true});
-  if (url.pathname === '/' || url.pathname === '/index.html' || ['/app.js','/terminal.js','/app.css'].includes(url.pathname)) {
+  if (url.pathname === '/' || url.pathname === '/index.html' || ['/app.js','/terminal.js','/remote-input.js','/app.css'].includes(url.pathname)) {
     const name = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
     response.writeHead(200, {'Content-Type':name.endsWith('.js')?'application/javascript':name.endsWith('.css')?'text/css':'text/html'});
     return response.end(fs.readFileSync(path.join(root, 'assets/tools', name)));
@@ -63,6 +63,7 @@ async function countRequest(page, pathname) {
   const results = [];
   const check = (name, value, details = '') => { assert.ok(value, name+(details?': '+details:'')); results.push(name); };
   try {
+    if (process.argv[2] !== 'manual-stop') {
     const page = await browser.newPage();
     page.on('pageerror', error => { throw error; });
     await page.goto(`http://127.0.0.1:${server.address().port}/#remote`);
@@ -118,14 +119,13 @@ async function countRequest(page, pathname) {
       else await route.continue();
     });
     const beforeInputReconnects=await countRequest(inputPage,'/api/reconnect');
-    const inputReconnect=inputPage.waitForRequest(request=>new URL(request.url()).pathname==='/api/reconnect',{timeout:10000});
     await inputPage.locator('#keyboard').click();
     await inputPage.locator('#remote-text').fill('不自动重放的输入');
     await inputPage.locator('#type-text').click();
-    await inputReconnect;
-    await inputPage.waitForFunction(previous=>performance.getEntriesByType('resource').filter(item=>new URL(item.name).pathname==='/api/reconnect').length===previous+1,beforeInputReconnects);
+    await inputPage.waitForFunction(()=>document.querySelector('#remote-error').textContent.includes('操作结果未确认'));
     check('uncertain input is not automatically replayed',inputRequests===1 && await inputPage.locator('#remote').isVisible());
-    check('reconnect reports that input was not resent',await inputPage.locator('#remote-error').innerText().then(text=>text.includes('操作未自动重发')));
+    check('valid session survives uncertain input without reconnect',
+      await countRequest(inputPage,'/api/reconnect')===beforeInputReconnects);
     await inputPage.close();
 
     const racePage=await browser.newPage();
@@ -192,30 +192,34 @@ async function countRequest(page, pathname) {
     await latePage.evaluate(()=>window.feiqStop());await connect(latePage);
     failProbe=true;
     await latePage.evaluate(()=>window.feiqCheck());check('new session warning is visible before old input returns',await latePage.locator('#remote-error').isVisible());
-    const oldResponse=latePage.waitForResponse(response=>new URL(response.url()).pathname==='/api/input');releaseInput();await oldResponse;await latePage.waitForTimeout(80);
+    releaseInput();await latePage.waitForTimeout(80);
     check('old input success cannot clear new session warning',await latePage.locator('#remote-error').isVisible()&&(await latePage.locator('#remote-error').innerText()).includes('保持中'));
     await latePage.evaluate(()=>window.feiqStop());await latePage.close();
+    }
 
     const stoppedPage=await browser.newPage();
     await stoppedPage.goto(`http://127.0.0.1:${server.address().port}/#remote`);
     let releaseReconnect,reconnectEntered;
     const pendingReconnect=new Promise(resolve=>reconnectEntered=resolve);
     await stoppedPage.route('**/api/reconnect',async route=>{
-      const gate=new Promise(resolve=>releaseReconnect=resolve);reconnectEntered();await gate;await route.continue();
+      const gate=new Promise(resolve=>releaseReconnect=resolve);reconnectEntered();await gate;await route.continue().catch(()=>{});
     },{times:1});
     await stoppedPage.locator('#reconnect').click();await pendingReconnect;
     assert.ok(await stoppedPage.locator('#connect').isDisabled()&&await stoppedPage.locator('#reconnect').isDisabled());
     await stoppedPage.evaluate(()=>window.feiqStop());
     assert.ok(await stoppedPage.locator('#connect').isEnabled()&&await stoppedPage.locator('#reconnect').isEnabled(),'external stop immediately unlocks connection buttons');
-    const stoppedResponse=stoppedPage.waitForResponse(response=>new URL(response.url()).pathname==='/api/reconnect');releaseReconnect();await stoppedResponse;await stoppedPage.waitForTimeout(80);
+    releaseReconnect();await stoppedPage.waitForTimeout(80);
     assert.ok(await stoppedPage.locator('#connect').isEnabled()&&await stoppedPage.locator('#reconnect').isEnabled()&&await stoppedPage.locator('#login').isVisible(),'old connect response cannot lock buttons or reopen the stopped session');
+    const beforeManual=logins;
+    await stoppedPage.evaluate(()=>window.feiqCheck());
+    assert.equal(logins,beforeManual,'foreground check must preserve explicit stop');
     const recoveredRequest=stoppedPage.waitForRequest(request=>new URL(request.url()).pathname==='/api/reconnect');
-    await stoppedPage.evaluate(()=>window.feiqCheck());await recoveredRequest;
+    await stoppedPage.locator('#reconnect').click();await recoveredRequest;
     await stoppedPage.waitForFunction(()=>document.querySelector('#screen').naturalWidth>0);
-    check('external stop during reconnect unlocks buttons and foreground check restores pairing',await stoppedPage.locator('#remote').isVisible()&&await stoppedPage.locator('#reconnect').isEnabled());
+    check('stop during reconnect preserves explicit stop and manual retry restores pairing',await stoppedPage.locator('#remote').isVisible()&&await stoppedPage.locator('#reconnect').isEnabled());
     await stoppedPage.evaluate(()=>window.feiqStop());await stoppedPage.close();
 
-    for(const mode of ['remote','share']){
+    for(const mode of process.argv[2] === 'manual-stop' ? [] : ['remote','share']){
       const loadingPage=await browser.newPage(),pathname=mode==='remote'?'/api/displays':'/api/list';
       let releaseLoad,loadEntered;
       const pendingLoad=new Promise(resolve=>loadEntered=resolve);
@@ -225,13 +229,9 @@ async function countRequest(page, pathname) {
       await loadingPage.goto(`http://127.0.0.1:${server.address().port}/#${mode}`);
       await loadingPage.locator('#code').fill('123456');await loadingPage.locator('#connect').click();await pendingLoad;
       assert.ok(await loadingPage.locator('#connect').isDisabled(),'connection remains pending while loading '+pathname);
-      const settled=Promise.race([
-        loadingPage.waitForResponse(response=>new URL(response.url()).pathname===pathname),
-        loadingPage.waitForEvent('requestfailed',request=>new URL(request.url()).pathname===pathname)
-      ]);
       await loadingPage.locator(mode==='remote'?'#remote-disconnect':'#disconnect').click();
       assert.ok(await loadingPage.locator('#connect').isEnabled()&&await loadingPage.locator('#reconnect').isEnabled(),'disconnect immediately unlocks buttons during '+pathname);
-      releaseLoad();await settled;await loadingPage.waitForTimeout(80);
+      releaseLoad();await loadingPage.waitForTimeout(80);
       assert.ok(await loadingPage.locator('#connect').isEnabled()&&await loadingPage.locator('#reconnect').isEnabled()&&await loadingPage.locator('#login').isVisible(),'old load response cannot lock buttons during '+pathname);
       await loadingPage.locator('#reconnect').click();await loadingPage.locator(mode==='remote'?'#remote':'#files').waitFor({state:'visible'});
       await loadingPage.waitForFunction(()=>!document.querySelector('#connect').disabled);

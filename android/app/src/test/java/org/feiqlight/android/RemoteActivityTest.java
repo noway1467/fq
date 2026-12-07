@@ -44,7 +44,7 @@ public final class RemoteActivityTest {
             assertTrue(web.getWebViewClient().shouldOverrideUrlLoading(web,request("http://evil.invalid:2426/native/rotate")));assertEquals(ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE,activity.getRequestedOrientation());
             assertTrue(web.getWebViewClient().shouldOverrideUrlLoading(web,request("http://127.0.0.1:2426/native/rotate")));assertEquals(ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT,activity.getRequestedOrientation());assertSame(web,find(activity.getWindow().getDecorView(),WebView.class));
             assertFalse(activity.getSharedPreferences("settings",Context.MODE_PRIVATE).getBoolean("remote_landscape",true));
-            controller.pause();assertTrue(shadowOf(web).getLastEvaluatedJavascript().contains("feiqStop"));controller.stop();
+            controller.pause();assertTrue(shadowOf(web).getLastEvaluatedJavascript().contains("feiqPause"));controller.stop();
         }
     }
     @Test public void unavailablePageExitsInsteadOfLeavingWhiteWebView(){
@@ -84,7 +84,7 @@ public final class RemoteActivityTest {
             assertTrue(web.getWebViewClient().shouldOverrideUrlLoading(web,request("http://127.0.0.1:2427/native/paired")));
             assertEquals("http://127.0.0.1:2427/#remote",RemoteActivity.lastConnection(context).getDataString());
             controller.pause();controller.resume();
-            assertTrue(shadowOf(web).getLastEvaluatedJavascript().contains("feiqCheck"));
+            assertTrue(shadowOf(web).getLastEvaluatedJavascript().contains("feiqResume"));
         }
     }
     @Test public void darkThemeClearsLightSystemBarsAndLightThemeSetsThem() {

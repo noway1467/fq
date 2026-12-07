@@ -7,6 +7,10 @@
   let token = '', generation = 0, frameTimer = 0, drag = false, frameFailures = 0;
   let lastSeq = 0, chordSupported = false, muteSupported = false, terminalSupported = false, actionNoticeUntil = 0;
   let frameCycle = 0;
+  let pagePaused = false;
+  let userStopped = false;
+  let nativeReadyGeneration = -1;
+  const requests = new Set();
   const modifiers = new Set();
   const rail = window.createFeiqRail({
     sendChord,
@@ -42,7 +46,13 @@
   let display = 0, displayVersion = 0, zoomLevel = 0;
   let phone = false, scale = 1, fillHeight = false;
   let trail = [{id: '', name: '共享文件夹'}], items = [], listing = 0;
-  let pending = [], sending = false, closing = Promise.resolve();
+  let closing = Promise.resolve();
+  const inputQueue = window.createFeiqInput({
+    state: () => ({token,mode,pagePaused,phone,display,generation}),
+    request, recover: recoverRemoteSession,
+    status: (...args) => { status(...args); actionNoticeUntil = Date.now() + 5000; }, end,
+    clearNotice: () => { if (recoveryNotice) { recoveryNotice = ''; status(''); } }
+  });
   let recoveryNotice='';
   let recoveryAttempts=0;
   let capabilityTimer=0, statusChecking=false;
@@ -139,6 +149,7 @@
   });
   async function request(path, data, timeout = 10000, currentToken = token, controller = null) {
     const abort = controller || new AbortController(), timer = setTimeout(() => abort.abort(), timeout);
+    requests.add(abort);
     if(path.startsWith('/api/screen?'))frameAbort=abort;
     try {
       const options = {signal: abort.signal, cache: 'no-store', credentials: 'same-origin', headers: {}};
@@ -157,16 +168,16 @@
       if (!error.status) error.retryable = true;
       throw error;
     }
-    finally { clearTimeout(timer); if(frameAbort===abort)frameAbort=null; }
+    finally { clearTimeout(timer); requests.delete(abort); if(frameAbort===abort)frameAbort=null; }
   }
   function unavailable() { end('设备未连接或尚未开启远控', true, {navigate:true}); }
   window.feiqCheck = async (quiet=false) => {
-    if(mode!=='remote'||statusChecking)return;
+    if(mode!=='remote'||statusChecking||pagePaused||userStopped||document.hidden)return;
     statusChecking=true;
     const version=generation, activeToken=token;
     try {
       const data=await request('/api/status',undefined,4000);
-      if(version!==generation||activeToken!==token)return;
+      if(version!==generation||activeToken!==token||pagePaused||document.hidden)return;
       if(token){
         if(typeof data.clipboardWrite==='boolean')$('clipboard-send').hidden=!data.clipboardWrite;
         if(typeof data.clipboardRead==='boolean')$('clipboard-read').hidden=phone||!data.clipboardRead;
@@ -189,7 +200,9 @@
       .catch(()=>{}).finally(()=>clearTimeout(timeout));
   }
   function end(message, error = false, options = {}) {
-    const previousToken = token; token = ''; generation++; listing++; clearTimeout(frameTimer); pending = []; drag = false;
+    const previousToken = token; token = ''; generation++; listing++; clearTimeout(frameTimer); inputQueue.reset(); drag = false;
+    for (const abort of requests) abort.abort();
+    requests.clear();
     clearTimeout(capabilityTimer);
     clearTimeout(shareTimer);shareRevision=null;
     clearTimeout(searchTimer);nextCursor=null;directoryId='';
@@ -223,10 +236,22 @@
     if (previousToken && options.logout !== false) closing = logout(previousToken);
     if(options.navigate&&document.documentElement.dataset.native==='true')location.href='/native/unavailable';
   }
-  $('disconnect').onclick = $('remote-disconnect').onclick = () => end('');
-  window.feiqStop = () => end('');
+  window.feiqStop = () => {
+    userStopped = true;
+    end('');
+    if (document.documentElement.dataset.native === 'true') location.href = '/native/stopped';
+  };
+  $('disconnect').onclick = $('remote-disconnect').onclick = window.feiqStop;
+  window.feiqPause = () => { pagePaused = true; end(''); };
+  window.feiqResume = () => { pagePaused = false; window.feiqCheck(); };
+  window.feiqWait = message => { pagePaused = true; end(message, true); };
   window.addEventListener('hashchange', () => { if ((location.hash === '#remote' ? 'remote' : 'share') !== mode) { end('正在切换页面'); location.reload(); } });
   async function connect(reconnect, recovery = false) {
+    if (pagePaused || document.hidden) return;
+    if (userStopped) {
+      userStopped = false;
+      if (document.documentElement.dataset.native === 'true') location.href = '/native/connecting';
+    }
     if(recovery) {
       if(recoveryAttempts>=4){end('远控连接连续失效，已停止自动恢复。请检查对方状态，再点“连接上次”。',true);return;}
       recoveryAttempts++;
@@ -533,10 +558,18 @@
       catch(error){if(version===generation&&screenVersion===displayVersion)lastSeq=0;error.retryable=true;throw error;}
       if(!token||version!==generation||cycle!==frameCycle)return;
       frameFailures=0;recoveryAttempts=0;
+      if (document.documentElement.dataset.native === 'true' && nativeReadyGeneration !== generation) {
+        nativeReadyGeneration = generation;
+        location.href = '/native/connected';
+      }
       if(!recoveryNotice&&Date.now()>actionNoticeUntil)status('');
       frameTimer = setTimeout(() => frames(version), legacy ? 250 : 16);
     } catch (error) {
       if(version!==generation||cycle!==frameCycle)return;
+      if (error.retryable && frameFailures >= 2 && document.documentElement.dataset.native === 'true') {
+        end('正在恢复设备连接…', true, {navigate:true});
+        return;
+      }
       if(error.status===401){recoverRemoteSession(version);return;}
       if((error.retryable||error.status===409)&&frameFailures<6) {
         const wait=[250,500,1000,2000,4000,8000][frameFailures++];
@@ -546,38 +579,7 @@
       end(error.retryable?'远控画面连续请求失败，连接已结束。'+error.message:error.message,true);
     }
   }
-  function input(data, done) {
-    if (!token || mode !== 'remote') return;
-    if(recoveryNotice){recoveryNotice='';status('');}
-    data.display = display;
-    if(phone){data.frameWidth=$('screen').naturalWidth;data.frameHeight=$('screen').naturalHeight;}
-    const last = pending[pending.length - 1];
-    if (!done && last && last.data.display === data.display && (data.type === 'move' || data.type === 'wheel') && last.data.type === data.type) {
-      if (data.type === 'move') last.data.x = clamp(last.data.x + data.x, 2000);
-      last.data.y = clamp(last.data.y + data.y, data.type === 'move' ? 2000 : 1200); return;
-    }
-    if (pending.length >= 32) { end('网络响应过慢，已停止控制以避免积压操作。请重新连接。', true); return; }
-    pending.push({data, done, time: Date.now(), version: generation}); pump();
-  }
-  async function pump() {
-    if (sending) return; sending = true; const version = generation;
-    try {
-      while (pending.length && token && version === generation) {
-        const item = pending.shift(); if (item.version !== generation) continue;
-        if (Date.now() - item.time > 5000) throw new Error('操作等待过久，已停止控制，不会补发旧操作。');
-        try { await request('/api/input', item.data, 5000); }
-        catch(error){if(phone&&(error.status===403||error.status===409)){if(item.version===generation){$('remote-error').textContent=error.message;$('remote-error').hidden=false;}continue;}throw error;}
-        if(item.version!==generation||version!==generation||!token)return;
-        $('remote-error').hidden=true;
-        if (item.version === generation && item.done) item.done();
-      }
-    } catch (error) {
-      if(version!==generation)return;
-      if(error.status===401||error.retryable)recoverRemoteSession(version,'控制请求结果不确定，操作未自动重发；远控已重新连接。');
-      else end(error.message,true);
-    }
-    finally { sending = false; if (version === generation) $('type-text').disabled = false; if (pending.length && token) pump(); }
-  }
+  function input(data, done) { inputQueue.send(data, done); }
   function resetModifiers() { modifiers.clear();document.querySelectorAll('[data-modifier]').forEach(button=>button.setAttribute('aria-pressed','false')); }
   function sendChord(key, selected = [...modifiers]) {
     if(!chordSupported)return;
@@ -624,9 +626,17 @@
   $('clipboard-send').onclick=()=>clipboard(false);$('clipboard-read').onclick=()=>clipboard(true);
   document.querySelectorAll('[data-input]').forEach(button => { button.onclick = () => input({type: button.dataset.input}); });
   $('double-click').onclick = () => { input({type: 'click'}); input({type: 'click'}); };
-  $('drag').onclick = () => { drag = !drag; $('drag').setAttribute('aria-pressed', String(drag)); $('drag').textContent = drag ? '松开拖拽' : '拖拽'; input({type: drag ? 'drag' : 'release'}); };
+  $('drag').onclick = () => {
+    if (!token || pagePaused || !$('screen').width) return;
+    drag = !drag;
+    $('drag').setAttribute('aria-pressed', String(drag));
+    $('drag').textContent = drag ? '松开拖拽' : '拖拽';
+    input({type: drag ? 'drag' : 'release'});
+  };
   $('type-text').onclick = () => {
-    const text = $('remote-text').value; if (!text) return; $('type-text').disabled = true;
+    const text = $('remote-text').value;
+    if (!text || !token || pagePaused || !$('screen').width) return;
+    $('type-text').disabled = true;
     input({type: 'text', text}, () => { if ($('remote-text').value === text) $('remote-text').value = ''; });
   };
   document.querySelectorAll('[data-phone-key]').forEach(button=>button.onclick=()=>input({type:'phone-key',key:button.dataset.phoneKey}));
@@ -657,15 +667,7 @@
   function scrollRemote(y, position) {
     if (!token || phone || mode !== 'remote') return;
     y = clamp(y,1200); if (!y) return;
-    if (position) {
-      const last=pending[pending.length-1], point=pending[pending.length-2];
-      // 画面滚轮的定位与滚动成对合并，避免高频触控板事件挤满输入队列。
-      if (point && point.data.type==='point' && last.data.type==='wheel' && point.data.display===display && last.data.display===display) {
-        Object.assign(point.data,position); last.data.y=clamp(last.data.y+y,1200); return;
-      }
-      input({type:'point',...position});
-    }
-    input({type:'wheel',y});
+    inputQueue.wheel(y, position);
   }
   $('wheel-pad').onpointerdown = event => {
     if (!token || phone || wheelPointer || event.button !== 0) return;
@@ -761,7 +763,11 @@
   $('remote-text').addEventListener('focus',()=>{if(phone)document.body.classList.add('typing-mode');});$('remote-text').addEventListener('blur',()=>{if(phone)document.body.classList.remove('typing-mode');});
   document.querySelectorAll('[data-key],#type-text,#phone-enter').forEach(button => button.addEventListener('pointerdown', event => { if (document.activeElement === $('remote-text')) event.preventDefault(); }));
   $('fullscreen').onclick = async () => { try { if (document.fullscreenElement) await document.exitFullscreen(); else await $('remote').requestFullscreen(); } catch (_) { $('fullscreen').hidden = true; } };
-  document.addEventListener('visibilitychange', () => { if (document.hidden && mode === 'remote') end('页面已切到后台，远控已断开。'); });
+  document.addEventListener('visibilitychange', () => {
+    if (mode !== 'remote') return;
+    if (document.hidden) end('页面已切到后台，远控已断开。');
+    else if (!pagePaused) window.feiqCheck();
+  });
   document.addEventListener('keydown', event => {
     if (!token || phone || terminal.isOpen() || mode !== 'remote' || event.isComposing ||
         !['screen-wrap','touchpad'].includes(document.activeElement.id)) return;

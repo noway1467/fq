@@ -1,0 +1,160 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+
+namespace FeiqLight.Tests
+{
+    internal static partial class ToolsTests
+    {
+        private static void Desktop(string root)
+        {
+            using (Form form = new Form { Text = "飞Q隔离远控测试（不会操作其他软件）", StartPosition = FormStartPosition.CenterScreen, ClientSize = new Size(640, 400), TopMost = true })
+            using (RichTextBox editor = new RichTextBox { Dock = DockStyle.Fill, Font = new Font("Microsoft YaHei UI", 16), AccessibleName = "远控测试输入框" })
+            using (RemoteDesktop remote = new RemoteDesktop())
+            {
+                form.Controls.Add(editor); Exception failure = null;
+                form.Shown += async delegate {
+                    try {
+                        editor.Focus(); await Task.Delay(500);
+                        Assert(form.ContainsFocus && GetForegroundWindow() == form.Handle, "测试窗口不是前台窗口，已拒绝向其他软件输入");
+                        Type native = typeof(RemoteDesktop).GetNestedType("NativeInput", System.Reflection.BindingFlags.NonPublic);
+                        File.WriteAllText(Path.Combine(root, "desktop-layout.txt"), "size=" + System.Runtime.InteropServices.Marshal.SizeOf(native) + " union=" + System.Runtime.InteropServices.Marshal.OffsetOf(native, "Value"), new UTF8Encoding(false));
+                        remote.Apply(new Dictionary<string, object> { { "type", "text" }, { "text", "飞Q中文 Codex 测试\n第二行 😀" } }); await Task.Delay(400);
+                        File.WriteAllText(Path.Combine(root, "desktop-input-codepoints.txt"), String.Join(" ", editor.Text.Select(c => ((int)c).ToString("x4"))), new UTF8Encoding(false));
+                        Assert(editor.Text.Replace("\r", "").Replace("\v", "\n") == "飞Q中文 Codex 测试\n第二行 😀", "真实 SendInput 中文/换行不一致");
+                        Assert(form.ContainsFocus && GetForegroundWindow() == form.Handle, "测试窗口失去焦点，已停止输入");
+                        remote.Apply(new Dictionary<string, object> { { "type", "key" }, { "key", "selectall" } }); await Task.Delay(150);
+                        Assert(editor.SelectionLength == editor.TextLength, "Ctrl+A 未到测试窗口");
+                        editor.Select(editor.TextLength,0);
+                        remote.Apply(new Dictionary<string,object>{{"type","chord"},{"key","a"},{"modifiers",new object[]{"ctrl"}}});await Task.Delay(150);
+                        Assert(editor.SelectionLength==editor.TextLength,"新chord Ctrl+A未到测试窗口");
+                        byte[] frame = remote.Capture(); using (MemoryStream buffer = new MemoryStream(frame)) using (Image image = Image.FromStream(buffer)) Assert(image.Width > 0 && image.Width <= 1600, "真实桌面捕获无效");
+                        using (Bitmap snapshot = new Bitmap(form.Width, form.Height)) { form.DrawToBitmap(snapshot, form.ClientRectangle); snapshot.Save(Path.Combine(root, "desktop-input.png")); }
+                        Console.WriteLine("PASS actual SendInput Chinese / multiline / emoji / legacy and new chord Ctrl+A / desktop JPEG capture");
+                    } catch (Exception e) { failure = e; }
+                    finally { form.Close(); }
+                };
+                Application.Run(form); if (failure != null) { File.WriteAllText(Path.Combine(root, "desktop-error.txt"), failure.Message, new UTF8Encoding(false)); Console.WriteLine("FAIL desktop test; see desktop-error.txt"); Environment.ExitCode = 1; }
+            }
+        }
+        private static void WheelDesktop(string root)
+        {
+            using (Form form = new Form { Text = "飞Q隔离滚轮测试", StartPosition = FormStartPosition.CenterScreen, ClientSize = new Size(640, 400), TopMost = true })
+            using (RichTextBox editor = new RichTextBox { Dock = DockStyle.Fill, Font = new Font("Microsoft YaHei UI", 16), ReadOnly = true })
+            using (ToolsService service = new ToolsService(0, true))
+            using (RemoteDesktop remote = new RemoteDesktop())
+            {
+                editor.Lines = Enumerable.Range(1, 200).Select(i => "远程滚轮测试 / Scroll line " + i).ToArray();
+                form.Controls.Add(editor); Exception failure = null; Point originalCursor = Cursor.Position;
+                service.Input = remote.Apply; service.ReleaseInput = remote.Release;
+                service.ConfirmRemote = address => true; service.AllowRemote();
+                form.Shown += async delegate {
+                    try {
+                        editor.Focus(); editor.Select(0, 0); editor.ScrollToCaret(); await Task.Delay(300);
+                        Assert(form.ContainsFocus && GetForegroundWindow() == form.Handle, "测试窗口不是前台，拒绝注入滚轮");
+                        Cursor.Position = editor.PointToScreen(new Point(editor.Width / 2, editor.Height / 2));
+                        string cookie = await Task.Run(() => Login(service, "remote"));
+                        int initial = editor.GetCharIndexFromPosition(new Point(4, 4));
+                        foreach (int delta in new[] { -360, 360 })
+                        {
+                            Assert(form.ContainsFocus && GetForegroundWindow() == form.Handle, "测试窗口失去焦点，停止滚轮输入");
+                            Reply reply = await Task.Run(() => Request(service.Port, "/api/input", cookie, "{\"type\":\"wheel\",\"y\":" + delta + ",\"display\":0}", TokenHeader(cookie)));
+                            Assert(reply.Code == 200, "滚轮 HTTP 请求失败"); await Task.Delay(300);
+                            int current = editor.GetCharIndexFromPosition(new Point(4, 4));
+                            Assert(delta < 0 ? current > initial : current < initial, "滚轮没有实际滚动或方向相反"); initial = current;
+                        }
+                        using (Bitmap snapshot = new Bitmap(form.Width, form.Height)) { form.DrawToBitmap(snapshot, new Rectangle(Point.Empty, form.Size)); snapshot.Save(Path.Combine(root, "wheel-desktop.png")); }
+                        service.StopRemote();
+                        Assert((await Task.Run(() => Request(service.Port, "/api/input", cookie, "{\"type\":\"wheel\",\"y\":120}", TokenHeader(cookie)))).Code == 401, "停止后仍接受滚轮");
+                        Console.WriteLine("PASS loopback HTTP -> SendInput -> actual RichTextBox scroll down/up; stopped session rejected");
+                    } catch (Exception error) { failure = error; }
+                    finally { Cursor.Position = originalCursor; form.Close(); }
+                };
+                Application.Run(form);
+                if (failure != null) { Console.WriteLine("FAIL wheel desktop: " + failure); Environment.ExitCode = 1; }
+            }
+        }
+        private static void Render(string root)
+        {
+            foreach (bool dark in new[] { false, true })
+            {
+                Theme.Configure(dark, "blue");
+                using (ToolsWindow window = new ToolsWindow(-1, true))
+                {
+                    window.ClientSize = new Size(640, 560); window.Show(); Application.DoEvents();
+                    using (Bitmap image = new Bitmap(window.Width, window.Height)) { window.DrawToBitmap(image, new Rectangle(Point.Empty, image.Size)); CheckWindowBorder(image); image.Save(Path.Combine(root, "windows-tools-" + (dark ? "dark" : "light") + ".png")); }
+                    window.MinimumSize = Size.Empty; window.ClientSize = new Size(540, 510); Application.DoEvents();
+                    Panel body = window.Surface.Controls.OfType<Panel>().Single();
+                    File.WriteAllText(Path.Combine(root, "windows-tools-layout.txt"), "client=" + body.ClientSize + " padding=" + body.Padding + " display=" + body.DisplayRectangle + "\n" + String.Join("\n", body.Controls.Cast<Control>().Select(c => c.GetType().Name + " " + c.Bounds + " margin=" + c.Margin)), new UTF8Encoding(false));
+                    Assert(!body.HorizontalScroll.Visible, "共享窗口最小尺寸出现横向滚动条");
+                    using (Bitmap image = new Bitmap(window.Width, window.Height)) { window.DrawToBitmap(image, new Rectangle(Point.Empty, image.Size)); image.Save(Path.Combine(root, "windows-tools-minimum-" + (dark ? "dark" : "light") + ".png")); }
+                    ToolsService service=(ToolsService)typeof(ToolsWindow).GetField("service",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(window);
+                    service.Share(root);service.AllowRemote();typeof(ToolsWindow).GetMethod("UpdateState",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).Invoke(window,null);Application.DoEvents();
+                    foreach(string field in new[]{"codeCaption","shareCode","remoteCode"})
+                    {
+                        Label label=(Label)typeof(ToolsWindow).GetField(field,System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(window);
+                        using(Graphics graphics=label.CreateGraphics())
+                        {
+                            Size required=TextRenderer.MeasureText(graphics,label.Text,label.Font,Size.Empty,TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix);
+                            Assert(label.ClientSize.Height>=required.Height+label.Padding.Vertical&&label.ClientSize.Width>=required.Width,"连接码文字被裁切 "+field+" actual="+label.ClientSize+" required="+required);
+                        }
+                    }
+                    using(Bitmap image=new Bitmap(window.Width,window.Height)){window.DrawToBitmap(image,new Rectangle(Point.Empty,image.Size));image.Save(Path.Combine(root,"windows-tools-active-minimum-"+(dark?"dark":"light")+".png"));}
+                    window.Close();
+                }
+                using (RemoteBanner banner = new RemoteBanner("192.168.100.123", () => { }))
+                {
+                    banner.Show(); Application.DoEvents();
+                    using (Bitmap image = new Bitmap(banner.Width, banner.Height)) { banner.DrawToBitmap(image, new Rectangle(Point.Empty, image.Size)); CheckWindowBorder(image); image.Save(Path.Combine(root, "windows-banner-" + (dark ? "dark" : "light") + ".png")); }
+                    banner.Close();
+                }
+            }
+            Console.WriteLine("PASS Windows tools light/dark and minimum-size rendering");
+        }
+        private static void CheckWindowBorder(Bitmap image)
+        {
+            for(int x=0;x<image.Width;x++)Assert(image.GetPixel(x,0).ToArgb()==Color.Black.ToArgb()&&image.GetPixel(x,image.Height-1).ToArgb()==Color.Black.ToArgb(),"上下边框不是完整黑色实线");
+            for(int y=0;y<image.Height;y++)Assert(image.GetPixel(0,y).ToArgb()==Color.Black.ToArgb()&&image.GetPixel(image.Width-1,y).ToArgb()==Color.Black.ToArgb(),"左右边框不是完整黑色实线");
+            Assert(image.GetPixel(1,image.Height/2).ToArgb()!=Color.Black.ToArgb()&&image.GetPixel(image.Width-2,image.Height/2).ToArgb()!=Color.Black.ToArgb(),"边框超过1px");
+        }
+        private static void RenderShadow(string root)
+        {
+            using(Form backdrop=new Form{Text="飞Q窗口阴影验证",FormBorderStyle=FormBorderStyle.None,StartPosition=FormStartPosition.CenterScreen,ClientSize=new Size(900,620),BackColor=Color.FromArgb(235,235,235),TopMost=true})
+            {
+                Exception failure=null;
+                backdrop.Shown+=async delegate{
+                    try{
+                        foreach(bool dark in new[]{false,true}){
+                            Theme.Configure(dark,"blue");
+                            using(ModernWindow window=new ModernWindow{Text="窗口边框与阴影",StartPosition=FormStartPosition.Manual,ClientSize=new Size(450,320),TopMost=true})
+                            using(RemoteBanner banner=new RemoteBanner("隔离测试设备",()=>{})){
+                                window.Location=backdrop.PointToScreen(new Point(60,60));window.Show(backdrop);
+                                banner.Location=backdrop.PointToScreen(new Point(470,440));banner.Show(backdrop);await Task.Delay(400);
+                                foreach(Point point in new[]{new Point(10,10),new Point(890,10),new Point(10,610),new Point(890,610),new Point(300,250),new Point(600,480)}){
+                                    uint process;GetWindowThreadProcessId(WindowFromPoint(backdrop.PointToScreen(point)),out process);
+                                    Assert(process==(uint)Process.GetCurrentProcess().Id,"隔离测试画面被其他程序遮挡，未采集桌面");
+                                }
+                                using(Bitmap capture=new Bitmap(backdrop.ClientSize.Width,backdrop.ClientSize.Height)){
+                                    using(Graphics graphics=Graphics.FromImage(capture))graphics.CopyFromScreen(backdrop.PointToScreen(Point.Empty),Point.Empty,backdrop.ClientSize);
+                                    capture.Save(Path.Combine(root,"window-shadow-"+(dark?"dark":"light")+".png"));
+                                }
+                            }
+                        }
+                        Console.WriteLine("PASS 系统合成阴影实际桌面截图");
+                    }catch(Exception error){failure=error;}finally{backdrop.Close();}
+                };
+                Application.Run(backdrop);if(failure!=null){Console.WriteLine("FAIL shadow: "+failure);Environment.ExitCode=1;}
+            }
+        }
+    }
+}

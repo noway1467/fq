@@ -103,7 +103,15 @@ final class GuestToolsHost {
     }
 
     void openTool(LanNode.Peer peer, int port, String mode, boolean phone, Consumer<Intent> ready) {
-        if (service.stopped) return;
+        openTool(peer, port, mode, phone, ready, service::showError);
+    }
+
+    void openTool(LanNode.Peer peer, int port, String mode, boolean phone,
+                  Consumer<Intent> ready, Consumer<String> failed) {
+        if (service.stopped) {
+            failed.accept("连接已断开，请先连接局域网");
+            return;
+        }
         LanNode current = service.node;
         LanNetwork route = service.lanNetwork();
         long epoch = service.connectionEpoch();
@@ -118,7 +126,7 @@ final class GuestToolsHost {
                             || service.node != current
                             || transport != current.transportEpoch()
                             || service.disconnecting) {
-                        return;
+                        throw new IOException("连接已变化，正在等待网络恢复");
                     }
                     gateways.removeIf(ToolsGateway::isClosed);
                     ToolsGateway existing = gateways.stream()
@@ -141,13 +149,15 @@ final class GuestToolsHost {
                             gateways.remove(gateway);
                         }
                         gateway.close();
+                        failed.accept("连接已变化，正在等待网络恢复");
                         return;
                     }
                     Uri target = Uri.parse(gateway.url() + "#" + mode);
                     ready.accept(ChatService.toolIntent(service, target, peer.id(), mode, phone));
                 });
             } catch (Exception error) {
-                service.fail(error);
+                String reason = error.getMessage() == null ? "远控连接未恢复" : error.getMessage();
+                service.main.post(() -> failed.accept(reason));
             }
         });
     }

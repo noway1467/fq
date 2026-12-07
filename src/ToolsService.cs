@@ -20,7 +20,7 @@ namespace FeiqLight
         private const int ArchiveDirectoryLimit = 5000, ArchiveScanLimit = 10000, ArchiveDepthLimit = 32;
         private sealed class Session
         {
-            internal string Token, Address, Mode, Fingerprint;
+            internal string Token, Address, Mode, Fingerprint, Pairing;
             internal long Last, NextCapture;
             internal bool Listing;
             internal int ListEpoch;
@@ -297,18 +297,22 @@ namespace FeiqLight
                 CancelArchives(archive=>!Valid(archive.Session));
                 sessions.RemoveAll(s => !Valid(s));
                 if (clock.ElapsedMilliseconds - attemptsSince >= 60000) { attemptsSince = clock.ElapsedMilliseconds; attempts = 0; }
-                if (++attempts > 8) throw new ToolsHttp.HttpError(429, "尝试过多，请一分钟后重试");
                 expected = mode == "share" ? shareCode : remoteCode;
                 epoch = mode == "share" ? shareEpoch : remoteEpoch; scope = request.PairScope(Scope(mode));
+                bool pairedReconnect = reconnect && pairings.Contains(remembered, scope);
+                if (!pairedReconnect && ++attempts > 8) throw new ToolsHttp.HttpError(429, "尝试过多，请一分钟后重试");
                 trusted = reconnect && pairings.AlwaysAllows(remembered, scope);
                 if (closed || (mode == "share" ? folders.Length == 0 : !remoteEnabled)) throw new ToolsHttp.HttpError(403, "对方尚未开启此功能");
                 if (reconnect) { if (!pairings.Contains(remembered, scope)) throw new ToolsHttp.HttpError(401, "没有可用的上次连接，请输入连接码"); }
                 else if (expected.Length == 0 || code != expected || clock.ElapsedMilliseconds >= (mode == "share" ? shareUntil : remoteUntil)) throw new ToolsHttp.HttpError(403, "连接码错误或已过期");
-                if (sessions.Count >= 8) throw new ToolsHttp.HttpError(409, "连接人数已满");
+                if (sessions.Count(s => mode != "remote" || s.Mode != "remote") >= 8)
+                    throw new ToolsHttp.HttpError(409, "连接人数已满");
                 // 远控码只接受一个请求，确认期间其他请求不能借同一码排队。
                 if (mode == "remote")
                 {
-                    if (remotePending || sessions.Any(s => s.Mode == "remote")) throw new ToolsHttp.HttpError(409, "已有设备正在控制或等待确认");
+                    if (remotePending || sessions.Any(s => s.Mode == "remote" &&
+                        (!reconnect || s.Pairing != remembered || s.Fingerprint != request.Fingerprint)))
+                        throw new ToolsHttp.HttpError(409, "已有设备正在控制或等待确认");
                     remotePending = true;pendingRemoteFingerprint=request.Fingerprint; if (!reconnect) { remoteCode = ""; remoteUntil = 0; }
                 }
             }
@@ -321,9 +325,21 @@ namespace FeiqLight
                 {
                     if (closed || (mode == "share" ? shareEpoch : remoteEpoch) != epoch) throw new ToolsHttp.HttpError(403, "共享或控制已关闭");
                     if(security!=null&&!security.IsTrustedFingerprint(request.Fingerprint))throw new ToolsHttp.HttpError(403,"设备信任已撤销");
-                    if (sessions.Count >= 8) throw new ToolsHttp.HttpError(409, "连接人数已满");
+                    if (sessions.Count(s => mode != "remote" || s.Mode != "remote") >= 8)
+                        throw new ToolsHttp.HttpError(409, "连接人数已满");
+                    if (mode == "remote")
+                    {
+                        foreach (Session previous in sessions.Where(s => s.Mode == "remote").ToArray())
+                        {
+                            http.DisconnectRemoteClients(previous.Token);
+                            if (Terminal != null) Terminal.Close(previous.Token);
+                            sessions.Remove(previous);
+                        }
+                        if (ReleaseInput != null) ReleaseInput();
+                    }
                     remembered = pairings.Remember(remembered, scope, approval == 2);
                     Session session = new Session { Mode = mode, Address = request.Address, Fingerprint=request.Fingerprint, Token = RandomToken(32), Last = clock.ElapsedMilliseconds };
+                    session.Pairing = remembered;
                     sessions.Add(session); response.Json(new { token = session.Token, mode = mode }, "Set-Cookie: fq_" + mode + "=" + session.Token + "; Path=/; HttpOnly; SameSite=Strict\r\nSet-Cookie: " + PairCookie(mode) + "=" + remembered + "; Path=/; HttpOnly; SameSite=Strict; Max-Age=7776000\r\n");
                 }
             }

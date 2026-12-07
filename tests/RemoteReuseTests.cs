@@ -453,7 +453,47 @@ namespace FeiqLight.Tests
         }
         private static void ServerTests(Action<string, Action> run, string root)
         {
-            run("WP-4 服务端 TLS：16 请求上限、每次 Origin/会话/CSRF 复核，仅画面与输入可复用", () => {
+            run("远控重连：同配对接替旧会话，连续切页不耗尽连接码额度", () => {
+                string profile = Profile(root);
+                using (TlsPeer peer = new TlsPeer(profile))
+                using (ToolsService server = new ToolsService(0, true, Path.Combine(profile, "tools"), peer.Server))
+                {
+                    server.ConfirmRemoteDevice = address => 2;
+                    server.Capture = display => new byte[] {1, 2, 3};
+                    server.AllowRemote();
+                    Reply login = Direct(peer.Client, server.Port, peer.Server.Fingerprint, "/api/login", "",
+                        "{\"mode\":\"remote\",\"code\":\"" + server.RemoteCode + "\"}");
+                    Check(login.Code == 200, "首次登录失败");
+                    string cookies = login.Cookies;
+                    string oldSession = cookies.Split(';').Select(value => value.Trim())
+                        .First(value => value.StartsWith("fq_remote="));
+                    server.Share(profile);
+                    for (int i = 0; i < 7; i++)
+                    {
+                        Reply shared = Direct(peer.Client, server.Port, peer.Server.Fingerprint, "/api/login", "",
+                            "{\"mode\":\"share\",\"code\":\"" + server.ShareCode + "\"}");
+                        Check(shared.Code == 200, "共享会话准备失败");
+                    }
+                    for (int i = 0; i < 10; i++)
+                    {
+                        using (TcpClient raw = Connect(server.Port))
+                        using (SslStream tls = peer.Client.Client(raw, peer.Server.Fingerprint))
+                        {
+                            Reply next = Direct(tls, server.Port, "/api/reconnect", cookies,
+                                "{\"mode\":\"remote\"}", "X-FQ-Reconnect: 1\r\n");
+                            Check(next.Code == 200, "页面返回重连失败 " + i + ": " + next.Code);
+                            cookies = next.Cookies;
+                        }
+                    }
+                    Check(Direct(peer.Client, server.Port, peer.Server.Fingerprint,
+                        "/api/screen", oldSession).Code == 401, "旧会话仍能取帧");
+                    Check(Direct(peer.Client, server.Port, peer.Server.Fingerprint,
+                        "/api/logout", oldSession, "{\"mode\":\"remote\"}").Code == 401, "旧登出仍被接受");
+                    Check(Direct(peer.Client, server.Port, peer.Server.Fingerprint,
+                        "/api/screen", cookies).Code == 200, "旧登出影响新会话");
+                }
+            });
+            run("WP-4 服务端 TLS：128 请求上限、每次 Origin/会话/CSRF 复核，仅画面与输入可复用", () => {
                 string profile = Profile(root);
                 using (TlsPeer peer = new TlsPeer(profile)) using (ToolsService server = new ToolsService(0, true, Path.Combine(profile, "tools"), peer.Server))
                 {
@@ -461,8 +501,8 @@ namespace FeiqLight.Tests
                     string cookie = Login(peer, server);
                     using (TcpClient raw = Connect(server.Port)) using (SslStream tls = peer.Client.Client(raw, peer.Server.Fingerprint))
                     {
-                        for (int i = 0; i < 16; i++) { Reply reply = Direct(tls, server.Port, "/api/screen", cookie); Check(reply.Code == 200 && reply.Header.Contains(i < 15 ? "Connection: keep-alive" : "Connection: close"), "请求次数上限无效"); }
-                        Check(Closed(tls), "16 请求后仍保留连接");
+                        for (int i = 0; i < 128; i++) { Reply reply = Direct(tls, server.Port, "/api/screen", cookie); Check(reply.Code == 200 && reply.Header.Contains(i < 127 ? "Connection: keep-alive" : "Connection: close"), "请求次数上限无效"); }
+                        Check(Closed(tls), "128 请求后仍保留连接");
                     }
                     using (TcpClient raw = Connect(server.Port)) using (SslStream tls = peer.Client.Client(raw, peer.Server.Fingerprint))
                     {
