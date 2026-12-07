@@ -9,7 +9,7 @@ import java.util.regex.*;
 final class UpdateChecker {
     static final String REPOSITORY="https://github.com/noway1467/fq";
     final String version,page;
-    private UpdateChecker(String version,String page){this.version=version;this.page=page;}
+    UpdateChecker(String version,String page){this.version=version;this.page=page;}
     static UpdateChecker parse(String content)throws IOException {
         try {
             JSONObject release=new JSONObject(content);

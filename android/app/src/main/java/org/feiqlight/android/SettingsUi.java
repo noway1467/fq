@@ -171,11 +171,13 @@ final class SettingsUi {
                 (LinearLayout) diagnosticPlaceholder.getParent(), diagnosticPlaceholder, prefs, diagnosticValue));
 
         settingHeading(box, "关于");
-        box.addView(a.navigationMenusUi.aboutContent());
+        Switch autoUpdates = settingSwitch("自动检查更新", prefs.getBoolean(UpdateUi.SETTING, true));
+        autoUpdates.setContentDescription("自动检查更新");
+        box.addView(a.navigationMenusUi.aboutContent(autoUpdates));
 
         Dialog settingsDialog = a.sheet("设置", box, "保存", dialog -> saveSettings(
                 dialog, prefs, name, group, port, avatarValue[0], autoConnect, keepBackground,
-                diagnosticValue[0], filesSettings, appearance,
+                diagnosticValue[0], autoUpdates, filesSettings, appearance,
                 initialAccent, initialBackground, initialBackgroundImage, initialFontSize));
         if (initialPage != 0)
             settingsDialog.getWindow().getDecorView().findViewWithTag("settings-tab:" + initialPage).performClick();
@@ -242,6 +244,7 @@ final class SettingsUi {
             Switch autoConnect,
             Switch keepBackground,
             boolean diagnosticValue,
+            Switch autoUpdates,
             FileSettings filesSettings,
             AppearanceSettingsUi.State appearance,
             String initialAccent,
@@ -341,6 +344,7 @@ final class SettingsUi {
                 .putBoolean("auto_connect", autoConnect.isChecked())
                 .putBoolean("keep_background", keepBackground.isChecked())
                 .putBoolean("diagnostics", diagnosticValue)
+                .putBoolean(UpdateUi.SETTING, autoUpdates.isChecked())
                 .putBoolean(ReceivedStorage.AUTO, nextAutomatic)
                 .putBoolean(ReceivedStorage.AUTO_RETRY, nextAutoRetry)
                 .putBoolean("follow_system_theme", nextFollow)
@@ -355,7 +359,7 @@ final class SettingsUi {
             String[] keys = {
                 "batch_file_limit", "pending_file_limit", "concurrent_receive_limit",
                 "avatar", "name", "group", "port", "auto_connect", "keep_background", "diagnostics",
-                ReceivedStorage.AUTO, ReceivedStorage.AUTO_RETRY,
+                ReceivedStorage.AUTO, ReceivedStorage.AUTO_RETRY, UpdateUi.SETTING,
                 "follow_system_theme", "dark_mode", "accent", "chat_font_size", "chat_background"
             };
             for (String key : keys) {
@@ -375,6 +379,7 @@ final class SettingsUi {
             if (protectionChanged) a.service.backgroundSettingsChanged();
         }
         dialog.dismiss();
+        a.updateUi.schedule();
         boolean layoutChanged = nextDark != a.isDarkTheme()
                 || !accentKey.equals(initialAccent)
                 || nextSize != initialFontSize;

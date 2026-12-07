@@ -255,7 +255,7 @@ final class FileActionsUi {
         return dialog;
     }
 
-    void confirm(String title, String body, String action, Runnable confirm) {
+    Dialog confirm(String title, String body, String action, Runnable confirm) {
         LinearLayout panel = a.column();
         TextView content = a.text(body, 15, MainActivity.blendColor(a.INK, a.MUTED, .82f));
         content.setLineSpacing(a.dp(5), 1f);
@@ -288,6 +288,7 @@ final class FileActionsUi {
             dialog.dismiss();
             confirm.run();
         });
+        return dialog;
     }
 
     void copyText(String label, String value) {

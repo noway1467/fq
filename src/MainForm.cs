@@ -92,6 +92,7 @@ namespace FeiqLight
             diagnostics = new Diagnostics(store.Root, () => network.Settings.DiagnosticsEnabled);
             this.network = network;
             this.store = store;
+            InitializeUpdates();
             Text = "飞Q";
             ClientSize = new Size(1120, 760);
             MinimumSize = new Size(MinimumWindowWidth, MinimumWindowHeight);

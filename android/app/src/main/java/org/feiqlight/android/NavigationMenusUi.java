@@ -192,57 +192,13 @@ final class NavigationMenusUi {
         });
     }
 
-    void checkUpdates() {
-        if (a.updateDialog != null && a.updateDialog.isShowing()) return;
-        TextView state = a.text("正在检查更新…", 15, a.INK);
-        Dialog dialog = a.sheet("检查更新", state, null, null);
-        a.updateDialog = dialog;
-        Thread check = new Thread(() -> {
-            try {
-                UpdateChecker result = UpdateChecker.check();
-                a.runOnUiThread(() -> {
-                    if (a.isDestroyed() || !dialog.isShowing()) return;
-                    if (UpdateChecker.compare(result.version, BuildConfig.VERSION_NAME) > 0) {
-                        dialog.dismiss();
-                        a.fileActionsUi.confirm(
-                                "发现新版 " + result.version,
-                                "当前版本 " + BuildConfig.VERSION_NAME,
-                                "打开下载页",
-                                () -> {
-                                    try {
-                                        a.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(result.page)));
-                                    } catch (ActivityNotFoundException unavailable) {
-                                        a.error("系统没有可用的浏览器");
-                                    }
-                                });
-                    } else {
-                        state.setText("当前已是最新版本 " + BuildConfig.VERSION_NAME);
-                    }
-                });
-            } catch (Exception failure) {
-                a.runOnUiThread(() -> {
-                    if (!a.isDestroyed() && dialog.isShowing()) {
-                        String msg = failure instanceof SocketTimeoutException
-                                ? "检查更新超时，请稍后重试"
-                                : failure instanceof UnknownHostException
-                                        ? "无法连接更新服务器，请检查网络"
-                                        : failure.getMessage() == null
-                                                ? "检查更新失败，请稍后重试"
-                                                : failure.getMessage();
-                        state.setText(msg);
-                    }
-                });
-            }
-        }, "check-update");
-        check.setDaemon(true);
-        check.start();
-    }
+    void checkUpdates() { a.updateUi.checkManually(); }
 
     void showAbout() {
         a.settingsUi.settings(4);
     }
 
-    LinearLayout aboutContent() {
+    LinearLayout aboutContent(android.widget.Switch automatic) {
         LinearLayout content = a.column();
         LinearLayout brand = a.row();
         brand.setPadding(0, a.dp(4), 0, a.dp(10));
@@ -292,6 +248,7 @@ final class NavigationMenusUi {
         note.setPadding(a.dp(2), a.dp(12), a.dp(2), 0);
         note.setLineSpacing(a.dp(3), 1);
         content.addView(note);
+        content.addView(automatic, a.settingsUi.settingSpacing(16, 0));
         Button update = a.button("检查更新", false);
         update.setContentDescription("关于：检查更新");
         update.setOnClickListener(v -> checkUpdates());

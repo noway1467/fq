@@ -77,6 +77,11 @@ namespace FeiqLight.Tests
                             (button.AccessibleName ?? "").StartsWith("设置标签：")) == 5, "设置未包含五个页面");
                         Check(All(dialog).OfType<Label>().Single(label => label.AccessibleName == "关于版本")
                             .Text.Contains("0.9.11"), "关于页版本不正确");
+                        ToggleSwitch automatic = All(dialog).OfType<ToggleSwitch>()
+                            .Single(toggle => toggle.AccessibleName == "自动检查更新");
+                        Check(automatic.BackColor == Theme.Surface, "自动检查开关仍有单独底色");
+                        Check(!All(dialog).OfType<Label>().Any(label => label.Text.StartsWith("进入前台后")),
+                            "已移除的更新说明仍显示");
                         Tab(dialog, "通用").PerformClick();
                         var name = All(dialog).OfType<TextBox>().Single(field => field.AccessibleName == "昵称");
                         name.Text = "尚未保存的昵称";
@@ -98,6 +103,13 @@ namespace FeiqLight.Tests
                             {
                                 dialog.DrawToBitmap(bitmap, new Rectangle(Point.Empty, dialog.Size));
                                 bitmap.Save(Path.Combine(output, "settings-about-" + dark + "-" + width + ".png"));
+                            }
+                            if (width == 560)
+                            {
+                                var page = (ScrollableControl)update.Parent;
+                                page.ScrollControlIntoView(update);
+                                Application.DoEvents();
+                                Check(page.ClientRectangle.Contains(update.Bounds), "窄窗滚动后检查更新仍不可见");
                             }
                         }
                         dialog.Close();

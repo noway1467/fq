@@ -591,6 +591,8 @@ namespace FeiqLight
         {
             if (disposing && !IsDisposed)
             {
+                StopUpdateCheck();
+                updateTimer.Dispose();
                 network.NetworkReset -= OnNetworkReset;
                 foreach (ToolsGateway gateway in gateways) gateway.Dispose();
                 gateways.Clear();

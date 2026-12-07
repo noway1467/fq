@@ -463,6 +463,7 @@ namespace FeiqLight
                     store.SaveSettings(next);
                 }
                 network.Settings = next;
+                ScheduleUpdateCheck();
                 bool nextDark = next.FollowSystemTheme ? Theme.SystemDark : next.DarkMode;
                 string nextAccent = Theme.NormalizeAccent(next.Accent);
                 bool themeChanged = nextDark != Theme.Dark || nextAccent != Theme.AccentKey;

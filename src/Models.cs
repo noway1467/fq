@@ -63,6 +63,7 @@ namespace FeiqLight
         public bool StartWithWindows { get; set; }
         public int MainWindowHotkey { get; set; }
         public bool Notifications { get; set; }
+        public bool AutoCheckUpdates { get; set; }
         public bool DiagnosticsEnabled { get; set; }
         public bool AllowLanClipboardPush { get; set; }
         public string[] ClipboardSyncPeers { get; set; }
@@ -101,6 +102,7 @@ namespace FeiqLight
             Signature = "在同一个局域网，简单聊一聊。";
             CloseToTray = true;
             Notifications = true;
+            AutoCheckUpdates = true;
             AutoReceiveFiles = true;
             ReceiveFolder = DefaultReceiveFolder;
             StartWithWindows = false;

@@ -7,9 +7,10 @@ namespace FeiqLight
 {
     public sealed partial class SettingsDialog
     {
-        internal Func<UpdateChecker> FetchUpdate = UpdateChecker.Check;
+        internal Func<UpdateChecker> FetchUpdate;
+        private ToggleSwitch autoCheckUpdates;
 
-        private void BuildAboutPage()
+        private void BuildAboutPage(bool automatic)
         {
             var page = (SettingsCardPage)pages[(int)SettingsPage.About];
             var brand = new Panel { Height = 80, BackColor = Theme.Surface };
@@ -41,9 +42,14 @@ namespace FeiqLight
             Button update = Theme.Button("检查更新", null, false);
             update.AccessibleName = "关于：检查更新";
             update.Click += async delegate { await UpdatePrompt.Check(this, update, FetchUpdate); };
+            autoCheckUpdates = new ToggleSwitch
+            {
+                Text = "自动检查更新", Checked = automatic, Height = 40,
+                AccessibleName = "自动检查更新", BackColor = Theme.Surface
+            };
             Label license = Theme.Label("内置表情与头像：Twemoji · CC BY 4.0\n© Twitter, Inc. 及贡献者", Theme.Small, Theme.Muted);
             license.Height = 64;
-            var fields = new List<Control> { brand, intro, repository, update, license };
+            var fields = new List<Control> { brand, intro, repository, autoCheckUpdates, update, license };
             foreach (Control field in fields)
             {
                 field.Margin = new Padding(18, 8, 18, 4);

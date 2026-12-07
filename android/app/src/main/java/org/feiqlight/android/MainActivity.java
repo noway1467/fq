@@ -70,34 +70,6 @@ import org.feiqlight.android.core.SecureIdentity;
 public final class MainActivity extends Activity implements ChatService.Observer {
     static final int CONTROL_RADIUS = 10;
 
-    // 十二套配色与 Windows Theme.Configure 同表：强调、表面、正文、次要文字、输入底、分隔线、壁纸四色；派生色按同一公式换算。
-    private static final int[][] PALETTES = {
-        {0xff3390ec, 0xffffffff, 0xff17212b, 0xff64727f, 0xfff1f4f7, 0xffe7ecf0,
-                0xffd6e9fa, 0xffc6d6f6, 0xffcbe5ee, 0xffdbd6f5},
-        {0xff3390ec, 0xff17212b, 0xffe9eef3, 0xff8a9aab, 0xff22303d, 0xff2b3a48,
-                0xff0e1a28, 0xff16294a, 0xff0c1f2b, 0xff1c2141},
-        {0xff229974, 0xfff7fbf8, 0xff1d3328, 0xff5e7368, 0xffeaf2ec, 0xffdce8df,
-                0xffdaecce, 0xffbedebe, 0xffe2eac8, 0xffc8e2cd},
-        {0xff2cb385, 0xff14221d, 0xffe2f1e8, 0xff8fae9f, 0xff1e3129, 0xff29423a,
-                0xff0f241c, 0xff16382b, 0xff0e2a21, 0xff1b3a31},
-        {0xff8b67d7, 0xfffcf9fd, 0xff33263d, 0xff6e6478, 0xfff2ebf6, 0xffe7ddec,
-                0xffecdef6, 0xffd7ccf2, 0xfff2e0ec, 0xffded6f4},
-        {0xff9a78e6, 0xff211b2e, 0xffeee7f6, 0xffa897ba, 0xff2d253d, 0xff3a3050,
-                0xff1c1330, 0xff2d1e47, 0xff25162f, 0xff2a2045},
-        {0xffd97706, 0xfffffdf9, 0xff2d2216, 0xff786958, 0xfff8f1e6, 0xffede1cf,
-                0xfffcecd2, 0xfff6dbb8, 0xfffbe8dc, 0xfff3dfc1},
-        {0xffdd8014, 0xff221b15, 0xfff5ede3, 0xffb3a18e, 0xff2e241c, 0xff3d3025,
-                0xff24180f, 0xff362313, 0xff2b1b15, 0xff322418},
-        {0xffe0537c, 0xfffff9fb, 0xff341f27, 0xff7d616b, 0xfffaecf1, 0xfff0dce3,
-                0xfffce0ea, 0xfff3d3e6, 0xfffde4df, 0xffeed5eb},
-        {0xffe25b84, 0xff24181e, 0xfff6eaef, 0xffb393a0, 0xff312129, 0xff422c37,
-                0xff24111b, 0xff38192a, 0xff2b1522, 0xff351e30},
-        {0xff4b647d, 0xfffafbfd, 0xff1e252d, 0xff64707d, 0xffedf1f5, 0xffdfe5ec,
-                0xffdfe6ee, 0xffd2dce7, 0xffe5eaef, 0xffd8dfe8},
-        {0xff5f7e9e, 0xff181c21, 0xffeaeef2, 0xff939fab, 0xff222830, 0xff2f3742,
-                0xff12161b, 0xff1b222c, 0xff161b22, 0xff1f2530}
-    };
-
     int BLUE = 0xff3390ec, INK = 0xff17212b, MUTED = 0xff64727f, PALE = 0xfff1f4f7, LINE = 0xffe7ecf0;
     int SURFACE = Color.WHITE, ONLINE = 0xff3cb34f;
     private int WALL = 0xffd1dff5, BUBBLE = 0xffd6e9fb, OUTGOING = 0xffe0eefc;
@@ -176,6 +148,8 @@ public final class MainActivity extends Activity implements ChatService.Observer
     Button deleteSelectedMessages, deleteSelectedFiles;
     Integer themeScrollPosition;
 
+    final MainActivityViews viewsUi = new MainActivityViews(this);
+    final UpdateUi updateUi = new UpdateUi(this);
     final MainPagesUi pagesUi = new MainPagesUi(this);
     final AppearanceSettingsUi appearanceUi = new AppearanceSettingsUi(this);
     final ChatCardUi cardUi = new ChatCardUi(this);
@@ -258,26 +232,9 @@ public final class MainActivity extends Activity implements ChatService.Observer
     static int wallFor(int[] p) { return wall(p); }
     static int blendColor(int front, int back, float amount) { return blend(front, back, amount); }
 
-    private static int[] palette(String accent, boolean dark) {
-        int group = "green".equals(accent) ? 2 : "purple".equals(accent) ? 4 : "amber".equals(accent) ? 6
-                : "rose".equals(accent) ? 8 : "slate".equals(accent) ? 10 : 0;
-        return PALETTES[group + (dark ? 1 : 0)];
-    }
-
-    // 纯色背景与日期胶囊取壁纸四色的平均值。
-    private static int wall(int[] p) {
-        return Color.rgb(
-                (Color.red(p[6]) + Color.red(p[7]) + Color.red(p[8]) + Color.red(p[9])) / 4,
-                (Color.green(p[6]) + Color.green(p[7]) + Color.green(p[8]) + Color.green(p[9])) / 4,
-                (Color.blue(p[6]) + Color.blue(p[7]) + Color.blue(p[8]) + Color.blue(p[9])) / 4);
-    }
-
-    private static int blend(int front, int back, float amount) {
-        return Color.rgb(
-                (int) (Color.red(front) * amount + Color.red(back) * (1 - amount)),
-                (int) (Color.green(front) * amount + Color.green(back) * (1 - amount)),
-                (int) (Color.blue(front) * amount + Color.blue(back) * (1 - amount)));
-    }
+    private static int[] palette(String accent, boolean dark) { return MainActivityViews.palette(accent, dark); }
+    private static int wall(int[] p) { return MainActivityViews.wall(p); }
+    private static int blend(int front, int back, float amount) { return MainActivityViews.blend(front, back, amount); }
 
     // 气泡元信息、日期胶囊与气泡投影：与 Windows OutgoingMeta、ServiceFill 及气泡阴影同一换算。
     int outgoingMeta() { return DARK ? blend(BLUE, INK, .38f) : blend(BLUE, INK, .62f); }
@@ -370,6 +327,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         BackgroundRuntime.get(this).openedByUser();
         backgroundSettingsUi.handleIntent(getIntent());
         resumed = true;
+        updateUi.schedule();
         connectionRestore.resumed();
         if (service != null) service.clipboardInbox.copyPending(getIntent());
         restoreConnection();
@@ -382,6 +340,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
 
     @Override protected void onPause() {
         resumed = false;
+        updateUi.pause();
         connectionRestore.pause();
         if (taskAdapter != null) taskAdapter.stop();
         super.onPause();
@@ -391,6 +350,8 @@ public final class MainActivity extends Activity implements ChatService.Observer
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
+        if (hasFocus) updateUi.schedule();
+        else updateUi.pause();
         if (hasFocus) {
             SystemBars.appearance(getWindow(), DARK);
             if (service != null) service.clipboardSync.readCurrent();
@@ -417,6 +378,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
     }
 
     @Override protected void onDestroy() {
+        updateUi.close();
         connectionRestore.pause();
         historyStorageUi.close();
         if (systemSharePicker != null) systemSharePicker.dismiss();
@@ -471,155 +433,31 @@ public final class MainActivity extends Activity implements ChatService.Observer
 
     // --- 基础视图与文本选择 ---
 
-    int dp(float n) { return Math.round(n * getResources().getDisplayMetrics().density); }
-
-    GradientDrawable shape(int color, int radius) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(color);
-        d.setCornerRadius(dp(radius));
-        return d;
-    }
-
-    // 滚动条与 Windows 覆盖式细滚动条同一观感：5dp 半透明圆角拇指，离右缘 4dp，不占内容宽度。
-    void themeScrollbar(View view) {
-        view.setScrollBarStyle(View.SCROLLBARS_INSIDE_OVERLAY);
-        view.setScrollBarSize(dp(9));
-        if (Build.VERSION.SDK_INT >= 29) {
-            view.setVerticalScrollbarThumbDrawable(
-                    new InsetDrawable(shape((INK & 0xffffff) | 0x5c000000, 99), 0, dp(2), dp(4), dp(2)));
-        }
-    }
-
-    TextView text(String value, float size, int color) {
-        TextView v = new TextView(this);
-        v.setText(value);
-        v.setTextSize(size);
-        v.setTextColor(color);
-        return v;
-    }
-
-    LinearLayout column() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        return box;
-    }
-
-    LinearLayout row() {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.HORIZONTAL);
-        box.setGravity(Gravity.CENTER_VERTICAL);
-        return box;
-    }
-
-    LinearLayout.LayoutParams weight() {
-        return new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-    }
-
-    Button button(String label, boolean primary) { return styleButton(new Button(this), label, primary); }
-
+    int dp(float n) { return viewsUi.dp(n); }
+    GradientDrawable shape(int color, int radius) { return viewsUi.shape(color, radius); }
+    void themeScrollbar(View view) { viewsUi.themeScrollbar(view); }
+    TextView text(String value, float size, int color) { return viewsUi.text(value, size, color); }
+    LinearLayout column() { return viewsUi.column(); }
+    LinearLayout row() { return viewsUi.row(); }
+    LinearLayout.LayoutParams weight() { return viewsUi.weight(); }
+    Button button(String label, boolean primary) { return viewsUi.button(label, primary); }
     Button styleButton(Button button, String label, boolean primary) {
-        button.setText(label);
-        button.setTextSize(15);
-        button.setAllCaps(false);
-        button.setTextColor(primary ? Color.WHITE : INK);
-        button.setBackground(new RippleDrawable(
-                ColorStateList.valueOf(blend(INK, primary ? BLUE : PALE, .08f)),
-                shape(primary ? BLUE : PALE, CONTROL_RADIUS), null));
-        button.setStateListAnimator(null);
-        button.setMinHeight(dp(48));
-        button.setPadding(dp(16), dp(10), dp(16), dp(10));
-        return button;
+        return viewsUi.styleButton(button, label, primary);
     }
-
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
         dismissSelectionOutside(event);
         return super.dispatchTouchEvent(event);
     }
 
-    void dismissSelectionOutside(MotionEvent event) {
-        if (event.getActionMasked() != MotionEvent.ACTION_DOWN || selectionMode == null || selectionOwner == null) {
-            return;
-        }
-        Rect bounds = new Rect();
-        int[] location = new int[2];
-        selectionOwner.getLocationOnScreen(location);
-        boolean shown = selectionOwner.getLocalVisibleRect(bounds);
-        bounds.offset(location[0], location[1]);
-        // 不吞掉触摸；原生工具栏与选区手柄的独立窗口不经过这里。
-        if (!shown || !bounds.contains((int) event.getRawX(), (int) event.getRawY())) finishSelection();
-    }
-
-    void finishSelection() {
-        ActionMode mode = selectionMode;
-        selectionMode = null;
-        selectionOwner = null;
-        closeMessagePopup();
-        if (mode != null) mode.finish();
-    }
-
-    void closeMessagePopup() {
-        MessageActionPopup popup = messageActionPopup;
-        messageActionPopup = null;
-        messagePopupSelectionMode = null;
-        if (popup != null) popup.dismiss();
-    }
-
-    void trackSelection(TextView owner, ActionMode mode) {
-        if (selectionMode != mode) finishSelection();
-        selectionOwner = owner;
-        selectionMode = mode;
-    }
-
-    void releaseSelection(ActionMode mode) {
-        if (selectionMode == mode) {
-            selectionMode = null;
-            selectionOwner = null;
-        }
-    }
-
-    void selectable(TextView view) {
-        view.setTextIsSelectable(true);
-        view.setCustomSelectionActionModeCallback(new ActionMode.Callback() {
-            public boolean onCreateActionMode(ActionMode mode, Menu menu) {
-                trackSelection(view, mode);
-                return true;
-            }
-            public boolean onPrepareActionMode(ActionMode mode, Menu menu) { return false; }
-            public boolean onActionItemClicked(ActionMode mode, MenuItem item) { return false; }
-            public void onDestroyActionMode(ActionMode mode) { releaseSelection(mode); }
-        });
-    }
-
+    void dismissSelectionOutside(MotionEvent event) { viewsUi.dismissSelectionOutside(event); }
+    void finishSelection() { viewsUi.finishSelection(); }
+    void closeMessagePopup() { viewsUi.closeMessagePopup(); }
+    void trackSelection(TextView owner, ActionMode mode) { viewsUi.trackSelection(owner, mode); }
+    void releaseSelection(ActionMode mode) { viewsUi.releaseSelection(mode); }
+    void selectable(TextView view) { viewsUi.selectable(view); }
     void selectableMessage(
             TextView view, LanNode.Message message, LanNode.Peer source, View anchor, String peer, int generation) {
-        view.setTextIsSelectable(true);
-        view.setCustomSelectionActionModeCallback(new ActionMode.Callback() {
-            public boolean onCreateActionMode(ActionMode mode, Menu menu) {
-                if (selectingMessages || !selected.equals(peer) || generation != editorGeneration) return false;
-                trackSelection(view, mode);
-                menu.clear();
-                if (view.getText() instanceof Spannable) {
-                    Selection.setSelection((Spannable) view.getText(), 0, view.length());
-                }
-                messageActionsUi.showMessagePopup(message, source, anchor, view, null, mode);
-                return true;
-            }
-
-            public boolean onPrepareActionMode(ActionMode mode, Menu menu) {
-                menu.clear();
-                if (messageActionPopup != null && messagePopupSelectionMode == mode) {
-                    messageActionPopup.reposition();
-                }
-                return true;
-            }
-
-            public boolean onActionItemClicked(ActionMode mode, MenuItem item) { return false; }
-
-            public void onDestroyActionMode(ActionMode mode) {
-                releaseSelection(mode);
-                if (messagePopupSelectionMode == mode) closeMessagePopup();
-            }
-        });
+        viewsUi.selectableMessage(view, message, source, anchor, peer, generation);
     }
 
     <T> void readFile(Callable<T> read, BooleanSupplier relevant, Consumer<T> ready) {

@@ -555,6 +555,7 @@ namespace FeiqLight
                         AutoSendDroppedFiles = autoDrop.Checked,
                         AutoReceiveFiles = auto.Checked,
                         AutoRetryTransfers = autoRetry.Checked,
+                        AutoCheckUpdates = autoCheckUpdates.Checked,
                         ReceiveFolder = path,
                         ChatFontSize = messageSize,
                         ChatBackground = backgroundMode,
@@ -742,7 +743,7 @@ namespace FeiqLight
                 }
             }
 
-            BuildAboutPage();
+            BuildAboutPage(current.AutoCheckUpdates);
             BindPages(nav, footer, refreshAccent, info, cleanHint, portHint, initialPage);
         }
 
