@@ -83,6 +83,9 @@ window.createFeiqTerminal = host => {
       if (pollAbort === abort) pollAbort = null;
     }
   }
+  function resumePolling(version) {
+    if (current(version) && session > 0 && !timer && !pollAbort) poll(version);
+  }
   async function open() {
     if (opened || !host.connected() || !host.supported()) return;
     const version = ++epoch;
@@ -100,7 +103,6 @@ window.createFeiqTerminal = host => {
       if (!current(version)) return;
       applySnapshot(data);
       $('terminal-input').focus();
-      poll(version);
     } catch (error) {
       if (!current(version)) return;
       if (error.status === 401) return host.recover();
@@ -109,6 +111,7 @@ window.createFeiqTerminal = host => {
       if (current(version)) {
         sending = false;
         $('terminal-send').disabled = false;
+        resumePolling(version);
       }
     }
   }
@@ -152,7 +155,7 @@ window.createFeiqTerminal = host => {
       if (current(version)) {
         sending = false;
         $('terminal-send').disabled = false;
-        poll(version);
+        resumePolling(version);
       }
     }
   }
@@ -180,7 +183,6 @@ window.createFeiqTerminal = host => {
         $('terminal-input').value = '';
         $('terminal-input').style.height = '';
       }
-      poll(version);
     } catch (error) {
       if (!current(version)) return;
       if (error.status === 401) return host.recover();
@@ -189,6 +191,7 @@ window.createFeiqTerminal = host => {
       if (current(version)) {
         sending = false;
         $('terminal-send').disabled = false;
+        resumePolling(version);
       }
     }
   }

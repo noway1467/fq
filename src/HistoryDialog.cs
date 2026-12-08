@@ -1,5 +1,6 @@
 using System;
 using System.Drawing;
+using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -291,6 +292,15 @@ namespace FeiqLight
                             FileTransferState[] mediaFiles = (record.Transfers ?? new FileTransferState[0])
                                 .Where(file => MediaPreview.Supported(file.Name))
                                 .ToArray();
+                            if (mediaFiles.Length == 0)
+                            {
+                                mediaFiles = record.GetLocalFiles().Where(MediaPreview.Supported)
+                                    .Select(localPath => new FileTransferState
+                                    {
+                                        Name = Path.GetFileName(localPath),
+                                        LocalPath = localPath
+                                    }).ToArray();
+                            }
                             var tile = new Panel
                             {
                                 Width = 164,

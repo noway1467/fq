@@ -357,13 +357,14 @@ namespace FeiqLight
             {
                 try
                 {
-                    if (address.Text.StartsWith("feiq://", StringComparison.Ordinal))
+                    string value = address.Text.Trim();
+                    if (value.StartsWith("feiq://", StringComparison.Ordinal))
                     {
-                        ConnectionString = PairingCode.Parse(address.Text).ToString();
+                        ConnectionString = PairingCode.Parse(value).ToString();
                     }
                     else
                     {
-                        Endpoint = Parse(address.Text, port);
+                        Endpoint = Parse(value, port);
                     }
                     DialogResult = DialogResult.OK;
                 }

@@ -51,16 +51,31 @@ final class DocumentGrants {
     }
 
     synchronized void tryTakeForSend(Uri uri) throws IOException {
+        tryTakeForSend(java.util.Collections.singleton(uri));
+    }
+
+    synchronized void tryTakeForSend(Collection<Uri> uris) throws IOException {
+        if (uris.isEmpty()) return;
         List<UriPermission> permissions = resolver.getPersistedUriPermissions();
-        boolean held = permissions.stream().anyMatch(p -> p.isReadPermission() && DocumentSource.covers(p.getUri(), uri));
-        if (!held && permissions.size() < SEND_LIMIT) {
-            try {
-                resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            } catch (SecurityException unavailable) {
-                // 临时读取授权继续走现有的有界暂存副本。
+        Set<Uri> heldUris = new HashSet<>();
+        Set<Uri> readableUris = new HashSet<>();
+        for (UriPermission permission : permissions) {
+            heldUris.add(permission.getUri());
+            if (permission.isReadPermission()) readableUris.add(permission.getUri());
+        }
+        for (Uri uri : new LinkedHashSet<>(uris)) {
+            boolean readable = readableUris.stream().anyMatch(grant -> DocumentSource.covers(grant, uri));
+            if (!readable && heldUris.size() < SEND_LIMIT) {
+                try {
+                    resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    heldUris.add(uri);
+                    readableUris.add(uri);
+                } catch (SecurityException unavailable) {
+                    // 临时读取授权继续走现有的有界暂存副本，不消耗申请失败项的配额。
+                }
             }
         }
-        retain(java.util.Collections.singleton(uri));
+        retain(uris);
     }
 
     synchronized void retain(Collection<Uri> uris) throws IOException {

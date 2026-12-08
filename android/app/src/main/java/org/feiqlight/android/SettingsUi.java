@@ -48,6 +48,26 @@ final class SettingsUi {
         this.a = activity;
     }
 
+    boolean openSystemSettings(String unavailableMessage, Intent... choices) {
+        for (Intent intent : choices) {
+            try {
+                a.startActivity(intent);
+                return true;
+            } catch (ActivityNotFoundException | SecurityException unavailable) {
+                // 厂商详情页可能缺失或限制普通应用；依次尝试公开设置入口。
+            }
+        }
+        a.error(unavailableMessage);
+        return false;
+    }
+
+    void openBatterySettings() {
+        openSystemSettings("无法打开电池设置，请在系统设置中管理飞Q后台权限",
+                new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+                new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:" + a.getPackageName())));
+    }
+
     void showShizukuClipboard() { a.clipboardSettingsUi.show(); }
 
     void settings() {
@@ -97,16 +117,7 @@ final class SettingsUi {
         box.addView(a.text("保持局域网收发，耗电会增加；系统回收后尝试恢复。开启剪贴板同步期间也会保持连接。", 12, a.MUTED));
         Button battery = a.button("电池与后台权限", false);
         box.addView(battery, settingSpacing(4, 8));
-        battery.setOnClickListener(v -> {
-            Intent intent = new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS);
-            try {
-                a.startActivity(intent);
-            } catch (ActivityNotFoundException e) {
-                a.startActivity(new Intent(
-                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                        Uri.parse("package:" + a.getPackageName())));
-            }
-        });
+        battery.setOnClickListener(v -> openBatterySettings());
 
         settingHeading(box, "文件接收");
         FileSettings filesSettings = new FileSettings(prefs);

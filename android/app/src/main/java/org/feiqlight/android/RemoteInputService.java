@@ -58,22 +58,44 @@ public final class RemoteInputService extends AccessibilityService {
             AccessibilityNodeInfo focus=root.findFocus(AccessibilityNodeInfo.FOCUS_INPUT);
             if(focus==null)throw new ToolsHttp.Failure(409,"请先选中手机上的输入框");
             try{
+                // 文本和选区变化可能尚未刷新无障碍缓存，不能据旧 hint 或旧选区覆盖当前内容。
+                if (!focus.refresh() || !focus.isFocused())
+                    throw new ToolsHttp.Failure(409, "输入框已变化，请重新选中后输入");
                 if(focus.isPassword()||!focus.isEditable())throw new ToolsHttp.Failure(403,"此输入框不支持远程输入");
                 if(type.equals("phone-enter")){
-                    if(Build.VERSION.SDK_INT<30)throw new ToolsHttp.Failure(409,"此系统不支持远程输入法确认");
-                    result.complete(authorized.getAsBoolean()&&focus.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId()));return;
+                    if (Build.VERSION.SDK_INT < 30)
+                        throw new ToolsHttp.Failure(409, "此系统不支持远程输入法确认");
+                    result.complete(authorized.getAsBoolean() && focus.performAction(
+                            AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.getId()));
+                    return;
                 }
-                if(!type.equals("text"))throw new ToolsHttp.Failure(400,"不支持的手机操作");
-                String text=data.getString("text");if(text.length()>4000)throw new ToolsHttp.Failure(400,"输入文字过长");
-                String original=focus.getText()==null?"":focus.getText().toString();if(original.length()>64000)throw new ToolsHttp.Failure(409,"输入框内容过长，请在手机处理");
-                StringBuilder next=new StringBuilder(original);
-                int caret=replaceSelection(next,focus.getTextSelectionStart(),focus.getTextSelectionEnd(),text);
-                Bundle args=new Bundle();args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,next.toString());
-                boolean done=authorized.getAsBoolean()&&focus.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT,args);
-                if(done&&authorized.getAsBoolean()){Bundle selection=new Bundle();selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT,caret);selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT,caret);focus.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION,selection);}
+                if (!type.equals("text")) throw new ToolsHttp.Failure(400, "不支持的手机操作");
+                String text = data.getString("text");
+                if (text.length() > 4000) throw new ToolsHttp.Failure(400, "输入文字过长");
+                // 无障碍节点可能把占位提示作为 getText() 返回，它不属于用户已输入的内容。
+                boolean showingHint = focus.isShowingHintText();
+                String original = showingHint || focus.getText() == null ? "" : focus.getText().toString();
+                if (original.length() > 64000) throw new ToolsHttp.Failure(409, "输入框内容过长，请在手机处理");
+                StringBuilder next = new StringBuilder(original);
+                int start = showingHint ? 0 : focus.getTextSelectionStart();
+                int end = showingHint ? 0 : focus.getTextSelectionEnd();
+                int caret = replaceSelection(next, start, end, text);
+                Bundle args = new Bundle();
+                args.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, next.toString());
+                boolean done = authorized.getAsBoolean() && focus.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args);
+                if (done && authorized.getAsBoolean()) {
+                    Bundle selection = new Bundle();
+                    selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, caret);
+                    selection.putInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, caret);
+                    focus.performAction(AccessibilityNodeInfo.ACTION_SET_SELECTION, selection);
+                }
                 result.complete(done);
-            }finally{focus.recycle();}
-        }finally{root.recycle();}
+            } finally {
+                focus.recycle();
+            }
+        } finally {
+            root.recycle();
+        }
     }
     private static float coordinate(JSONObject data,String key,int size)throws Exception{double value=data.getDouble(key);if(Double.isNaN(value)||Double.isInfinite(value)||value<0||value>10000)throw new ToolsHttp.Failure(400,"手势坐标无效");return (float)(value/10000*Math.max(0,size-1));}
 }

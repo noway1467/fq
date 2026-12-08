@@ -10,6 +10,7 @@ const temporary = process.env.FQ_BROWSER_TEMP;
 fs.mkdirSync(output, {recursive:true});
 fs.mkdirSync(temporary, {recursive:true});
 let phone = false, openCalls = 0, inputCalls = 0, terminalInput = '';
+let terminalError = 0, pollCalls = 0, clipboardText = '';
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
   const chunks = [];
@@ -22,7 +23,9 @@ const server = http.createServer(async (req, res) => {
   if (['/api/login','/api/reconnect'].includes(url.pathname)) return json({token:'review128',mode:'remote'});
   if (url.pathname === '/api/status') return json({remote:true,remotePaired:true});
   if (url.pathname === '/api/displays')
-    return json({platform:phone ? 'android' : 'windows',chord:true,terminal:!phone,items:[{id:0,name:'验收画面'}]});
+    return json({platform:phone ? 'android' : 'windows',chord:true,terminal:!phone,
+      clipboardRead:!phone,clipboardWrite:true,items:[{id:0,name:'验收画面'}]});
+  if (url.pathname === '/api/clipboard') return json({text:clipboardText,empty:clipboardText.length === 0});
   if (url.pathname === '/api/input') {
     inputCalls++;
     if (phone && inputCalls === 1) return json({error:'此界面包含密码或系统设置，请在手机上操作'}, 403);
@@ -31,8 +34,13 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === '/api/logout') return json({ok:true});
   if (url.pathname === '/api/terminal') {
     if (body.action === 'open' && ++openCalls === 1) return json({error:'终端暂时不可用'}, 503);
-    if (body.action === 'input') terminalInput = body.text;
-    return json({session:1,offset:0,running:true,shell:'cmd',output:'',reset:true});
+    if (body.action === 'input') {
+      terminalInput = body.text;
+      if (terminalError) return json({error:'模拟命令失败，草稿应保留'}, terminalError);
+    }
+    if (req.method === 'GET') pollCalls++;
+    return json({session:1,offset:pollCalls,running:true,shell:'cmd',
+      output:pollCalls ? '新输出 ' + pollCalls : '',reset:true});
   }
   if (url.pathname === '/api/screen') {
     res.writeHead(200, {'Content-Type':'image/gif'});
@@ -59,11 +67,58 @@ const server = http.createServer(async (req, res) => {
     const page = await browser.newPage();
     page.on('pageerror', error => errors.push(error.message));
     const connect = async () => {
+      await page.goto('about:blank');
       await page.goto(`http://127.0.0.1:${server.address().port}/#remote`);
       await page.locator('#code').fill('123456');
       await page.locator('#connect').click();
       await page.waitForFunction(() => document.querySelector('#screen').width > 0);
     };
+    if (process.argv[2] === 'terminal-lifecycle') {
+      openCalls = 1;
+      await connect();
+      await page.locator('#open-terminal').click();
+      await page.waitForFunction(() => !document.querySelector('#terminal-send').disabled);
+      let releaseInput, enteredInput;
+      const inputEntered = new Promise(resolve => { enteredInput = resolve; });
+      const inputGate = new Promise(resolve => { releaseInput = resolve; });
+      await page.route('**/api/terminal', async route => {
+        if (route.request().postDataJSON().action !== 'input') return route.continue();
+        enteredInput();
+        await inputGate;
+        await route.fulfill({status:500,contentType:'application/json',body:'{"error":"旧面板输入失败"}'});
+      });
+      await page.locator('#terminal-input').fill('旧命令');
+      await page.locator('#terminal-send').click();
+      await inputEntered;
+      await page.locator('#terminal-back').click();
+      await page.locator('#open-terminal').click();
+      await page.waitForFunction(() => !document.querySelector('#terminal-send').disabled);
+      await page.locator('#terminal-input').fill('新面板草稿');
+      releaseInput();
+      await page.waitForTimeout(150);
+      assert.equal(await page.locator('#terminal-input').inputValue(), '新面板草稿');
+      assert.equal(await page.locator('#terminal-send').isEnabled(), true);
+      assert.notEqual(await page.locator('#terminal-status').textContent(), '旧面板输入失败');
+      await page.unroute('**/api/terminal');
+      pass('终端旧输入失败回调不改重开面板的草稿和发送状态');
+      let releasePoll, enteredPoll;
+      const pollEntered = new Promise(resolve => { enteredPoll = resolve; });
+      const pollGate = new Promise(resolve => { releasePoll = resolve; });
+      let latePolls = 0;
+      await page.route('**/api/terminal?*', async route => {
+        latePolls++;
+        enteredPoll();
+        await pollGate;
+        await route.fulfill({status:500,contentType:'application/json',body:'{"error":"迟到轮询失败"}'}).catch(() => {});
+      });
+      await pollEntered;
+      await page.locator('#terminal-back').click();
+      releasePoll();
+      await page.waitForTimeout(750);
+      assert.equal(latePolls, 1);
+      assert.equal(await page.locator('#terminal-view').isHidden(), true);
+      pass('终端隐藏后迟到轮询异常不重新安排轮询');
+    } else {
     await connect();
     await page.locator('#open-terminal').click();
     await page.waitForFunction(() => document.querySelector('#terminal-status').textContent.includes('重新连接'));
@@ -86,6 +141,54 @@ const server = http.createServer(async (req, res) => {
     assert.equal(await page.locator('#keyboard').getAttribute('aria-pressed'), 'false');
     assert.equal(await page.locator('#remote-text').inputValue(), '收起保留的草稿');
     pass('浮动键盘收起同步按钮状态并保留草稿');
+    for (const error of [400,500]) {
+      openCalls = 0;
+      pollCalls = 0;
+      terminalError = error;
+      await connect();
+      await page.locator('#open-terminal').click();
+      await page.waitForFunction(() => document.querySelector('#terminal-status').textContent.includes('重新连接'));
+      await page.locator('#terminal-input').fill('echo 保留的命令 English');
+      await page.locator('#terminal-send').click();
+      await page.waitForFunction(() => document.querySelector('#terminal-text').textContent.startsWith('新输出'));
+      assert.equal(await page.locator('#terminal-input').inputValue(), 'echo 保留的命令 English');
+      assert.equal(openCalls, 2);
+      const previousPolls = pollCalls;
+      await page.waitForFunction(previous =>
+        Number(document.querySelector('#terminal-text').textContent.split(' ')[1]) > previous, previousPolls);
+      assert.ok(pollCalls > previousPolls);
+      pass(`终端重连后 input ${error} 仍持续轮询并保留草稿`);
+      await page.locator('#terminal-back').click();
+    }
+    terminalError = 0;
+    for (const dark of [false,true]) {
+      const draft = '草稿 English 😀 ' + '长文本'.repeat(100);
+      await page.evaluate(({draft,dark}) => {
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        if (!document.body.classList.contains('typing-mode')) document.querySelector('#rail-keyboard').click();
+        document.querySelector('#remote-text').value = draft;
+      }, {draft,dark});
+      clipboardText = '';
+      let releaseClipboard;
+      const clipboardGate = new Promise(resolve => { releaseClipboard = resolve; });
+      await page.route('**/api/clipboard', async route => { await clipboardGate; await route.continue(); });
+      await page.locator('#clipboard-read').click();
+      await page.evaluate(() => document.querySelector('#floating-close').click());
+      releaseClipboard();
+      await page.waitForFunction(() => document.querySelector('#remote-error').textContent === '对方剪贴板没有文本');
+      await page.unroute('**/api/clipboard');
+      assert.equal(await page.locator('#remote-text').inputValue(), draft);
+      assert.equal(await page.locator('#keyboard').getAttribute('aria-pressed'), 'false');
+      assert.equal(await page.evaluate(() => document.body.classList.contains('typing-mode')), false);
+      assert.equal(await page.evaluate(() => document.body.classList.contains('rail-drawer-open')), false);
+      await page.screenshot({path:path.join(output, 'empty-clipboard-' + (dark ? 'dark' : 'light') + '.png')});
+      clipboardText = '非空剪贴板 中文 English';
+      await page.evaluate(() => document.querySelector('#rail-keyboard').click());
+      await page.locator('#clipboard-read').click();
+      await page.waitForFunction(() => document.querySelector('#remote-text').value === '非空剪贴板 中文 English');
+      assert.equal(await page.locator('#keyboard').getAttribute('aria-pressed'), 'true');
+      pass('空剪贴板保草稿及收起状态，非空仍能读取：' + (dark ? '暗' : '亮'));
+    }
     phone = true;
     inputCalls = 0;
     await page.goto('about:blank');
@@ -109,6 +212,7 @@ const server = http.createServer(async (req, res) => {
     await page.waitForTimeout(5000);
     assert.equal(await page.locator('#remote-error').isVisible(), false);
     pass('提示展示期结束后恢复普通画面状态');
+    }
     assert.deepEqual(errors, []);
     pass('浏览器无未处理脚本异常');
   } catch (error) {
@@ -116,7 +220,8 @@ const server = http.createServer(async (req, res) => {
     console.error(error);
     process.exitCode = 1;
   } finally {
-    fs.writeFileSync(path.join(output, 'review128-browser.json'), JSON.stringify(results, null, 2));
+    fs.writeFileSync(path.join(output, 'review128-browser' + (process.argv[2] || '') + '.json'),
+      JSON.stringify(results, null, 2));
     await browser.close();
     server.closeAllConnections();
     await new Promise(resolve => server.close(resolve));

@@ -248,9 +248,13 @@ namespace FeiqLight
         }
         private void SetReply(ChatRecord record)
         {
-            if(record!=null&&(record.Deleted||record.PeerId!=peer.Id))return;
-            replyTarget=record==null?null:record.Snapshot();replyBar.Visible=replyTarget!=null;
-            replyLabel.Text=replyTarget==null?"":replyTarget.Sender+" · "+replyTarget.ReplySummary();ResizeComposer();if(main.ActiveChat==this)editor.Focus();
+            if (record != null && (record.Deleted || record.PeerId != peer.Id)) return;
+            replyTarget = record == null ? null : record.Snapshot();
+            replyBar.Visible = replyTarget != null;
+            replyLabel.Text = replyTarget == null ? "" : replyTarget.Sender + " · " + replyTarget.ReplySummary();
+            ResizeComposer();
+            if (main.ActiveChat == this) editor.Focus();
+            if (editorPreparationDraft != null) SaveDraft();
         }
         private float composeScale;
         private void ApplyComposerColors()
@@ -544,23 +548,44 @@ namespace FeiqLight
             {
                 if (Clipboard.ContainsImage())
                 {
-                    if(attachments.Count>=network.Settings.BatchFileLimit)throw new InvalidOperationException("单批最多选择 "+network.Settings.BatchFileLimit+" 项，请先发送或移除附件。");
+                    if (attachments.Count >= network.Settings.BatchFileLimit)
+                        throw new InvalidOperationException("单批最多选择 " + network.Settings.BatchFileLimit
+                            + " 项，请先发送或移除附件。");
                     string folder = Path.Combine(store.Root, "pasted-images");
                     Directory.CreateDirectory(folder);
-                    long used=Directory.GetFiles(folder).Sum(p=>new FileInfo(p).Length);
-                    const long limit=128L*1024*1024;
-                    using(Image image=Clipboard.GetImage()) {
-                        if(image==null)return;
-                        if((long)image.Width*image.Height>40000000)throw new IOException("图片超过 4000 万像素，请保存为文件后发送。");
-                        using(MemoryStream encoded=new MemoryStream()) {
-                            image.Save(encoded,System.Drawing.Imaging.ImageFormat.Png);
-                            if(used+encoded.Length>limit)throw new IOException("粘贴图片缓存已达 128 MiB，请将图片保存为文件后发送。已有图片保留于：\n"+folder);
-                            string path=Path.Combine(folder,"粘贴图片-"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"-"+Guid.NewGuid().ToString("N").Substring(0,8)+".png");
-                            try {using(FileStream output=new FileStream(path,FileMode.CreateNew,FileAccess.Write)){encoded.Position=0;encoded.CopyTo(output);}pastedImages.Add(path);attachments.Add(path);}
-                            catch {if(File.Exists(path))File.Delete(path);throw;}
+                    long used = Directory.GetFiles(folder).Sum(p => new FileInfo(p).Length);
+                    const long limit = 128L * 1024 * 1024;
+                    using (Image image = Clipboard.GetImage())
+                    {
+                        if (image == null) return;
+                        if ((long)image.Width * image.Height > 40000000)
+                            throw new IOException("图片超过 4000 万像素，请保存为文件后发送。");
+                        using (MemoryStream encoded = new MemoryStream())
+                        {
+                            image.Save(encoded, System.Drawing.Imaging.ImageFormat.Png);
+                            if (used + encoded.Length > limit)
+                                throw new IOException("粘贴图片缓存已达 128 MiB，请将图片保存为文件后发送。已有图片保留于：\n" + folder);
+                            string path = Path.Combine(folder, "粘贴图片-" + DateTime.Now.ToString("yyyyMMdd-HHmmss")
+                                + "-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".png");
+                            try
+                            {
+                                using (FileStream output = new FileStream(path, FileMode.CreateNew, FileAccess.Write))
+                                {
+                                    encoded.Position = 0;
+                                    encoded.CopyTo(output);
+                                }
+                                pastedImages.Add(path);
+                                attachments.Add(path);
+                            }
+                            catch
+                            {
+                                if (File.Exists(path)) File.Delete(path);
+                                throw;
+                            }
                         }
                     }
                     UpdateQueued();
+                    if (editorPreparationDraft != null) SaveDraft();
                     return;
                 }
                 Theme.PasteText(editor);

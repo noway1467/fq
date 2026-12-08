@@ -162,6 +162,18 @@ namespace FeiqLight
 
     public class ModernWindow : Form
     {
+        internal static void ShowOrActivate(Form window, IWin32Window owner = null,
+            FormWindowState restoreState = FormWindowState.Normal)
+        {
+            if (!window.Visible)
+            {
+                if (owner == null) window.Show();
+                else window.Show(owner);
+            }
+            if (window.WindowState == FormWindowState.Minimized) window.WindowState = restoreState;
+            window.Activate();
+        }
+
         [Flags]
         private enum ResizeEdges { None = 0, Left = 1, Right = 2, Top = 4, Bottom = 8 }
 

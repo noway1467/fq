@@ -80,20 +80,23 @@ async function countRequest(page, pathname) {
     check('temporary status failure reports the probe without logging out',probeSnapshot.visible&&probeSnapshot.text.includes('保持中'));
     await page.unroute('**/api/status');
 
-    const beforeFrames = await countRequest(page, '/api/screen');
     let transientFrames = 0;
+    const recoveredFrame = page.waitForResponse(response =>
+      new URL(response.url()).pathname === '/api/screen' && transientFrames >= 2 && response.ok());
     await page.route('**/api/screen?*', async route => {
       transientFrames++;
       if (transientFrames === 1) await route.abort('connectionreset');
       else await route.continue();
     });
-    await page.waitForFunction(async previous => {
-      const count = performance.getEntriesByType('resource').filter(item => new URL(item.name).pathname === '/api/screen').length;
-      return count >= previous + 2;
-    }, beforeFrames);
+    await recoveredFrame;
     await page.waitForFunction(() => document.querySelector('#remote-error').hidden);
     check('single frame transport reset retries and recovers', transientFrames >= 2 && await page.locator('#remote').isVisible());
     await page.unroute('**/api/screen?*');
+    if (process.argv[2] === 'frame-recovery') {
+      fs.writeFileSync(path.join(output, 'frame-recovery-results.json'), JSON.stringify({passed:results.length, results}));
+      console.log(`${results.length} frame recovery checks passed`);
+      return;
+    }
 
     let authFailures = 0;
     await page.route('**/api/screen?*', async route => {

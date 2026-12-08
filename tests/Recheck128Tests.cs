@@ -1,0 +1,299 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Reflection;
+using System.Threading;
+using System.Windows.Forms;
+using FeiqLight;
+
+internal static class Recheck128Tests
+{
+    private static readonly List<Exception> uiErrors = new List<Exception>();
+    private static void Check(bool value, string reason) { if (!value) throw new Exception(reason); }
+    private static T Field<T>(object target, string name)
+    {
+        return (T)target.GetType().GetField(name,
+            BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public).GetValue(target);
+    }
+    private static void Click(object window, string name)
+    {
+        Field<Button>(window, name).PerformClick();
+        Application.DoEvents();
+    }
+    private static void Snapshot(Form window, string path)
+    {
+        window.Refresh();
+        Application.DoEvents();
+        using (var image = new Bitmap(window.Width, window.Height))
+        {
+            window.DrawToBitmap(image, new Rectangle(Point.Empty, window.Size));
+            image.Save(path);
+        }
+    }
+    private static IEnumerable<Control> Controls(Control control)
+    {
+        yield return control;
+        foreach (Control child in control.Controls)
+            foreach (Control nested in Controls(child)) yield return nested;
+    }
+    private static void Pump(Func<bool> ready, string reason)
+    {
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        while (!ready() && watch.ElapsedMilliseconds < 10000)
+        {
+            Application.DoEvents();
+            Thread.Sleep(20);
+        }
+        Check(ready(), reason);
+    }
+    private static void Invoke(object target, string name, params object[] arguments)
+    {
+        target.GetType().GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic).Invoke(target, arguments);
+    }
+    private static Peer Contact(string name, bool online = true, bool hidden = false)
+    {
+        return new Peer { Login = name, Nickname = name, Endpoint = new IPEndPoint(IPAddress.Loopback, 2425),
+            Online = online, Hidden = hidden };
+    }
+    private static void VisibleRecipients(string root)
+    {
+        var store = new LocalStore(Path.Combine(root, "recipients"));
+        var settings = new AppSettings { CloseToTray = false, Notifications = false, AutoCheckUpdates = false };
+        using (var node = new LanService(settings, 2425, true, "recheck128"))
+        using (var main = new MainForm(node, store))
+        {
+            Peer visible = Contact("可见 English"), hidden = Contact("已隐藏", true, true), offline = Contact("离线", false);
+            var peers = Field<Dictionary<string, Peer>>(node, "peers");
+            foreach (Peer peer in new[] { visible, hidden, offline }) peers[peer.Id] = peer;
+            Check(main.OnlineVisiblePeers().SequenceEqual(new[] { visible }), "在线可见联系人筛选错误");
+            main.Show();
+            Action<Action> inspectPicker = open =>
+            {
+                Exception failure = null;
+                bool checkedDialog = false;
+                using (var timer = new System.Windows.Forms.Timer { Interval = 30 })
+                {
+                    timer.Tick += delegate
+                    {
+                        var dialog = Application.OpenForms.OfType<ForwardDialog>().FirstOrDefault();
+                        if (dialog == null) return;
+                        timer.Stop();
+                        try
+                        {
+                            var rows = Controls(dialog).OfType<ListBox>().Single().Items.Cast<string>().ToArray();
+                            Check(rows.Length == 1 && rows[0].Contains(visible.Nickname), "选择列表混入隐藏或离线联系人");
+                            checkedDialog = true;
+                        }
+                        catch (Exception error) { failure = error; }
+                        finally { dialog.DialogResult = DialogResult.Cancel; }
+                    };
+                    timer.Start();
+                    open();
+                    if (failure != null) throw failure;
+                    Check(checkedDialog, "没有打开联系人选择框");
+                }
+            };
+            inspectPicker(() => main.Forward(new ChatRecord { Text = "合成转发内容" }));
+            string source = Path.Combine(store.Root, "分享.txt");
+            File.WriteAllText(source, "合成分享内容");
+            WindowsShare.Enqueue(store.Root, new[] { source });
+            typeof(MainForm).GetField("started", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(main, true);
+            inspectPicker(() => typeof(System.Windows.Forms.Timer)
+                .GetMethod("OnTick", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(Field<System.Windows.Forms.Timer>(main, "shareTimer"), new object[] { EventArgs.Empty }));
+            using (var restore = new ForwardDialog(new[] { hidden }, -1))
+                Check(Controls(restore).OfType<ListBox>().Single().Items.Count == 1, "恢复隐藏联系人入口被错误过滤");
+            main.ExitApplication();
+        }
+    }
+    private static void PaddedPairingCode()
+    {
+        string code = "feiq://pair/v1?id=" + new string('1', 32) + "&fp=" + new string('a', 64)
+            + "&ep=192.168.1.20:2425";
+        foreach (string value in new[] { code, "  " + code + " \r\n", " 127.0.0.1:3425 " })
+        {
+            using (var dialog = new AddressDialog(2425))
+            {
+                dialog.Show();
+                Field<TextBox>(dialog, "address").Text = value;
+                ((Button)dialog.AcceptButton).PerformClick();
+                Check(dialog.DialogResult == DialogResult.OK, "首尾空白没有被裁剪");
+                if (value.Contains("feiq://")) Check(dialog.ConnectionString == code, "连接码分流或归一化错误");
+                else Check(dialog.Endpoint.Port == 3425, "正常 IP 路径受影响");
+            }
+        }
+        bool rejected = false;
+        try { PairingCode.Parse(code.Replace("pair/v1", "pair/ v1")); }
+        catch (IOException) { rejected = true; }
+        Check(rejected, "连接码内部空白被错误放行");
+    }
+    private static void LegacyMedia(string root, string output)
+    {
+        var store = new LocalStore(Path.Combine(root, "legacy-media"));
+        Peer peer = Contact("旧媒体");
+        string imagePath = Path.Combine(store.Root, "旧图片 English.png");
+        using (var bitmap = new Bitmap(120, 80))
+        {
+            using (Graphics graphics = Graphics.FromImage(bitmap)) graphics.Clear(Color.CornflowerBlue);
+            bitmap.Save(imagePath);
+        }
+        var record = new ChatRecord { PeerId = peer.Id, Packet = 128, Text = "旧媒体", Sender = "旧设备",
+            Time = DateTime.UtcNow, State = "已保存", HasAttachments = true,
+            AttachmentNames = new[] { Path.GetFileName(imagePath) }, LocalFiles = new[] { imagePath } };
+        store.Append(record);
+        foreach (bool dark in new[] { false, true })
+        {
+            Theme.Configure(dark, "blue");
+            using (var dialog = new HistoryDialog(store, peer, null, "", true))
+            {
+                dialog.Show();
+                Pump(() => Controls(dialog).OfType<PictureBox>().Any(p => p.Image != null), "旧媒体未加载缩略图");
+                var picture = Controls(dialog).OfType<PictureBox>().Single();
+                var grid = Controls(dialog).OfType<MediaBrowserGrid>().Single();
+                Check(Field<Dictionary<PictureBox, string>>(grid, "sources")[picture] == imagePath, "未使用旧本机路径");
+                Check(Controls(dialog).OfType<Label>().Any(l => l.Text == Path.GetFileName(imagePath)), "旧文件名未展示");
+                Snapshot(dialog, Path.Combine(output, "legacy-media-" + (dark ? "dark" : "light") + ".png"));
+                typeof(Control).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(picture, new object[] { EventArgs.Empty });
+                Check(dialog.LocatedRecord.Packet == 128, "媒体点击未定位原消息");
+            }
+        }
+    }
+    private static void RestoredDraftChanges(string root)
+    {
+        var store = new LocalStore(Path.Combine(root, "draft"));
+        var settings = new AppSettings { CloseToTray = false, Notifications = false, AutoCheckUpdates = false };
+        using (var node = new LanService(settings, 2425, true, "recheck128"))
+        using (var main = new MainForm(node, store))
+        {
+            Peer peer = Contact("草稿", false);
+            main.Show();
+            main.OpenChat(peer);
+            ChatForm chat = main.ActiveChat;
+            string source = Path.Combine(store.Root, "原附件.txt");
+            File.WriteAllText(source, "保留原附件");
+            string draftId = Guid.NewGuid().ToString("N");
+            Type queuedType = typeof(ChatForm).GetNestedType("QueuedSend", BindingFlags.NonPublic);
+            object request = Activator.CreateInstance(queuedType, true);
+            Action<string, object> set = (name, value) => queuedType.GetField(name,
+                BindingFlags.Instance | BindingFlags.NonPublic).SetValue(request, value);
+            set("DraftId", draftId);
+            set("DetachedDraft", true);
+            set("Text", "恢复配文");
+            set("Paths", new[] { source });
+            Invoke(chat, "RestorePreparedDraft", request);
+            Field<System.Windows.Forms.Timer>(chat, "draftTimer").Stop();
+            var quote = new ChatRecord { PeerId = peer.Id, Packet = 299, Sender = "引用者", Text = "引用 English" };
+            Invoke(chat, "SetReply", quote);
+            Check(new LocalStore(store.Root).LoadPreparationDrafts(peer.Id)[draftId].ReplyPacket == 299,
+                "修改引用后没有立即写盘");
+            Invoke(chat, "SetReply", new object[] { null });
+            Check(new LocalStore(store.Root).LoadPreparationDrafts(peer.Id)[draftId].ReplyPacket == 0,
+                "取消引用没有立即写盘");
+            IDataObject previous = Clipboard.GetDataObject();
+            try
+            {
+                using (var bitmap = new Bitmap(32, 24)) Clipboard.SetImage(bitmap);
+                Invoke(chat, "PasteClipboard");
+                ChatRecord saved = new LocalStore(store.Root).LoadPreparationDrafts(peer.Id)[draftId];
+                Check(saved.GetLocalFiles().Length == 2 && saved.GetLocalFiles().All(File.Exists),
+                    "粘图后未立即保存路径和文件");
+                Invoke(chat, "SetReply", quote);
+                saved = new LocalStore(store.Root).LoadPreparationDrafts(peer.Id)[draftId];
+                Check(saved.ReplyPacket == 299 && saved.GetLocalFiles().Length == 2, "引用和图片互相覆盖");
+            }
+            finally
+            {
+                if (previous != null) Clipboard.SetDataObject(previous, true);
+                else Clipboard.Clear();
+                ((CancellationTokenSource)queuedType.GetField("Cancellation",
+                    BindingFlags.Instance | BindingFlags.NonPublic).GetValue(request)).Dispose();
+                main.ExitApplication();
+            }
+        }
+    }
+    private static void GuestTextReopen(string root, string output)
+    {
+        foreach (bool dark in new[] { false, true })
+        {
+            Theme.Configure(dark, "blue");
+            var store = new LocalStore(Path.Combine(root, "guest-" + dark));
+            var settings = new AppSettings { CloseToTray = false, Notifications = false,
+                AutoCheckUpdates = false, ReceiveFolder = Path.Combine(store.Root, "received") };
+            using (var node = new LanService(settings, 2425, true, "recheck128"))
+            using (var main = new MainForm(node, store))
+            using (var window = new GuestWindow(main, node))
+            {
+                main.Show();
+                window.Show();
+                Application.DoEvents();
+                Field<ToggleSwitch>(window, "allowText").Checked = true;
+                Click(window, "start");
+                GuestTransfer session = Field<GuestTransfer>(window, "session");
+                Check(session != null && session.Active, "隔离文本会话未启动");
+                try
+                {
+                    Click(window, "textTransfer");
+                    var text = Field<GuestTextWindow>(window, "textWindow");
+                    Check(text != null && text.Visible, "文本窗口未显示");
+                    Field<ChatEditor>(text, "draft").Text = "草稿 English 😀 " + new string('长', 180);
+                    Click(window, "textTransfer");
+                    Check(Object.ReferenceEquals(text, Field<GuestTextWindow>(window, "textWindow")), "重复创建了窗口");
+                    text.WindowState = FormWindowState.Minimized;
+                    Application.DoEvents();
+                    Click(window, "textTransfer");
+                    Check(text.WindowState == FormWindowState.Normal && text.Visible, "最小化窗口没有恢复");
+                    Check(Field<ChatEditor>(text, "draft").Text.StartsWith("草稿 English"), "重复打开丢失草稿");
+                    Snapshot(text, Path.Combine(output, "guest-text-" + (dark ? "dark" : "light") + ".png"));
+                    text.Close();
+                    Click(window, "textTransfer");
+                    Check(!Object.ReferenceEquals(text, Field<GuestTextWindow>(window, "textWindow")), "关闭后未重新创建");
+                }
+                finally
+                {
+                    session.End(GuestTransfer.StopReason.Manual);
+                }
+                main.ExitApplication();
+            }
+        }
+    }
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        Application.EnableVisualStyles();
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Application.ThreadException += (sender, error) => uiErrors.Add(error.Exception);
+        string root = Path.GetFullPath(args[0]), output = Path.GetFullPath(args[1]);
+        string filter = args.Length > 2 ? args[2] : "";
+        Directory.CreateDirectory(root);
+        Directory.CreateDirectory(output);
+        int passed = 0, failed = 0;
+        Action<string, Action> run = (name, test) =>
+        {
+            if (!name.Contains(filter)) return;
+            try
+            {
+                int previousErrors = uiErrors.Count;
+                test();
+                Check(uiErrors.Count == previousErrors, "UI 线程异常：" + String.Join("\n", uiErrors));
+                passed++;
+                Console.WriteLine("PASS " + name);
+            }
+            catch (Exception error)
+            {
+                failed++;
+                Console.WriteLine("FAIL " + name + ": " + error);
+            }
+        };
+        run("A 文本互传重复打开、最小化恢复与关闭后重开", () => GuestTextReopen(root, output));
+        run("C Windows 转发和系统分享排除隐藏联系人", () => VisibleRecipients(root));
+        run("C 连接码首尾空白与 IP 分流", PaddedPairingCode);
+        run("C 旧格式历史媒体渲染与定位", () => LegacyMedia(root, output));
+        run("C 恢复草稿改引用及粘图立即写盘", () => RestoredDraftChanges(root));
+        Console.WriteLine("RESULT passed=" + passed + " failed=" + failed);
+        return failed == 0 && passed > 0 ? 0 : 1;
+    }
+}

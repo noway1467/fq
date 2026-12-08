@@ -404,6 +404,11 @@ namespace FeiqLight
             }
         }
 
+        internal Peer[] OnlineVisiblePeers()
+        {
+            return network.Peers.Where(peer => peer.Online && !peer.Hidden).ToArray();
+        }
+
         private void RefreshPeers()
         {
             bool persisted = RememberPeerAddresses();

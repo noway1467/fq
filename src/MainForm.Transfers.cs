@@ -116,14 +116,8 @@ namespace FeiqLight
         {
             if (transferWindow == null || transferWindow.IsDisposed) transferWindow = new TransferWindow(this);
             if (sourceId != null) transferWindow.SelectSource(sourceId);
-            if (transferWindow.WindowState == FormWindowState.Minimized)
-            {
-                transferWindow.WindowState = transferWindow.RestoreMaximized
-                    ? FormWindowState.Maximized
-                    : FormWindowState.Normal;
-            }
-            transferWindow.Show();
-            transferWindow.Activate();
+            ShowOrActivate(transferWindow, null, transferWindow.RestoreMaximized
+                ? FormWindowState.Maximized : FormWindowState.Normal);
         }
 
         private void OnMessage(IncomingMessage message)
@@ -775,7 +769,7 @@ namespace FeiqLight
             {
                 string[] paths = original.GetLocalFiles();
                 string text = original.ForwardText();
-                using (var dialog = new ForwardDialog(network.Peers.Where(p => p.Online).ToArray(), paths.Length))
+                using (var dialog = new ForwardDialog(OnlineVisiblePeers(), paths.Length))
                 {
                     if (dialog.ShowDialog(this) != DialogResult.OK) return;
                     ChatForm target = GetOrCreateChat(dialog.Target);

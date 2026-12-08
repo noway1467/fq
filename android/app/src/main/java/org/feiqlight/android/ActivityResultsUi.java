@@ -124,9 +124,7 @@ final class ActivityResultsUi {
         try {
             List<Uri> files = MainActivity.selectedFiles(data);
             if ((data.getFlags() & Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION) != 0) {
-                for (Uri uri : files) {
-                    DocumentGrants.get(a).tryTakeForSend(uri);
-                }
+                DocumentGrants.get(a).tryTakeForSend(files);
             }
             if (peer != null) a.service.sendFiles(peer.peer, files);
             else a.error("联系人已失效，请重新选择");

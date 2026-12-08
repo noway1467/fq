@@ -245,13 +245,20 @@ namespace FeiqLight
             if (type == "chord") { Chord(ParseChord(data)); return; }
             if (type == "text")
             {
-                string text = ToolsService.Text(data, "text").Replace("\r\n", "\n");
-                if (text.Length > 4000 || text.Any(c => Char.IsControl(c) && c != '\n' && c != '\t')) throw new ToolsHttp.HttpError(400, "文字最多 4000 字，不能包含控制字符");
-                try { new System.Text.UTF8Encoding(false, true).GetByteCount(text); } catch (System.Text.EncoderFallbackException) { throw new ToolsHttp.HttpError(400, "文字编码无效"); }
+                string text = MessageText.NormalizeCarriageReturns(ToolsService.Text(data, "text"));
+                if (text.Length > 4000 || text.Any(c => Char.IsControl(c) && c != '\n' && c != '\t'))
+                    throw new ToolsHttp.HttpError(400, "文字最多 4000 字，不能包含控制字符");
+                try { new System.Text.UTF8Encoding(false, true).GetByteCount(text); }
+                catch (System.Text.EncoderFallbackException)
+                {
+                    throw new ToolsHttp.HttpError(400, "文字编码无效");
+                }
                 foreach (char c in text)
                 {
                     // 换行使用 Shift+Enter，避免多行提示词在 Codex 中被提前提交。
-                    if (c == '\n') Chord(0x10, 0x0d); else if (c == '\t') Chord(0x09); else Send(Key(c, false, true), Key(c, true, true));
+                    if (c == '\n') Chord(0x10, 0x0d);
+                    else if (c == '\t') Chord(0x09);
+                    else Send(Key(c, false, true), Key(c, true, true));
                 }
                 return;
             }

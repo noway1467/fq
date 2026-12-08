@@ -44,14 +44,8 @@ namespace FeiqLight
             {
                 if (guestWindow == null || guestWindow.IsDisposed) guestWindow = new GuestWindow(this, network);
                 else guestWindow.ReloadAddresses();
-                guestWindow.Show();
-                if (guestWindow.WindowState == FormWindowState.Minimized)
-                {
-                    guestWindow.WindowState = guestWindow.RestoreMaximized
-                        ? FormWindowState.Maximized
-                        : FormWindowState.Normal;
-                }
-                guestWindow.Activate();
+                ShowOrActivate(guestWindow, null, guestWindow.RestoreMaximized
+                    ? FormWindowState.Maximized : FormWindowState.Normal);
             }
             catch (Exception e)
             {
@@ -330,7 +324,7 @@ namespace FeiqLight
                 // 联系人快照未变时也结束刷新提示，但保留期间出现的实际错误。
                 if (status.Text == "正在刷新")
                 {
-                    int onlineCount = network.Peers.Count(p => !p.Hidden && p.Online);
+                    int onlineCount = OnlineVisiblePeers().Length;
                     status.Text = startupFailure ?? mainHotkeyFailure ??
                         (onlineCount + " 人在线 · " + contacts.Items.Count + " 个会话");
                 }
@@ -580,9 +574,7 @@ namespace FeiqLight
                     toolsWindow = new ToolsWindow(
                         network.Port, network.LoopbackOnly, store.Root, PlainToolsForTests ? null : network.Security);
                 }
-                toolsWindow.Show();
-                if (toolsWindow.WindowState == FormWindowState.Minimized) toolsWindow.WindowState = FormWindowState.Normal;
-                toolsWindow.Activate();
+                ShowOrActivate(toolsWindow);
             }
             catch (Exception e)
             {

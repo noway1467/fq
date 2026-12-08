@@ -622,13 +622,14 @@ final class NavigationMenusUi {
         });
         a.sheet("添加联系人", content, "添加", dialog -> {
             try {
-                if (input.getText().toString().startsWith("feiq://")) {
-                    a.service.pairCode(input.getText().toString());
+                String value = input.getText().toString().trim();
+                if (value.startsWith("feiq://")) {
+                    a.service.pairCode(value);
                     dialog.dismiss();
                     return;
                 }
-                LanNode.endpoint(input.getText().toString());
-                a.service.probe(input.getText().toString());
+                LanNode.endpoint(value);
+                a.service.probe(value);
                 dialog.dismiss();
             } catch (Exception e) {
                 input.setError(e.getMessage());

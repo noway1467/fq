@@ -29,9 +29,23 @@ namespace FeiqLight.Tests
                         Assert(form.ContainsFocus && GetForegroundWindow() == form.Handle, "测试窗口不是前台窗口，已拒绝向其他软件输入");
                         Type native = typeof(RemoteDesktop).GetNestedType("NativeInput", System.Reflection.BindingFlags.NonPublic);
                         File.WriteAllText(Path.Combine(root, "desktop-layout.txt"), "size=" + System.Runtime.InteropServices.Marshal.SizeOf(native) + " union=" + System.Runtime.InteropServices.Marshal.OffsetOf(native, "Value"), new UTF8Encoding(false));
-                        remote.Apply(new Dictionary<string, object> { { "type", "text" }, { "text", "飞Q中文 Codex 测试\n第二行 😀" } }); await Task.Delay(400);
+                        remote.Apply(new Dictionary<string, object> {
+                            { "type", "text" }, { "text", "飞Q中文 Codex 测试\r第二行 😀\r\n第三行\n第四行" }
+                        });
+                        string expected = "飞Q中文 Codex 测试\n第二行 😀\n第三行\n第四行";
+                        for (int attempt = 0; attempt < 30
+                            && editor.Text.Replace("\r", "").Replace("\v", "\n") != expected; attempt++)
+                            await Task.Delay(100);
                         File.WriteAllText(Path.Combine(root, "desktop-input-codepoints.txt"), String.Join(" ", editor.Text.Select(c => ((int)c).ToString("x4"))), new UTF8Encoding(false));
-                        Assert(editor.Text.Replace("\r", "").Replace("\v", "\n") == "飞Q中文 Codex 测试\n第二行 😀", "真实 SendInput 中文/换行不一致");
+                        Assert(editor.Text.Replace("\r", "").Replace("\v", "\n")
+                            == expected, "真实 SendInput 中文/CR/CRLF/LF 不一致");
+                        foreach (string invalid in new[] { "a\0b", "a\vb" })
+                        {
+                            bool rejected = false;
+                            try { remote.Apply(new Dictionary<string, object> { { "type", "text" }, { "text", invalid } }); }
+                            catch (ToolsHttp.HttpError error) { rejected = error.Code == 400; }
+                            Assert(rejected, "归一化放行了原来禁止的控制字符");
+                        }
                         Assert(form.ContainsFocus && GetForegroundWindow() == form.Handle, "测试窗口失去焦点，已停止输入");
                         remote.Apply(new Dictionary<string, object> { { "type", "key" }, { "key", "selectall" } }); await Task.Delay(150);
                         Assert(editor.SelectionLength == editor.TextLength, "Ctrl+A 未到测试窗口");

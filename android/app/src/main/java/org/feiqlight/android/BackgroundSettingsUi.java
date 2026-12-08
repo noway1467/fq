@@ -2,7 +2,6 @@ package org.feiqlight.android;
 
 import android.accessibilityservice.AccessibilityServiceInfo;
 import android.app.Dialog;
-import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.os.Handler;
@@ -46,8 +45,7 @@ final class BackgroundSettingsUi {
                 catch (IOException failure) { activity.error(failure.getMessage()); }
                 return;
             }
-            awaitingAssist = true;
-            openAssist();
+            awaitingAssist = openAssist();
         });
         Button retry = activity.button("重试连接", false);
         box.addView(retry, activity.settingsUi.settingSpacing(0, 8));
@@ -65,8 +63,7 @@ final class BackgroundSettingsUi {
         box.addView(clipboardStatus, activity.settingsUi.settingSpacing(0, 12));
         Button power = activity.button("电池与后台权限", false);
         box.addView(power, activity.settingsUi.settingSpacing(0, 12));
-        power.setOnClickListener(view -> activity.startActivity(new Intent(
-                Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)));
+        power.setOnClickListener(view -> activity.settingsUi.openBatterySettings());
         dialog = activity.sheet("后台常驻", box, null, null);
         boolean[] restoring = {false};
         Switch hide = activity.settingsUi.settingSwitch("常驻时隐藏任务卡片", runtime.hideRecents());
@@ -85,8 +82,7 @@ final class BackgroundSettingsUi {
             if (restoring[0]) return;
             try {
                 if (checked && !runtime.bound() && !runtime.canRecoverAssist()) {
-                    awaitingAssist = true;
-                    openAssist();
+                    awaitingAssist = openAssist();
                 } else {
                     awaitingAssist = false;
                     runtime.setEnabled(checked);
@@ -147,16 +143,12 @@ final class BackgroundSettingsUi {
         return "开启后台辅助";
     }
 
-    private void openAssist() {
+    private boolean openAssist() {
         Intent intent = new Intent("android.settings.ACCESSIBILITY_DETAILS_SETTINGS");
         intent.putExtra("android.intent.extra.COMPONENT_NAME",
                 new ComponentName(activity, BackgroundAssistService.class));
-        try {
-            activity.startActivity(intent);
-        } catch (ActivityNotFoundException | SecurityException unavailable) {
-            // 部分厂商的详情页只允许系统应用打开，普通应用须退回公开列表。
-            activity.startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-        }
+        return activity.settingsUi.openSystemSettings("无法打开无障碍设置，请在系统设置中开启飞Q后台辅助",
+                intent, new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
     }
 
 }

@@ -211,7 +211,7 @@ namespace FeiqLight
                 writer = inputWriter;
                 currentSession = sessionId;
             }
-            string normalized = text.Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", "\r\n");
+            string normalized = MessageText.NormalizeCarriageReturns(text).Replace("\n", "\r\n");
             try
             {
                 lock (writer)
@@ -419,7 +419,7 @@ namespace FeiqLight
         {
             if (String.IsNullOrEmpty(raw)) return "";
             string stripped = raw.IndexOf('\x1B') >= 0 ? AnsiPattern.Replace(raw, "") : raw;
-            return stripped.Replace("\r\n", "\n").Replace('\r', '\n');
+            return MessageText.NormalizeCarriageReturns(stripped);
         }
 
         private void AppendChunk(int currentSession, string text)

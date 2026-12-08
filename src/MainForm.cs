@@ -321,7 +321,9 @@ namespace FeiqLight
             ApplyWallpaper();
             shareTimer.Tick += delegate
             {
-                if (!started || !network.Peers.Any(p => p.Online)) return;
+                if (!started) return;
+                Peer[] choices = OnlineVisiblePeers();
+                if (choices.Length == 0) return;
                 try
                 {
                     string[] files = WindowsShare.Take(store.Root);
@@ -329,7 +331,7 @@ namespace FeiqLight
                     Show();
                     WindowState = FormWindowState.Normal;
                     Activate();
-                    using (var dialog = new ForwardDialog(network.Peers.Where(p => p.Online).ToArray(), files.Length))
+                    using (var dialog = new ForwardDialog(choices, files.Length))
                     {
                         if (dialog.ShowDialog(this) == DialogResult.OK)
                         {

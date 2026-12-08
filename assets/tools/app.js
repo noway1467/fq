@@ -603,13 +603,18 @@
     const version=generation; $('clipboard-send').disabled=$('clipboard-read').disabled=true;
     try {
       if(read) {
-        const data=await request('/api/clipboard',undefined,5000);if(version!==generation)return;
+        const data = await request('/api/clipboard', undefined, 5000);
+        if (version !== generation) return;
+        if (data.empty) {
+          status('对方剪贴板没有文本');
+          return;
+        }
         $('remote-text').value = data.text;
         document.body.classList.add('typing-mode', 'rail-drawer-open');
         $('keyboard').textContent = '鼠标';
         $('keyboard').setAttribute('aria-pressed', 'true');
         rail.sync();
-        status(data.empty?'对方剪贴板没有文本':'已读取到输入框，可选择并复制');
+        status('已读取到输入框，可选择并复制');
       } else {
         let text=$('remote-text').value;
         if(!text) {

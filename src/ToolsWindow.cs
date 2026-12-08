@@ -324,7 +324,7 @@ namespace FeiqLight
                         if (result.Length > 4000) throw new ToolsHttp.HttpError(409, "被控端剪贴板文本过长，请用文件或共享传输");
                         ToolsService.ValidateClipboardText(result, true);
                     }
-                    else Clipboard.SetText(text.Replace("\r\n", "\n").Replace("\r", "\n").Replace("\n", "\r\n"));
+                    else Clipboard.SetText(MessageText.NormalizeCarriageReturns(text).Replace("\n", "\r\n"));
                     ShowBanner(); ((RemoteBanner)banner).NotifyClipboard(text == null ? "控制端已读取本机剪贴板" : "已收到远控剪贴板文本");
                     completion.TrySetResult(result);
                 }

@@ -61,6 +61,8 @@ Windows 接收队列与状态：[ChatForm.Receive.cs](../src/ChatForm.Receive.cs
 | 快捷按钮与后台常驻 | 沿用托盘连接 | [BackgroundRuntime.java](../android/app/src/main/java/org/feiqlight/android/BackgroundRuntime.java)、[BackgroundAssistService.java](../android/app/src/main/java/org/feiqlight/android/BackgroundAssistService.java)、[BackgroundKeepAliveOverlay.java](../android/app/src/main/java/org/feiqlight/android/BackgroundKeepAliveOverlay.java)、[FeiQTileService.java](../android/app/src/main/java/org/feiqlight/android/FeiQTileService.java)、[BackgroundSettingsUi.java](../android/app/src/main/java/org/feiqlight/android/BackgroundSettingsUi.java) |
 | 授权辅助恢复 | 无 | [BackgroundAssistRecovery.java](../android/app/src/main/java/org/feiqlight/android/BackgroundAssistRecovery.java)、[BackgroundAssistUserService.java](../android/app/src/main/java/org/feiqlight/android/BackgroundAssistUserService.java)、[IBackgroundAssistControl.aidl](../android/app/src/main/aidl/org/feiqlight/android/IBackgroundAssistControl.aidl) |
 
+访客窗口的会话结束、文本小窗和位置记忆见 [GuestWindow.Lifecycle.cs](../src/GuestWindow.Lifecycle.cs)；双端复审边界验证入口为 [recheck128.ps1](../tests/recheck128.ps1) 与 [Recheck128Test.java](../android/app/src/test/java/org/feiqlight/android/Recheck128Test.java)。
+
 ## 版本管理与本地资料
 
 现行文档随源码提交；验证记录放 `build/`，历史资料放 `docs/archive/`。密钥、签名、聊天资料和本机记录不提交。新增公开文档按 `.gitignore` 白名单放行；构建所需的 [素材许可](Twemoji-LICENSE-GRAPHICS.txt) 须保留。
