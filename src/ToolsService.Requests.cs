@@ -31,15 +31,20 @@ namespace FeiqLight
             {
                 Dictionary<string, object> data = request.Json();
                 string action = Text(data, "action");
-                if (action == "input") result = terminal.WriteInput(session.Token, Text(data, "text"));
-                else lock (gate)
+                if (action == "input") result = terminal.WriteInput(session.Token, Text(data, "text"),
+                    () => { lock (gate) return Valid(session); });
+                else lock (terminalActions)
                 {
-                    // 开启与重启同会话结束串行，已断开的旧请求不能再创建终端。
-                    if (!Valid(session)) throw new ToolsHttp.HttpError(401, "控制已停止");
-                    if (action == "open") result = terminal.Open(session.Token);
+                    Func<bool> authorized = () => { lock (gate) return Valid(session); };
+                    lock (gate)
+                    {
+                        if (!Valid(session)) throw new ToolsHttp.HttpError(401, "控制已停止");
+                        if (action == "open" || action == "restart") terminalSession = session;
+                    }
+                    if (action == "open") result = terminal.Open(session.Token, authorized);
                     else if (action == "interrupt") result = terminal.Interrupt(session.Token);
                     else if (action == "clear") result = terminal.Clear(session.Token);
-                    else if (action == "restart") result = terminal.Restart(session.Token);
+                    else if (action == "restart") result = terminal.Restart(session.Token, authorized);
                     else if (action == "close")
                     {
                         terminal.Close(session.Token);
@@ -106,7 +111,7 @@ namespace FeiqLight
                     if (mode == "remote") http.DisconnectRemoteClients(session.Token);
                     Monitor.PulseAll(gate);
                     if (mode == "remote" && ReleaseInput != null) ReleaseInput();
-                    if (mode == "remote" && Terminal != null) Terminal.Close(session.Token);
+                    if (mode == "remote") RetireTerminal(session);
                 }
                 response.Json(new { ok = true });
                 return;

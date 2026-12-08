@@ -117,7 +117,8 @@ final class ChatMessageActionsUi {
     }
 
     void forward(LanNode.Message message, LanNode.Peer source) {
-        if (a.service == null || !a.service.online()) {
+        boolean shortText = message.files.isEmpty() && !MessageText.asFile(message.text);
+        if (a.service == null || !a.service.online() && !(shortText && a.service.storage.autoRetry())) {
             a.error("请先连接局域网");
             return;
         }
@@ -146,7 +147,7 @@ final class ChatMessageActionsUi {
         options.addView(footer);
 
         for (ChatStore.Conversation c : a.service.conversations()) {
-            if (!c.peer.online) continue;
+            if (!c.peer.online && !(shortText && a.service.transfers.textOutbox.selectable(c.peer))) continue;
             LinearLayout item = a.conversationChoice(c, true);
             TextView mark = a.text("", 18, a.BLUE);
             mark.setGravity(Gravity.CENTER);
@@ -171,7 +172,7 @@ final class ChatMessageActionsUi {
             });
         }
         if (rows.isEmpty()) {
-            contacts.addView(a.text("没有在线联系人，请先连接或添加联系人。", 14, a.MUTED));
+            contacts.addView(a.text("没有可转发的联系人，请检查连接或设备配对。", 14, a.MUTED));
             list.getLayoutParams().height = a.dp(100);
         }
         Dialog chooser = a.sheet("转发到", options, null, null);
@@ -188,7 +189,7 @@ final class ChatMessageActionsUi {
                 submitted[0] = success;
                 if (success) {
                     chooser.dismiss();
-                    a.error("已转发");
+                    a.error("已提交转发");
                     if (page == a.editorGeneration && a.selected.equals(chosen.peer.id())) {
                         a.forceLatest = true;
                         a.changed();
@@ -331,7 +332,7 @@ final class ChatMessageActionsUi {
         }
         boolean canCancel = message.outgoing && source != null && a.service != null
                 && (fileId == null
-                        ? a.service.canCancelOutgoing(source.id(), message.number)
+                        ? TextOutbox.canStop(message) || a.service.canCancelOutgoing(source.id(), message.number)
                         : a.service.canCancelOutgoingFile(source.id(), message.number, fileId));
         if (canCancel) {
             actions.add(new MessageActionPopup.ActionItem("取消发送", true, true, () -> {
@@ -653,27 +654,29 @@ final class ChatMessageActionsUi {
     void send() {
         ChatStore.Conversation current = a.conversation(a.selected);
         if (a.sending) return;
-        if (a.service == null || !a.service.online()) {
-            a.error("请先连接局域网");
-            return;
-        }
         if (current == null) {
             a.error("会话尚未就绪，请稍后重试");
             return;
         }
         String value = MessageText.normalizeLineBreaks(a.editor.getText().toString());
         if (value.trim().isEmpty()) return;
+        if (a.service == null || !a.service.online() &&
+                (MessageText.asFile(value) || !a.service.transfers.textOutbox.selectable(current.peer))) {
+            a.error("请先连接局域网");
+            return;
+        }
         a.sending = true;
         a.sendingPeer = a.selected;
         updateSendFeedback();
         String peer = a.selected;
+        int page = a.editorGeneration;
         a.saveDraft();
         a.service.send(current.peer, value, success -> {
             if (a.isDestroyed() || a.isFinishing()) return;
             a.sending = false;
             a.sendingPeer = "";
             updateSendFeedback();
-            if (success && a.selected.equals(peer)) {
+            if (success && a.selected.equals(peer) && page == a.editorGeneration) {
                 a.forceLatest = true;
                 a.changed();
             }

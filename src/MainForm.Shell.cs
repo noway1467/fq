@@ -324,9 +324,11 @@ namespace FeiqLight
 
         internal void Sent(Peer peer, ChatRecord record)
         {
-            TrySave(record);
+            if (record.State == ChatRecord.WaitingText) store.Append(record);
+            else TrySave(record);
             Remember(peer, record);
             RefreshPeers();
+            if (record.State == ChatRecord.WaitingText) TriggerAutoRetry();
         }
 
         private ChatForm GetOrCreateChat(Peer peer)
@@ -406,7 +408,12 @@ namespace FeiqLight
 
         internal Peer[] OnlineVisiblePeers()
         {
-            return network.Peers.Where(peer => peer.Online && !peer.Hidden).ToArray();
+            return SendTargets(false);
+        }
+
+        private Peer[] SendTargets(bool shortText)
+        {
+            return network.Peers.Where(p => !p.Hidden && (p.Online || shortText && network.CanQueueText(p))).ToArray();
         }
 
         private void RefreshPeers()

@@ -74,6 +74,8 @@ namespace FeiqLight
         }
         private readonly object gate = new object();
         private readonly object captureGate = new object();
+        private readonly object terminalActions = new object();
+        private Session terminalSession;
         private readonly Stopwatch clock = Stopwatch.StartNew();
         private readonly List<Session> sessions = new List<Session>();
         private readonly Dictionary<string, SharedEntry> entries = new Dictionary<string, SharedEntry>();
@@ -110,8 +112,16 @@ namespace FeiqLight
         {
             lock (gate)
             {
-                if (!sessions.Any(s => s.Mode == "remote" && Valid(s)) && Terminal != null) Terminal.Close();
+                if (terminalSession != null && !Valid(terminalSession)) RetireTerminal(terminalSession);
             }
+        }
+        private void RetireTerminal(Session session)
+        {
+            // 会话锁内解除所有权。迟到的回收只持终端操作锁，并携带旧会话令牌。
+            if (session == null || terminalSession != session) return;
+            terminalSession = null;
+            RemoteTerminal terminal = Terminal;
+            ThreadPool.QueueUserWorkItem(delegate { lock (terminalActions) terminal.Close(session.Token); });
         }
         internal string RemoteAddress { get { lock (gate) { Session session = sessions.FirstOrDefault(s => s.Mode == "remote" && Valid(s)); return session == null ? "" : session.Address; } } }
         internal bool RemoteEnabled { get { lock (gate) return remoteEnabled; } }
@@ -131,7 +141,7 @@ namespace FeiqLight
                 if(remotePending&&pendingRemoteFingerprint==fingerprint){remoteEpoch++;remotePending=false;pendingRemoteFingerprint=null;}
                 Monitor.PulseAll(gate);
                 if(remote&&ReleaseInput!=null)ReleaseInput();
-                if(remote&&Terminal!=null)Terminal.Close();
+                if (remote && terminalSession != null && terminalSession.Fingerprint == fingerprint) RetireTerminal(terminalSession);
                 pairings.ForgetFingerprint(fingerprint);
             }
         }
@@ -146,7 +156,7 @@ namespace FeiqLight
                 if(remoteEnabled && now<remoteUntil && remoteCode.Length==6){remoteCode=ConnectionCode();remoteUntil=now+600000;}
                 http.DisconnectClients();
                 if (ReleaseInput != null) ReleaseInput();
-                if (Terminal != null) Terminal.Close();
+                RetireTerminal(terminalSession);
             }
         }
         internal string RestoreSettings()
@@ -249,7 +259,7 @@ namespace FeiqLight
             http.DisconnectRemoteClients();
             Monitor.PulseAll(gate);
             if (ReleaseInput != null) ReleaseInput();
-            if (Terminal != null) Terminal.Close();
+            RetireTerminal(terminalSession);
         }
         internal void ForgetPairings() { lock (gate) { pairings.Clear(); shareEpoch++; StopRemote(); CancelArchives(archive=>true); sessions.Clear(); } }
         private string Scope(string mode) { return mode == "remote" ? "remote" : ShareScope(folders); }
@@ -292,7 +302,7 @@ namespace FeiqLight
                 foreach (Session expired in sessions.Where(s => s.Mode == "remote" && !Valid(s)))
                 {
                     http.DisconnectRemoteClients(expired.Token);
-                    if (Terminal != null) Terminal.Close(expired.Token);
+                    RetireTerminal(expired);
                 }
                 CancelArchives(archive=>!Valid(archive.Session));
                 sessions.RemoveAll(s => !Valid(s));
@@ -332,7 +342,7 @@ namespace FeiqLight
                         foreach (Session previous in sessions.Where(s => s.Mode == "remote").ToArray())
                         {
                             http.DisconnectRemoteClients(previous.Token);
-                            if (Terminal != null) Terminal.Close(previous.Token);
+                            RetireTerminal(previous);
                             sessions.Remove(previous);
                         }
                         if (ReleaseInput != null) ReleaseInput();
@@ -468,7 +478,10 @@ namespace FeiqLight
                         CheckListing(session,snapshot.Revision,snapshot.ScanEpoch);
                         if(paging)
                         {
-                            while(session.Snapshots.Count>=SnapshotLimit||session.Snapshots.Sum(item=>item.Scanned)+snapshot.Scanned>SessionScanLimit)session.Snapshots.RemoveAt(0);
+                            if (snapshot.Scanned > SessionScanLimit) throw new ToolsHttp.HttpError(409, "目录超出会话分页上限");
+                            while (session.Snapshots.Count > 0 && (session.Snapshots.Count >= SnapshotLimit ||
+                                session.Snapshots.Sum(item => (long)item.Scanned) + snapshot.Scanned > SessionScanLimit))
+                                session.Snapshots.RemoveAt(0);
                             session.Snapshots.Add(snapshot);
                         }
                     }

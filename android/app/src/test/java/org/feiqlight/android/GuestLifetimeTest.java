@@ -26,6 +26,37 @@ import static org.junit.Assert.*;
 @Config(sdk=35,qualifiers="w393dp-h750dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public final class GuestLifetimeTest {
+    @Test public void repeatedPrepareReportsChunksAndCompletedSave() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        try (GuestTransfer server = new GuestTransfer(context, Collections.emptyList(), true, true)) {
+            byte[] metadata = new JSONObject().put("name", "status.bin").put("size", 1)
+                    .put("requestId", "c".repeat(32)).toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            String id = upload(server, "/api/prepare", metadata, true).getString("id");
+            upload(server, "/api/chunk?id=" + id + "&offset=0", new byte[]{1}, false);
+            JSONObject partial = upload(server, "/api/prepare", metadata, true);
+            assertEquals(1, partial.getLong("offset"));
+            assertFalse(partial.getBoolean("complete"));
+            upload(server, "/api/finish?id=" + id, new byte[0], true);
+            assertTrue(upload(server, "/api/prepare", metadata, true).getBoolean("complete"));
+        }
+    }
+
+    private static JSONObject upload(GuestTransfer server, String path, byte[] body, boolean json) throws Exception {
+        HttpURLConnection request = (HttpURLConnection)new URL("http://127.0.0.1:" + server.port() + path)
+                .openConnection(java.net.Proxy.NO_PROXY);
+        try {
+            request.setConnectTimeout(3000);
+            request.setReadTimeout(5000);
+            request.setDoOutput(true);
+            request.setRequestProperty("X-FQ-Guest", server.token);
+            request.setRequestProperty("Content-Type", json ? "application/json" : "application/octet-stream");
+            try (OutputStream out = request.getOutputStream()) { out.write(body); }
+            assertEquals(200, request.getResponseCode());
+            try (InputStream in = request.getInputStream()) {
+                return new JSONObject(new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8));
+            }
+        } finally { request.disconnect(); }
+    }
     private static Object field(Object target,String name)throws Exception {Field f=target.getClass().getDeclaredField(name);f.setAccessible(true);return f.get(target);}
     private static void set(Object target,String name,Object value)throws Exception {Field f=target.getClass().getDeclaredField(name);f.setAccessible(true);f.set(target,value);}
     private static void invoke(Object target,String name)throws Exception {Method method=target.getClass().getDeclaredMethod(name);method.setAccessible(true);method.invoke(target);}

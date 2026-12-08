@@ -505,7 +505,7 @@ namespace FeiqLight
             };
             if (peers.Length == 0)
             {
-                string emptyText = attachments < 0 ? "没有已移除的联系人" : "当前没有在线联系人";
+                string emptyText = attachments < 0 ? "没有已移除的联系人" : "当前没有可选择的联系人";
                 Label empty = Theme.Label(emptyText, Theme.Body, Theme.Muted);
                 empty.Dock = DockStyle.Fill;
                 empty.BackColor = Theme.SurfaceContainerLow;

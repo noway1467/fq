@@ -58,6 +58,13 @@ public final class LanNode implements AutoCloseable {
     }
 
     public static final class Message {
+        public static final String WAITING_TEXT = "等待上线自动发送";
+        public static final String STOPPED_TEXT = "已停止自动发送，未确认送达";
+        public String textRecipient;
+
+        public boolean canRetry() {
+            return outgoing && (WAITING_TEXT.equals(state) || state.contains("未确认") || state.equals("发送失败"));
+        }
         public long number, time, replyPacket;
         public String text, state, replySender, replyPreview;
         public boolean outgoing, replyOutgoing;
@@ -80,6 +87,7 @@ public final class LanNode implements AutoCloseable {
             copy.replyOutgoing = replyOutgoing;
             copy.replySender = replySender;
             copy.replyPreview = replyPreview;
+            copy.textRecipient = textRecipient;
             return copy;
         }
     }
@@ -574,6 +582,24 @@ public final class LanNode implements AutoCloseable {
     public boolean hasActiveOutgoingTransfer(String peerId, long packet) { return offerStore.hasActiveOutgoingTransfer(peerId, packet); }
     public boolean hasActiveOutgoingTransfer(String peerId) { return offerStore.hasActiveOutgoingTransfer(peerId); }
     public boolean canCancelOutgoing(String peerId, long packet) { return offerStore.canCancelOutgoing(peerId, packet); }
+    public boolean hasPendingText(String id) {
+        synchronized (gate) {
+            return pending.values().stream().anyMatch(item -> id.equals(item.peer.id()) && item.message.files.isEmpty());
+        }
+    }
+    public void stopQueuedTexts(String peer) {
+        List<Pending> stopped = new ArrayList<>();
+        synchronized (gate) {
+            for (Pending item : pending.values()) {
+                if (item.message.textRecipient != null && (peer == null || peer.equals(item.peer.id()))) {
+                    item.canceled = true;
+                    stopped.add(item);
+                }
+            }
+            for (Pending item : stopped) pending.remove(item.message.number);
+        }
+        for (Pending item : stopped) closeSocket(item.connectingSocket);
+    }
     public boolean canCancelOutgoingFile(String peerId, long packet, int fileId) {
         return offerStore.canCancelOutgoingFile(peerId, packet, fileId);
     }

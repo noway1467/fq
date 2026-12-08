@@ -1,5 +1,7 @@
 package org.feiqlight.android;
 
+import org.feiqlight.android.core.LanNode;
+
 import android.content.*;
 import android.content.pm.ProviderInfo;
 import android.database.*;
@@ -65,7 +67,14 @@ public final class SecureFeaturesTest {
     @Test public void versionEightUpgradeAddsTransfersWithoutReplacingMessages()throws Exception{
         Context context=RuntimeEnvironment.getApplication();
         try(ChatStore store=new ChatStore(context)){android.database.sqlite.SQLiteDatabase db=store.getWritableDatabase();db.execSQL("DROP TABLE transfer_states");db.execSQL("DROP TABLE incoming_cancellations");db.execSQL("DROP TABLE deleted_attachments");db.execSQL("DROP TABLE messages");db.execSQL("CREATE TABLE messages(id INTEGER PRIMARY KEY,peer TEXT,packet INTEGER,outgoing INTEGER,time INTEGER,text TEXT,state TEXT,files TEXT,local_files TEXT DEFAULT '[]',UNIQUE(peer,packet,outgoing))");db.setVersion(8);db.execSQL("INSERT INTO messages(peer,packet,outgoing,time,text,state,files) VALUES('saved',1,0,1,'保留历史','已收到','')");}
-        try(ChatStore store=new ChatStore(context)){assertEquals(11,store.getReadableDatabase().getVersion());assertEquals("保留历史",store.history("saved").get(0).text);store.transfer("saved/1/0/false","saved",1,50,"接收中");assertEquals(1,store.transfers().size());}
+        try (ChatStore store = new ChatStore(context)) {
+            assertEquals(12, store.getReadableDatabase().getVersion());
+            LanNode.Message original = store.history("saved").get(0);
+            assertEquals("保留历史", original.text);
+            assertNull(original.textRecipient);
+            store.transfer("saved/1/0/false", "saved", 1, 50, "接收中");
+            assertEquals(1, store.transfers().size());
+        }
     }
     @Test public void rememberedToolsPairingCannotCrossCertificatesAndRevocationPersists()throws Exception{
         Context context=RuntimeEnvironment.getApplication();ToolsPairings pairings=new ToolsPairings(context);String fingerprint="a".repeat(64),scope="phone-remote|tls="+fingerprint;

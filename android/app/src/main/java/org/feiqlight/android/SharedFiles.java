@@ -297,7 +297,10 @@ final class SharedFiles implements AutoCloseable {
                 synchronized(this) {
                     checkListing(session,snapshot);
                     if(paging) {
-                        while(session.snapshots.size()>=SNAPSHOT_LIMIT||session.snapshots.stream().mapToInt(item->item.scanned).sum()+snapshot.scanned>SESSION_SCAN_LIMIT)session.snapshots.remove(0);
+                        if (snapshot.scanned > SESSION_SCAN_LIMIT) throw new ToolsHttp.Failure(409, "目录超出会话分页上限");
+                        while (!session.snapshots.isEmpty() && (session.snapshots.size() >= SNAPSHOT_LIMIT ||
+                                session.snapshots.stream().mapToLong(item -> item.scanned).sum() + snapshot.scanned > SESSION_SCAN_LIMIT))
+                            session.snapshots.remove(0);
                         session.snapshots.add(snapshot);
                     }
                 }

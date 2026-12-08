@@ -219,7 +219,8 @@ final class LanSecureSession {
                 }
                 if(item.delivered||item.canceled)return;
             }
-            if(!node.closed&&!item.delivered&&!item.canceled)node.listener.error("加密发送未完成："+e.getMessage());
+            if (!node.closed && !item.delivered && !item.canceled && item.message.textRecipient == null)
+                node.listener.error("加密发送未完成：" + e.getMessage());
         } finally {
             if(nudge!=null)nudge.cancel(false);
             if(raw!=null){LanNode.closeSocket(raw);node.releaseConnection(raw);}

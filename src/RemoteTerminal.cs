@@ -128,7 +128,7 @@ namespace FeiqLight
             this.checkDesktop = checkDesktop;
         }
 
-        internal object Open(string sessionToken)
+        internal object Open(string sessionToken, Func<bool> authorized = null)
         {
             EnsureDesktopAvailable();
             CleanupHandle cleanup = null;
@@ -137,6 +137,7 @@ namespace FeiqLight
                 lock (gate)
                 {
                     if (disposed) throw new ObjectDisposedException("RemoteTerminal");
+                    if (authorized != null && !authorized()) throw new ToolsHttp.HttpError(401, "控制已停止");
                     if (ownerToken != sessionToken || !running) cleanup = DetachLocked();
                     if (process == null) StartLocked(sessionToken);
                     return SnapshotLocked(0, 0);
@@ -145,7 +146,7 @@ namespace FeiqLight
             finally { if (cleanup != null) cleanup.Dispose(); }
         }
 
-        internal object Restart(string sessionToken)
+        internal object Restart(string sessionToken, Func<bool> authorized = null)
         {
             EnsureDesktopAvailable();
             CleanupHandle cleanup = null;
@@ -154,6 +155,7 @@ namespace FeiqLight
                 lock (gate)
                 {
                     if (disposed) throw new ObjectDisposedException("RemoteTerminal");
+                    if (authorized != null && !authorized()) throw new ToolsHttp.HttpError(401, "控制已停止");
                     cleanup = DetachLocked();
                     StartLocked(sessionToken);
                     return SnapshotLocked(0, 0);
@@ -190,7 +192,7 @@ namespace FeiqLight
             }
         }
 
-        internal object WriteInput(string sessionToken, string text)
+        internal object WriteInput(string sessionToken, string text, Func<bool> authorized = null)
         {
             EnsureDesktopAvailable();
             int commandLength = text == null ? 0 : text.Length;
@@ -216,6 +218,7 @@ namespace FeiqLight
             {
                 lock (writer)
                 {
+                    if (authorized != null && !authorized()) throw new ToolsHttp.HttpError(401, "控制已停止");
                     writer.Write(normalized);
                     writer.Flush();
                 }

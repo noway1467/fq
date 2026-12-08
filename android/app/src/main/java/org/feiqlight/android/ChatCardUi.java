@@ -288,7 +288,8 @@ final class ChatCardUi {
     }
 
     void addRetryRow(LinearLayout bubble, LanNode.Message m, ChatStore.Conversation conversation) {
-        TextView retry = a.text("发送未确认 · 点击重试", 13, a.BLUE);
+        String status = LanNode.Message.STOPPED_TEXT.equals(m.state) ? "已停止自动发送" : "发送未确认";
+        TextView retry = a.text(status + " · 点击重试", 13, a.BLUE);
         retry.setPadding(0, a.dp(8), 0, a.dp(8));
         bubble.addView(retry);
         retry.setOnClickListener(v -> {
@@ -325,7 +326,8 @@ final class ChatCardUi {
         // 时间行保留整行点击高度并延伸到气泡底边，文字在行内垂直居中，气泡底部不再空出一截。
         TextView stamp = a.text("", 10, solo ? Color.WHITE : m.outgoing ? a.outgoingMeta() : a.MUTED);
         String timeText = new SimpleDateFormat("HH:mm", Locale.CHINA).format(new Date(m.time));
-        stamp.setText(a.messageMeta(timeText, m, true, solo));
+        stamp.setText(LanNode.Message.WAITING_TEXT.equals(m.state) ? timeText + " · " + m.state
+                : a.messageMeta(timeText, m, true, solo));
         stamp.setMaxWidth(maxWidth - a.dp(35));
         if (soloFrame != null) {
             int near = a.dp(6);

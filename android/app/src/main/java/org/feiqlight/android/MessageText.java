@@ -6,8 +6,11 @@ final class MessageText {
     static final int FILE_THRESHOLD=16*1024;
     static final int INPUT_LIMIT=1024*1024;
     static boolean asFile(String text) { return text.getBytes(StandardCharsets.UTF_8).length>FILE_THRESHOLD; }
+    static String normalizeCarriageReturns(String text) {
+        return text.replace("\r\n", "\n").replace('\r', '\n');
+    }
     static String normalizeLineBreaks(String text) {
-        return (text==null?"":text).replace("\r\n","\n").replace('\r','\n').replace('\u000b','\n').replace('\u2028','\n').replace('\u2029','\n');
+        return normalizeCarriageReturns(text == null ? "" : text).replace('\u000b','\n').replace('\u2028','\n').replace('\u2029','\n');
     }
     static String preview(String text) {
         text=normalizeLineBreaks(text);

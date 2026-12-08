@@ -5,6 +5,7 @@ import java.io.File;
 import java.io.IOException;
 import java.util.*;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
@@ -26,6 +27,7 @@ final class AutoRetryCoordinator {
         scheduleAutoRetry();
     };
     private boolean autoRetryEnabled;
+    private final Semaphore filePreparation = new Semaphore(1);
 
     AutoRetryCoordinator(ChatService service) {
         this.service = service;
@@ -36,11 +38,23 @@ final class AutoRetryCoordinator {
     }
 
     void onSettingsChanged(boolean enabled) {
+        if (!enabled && autoRetryEnabled) {
+            networkRecoveryEpoch.incrementAndGet();
+            service.queue(() -> stopWaitingTexts(null, LanNode.Message.STOPPED_TEXT));
+        }
         if (enabled && !autoRetryEnabled) {
             networkRecoveryEpoch.incrementAndGet();
+            service.queue(() -> service.store.stopWaitingTexts(null, LanNode.Message.STOPPED_TEXT));
             scheduleAutoRetry();
         }
         autoRetryEnabled = enabled;
+    }
+
+    void stopWaitingTexts(String peer, String state) {
+        LanNode node = service.node;
+        if (node != null) node.stopQueuedTexts(peer);
+        service.store.stopWaitingTexts(peer, state);
+        service.publish();
     }
 
     void onNetworkReset() {
@@ -180,15 +194,16 @@ final class AutoRetryCoordinator {
             }
             for (LanNode.Peer peer : peers.values()) {
                 String token = recovery + ":" + generations.getOrDefault(peer.id(), 0L);
-                List<LanNode.Message> candidates = reader.unconfirmedOutgoingMessages(
-                        peer.id(),
-                        64,
-                        candidate -> !service.retrying.contains(peer.id() + "/" + candidate.number)
-                                && autoRetryReady(
-                                        service.autoRetriedSends,
-                                        peer.id() + "/" + candidate.number,
-                                        token),
-                        true);
+                java.util.function.Predicate<LanNode.Message> eligible = candidate -> {
+                    String key = peer.id() + "/" + candidate.number;
+                    return !service.retrying.contains(key) && autoRetryReady(service.autoRetriedSends, key, token);
+                };
+                List<LanNode.Message> candidates = new ArrayList<>();
+                if (!current.hasPendingText(peer.id())) candidates.addAll(reader.unconfirmedOutgoingMessages(peer.id(), 1,
+                        message -> message.files.isEmpty() && (message.textRecipient == null ||
+                                message.textRecipient.equals(peer.deviceId + "/" + peer.fingerprint)) && eligible.test(message), true));
+                if (filePreparation.availablePermits() > 0) candidates.addAll(reader.unconfirmedOutgoingMessages(peer.id(), 1,
+                        message -> !message.files.isEmpty() && eligible.test(message), true));
                 for (LanNode.Message message : candidates) {
                     if (!service.currentConnection(connection)
                             || service.node != current
@@ -219,6 +234,8 @@ final class AutoRetryCoordinator {
                         String sendKey = peer.id() + "/" + (latest == null ? message.number : latest.number);
                         if (latest == null
                                 || !Objects.equals(latest.state, message.state)
+                                || (!latest.files.isEmpty() && filePreparation.availablePermits() == 0)
+                                || (latest.files.isEmpty() && current.hasPendingText(peer.id()))
                                 || !markAutoRetry(service.autoRetriedSends, sendKey, token)) {
                             return;
                         }
@@ -289,16 +306,29 @@ final class AutoRetryCoordinator {
             try {
                 LanNode.Message record = service.store.findMessage(peer.id(), original.number, true);
                 if (record == null) throw new IOException("原消息已不存在");
-                if (!(record.state.contains("未确认") || record.state.equals("发送失败"))) {
+                if (!record.canRetry()) {
                     throw new IOException("此消息已经重发或已送达");
                 }
+                if (record.textRecipient != null && service.transfers.textOutbox.trusted(peer)) {
+                    if (!record.textRecipient.equals(peer.deviceId + "/" + peer.fingerprint)) throw new IOException("原目标设备身份已变化");
+                    service.store.changeTextState(peer.id(), record.number, record.state, LanNode.Message.WAITING_TEXT);
+                    synchronized (service.autoRetriedSends) { service.autoRetriedSends.remove(peer.id() + "/" + record.number); }
+                    service.scheduleAutoRetry();
+                    service.publish();
+                    service.main.post(() -> done.accept(true));
+                    return;
+                }
                 LanNode current = service.requireNode();
+                if (LanNode.Message.STOPPED_TEXT.equals(record.state)) {
+                    service.store.changeTextState(peer.id(), record.number, record.state, "发送失败");
+                    record.state = "发送失败";
+                }
                 submitRetry(
                         peer,
                         record,
                         current,
                         current.transportEpoch(),
-                        current.isPeerTrusted(peer),
+                        record.textRecipient != null || current.isPeerTrusted(peer),
                         () -> service.node == current && !service.stopped,
                         done);
             } catch (Exception error) {
@@ -328,6 +358,11 @@ final class AutoRetryCoordinator {
             if (done != null) service.main.post(() -> done.accept(false));
             return;
         }
+        boolean autoFile = done == null && !record.files.isEmpty();
+        if (autoFile && !filePreparation.tryAcquire()) {
+            service.retrying.remove(key);
+            return;
+        }
         try {
             (record.files.isEmpty() ? service.textRetries : service.retries).execute(() -> {
                 boolean success = false;
@@ -347,6 +382,7 @@ final class AutoRetryCoordinator {
                     else service.diagnostics.record(Diagnostics.Event.TaskFailed);
                 }
                 boolean result = success;
+                if (autoFile) filePreparation.release();
                 service.queue(() -> {
                     service.retrying.remove(key);
                     retryAfterTask();
@@ -354,6 +390,7 @@ final class AutoRetryCoordinator {
                 });
             });
         } catch (RejectedExecutionException closed) {
+            if (autoFile) filePreparation.release();
             service.retrying.remove(key);
             if (done != null) service.main.post(() -> done.accept(false));
         }

@@ -237,6 +237,17 @@ namespace FeiqLight
             diagnostics.Record(DiagnosticEvent.DeliveryChanged);
             Ui(() =>
             {
+                if (record.TextRecipient != null)
+                {
+                    ChatRecord saved = store.FindReplyTarget(record.PeerId, record.Packet, true);
+                    if (saved == null || saved.State == ChatRecord.StoppedText || saved.State == "已取消发送" ||
+                        saved.State == "设备信任已撤销，已停止发送") return;
+                    if (saved.State == "已送达")
+                    {
+                        if (record.State == "已送达") TriggerAutoRetry();
+                        return;
+                    }
+                }
                 ChatRecord current = CurrentTransferRecord(record);
                 if (record.RetrySubmitted && !Object.ReferenceEquals(current, record))
                 {
@@ -249,7 +260,8 @@ namespace FeiqLight
                 }
                 ChatForm chat;
                 if (chats.TryGetValue(record.PeerId, out chat) && !chat.IsDisposed) chat.Delivery(record);
-                if (AppSettings.AutoRetrySendState(record.State)) ScheduleAutoRetry();
+                if (record.TextRecipient != null && record.State == "已送达") TriggerAutoRetry();
+                else if (AppSettings.AutoRetrySendState(record.State)) ScheduleAutoRetry();
             });
         }
 
@@ -769,7 +781,7 @@ namespace FeiqLight
             {
                 string[] paths = original.GetLocalFiles();
                 string text = original.ForwardText();
-                using (var dialog = new ForwardDialog(OnlineVisiblePeers(), paths.Length))
+                using (var dialog = new ForwardDialog(SendTargets(paths.Length == 0 && !MessageText.AsFile(text)), paths.Length))
                 {
                     if (dialog.ShowDialog(this) != DialogResult.OK) return;
                     ChatForm target = GetOrCreateChat(dialog.Target);

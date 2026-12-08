@@ -41,11 +41,60 @@ namespace FeiqLight
         internal void CheckSendTarget(int epoch, string deviceId, string fingerprint, bool requireTrust)
         {
             if (epoch != TransportEpoch) throw new IOException("网络已切换，未提交的内容请重新发送。");
-            if (requireTrust && !Security.IsTrusted(deviceId, fingerprint)) throw new IOException("设备信任已撤销，未提交发送。");
+            if (requireTrust && !Security.IsTrusted(deviceId, fingerprint))
+                throw new SecureIdentity.TrustException("设备信任已撤销，未提交发送。");
         }
         private void NotifyDelivery(ChatRecord record) { Action<ChatRecord> handler=DeliveryChanged;if(!disposed&&handler!=null)handler(record); }
 
         private long Next() { return Interlocked.Increment(ref sequence); }
+
+        internal bool CanQueueText(Peer target)
+        {
+            return Settings.AutoRetryTransfers && Security != null && Security.IsTrusted(target.DeviceId, target.Fingerprint);
+        }
+
+        internal ChatRecord CreateWaitingText(Peer target, string text, ChatRecord reply)
+        {
+            if (!CanQueueText(target)) throw new IOException("设备信任或自动重试设置已变化，请重新发送。");
+            if (String.IsNullOrWhiteSpace(text) || text.Contains("\0") || MessageText.AsFile(text))
+                throw new ArgumentException("请输入有效的普通文本消息。");
+            long packet = Next();
+            long reference = reply == null ? 0 : reply.Packet;
+            bool outgoing = reply != null && reply.Outgoing;
+            // 提交草稿之前执行与实际发送相同的严格报文编码校验。
+            Protocol.EncodeReply(packet, Login, Host, Protocol.SendMessage | Protocol.SendCheck | Protocol.Utf8,
+                text, null, Settings.DeviceId, null, Security.Fingerprint, outgoing ? Settings.DeviceId : target.DeviceId, reference);
+            return new ChatRecord {
+                Packet = packet, PeerId = target.Id, Outgoing = true, Time = DateTime.Now, Sender = Settings.Nickname,
+                Text = text, TextRecipient = target.DeviceId + "/" + target.Fingerprint, State = ChatRecord.WaitingText,
+                ReplyPacket = reference, ReplyOutgoing = outgoing, ReplySender = reply == null ? null : reply.Sender,
+                ReplyPreview = reply == null ? null : reply.ReplySummary()
+            };
+        }
+
+        internal bool HasPendingText(string peerId)
+        {
+            lock (gate) return pending.Values.Any(p => p.Record.PeerId == peerId && !p.Record.HasAttachments);
+        }
+
+        internal bool StopTextDelivery(ChatRecord known, string state)
+        {
+            TcpClient connecting;
+            lock (gate)
+            {
+                Pending item;
+                if (known.State == "已送达") return false;
+                if (!pending.TryGetValue(known.Packet, out item)) return true;
+                if (item.Record.PeerId != known.PeerId || item.Record.HasAttachments) return false;
+                item.Canceled = true;
+                item.Record.State = state;
+                pending.Remove(known.Packet);
+                connecting = item.ConnectingClient;
+                item.ConnectingClient = null;
+            }
+            if (connecting != null) connecting.Close();
+            return true;
+        }
         private byte[] Encode(uint command, string body, string extra) {
             uint mode = command & 255;
             return Protocol.Encode(Next(), Login, Host, command | Protocol.Utf8, body, extra, Settings.DeviceId,
@@ -386,6 +435,8 @@ namespace FeiqLight
             {
                 if (!original.CanRetryManually || original.PeerId != peer.Id || pending.ContainsKey(original.Packet))
                     throw new InvalidOperationException("此消息正在发送或已送达。");
+                if (original.TextRecipient != null && original.TextRecipient != peer.DeviceId + "/" + peer.Fingerprint)
+                    throw new SecureIdentity.TrustException("原消息的目标设备身份已变化。");
             }
             string[] paths=original.Transfers!=null&&original.Transfers.Length>0?original.Transfers.Select(file=>file.LocalPath).ToArray():original.GetLocalFiles();
             string text = original.Transfers != null && original.Transfers.Length > 0 ? original.DisplayText() : original.ForwardText();
@@ -400,6 +451,12 @@ namespace FeiqLight
             Pending delivery;
             // 发现报文可以更新联系人地址，但不能改变已发消息的接收者、ACK 或附件授权。
             lock (gate) delivery = new Pending(peer);
+            if (original != null && original.TextRecipient != null)
+            {
+                if (original.TextRecipient != delivery.DeviceId + "/" + delivery.Fingerprint)
+                    throw new SecureIdentity.TrustException("原消息的目标设备身份已变化。");
+                requireTrust = true;
+            }
             RequireSecurePeer(delivery.DeviceId,delivery.Fingerprint);
             requireTrust = requireTrust || Security.IsTrusted(delivery.DeviceId, delivery.Fingerprint);
             long number = original == null ? Next() : original.Packet; List<Attachment> files = new List<Attachment>(); Dictionary<string, Offer> additions = new Dictionary<string, Offer>();
@@ -490,7 +547,7 @@ namespace FeiqLight
                 record = original;
             }
             foreach (Attachment file in files) { Offer offer;if(additions.TryGetValue(number+":"+file.Id,out offer)){offer.Record=record;offer.FileId=file.Id;} }
-            lock (offerWriter)
+            lock (files.Count == 0 ? gate : offerWriter)
             {
                 Dictionary<string,Offer> nextOffers=null;HashSet<string> trim=null;
                 lock(gate){

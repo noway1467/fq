@@ -2,12 +2,21 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Net.Sockets;
+using System.Threading;
+using System.Windows.Forms;
 
 namespace FeiqLight
 {
     public sealed partial class ChatForm
     {
         private System.Windows.Forms.Timer preparationRetryTimer;
+        private DateTime preparationRetryDeadline;
+
+        private void EnsureChatContext()
+        {
+            if (!InvokeRequired && !(SynchronizationContext.Current is WindowsFormsSynchronizationContext))
+                SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+        }
 
         private bool CanRecoverPreparation(QueuedSend request)
         {
@@ -37,8 +46,6 @@ namespace FeiqLight
                 request.PreparationStatus = request.Attempts >= 4
                     ? "等待再次上线重试"
                     : "等待上线自动发送";
-                UpdatePreparations(false);
-                if (preparationRetryTimer != null) preparationRetryTimer.Stop();
                 if (network.NetworkAvailable && live != null && request.Attempts < 4)
                     SchedulePreparationRetry(request.NextAttempt);
                 return false;
@@ -81,6 +88,8 @@ namespace FeiqLight
                     ResumeSendPreparations();
                 };
             }
+            if (preparationRetryTimer.Enabled && preparationRetryDeadline <= nextAttempt) return;
+            preparationRetryDeadline = nextAttempt;
             preparationRetryTimer.Interval = (int)Math.Max(1,
                 Math.Min(Int32.MaxValue, Math.Ceiling((nextAttempt - DateTime.UtcNow).TotalMilliseconds)));
             preparationRetryTimer.Start();

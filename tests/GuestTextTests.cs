@@ -16,6 +16,20 @@ namespace FeiqLight.Tests
         }
         private static void GuestTextRegressions()
         {
+            Run("重复准备返回实际分片和保存进度", () => {
+                using (var server = new GuestTransfer(new string[0], Path.Combine(root, "prepare-status"), true, true))
+                {
+                    string key = new string('e', 32);
+                    var data = new { name = "a.txt", size = 1, requestId = key };
+                    Check(Json(server, "/api/prepare", data).Code == 200, "首次准备未成功");
+                    Check(Request(server.Port, "/api/chunk?id=" + key + "&offset=0", server.Token,
+                        new byte[]{1}, "POST").Code == 200, "分片未写入");
+                    var status = Data(Json(server, "/api/prepare", data));
+                    Check(Convert.ToInt64(status["offset"]) == 1 && !(bool)status["complete"], "幂等准备未返回实际进度");
+                    Check(Json(server, "/api/finish?id=" + key, new {}).Code == 200, "保存失败");
+                    Check((bool)Data(Json(server, "/api/prepare", data))["complete"], "完成后重复准备丢失保存状态");
+                }
+            });
             Run("文本独立权限、仅文本启动、JSON正文和访客收件箱隔离",()=>{
                 string destination=Path.Combine(root,"text-only");
                 using(var server=new GuestTransfer(new string[0],destination,false,true,allowText:true)) {

@@ -137,7 +137,6 @@ namespace FeiqLight
             {
                 Dictionary<string, List<ChatRecord>> records = await Task.Run(
                     () => peers.ToDictionary(p => p.Id, p => store.AttachmentHistory(p.Id, includeUnconfirmed: true)));
-                var sending = new List<Task>();
                 foreach (Peer snapshot in peers)
                 {
                     if (IsDisposed || exiting ||
@@ -200,19 +199,25 @@ namespace FeiqLight
                                 break;
                             }
                             if (retrySnapshots.ContainsKey(TransferKey(record))) continue;
-                            if (sending.Count >= 64 || (record.HasAttachments && retryPreparationSlots.CurrentCount == 0))
+                            if (!record.HasAttachments)
+                            {
+                                if (network.HasPendingText(peer.Id)) continue;
+                                if (RetryText(peer, record, true))
+                                    MarkAutoRetry(autoRetriedSends, autoSendOrder, peer.Id + "/" + record.Packet, tokens[peer.Id]);
+                                continue;
+                            }
+                            if (network.PendingMessageCount + retrySnapshots.Count >= 64 || retryPreparationSlots.CurrentCount == 0)
                             {
                                 ScheduleAutoRetry();
                                 continue;
                             }
                             MarkAutoRetry(
                                 autoRetriedSends, autoSendOrder, peer.Id + "/" + record.Packet, tokens[peer.Id]);
-                            sending.Add(RetryAutomatically(peer, record, epoch, recovery));
+                            RetryAutomatically(peer, record, epoch, recovery);
                         }
                     }
                 }
                 ReceiveAutomatically();
-                await Task.WhenAll(sending);
             }
             catch (Exception)
             {
@@ -236,7 +241,7 @@ namespace FeiqLight
             return network.TransportEpoch + ":" + networkRecoveryEpoch + ":" + generation;
         }
 
-        private async Task RetryAutomatically(Peer peer, ChatRecord record, int epoch, long recovery)
+        private async void RetryAutomatically(Peer peer, ChatRecord record, int epoch, long recovery)
         {
             ChatRecord snapshot = BeginRetry(record);
             bool fileSlot = record.HasAttachments;
@@ -264,6 +269,69 @@ namespace FeiqLight
                 EndRetry(snapshot);
                 if (fileSlot) retryPreparationSlots.Release();
             }
+        }
+
+        internal bool RetryText(Peer peer, ChatRecord record, bool automatic)
+        {
+            peer = TransferPeer(peer.Id) ?? peer;
+            ChatRecord latest = store.FindReplyTarget(peer.Id, record.Packet, true);
+            if (latest == null)
+            {
+                // 旧版也允许手动重发尚未写入历史的失败气泡，删除墓碑仍然优先。
+                store.FilterDeletedAttachments(record);
+                if (automatic || record.Deleted || record.TextRecipient != null) return false;
+            }
+            else
+            {
+                record.TextRecipient = latest.TextRecipient;
+                if (latest.State != record.State && !(latest.State == "等待确认" && record.State == "上次退出，未确认送达"))
+                {
+                    if (automatic || !latest.CanRetryManually) return false;
+                    record.State = latest.State;
+                }
+            }
+            if (automatic && (!network.CanQueueText(peer) || !peer.Online || !network.NetworkAvailable)) return false;
+            if (record.TextRecipient != null && record.TextRecipient != peer.DeviceId + "/" + peer.Fingerprint) return false;
+            if (!automatic && network.CanQueueText(peer) && (!network.NetworkAvailable || !peer.Online))
+            {
+                record.TextRecipient = peer.DeviceId + "/" + peer.Fingerprint;
+                record.State = ChatRecord.WaitingText;
+                SaveTextState(record);
+                return true;
+            }
+            ChatRecord snapshot = BeginRetry(record);
+            try
+            {
+                network.RetryMessage(peer, snapshot, network.TransportEpoch, automatic || record.TextRecipient != null);
+                MergeRetry(record, snapshot);
+                return true;
+            }
+            finally { EndRetry(snapshot); }
+        }
+
+        private void SaveTextState(ChatRecord record)
+        {
+            store.Append(record);
+            ChatForm chat;
+            if (chats.TryGetValue(record.PeerId, out chat) && !chat.IsDisposed) chat.Delivery(record);
+        }
+
+        internal bool StopText(ChatRecord record, string state)
+        {
+            ChatRecord latest = store.FindReplyTarget(record.PeerId, record.Packet, true);
+            if (latest == null || !(latest.State == "等待确认" || AppSettings.AutoRetrySendState(latest.State))) return false;
+            InvalidateRetry(record);
+            if (!network.StopTextDelivery(store.ActiveTextRecord(record), state)) return false;
+            record.State = state;
+            SaveTextState(record);
+            return true;
+        }
+
+        private void StopWaitingTexts(IEnumerable<string> peerIds, string state)
+        {
+            foreach (string id in peerIds.Distinct())
+                foreach (ChatRecord row in store.AttachmentHistory(id, includeUnconfirmed: true))
+                    if (row.WaitingForTextDelivery) StopText(row, state);
         }
 
         internal ChatRecord BeginRetry(ChatRecord source)

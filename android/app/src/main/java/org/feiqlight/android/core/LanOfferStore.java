@@ -493,8 +493,12 @@ final class LanOfferStore {
     Message retryMessage(Peer peer,Message original,int epoch,boolean requireTrust,java.util.function.BooleanSupplier valid) throws IOException {
         Pending item;
         synchronized(node.gate) {
-            if(!original.outgoing || !(original.state.contains("未确认") || original.state.equals("发送失败")) || node.pending.containsKey(original.number))throw new IOException("此消息正在发送或已送达");
-            item=new Pending(peer);item.requireTrust=requireTrust;
+            if (!original.canRetry() || node.pending.containsKey(original.number))
+                throw new IOException("此消息正在发送或已送达");
+            if (original.textRecipient != null && !original.textRecipient.equals(peer.deviceId + "/" + peer.fingerprint))
+                throw new SecureIdentity.TrustException("原消息的目标设备身份已变化");
+            item = new Pending(peer);
+            item.requireTrust = requireTrust || original.textRecipient != null;
         }
         node.sessions.requireSecurePeer(item.deviceId,item.fingerprint);
         Message m=original.copy();m.state="等待确认";
@@ -624,7 +628,13 @@ final class LanOfferStore {
             if(next!=null)saveOffers(next);
             if(node.closed){if(next!=null)saveOffers();throw new IOException("发送服务已关闭");}
             Message notification=message.copy();
-            synchronized(node.gate){node.offers.keySet().removeAll(trim);node.offers.putAll(additions);node.pending.put(message.number,item);}
+            synchronized (node.gate) {
+                if (message.files.isEmpty() && (!valid.getAsBoolean() || node.closed || node.transportEpoch != epoch))
+                    throw new IOException("消息或网络已变化，未提交发送");
+                node.offers.keySet().removeAll(trim);
+                node.offers.putAll(additions);
+                node.pending.put(message.number, item);
+            }
             node.listener.message(item.peer,notification,retry);
             node.sessions.schedulePending();return message.copy();
         }

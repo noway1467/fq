@@ -349,21 +349,13 @@ final class ReceivedFilesManager {
     }
 
     void forward(LanNode.Peer source, LanNode.Message message, LanNode.Peer target, Consumer<Boolean> done) {
+        if (message.files.isEmpty()) {
+            service.send(target, message.text, false, done);
+            return;
+        }
         if (service.stopped || !service.online()) {
             service.main.post(() -> done.accept(false));
             service.showError("请先连接局域网");
-            return;
-        }
-        if (message.files.isEmpty()) {
-            service.queue(() -> {
-                try {
-                    service.sendContent(target, message.text, Collections.emptyList(), null);
-                    service.main.post(() -> done.accept(true));
-                } catch (Exception error) {
-                    service.fail(error);
-                    service.main.post(() -> done.accept(false));
-                }
-            });
             return;
         }
         try {

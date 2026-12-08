@@ -256,7 +256,9 @@ public final class UiTest extends UiTestSupport {
         }
         Map<String,String> names=new HashMap<>();
         try(ChatStore store=new ChatStore(context)) {
-            List<ChatStore.Conversation> all=store.conversations();assertEquals(11,store.getReadableDatabase().getVersion());assertEquals(2,all.stream().map(ChatStore.Conversation::displayName).distinct().count());
+            List<ChatStore.Conversation> all = store.conversations();
+            assertEquals(12, store.getReadableDatabase().getVersion());
+            assertEquals(2, all.stream().map(ChatStore.Conversation::displayName).distinct().count());
             for(ChatStore.Conversation c:all) {assertTrue(c.number>0);names.put(c.peer.id(),c.displayName());assertEquals("历史 #"+c.number,store.history(c.peer.id()).get(0).text);store.peer(c.peer);}
             assertTrue(all.get(0).hidden);assertTrue(all.get(0).pinned);
             LanNode.Peer fresh=new LanNode.Peer(LanNode.endpoint("127.0.0.1:32424"),"fresh","host","phone","");store.peer(fresh);assertEquals(3,store.conversations().stream().filter(c->c.peer.id().equals(fresh.id())).findFirst().get().number);
@@ -669,7 +671,16 @@ public final class UiTest extends UiTestSupport {
             db.execSQL("CREATE TABLE messages (id INTEGER PRIMARY KEY,peer TEXT,packet INTEGER,outgoing INTEGER,time INTEGER,text TEXT,state TEXT,files TEXT,local_files TEXT DEFAULT '[]',UNIQUE(peer,packet,outgoing))");
             db.execSQL("INSERT INTO peers(id,endpoint,login,host,name,grp) VALUES('127.0.0.1:32425/old','127.0.0.1:32425','old','host','旧联系人','')");db.execSQL("INSERT INTO messages(peer,packet,outgoing,time,text,state,files) VALUES('127.0.0.1:32425/old',1,0,1,'升级前消息','已收到','')");db.setVersion(3);
         }
-        try(ChatStore store=new ChatStore(context)){ChatStore.Conversation c=store.conversations().get(0);assertEquals("旧联系人",c.displayName());assertEquals("升级前消息",store.history(c.peer.id()).get(0).text);assertFalse(c.pinned);assertFalse(c.hidden);assertEquals(11,store.getReadableDatabase().getVersion());store.edit(c.peer.id(),"升级后备注",true);assertEquals("升级后备注",store.conversations().get(0).displayName());}
+        try (ChatStore store = new ChatStore(context)) {
+            ChatStore.Conversation contact = store.conversations().get(0);
+            assertEquals("旧联系人", contact.displayName());
+            assertEquals("升级前消息", store.history(contact.peer.id()).get(0).text);
+            assertFalse(contact.pinned);
+            assertFalse(contact.hidden);
+            assertEquals(12, store.getReadableDatabase().getVersion());
+            store.edit(contact.peer.id(), "升级后备注", true);
+            assertEquals("升级后备注", store.conversations().get(0).displayName());
+        }
     }
     @Test public void conversationMetadataSurvivesDiscoveryAndClearDoesNotResurrectAck() throws Exception {
         Context context=RuntimeEnvironment.getApplication();

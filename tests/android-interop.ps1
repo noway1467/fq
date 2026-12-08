@@ -22,7 +22,11 @@ if ($LASTEXITCODE -ne 0) { throw '安卓通信核心编译失败' }
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $service = @(Get-ChildItem -LiteralPath "$root/src" -Filter 'LanService*.cs' -File | ForEach-Object FullName)
 $service+=@((Join-Path $root 'src\HistoryBackup.cs'),(Join-Path $root 'src\HistoryStorage.cs'))
-& $csc /nologo /utf8output /target:exe /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "/out:$out\InteropHost.exe" "$root\src\Protocol.cs" "$root\src\Models.cs" "$root\src\LocalStore.cs" "$root\src\LocalStore.History.cs" "$root\src\HistoryCompaction.cs" "$root\src\MessageText.cs" "$root\src\RequestInput.cs" "$root\src\PairingCode.cs" @service "$root\src\SecureIdentity.cs" "$root\src\LanNetwork.cs" "$root\src\SendBatch.cs" "$PSScriptRoot\AndroidInterop.cs"
+$core = @('Protocol.cs','Models.cs','ChatRecord.cs','LocalStore.cs','LocalStore.History.cs','HistoryCompaction.cs',
+    'MessageText.cs','RequestInput.cs','PairingCode.cs','SecureIdentity.cs','LanNetwork.cs','SendBatch.cs') |
+    ForEach-Object { Join-Path "$root/src" $_ }
+& $csc /nologo /utf8output /target:exe /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll `
+    "/out:$out\InteropHost.exe" @core @service "$PSScriptRoot\AndroidInterop.cs"
 if ($LASTEXITCODE -ne 0) { throw '桌面互通测试入口编译失败' }
 $temp = Join-Path ([IO.Path]::GetTempPath()) ('FeiqLight-interop-' + [Guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $temp | Out-Null

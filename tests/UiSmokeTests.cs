@@ -16,7 +16,7 @@ using System.Windows.Forms;
 
 namespace FeiqLight.Tests
 {
-    internal static class UiSmokeTests
+    internal static partial class UiSmokeTests
     {
         private static IDataObject CaptureClipboard() {
             IDataObject original=Clipboard.GetDataObject();if(original==null)return null;var snapshot=new DataObject();
@@ -1611,31 +1611,7 @@ namespace FeiqLight.Tests
                 }
                 using(LanService restored=new LanService(store.LoadSettings(),Port(),true,"sort-restored"))Check(restored.Peers.Single(p=>p.Login=="sort-1").Pinned,"重启丢失置顶");
             });
-            test("设置标签页：独立内容、跨页保留、错误定位及保存取消",()=>{
-                string folder=Path.Combine(directory,"settings-tabs");AppSettings original=new AppSettings {Nickname="原昵称",ReceiveFolder=Path.Combine(folder,"received")};
-                foreach(bool night in new[]{false,true}) {
-                    Theme.Change(night,"blue");using(SettingsDialog dialog=new SettingsDialog(original,folder,2425)) {
-                        dialog.Show();Application.DoEvents();Find<TextBox>(dialog,"昵称").Text="标签页修改";
-                        string[] names={"通用","外观","文件","诊断"};
-                        for(int i=0;i<names.Length;i++) {
-                            SettingsTab(dialog,names[i]);Control[] pages=All(dialog).Where(c=>(c.AccessibleName??"").StartsWith("设置内容：")).ToArray();
-                            Check(pages.Count(c=>c.Visible)==1&&pages.Single(c=>c.Visible).AccessibleName=="设置内容："+names[i],"设置分类混在一起");
-                            foreach(string action in new[]{"清理已接收文件","整理聊天记录索引","聊天记录保存、导入与导出"})
-                                Check(Button(dialog,action).Visible==(i==2),"文件管理入口归属错误："+action);
-                            Check(Find<TextBox>(dialog,"昵称").Text=="标签页修改","切换丢失修改");
-                            Render(dialog,"preview-settings-tab-"+i+(night?"-dark":""));
-                        }
-                        object[] keyArgs={Message.Create(dialog.Handle,0,IntPtr.Zero,IntPtr.Zero),Keys.Control|Keys.Tab};typeof(SettingsDialog).GetMethod("ProcessCmdKey",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(dialog,keyArgs);Check(Find<TextBox>(dialog,"昵称").Visible,"Ctrl+Tab 未循环切换");
-                        Button general=Find<Button>(dialog,"设置标签：通用");Check((bool)general.GetType().GetMethod("IsInputKey",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(general,new object[]{Keys.Right}),"标签吞掉方向键");
-                        typeof(Control).GetMethod("OnKeyDown",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(general,new object[]{new KeyEventArgs(Keys.Right)});Check(Find<TableLayoutPanel>(dialog,"主题颜色").Visible,"右方向键未切换标签");
-                        SettingsTab(dialog,"外观");Find<Button>(dialog,"紫罗兰").PerformClick();Find<TextBox>(dialog,"昵称").Text="";Button(dialog,"保存").PerformClick();
-                        Check(Find<TextBox>(dialog,"昵称").Visible&&dialog.DialogResult!=DialogResult.OK,"隐藏页校验没有跳回通用");
-                        Find<TextBox>(dialog,"昵称").Text="最终昵称";SettingsTab(dialog,"诊断");Button(dialog,"保存").PerformClick();
-                        Check(dialog.Value!=null&&dialog.Value.Nickname=="最终昵称"&&dialog.Value.Accent=="purple","跨标签保存漏掉值");dialog.Close();
-                    }
-                }
-                Theme.Change(false,"blue");using(SettingsDialog dialog=new SettingsDialog(original,folder,2425)){dialog.Show();SettingsTab(dialog,"外观");Find<ToggleSwitch>(dialog,"夜间模式").Checked=true;Button(dialog,"取消").PerformClick();Check(dialog.Value==null&&!original.DarkMode,"取消修改了设置");}
-            });
+            test("设置标签页：独立内容、跨页保留、错误定位及保存取消", () => CheckSettingsTabs(directory));
             test("全文窗口：只读选段复制、尾部可达、气泡有界折叠",()=>{
                 string text=String.Concat(Enumerable.Repeat("首行 中文 👩🏽‍💻\n第二行  保留空格\n",2000));
                 using(Form host=new Form{ClientSize=new Size(560,450)})using(BubbleHistory history=new BubbleHistory{Dock=DockStyle.Fill}) {

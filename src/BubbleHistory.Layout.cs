@@ -77,6 +77,8 @@ namespace FeiqLight
 
         private static string StatusLabel(ChatRecord r)
         {
+            if (r.Outgoing && r.State == ChatRecord.WaitingText) return r.State;
+            if (r.Outgoing && r.State == ChatRecord.StoppedText) return "已停止自动发送";
             return r.Outgoing && (r.State ?? "").Contains("取消") ? "已取消发送" : "";
         }
 
@@ -85,6 +87,7 @@ namespace FeiqLight
         {
             if (!r.Outgoing) return "";
             string state = r.State ?? "";
+            if (state == ChatRecord.WaitingText) return "clock";
             if (StatusLabel(r).Length > 0) return "canceled";
             if (r.CanRetryManually || state.Contains("失败")) return "error";
             if (state == "等待确认") return "clock";
@@ -106,7 +109,7 @@ namespace FeiqLight
 
         private static bool Failed(ChatRecord r)
         {
-            return r.CanRetryManually;
+            return r.CanRetryManually && r.State != ChatRecord.WaitingText;
         }
 
         private bool CardMedia(ChatRecord record, FileTransferState file)

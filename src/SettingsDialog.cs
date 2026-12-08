@@ -230,6 +230,7 @@ namespace FeiqLight
             var autoRetry = new ToggleSwitch
             {
                 Text = "断网/重启自动重试收发",
+                Description = "向已配对设备发送的文字可等待上线，文件继续重试",
                 AccessibleName = "自动重试收发",
                 Checked = current.AutoRetryTransfers,
                 BackColor = Theme.Surface,

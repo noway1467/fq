@@ -4,6 +4,8 @@
 
 ## 阅读入口
 
+普通文本恢复的记录模型见 [ChatRecord.cs](../src/ChatRecord.cs)，Android 的持久提交入口见 [TextOutbox.java](../android/app/src/main/java/org/feiqlight/android/TextOutbox.java)。Windows 会话剪贴板的模态确认和身份核验见 [ChatForm.ClipboardSync.cs](../src/ChatForm.ClipboardSync.cs)。
+
 | 内容 | 文档 |
 | --- | --- |
 | 功能与使用 | [项目 README](../README.md) |

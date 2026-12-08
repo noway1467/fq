@@ -418,6 +418,7 @@ namespace FeiqLight
             string label = StatusLabel(record);
             if (label.Length > 0)
             {
+                Color labelColor = record.State == ChatRecord.WaitingText ? meta : dangerColor;
                 int labelWidth = TextRenderer.MeasureText(label, Theme.Small, Size.Empty, Tight).Width;
                 int timeWidth = time.Length > 0
                     ? TextRenderer.MeasureText(time, Theme.Small, Size.Empty, Tight).Width
@@ -443,7 +444,7 @@ namespace FeiqLight
                     }
                     int dot = Dp(6);
                     int left = stamp.X + prefixWidth;
-                    using (var danger = new SolidBrush(dangerColor))
+                    using (var danger = new SolidBrush(labelColor))
                     {
                         g.FillEllipse(danger, left, stamp.Y + (stamp.Height - dot) / 2, dot, dot);
                     }
@@ -452,7 +453,7 @@ namespace FeiqLight
                         label,
                         Theme.Small,
                         new Rectangle(left + Dp(10), stamp.Y, Math.Max(0, stamp.Right - left - Dp(10)), stamp.Height),
-                        dangerColor,
+                        labelColor,
                         Tight | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis);
                 }
                 finally

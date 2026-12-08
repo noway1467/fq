@@ -25,6 +25,16 @@ public final class RemoteInputService extends AccessibilityService {
         original.replace(insert,Math.max(start,end),text);return insert+text.length();
     }
     static boolean protectedPackage(String name){return name==null||name.equals("org.feiqlight.android")||name.contains("settings")||name.contains("permissioncontroller")||name.contains("packageinstaller")||name.equals("com.android.systemui");}
+    static String validatedText(JSONObject data) throws ToolsHttp.Failure {
+        Object raw = data.opt("text");
+        if (!(raw instanceof String)) throw new ToolsHttp.Failure(400, "文字字段必须是字符串");
+        String text = MessageText.normalizeCarriageReturns((String) raw);
+        if (text.length() > 4000 || text.chars().anyMatch(c -> Character.isISOControl(c) && c != '\n' && c != '\t'))
+            throw new ToolsHttp.Failure(400, "文字最多 4000 字，不能包含控制字符");
+        if (!java.nio.charset.StandardCharsets.UTF_8.newEncoder().canEncode(text))
+            throw new ToolsHttp.Failure(400, "文字编码无效");
+        return text;
+    }
     static void execute(JSONObject data, int width, int height, BooleanSupplier authorized) throws Exception {
         RemoteInputService service = instance;
         if (service == null) throw new ToolsHttp.Failure(503, "请在手机开启飞Q远控辅助服务");
@@ -58,6 +68,7 @@ public final class RemoteInputService extends AccessibilityService {
     }
     private void apply(JSONObject data,int width,int height,BooleanSupplier authorized,CompletableFuture<Boolean> result)throws Exception{
         String type=data.optString("type");
+        String text = type.equals("text") ? validatedText(data) : null;
         if(type.equals("phone-key")){
             String key=data.optString("key");int action=key.equals("back")?GLOBAL_ACTION_BACK:key.equals("home")?GLOBAL_ACTION_HOME:key.equals("recents")?GLOBAL_ACTION_RECENTS:0;
             if(action==0)throw new ToolsHttp.Failure(400,"不支持的手机按键");result.complete(authorized.getAsBoolean()&&performGlobalAction(action));return;
@@ -89,8 +100,6 @@ public final class RemoteInputService extends AccessibilityService {
                     return;
                 }
                 if (!type.equals("text")) throw new ToolsHttp.Failure(400, "不支持的手机操作");
-                String text = data.getString("text");
-                if (text.length() > 4000) throw new ToolsHttp.Failure(400, "输入文字过长");
                 // 无障碍节点可能把占位提示作为 getText() 返回，它不属于用户已输入的内容。
                 boolean showingHint = focus.isShowingHintText();
                 String original = showingHint || focus.getText() == null ? "" : focus.getText().toString();

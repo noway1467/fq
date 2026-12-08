@@ -32,6 +32,11 @@ namespace FeiqLight
         [return:MarshalAs(UnmanagedType.Bool)]
         private static extern bool GetFileInformationByHandle(SafeFileHandle file,out HandleInfo info);
         private sealed class Upload { internal string Id,Name,Partial,Saved,Relative; internal long Size,Offset,Flushed,Touched; internal bool Canceled; internal FileStream Output; }
+        private static object UploadStatus(Upload upload)
+        {
+            return new { id = upload.Id, offset = upload.Offset, complete = upload.Saved != null, saving = false };
+        }
+
         internal sealed class TextEntry
         {
             internal readonly int Sequence;
@@ -172,19 +177,36 @@ namespace FeiqLight
                 string key=(string)requestId,relative=(string)relativePath;
                 if(key!=null&&!RequestId(key)||relative!=null&&(!Protocol.SafeRelativePath(relative)||relative.Split('/').Last()!=name))throw new ToolsHttp.HttpError(400,"上传标识或目录结构无效。");
                 Upload upload;
-                lock(gate) {
-                    if(key!=null&&uploads.TryGetValue(key,out upload)) {
-                        if(upload.Canceled)throw new ToolsHttp.HttpError(410,"上传已取消。","taskCanceled");
-                        if(upload.Name!=name||upload.Size!=size||upload.Relative!=relative)throw new ToolsHttp.HttpError(409,"上传标识已用于其他文件。");
-                        response.Json(new{id=upload.Id,offset=0});return;
+                lock (gate)
+                {
+                    Check();
+                    if (key == null || !uploads.TryGetValue(key, out upload))
+                    {
+                        if (uploads.Count >= UploadTaskLimit) throw new ToolsHttp.HttpError(409, "本次上传任务过多，请重新开启临时传输。");
+                        if (activeUploads >= UploadFileLimit || size > UploadQuota - reserved)
+                            throw new ToolsHttp.HttpError(409, "本次接收已达 1000 个文件或 100 GiB 上限，请重新开启。");
+                        if (new DriveInfo(Path.GetPathRoot(destination)).AvailableFreeSpace < size + 16L * 1024 * 1024)
+                            throw new ToolsHttp.HttpError(409, "接收设备剩余空间不足。");
+                        string id = key ?? Guid.NewGuid().ToString("N");
+                        upload = new Upload { Id = id, Name = name, Relative = relative, Size = size,
+                            Partial = Path.Combine(destination, ".fq-guest-" + id + ".part") };
+                        using (new FileStream(upload.Partial, FileMode.CreateNew, FileAccess.Write)) { }
+                        uploads.Add(id, upload);
+                        reserved += size;
+                        activeUploads++;
                     }
-                    Check();if(uploads.Count>=UploadTaskLimit)throw new ToolsHttp.HttpError(409,"本次上传任务过多，请重新开启临时传输。");
-                    if(activeUploads>=UploadFileLimit||size>UploadQuota-reserved)throw new ToolsHttp.HttpError(409,"本次接收已达 1000 个文件或 100 GiB 上限，请重新开启。");
-                    if(new DriveInfo(Path.GetPathRoot(destination)).AvailableFreeSpace<size+16L*1024*1024)throw new ToolsHttp.HttpError(409,"接收设备剩余空间不足。");
-                    string id=key??Guid.NewGuid().ToString("N");upload=new Upload{Id=id,Name=name,Relative=relative,Size=size,Partial=Path.Combine(destination,".fq-guest-"+id+".part")};
-                    using(FileStream create=new FileStream(upload.Partial,FileMode.CreateNew,FileAccess.Write)){}uploads.Add(id,upload);reserved+=size;activeUploads++;
                 }
-                response.Json(new{id=upload.Id,offset=0});return;
+                object snapshot;
+                lock (upload)
+                {
+                    Check();
+                    if (upload.Canceled) throw new ToolsHttp.HttpError(410, "上传已取消。", "taskCanceled");
+                    if (upload.Name != name || upload.Size != size || upload.Relative != relative)
+                        throw new ToolsHttp.HttpError(409, "上传标识已用于其他文件。");
+                    snapshot = UploadStatus(upload);
+                }
+                response.Json(snapshot);
+                return;
             }
             string cancelKey=request.Parameter("requestId");bool cancelRequest=request.Method=="POST"&&request.Path=="/api/cancel"&&cancelKey.Length>0;
             if(cancelRequest&&!RequestId(cancelKey))throw new ToolsHttp.HttpError(400,"上传标识无效。");
@@ -199,7 +221,11 @@ namespace FeiqLight
             }
             lock(current) {
                 Check();if(current.Canceled){if(cancelRequest){response.Json(new{ok=true});return;}throw new ToolsHttp.HttpError(410,"上传已取消。","taskCanceled");}
-                if(request.Method=="GET"&&request.Path=="/api/upload-status"){response.Json(new{offset=current.Offset,complete=current.Saved!=null});return;}
+                if (request.Method == "GET" && request.Path == "/api/upload-status")
+                {
+                    response.Json(UploadStatus(current));
+                    return;
+                }
                 if(request.Method=="POST"&&request.Path=="/api/cancel") {
                     if(current.Saved!=null)throw new ToolsHttp.HttpError(409,"文件已保存。");
                     CloseUpload(current,false);File.Delete(current.Partial);

@@ -21,10 +21,12 @@ import org.feiqlight.android.core.*;
 /** 负责消息入站、文本发送、传输任务调度、进度推送、流拷贝与历史查询。 */
 final class TransferCoordinator {
     private final ChatService service;
+    final TextOutbox textOutbox;
     private final Map<String, AtomicReference<Runnable>> outgoingSamples = new HashMap<>();
 
     TransferCoordinator(ChatService service) {
         this.service = service;
+        textOutbox = new TextOutbox(service);
     }
 
     void outgoingProgress(
@@ -131,6 +133,20 @@ final class TransferCoordinator {
         service.queue(() -> {
             try {
                 LanNode current = service.node;
+                if (message.textRecipient != null) {
+                    LanNode.Message latest = service.store.findMessage(peer, message.number, true);
+                    boolean stopped = latest != null && TextOutbox.canStop(latest);
+                    if (stopped) {
+                        service.retrying.remove(peer + "/" + message.number);
+                        boolean active = current != null && current.cancelOutgoing(peer, message.number, latest.state, false);
+                        stopped = (active || !"等待确认".equals(latest.state))
+                                && service.store.changeTextState(peer, message.number, latest.state, "已取消发送");
+                        service.publish();
+                    }
+                    boolean result = stopped;
+                    service.main.post(() -> done.accept(result));
+                    return;
+                }
                 if (current == null) {
                     service.showError("请先连接局域网");
                     service.main.post(() -> {
@@ -194,7 +210,10 @@ final class TransferCoordinator {
             } else {
                 service.publish();
             }
-            if (update && message.outgoing) service.retryAfterTask();
+            if (update && message.outgoing) {
+                if (message.textRecipient != null && "已送达".equals(message.state)) service.scheduleAutoRetry();
+                else service.retryAfterTask();
+            }
             if (inserted && !message.outgoing) {
                 for (Protocol.Attachment file : message.files) {
                     if (service.incomingOfferCanceled(peer.id(), message.number, file.id)
@@ -275,13 +294,21 @@ final class TransferCoordinator {
             service.main.post(() -> done.accept(false));
             return;
         }
+        boolean shortText = !MessageText.asFile(text);
+        LanNode.Peer target = new LanNode.Peer(peer.endpoint, peer.login, peer.host, peer.name, peer.group);
+        target.conversationId = peer.id();
+        target.deviceId = peer.deviceId;
+        target.fingerprint = peer.fingerprint;
+        boolean queueText = shortText && textOutbox.selectable(target);
         try {
             service.io.execute(() -> {
                 try {
-                    service.sendContent(peer, text, Collections.emptyList(), reply);
+                    if (queueText) textOutbox.submit(target, text, reply);
+                    else if (shortText) service.requireNode().sendReply(target, text, Collections.emptyList(), reply, null);
+                    else service.sendContent(target, text, Collections.emptyList(), reply);
                     service.main.post(() -> {
                         if (sent != null && sent.text.equals(text)) drafts.clearIfUnchanged(peer.id(), sent);
-                        service.clearReply(peer.id(), reply);
+                        if (fromEditor) service.clearReply(peer.id(), reply);
                         service.changed();
                         done.accept(true);
                     });

@@ -40,7 +40,8 @@ function Write-BenchSource([string]$RelativePath,[string]$Revision) {
     $text = (Read-BenchSource $RelativePath $Revision).Replace("`r`n","`n")
     switch ([IO.Path]::GetFileName($RelativePath)) {
         'SecureIdentity.cs' {
-            $text=Replace-BenchPoint $text 'SslStream stream = new SslStream(client.GetStream(), false, (sender, remote, chain, errors) => Matches(remote, expectedFingerprint));' 'long benchTls=SmallFileBenchMetrics.Stamp();SslStream stream = new SslStream(client.GetStream(), false, (sender, remote, chain, errors) => Matches(remote, expectedFingerprint));'
+            $clientTls=[regex]::Match($text,'SslStream stream = new SslStream\(client\.GetStream\(\)[^\r\n]*expectedFingerprint[^\r\n]*').Value
+            $text=Replace-BenchPoint $text $clientTls ('long benchTls=SmallFileBenchMetrics.Stamp();'+$clientTls)
             $text=Replace-BenchPoint $text 'stream.AuthenticateAsClient("Feiq", new X509CertificateCollection { certificate }, SslProtocols.Tls12, false); return stream; }' 'stream.AuthenticateAsClient("Feiq", new X509CertificateCollection { certificate }, SslProtocols.Tls12, false); SmallFileBenchMetrics.Add("tlsClient",benchTls); return stream; }'
         }
         'LanService.Offers.cs' {
@@ -62,12 +63,15 @@ function Write-BenchSource([string]$RelativePath,[string]$Revision) {
                 $text=Replace-BenchPoint $text 'Packet retryRemote=AuthenticateSecureClient(retryStream,peer.DeviceId,peer.Fingerprint,peer.DisplayName);' 'Packet retryRemote=AuthenticateSecureClient(retryStream,peer.DeviceId,peer.Fingerprint,peer.DisplayName);SmallFileBenchMetrics.Add("fileAuth",benchRetryAuth);'
             }
             $text=Replace-BenchPoint $text 'output.Write(buffer,0,count);' 'long benchWrite=SmallFileBenchMetrics.Stamp();output.Write(buffer,0,count);SmallFileBenchMetrics.Add("receiveWrite",benchWrite);'
-            $text=Replace-BenchPoint $text 'output.Flush(true);output.Position=0;' 'long benchFlush=SmallFileBenchMetrics.Stamp();output.Flush(true);SmallFileBenchMetrics.Add("receiveFlush",benchFlush);long benchHash=SmallFileBenchMetrics.Stamp();output.Position=0;'
+            $flush='output.Flush(true);'
+            $text=Replace-BenchPoint $text $flush ('long benchFlush=SmallFileBenchMetrics.Stamp();'+$flush+
+                'SmallFileBenchMetrics.Add("receiveFlush",benchFlush);long benchHash=SmallFileBenchMetrics.Stamp();')
             $text=Replace-BenchPoint $text 'if(hash!=file.Sha256)' 'SmallFileBenchMetrics.Add("receiveHash",benchHash);if(hash!=file.Sha256)'
             $text=Replace-BenchPoint $text 'File.Move(part,path);' 'long benchMove=SmallFileBenchMetrics.Stamp();File.Move(part,path);SmallFileBenchMetrics.Add("receiveCommit",benchMove);'
         }
         'SecureIdentity.java' {
-            $text=Replace-BenchPoint $text 'try{SSLSocket tls=(SSLSocket)context(expected)' 'long benchTls=SmallFileBenchMetrics.stamp();try{SSLSocket tls=(SSLSocket)context(expected)'
+            $clientTls='try{SSLSocket tls=(SSLSocket)context(expected'
+            $text=Replace-BenchPoint $text $clientTls ('long benchTls=SmallFileBenchMetrics.stamp();'+$clientTls)
             $text=Replace-BenchPoint $text 'tls.setUseClientMode(true);handshake(tls);return tls;' 'tls.setUseClientMode(true);handshake(tls);SmallFileBenchMetrics.add("tlsClient",benchTls);return tls;'
         }
         'StoredOffers.java' {
@@ -102,7 +106,9 @@ function Write-BenchSource([string]$RelativePath,[string]$Revision) {
                     $text=Replace-BenchPoint $text 'Protocol.Packet retryRemote=authenticateSecureClient(retryTls,peer.deviceId,peer.fingerprint,peer.name);' 'Protocol.Packet retryRemote=authenticateSecureClient(retryTls,peer.deviceId,peer.fingerprint,peer.name);SmallFileBenchMetrics.add("fileAuth",benchRetryAuth);'
                 }
                 $text=Replace-BenchPoint $text 'while(bytes.hasRemaining())output.write(bytes);' 'long benchWrite=SmallFileBenchMetrics.stamp();while(bytes.hasRemaining())output.write(bytes);SmallFileBenchMetrics.add("receiveWrite",benchWrite);'
-                $text=Replace-BenchPoint $text 'output.force(true);output.position(0);' 'long benchFlush=SmallFileBenchMetrics.stamp();output.force(true);SmallFileBenchMetrics.add("receiveFlush",benchFlush);long benchHash=SmallFileBenchMetrics.stamp();output.position(0);'
+                $flush='output.force(true);'
+                $text=Replace-BenchPoint $text $flush ('long benchFlush=SmallFileBenchMetrics.stamp();'+$flush+
+                    'SmallFileBenchMetrics.add("receiveFlush",benchFlush);long benchHash=SmallFileBenchMetrics.stamp();')
                 $text=Replace-BenchPoint $text 'if(!hash.toString().equals(file.sha256))' 'SmallFileBenchMetrics.add("receiveHash",benchHash);if(!hash.toString().equals(file.sha256))'
                 $text=Replace-BenchPoint $text 'Files.move(part.toPath(),destination.toPath());' 'long benchMove=SmallFileBenchMetrics.stamp();Files.move(part.toPath(),destination.toPath());SmallFileBenchMetrics.add("receiveCommit",benchMove);'
             }
@@ -113,12 +119,15 @@ function Write-BenchSource([string]$RelativePath,[string]$Revision) {
     return $destination
 }
 
-$windowsFiles=@('src/Protocol.cs','src/Models.cs','src/MessageText.cs','src/RequestInput.cs','src/SecureIdentity.cs','src/LanNetwork.cs','src/SendBatch.cs')
+$windowsFiles=@('src/Protocol.cs','src/Models.cs','src/MessageText.cs','src/RequestInput.cs','src/SecureIdentity.cs',
+    'src/LanNetwork.cs','src/SendBatch.cs')
 if($WindowsRevision){
     $revisionSources=@(& git -C $root ls-tree -r --name-only $WindowsRevision -- src)
     if($LASTEXITCODE){throw "无法列出基准版本 Windows 源码：$WindowsRevision"}
+    if ($revisionSources -contains 'src/ChatRecord.cs') { $windowsFiles += 'src/ChatRecord.cs' }
     $windowsFiles+=@($revisionSources | Where-Object {$_ -like 'src/LanService*.cs' -or $_ -eq 'src/LocalStore.cs' -or $_ -eq 'src/LocalStore.History.cs' -or $_ -eq 'src/HistoryCompaction.cs' -or $_ -eq 'src/HistoryBackup.cs' -or $_ -eq 'src/HistoryStorage.cs'})
 }else{
+    $windowsFiles += 'src/ChatRecord.cs'
     $windowsFiles+=@('src/LocalStore.cs','src/LocalStore.History.cs','src/HistoryCompaction.cs','src/HistoryBackup.cs','src/HistoryStorage.cs')
     $windowsFiles+=@(Get-ChildItem -LiteralPath "$root/src" -Filter 'LanService*.cs' -File | ForEach-Object { 'src/'+$_.Name })
 }

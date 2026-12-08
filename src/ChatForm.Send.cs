@@ -41,33 +41,77 @@ namespace FeiqLight
         private void SendMessage()
         {
             if (textSending || editor.IsComposing || String.IsNullOrWhiteSpace(editor.Text) && attachments.Count == 0) return;
-            if(attachments.Count==0&&!MessageText.AsFile(editor.Text)){SendText();return;}
+            if (attachments.Count == 0 && !MessageText.AsFile(editor.Text))
+            {
+                SendText(editor.Text, true);
+                return;
+            }
             EnqueueSend(editor.Text, attachments.ToArray(), true, null);
         }
-        private async void SendText() {
-            string text=editor.Text;ChatRecord reply=replyTarget;int epoch=network.TransportEpoch;
-            var target=new Peer{ConversationId=peer.Id,DeviceId=peer.DeviceId,Fingerprint=peer.Fingerprint,Login=peer.Login,Nickname=peer.DisplayName,Endpoint=peer.Endpoint};
-            bool trusted=network.Security!=null&&network.Security.IsTrusted(target.DeviceId,target.Fingerprint);textSending=true;sendButton.Enabled=false;
-            try {
-                ChatRecord record=await Task.Run(()=>network.SendContent(target,text,new string[0],store.Root,null,epoch,trusted,default(CancellationToken),null,reply));
-                if(main.IsDisposed)return;main.Sent(target,record);if(IsDisposed)return;
-                Append(record);history.ScrollToLatest();if(editor.Text==text){editor.Clear();SaveDraft();}if(replyTarget==reply)SetReply(null);
-            }catch(Exception error){if(!IsDisposed)main.FileReceiveStatus("文字未发送，草稿保留："+error.GetBaseException().Message);}
-            finally{textSending=false;if(!IsDisposed)sendButton.Enabled=true;}
+        private async void SendText(string text, bool fromEditor)
+        {
+            var target = new Peer { ConversationId = peer.Id, DeviceId = peer.DeviceId, Fingerprint = peer.Fingerprint,
+                Login = peer.Login, Nickname = peer.DisplayName, Endpoint = peer.Endpoint };
+            ChatRecord reply = fromEditor ? replyTarget : null;
+            if (fromEditor)
+            {
+                textSending = true;
+                sendButton.Enabled = false;
+            }
+            try
+            {
+                int epoch = network.TransportEpoch;
+                bool trusted = network.Security != null && network.Security.IsTrusted(target.DeviceId, target.Fingerprint);
+                ChatRecord record;
+                if (network.CanQueueText(target)) record = network.CreateWaitingText(target, text, reply);
+                else record = await Task.Run(() => network.SendContent(target, text, new string[0], store.Root,
+                    null, epoch, trusted, CancellationToken.None, null, reply));
+                if (main.IsDisposed) return;
+                main.Sent(target, record);
+                if (IsDisposed) return;
+                Append(record);
+                history.ScrollToLatest();
+                if (fromEditor && editor.Text == text && replyTarget == reply && !editor.IsComposing)
+                {
+                    editor.Clear();
+                    SetReply(null);
+                    SaveDraft();
+                }
+            }
+            catch (Exception error)
+            {
+                if (!IsDisposed) main.FileReceiveStatus((fromEditor ? "文字未发送，草稿保留：" : "转发未完成：")
+                    + error.GetBaseException().Message);
+            }
+            finally
+            {
+                if (fromEditor)
+                {
+                    textSending = false;
+                    if (!IsDisposed) sendButton.Enabled = true;
+                }
+            }
         }
-        internal bool ForwardContent(string text, string[] paths) { return EnqueueSend(text, paths, false, null); }
+        internal bool ForwardContent(string text, string[] paths)
+        {
+            if (paths.Length != 0 || MessageText.AsFile(text)) return EnqueueSend(text, paths, false, null);
+            SendText(text, false);
+            return true;
+        }
         private async void CancelSendMessage(ChatRecord record)
         {
-            if (record == null || !record.Outgoing || !network.CanCancelOutgoing(peer.Id, record.Packet)) return;
+            if (record == null || !record.Outgoing || !CanCancelSend(record)) return;
             string detail = record.HasAttachments
                 ? "将停止发送并撤销对方尚未接收的文件邀请；本机原文件会保留。"
                 : "将停止继续发送这条尚未确认送达的消息。";
             using (var confirm = new ConfirmDialog("取消发送？", detail, "取消发送", true))
                 if (confirm.ShowDialog(main) != System.Windows.Forms.DialogResult.OK) return;
+            EnsureChatContext();
             main.FileReceiveStatus("正在取消发送…");
             try
             {
-                bool canceled = await Task.Run(() => network.CancelOutgoing(peer.Id, record.Packet, record.State, true));
+                bool canceled = record.TextRecipient != null ? main.StopText(record, "已取消发送") :
+                    await Task.Run(() => network.CancelOutgoing(peer.Id, record.Packet, record.State, true));
                 if (!main.IsDisposed && !main.Disposing)
                     main.FileReceiveStatus(canceled ? "已取消发送。" : "此消息已发送完成或已结束，无需取消。");
             }
@@ -75,7 +119,22 @@ namespace FeiqLight
         }
         private void RetryMessage(ChatRecord previous)
         {
-            if (!HasPreparingSends && previous.CanRetryManually) EnqueueSend("", previous.GetLocalFiles(), false, previous);
+            if (!previous.CanRetryManually) return;
+            if (!previous.HasAttachments)
+            {
+                try
+                {
+                    if (!main.RetryText(peer, previous, false)) main.FileReceiveStatus("消息状态或目标设备已变化，请查看当前记录。");
+                }
+                catch (Exception error) { main.FileReceiveStatus("文字重发未完成：" + error.GetBaseException().Message); }
+                return;
+            }
+            if (sendQueue.Any(item => item.Retry != null && item.Retry.Packet == previous.Packet)) return;
+            EnqueueSend("", previous.GetLocalFiles(), false, previous);
+        }
+        private bool CanCancelSend(ChatRecord record)
+        {
+            return record.WaitingForTextDelivery || network.CanCancelOutgoing(peer.Id, record.Packet);
         }
         private bool EnqueueSend(string text, string[] paths, bool fromEditor, ChatRecord retry,ChatRecord reply=null,bool retainOnFailure=false)
         {
@@ -123,9 +182,9 @@ namespace FeiqLight
             {
                 if (entry.Title == null) continue;
                 string status = "本地准备中 · 尚未发送";
-                if (entry != sendQueue.Peek()) status = "已排队 · 尚未发送";
+                if (entry != activeSend) status = "已排队 · 尚未发送";
                 else if (entry.Submitted > 0) status = "已提交 " + entry.Submitted + " / " + entry.Total + " 个文件，继续准备";
-                if (entry == sendQueue.Peek() && entry.PreparationStatus != null) status = entry.PreparationStatus;
+                if ((entry.Waiting || entry == activeSend) && entry.PreparationStatus != null) status = entry.PreparationStatus;
                 rows.Add(new BubbleHistory.Preparation { Name = entry.BadgeName, Title = entry.Title, Status = status, Cancel = () => CancelPreparingSend(entry) });
             }
             if(!showingArchive)foreach(QueuedSend failed in failedPreparations.ToArray())rows.Add(new BubbleHistory.Preparation{
@@ -144,8 +203,7 @@ namespace FeiqLight
             request.Title = null;
             if (request != activeSend)
             {
-                QueuedSend[] remaining = sendQueue.Where(entry => entry != request).ToArray();
-                sendQueue.Clear();foreach (QueuedSend entry in remaining) sendQueue.Enqueue(entry);
+                RemoveQueuedSend(request);
                 RestorePreparedDraft(request);
                 request.Cancellation.Dispose();
             }
@@ -197,8 +255,13 @@ namespace FeiqLight
         private void StartNextSend()
         {
             if (activeSend != null || !HasPreparingSends) return;
-            QueuedSend request = sendQueue.Peek();
-            if (!PreparationReady(request)) return;
+            if (preparationRetryTimer != null) preparationRetryTimer.Stop();
+            QueuedSend request = sendQueue.FirstOrDefault(PreparationReady);
+            if (request == null)
+            {
+                UpdatePreparations(false);
+                return;
+            }
             activeSend = request;
             request.WorkFinished = false;
             if (request.Waiting && !network.Settings.AutoRetryTransfers)
@@ -209,6 +272,7 @@ namespace FeiqLight
             request.Waiting = false;
             request.Verifying = false;
             request.Attempts++;
+            UpdatePreparations(false);
             sendButton.Enabled = !textSending;
             Task.Run(() => {
                 Exception error = null;
@@ -255,7 +319,9 @@ namespace FeiqLight
                 main.FileReceiveStatus("发送未完成：" + reason);
             }
             if(request.Retry!=null)main.EndRetry(request.Retry);
-            sendQueue.Dequeue(); SaveDraft(); UpdatePreparations(false);
+            RemoveQueuedSend(request);
+            SaveDraft();
+            UpdatePreparations(false);
             request.Cancellation.Dispose();
             if (pastedImages.Count != 0) ClearPastedImages(true);
             activeSend = null;
@@ -268,6 +334,13 @@ namespace FeiqLight
                 if (main.ActiveChat == this && Visible) Error("发送失败", description); else main.FileReceiveStatus("发送未完成：" + description);
             }
         }
+        private void RemoveQueuedSend(QueuedSend request)
+        {
+            QueuedSend[] remaining = sendQueue.Where(entry => entry != request).ToArray();
+            sendQueue.Clear();
+            foreach (QueuedSend entry in remaining) sendQueue.Enqueue(entry);
+        }
+
         private void RestorePreparedDraft(QueuedSend request)
         {
             if (!request.DetachedDraft) return;

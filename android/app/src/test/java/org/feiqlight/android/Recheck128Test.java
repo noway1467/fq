@@ -20,6 +20,17 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 35)
 public final class Recheck128Test extends UiTestSupport {
+    @org.junit.Test public void remoteTextRejectsInvalidTypesAndNormalizesOnlyCarriageReturns() throws Exception {
+        org.json.JSONObject data = new org.json.JSONObject();
+        for (Object value : new Object[]{org.json.JSONObject.NULL, 42, false, "x\0", "\u000b", "\ud800"}) {
+            data.put("text", value);
+            try {
+                RemoteInputService.validatedText(data);
+                org.junit.Assert.fail("非法输入被接受");
+            } catch (org.feiqlight.android.core.ToolsHttp.Failure expected) { org.junit.Assert.assertEquals(400, expected.code); }
+        }
+        org.junit.Assert.assertEquals("a\nb\n\t😀", RemoteInputService.validatedText(data.put("text", "a\r\nb\r\t😀")));
+    }
     @Implements(android.content.ContentResolver.class)
     public static class CountingResolver extends org.robolectric.shadows.ShadowContentResolver {
         static int queries, requests;

@@ -9,7 +9,9 @@ if(!$logs.StartsWith([IO.Path]::GetFullPath((Join-Path $root 'build'))+[IO.Path]
 $data=Join-Path $temporary ('d-'+[Guid]::NewGuid().ToString('N').Substring(0,8))
 New-Item -ItemType Directory -Force -Path $temporary,$logs,$data | Out-Null
 $env:TEMP=$temporary;$env:TMP=$temporary;$env:TMPDIR=$temporary;$env:JAVA_TOOL_OPTIONS='-Djava.io.tmpdir="'+$temporary+'"'
-$sources=@('Protocol.cs','Models.cs','LocalStore.cs','LocalStore.History.cs','HistoryCompaction.cs','HistoryBackup.cs','HistoryStorage.cs','MessageText.cs','RequestInput.cs','SecureIdentity.cs','LanNetwork.cs','SendBatch.cs') | ForEach-Object {Join-Path "$root/src" $_}
+$sources = @('Protocol.cs','Models.cs','ChatRecord.cs','LocalStore.cs','LocalStore.History.cs','HistoryCompaction.cs',
+    'HistoryBackup.cs','HistoryStorage.cs','MessageText.cs','RequestInput.cs','SecureIdentity.cs','LanNetwork.cs',
+    'SendBatch.cs') | ForEach-Object { Join-Path "$root/src" $_ }
 $sources+=@(Get-ChildItem -LiteralPath "$root/src" -Filter 'LanService*.cs' | ForEach-Object FullName)
 & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /utf8output /optimize+ /debug:pdbonly /warn:4 /warnaserror+ /target:exe /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll "/out:$temporary/NetworkPressure.exe" @sources (Join-Path $fixtures 'NetworkPressure.cs')
 if($LASTEXITCODE){throw 'Windows压力夹具编译失败'}

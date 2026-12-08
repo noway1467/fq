@@ -150,6 +150,7 @@ internal static class SendPreparationRecoveryTests
             var active = typeof(ChatForm).GetField("activeSend", BindingFlags.Instance | BindingFlags.NonPublic);
             active.SetValue(f.Chat, first);
             f.Online();
+            typeof(MainForm).GetMethod("UpdateAutoRetryPresence", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(f.Main, null);
             Type type = first.GetType();
             type.GetField("Attempts", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(first, 4);
             type.GetField("AttemptToken", BindingFlags.Instance | BindingFlags.NonPublic)
@@ -157,15 +158,131 @@ internal static class SendPreparationRecoveryTests
             active.SetValue(f.Chat, null);
             f.Chat.ResumeSendPreparations();
             Check(Preparations(f.Chat).First().Status == "等待再次上线重试", "未建立首批等待场景");
+            Pump(() => f.Inbox.Count == 1 && Preparations(f.Chat).Length == 1, "耗尽的队首阻塞后续在线批次");
             Preparations(f.Chat).First().Cancel();
             Pump(() => f.Inbox.Count == 1 && !f.Chat.HasPreparingSends, "取消首批后后续任务没有启动");
             Check(f.Inbox.Count == 1, "取消批次仍被发送或后续重复发送");
         }
     }
 
-    private static void CancelWithoutBlockingUi(string root)
+    private static void TextRecovery(string root)
     {
-        using (var f = new Fixture(Path.Combine(root, "cancel-responsive")))
+        string data = Path.Combine(root, "stored-text");
+        long first;
+        using (var f = new Fixture(data))
+        {
+            f.Chat.ForwardContent("只转发一次 😀", new string[0]);
+            ChatRecord queued = f.Store.History(f.Target.Id, 10).Single();
+            first = queued.Packet;
+            Check(queued.State == ChatRecord.WaitingText && f.Local.PendingMessageCount == 0, "离线转发没有先落盘");
+            using (var image = new Bitmap(f.Main.Width, f.Main.Height))
+            {
+                f.Main.DrawToBitmap(image, f.Main.ClientRectangle);
+                image.Save(Path.Combine(output, "text-waiting.png"));
+            }
+            f.Chat.ForwardContent("取消这条", new string[0]);
+            Check(f.Main.StopText(f.Store.History(f.Target.Id, 10).Last(), "已取消发送"), "离线取消失败");
+            Reset(f.Local);
+        }
+        using (var f = new Fixture(data))
+        {
+            var reply = new ChatRecord { PeerId = f.Target.Id, Packet = 81, Text = "原文", Sender = "对方" };
+            ((Control)Field(f.Chat, "editor")).Text = "引用回复";
+            typeof(ChatForm).GetMethod("SetReply", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(f.Chat, new object[] { reply });
+            typeof(ChatForm).GetMethod("SendMessage", BindingFlags.Instance | BindingFlags.NonPublic,
+                null, Type.EmptyTypes, null).Invoke(f.Chat, null);
+            Check(((Control)Field(f.Chat, "editor")).Text == "", "已持久化的编辑器草稿未清理");
+            f.Online();
+            Pump(() => f.Inbox.Count == 2 && f.Store.History(f.Target.Id, 10).Count(r => r.State == "已送达") == 2,
+                "重启与上线后未按原号送达两条");
+            var received = f.Inbox.ToArray();
+            Check(received[0].Record.Packet == first && received[1].Record.ReplyPacket == 81, "次序、消息号或引用丢失");
+            Check(f.Store.History(f.Target.Id, 10).Count == 3, "重发新增了气泡");
+        }
+    }
+
+    private static void ClipboardConfirmation(string root)
+    {
+        using (var f = new Fixture(Path.Combine(root, "clipboard-modal")))
+        using (var item = new ToolStripMenuItem())
+        using (var click = new System.Windows.Forms.Timer { Interval = 25 })
+        {
+            f.Online();
+            f.Local.ForgetSecurity(f.Target);
+            f.Local.Security.ConfirmPeer = (name, code) => false;
+            bool confirmed = false, sawFailure = false;
+            click.Tick += delegate {
+                Form dialog = Application.OpenForms.Cast<Form>().LastOrDefault(window => window is ConfirmDialog || window is NoticeDialog);
+                if (dialog is ConfirmDialog) confirmed = true;
+                if (dialog is NoticeDialog) sawFailure = true;
+                if (dialog != null && dialog.AcceptButton != null) dialog.AcceptButton.PerformClick();
+            };
+            click.Start();
+            SynchronizationContext.SetSynchronizationContext(null);
+            var task = (System.Threading.Tasks.Task)typeof(ChatForm).GetMethod("ToggleClipboardSync",
+                BindingFlags.Instance | BindingFlags.NonPublic).Invoke(f.Chat, new object[]{item});
+            Pump(() => task.IsCompleted, "验证完成后没有回到会话界面");
+            task.GetAwaiter().GetResult();
+            Check(confirmed && sawFailure && item.Enabled && !item.Checked, "错误提示、开关或第二次操作状态错误");
+        }
+    }
+
+    private static void TextDuringHash(string root)
+    {
+        using (var f = new Fixture(Path.Combine(root, "text-hash")))
+        using (var hashing = new ManualResetEventSlim())
+        using (var release = new ManualResetEventSlim())
+        {
+            f.Online();
+            var original = f.Local.HashOutgoingFile;
+            f.Local.HashOutgoingFile = path => {
+                hashing.Set();
+                Check(release.Wait(15000), "文本发送等待被阻塞的文件哈希");
+                return original(path);
+            };
+            try
+            {
+                var file = new ChatRecord { Packet = 94001, PeerId = f.Target.Id, Outgoing = true, State = "发送失败",
+                    Time = DateTime.Now, Text = "[文件] " + Path.GetFileName(f.Source), HasAttachments = true,
+                    AttachmentNames = new[]{Path.GetFileName(f.Source)}, LocalFiles = new[]{f.Source} };
+                f.Store.Append(file);
+                f.Main.TriggerAutoRetry();
+                Pump(() => hashing.IsSet, "历史文件未进入哈希");
+                f.Send();
+                f.Chat.ForwardContent("文件哈希期间自动重发", new string[0]);
+                Pump(() => f.Inbox.Any(m => m.Record.Text == "文件哈希期间自动重发"), "历史扫描被文件重发阻塞");
+                var manual = new ChatRecord { Packet = 94002, PeerId = f.Target.Id, Outgoing = true, State = "发送失败",
+                    Time = DateTime.Now, Text = "有准备批次时手动重发" };
+                f.Store.Append(manual);
+                typeof(ChatForm).GetMethod("RetryMessage", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(f.Chat, new object[]{manual});
+                Pump(() => f.Inbox.Any(m => m.Record.Packet == manual.Packet), "准备批次吞掉手动重发");
+            }
+            finally { release.Set(); }
+            Pump(() => !f.Chat.HasPreparingSends, "文件准备未正常收尾");
+        }
+    }
+
+    private static void TextStops(string root)
+    {
+        using (var f = new Fixture(Path.Combine(root, "stopped-text")))
+        {
+            f.Chat.ForwardContent("关闭开关", new string[0]);
+            SetAutoRetry(f, false);
+            SetAutoRetry(f, true);
+            f.Chat.ForwardContent("撤销配对", new string[0]);
+            f.Main.RevokeDeviceTrust(f.Target);
+            f.Local.Security.EnsureTrusted(f.Target.DeviceId, f.Target.Fingerprint, f.Target.DisplayName);
+            f.Online();
+            var rows = f.Store.History(f.Target.Id, 5);
+            Check(rows.Count == 2 && rows[0].State == ChatRecord.StoppedText && rows[1].State.Contains("撤销"), "停止状态未持久化");
+            Check(f.Inbox.IsEmpty && f.Local.PendingMessageCount == 0, "重新配对或开启开关后恢复了已停止的文本");
+        }
+    }
+
+    private static void CancelWithoutBlockingUi(string root, bool whole = false)
+    {
+        using (var f = new Fixture(Path.Combine(root, whole ? "cancel-whole" : "cancel-responsive")))
         using (var entered = new ManualResetEventSlim())
         using (var release = new ManualResetEventSlim())
         using (var click = new System.Windows.Forms.Timer { Interval = 30 })
@@ -209,7 +326,10 @@ internal static class SendPreparationRecoveryTests
                 click.Start();
                 Stopwatch elapsed = Stopwatch.StartNew();
                 SynchronizationContext.SetSynchronizationContext(null);
-                f.Main.CancelTransfer(record, record.Transfers[0].Id);
+                if (whole)
+                    typeof(ChatForm).GetMethod("CancelSendMessage", BindingFlags.Instance | BindingFlags.NonPublic)
+                        .Invoke(f.Chat, new object[]{record});
+                else f.Main.CancelTransfer(record, record.Transfers[0].Id);
                 Check(confirmDisposed, "确认窗口仍跨异步写盘存活，可能与主窗口释放竞争");
                 Application.DoEvents();
                 Check(elapsed.ElapsedMilliseconds < 1000, "取消等待占用了主线程");
@@ -405,16 +525,21 @@ internal static class SendPreparationRecoveryTests
             catch (Exception error) { failed++; Console.WriteLine("FAIL " + name + ": " + error); }
         };
         Application.EnableVisualStyles();
+        run("普通文本断网、转发、引用、取消、重启原号与顺序", () => TextRecovery(args[0]));
+        run("普通文本关开关与撤信再配对停止", () => TextStops(args[0]));
+        run("哈希阻塞期间普通文本自动和手动重发", () => TextDuringHash(args[0]));
         run("离线切网自动恢复、更新地址、真实传文件及明暗等待状态", () => Recovery(args[0]));
         run("手动取消不恢复", () => Cancel(args[0]));
         run("取消等待首批后继续同一联系人下一批", () => CancelHead(args[0]));
         run("取消发送等待写盘时界面仍响应", () => CancelWithoutBlockingUi(args[0]));
+        run("整条消息模态取消后跨线程收尾", () => CancelWithoutBlockingUi(args[0], true));
+        run("剪贴板同步模态确认后异步核验失败回到界面", () => ClipboardConfirmation(args[0]));
         run("准备过程中切网不重复提交", () => InFlight(args[0]));
         run("关闭自动重试及撤信不恢复", () => StopRecovery(args[0]));
         run("自动重试开关连续切换、真实上线恢复及关闭后手动发送", () => ToggleRecovery(args[0]));
         run("静默身份核验不重新配对", () => NoRePair(args[0]));
         run("选中已完成或出站附件仍可批量继续暂停及明暗布局", () => BatchMenus(args[0]));
         Console.WriteLine("RESULT passed=" + (executed - failed) + " failed=" + failed);
-        return failed == 0 ? 0 : 1;
+        return executed > 0 && failed == 0 ? 0 : 1;
     }
 }

@@ -303,7 +303,8 @@ namespace FeiqLight
                     while(!item.Delivered&&!item.Canceled&&!disposed&&clock.Elapsed<waitUntil)Thread.Sleep(50);
                     if(item.Delivered||item.Canceled)return;
                 }
-                if(!disposed&&!item.Delivered&&!item.Canceled)Report("加密发送未完成："+baseErr.Message);
+                if (!disposed && !item.Delivered && !item.Canceled && item.Record.TextRecipient == null)
+                    Report("加密发送未完成：" + baseErr.Message);
             }
             finally {
                 if(connection!=null)ReleaseConnection(connection);

@@ -69,7 +69,8 @@ public class CollaborationTest {
         }
         try(ChatStore store=new ChatStore(context)){
             LanNode.Message original=store.findMessage("peer",7,false);assertEquals("旧消息",original.text);assertEquals(0,original.replyPacket);
-            assertEquals(11,store.getReadableDatabase().getVersion());
+            assertEquals(12,store.getReadableDatabase().getVersion());
+            assertNull(original.textRecipient);
             store.getWritableDatabase().execSQL("UPDATE messages SET reply_packet=7,reply_outgoing=1,reply_sender='我',reply_preview='原摘要' WHERE packet=7");
             store.incomingCancellation("peer:8:0");
         }

@@ -215,12 +215,86 @@ public final class SendPreparationRecoveryTest {
             SendPreparationQueue.Preparation first = f.service.preparing(f.target.id()).get(0);
             first.attempts = 4;
             f.service.busy.set(false);
-            assertFalse(f.service.preparations.startNext());
+            assertTrue(f.service.preparations.startNext());
             assertEquals("等待再次上线重试", first.state);
+            waitFor(f.service, () -> f.inbox.size() == 1 && f.service.preparing(f.target.id()).size() == 1);
             f.service.cancelPreparation(first.id);
             waitFor(f.service, () -> f.inbox.size() == 1 && f.service.preparing(f.target.id()).isEmpty());
             assertEquals(1, f.inbox.size());
             assertTrue(f.errors.isEmpty());
+        }
+    }
+
+    @Test public void queuedTextSurvivesSwitchPreservesReplyAndForwardsOnce() throws Exception {
+        try (Fixture f = new Fixture()) {
+            LanNode.Message reply = new LanNode.Message();
+            reply.number = 71;
+            reply.text = "引用 <original>";
+            f.service.setReply(f.target.id(), reply);
+            java.util.concurrent.atomic.AtomicInteger done = new java.util.concurrent.atomic.AtomicInteger();
+            f.service.send(f.target, "第一条 😀", ok -> { if (ok) done.incrementAndGet(); });
+            LanNode.Message forward = new LanNode.Message();
+            forward.text = "转发二";
+            f.service.forward(f.target, forward, f.target, ok -> { if (ok) done.incrementAndGet(); });
+            waitFor(f.service, () -> done.get() == 2);
+            List<LanNode.Message> rows;
+            try (ChatStore reader = new ChatStore(f.service)) { rows = reader.history(f.target.id()); }
+            assertEquals(2, rows.size());
+            assertEquals(LanNode.Message.WAITING_TEXT, rows.get(0).state);
+            assertEquals(0, f.local.pendingMessageCount());
+            f.switchNetwork();
+            f.online();
+            waitFor(f.service, () -> f.inbox.size() == 2 && f.service.store.history(f.target.id()).stream()
+                    .allMatch(message -> "已送达".equals(message.state)));
+            assertEquals(rows.get(0).number, f.inbox.element().number);
+            assertEquals(71, f.inbox.remove().replyPacket);
+            assertEquals(rows.get(1).number, f.inbox.remove().number);
+            assertEquals(2, f.service.store.history(f.target.id()).size());
+        }
+    }
+
+    @Test public void textIsDeliveredWhileBothFileWorkersAreOccupied() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.online();
+            CountDownLatch started = new CountDownLatch(2), release = new CountDownLatch(1);
+            Runnable busy = () -> {
+                started.countDown();
+                try { assertTrue(release.await(15, TimeUnit.SECONDS)); }
+                catch (InterruptedException error) { throw new AssertionError(error); }
+            };
+            Future<?> preparing = f.service.transferWorker.submit(busy);
+            Future<?> retrying = f.service.retries.submit(busy);
+            try {
+                assertTrue(started.await(3, TimeUnit.SECONDS));
+                f.service.send(f.target, "文件处理期间发送文本", ignored -> {});
+                waitFor(f.service, () -> !f.inbox.isEmpty());
+                assertEquals("文件处理期间发送文本", f.inbox.remove().text);
+            } finally { release.countDown(); }
+            preparing.get();
+            retrying.get();
+        }
+    }
+
+    @Test public void queuedTextStopsOnCancelToggleAndRevocation() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.service.receiveSettingsChanged();
+            for (String state : Arrays.asList("已取消发送", LanNode.Message.STOPPED_TEXT, "设备信任已撤销，已停止发送")) {
+                f.service.send(f.target, state, ignored -> {});
+                waitFor(f.service, () -> f.service.store.history(f.target.id()).stream().anyMatch(m -> state.equals(m.text)));
+                LanNode.Message message = f.service.store.history(f.target.id()).stream()
+                        .filter(m -> state.equals(m.text)).findFirst().get();
+                if (state.equals("已取消发送")) f.service.cancelOutgoing(f.target.id(), message, ignored -> {});
+                else if (state.equals(LanNode.Message.STOPPED_TEXT)) {
+                    f.service.storage.settings().edit().putBoolean(ReceivedStorage.AUTO_RETRY, false).commit();
+                    f.service.receiveSettingsChanged();
+                } else f.service.forgetSecurity(f.target);
+                waitFor(f.service, () -> state.equals(f.service.store.findMessage(f.target.id(), message.number, true).state));
+                f.service.storage.settings().edit().putBoolean(ReceivedStorage.AUTO_RETRY, true).commit();
+                f.service.receiveSettingsChanged();
+            }
+            f.local.security().ensureTrusted(f.target.deviceId, f.target.fingerprint, f.target.name);
+            f.online();
+            assertNull(f.inbox.poll(250, TimeUnit.MILLISECONDS));
         }
     }
 

@@ -34,7 +34,7 @@ final class ChatStore extends SQLiteOpenHelper {
         String displayName() { return baseDisplayName()+nameSuffix(); }
     }
     private static String displayBase(String name,String note) {return note==null||note.trim().isEmpty()?(name==null?"":name):note;}
-    ChatStore(Context context) { super(context,"chat.db",null,11); }
+    ChatStore(Context context) { super(context,"chat.db",null,12); }
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE peers (id TEXT PRIMARY KEY, endpoint TEXT, login TEXT, host TEXT, name TEXT, grp TEXT, preview TEXT DEFAULT '', time INTEGER DEFAULT 0, unread INTEGER DEFAULT 0, utf8 INTEGER DEFAULT 0, note TEXT DEFAULT '', pinned INTEGER DEFAULT 0, hidden INTEGER DEFAULT 0, conversation_number INTEGER NOT NULL DEFAULT 0)");
         db.execSQL("CREATE TABLE messages (id INTEGER PRIMARY KEY, peer TEXT, packet INTEGER, outgoing INTEGER, time INTEGER, text TEXT, state TEXT, files TEXT, local_files TEXT DEFAULT '[]', UNIQUE(peer,packet,outgoing))");
@@ -47,6 +47,7 @@ final class ChatStore extends SQLiteOpenHelper {
         createReplies(db);
         createCancellations(db);
         createDeletedAttachments(db);
+        db.execSQL("ALTER TABLE messages ADD COLUMN text_recipient TEXT");
     }
     @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion) {
         if(oldVersion<2) db.execSQL("ALTER TABLE peers ADD COLUMN utf8 INTEGER DEFAULT 0");
@@ -60,6 +61,7 @@ final class ChatStore extends SQLiteOpenHelper {
         if(oldVersion<9 && newVersion>=9)createTransfers(db);
         if(oldVersion<10&&newVersion>=10){createReplies(db);createCancellations(db);}
         if(oldVersion<11&&newVersion>=11)createDeletedAttachments(db);
+        if (oldVersion < 12 && newVersion >= 12) db.execSQL("ALTER TABLE messages ADD COLUMN text_recipient TEXT");
         if(oldVersion<7 && newVersion>=7) db.execSQL("CREATE TABLE deleted_messages(peer TEXT NOT NULL, packet INTEGER NOT NULL, outgoing INTEGER NOT NULL, PRIMARY KEY(peer,packet,outgoing))");
     }
     private static void createTransfers(SQLiteDatabase db){db.execSQL("CREATE TABLE transfer_states(task TEXT PRIMARY KEY, peer TEXT NOT NULL, packet INTEGER NOT NULL, percent INTEGER NOT NULL, state TEXT NOT NULL, time INTEGER NOT NULL)");}
@@ -124,6 +126,7 @@ final class ChatStore extends SQLiteOpenHelper {
             peer(p); ContentValues v=new ContentValues(); v.put("peer",p.id()); v.put("packet",m.number); v.put("outgoing",m.outgoing?1:0);
             v.put("time",m.time); v.put("text",m.text); v.put("state",m.state); v.put("files",Protocol.files(m.files));
             v.put("local_files",new org.json.JSONArray(m.localPaths).toString());
+            v.put("text_recipient", m.textRecipient);
             v.put("reply_packet",m.replyPacket);v.put("reply_outgoing",m.replyOutgoing?1:0);v.put("reply_sender",m.replySender);v.put("reply_preview",m.replyPreview);
             // REPLACE 会删除旧行再分配 id，导致同毫秒消息在 ACK 后换序；原位更新保持排序稳定。
             String[] key={p.id(),Long.toString(m.number),m.outgoing?"1":"0"}; boolean inserted;
@@ -133,7 +136,12 @@ final class ChatStore extends SQLiteOpenHelper {
                 contentChanged=inserted||update&&(existing.getLong(2)!=m.time||!java.util.Objects.equals(existing.getString(3),m.text)||!java.util.Objects.equals(existing.getString(4),Protocol.files(m.files))
                     ||existing.getLong(5)!=m.replyPacket||(existing.getInt(6)!=0)!=m.replyOutgoing||!java.util.Objects.equals(existing.getString(7),m.replySender)||!java.util.Objects.equals(existing.getString(8),m.replyPreview));
                 // 网络线程传来的是状态快照；取消落库后，旧失败或 ACK 快照不能覆盖这个本机终态。
-                if(!inserted&&m.outgoing&&"已取消发送".equals(existing.getString(1)))v.put("state","已取消发送");
+                if (!inserted && m.outgoing) {
+                    String prior = existing.getString(1);
+                    if ("已取消发送".equals(prior) || m.textRecipient != null &&
+                            (LanNode.Message.STOPPED_TEXT.equals(prior) || "设备信任已撤销，已停止发送".equals(prior)
+                                    || "已送达".equals(prior))) v.put("state", prior);
+                }
             }
             // 已清空的消息不能被迟到的 ACK / 文件状态回调复活。
             if(inserted && update) { db.setTransactionSuccessful(); return false; }
@@ -233,7 +241,8 @@ final class ChatStore extends SQLiteOpenHelper {
         for(Conversation item:result)item.duplicateName=counts.get(item.baseDisplayName().trim().toLowerCase(Locale.ROOT))>1;
         return result;
     }
-    private static final String MESSAGE_COLUMNS="packet,outgoing,time,text,state,files,local_files,id,reply_packet,reply_outgoing,reply_sender,reply_preview";
+    private static final String MESSAGE_COLUMNS = "packet,outgoing,time,text,state,files,local_files,id,"
+            + "reply_packet,reply_outgoing,reply_sender,reply_preview,text_recipient";
     static final int HISTORY_PAGE_SIZE=100;
     static final class HistoryIndex {
         final long lastId,sourceCount;
@@ -253,6 +262,7 @@ final class ChatStore extends SQLiteOpenHelper {
         message.number=cursor.getLong(0);message.outgoing=cursor.getInt(1)!=0;message.time=cursor.getLong(2);
         message.text=cursor.getString(3);message.state=cursor.getString(4);message.files=Protocol.parseStoredFiles(cursor.getString(5));
         message.replyPacket=cursor.getLong(8);message.replyOutgoing=cursor.getInt(9)!=0;message.replySender=cursor.getString(10);message.replyPreview=cursor.getString(11);
+        message.textRecipient = cursor.getString(12);
         if(message.outgoing)try {
             org.json.JSONArray paths=new org.json.JSONArray(cursor.getString(6));
             for(int index=0;index<paths.length();index++)message.localPaths.add(paths.getString(index));
@@ -279,7 +289,8 @@ final class ChatStore extends SQLiteOpenHelper {
         Map<String,TransferState> states=new HashMap<>();for(TransferState state:transfers())states.put(state.key,state);
         try(Cursor cursor=getReadableDatabase().rawQuery("SELECT "+MESSAGE_COLUMNS+",peer FROM messages WHERE files<>'' ORDER BY time DESC,id DESC",null)) {
             while(cursor.moveToNext()){
-                LanNode.Message message=messageAt(cursor);String peer=cursor.getString(12);
+                LanNode.Message message = messageAt(cursor);
+                String peer = cursor.getString(cursor.getColumnIndexOrThrow("peer"));
                 for(Protocol.Attachment file:message.files){FileTask task=new FileTask(peer,message,file);task.savedProgress=states.get(peer+"/"+message.number+"/"+file.id+"/"+message.outgoing);rows.add(task);}
             }
         }
@@ -322,13 +333,31 @@ final class ChatStore extends SQLiteOpenHelper {
     List<LanNode.Message> unconfirmedOutgoingMessages(String peer,int limit,java.util.function.Predicate<LanNode.Message> eligible,boolean recoverLegacyIdentityFailure) {
         List<LanNode.Message> messages=new ArrayList<>();
         // 额度约束可执行任务，不能让已耗尽重试次数的旧记录占满首批并堵住后续消息。
-        String legacy=recoverLegacyIdentityFailure?",'身份核对未通过，未确认送达'":"";
-        try(Cursor cursor=getReadableDatabase().rawQuery("SELECT "+MESSAGE_COLUMNS+" FROM messages WHERE peer=? AND outgoing=1 AND state IN ('网络已切换，未确认送达','上次退出，未确认送达','已退出，未确认送达','已断开，未确认送达','未确认送达，请检查网络后重发','发送失败'"+legacy+") ORDER BY time,id",new String[]{peer})) {
+        String legacy = recoverLegacyIdentityFailure ? ",'身份核对未通过，未确认送达'" : "";
+        String sql = "SELECT " + MESSAGE_COLUMNS + " FROM messages WHERE peer=? AND outgoing=1 AND state IN ("
+                + RETRY_STATES + legacy + ") ORDER BY time,id";
+        try (Cursor cursor = getReadableDatabase().rawQuery(sql, new String[]{peer})) {
             while(messages.size()<limit&&cursor.moveToNext()){
                 LanNode.Message message=messageAt(cursor);if(eligible.test(message))messages.add(message);
             }
         }
         return messages;
+    }
+    private static final String RETRY_STATES = "'" + LanNode.Message.WAITING_TEXT + "','网络已切换，未确认送达',"
+            + "'上次退出，未确认送达','已退出，未确认送达','已断开，未确认送达','未确认送达，请检查网络后重发','发送失败'";
+
+    void stopWaitingTexts(String peer, String state) {
+        String sql = "UPDATE messages SET state=? WHERE outgoing=1 AND text_recipient IS NOT NULL "
+                + "AND state IN ('等待确认'," + RETRY_STATES + ")";
+        if (peer == null) getWritableDatabase().execSQL(sql, new Object[]{state});
+        else getWritableDatabase().execSQL(sql + " AND peer=?", new Object[]{state, peer});
+    }
+
+    boolean changeTextState(String peer, long packet, String prior, String state) {
+        ContentValues values = new ContentValues();
+        values.put("state", state);
+        return getWritableDatabase().update("messages", values, "peer=? AND packet=? AND outgoing=1 AND state=?",
+                new String[]{peer, Long.toString(packet), prior}) == 1;
     }
     List<LanNode.Message> historyAround(String peer,LanNode.Message target) {
         SQLiteDatabase database=getReadableDatabase();long time,rowId;
@@ -420,7 +449,8 @@ final class ChatStore extends SQLiteOpenHelper {
             while(current.getAsBoolean()&&cursor.moveToNext()) {
                 LanNode.Message message=messageAt(cursor);
                 if(!contains(message.text,query)&&message.files.stream().noneMatch(file->contains(file.name,query)))continue;
-                String peer=cursor.getString(12);GlobalMatch group=groups.get(peer);
+                String peer = cursor.getString(cursor.getColumnIndexOrThrow("peer"));
+                GlobalMatch group = groups.get(peer);
                 if(group==null){if(groups.size()>=100)continue;group=new GlobalMatch(peer,message);groups.put(peer,group);}
                 group.count++;
             }

@@ -27,6 +27,10 @@ final class GuestTransfer implements AutoCloseable {
         RandomAccessFile output;long flushed,touched;
         Upload(String name,long size,File directory,String relative){this.name=name;this.size=size;this.relative=relative;id=SharedFiles.random(32);target=new File(directory,id);partial=new File(directory,".fq-guest-"+id+".part");}
     }
+    private static String uploadStatus(Upload upload) throws org.json.JSONException {
+        return new JSONObject().put("id", upload.id).put("offset", upload.offset).put("complete", upload.saved)
+                .put("saving", upload.saving).put("warning", upload.warning).toString();
+    }
     static final class TextEntry {
         final int sequence;
         final String text;
@@ -176,13 +180,32 @@ final class GuestTransfer implements AutoCloseable {
             if(requestId!=null&&!(requestId instanceof String)||relativePath!=null&&!(relativePath instanceof String))throw new ToolsHttp.Failure(400,"上传标识或目录结构无效");
             String key=(String)requestId,relative=(String)relativePath;
             if(key!=null&&!key.matches("[a-f0-9]{32}")||relative!=null&&(!Protocol.safeRelativePath(relative)||!relative.substring(relative.lastIndexOf('/')+1).equals(name)))throw new ToolsHttp.Failure(400,"上传标识或目录结构无效");
-            synchronized(this){check();
-                upload=key==null?null:requests.get(key);
-                if(upload!=null){if(upload.canceled)throw new ToolsHttp.Failure(410,"上传已取消","taskCanceled");if(!upload.name.equals(name)||upload.size!=size||!Objects.equals(upload.relative,relative))throw new ToolsHttp.Failure(409,"上传标识已用于其他文件");response.json(new JSONObject().put("id",upload.id).put("offset",0).toString(),"");return;}
-                if(uploads.size()>=UPLOAD_TASK_LIMIT)throw new ToolsHttp.Failure(409,"本次上传任务过多，请重新开启临时传输");
-                if(activeUploads>=UPLOAD_FILE_LIMIT||size>UPLOAD_QUOTA-reserved)throw new ToolsHttp.Failure(409,"本次接收已达 1000 个文件或 100 GiB 上限，请重新开启");
-                LanNode.requireSpace(directory,size);upload=new Upload(name,size,directory,relative);Files.createFile(upload.partial.toPath());uploads.put(upload.id,upload);if(key!=null)requests.put(key,upload);reserved+=size;activeUploads++;}
-            response.json(new JSONObject().put("id",upload.id).put("offset",0).toString(),"");return;
+            synchronized (this) {
+                check();
+                upload = key == null ? null : requests.get(key);
+                if (upload == null) {
+                    if (uploads.size() >= UPLOAD_TASK_LIMIT) throw new ToolsHttp.Failure(409, "本次上传任务过多，请重新开启临时传输");
+                    if (activeUploads >= UPLOAD_FILE_LIMIT || size > UPLOAD_QUOTA - reserved)
+                        throw new ToolsHttp.Failure(409, "本次接收已达 1000 个文件或 100 GiB 上限，请重新开启");
+                    LanNode.requireSpace(directory, size);
+                    upload = new Upload(name, size, directory, relative);
+                    Files.createFile(upload.partial.toPath());
+                    uploads.put(upload.id, upload);
+                    if (key != null) requests.put(key, upload);
+                    reserved += size;
+                    activeUploads++;
+                }
+            }
+            String status;
+            synchronized (upload) {
+                check();
+                if (upload.canceled) throw new ToolsHttp.Failure(410, "上传已取消", "taskCanceled");
+                if (!upload.name.equals(name) || upload.size != size || !Objects.equals(upload.relative, relative))
+                    throw new ToolsHttp.Failure(409, "上传标识已用于其他文件");
+                status = uploadStatus(upload);
+            }
+            response.json(status, "");
+            return;
         }
         String cancelKey=request.parameter("requestId");boolean cancelRequest=request.method.equals("POST")&&request.path.equals("/api/cancel")&&!cancelKey.isEmpty();
         if(cancelRequest&&!cancelKey.matches("[a-f0-9]{32}"))throw new ToolsHttp.Failure(400,"上传标识无效");
@@ -193,7 +216,10 @@ final class GuestTransfer implements AutoCloseable {
         if(request.method.equals("POST")&&request.path.equals("/api/finish")){finishUpload(upload,response);return;}
         synchronized(upload) {
             check();if(upload.canceled){if(cancelRequest){response.json("{\"ok\":true}","");return;}throw new ToolsHttp.Failure(410,"上传已取消","taskCanceled");}
-            if(request.method.equals("GET")&&request.path.equals("/api/upload-status")){response.json(new JSONObject().put("offset",upload.offset).put("complete",upload.saved).put("saving",upload.saving).put("warning",upload.warning).toString(),"");return;}
+            if (request.method.equals("GET") && request.path.equals("/api/upload-status")) {
+                response.json(uploadStatus(upload), "");
+                return;
+            }
             if(request.method.equals("POST")&&request.path.equals("/api/cancel")){
                 if(upload.saved||upload.moved||upload.saving)throw new ToolsHttp.Failure(409,"文件已完整上传，正在保存");
                 closeUpload(upload,false);

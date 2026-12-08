@@ -97,15 +97,11 @@ final class SendPreparationQueue {
 
     boolean startNext() {
         if (service.stopped || service.disconnecting || service.busy.get()) return false;
-        Set<String> blocked = new HashSet<>();
-        for (int remaining = queued.size(); remaining > 0; remaining--) {
-            ChatService.QueuedTransfer next = queued.removeFirst();
+        for (Iterator<ChatService.QueuedTransfer> it = queued.iterator(); it.hasNext();) {
+            ChatService.QueuedTransfer next = it.next();
             Preparation item = next.preparation;
-            if (item != null && (blocked.contains(item.peer) || !recovery.ready(item))) {
-                blocked.add(item.peer);
-                queued.addLast(next);
-                continue;
-            }
+            if (item != null && !recovery.ready(item)) continue;
+            it.remove();
             next.start.run();
             return true;
         }

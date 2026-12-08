@@ -55,7 +55,10 @@ if ($previous) {
 } else { Write-Warning '未找到 dist 中的旧 EXE，本次无法验证跨版本配置保留。' }
 if ($Test) {
     New-Item -ItemType Directory -Force -Path $testOut | Out-Null
-    & $compiler @common '/r:System.IO.Compression.dll' '/target:exe' '/main:FeiqLight.Tests.SelfTests' "/win32manifest:$root\src\app.manifest" "/out:$testOut\FeiqLight.Tests.exe" @sources "$root\tests\SelfTests.cs" "$root\tests\UiSmokeTests.cs" "$root\tests\ProtocolVectorTests.cs" "$root\tests\TlsFilePeer.cs" "$root\tests\StoreZipTests.cs"
+    $tests = @('SelfTests.cs','UiSmokeTests.cs','UiSmokeTests.SettingsTabs.cs','ProtocolVectorTests.cs',
+        'TlsFilePeer.cs','StoreZipTests.cs') | ForEach-Object { Join-Path "$root/tests" $_ }
+    & $compiler @common '/r:System.IO.Compression.dll' '/target:exe' '/main:FeiqLight.Tests.SelfTests' `
+        "/win32manifest:$root\src\app.manifest" "/out:$testOut\FeiqLight.Tests.exe" @sources @tests
     if ($LASTEXITCODE -ne 0) { throw '测试编译失败' }
     $previousTestDataRoot=$env:FEIQ_TEST_DATA_ROOT
     try {

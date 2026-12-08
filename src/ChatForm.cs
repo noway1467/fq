@@ -107,7 +107,7 @@ namespace FeiqLight
             head.Paint += delegate(object sender, PaintEventArgs e) { using (Pen line = new Pen(Theme.Line)) e.Graphics.DrawLine(line, 0, head.Height - 1, head.Width, head.Height - 1); };
             middle = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty, BackColor = Theme.Wallpaper };
             history.RetryRequested += RetryMessage;
-            history.CanCancelSend = record => record != null && record.Outgoing && network.CanCancelOutgoing(peer.Id, record.Packet);
+            history.CanCancelSend = record => record != null && record.Outgoing && CanCancelSend(record);
             history.CancelSendRequested += CancelSendMessage;
             history.CanCancelFile=(record,id)=>record.Outgoing&&network.CanCancelOutgoingFile(peer.Id,record.Packet,id);
             history.CancelFileRequested+=(record,id)=>main.CancelTransfer(record,id);
@@ -397,14 +397,14 @@ namespace FeiqLight
         private async void RejectFilesFromMenu(ChatRecord record,int? fileId=null)
         {
             if (rejectingFiles || !CanRejectFiles(record,fileId)) return;
-            if (!InvokeRequired && !(SynchronizationContext.Current is WindowsFormsSynchronizationContext)) SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+            EnsureChatContext();
             rejectingFiles = true;
             try
             {
                 string detail=fileId.HasValue?record.Transfers.First(file=>file.Id==fileId.Value).Name+"\n将拒绝此文件并清理它的接收断点，同批其他文件和聊天记录保留。":"将拒绝这条消息中尚未保存的附件，并清理接收断点；已保存文件和聊天记录保留。";
                 using (var confirm = new ConfirmDialog(fileId.HasValue?"拒绝此文件？":"拒绝这批文件？", detail, "拒绝", true))
                     if (confirm.ShowDialog(main) != DialogResult.OK) return;
-                if (!(SynchronizationContext.Current is WindowsFormsSynchronizationContext)) SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+                EnsureChatContext();
                 await RejectTransfer(main.CurrentTransferRecord(record),fileId);
             }
             catch (Exception error) { if (IsDisposed || Disposing) main.FileReceiveStatus("拒绝文件未完成：" + error.Message); else Error("拒绝文件未完成", error.Message); }
@@ -435,7 +435,7 @@ namespace FeiqLight
             if(item==null){item=new ReceivedFile{Packet=record.Packet,Record=record,File=new Attachment{Id=state.Id,Name=state.Name,Size=state.Size,Modified=state.Modified,Sha256=state.Sha256,RelativePath=state.RelativePath}};AddReceived(item);}
             if(item.Rejected||item.CancelRequested)return;
             item.AutomaticPending=false;item.CancelRequested=true;
-            if(!main.InvokeRequired&&SynchronizationContext.Current==null)SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+            EnsureChatContext();
             try
             {
                 if(TaskReceiving(record.Packet,fileId))
@@ -465,7 +465,7 @@ namespace FeiqLight
             ReceivedFile[] pending=files.Items.Cast<ReceivedFile>().Where(f=>f.Packet==record.Packet&&(!fileId.HasValue||f.File.Id==fileId.Value)).ToArray();
             record=main.CurrentTransferRecord(pending.Select(f=>f.Record).FirstOrDefault()??record);
             foreach(ReceivedFile item in pending){item.Record=record;item.AutomaticPending=false;item.Rejected=true;}
-            if(!main.InvokeRequired&&SynchronizationContext.Current==null)SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+            EnsureChatContext();
             Task[] finishedReceives=pending.Where(item=>item.Cancellation!=null).Select(item=>item.Finished.Task).ToArray();
             foreach(ReceivedFile item in pending)if(item.Cancellation!=null){item.PauseRequested=false;item.Cancellation.Cancel();main.Receives.CancelWaiting(ReceiveCoordinator.Key(peer.Id,item.Packet,item.File.Id));}
             await Task.WhenAll(finishedReceives);
@@ -678,33 +678,10 @@ namespace FeiqLight
                 chatMenu.Opening += delegate { pin.Text = peer.Pinned ? "取消置顶" : "置顶会话"; };
                 chatMenu.Items.Add(new ToolStripSeparator());
                 chatMenu.Items.Add("发送文件", null, SelectFiles);
-                var sync=new ToolStripMenuItem("剪贴板同步"){AccessibleName="剪贴板同步",Tag="switch"};
-                bool syncBusy=false;
-                sync.Click+=async delegate {
-                    if(syncBusy)return;
-                    if(network.ClipboardSyncEnabled(peer)) {
-                        try {main.SetClipboardSync(peer,false);sync.Checked=network.ClipboardSyncEnabled(peer);}
-                        catch(Exception error){Error("剪贴板同步未更改",error.Message);}
-                        return;
-                    }
-                    bool trusted=network.Security!=null&&network.Security.IsTrusted(peer.DeviceId,peer.Fingerprint);
-                    string detail=trusted?"信任「"+peer.DisplayName+"」并开启剪贴板同步？开启后允许与该设备双向同步文字和图片，不写入聊天记录。":"确认信任「"+peer.DisplayName+"」并开启剪贴板同步？将先核对设备配对身份，开启后允许双向同步文字和图片，不写入聊天记录。";
-                    using(ConfirmDialog confirm=new ConfirmDialog("开启剪贴板同步",detail,"确认信任",false))
-                        if(confirm.ShowDialog(this)!=DialogResult.OK)return;
-                    syncBusy=true;
-                    try {
-                        int epoch=network.TransportEpoch;
-                        if(network.Security!=null&&!network.Security.IsTrusted(peer.DeviceId,peer.Fingerprint)) {
-                            await Task.Run(()=>network.VerifyPeer(peer));
-                            if(IsDisposed||epoch!=network.TransportEpoch)return;
-                        }
-                        main.SetClipboardSync(peer,true);sync.Checked=network.ClipboardSyncEnabled(peer);
-                    }
-                    catch(Exception error){if(!IsDisposed)Error("剪贴板同步未更改",error.Message);}
-                    finally{syncBusy=false;}
-                };
+                var sync = new ToolStripMenuItem("剪贴板同步") { AccessibleName = "剪贴板同步", Tag = "switch" };
+                sync.Click += async delegate { await ToggleClipboardSync(sync); };
                 chatMenu.Items.Add(sync);
-                chatMenu.Opening+=delegate {sync.Checked=network.ClipboardSyncEnabled(peer);};
+                chatMenu.Opening += delegate { sync.Checked = network.ClipboardSyncEnabled(peer); };
                 chatMenu.Items.Add("发送文件夹…",null,delegate {using(FolderBrowserDialog dialog=new FolderBrowserDialog{Description="选择发送的文件夹，保留内部目录结构"})if(dialog.ShowDialog(this)==DialogResult.OK)QueueFiles(new[]{dialog.SelectedPath});});
                 chatMenu.Items.Add("浏览共享文件…", null, delegate { main.OpenShared(peer); });
                 chatMenu.Items.Add("控制 Android 手机…", null, delegate { main.OpenPhone(peer); });
@@ -741,7 +718,7 @@ namespace FeiqLight
         {
             if(target.PeerId!=peer.Id)return;
             int request=++locationVersion;
-            if(!InvokeRequired&&SynchronizationContext.Current==null)SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+            EnsureChatContext();
             try
             {
                 bool found;

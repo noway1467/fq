@@ -479,11 +479,15 @@ namespace FeiqLight
                 ReceiveAutomatically();
                 if (next.AutoRetryTransfers && !previous.AutoRetryTransfers)
                 {
+                    // 上次关闭开关后立即退出时，补齐尚未写回的停止状态再扫描。
+                    StopWaitingTexts(network.Peers.Select(p => p.Id).Concat(chats.Keys), ChatRecord.StoppedText);
                     networkRecoveryEpoch++;
                     TriggerAutoRetry();
                 }
                 else if (previous.AutoRetryTransfers && !next.AutoRetryTransfers)
                 {
+                    networkRecoveryEpoch++;
+                    StopWaitingTexts(network.Peers.Select(p => p.Id).Concat(chats.Keys), ChatRecord.StoppedText);
                     foreach (ChatForm chat in chats.Values.ToArray()) chat.ResumeSendPreparations();
                 }
             }
@@ -546,6 +550,7 @@ namespace FeiqLight
 
         internal void RevokeDeviceTrust(Peer peer)
         {
+            StopWaitingTexts(new[] { peer.Id }, "设备信任已撤销，已停止发送");
             string revoked = network.ForgetSecurity(peer);
             if (revoked != null && (toolsWindow == null || toolsWindow.IsDisposed))
             {

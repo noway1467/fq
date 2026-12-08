@@ -346,9 +346,13 @@ namespace FeiqLight.Tests
                     int confirms = 0; server.ConfirmRemote = address => { confirms++; return true; }; server.AllowRemote();
                     Reply login = Request(server.Port, "/api/login", "", "{\"mode\":\"remote\",\"code\":\"" + server.RemoteCode + "\"}"); Assert(login.Code == 200, "首次远控");
                     string pair = PairCookie(login), session = "fq_remote=" + login.Json()["token"];
-                    Assert(Reconnect(server, "remote", pair).Code == 409, "同时两个控制端");
-                    Request(server.Port, "/api/logout", session, "{\"mode\":\"remote\"}", TokenHeader(session));
-                    Assert(Reconnect(server, "remote", pair).Code == 200 && confirms == 2, "重连没有确认");
+                    Reply replacement = Reconnect(server, "remote", pair);
+                    Assert(replacement.Code == 200 && confirms == 2, "原配对接替会话时未重新确认");
+                    string current = "fq_remote=" + replacement.Json()["token"];
+                    Assert(Request(server.Port, "/api/logout", session, "{\"mode\":\"remote\"}", TokenHeader(session)).Code == 401,
+                        "旧会话仍能控制接替会话");
+                    Request(server.Port, "/api/logout", current, "{\"mode\":\"remote\"}", TokenHeader(current));
+                    Assert(Reconnect(server, "remote", pair).Code == 200 && confirms == 3, "重连没有确认");
                     server.StopRemote(); Assert(Reconnect(server, "remote", pair).Code == 403, "重连绕过停止");
                     server.AllowRemote(); server.ConfirmRemote = address => false; Assert(Reconnect(server, "remote", pair).Code == 403, "重连绕过拒绝");
                     server.ForgetPairings(); server.AllowRemote(); Assert(Reconnect(server, "remote", pair).Code == 401, "清除后配对仍有效");
@@ -529,6 +533,35 @@ namespace FeiqLight.Tests
                     Reply both=Request(server.Port,"/api/status",sharePair+"; "+remotePair);
                     Assert(both.Code==200&&(bool)both.Json()["paired"]&&(bool)both.Json()["remotePaired"]&&(bool)both.Json()["trusted"],"远控配对后 remotePaired 与 trusted 应为 true");
                     Assert(Request(server.Port,"/native/paired").Code==204&&Request(server.Port,"/native/unavailable").Code==204,"原生状态通知端点应返回 204");
+                }
+            });
+            run("终端等待桌面检查期间可读取状态并结束会话", () => {
+                using (var entered = new System.Threading.ManualResetEventSlim())
+                using (var release = new System.Threading.ManualResetEventSlim())
+                using (var terminal = new RemoteTerminal(() => { entered.Set(); return release.Wait(5000); }))
+                using (var server = new ToolsService(0, true))
+                {
+                    server.Terminal = terminal;
+                    server.ConfirmRemote = address => true;
+                    server.AllowRemote();
+                    string cookie = Login(server, "remote");
+                    var open = System.Threading.Tasks.Task.Run(() => {
+                        try { return Request(server.Port, "/api/terminal", cookie,
+                            "{\"action\":\"open\"}", TokenHeader(cookie)).Code; }
+                        catch (EndOfStreamException) { return 0; }
+                    });
+                    try
+                    {
+                        Assert(entered.Wait(2000), "终端未进入桌面检查");
+                        var stop = System.Threading.Tasks.Task.Run(() => {
+                            bool active = server.RemoteActive;
+                            server.SuspendRemote();
+                            return active;
+                        });
+                        Assert(stop.Wait(2000) && stop.Result && !server.RemoteActive, "慢终端操作占用公共状态锁");
+                    }
+                    finally { release.Set(); }
+                    Assert(open.Wait(3000) && (open.Result == 0 || open.Result == 401), "旧会话恢复了终端");
                 }
             });
             run("远控快捷键与远程终端：鉴权、中文命令、Ctrl+C中断子进程、重启与会话结束回收", () => {

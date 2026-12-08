@@ -1,6 +1,7 @@
 package org.feiqlight.android;
 
 import android.Manifest;
+import org.feiqlight.android.core.LanNode;
 import android.app.Dialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
@@ -385,6 +386,9 @@ final class SettingsUi {
             a.error("设置未保存，请检查设备存储空间");
             return;
         }
+        if (a.service == null && !nextAutoRetry && Boolean.TRUE.equals(previousSettings.get(ReceivedStorage.AUTO_RETRY))) {
+            try (ChatStore store = new ChatStore(a)) { store.stopWaitingTexts(null, LanNode.Message.STOPPED_TEXT); }
+        }
         if (a.service != null) {
             if (receiveChanged) a.service.receiveSettingsChanged();
             if (profileChanged) a.service.profileSettingsChanged();
@@ -435,6 +439,7 @@ final class SettingsUi {
             box.addView(automatic, new LinearLayout.LayoutParams(-1, -2));
             autoRetry = settingSwitch("断网/重启自动重试收发", a.receivedStorage.autoRetry());
             autoRetry.setContentDescription("自动重试收发");
+            autoRetry.setTooltipText("向已配对设备发送的文字可等待上线，文件继续重试");
             box.addView(autoRetry, new LinearLayout.LayoutParams(-1, -2));
             a.folderLabel = a.text(a.receivedStorage.folderLabel(), 13, a.MUTED);
             a.folderLabel.setPadding(0, a.dp(10), 0, a.dp(10));

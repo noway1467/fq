@@ -7,7 +7,7 @@ using System.Runtime.CompilerServices;
 [assembly: AssemblyDescription("轻量 Windows 局域网聊天工具")]
 [assembly: AssemblyProduct("飞Q")]
 [assembly: AssemblyVersion("0.9.12.0")]
-[assembly: AssemblyFileVersion("0.9.12.0")]
+[assembly: AssemblyFileVersion("0.9.12.1")]
 [assembly: AssemblyInformationalVersion("0.9.12")]
 [assembly: InternalsVisibleTo("FeiqLight.PackageTests")]
 [assembly: ComVisible(false)]

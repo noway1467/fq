@@ -337,7 +337,7 @@ final class ChatMessageListUi {
                 m.outgoing ? a.outgoingColor() : a.SURFACE, a.bubbleShadow(), density,
                 m.outgoing, groupFirst, groupLast));
 
-        boolean retryRow = m.outgoing && (m.state.contains("未确认") || m.state.equals("发送失败"));
+        boolean retryRow = m.canRetry() && !LanNode.Message.WAITING_TEXT.equals(m.state);
         boolean solo = m.replyPacket == 0
                 && m.text.isEmpty()
                 && m.files.size() == 1

@@ -63,6 +63,8 @@ namespace FeiqLight
                     PeerId = record.PeerId,
                     Packet = record.Packet,
                     Outgoing = record.Outgoing,
+                    State = record.State,
+                    TextRecipient = record.TextRecipient,
                     Sender = record.Sender,
                     Text = record.ReplySummary()
                 };
@@ -460,6 +462,15 @@ namespace FeiqLight
                     if (record.State == "等待确认") record.State = "已退出，未确认送达";
                     Append(record);
                 }
+            }
+        }
+
+        internal ChatRecord ActiveTextRecord(ChatRecord fallback)
+        {
+            lock (gate)
+            {
+                ChatRecord active;
+                return activePending.TryGetValue(fallback.PeerId + "/" + fallback.Packet, out active) ? active : fallback;
             }
         }
 
