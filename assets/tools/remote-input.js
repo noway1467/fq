@@ -39,15 +39,13 @@ window.createFeiqInput = host => {
         catch (error) {
           if (host.state().phone && (error.status === 403 || error.status === 409)) {
             if (item.version === host.state().generation) {
-              $('remote-error').textContent = error.message;
-              $('remote-error').hidden = false;
+              host.status(error.message, true);
             }
             continue;
           }
           throw error;
         }
         if (item.version !== host.state().generation || version !== host.state().generation || !host.state().token) return;
-        $('remote-error').hidden = true;
         if (item.version === host.state().generation && item.done) item.done();
       }
     } catch (error) {

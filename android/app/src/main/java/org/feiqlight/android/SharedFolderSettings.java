@@ -25,7 +25,7 @@ final class SharedFolderSettings {
     void acquire(Uri uri,int flags)throws IOException{
         if(uri==null||!DocumentsContract.isTreeUri(uri)||(flags&Intent.FLAG_GRANT_READ_URI_PERMISSION)==0)throw new IOException("请选择有读取授权的文件夹");
         if((flags&Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)==0)throw new IOException("此文件来源不支持保存授权，请选择本地文件夹");
-        try{context.getContentResolver().takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);}
+        try{DocumentGrants.get(context).takePermanent(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);}
         catch(SecurityException e){throw new IOException("文件夹授权未保存，请重新选择",e);}
         requireGrant(uri);
     }

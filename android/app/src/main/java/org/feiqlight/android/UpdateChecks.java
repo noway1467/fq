@@ -86,7 +86,9 @@ final class UpdateChecks {
         if (version.isEmpty() || version.equals(state.getString("notified", ""))) return null;
         try {
             if (UpdateChecker.compare(version, BuildConfig.VERSION_NAME) <= 0) return null;
-            return new UpdateChecker(version, state.getString("page", ""));
+            String page = state.getString("page", "");
+            if (!page.startsWith(UpdateChecker.REPOSITORY + "/releases/tag/")) return null;
+            return new UpdateChecker(version, page);
         } catch (NumberFormatException | ArrayIndexOutOfBoundsException invalid) {
             return null;
         }

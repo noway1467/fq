@@ -1,5 +1,4 @@
 using System;
-using System.Diagnostics;
 using System.IO;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -27,7 +26,7 @@ namespace FeiqLight
                 "发现新版 " + result.Version, "当前版本 " + CurrentVersion, "打开下载页", false))
             {
                 if (confirm.ShowDialog(owner) == DialogResult.OK)
-                    Process.Start(new ProcessStartInfo(result.Page) { UseShellExecute = true });
+                    MessageLinks.Open(owner, result.Page);
             }
         }
 

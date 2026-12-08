@@ -65,6 +65,8 @@ namespace FeiqLight
 
         internal void ResumeSendPreparations()
         {
+            if (!network.Settings.AutoRetryTransfers && preparationRetryTimer != null)
+                preparationRetryTimer.Stop();
             if (!IsDisposed && !Disposing) StartNextSend();
         }
 

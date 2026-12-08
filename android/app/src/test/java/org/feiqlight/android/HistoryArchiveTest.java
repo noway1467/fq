@@ -190,6 +190,67 @@ public class HistoryArchiveTest {
             }
         }finally{service.node=null;sc.destroy();}
     }
+    @Test @ConscryptMode(ConscryptMode.Mode.OFF)
+    public void associationRejectedAfterServiceStopResetsBusyAndCanRetry() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        context.getSharedPreferences("settings", 0).edit()
+                .putBoolean("auto_connect", false).putBoolean("connection_enabled", false).commit();
+        ServiceController<ChatService> sc = Robolectric.buildService(ChatService.class).create();
+        ChatService service = sc.get();
+        Shadows.shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(
+                new ComponentName(service, ChatService.class), service.onBind(new Intent()));
+        LanNode.Listener quiet = new LanNode.Listener() {
+            public void peersChanged() { }
+            public void error(String value) { }
+            public void message(LanNode.Peer peer, LanNode.Message message, boolean update) { }
+        };
+        try (LanNode node = new LanNode(TestPorts.chat(), true, "associate-stop", "host", "本机", "", quiet)) {
+            TlsFilePeer.enable(node);
+            service.node = node;
+            LanNode.Peer old = peer("first"), current = peer("second");
+            current.fingerprint = "a".repeat(64);
+            node.security().ensureTrusted(current.deviceId, current.fingerprint, current.name);
+            service.queue(() -> {
+                service.store.message(old, message(1, "旧会话消息"), false, true);
+                service.store.message(current, message(2, "当前消息"), false, true);
+                service.publish();
+            });
+            waitFor(() -> service.conversations().size() == 2);
+            try (ActivityController<MainActivity> ac = Robolectric.buildActivity(MainActivity.class).setup()) {
+                MainActivity activity = ac.get();
+                waitFor(() -> activity.service == service);
+                ChatStore.Conversation target = service.conversations().stream()
+                        .filter(c -> c.peer.id().equals(current.id())).findFirst().orElseThrow();
+                HistoryStorageUi ui = new HistoryStorageUi(activity);
+                ui.associate(target);
+                waitFor(() -> {
+                    Dialog dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+                    return dialog != null && dialog.isShowing() && views(dialog.getWindow().getDecorView()).stream()
+                            .anyMatch(v -> v.getContentDescription() != null
+                                && v.getContentDescription().toString().startsWith("关联旧会话："));
+                });
+                Dialog picker = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+                views(picker.getWindow().getDecorView()).stream()
+                        .filter(v -> v.getContentDescription() != null
+                            && v.getContentDescription().toString().startsWith("关联旧会话："))
+                        .findFirst().orElseThrow().performClick();
+                service.stopped = true;
+                button(org.robolectric.shadows.ShadowDialog.getLatestDialog(), "关联并合并").performClick();
+                java.lang.reflect.Field busy = HistoryStorageUi.class.getDeclaredField("busy");
+                busy.setAccessible(true);
+                assertFalse("队列拒绝后仍锁住全部历史操作", busy.getBoolean(ui));
+                assertTrue(org.robolectric.shadows.ShadowToast.getTextOfLatestToast().contains("服务已停止"));
+                service.stopped = false;
+                ui.associate(target);
+                waitFor(() -> org.robolectric.shadows.ShadowDialog.getLatestDialog().isShowing());
+                assertTrue(org.robolectric.shadows.ShadowDialog.getLatestDialog().isShowing());
+            }
+        } finally {
+            service.stopped = false;
+            service.node = null;
+            sc.destroy();
+        }
+    }
     @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
     public void avatarSelectionSupportsOneManyAllAndEmptyInBothThemes()throws Exception {
         Context context=RuntimeEnvironment.getApplication();

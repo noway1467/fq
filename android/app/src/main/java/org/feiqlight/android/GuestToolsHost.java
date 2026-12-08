@@ -18,6 +18,10 @@ final class GuestToolsHost {
     private SharedFiles sharedFiles;
     private volatile long guestEpoch;
     private volatile LanNode.Transfer guestPreparation;
+    private DocumentGrants.Lease preparationGrants;
+    private DocumentGrants.Lease selectedGrants;
+    private final List<Uri> selectedGuestFiles = new ArrayList<>();
+    private long selectionRevision;
     private long sharingEpoch;
 
     GuestToolsHost(ChatService service) {
@@ -202,16 +206,44 @@ final class GuestToolsHost {
         return service.guestTransfer;
     }
 
+    List<Uri> guestFiles() { return new ArrayList<>(selectedGuestFiles); }
+
+    void selectGuestFiles(List<Uri> files) throws IOException {
+        DocumentGrants.Lease next = DocumentGrants.get(service).borrow(files);
+        DocumentGrants.Lease previous = selectedGrants;
+        selectedGrants = next;
+        selectedGuestFiles.clear();
+        selectedGuestFiles.addAll(new LinkedHashSet<>(files));
+        selectionRevision++;
+        if (previous != null) previous.close();
+    }
+
+    void clearGuestFiles() {
+        DocumentGrants.Lease previous = selectedGrants;
+        selectedGrants = null;
+        selectedGuestFiles.clear();
+        selectionRevision++;
+        if (previous != null) previous.close();
+    }
+
     void requestStopGuest() {
         GuestTransfer guest = service.guestTransfer;
         if (guest != null) guest.requestStop();
     }
 
     void stopGuest() {
+        stopGuestSession();
+        clearGuestFiles();
+    }
+
+    private void stopGuestSession() {
         guestEpoch++;
         LanNode.Transfer task = guestPreparation;
         guestPreparation = null;
         if (task != null) task.close();
+        DocumentGrants.Lease preparing = preparationGrants;
+        preparationGrants = null;
+        if (preparing != null) preparing.close();
         GuestTransfer previous = service.guestTransfer;
         service.guestTransfer = null;
         if (previous != null) {
@@ -229,14 +261,31 @@ final class GuestToolsHost {
             done.accept(false);
             return;
         }
-        stopGuest();
+        if (guestPreparation != null) {
+            service.showError("正在准备临时传输，请稍候");
+            done.accept(false);
+            return;
+        }
+        final DocumentGrants.Lease grants;
+        try {
+            grants = DocumentGrants.get(service).borrow(files);
+        } catch (IOException error) {
+            service.showError(error.getMessage());
+            done.accept(false);
+            return;
+        }
+        long selection = selectionRevision;
+        stopGuestSession();
         long epoch = guestEpoch;
         LanNetwork route = service.lanNetwork();
         LanNode current = service.node;
         int transport = current.transportEpoch();
         LanNode.Transfer task = new LanNode.Transfer();
         guestPreparation = task;
+        preparationGrants = grants;
+        try {
         service.guestTasks.execute(() -> {
+            boolean transferred = false;
             try {
                 List<LanNode.Source> sources = new ArrayList<>();
                 Map<String, String> relatives = new HashMap<>();
@@ -248,7 +297,7 @@ final class GuestToolsHost {
                                 service, uri, StoreZipWriter.MAX_ENTRIES - sources.size(), task);
                         for (SendFiles.Entry entry : entries) {
                             if (selected.add(entry.uri.toString())) {
-                                sources.add(new DocumentSource(service, entry.uri, uri));
+                                sources.add(new DocumentSource(service, entry.uri, uri, entry.relative, task));
                                 relatives.put(entry.uri.toString(), entry.relative);
                                 if (sources.size() > StoreZipWriter.MAX_ENTRIES) {
                                     throw new IOException("单次最多 " + StoreZipWriter.MAX_ENTRIES + " 个文件");
@@ -256,7 +305,7 @@ final class GuestToolsHost {
                             }
                         }
                     } else if (selected.add(uri.toString())) {
-                        sources.add(new DocumentSource(service, uri));
+                        sources.add(new DocumentSource(service, uri, task));
                     }
                     if (sources.size() > StoreZipWriter.MAX_ENTRIES) {
                         throw new IOException("单次最多 " + StoreZipWriter.MAX_ENTRIES + " 个文件");
@@ -264,6 +313,13 @@ final class GuestToolsHost {
                 }
                 ChatService.checkTransfer(task);
                 GuestTransfer created = service.guestFactory.create(sources, relatives, upload, route, text);
+                created.onClosed(() -> {
+                    grants.close();
+                    service.main.post(() -> {
+                        if (epoch == guestEpoch && selection == selectionRevision) clearGuestFiles();
+                    });
+                });
+                transferred = true;
                 created.received = () -> service.main.post(service::changed);
                 created.warning = service::showError;
                 if (service.stopped
@@ -294,10 +350,23 @@ final class GuestToolsHost {
                 if (!task.isCancelled() && !service.stopped) service.fail(error);
                 service.main.post(() -> done.accept(false));
             } finally {
-                if (guestPreparation == task) guestPreparation = null;
+                if (!transferred) grants.close();
+                service.main.post(() -> {
+                    if (guestPreparation == task) {
+                        guestPreparation = null;
+                        preparationGrants = null;
+                    }
+                });
                 task.close();
             }
         });
+        } catch (java.util.concurrent.RejectedExecutionException stopped) {
+            guestPreparation = null;
+            preparationGrants = null;
+            grants.close();
+            service.showError("临时传输服务已停止，请重新连接");
+            done.accept(false);
+        }
     }
 
     SharedFiles sharedFiles() {

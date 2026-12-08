@@ -68,6 +68,8 @@ final class GuestTransfer implements AutoCloseable {
     private final ToolsHttp http;
     private final ScheduledExecutorService expiry=Executors.newSingleThreadScheduledExecutor(r->{Thread t=new Thread(r,"guest-expiry");t.setDaemon(true);return t;});
     private volatile boolean closed;
+    private boolean cleaned;
+    private Runnable closedCallback;
     private volatile boolean stopping;
     private long reserved;
     private int activeUploads;
@@ -392,14 +394,33 @@ final class GuestTransfer implements AutoCloseable {
     }
     void requestStop(){stopping=true;clearTexts();List<Upload> current;synchronized(this){current=new ArrayList<>(uploads.values());}for(Upload upload:current){LanNode.Transfer task=upload.saveTask;if(task!=null)task.close();}}
     void closeAsync(){Thread cleanup=new Thread(this::close,"feiq-guest-close");cleanup.setDaemon(true);cleanup.start();}
+    void onClosed(Runnable callback) {
+        synchronized (this) {
+            if (!cleaned) {
+                closedCallback = callback;
+                return;
+            }
+        }
+        callback.run();
+    }
     @Override public void close() {
         requestStop();
         List<Upload> pending;InputStream input;CancellationSignal cancellation;
         synchronized(this){if(closed)return;closed=true;pending=new ArrayList<>(uploads.values());input=archiveInput;archiveInput=null;cancellation=archiveCancellation;}
+        try {
         if(cancellation!=null)cancellation.cancel();
         clearTexts();
         http.close();expiry.shutdownNow();
         if(input!=null)try{input.close();}catch(IOException error){cleanupError="打包读取关闭失败："+error.getMessage();}
         for(Upload upload:pending)synchronized(upload){try{closeUpload(upload,false);if(!upload.saved&&!upload.saving)Files.deleteIfExists(upload.partial.toPath());}catch(IOException e){cleanupError="未完成文件清理失败："+e.getMessage();}}
+        } finally {
+            Runnable callback;
+            synchronized (this) {
+                cleaned = true;
+                callback = closedCallback;
+                closedCallback = null;
+            }
+            if (callback != null) callback.run();
+        }
     }
 }

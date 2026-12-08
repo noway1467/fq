@@ -1,6 +1,6 @@
 # 飞Q项目文档
 
-本次整理：2026-12-07，补齐 0.9.11 同版修订的自动检查更新、远控恢复及设置入口。当前版本以 [Windows](../src/AssemblyInfo.cs) / [Android](../android/app/build.gradle) 为准，版本变化见 [变更记录](变更记录.md)；安装包与设备验收状态按实际交付记录核对。
+本次整理：2026-12-08，补齐 0.9.12 的接收、系统选择器、访客配置与授权管理入口。当前版本以 [Windows](../src/AssemblyInfo.cs) / [Android](../android/app/build.gradle) 为准，版本变化见 [变更记录](变更记录.md)；安装包与设备验收状态按实际交付记录核对。
 
 ## 阅读入口
 
@@ -41,6 +41,8 @@
 Windows设置导航与关于：[SettingsDialog.Navigation.cs](../src/SettingsDialog.Navigation.cs)、[SettingsDialog.About.cs](../src/SettingsDialog.About.cs)、[UpdatePrompt.cs](../src/UpdatePrompt.cs)。Android临时发送来源取消：[SendContentAccess.java](../android/app/src/main/java/org/feiqlight/android/SendContentAccess.java)。Android设置／主题交互回归拆至[UiSettingsFlowTest.java](../android/app/src/test/java/org/feiqlight/android/UiSettingsFlowTest.java)，共用夹具在[UiTestSupport.java](../android/app/src/test/java/org/feiqlight/android/UiTestSupport.java)。
 
 Windows 发送取消操作：[MainForm.TransferActions.cs](../src/MainForm.TransferActions.cs)，后台等待撤销持久化，主窗口只负责确认和结果。
+
+Windows 接收队列与状态：[ChatForm.Receive.cs](../src/ChatForm.Receive.cs)。Android 系统选择器回调：[ActivityResultsUi.java](../android/app/src/main/java/org/feiqlight/android/ActivityResultsUi.java)；访客配置页：[GuestConfigurationUi.java](../android/app/src/main/java/org/feiqlight/android/GuestConfigurationUi.java)；SAF 授权所有权与临时引用：[DocumentGrants.java](../android/app/src/main/java/org/feiqlight/android/DocumentGrants.java)。服务设置与退出流程归入原 [ServiceConnectionHost.java](../android/app/src/main/java/org/feiqlight/android/ServiceConnectionHost.java)，状态仍由 ChatService 持有。
 
 未提交文件的等待恢复：[ChatForm.SendRecovery.cs](../src/ChatForm.SendRecovery.cs) 与 [SendPreparationRecovery.java](../android/app/src/main/java/org/feiqlight/android/SendPreparationRecovery.java)；复用原队列和取消状态。Android 剪贴板的认证回连入口为 [LanClipboard.java](../android/app/src/main/java/org/feiqlight/android/core/LanClipboard.java)。
 

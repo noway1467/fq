@@ -381,7 +381,7 @@ public final class FileFeaturesTest {
         for(String id:new ArrayList<>(docs.files.keySet()).subList(500,1200))docs.deleteDocument(id);
         ServiceController<ChatService> controller=Robolectric.buildService(ChatService.class).create();ChatService service=controller.get();
         java.util.concurrent.atomic.AtomicInteger received=new java.util.concurrent.atomic.AtomicInteger();
-        LanNode.Listener quiet=new LanNode.Listener(){public void peersChanged(){}public void error(String text){}public void message(LanNode.Peer peer,LanNode.Message message,boolean update){if(!update)received.addAndGet(message.files.size());}};
+        LanNode.Listener quiet=new LanNode.Listener(){public void peersChanged(){}public void error(String text){}public void message(LanNode.Peer peer,LanNode.Message message,boolean update){if(!update&&!message.outgoing)received.addAndGet(message.files.size());}};
         try(LanNode a=new LanNode(port(),true,"folder-a","host","A","",quiet);LanNode b=new LanNode(port(),true,"folder-b","host","B","",quiet)) {
             TlsFilePeer.enable(a);TlsFilePeer.enable(b);a.start();b.start();a.probe(LanNode.endpoint("127.0.0.1:"+b.port()));service.node=a;
             waitFor(service,()->a.peers().size()==1&&b.peers().size()==1);a.verifyPeer(a.peers().get(0));docs.sizeOnlyQueries.set(0);service.sendFolder(a.peers().get(0),TREE);

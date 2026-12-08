@@ -285,6 +285,8 @@ final class ShizukuClipboard implements AutoCloseable {
                 Bundle content = source.readContent(previousImage);
                 byte[] image = null;
                 imageSource = content == null ? null : content.getString("source");
+                String sourceUri = imageSource == null ? "" : imageSource.split("\\|", 2)[0];
+                android.net.Uri uri = sourceUri.isEmpty() ? null : android.net.Uri.parse(sourceUri);
                 ParcelFileDescriptor descriptor = content == null
                         ? null
                         : Build.VERSION.SDK_INT >= 33
@@ -293,7 +295,7 @@ final class ShizukuClipboard implements AutoCloseable {
                 if (descriptor != null) {
                     try (ParcelFileDescriptor.AutoCloseInputStream input =
                             new ParcelFileDescriptor.AutoCloseInputStream(descriptor)) {
-                        image = ClipboardImage.read(input);
+                        if (!service.clipboardSync.isReceivedImageUri(uri)) image = ClipboardImage.read(input);
                     }
                 }
                 byte[] png = image;
@@ -311,8 +313,7 @@ final class ShizukuClipboard implements AutoCloseable {
                             && revision == service.clipboardSync.revision()) {
                         if (content != null && content.getBoolean("unchanged")) return;
                         lastImageSource = resolvedSource;
-                        String sourceUri = resolvedSource == null ? "" : resolvedSource.split("\\|", 2)[0];
-                        android.net.Uri uri = sourceUri.isEmpty() ? null : android.net.Uri.parse(sourceUri);
+                        if (service.clipboardSync.isReceivedImageUri(uri)) return;
                         long timestamp = content == null ? 0 : content.getLong("timestamp", 0);
                         if (!service.clipboardSync.acceptsSnapshot(timestamp, text, uri)) return;
                         if (problem != null) service.clipboardSync.rejectImage(resolvedSource, problem);

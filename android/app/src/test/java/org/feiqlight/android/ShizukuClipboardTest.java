@@ -220,7 +220,39 @@ public class ShizukuClipboardTest {
         clipboard.setPrimaryClip(ClipData.newPlainText("test","中文 English 😀\n多行"));assertEquals("中文 English 😀\n多行",reader.readText());
         clipboard.setPrimaryClip(ClipData.newPlainText("test","x".repeat(4001)));assertNull(reader.readText());
         clipboard.setPrimaryClip(ClipData.newRawUri("test",android.net.Uri.parse("content://example/test")));assertNull(reader.readText());
+        android.net.Uri received = android.net.Uri.parse("content://" + context.getPackageName() + ".clipboard/received");
+        clipboard.setPrimaryClip(new ClipData("received", new String[]{"image/png"}, new ClipData.Item(received)));
+        Bundle ownImage = reader.readContent(null);
+        assertTrue("不得通过 shell 读取本应用接收图片", ownImage.getBoolean("unchanged"));
+        assertFalse(ownImage.containsKey("image_error"));
+        assertFalse(ownImage.containsKey("image"));
         ShadowBinder.setCallingUid(owner+1);assertThrows(SecurityException.class,reader::readText);assertThrows(SecurityException.class,reader::initializationError);
+    }
+    @Test public void receivedImageErrorFromOldReaderDoesNotClearDeduplication() throws Exception {
+        android.net.Uri received = android.net.Uri.parse("content://" + service.getPackageName() + ".clipboard/received");
+        Reader reader = new Reader() {
+            @Override public Bundle readContent(String previous) {
+                reads++;
+                Bundle content = new Bundle();
+                content.putString("source", received + "|" + System.currentTimeMillis());
+                content.putLong("timestamp", System.currentTimeMillis());
+                content.putString("image_error", "打开只读图片失败（SecurityException）");
+                return content;
+            }
+        };
+        service.shizukuClipboard.setEnabled(true);
+        connect(reader);
+        service.clipboardSync.receivedImage(new byte[]{1, 2, 3}, received);
+        int revision = service.clipboardSync.revision();
+        String status = service.clipboardSync.status();
+        tick(1000);
+        await(() -> reader.reads > 0);
+        tick(100);
+        assertEquals(revision, service.clipboardSync.revision());
+        assertEquals(status, service.clipboardSync.status());
+        java.lang.reflect.Field hash = ClipboardSync.class.getDeclaredField("lastHash");
+        hash.setAccessible(true);
+        assertNotNull(hash.get(service.clipboardSync));
     }
     @Test public void platformInitializationFailureIsReportedWithoutCrashingBinder()throws Exception {
         int owner=11000;ShadowProcess.setUid(10000);ShadowBinder.setCallingUid(owner);

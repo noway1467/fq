@@ -31,7 +31,10 @@ namespace FeiqLight
             return new Contact{id=peer.Id,name=peer.Nickname,note=peer.Note,avatar=peer.Avatar,deviceId=peer.DeviceId,endpoint=peer.Endpoint.ToString(),login=peer.Login,host=peer.Host,group=peer.Group};
         }
         internal static Entry FromRecord(ChatRecord record) {
-            return new Entry{packet=record.Packet,time=new DateTimeOffset(record.Time).ToUnixTimeMilliseconds(),outgoing=record.Outgoing,text=record.DisplayText(),sender=record.Sender,
+            DateTime utc = record.Time.ToUniversalTime();
+            long time = utc < new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)
+                ? 0L : new DateTimeOffset(utc).ToUnixTimeMilliseconds();
+            return new Entry{packet=record.Packet,time=time,outgoing=record.Outgoing,text=record.DisplayText(),sender=record.Sender,
                 replyPacket=record.ReplyPacket,replyOutgoing=record.ReplyOutgoing,replySender=record.ReplySender,replyPreview=record.ReplyPreview,
                 files=(record.Transfers??new FileTransferState[0]).Select(file=>new FileEntry{id=file.Id,name=file.Name,size=file.Size}).ToArray()};
         }

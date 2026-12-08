@@ -279,10 +279,37 @@ public final class SendPreparationRecoveryTest {
             if (revoke) f.local.forgetSecurity(f.target);
             else f.service.getSharedPreferences("settings", 0).edit()
                     .putBoolean(ReceivedStorage.AUTO_RETRY, false).commit();
-            f.service.preparations.startNext();
+            f.service.receiveSettingsChanged();
             waitFor(f.service, () -> f.service.preparing(f.target.id()).isEmpty());
             f.online();
             assertNull(f.inbox.poll(250, TimeUnit.MILLISECONDS));
+        }
+    }
+
+    @Test public void togglingRetryOffAndOnRestoresNewWorkAndKeepsManualSending() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.enqueue();
+            assertEquals("等待上线自动发送", f.service.preparing(f.target.id()).get(0).state);
+            f.service.getSharedPreferences("settings", 0).edit()
+                    .putBoolean(ReceivedStorage.AUTO_RETRY, false).commit();
+            f.service.receiveSettingsChanged();
+            waitFor(f.service, () -> f.service.preparing(f.target.id()).isEmpty());
+            assertTrue(f.inbox.isEmpty());
+            f.service.getSharedPreferences("settings", 0).edit()
+                    .putBoolean(ReceivedStorage.AUTO_RETRY, true).commit();
+            f.service.receiveSettingsChanged();
+            assertTrue("关闭时已退出的批次不能重新复活", f.service.preparing(f.target.id()).isEmpty());
+            f.enqueue();
+            assertEquals(1, f.service.preparing(f.target.id()).size());
+            f.online();
+            waitFor(f.service, () -> f.inbox.size() == 1 && f.service.preparing(f.target.id()).isEmpty());
+            f.service.getSharedPreferences("settings", 0).edit()
+                    .putBoolean(ReceivedStorage.AUTO_RETRY, false).commit();
+            f.service.receiveSettingsChanged();
+            LanNode.Peer live = f.local.peers().stream().filter(peer -> peer.online).findFirst().orElseThrow();
+            f.service.sendFiles(live, Collections.singletonList(f.uri));
+            waitFor(f.service, () -> f.inbox.size() == 2 && f.service.preparing(live.id()).isEmpty());
+            assertEquals("关闭自动重试不应影响正常手动发送", 2, f.inbox.size());
         }
     }
 

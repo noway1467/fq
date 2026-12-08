@@ -11,8 +11,6 @@ import android.view.View;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.TextView;
-import java.net.SocketTimeoutException;
-import java.net.UnknownHostException;
 import java.util.concurrent.CompletableFuture;
 
 /** 仅前台窗口触发自动检查，后台连接服务和页面重建不弹更新提醒。 */
@@ -90,9 +88,8 @@ final class UpdateUi {
             if (failure == null) source.notified(result);
             if (a.isDestroyed() || a.isFinishing() || !dialog.isShowing()) return;
             if (failure != null) {
-                state.setText(failure instanceof SocketTimeoutException ? "检查更新超时，请稍后重试"
-                        : failure instanceof UnknownHostException ? "无法连接更新服务器，请检查网络"
-                        : failure.getMessage() == null ? "检查更新失败，请稍后重试" : failure.getMessage());
+                Log.i("FeiQ", "手动检查更新未完成", failure);
+                state.setText(UpdateChecker.errorMessage(failure));
             } else if (UpdateChecker.compare(result.version, BuildConfig.VERSION_NAME) > 0) {
                 state.setText("发现新版 " + result.version + "\n当前版本 " + BuildConfig.VERSION_NAME);
                 download.setOnClickListener(v -> open(result));

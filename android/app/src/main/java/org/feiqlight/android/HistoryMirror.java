@@ -48,7 +48,7 @@ final class HistoryMirror implements AutoCloseable {
                 if(!DocumentsContract.isTreeUri(tree))throw new IOException("请选择系统授权的文件夹");
                 int grant=flags&(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
                 if(grant!=(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION))throw new IOException("目录需要读写权限");
-                service.getContentResolver().takePersistableUriPermission(tree,grant);
+                DocumentGrants.get(service).takePermanent(tree,grant);
                 save(tree,done);
             }catch(Exception error){service.main.post(()->done.accept("迁移未完成："+error.getMessage()));}
         });

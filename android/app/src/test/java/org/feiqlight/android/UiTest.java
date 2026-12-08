@@ -170,7 +170,7 @@ public final class UiTest extends UiTestSupport {
                 descendants(decor).stream().filter(view->"第 3 页".equals(view.getContentDescription())).findFirst().get().performClick();settle(service);
                 assertTrue(summary.getText().toString().contains("第 3 / 6 页"));assertEquals(160,((LanNode.Message)results.getItemAtPosition(99)).number);
                 pageNumber.setText("7");jump.performClick();assertNotNull(pageNumber.getError());
-                pageNumber.setText("6");jump.performClick();settle(service);assertTrue(summary.getText().toString().contains("第 6 / 6 页"));assertEquals(20,results.getCount());
+                pageNumber.setText(" 6 ");jump.performClick();settle(service);assertTrue(summary.getText().toString().contains("第 6 / 6 页"));assertEquals(20,results.getCount());
                 dialogScreenshot(dialog,"android-numbered-pages-"+outgoing);
                 input.setText("定位目标关键词");settle(service);assertEquals(2,results.getCount());assertTrue(summary.getText().toString().contains("第 1 / 1 页"));
                 measure(decor,786,1440,true);View item=results.getChildAt(outgoing?0:1);assertNotNull(item);

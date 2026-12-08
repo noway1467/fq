@@ -473,7 +473,7 @@ final class TransferCoordinator {
                         service.diagnostics.record(task.isCancelled()
                                 ? Diagnostics.Event.TaskCancelled
                                 : Diagnostics.Event.TaskFailed);
-                        service.fail(error);
+                        if (!task.isCancelled()) service.fail(error);
                     }
                 } finally {
                     if (!deferred) cleanup.run();

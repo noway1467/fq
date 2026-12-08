@@ -163,7 +163,7 @@ final class ReceivedStorage {
         int permission=Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
         if((flags&permission)!=permission) throw new IOException("保存文件夹需要读取和写入授权");
         // 授权失败不能替换原位置；旧目录权限保留给已保存的历史附件。
-        context.getContentResolver().takePersistableUriPermission(uri,permission);
+        DocumentGrants.get(context).takePermanent(uri,permission);
         Uri document=DocumentsContract.buildDocumentUriUsingTree(uri,DocumentsContract.getTreeDocumentId(uri));
         try(Cursor cursor=context.getContentResolver().query(document,new String[]{DocumentsContract.Document.COLUMN_MIME_TYPE,DocumentsContract.Document.COLUMN_FLAGS},null,null)) {
             if(cursor==null||!cursor.moveToFirst()||!DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(0))||(cursor.getLong(1)&DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE)==0) throw new IOException("所选目录不可写，请选择其他文件夹");

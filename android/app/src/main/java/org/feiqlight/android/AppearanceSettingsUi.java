@@ -38,11 +38,13 @@ final class AppearanceSettingsUi {
         RadioGroup accent;
         RadioGroup backgrounds;
         SeekBar fontSize;
+        String pendingBackgroundImage;
 
         State(SharedPreferences prefs, String initialAccent, String initialBackground) {
             this.prefs = prefs;
             this.initialAccent = initialAccent;
             this.initialBackground = initialBackground;
+            pendingBackgroundImage = prefs.getString("background_image", "");
         }
 
         void build(LinearLayout box) {
@@ -171,6 +173,7 @@ final class AppearanceSettingsUi {
             wallpaperHeading.setPadding(0, a.dp(12), 0, a.dp(8));
             box.addView(wallpaperHeading);
             backgrounds = settingChoices(6);
+            backgrounds.setTag(this);
             a.wallpaperChoices = backgrounds;
             String[] backgroundKeys = {"none", "orbits", "lines", "grid", "aurora", "image"};
             String[] backgroundNames = {"纯色", "星环", "流线", "网格", "极光", "我的图片"};

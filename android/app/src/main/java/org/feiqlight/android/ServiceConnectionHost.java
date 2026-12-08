@@ -21,6 +21,91 @@ final class ServiceConnectionHost {
         this.service = service;
     }
 
+    void receiveSettingsChanged() {
+        LanNode current = service.node;
+        if (current != null) {
+            current.setConcurrentReceiveLimit(service.concurrentReceiveLimit());
+            current.setPendingFileLimit(SendFiles.limit(service.getSharedPreferences("settings", Context.MODE_PRIVATE),
+                    "pending_file_limit", 10000));
+        }
+        service.autoRetry.onSettingsChanged(service.storage.autoRetry());
+        service.preparations.recovery.close();
+        service.preparations.startNext();
+        service.drainReceives();
+        service.changed();
+    }
+    void profileSettingsChanged() {
+        LanNode current = service.node;
+        if (current != null) {
+            applyProfile(current, service.getSharedPreferences("settings", Context.MODE_PRIVATE));
+            service.refresh();
+        }
+    }
+
+    void destroy() {
+        BackgroundRuntime.get(service).serviceDestroyed(service);
+        service.autoRetry.close();
+        service.receives.networkReset();
+        service.clipboardSync.close();
+        service.clipboardInbox.clear();
+        service.shizukuClipboard.close();
+        service.screenshotSync.close();
+        service.guestHost.stopGuest();
+        service.cancelQueuedTransfers();
+        service.guestHost.closeGateways();
+        service.securityConfirmation = null;
+        service.guestHost.closeSharing();
+        service.diagnostics.record(Diagnostics.Event.Stopped);
+        synchronized (service.connectionLock) {
+            service.stopped = true;
+            service.connectionEpoch++;
+            service.connecting = false;
+            service.disconnecting = true;
+            service.networkReady = false;
+            LanNode old = service.node;
+            service.node = null;
+            // 文档 I/O 可能仍在等待，监听端口不能跟着排队，否则新服务会撞上旧服务的 2425。
+            if (old != null) old.stopListening();
+            LanNode starting = service.startingNode;
+            service.startingNode = null;
+            if (starting != null) starting.stopListening();
+            // 先使全部旧任务失效，再在队列末尾关闭节点/数据库；不能先读取 null 再让排队任务打开端口。
+            service.io.execute(() -> {
+                try {
+                    if (old != null) old.close();
+                }
+                finally {
+                    try {
+                        service.store.recoverPending();
+                    }
+                    finally {
+                        service.store.close();
+                        service.historyMirror.close();
+                    }
+                }
+            });
+            service.io.shutdown();
+        }
+        service.waiting.clear();
+        service.cancelTransfer();
+        service.connections.releaseNetwork();
+        service.main.removeCallbacks(service.notifyChanges);
+        service.main.removeCallbacks(service.notifyTransfers);
+        service.observers.clear();
+        service.retries.shutdownNow();
+        service.textRetries.shutdownNow();
+        service.transferWorker.shutdownNow();
+        service.receiveWorker.shutdownNow();
+        service.discovery.shutdownNow();
+        service.archive.shutdownNow();
+        service.toolTasks.shutdownNow();
+        service.guestTasks.shutdownNow();
+        service.guestCleanup.shutdown();
+        // shutdownNow 会丢弃尚未执行的复制任务，它们不会进入 finally；销毁时也需归还 IME 授权。
+        Runnable cleanup = service.transferCleanup;
+        if (cleanup != null) cleanup.run();
+    }
+
     Notification notification(String channel, String title, String text, boolean ongoing) {
         PendingIntent open = PendingIntent.getActivity(
                 service, 0, new Intent(service, MainActivity.class),

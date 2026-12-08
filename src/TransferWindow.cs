@@ -439,10 +439,21 @@ namespace FeiqLight
                 menu.Items.Add(item.Queued?"暂停排队":receiving?"暂停并保留断点":"继续接收",null,delegate {RunTransferAction(item,pause);});
                 menu.Items.Add("取消接收并清理断点",null,async delegate {await RunTaskOperation(item,false);}).ForeColor=Theme.Danger;
                 menu.Items.Add("拒绝此文件",null,async delegate {await RunTaskOperation(item,true);}).ForeColor=Theme.Danger;
-                menu.Items.Add("继续当前列表中的接收",null,delegate {foreach(Item pending in list.Items.Cast<Item>().Where(i=>!i.Record.Outgoing&&!i.Ended&&!i.Queued&&!main.ReceivingTask(i.Record,i.File.Id)).ToArray())if(!RunTransferAction(pending,false))break;});
-                menu.Items.Add("暂停当前列表中的接收",null,delegate {foreach(Item pending in list.Items.Cast<Item>().Where(i=>!i.Record.Outgoing&&!i.Ended).ToArray())if(!RunTransferAction(pending,true))break;});
             }
             else if(!item.Record.Outgoing&&item.State=="本机文件已删除"&&item.Record.PeerId!="browser-guests")menu.Items.Add("重新接收",null,delegate {RunTransferAction(item,false);});
+            Item[] incoming = list.Items.Cast<Item>().Where(i => !i.Record.Outgoing && !i.Ended).ToArray();
+            Item[] resumable = incoming.Where(i => !i.Queued && !main.ReceivingTask(i.Record, i.File.Id)).ToArray();
+            Item[] pausable = incoming.Where(i => i.Queued || main.ReceivingTask(i.Record, i.File.Id)).ToArray();
+            if (resumable.Length > 0)
+                menu.Items.Add("继续当前列表中的接收", null, delegate
+                {
+                    foreach (Item pending in resumable) if (!RunTransferAction(pending, false)) break;
+                });
+            if (pausable.Length > 0)
+                menu.Items.Add("暂停当前列表中的接收", null, delegate
+                {
+                    foreach (Item pending in pausable) if (!RunTransferAction(pending, true)) break;
+                });
             if(item.Record.PeerId!="browser-guests")menu.Items.Add("查看所在会话",null,async delegate {try{await ShowConversation(item);}catch(Exception error){if(IsDisposed||Disposing)main.FileReceiveStatus("无法定位："+error.Message);else using(var notice=new NoticeDialog("无法定位",error.Message))notice.ShowDialog(this);}});
             if(main.CanCancelTransfer(item.Record,item.File.Id))menu.Items.Add("取消此文件",null,delegate {try{main.CancelTransfer(item.Record,item.File.Id);}catch(Exception error){using(var notice=new NoticeDialog("取消未完成",error.Message))notice.ShowDialog(this);}}).ForeColor=Theme.Danger;
             Point? point=contextPoint;contextPoint=null;

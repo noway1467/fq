@@ -193,7 +193,11 @@ namespace FeiqLight
         internal object WriteInput(string sessionToken, string text)
         {
             EnsureDesktopAvailable();
-            if (text == null || text.Length > MaxInputChars || text.IndexOf('\0') >= 0)
+            int commandLength = text == null ? 0 : text.Length;
+            // 网页提交时附加的一个回车不占正文额度；正文里的换行仍计入上限。
+            if (text != null && text.EndsWith("\n", StringComparison.Ordinal))
+                commandLength -= text.EndsWith("\r\n", StringComparison.Ordinal) ? 2 : 1;
+            if (text == null || commandLength > MaxInputChars || text.IndexOf('\0') >= 0)
                 throw new ToolsHttp.HttpError(400, "终端命令最多 4000 字，不能包含空字符");
             try { new UTF8Encoding(false, true).GetByteCount(text); }
             catch (EncoderFallbackException) { throw new ToolsHttp.HttpError(400, "终端命令编码无效"); }
@@ -310,12 +314,18 @@ namespace FeiqLight
             try
             {
                 int page = (int)GetOEMCP();
-                if (page > 0) return Encoding.GetEncoding(page);
+                if (page > 0) return OemEncoding(page);
             }
             catch (ArgumentException) { }
             catch (NotSupportedException) { }
-            try { return Encoding.GetEncoding(CultureInfo.CurrentCulture.TextInfo.OEMCodePage); }
+            try { return OemEncoding(CultureInfo.CurrentCulture.TextInfo.OEMCodePage); }
             catch (ArgumentException) { return Encoding.Default; }
+        }
+
+        internal static Encoding OemEncoding(int page)
+        {
+            // cmd 的标准输入是命令流，UTF-8 BOM 会成为首条命令的一部分。
+            return page == 65001 ? new UTF8Encoding(false) : Encoding.GetEncoding(page);
         }
 
         private static string ShellPath()

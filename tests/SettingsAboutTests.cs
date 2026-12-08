@@ -76,10 +76,15 @@ namespace FeiqLight.Tests
                         Check(All(dialog).OfType<Button>().Count(button =>
                             (button.AccessibleName ?? "").StartsWith("设置标签：")) == 5, "设置未包含五个页面");
                         Check(All(dialog).OfType<Label>().Single(label => label.AccessibleName == "关于版本")
-                            .Text.Contains("0.9.11"), "关于页版本不正确");
+                            .Text.Contains(UpdatePrompt.CurrentVersion.ToString()), "关于页版本不正确");
                         ToggleSwitch automatic = All(dialog).OfType<ToggleSwitch>()
                             .Single(toggle => toggle.AccessibleName == "自动检查更新");
                         Check(automatic.BackColor == Theme.Surface, "自动检查开关仍有单独底色");
+                        Button repository = All(dialog).OfType<Button>().Single(button =>
+                            button.AccessibleName == "GitHub 仓库：github.com/noway1467/fq");
+                        Check(repository.Text == "GitHub 仓库" && repository.AccessibleRole == AccessibleRole.Link,
+                            "仓库卡片缺少双端一致的标题、地址或链接语义");
+                        Check(repository.TabStop && repository.Cursor == Cursors.Hand, "仓库入口无法键盘聚焦或识别点击");
                         Check(!All(dialog).OfType<Label>().Any(label => label.Text.StartsWith("进入前台后")),
                             "已移除的更新说明仍显示");
                         Tab(dialog, "通用").PerformClick();
@@ -99,6 +104,8 @@ namespace FeiqLight.Tests
                             Application.DoEvents();
                             Button update = All(dialog).OfType<Button>().Single(button => button.Text == "检查更新");
                             Check(update.Visible && update.Width >= 180 && update.Height >= 36, "检查更新按钮被挤压");
+                            Check(repository.Width >= 180 && repository.Height >= 64, "仓库卡片被普通按钮高度覆盖");
+                            repository.Focus();
                             using (var bitmap = new Bitmap(dialog.Width, dialog.Height))
                             {
                                 dialog.DrawToBitmap(bitmap, new Rectangle(Point.Empty, dialog.Size));

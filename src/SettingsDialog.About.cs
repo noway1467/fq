@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.Windows.Forms;
 
 namespace FeiqLight
@@ -9,6 +10,73 @@ namespace FeiqLight
     {
         internal Func<UpdateChecker> FetchUpdate;
         private ToggleSwitch autoCheckUpdates;
+
+        private sealed class RepositoryCard : Button
+        {
+            private bool hovered;
+
+            internal RepositoryCard()
+            {
+                Text = "GitHub 仓库";
+                AccessibleName = "GitHub 仓库：github.com/noway1467/fq";
+                AccessibleRole = AccessibleRole.Link;
+                Font = Theme.Body;
+                Height = 64;
+                BackColor = Theme.Ice;
+                ForeColor = Theme.Blue;
+                Cursor = Cursors.Hand;
+                FlatStyle = FlatStyle.Flat;
+                FlatAppearance.BorderSize = 0;
+                SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint
+                    | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            }
+
+            protected override void OnMouseEnter(EventArgs e)
+            {
+                hovered = true;
+                Invalidate();
+                base.OnMouseEnter(e);
+            }
+
+            protected override void OnMouseLeave(EventArgs e)
+            {
+                hovered = false;
+                Invalidate();
+                base.OnMouseLeave(e);
+            }
+
+            protected override void OnPaint(PaintEventArgs e)
+            {
+                Graphics g = e.Graphics;
+                g.Clear(Theme.Surface);
+                g.SmoothingMode = SmoothingMode.AntiAlias;
+                float scale = g.DpiX / 96F;
+                Color fill = hovered ? Theme.Blend(Theme.Blue, Theme.Ice, .08F) : Theme.Ice;
+                using (GraphicsPath shape = Theme.RoundedF(
+                    new RectangleF(.5F, .5F, Width - 1, Height - 1), Theme.ControlRadius * scale))
+                {
+                    using (var brush = new SolidBrush(fill)) g.FillPath(brush, shape);
+                    using (var border = new Pen(Focused && ShowFocusCues ? Theme.Blue : Theme.OutlineVariant,
+                        Focused && ShowFocusCues ? 2 * scale : scale)) g.DrawPath(border, shape);
+                }
+                Theme.Glyph(g, "code", new RectangleF(14 * scale, (Height - 24 * scale) / 2, 24 * scale, 24 * scale),
+                    Enabled ? Theme.Blue : Theme.Muted);
+                int left = (int)Math.Round(52 * scale);
+                int width = Math.Max(1, Width - left - (int)Math.Round(12 * scale));
+                int titleHeight = TextRenderer.MeasureText(g, Text, Theme.Body).Height;
+                TextFormatFlags addressFlags = TextFormatFlags.Left | TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak;
+                int addressHeight = TextRenderer.MeasureText(g, "github.com/noway1467/fq", Theme.Small,
+                    new Size(width, Int32.MaxValue), addressFlags).Height;
+                int top = Math.Max(0, (Height - titleHeight - addressHeight - (int)(2 * scale)) / 2);
+                TextFormatFlags flags = TextFormatFlags.Left | TextFormatFlags.NoPrefix
+                    | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis;
+                TextRenderer.DrawText(g, Text, Theme.Body, new Rectangle(left, top, width, titleHeight),
+                    Enabled ? Theme.Blue : Theme.Muted, flags);
+                TextRenderer.DrawText(g, "github.com/noway1467/fq", Theme.Small,
+                    new Rectangle(left, top + titleHeight + (int)(2 * scale), width, addressHeight),
+                    Theme.Muted, addressFlags);
+            }
+        }
 
         private void BuildAboutPage(bool automatic)
         {
@@ -35,10 +103,8 @@ namespace FeiqLight
             brand.Controls.Add(logo);
             Label intro = Theme.Label("局域网聊天、文件传输与远程控制", Theme.Body, Theme.Muted);
             intro.Height = 44;
-            Button repository = Theme.Button("GitHub 项目", delegate
-            {
-                MessageLinks.Open(this, AboutDialog.RepositoryUrl);
-            }, false);
+            Button repository = new RepositoryCard();
+            repository.Click += delegate { MessageLinks.Open(this, AboutDialog.RepositoryUrl); };
             Button update = Theme.Button("检查更新", null, false);
             update.AccessibleName = "关于：检查更新";
             update.Click += async delegate { await UpdatePrompt.Check(this, update, FetchUpdate); };
@@ -54,7 +120,7 @@ namespace FeiqLight
             {
                 field.Margin = new Padding(18, 8, 18, 4);
                 Button button = field as Button;
-                if (button != null)
+                if (button != null && button != repository)
                 {
                     button.Height = 40;
                     StyleAction(button);

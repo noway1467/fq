@@ -488,6 +488,10 @@ namespace FeiqLight
                     networkRecoveryEpoch++;
                     TriggerAutoRetry();
                 }
+                else if (previous.AutoRetryTransfers && !next.AutoRetryTransfers)
+                {
+                    foreach (ChatForm chat in chats.Values.ToArray()) chat.ResumeSendPreparations();
+                }
             }
             catch (Exception e)
             {
@@ -641,10 +645,7 @@ namespace FeiqLight
                     }
                 });
                 mainMenu.Items.Add("设置", null, delegate { OpenSettings(); });
-                mainMenu.Items.Add("关于", null, delegate
-                {
-                    using (var dialog = new AboutDialog()) dialog.ShowDialog(this);
-                });
+                mainMenu.Items.Add("关于", null, delegate { OpenSettings(SettingsPage.About); });
                 mainMenu.Items.Add(new ToolStripSeparator());
                 // 退出会销毁窗口与菜单，先让当前菜单事件返回再执行。
                 mainMenu.Items.Add("退出", null, delegate { Ui(ExitApplication); });

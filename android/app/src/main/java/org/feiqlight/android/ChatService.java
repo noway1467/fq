@@ -258,7 +258,7 @@ public final class ChatService extends Service {
     final Set<String> receivedBefore = ConcurrentHashMap.newKeySet();
     private boolean notificationQueued;
     boolean networkReady;
-    private final Runnable notifyChanges = () -> {
+    final Runnable notifyChanges = () -> {
         notificationQueued = false;
         for (Observer observer : new ArrayList<>(observers)) observer.changed();
     };
@@ -527,27 +527,11 @@ public final class ChatService extends Service {
         }
         return Protocol.prefix(MessageText.normalizeLineBreaks(text).replace('\n', ' '), 120);
     }
-    void receiveSettingsChanged() {
-        LanNode current = node;
-        if (current != null) {
-            current.setConcurrentReceiveLimit(concurrentReceiveLimit());
-            current.setPendingFileLimit(SendFiles.limit(getSharedPreferences("settings", MODE_PRIVATE),
-                    "pending_file_limit", 10000));
-        }
-        autoRetry.onSettingsChanged(storage.autoRetry());
-        drainReceives();
-        changed();
-    }
+    void receiveSettingsChanged() { connections.receiveSettingsChanged(); }
     private static void applyProfile(LanNode target, SharedPreferences prefs) {
         ServiceConnectionHost.applyProfile(target, prefs);
     }
-    void profileSettingsChanged() {
-        LanNode current = node;
-        if (current != null) {
-            applyProfile(current, getSharedPreferences("settings", MODE_PRIVATE));
-            refresh();
-        }
-    }
+    void profileSettingsChanged() { connections.profileSettingsChanged(); }
     void avatarSettingsChanged() { profileSettingsChanged(); }
     void deleteAttachmentRecord(LanNode.Peer peer, LanNode.Message message, int fileId) {
         receivedFiles.deleteAttachmentRecord(peer, message, fileId);
@@ -809,68 +793,8 @@ public final class ChatService extends Service {
 
     @Override
     public void onDestroy() {
-        BackgroundRuntime.get(this).serviceDestroyed(this);
-        autoRetry.close();
-        receives.networkReset();
-        clipboardSync.close();
-        clipboardInbox.clear();
-        shizukuClipboard.close();
-        screenshotSync.close();
         if (instance == this) instance = null;
-        guestHost.stopGuest();
-        cancelQueuedTransfers();
-        guestHost.closeGateways();
-        securityConfirmation = null;
-        guestHost.closeSharing();
-        diagnostics.record(Diagnostics.Event.Stopped);
-        synchronized (connectionLock) {
-            stopped = true;
-            connectionEpoch++;
-            connecting = false;
-            disconnecting = true;
-            networkReady = false;
-            LanNode old = node;
-            node = null;
-            // 文档 I/O 可能仍在等待，监听端口不能跟着排队，否则新服务会撞上旧服务的 2425。
-            if (old != null) old.stopListening();
-            LanNode starting = startingNode;
-            startingNode = null;
-            if (starting != null) starting.stopListening();
-            // 先使全部旧任务失效，再在队列末尾关闭节点/数据库；不能先读取 null 再让排队任务打开端口。
-            io.execute(() -> {
-                try {
-                    if (old != null) old.close();
-                }
-                finally {
-                    try {
-                        store.recoverPending();
-                    }
-                    finally {
-                        store.close();
-                        historyMirror.close();
-                    }
-                }
-            });
-            io.shutdown();
-        }
-        waiting.clear();
-        cancelTransfer();
-        connections.releaseNetwork();
-        main.removeCallbacks(notifyChanges);
-        main.removeCallbacks(notifyTransfers);
-        observers.clear();
-        retries.shutdownNow();
-        textRetries.shutdownNow();
-        transferWorker.shutdownNow();
-        receiveWorker.shutdownNow();
-        discovery.shutdownNow();
-        archive.shutdownNow();
-        toolTasks.shutdownNow();
-        guestTasks.shutdownNow();
-        guestCleanup.shutdown();
-        // shutdownNow 会丢弃尚未执行的复制任务，它们不会进入 finally；销毁时也需归还 IME 授权。
-        Runnable cleanup = transferCleanup;
-        if (cleanup != null) cleanup.run();
+        connections.destroy();
         super.onDestroy();
     }
 }

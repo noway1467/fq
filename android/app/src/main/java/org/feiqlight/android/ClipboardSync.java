@@ -40,7 +40,7 @@ final class ClipboardSync implements AutoCloseable {
     private byte[] pendingImage;
     private boolean pendingScreenshot;
     private String lastImageSource;
-    private Uri receivedImageUri;
+    private volatile Uri receivedImageUri;
     private boolean lastReceivedImage;
     private boolean lastReceivedText;
     private long lastTextTimestamp;
@@ -168,6 +168,10 @@ final class ClipboardSync implements AutoCloseable {
         return revision;
     }
 
+    boolean isReceivedImageUri(Uri uri) {
+        return uri != null && uri.equals(receivedImageUri);
+    }
+
     void cancelPending() {
         pending = null;
         pendingImage = null;
@@ -196,7 +200,7 @@ final class ClipboardSync implements AutoCloseable {
             String text = value == null ? null : value.toString();
             if (!acceptsSnapshot(clip.getDescription().getTimestamp(), text, uri)) return;
             if (uri != null && clip.getDescription().hasMimeType("image/*")) {
-                if (uri.equals(receivedImageUri)) return;
+                if (isReceivedImageUri(uri)) return;
                 String source = uri + "|" + clip.getDescription().getTimestamp();
                 if (source.equals(lastImageSource)) return;
                 lastImageSource = source;

@@ -37,7 +37,7 @@ function browser(minutes = 60, legacy = false, options = {}) {
   const prepared = [], canceled = [], textPosts = [], finishResolvers = [];
   const events = {};
   let resolveTextPoll, resolveTextPost;
-  let finished = 0;
+  let finished = 0, reloads = 0;
   let now = Date.now(), elapsed = 0;
   const clock = class extends Date { static now() { return now + (options.clockSkew || 0); } };
   const intervals = [];
@@ -49,7 +49,7 @@ function browser(minutes = 60, legacy = false, options = {}) {
   let cancelPrepare=options.cancelPrepare;
   let savingStatus=0;
   const fetch = async (url, init) => {
-    if (url === '/api/guest') return response({ files: options.files || [], directories: options.directories || [], archive: {enabled:true}, text: options.text === true, upload: true, until: new Date(until).toISOString(), ...(legacy?{}:{remainingMilliseconds:minutes*60000,limit:100*1024**3,countLimit:1000,requestIds:true,folders:true}) });
+    if (url === '/api/guest') return response({ files: options.files || [], directories: options.directories || [], archive: options.archive || {enabled:true}, text: options.text === true, upload: true, until: new Date(until).toISOString(), ...(legacy?{}:{remainingMilliseconds:minutes*60000,limit:100*1024**3,countLimit:1000,requestIds:true,folders:true}) });
     if (url.startsWith('/api/text?')) {
       if(failTextPoll){failTextPoll=false;return {ok:false,status:503,json:async()=>({error:'暂时不可用'})};}
       if(options.delayTextPoll)return new Promise(resolve=>resolveTextPoll=value=>resolve(response(value)));
@@ -94,7 +94,7 @@ function browser(minutes = 60, legacy = false, options = {}) {
   };
   vm.runInNewContext(source, {
     document: { getElementById: element, createElement: () => new Element(), querySelector: () => element('notice'), querySelectorAll: () => [], execCommand:()=>false },
-    location: { hash: '#' + 'a'.repeat(64), origin: 'http://127.0.0.1' },
+    location: { hash: '#' + 'a'.repeat(64), origin: 'http://127.0.0.1', reload: () => reloads++ },
     navigator: {}, window: {addEventListener:(name,callback)=>events[name]=callback}, crypto:require('node:crypto').webcrypto, Blob, AbortController, TextEncoder, performance:{now:()=>elapsed}, fetch, setTimeout, clearTimeout, Date: clock, setInterval: callback => { intervals.push(callback); return intervals.length; }, clearInterval() {},
   });
   const rows = () => element('uploads').children;
@@ -103,6 +103,9 @@ function browser(minutes = 60, legacy = false, options = {}) {
     prepared, canceled, rows, element, textPosts, finishResolvers, get finished() { return finished; },
     add(files) { element('picker').onchange({ target: { files, value: '' } }); },
     cancelRow,
+    pagehide() { events.pagehide(); },
+    pageshow(persisted) { events.pageshow({persisted}); },
+    get reloads() { return reloads; },
     resolveTextPoll(value) { resolveTextPoll(value); },
     resolveTextPost() { resolveTextPost(); },
     expire() { elapsed=minutes*60000; now = until; intervals.forEach(callback => callback()); },
@@ -125,6 +128,22 @@ async function run(name, test) {
 }
 
 (async () => {
+  const restored = browser(60, false, {
+    files: [{id:'one',name:'中文 English.txt',size:1}],
+    archive: {enabled:true,maxEntries:5000,maxBytes:1024 ** 4}, text:true
+  });
+  try {
+    await tick();
+    assert.equal(restored.element('archive-hint').textContent, '单包上限 5000 个文件 / 1.00 TiB');
+    restored.element('text-draft').value = '离开后必须清除';
+    restored.pagehide();
+    assert.equal(restored.element('text-draft').value, '');
+    restored.pageshow(false);
+    assert.equal(restored.reloads, 0);
+    restored.pageshow(true);
+    assert.equal(restored.reloads, 1);
+    pass('归档限额使用服务端数据，页面缓存返回重新加载且离开清空文本');
+  } finally { await restored.dispose(); }
   const saving=browser(60,false,{finishDropped:true});
   try{
     await tick();saving.add([file('slow-save.bin',0)]);await tick();assert.ok(saving.rows()[0].children[1].children[1].textContent.includes('正在保存'));

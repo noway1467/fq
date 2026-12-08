@@ -2288,17 +2288,20 @@ namespace FeiqLight.Tests
                         }
                         finally { menu.Opening-=opening;menu.Opened-=opened;menu.Close(); if (Cursor.Position == click) Cursor.Position = previousCursor; Application.DoEvents(); }
                     });
-                    test("菜单回归：托盘菜单设置、添加联系人和关于对话框", () =>
+                    test("菜单回归：托盘菜单设置、添加联系人和关于设置页", () =>
                     {
                         NotifyIcon tray = (NotifyIcon)typeof(MainForm).GetField("tray", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(mainA);
                         ownedMenus.Add(tray.ContextMenuStrip);
                         MenuDialog<SettingsDialog>(() => tray.ContextMenuStrip.Show(mainA, new Point(20, 60)), "设置", dialog => Button(dialog, "取消").PerformClick());
                         MenuDialog<AddressDialog>(() => Find<Button>(mainA, "菜单").PerformClick(), "添加联系人", dialog => { Check(dialog.Visible, "添加联系人未显示"); });
-                        MenuDialog<AboutDialog>(() => Find<Button>(mainA, "菜单").PerformClick(), "关于", dialog =>
+                        MenuDialog<SettingsDialog>(() => Find<Button>(mainA, "菜单").PerformClick(), "关于", dialog =>
                         {
-                            LinkLabel repository = All(dialog).OfType<LinkLabel>().Single(link => link.AccessibleName == "GitHub 仓库：github.com/noway1467/fq");
-                            Check(repository.Links.Count == 1 && (string)repository.Links[0].LinkData == "https://github.com/noway1467/fq", "关于窗口的 GitHub 链接地址错误");
-                            Button(dialog, "确定").PerformClick();
+                            Check(All(dialog).OfType<Button>().Any(button => button.Visible
+                                && button.AccessibleName == "GitHub 仓库：github.com/noway1467/fq"),
+                                "关于设置页未显示项目入口");
+                            Check(All(dialog).OfType<ToggleSwitch>().Any(toggle => toggle.Text == "自动检查更新" && toggle.Visible),
+                                "主菜单关于没有进入关于设置页");
+                            Button(dialog, "取消").PerformClick();
                         });
                     });
                     if (chatA != null)

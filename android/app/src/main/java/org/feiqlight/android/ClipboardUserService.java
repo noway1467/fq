@@ -215,6 +215,10 @@ public final class ClipboardUserService extends IClipboardReader.Stub {
                     String authority=uri.getAuthority();
                     if(authority==null||authority.isEmpty()||authority.contains("@")&&!authority.startsWith(userId+"@"))throw new IOException("仅支持当前用户的剪贴板图片");
                     String bareAuthority=authority.contains("@")?authority.substring(authority.indexOf('@')+1):authority;
+                    if ((baseContext.getPackageName() + ".clipboard").equals(bareAuthority)) {
+                        result.putBoolean("unchanged", true);
+                        return result;
+                    }
                     step="读取图片类型";
                     String type=readImageType(uri);
                     if(type!=null&&!type.startsWith("image/"))throw new IOException("剪贴板内容不是可读取的图片");

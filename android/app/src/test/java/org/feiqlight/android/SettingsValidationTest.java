@@ -78,7 +78,8 @@ public final class SettingsValidationTest {
                 Dialog dialog = ShadowDialog.getLatestDialog();
                 View decor = dialog.getWindow().getDecorView();
                 decor.findViewWithTag("settings-tab:1").performClick();
-                prefs.edit().putString("background_image", Uri.fromFile(image).toString()).commit();
+                ((AppearanceSettingsUi.State) page.wallpaperChoices.getTag()).pendingBackgroundImage =
+                        Uri.fromFile(image).toString();
                 decor.findViewWithTag("image").performClick();
                 Button save = (Button) views(decor).stream()
                         .filter(view -> view instanceof Button && "保存".contentEquals(((Button) view).getText()))
@@ -170,9 +171,17 @@ public final class SettingsValidationTest {
         try(ActivityController<MainActivity> activity=Robolectric.buildActivity(MainActivity.class).setup()){
             Method settings=MainActivity.class.getDeclaredMethod("settings");settings.setAccessible(true);settings.invoke(activity.get());Dialog dialog=ShadowDialog.getLatestDialog();View decor=dialog.getWindow().getDecorView();decor.findViewWithTag("settings-tab:2").performClick();
             for(View view:views(decor))if(view instanceof android.widget.Switch&&("自动接收文件".contentEquals(view.getContentDescription())||"自动重试收发".contentEquals(view.getContentDescription())))((android.widget.Switch)view).setChecked(true);
+            decor.findViewWithTag("settings-tab:1").performClick();
+            ((AppearanceSettingsUi.State) activity.get().wallpaperChoices.getTag()).pendingBackgroundImage =
+                    "content://review128/document/new-wallpaper";
+            decor.findViewWithTag("image").performClick();
             Button save=(Button)views(decor).stream().filter(view->view instanceof Button&&"保存".contentEquals(((Button)view).getText())).findFirst().orElseThrow();
             CollaborationTest.FailingCommitEditor.failures=2;save.performClick();assertTrue(dialog.isShowing());assertFalse(new ReceivedStorage(context).automatic());assertFalse(new ReceivedStorage(context).autoRetry());assertEquals("保留",prefs.getString("unrelated",""));assertEquals("旧昵称",prefs.getString("name",""));
+            assertFalse("失败回滚没有恢复图片键的原缺失状态", prefs.contains("background_image"));
+            assertNotEquals("image", prefs.getString("chat_background", "orbits"));
             CollaborationTest.FailingCommitEditor.failures=0;save.performClick();assertFalse(dialog.isShowing());assertTrue(new ReceivedStorage(context).automatic());assertTrue(new ReceivedStorage(context).autoRetry());
+            assertEquals("content://review128/document/new-wallpaper", prefs.getString("background_image", ""));
+            assertEquals("image", prefs.getString("chat_background", ""));
         }finally{CollaborationTest.FailingCommitEditor.failures=0;service.destroy();}
     }
     @Test public void invalidConcurrencySelectsItsOwnPageAndKeepsOtherFieldsClear() throws Exception {
@@ -211,5 +220,29 @@ public final class SettingsValidationTest {
         List<View> result=new ArrayList<>();result.add(root);
         if(root instanceof ViewGroup)for(int index=0;index<((ViewGroup)root).getChildCount();index++)result.addAll(views(((ViewGroup)root).getChildAt(index)));
         return result;
+    }
+
+    @Test public void portWithSurroundingSpacesSavesAsNumber() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        SharedPreferences prefs = context.getSharedPreferences("settings", 0);
+        prefs.edit().putBoolean("auto_connect", false).putBoolean("connection_enabled", false).commit();
+        ServiceController<ChatService> service = Robolectric.buildService(ChatService.class).create();
+        shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(
+                new ComponentName(context, ChatService.class), service.get().onBind(new Intent()));
+        try (ActivityController<MainActivity> activity = Robolectric.buildActivity(MainActivity.class).setup()) {
+            activity.get().settingsUi.settings();
+            Dialog dialog = ShadowDialog.getLatestDialog();
+            View decor = dialog.getWindow().getDecorView();
+            EditText port = (EditText) views(decor).stream()
+                    .filter(view -> view instanceof EditText && "端口".contentEquals(view.getContentDescription()))
+                    .findFirst().orElseThrow();
+            port.setText(" 2426 ");
+            ((Button) views(decor).stream().filter(view -> view instanceof Button
+                    && "保存".contentEquals(((Button) view).getText())).findFirst().orElseThrow()).performClick();
+            assertFalse(dialog.isShowing());
+            assertEquals(2426, prefs.getInt("port", 0));
+        } finally {
+            service.destroy();
+        }
     }
 }

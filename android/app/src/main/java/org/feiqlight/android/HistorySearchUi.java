@@ -356,7 +356,7 @@ final class HistorySearchUi {
                 if (index == null) return;
                 int wanted;
                 try {
-                    wanted = Integer.parseInt(destination.getText().toString());
+                    wanted = Integer.parseInt(destination.getText().toString().trim());
                 } catch (NumberFormatException invalid) {
                     wanted = 0;
                 }

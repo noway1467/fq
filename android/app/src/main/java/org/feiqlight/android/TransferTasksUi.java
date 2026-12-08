@@ -582,7 +582,8 @@ final class TransferTasksUi {
                     () -> requestRejectFile(contact.peer, item.message.number, item.file));
             a.fileActionsUi.fileAction(content, actions, "继续当前列表中的接收", this::continueCurrentReceives);
         }
-        if (item.message.outgoing && a.service.canCancelOutgoing(item.peer, item.message.number)) {
+        if (item.message.outgoing
+                && a.service.canCancelOutgoingFile(item.peer, item.message.number, item.file.id)) {
             a.fileActionsUi.fileAction(content, actions, "取消发送", () -> requestCancelOutgoingTask(item));
         }
         a.fileActionsUi.fileAction(content, actions, "查看所在会话", () -> {

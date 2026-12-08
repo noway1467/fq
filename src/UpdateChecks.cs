@@ -111,7 +111,9 @@ namespace FeiqLight
             {
                 Version version;
                 if (!Version.TryParse(state.Version, out version) || version <= current
-                    || state.Notified == state.Version) return null;
+                    || state.Notified == state.Version || String.IsNullOrEmpty(state.Page)
+                    || !state.Page.StartsWith(AboutDialog.RepositoryUrl + "/releases/tag/", StringComparison.Ordinal))
+                    return null;
                 return new UpdateChecker { Version = version, Page = state.Page };
             }
         }

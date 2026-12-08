@@ -263,7 +263,7 @@ final class SettingsUi {
             return;
         }
         try {
-            p = Integer.parseInt(port.getText().toString());
+            p = Integer.parseInt(port.getText().toString().trim());
             if (p < 1024 || p > 65535) throw new NumberFormatException();
         } catch (NumberFormatException e) {
             settingsError(dialog, port, "端口须为 1024–65535");
@@ -305,7 +305,8 @@ final class SettingsUi {
         View backdrop = appearance.backgrounds == null ? null
                 : appearance.backgrounds.findViewById(appearance.backgrounds.getCheckedRadioButtonId());
         String backdropKey = backdrop == null ? initialBackground : backdrop.getTag().toString();
-        if (backdropKey.equals("image") && prefs.getString("background_image", "").isEmpty()) {
+        String nextBgImage = appearance.pendingBackgroundImage;
+        if (backdropKey.equals("image") && nextBgImage.isEmpty()) {
             dialog.getWindow().getDecorView().findViewWithTag("settings-tab:1").performClick();
             a.error("请先选择背景图片");
             return;
@@ -318,7 +319,6 @@ final class SettingsUi {
                 : appearance.dark == null
                         ? prefs.getBoolean("dark_mode", false)
                         : appearance.dark.isChecked();
-        String nextBgImage = prefs.getString("background_image", "");
         boolean nextAutomatic = filesSettings.automatic == null
                 ? a.receivedStorage.automatic() : filesSettings.automatic.isChecked();
         boolean nextAutoRetry = filesSettings.autoRetry == null
@@ -352,6 +352,7 @@ final class SettingsUi {
                 .putString("accent", accentKey)
                 .putInt("chat_font_size", nextSize)
                 .putString("chat_background", backdropKey)
+                .putString("background_image", nextBgImage)
                 .commit();
         if (!saved) {
             // commit 失败仍已改动 SharedPreferences 内存；恢复本次键，防止自动开关暗中生效。
@@ -360,7 +361,7 @@ final class SettingsUi {
                 "batch_file_limit", "pending_file_limit", "concurrent_receive_limit",
                 "avatar", "name", "group", "port", "auto_connect", "keep_background", "diagnostics",
                 ReceivedStorage.AUTO, ReceivedStorage.AUTO_RETRY, UpdateUi.SETTING,
-                "follow_system_theme", "dark_mode", "accent", "chat_font_size", "chat_background"
+                "follow_system_theme", "dark_mode", "accent", "chat_font_size", "chat_background", "background_image"
             };
             for (String key : keys) {
                 Object value = previousSettings.get(key);

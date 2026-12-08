@@ -87,8 +87,9 @@ window.createFeiqTerminal = host => {
     if (opened || !host.connected() || !host.supported()) return;
     const version = ++epoch;
     opened = true;
-    sending = false;
-    $('terminal-send').disabled = false;
+    session = 0;
+    sending = true;
+    $('terminal-send').disabled = true;
     closeMenu();
     stopPolling();
     host.suspendScreen();
@@ -103,7 +104,12 @@ window.createFeiqTerminal = host => {
     } catch (error) {
       if (!current(version)) return;
       if (error.status === 401) return host.recover();
-      status(error.message || '无法开启远程终端', true);
+      status((error.message || '无法开启远程终端') + '，点击发送可重新连接。', true);
+    } finally {
+      if (current(version)) {
+        sending = false;
+        $('terminal-send').disabled = false;
+      }
     }
   }
   function hide() {
@@ -158,6 +164,11 @@ window.createFeiqTerminal = host => {
     sending = true;
     $('terminal-send').disabled = true;
     try {
+      if (session === 0) {
+        const data = await host.request('/api/terminal', {action: 'open'}, 8000);
+        if (!current(version)) return;
+        applySnapshot(data);
+      }
       await host.request('/api/terminal', {action: 'input', text: raw + '\n'}, 6000);
       if (!current(version)) return;
       if (trimmed && history[history.length - 1] !== trimmed) {
@@ -296,6 +307,8 @@ window.createFeiqRail = host => {
   window.addEventListener('resize', renderWidth);
   $('floating-close').onclick = () => {
     document.body.classList.remove('typing-mode', 'rail-drawer-open');
+    $('keyboard').setAttribute('aria-pressed', 'false');
+    $('keyboard').textContent = '键盘';
     $('remote-text').blur();
     syncRailState();
   };

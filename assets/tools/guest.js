@@ -14,7 +14,13 @@
   let textPollTimer = 0, sessionTimer = 0;
   let textPollAfter = 0, textPollFailures = 0;
   const textControllers = new Set();
-  const size = bytes => bytes >= 1073741824 ? (bytes / 1073741824).toFixed(2) + ' GiB' : bytes >= 1048576 ? (bytes / 1048576).toFixed(1) + ' MiB' : bytes >= 1024 ? (bytes / 1024).toFixed(1) + ' KiB' : bytes + ' B';
+  const size = bytes => {
+    if (bytes >= 1024 ** 4) return (bytes / 1024 ** 4).toFixed(2) + ' TiB';
+    if (bytes >= 1024 ** 3) return (bytes / 1024 ** 3).toFixed(2) + ' GiB';
+    if (bytes >= 1024 ** 2) return (bytes / 1024 ** 2).toFixed(1) + ' MiB';
+    if (bytes >= 1024) return (bytes / 1024).toFixed(1) + ' KiB';
+    return bytes + ' B';
+  };
   const message = (text, info = false) => {
     const el = $('message');
     el.textContent = text;
@@ -270,6 +276,9 @@
     } finally { textControllers.delete(controller); textSending = false; if (!ended) $('text-send').disabled = !textEnabled; }
   };
   window.addEventListener('pagehide', () => endSession('本次临时传输页面已关闭'));
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) location.reload();
+  });
   function drawQr() {
     const code = qrcodegen.QrCode.encodeText(link, qrcodegen.QrCode.Ecc.MEDIUM);
     const canvas = $('qr'), scale = 5, border = 4; canvas.width = canvas.height = (code.size + border * 2) * scale;
@@ -428,6 +437,11 @@
       const downloadAll = $('download-all');
       downloadAll.hidden = $('archive-hint').hidden = !archiveEnabled;
       if (archiveEnabled) {
+        const entries = Number.isInteger(data.archive.maxEntries) && data.archive.maxEntries > 0
+          ? data.archive.maxEntries : 1000;
+        const bytes = Number.isSafeInteger(data.archive.maxBytes) && data.archive.maxBytes > 0
+          ? data.archive.maxBytes : 4 * 1024 ** 3;
+        $('archive-hint').textContent = `单包上限 ${entries} 个文件 / ${size(bytes)}`;
         downloadAll.href = '/archive?scope=all&token=' + encodeURIComponent(token);
         downloadAll.download = '飞Q-全部文件.zip';
       }

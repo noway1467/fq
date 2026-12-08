@@ -58,11 +58,15 @@ final class HistoryStorageUi {
                     picker.dismiss();LinearLayout content=host.column();content.addView(host.text("将「"+old.displayName()+"」的历史合并到「"+target.displayName()+"」。旧会话保留，附件文件仍从旧会话打开；旧信任和传输任务不会迁移。",14,host.INK),new LinearLayout.LayoutParams(-1,-2));
                     host.sheet("关联旧会话",content,"关联并合并",confirm->{
                         if(busy)return;confirm.dismiss();busy=true;
-                        service.queue(()->{try{
+                        boolean accepted = service.queue(()->{try{
                             if(service.node==null||!service.node.isPeerTrusted(target.peer)||service.node.peers().stream().anyMatch(peer->peer.id().equals(old.peer.id())&&peer.online))throw new IOException("设备状态已变化，请重新选择并核对身份");
                             int added=HistoryArchive.associate(service.store,old.peer.id(),target);service.publish();service.historyMirror.changed();
                             service.main.post(()->{busy=false;if(current(service))result(added==0?"旧会话已关联，没有新增记录":"已合并 "+added+" 条记录");});
                         }catch(Exception error){service.main.post(()->{busy=false;if(current(service))result("关联未完成："+error.getMessage());});}});
+                        if (!accepted) {
+                            busy = false;
+                            result("服务已停止，请重试");
+                        }
                     });
                 });
             }

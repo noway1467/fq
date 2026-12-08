@@ -171,7 +171,14 @@ final class SendPreparationQueue {
         return sendFiles(peer,Collections.singletonList(uri),keyboardMime,finished);
     }
     void sendFiles(LanNode.Peer peer,List<Uri> uris) { sendFiles(peer,uris,null,()->{}); }
-    void sendFolder(LanNode.Peer peer,Uri tree){sendBatch(peer,tree,task->SendFiles.folder(service,tree,SendFiles.batchLimit(service),task));}
+    void sendFolder(LanNode.Peer peer, Uri tree) {
+        try {
+            DocumentGrants.get(service).retain(Collections.singleton(tree));
+            sendBatch(peer, tree, task -> SendFiles.folder(service, tree, SendFiles.batchLimit(service), task));
+        } catch (IOException error) {
+            service.showError(error.getMessage());
+        }
+    }
     private interface BatchSource {List<SendFiles.Entry> read(LanNode.Transfer task)throws IOException;}
     private void sendBatch(LanNode.Peer peer,Uri tree,BatchSource source){
         Preparation preparation=begin(peer,"发送文件夹",1);if(preparation==null)return;
@@ -248,6 +255,13 @@ final class SendPreparationQueue {
         int limit=SendFiles.batchLimit(service);
         if(uris==null||uris.isEmpty()||uris.size()>limit) { finished.run();service.showError("每批请选择 1–"+limit+" 个文件，可在设置中调整");return false; }
         List<Uri> batch=new ArrayList<>(new LinkedHashSet<>(uris));
+        try {
+            DocumentGrants.get(service).retain(batch);
+        } catch (IOException error) {
+            finished.run();
+            service.showError(error.getMessage());
+            return false;
+        }
         Preparation preparation=begin(peer,"准备发送 "+batch.size()+" 个文件",batch.size());if(preparation==null){finished.run();return false;}
         preparation.recoverable = keyboardMime == null;
         LanNode.Peer target = preparation.target;
@@ -299,7 +313,10 @@ final class SendPreparationQueue {
                             Cursor c=content.query(uri,new String[]{OpenableColumns.DISPLAY_NAME,OpenableColumns.SIZE})) {
                         if(c!=null&&c.moveToFirst()) {
                             int nameColumn=c.getColumnIndex(OpenableColumns.DISPLAY_NAME), sizeColumn=c.getColumnIndex(OpenableColumns.SIZE);
-                            if(nameColumn>=0) name=c.getString(nameColumn);
+                            if (nameColumn >= 0 && !c.isNull(nameColumn)) {
+                                String suppliedName = c.getString(nameColumn);
+                                if (!suppliedName.isEmpty()) name = suppliedName;
+                            }
                             if(sizeColumn>=0 && !c.isNull(sizeColumn)) declared=c.getLong(sizeColumn);
                         }
                     } catch(IllegalArgumentException | UnsupportedOperationException e) {

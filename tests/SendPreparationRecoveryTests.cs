@@ -13,6 +13,7 @@ using FeiqLight;
 internal static class SendPreparationRecoveryTests
 {
     private static string output;
+    private static readonly ConcurrentQueue<Exception> uiErrors = new ConcurrentQueue<Exception>();
     private static void Check(bool value, string reason) { if (!value) throw new Exception(reason); }
     private static void Pump(Func<bool> done, string reason)
     {
@@ -172,6 +173,12 @@ internal static class SendPreparationRecoveryTests
             f.Online();
             f.Send();
             Pump(() => f.Inbox.Count == 1 && !f.Chat.HasPreparingSends, "文件邀请未完成");
+            int uiThread = Thread.CurrentThread.ManagedThreadId;
+            bool confirmDisposed = false;
+            ((Control)Field(f.Main, "status")).TextChanged += delegate {
+                if (Thread.CurrentThread.ManagedThreadId != uiThread)
+                    uiErrors.Enqueue(new Exception("取消发送回调从后台线程修改状态控件"));
+            };
             ChatRecord record = f.Store.History(f.Target.Id, 10).Single(entry => entry.HasAttachments);
             object writer = Field(f.Local, "offerWriter");
             var held = System.Threading.Tasks.Task.Run(() =>
@@ -189,6 +196,11 @@ internal static class SendPreparationRecoveryTests
                 if (dialog != null)
                 {
                     click.Stop();
+                    dialog.Disposed += delegate {
+                        confirmDisposed = true;
+                        if (Thread.CurrentThread.ManagedThreadId != uiThread)
+                            uiErrors.Enqueue(new Exception("取消发送从后台线程释放确认窗口"));
+                    };
                     dialog.AcceptButton.PerformClick();
                 }
             };
@@ -196,7 +208,9 @@ internal static class SendPreparationRecoveryTests
             {
                 click.Start();
                 Stopwatch elapsed = Stopwatch.StartNew();
+                SynchronizationContext.SetSynchronizationContext(null);
                 f.Main.CancelTransfer(record, record.Transfers[0].Id);
+                Check(confirmDisposed, "确认窗口仍跨异步写盘存活，可能与主窗口释放竞争");
                 Application.DoEvents();
                 Check(elapsed.ElapsedMilliseconds < 1000, "取消等待占用了主线程");
                 Check(!held.IsCompleted, "夹具未覆盖持久化等待");
@@ -243,12 +257,55 @@ internal static class SendPreparationRecoveryTests
             f.Send();
             f.Main.Hide();
             if (revoke) f.Local.ForgetSecurity(f.Target);
-            else f.Local.Settings.AutoRetryTransfers = false;
-            f.Main.TriggerAutoRetry();
+            else SetAutoRetry(f, false);
+            if (revoke) f.Main.TriggerAutoRetry();
             Pump(() => !f.Chat.HasPreparingSends, "关闭自动重试或撤信后仍在等待自动发送");
             f.Online();
             Application.DoEvents();
             Check(f.Inbox.IsEmpty && File.Exists(f.Source), "停止恢复后仍发出文件或删除原文件");
+        }
+    }
+
+    private static void SetAutoRetry(Fixture f, bool enabled)
+    {
+        using (var save = new System.Windows.Forms.Timer { Interval = 25 })
+            {
+                save.Tick += delegate {
+                    var dialog = Application.OpenForms.OfType<SettingsDialog>().FirstOrDefault();
+                    if (dialog == null) return;
+                    save.Stop();
+                    AllControls(dialog).OfType<ToggleSwitch>()
+                        .Single(toggle => toggle.Text == "断网/重启自动重试收发").Checked = enabled;
+                    dialog.AcceptButton.PerformClick();
+                };
+                save.Start();
+                f.Main.OpenSettings(SettingsPage.Files);
+                Check(f.Local.Settings.AutoRetryTransfers == enabled, "自动重试开关未按设置生效");
+            }
+    }
+
+    private static void ToggleRecovery(string root)
+    {
+        using (var f = new Fixture(Path.Combine(root, "toggle-retry")))
+        {
+            f.Send();
+            Check(f.Chat.HasPreparingSends && f.Inbox.IsEmpty, "开启后离线任务没有等待");
+            f.Main.Hide();
+            SetAutoRetry(f, false);
+            Pump(() => !f.Chat.HasPreparingSends, "关闭后仍阻塞发送队列");
+            SetAutoRetry(f, true);
+            Check(!f.Chat.HasPreparingSends && f.Inbox.IsEmpty, "重新开启偷偷重发已退回草稿的批次");
+            f.Send();
+            Check(f.Chat.HasPreparingSends, "重新开启后新任务未进入等待");
+            f.Remote.Start();
+            f.Local.Probe(new IPEndPoint(IPAddress.Loopback, f.Remote.Port));
+            Pump(() => f.Inbox.Count == 1 && !f.Chat.HasPreparingSends,
+                "开启后未随真实上线事件自动发送，或被关闭的旧批次重复发送");
+            SetAutoRetry(f, false);
+            f.Send();
+            Pump(() => f.Inbox.Count == 2 && !f.Chat.HasPreparingSends,
+                "关闭自动重试误伤了在线时手动发送");
+            Check(File.Exists(f.Source), "切换自动重试删除了原文件");
         }
     }
 
@@ -267,16 +324,84 @@ internal static class SendPreparationRecoveryTests
         }
     }
 
+    private static System.Collections.Generic.IEnumerable<Control> AllControls(Control parent)
+    {
+        foreach (Control child in parent.Controls)
+        {
+            yield return child;
+            foreach (Control nested in AllControls(child)) yield return nested;
+        }
+    }
+
+    private static void BatchMenus(string root)
+    {
+        foreach (bool dark in new[] {false, true})
+        {
+            Theme.Configure(dark, "blue");
+            using (var f = new Fixture(Path.Combine(root, "batch-menus-" + dark)))
+            using (var window = new TransferWindow(f.Main))
+            {
+                string[] states = {"对方已校验保存", "已保存", "已暂停", "排队中"};
+                for (int index = 0; index < states.Length; index++)
+                {
+                    var record = new ChatRecord {PeerId = f.Target.Id, Packet = 1000 + index,
+                        Time = DateTime.UtcNow.AddSeconds(index), Outgoing = index == 0, Text = "合成附件",
+                        HasAttachments = true, State = states[index], Transfers = new[] {
+                            new FileTransferState {Id = 0, Name = "中文 English " + index + ".txt",
+                                Size = 100, Status = states[index], Percent = index < 2 ? 100 : 80}
+                        }};
+                    f.Main.TrySave(record);
+                    f.Main.TrackTransfer(record);
+                }
+                window.Show(f.Main);
+                var list = (ListBox)Field(window, "list");
+                Pump(() => list.Items.Count == 4, "任务列表未加载四种状态");
+                foreach (object item in list.Items.Cast<object>().ToArray())
+                {
+                    ChatRecord record = (ChatRecord)Field(item, "Record");
+                    if (record.Packet > 1001) continue;
+                    list.SelectedItem = item;
+                    typeof(TransferWindow).GetMethod("ShowActions", BindingFlags.Instance | BindingFlags.NonPublic)
+                        .Invoke(window, null);
+                    var menu = (ContextMenuStrip)Field(window, "menu");
+                    Check(menu.Items.Cast<ToolStripItem>().Any(entry => entry.Text == "继续当前列表中的接收"),
+                        "选中出站或已完成项时丢失批量继续入口");
+                    Check(menu.Items.Cast<ToolStripItem>().Any(entry => entry.Text == "暂停当前列表中的接收"),
+                        "选中出站或已完成项时丢失批量暂停入口");
+                    menu.Close();
+                }
+                using (var bitmap = new Bitmap(window.Width, window.Height))
+                {
+                    window.DrawToBitmap(bitmap, new Rectangle(Point.Empty, window.Size));
+                    bitmap.Save(Path.Combine(output, "batch-menu-" + dark + ".png"));
+                }
+                window.Close();
+            }
+        }
+    }
+
     [STAThread] public static int Main(string[] args)
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
         output = args[1];
         Directory.CreateDirectory(output);
         int failed = 0, executed = 0;
+        Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+        Control.CheckForIllegalCrossThreadCalls = true;
+        Application.ThreadException += (sender, error) => {
+            uiErrors.Enqueue(error.Exception);
+            Console.WriteLine("UI EXCEPTION " + error.Exception);
+        };
         Action<string, Action> run = (name, test) => {
             if (args.Length > 2 && !String.IsNullOrEmpty(args[2]) && !name.Contains(args[2])) return;
             executed++;
-            try { test(); Console.WriteLine("PASS " + name); }
+            try {
+                test();
+                Application.DoEvents();
+                Exception unexpected;
+                if (uiErrors.TryDequeue(out unexpected)) throw new Exception("UI 线程发生未处理异常", unexpected);
+                Console.WriteLine("PASS " + name);
+            }
             catch (Exception error) { failed++; Console.WriteLine("FAIL " + name + ": " + error); }
         };
         Application.EnableVisualStyles();
@@ -286,7 +411,9 @@ internal static class SendPreparationRecoveryTests
         run("取消发送等待写盘时界面仍响应", () => CancelWithoutBlockingUi(args[0]));
         run("准备过程中切网不重复提交", () => InFlight(args[0]));
         run("关闭自动重试及撤信不恢复", () => StopRecovery(args[0]));
+        run("自动重试开关连续切换、真实上线恢复及关闭后手动发送", () => ToggleRecovery(args[0]));
         run("静默身份核验不重新配对", () => NoRePair(args[0]));
+        run("选中已完成或出站附件仍可批量继续暂停及明暗布局", () => BatchMenus(args[0]));
         Console.WriteLine("RESULT passed=" + (executed - failed) + " failed=" + failed);
         return failed == 0 ? 0 : 1;
     }

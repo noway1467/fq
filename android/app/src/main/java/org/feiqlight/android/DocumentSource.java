@@ -63,7 +63,8 @@ final class DocumentSource implements LanNode.Source {
                     DocumentsContract.Document.COLUMN_LAST_MODIFIED}, null, signal)) {
                 if (cursor == null || !cursor.moveToFirst() || cursor.isNull(1) || cursor.isNull(2))
                     throw new IOException("来源未提供稳定的大小和修改时间");
-                name = cursor.getString(0);
+                String suppliedName = cursor.getString(0);
+                name = suppliedName == null || suppliedName.isEmpty() ? "文件" : suppliedName;
                 size = cursor.getLong(1);
                 modified = cursor.getLong(2);
                 if (size < 0 || modified <= 0) throw new IOException("来源元数据不稳定");

@@ -471,7 +471,7 @@ namespace FeiqLight
             version.Dock = DockStyle.Fill;
             brand.Controls.Add(version, 1, 1);
             body.Controls.Add(brand, 0, 0);
-            Label intro = Theme.Label("局域网聊天与文件传输 · 无需服务器", Theme.Body, Theme.Muted);
+            Label intro = Theme.Label("局域网聊天与文件传输", Theme.Body, Theme.Muted);
             intro.Dock = DockStyle.Fill;
             intro.Margin = Padding.Empty;
             body.Controls.Add(intro, 0, 1);
