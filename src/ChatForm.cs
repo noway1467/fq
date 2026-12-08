@@ -307,18 +307,33 @@ namespace FeiqLight
                 root.PerformLayout();inputShell.PerformLayout();
             } finally {resizingComposer=false;}
         }
-        public void SaveDraft() {
-            draftTimer.Stop();if(editor.IsComposing){if(!Disposing)draftTimer.Start();return;}
-            main.SaveDraft(peer.Id,editor.Text);
-            if(editorPreparationDraft==null||editorPreparationDraft.DraftId==null)return;
-            if(attachments.Count==0&&!MessageText.AsFile(editor.Text)){
-                RemovePreparationDraft(editorPreparationDraft);editorPreparationDraft=null;return;
+        public void SaveDraft()
+        {
+            draftTimer.Stop();
+            if (editor.IsComposing)
+            {
+                if (!Disposing) draftTimer.Start();
+                return;
             }
-            try {
-                store.SavePreparationDraft(peer.Id,editorPreparationDraft.DraftId,new ChatRecord{PeerId=peer.Id,Text=editor.Text,LocalFiles=attachments.ToArray(),
-                    ReplyPacket=replyTarget==null?0:replyTarget.Packet,ReplyOutgoing=replyTarget!=null&&replyTarget.Outgoing,
-                    ReplySender=replyTarget==null?null:replyTarget.Sender,ReplyPreview=replyTarget==null?null:replyTarget.ReplySummary()});
-            }catch(Exception error){main.FileReceiveStatus("附件草稿未保存，原副本保留："+error.Message);}
+            main.SaveDraft(peer.Id, editor.Text);
+            if (editorPreparationDraft == null || editorPreparationDraft.DraftId == null) return;
+            if (attachments.Count == 0 && !MessageText.AsFile(editor.Text))
+            {
+                if (RemovePreparationDraft(editorPreparationDraft)) editorPreparationDraft = null;
+                return;
+            }
+            try
+            {
+                store.SavePreparationDraft(peer.Id, editorPreparationDraft.DraftId, new ChatRecord
+                {
+                    PeerId = peer.Id, Text = editor.Text, LocalFiles = attachments.ToArray(),
+                    ReplyPacket = replyTarget == null ? 0 : replyTarget.Packet,
+                    ReplyOutgoing = replyTarget != null && replyTarget.Outgoing,
+                    ReplySender = replyTarget == null ? null : replyTarget.Sender,
+                    ReplyPreview = replyTarget == null ? null : replyTarget.ReplySummary()
+                });
+            }
+            catch (Exception error) { main.FileReceiveStatus("附件草稿未保存，原副本保留：" + error.Message); }
         }
         public void RefreshPeer()
         {

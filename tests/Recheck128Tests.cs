@@ -215,6 +215,117 @@ internal static class Recheck128Tests
             }
         }
     }
+    private static object PreparedDraft(LocalStore store, Peer peer, string text, long replyPacket)
+    {
+        Type type = typeof(ChatForm).GetNestedType("QueuedSend", BindingFlags.NonPublic);
+        object request = Activator.CreateInstance(type, true);
+        string id = Guid.NewGuid().ToString("N");
+        var reply = new ChatRecord {PeerId = peer.Id, Packet = replyPacket, Sender = "引用者", Text = "引用" + replyPacket};
+        foreach (var item in new Dictionary<string, object>
+        {
+            {"DraftId", id}, {"DetachedDraft", true}, {"Text", text}, {"Paths", new string[0]},
+            {"Reply", reply}, {"Title", "未发送批次"}, {"BadgeName", "长文本.txt"}
+        }) type.GetField(item.Key, BindingFlags.Instance | BindingFlags.NonPublic).SetValue(request, item.Value);
+        store.SavePreparationDraft(peer.Id, id, new ChatRecord
+        {
+            PeerId = peer.Id, Text = text, LocalFiles = new string[0], ReplyPacket = replyPacket,
+            ReplySender = reply.Sender, ReplyPreview = reply.Text
+        });
+        return request;
+    }
+    private static void DraftHandoff(string root, bool locked, bool keepText)
+    {
+        string suffix = locked ? "locked" : keepText ? "occupied" : "three";
+        var store = new LocalStore(Path.Combine(root, "handoff-" + suffix));
+        var settings = new AppSettings {CloseToTray = false, Notifications = false, AutoCheckUpdates = false};
+        using (var node = new LanService(settings, 2425, true, "handoff"))
+        using (var main = new MainForm(node, store))
+        {
+            Peer peer = Contact("批次交接", false);
+            main.Show();
+            main.OpenChat(peer);
+            ChatForm chat = main.ActiveChat;
+            var editor = Field<ChatEditor>(chat, "editor");
+            object first = PreparedDraft(store, peer, new string('A', 17000), 101);
+            object second = PreparedDraft(store, peer, new string('B', 17001), 102);
+            object third = PreparedDraft(store, peer, new string('C', 17002), 103);
+            string firstId = Field<string>(first, "DraftId"), secondId = Field<string>(second, "DraftId");
+            string thirdId = Field<string>(third, "DraftId");
+            object queue = Field<object>(chat, "sendQueue");
+            Type requestType = first.GetType();
+            object active = Activator.CreateInstance(requestType, true);
+            requestType.GetField("Paths", BindingFlags.Instance | BindingFlags.NonPublic)
+                .SetValue(active, new string[0]);
+            Action<object> enqueue = request => queue.GetType().GetMethod("Enqueue").Invoke(queue, new[] {request});
+            var activeField = typeof(ChatForm).GetField("activeSend", BindingFlags.Instance | BindingFlags.NonPublic);
+            FileStream heldFile = null;
+            try
+            {
+                Invoke(chat, "RestorePreparedDraft", first);
+                enqueue(active);
+                enqueue(second);
+                enqueue(third);
+                activeField.SetValue(chat, active);
+                editor.Text = keepText ? "正在编辑的新草稿" : "";
+                Field<System.Windows.Forms.Timer>(chat, "draftTimer").Stop();
+                if (locked)
+                {
+                    string firstPath = Directory.GetFiles(store.HistoryRoot, "*.prepare-" + firstId + ".json").Single();
+                    heldFile = new FileStream(firstPath, FileMode.Open, FileAccess.Read, FileShare.None);
+                }
+                Invoke(chat, "CancelPreparingSend", second);
+                Invoke(chat, "CancelPreparingSend", second);
+                if (locked || keepText)
+                {
+                    Check(Object.ReferenceEquals(first, Field<object>(chat, "editorPreparationDraft")),
+                        "无法交接时仍替换了旧草稿归属");
+                    Check(editor.Text == (keepText ? "正在编辑的新草稿" : ""), "等待批次覆盖了编辑器");
+                    var failed = (System.Collections.IList)Field<object>(chat, "failedPreparations");
+                    Check(failed.Count == 1 && Object.ReferenceEquals(failed[0], second), "失败批次未单独保留或重复登记");
+                    if (heldFile != null)
+                    {
+                        heldFile.Dispose();
+                        heldFile = null;
+                    }
+                    var saved = new LocalStore(store.Root).LoadPreparationDrafts(peer.Id);
+                    Check(saved[firstId].Text.Length == 17000 && saved[secondId].Text.Length == 17001,
+                        "交接受阻时两份磁盘草稿互相覆盖");
+                    if (locked)
+                    {
+                        chat.SaveDraft();
+                        Check(!new LocalStore(store.Root).LoadPreparationDrafts(peer.Id).ContainsKey(firstId),
+                            "文件锁解除后旧草稿不能重试清理");
+                        Check(new LocalStore(store.Root).LoadPreparationDrafts(peer.Id)[secondId].ReplyPacket == 102,
+                            "锁解除后待恢复批次引用丢失");
+                    }
+                }
+                else
+                {
+                    var saved = new LocalStore(store.Root).LoadPreparationDrafts(peer.Id);
+                    Check(!saved.ContainsKey(firstId) && saved[secondId].Text.Length == 17001
+                        && saved[secondId].ReplyPacket == 102, "第二批覆盖第一批或旧草稿未清理");
+                    editor.Clear();
+                    Field<System.Windows.Forms.Timer>(chat, "draftTimer").Stop();
+                    Invoke(chat, "CancelPreparingSend", third);
+                    saved = new LocalStore(store.Root).LoadPreparationDrafts(peer.Id);
+                    Check(saved.Count == 1 && saved[thirdId].Text.Length == 17002
+                        && saved[thirdId].ReplyPacket == 103, "三批连续交接留下重复草稿或串写引用");
+                    main.CloseChat(chat);
+                    Check(new LocalStore(store.Root).LoadPreparationDrafts(peer.Id).Count == 1,
+                        "关闭会话后又写回旧批次");
+                }
+            }
+            finally
+            {
+                if (heldFile != null) heldFile.Dispose();
+                queue.GetType().GetMethod("Clear").Invoke(queue, null);
+                activeField.SetValue(chat, null);
+                main.ExitApplication();
+                foreach (object request in new[] {first, second, third, active})
+                    Field<CancellationTokenSource>(request, "Cancellation").Dispose();
+            }
+        }
+    }
     private static void GuestTextReopen(string root, string output)
     {
         foreach (bool dark in new[] { false, true })
@@ -293,6 +404,9 @@ internal static class Recheck128Tests
         run("C 连接码首尾空白与 IP 分流", PaddedPairingCode);
         run("C 旧格式历史媒体渲染与定位", () => LegacyMedia(root, output));
         run("C 恢复草稿改引用及粘图立即写盘", () => RestoredDraftChanges(root));
+        run("D 三批恢复草稿连续取消不串写且清理旧副本", () => DraftHandoff(root, false, false));
+        run("D 草稿文件占用时保留两批且解除后可清理", () => DraftHandoff(root, true, false));
+        run("D 已有正文时取消另一批不覆盖草稿", () => DraftHandoff(root, false, true));
         Console.WriteLine("RESULT passed=" + passed + " failed=" + failed);
         return failed == 0 && passed > 0 ? 0 : 1;
     }

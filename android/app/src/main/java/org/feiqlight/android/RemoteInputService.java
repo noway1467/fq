@@ -25,17 +25,36 @@ public final class RemoteInputService extends AccessibilityService {
         original.replace(insert,Math.max(start,end),text);return insert+text.length();
     }
     static boolean protectedPackage(String name){return name==null||name.equals("org.feiqlight.android")||name.contains("settings")||name.contains("permissioncontroller")||name.contains("packageinstaller")||name.equals("com.android.systemui");}
-    static void execute(JSONObject data,int width,int height,BooleanSupplier authorized)throws Exception{
-        RemoteInputService service=instance;if(service==null)throw new ToolsHttp.Failure(503,"请在手机开启飞Q远控辅助服务");
-        CompletableFuture<Boolean> result=new CompletableFuture<>();AtomicBoolean waiting=new AtomicBoolean(true);
-        service.main.post(()->{
-            if(!waiting.get()||!authorized.getAsBoolean()){result.complete(false);return;}
-            try{service.apply(data,width,height,authorized,result);}catch(Exception e){result.completeExceptionally(e);}
-        });
-        try{if(!result.get(4,TimeUnit.SECONDS))throw new ToolsHttp.Failure(409,"手机未执行此操作，请检查当前界面");}
-        catch(ExecutionException e){if(e.getCause() instanceof ToolsHttp.Failure)throw (ToolsHttp.Failure)e.getCause();throw e;}
-        catch(TimeoutException e){throw new ToolsHttp.Failure(408,"手机操作超时");}
-        finally{waiting.set(false);}
+    static void execute(JSONObject data, int width, int height, BooleanSupplier authorized) throws Exception {
+        RemoteInputService service = instance;
+        if (service == null) throw new ToolsHttp.Failure(503, "请在手机开启飞Q远控辅助服务");
+        CompletableFuture<Boolean> result = new CompletableFuture<>();
+        AtomicBoolean waiting = new AtomicBoolean(true);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(4);
+        // 授权仍有效不代表这条请求仍有效；阻塞的节点查询返回后必须重新核对期限。
+        BooleanSupplier current = () -> authorized.getAsBoolean() && waiting.get()
+                && System.nanoTime() - deadline < 0;
+        Runnable action = () -> {
+            if (!current.getAsBoolean()) {
+                result.complete(false);
+                return;
+            }
+            try { service.apply(data, width, height, current, result); }
+            catch (Exception error) { result.completeExceptionally(error); }
+        };
+        service.main.post(action);
+        try {
+            if (!result.get(4, TimeUnit.SECONDS))
+                throw new ToolsHttp.Failure(409, "手机未执行此操作，请检查当前界面");
+        } catch (ExecutionException error) {
+            if (error.getCause() instanceof ToolsHttp.Failure) throw (ToolsHttp.Failure)error.getCause();
+            throw error;
+        } catch (TimeoutException error) {
+            throw new ToolsHttp.Failure(408, "手机操作超时");
+        } finally {
+            waiting.set(false);
+            service.main.removeCallbacks(action);
+        }
     }
     private void apply(JSONObject data,int width,int height,BooleanSupplier authorized,CompletableFuture<Boolean> result)throws Exception{
         String type=data.optString("type");

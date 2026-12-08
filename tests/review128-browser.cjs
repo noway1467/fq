@@ -11,6 +11,7 @@ fs.mkdirSync(output, {recursive:true});
 fs.mkdirSync(temporary, {recursive:true});
 let phone = false, openCalls = 0, inputCalls = 0, terminalInput = '';
 let terminalError = 0, pollCalls = 0, clipboardText = '';
+let pollError = false, actionError = false, terminalRunning = true;
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://127.0.0.1');
   const chunks = [];
@@ -38,8 +39,13 @@ const server = http.createServer(async (req, res) => {
       terminalInput = body.text;
       if (terminalError) return json({error:'模拟命令失败，草稿应保留'}, terminalError);
     }
-    if (req.method === 'GET') pollCalls++;
-    return json({session:1,offset:pollCalls,running:true,shell:'cmd',
+    if (body.action === 'clear' && actionError) return json({error:'模拟清屏失败'}, 500);
+    if (body.action === 'restart') terminalRunning = true;
+    if (req.method === 'GET') {
+      pollCalls++;
+      if (pollError) return json({error:'模拟输出拉取失败'}, 503);
+    }
+    return json({session:1,offset:pollCalls,running:terminalRunning,shell:'cmd',
       output:pollCalls ? '新输出 ' + pollCalls : '',reset:true});
   }
   if (url.pathname === '/api/screen') {
@@ -73,7 +79,78 @@ const server = http.createServer(async (req, res) => {
       await page.locator('#connect').click();
       await page.waitForFunction(() => document.querySelector('#screen').width > 0);
     };
-    if (process.argv[2] === 'terminal-lifecycle') {
+    if (process.argv[2] === 'terminal-errors') {
+      for (const error of [400,500,408]) {
+        openCalls = 0;
+        pollCalls = 0;
+        terminalError = error;
+        pollError = false;
+        terminalRunning = true;
+        await connect();
+        await page.locator('#open-terminal').click();
+        await page.waitForFunction(() => document.querySelector('#terminal-status').textContent.includes('重新连接'));
+        await page.locator('#terminal-input').fill('echo 失败草稿 English');
+        await page.locator('#terminal-send').click();
+        await page.waitForFunction(() => document.querySelector('#terminal-text').textContent.startsWith('新输出'));
+        const prior = pollCalls;
+        await page.waitForFunction(prior => Number(document.querySelector('#terminal-text').textContent.split(' ')[1])
+          > prior + 2, prior);
+        assert.equal(await page.locator('#terminal-status').textContent(), '模拟命令失败，草稿应保留');
+        assert.equal(await page.locator('#terminal-status').isVisible(), true);
+        assert.equal(await page.locator('#terminal-input').inputValue(), 'echo 失败草稿 English');
+        pollError = true;
+        await page.waitForResponse(response => new URL(response.url()).pathname === '/api/terminal'
+          && response.request().method() === 'GET' && response.status() === 503);
+        pollError = false;
+        await page.waitForResponse(response => new URL(response.url()).pathname === '/api/terminal'
+          && response.request().method() === 'GET' && response.status() === 200);
+        assert.equal(await page.locator('#terminal-status').textContent(), '模拟命令失败，草稿应保留');
+        if (error === 408) {
+          for (const dark of [false,true]) {
+            await page.evaluate(dark => { document.documentElement.dataset.theme = dark ? 'dark' : 'light'; }, dark);
+            await page.screenshot({path:path.join(output, 'terminal-error-' + (dark ? 'dark' : 'light') + '.png')});
+          }
+        }
+        terminalError = 0;
+        await page.locator('#terminal-send').click();
+        await page.waitForFunction(() => document.querySelector('#terminal-input').value === '');
+        assert.equal(await page.locator('#terminal-status').isHidden(), true);
+        pass(`命令 ${error} 错误跨成功/失败轮询保留，明确重发成功后清除`);
+        await page.locator('#terminal-back').click();
+      }
+      openCalls = 1;
+      await connect();
+      await page.locator('#open-terminal').click();
+      await page.waitForFunction(() => !document.querySelector('#terminal-send').disabled);
+      pollError = true;
+      await page.waitForFunction(() => document.querySelector('#terminal-status').textContent === '模拟输出拉取失败');
+      pollError = false;
+      await page.waitForFunction(() => document.querySelector('#terminal-status').hidden);
+      pass('纯输出拉取错误在恢复后自动清除');
+      actionError = true;
+      await page.locator('#terminal-clear-btn').click();
+      await page.waitForFunction(() => document.querySelector('#terminal-status').textContent === '模拟清屏失败');
+      const afterAction = pollCalls;
+      await page.waitForFunction(prior => Number(document.querySelector('#terminal-text').textContent.split(' ')[1])
+        > prior + 2, afterAction);
+      assert.equal(await page.locator('#terminal-status').textContent(), '模拟清屏失败');
+      terminalRunning = false;
+      await page.waitForFunction(() => document.querySelector('#terminal-dot').classList.contains('stopped'));
+      assert.equal(await page.locator('#terminal-status').textContent(), '模拟清屏失败');
+      await page.locator('#terminal-more').click();
+      await page.locator('#terminal-menu-restart').click();
+      await page.waitForFunction(() => !document.querySelector('#terminal-dot').classList.contains('stopped'));
+      assert.equal(await page.locator('#terminal-status').isHidden(), true);
+      pass('操作错误不被轮询或进程退出覆盖，重启成功后清除');
+      actionError = true;
+      await page.locator('#terminal-clear-btn').click();
+      await page.waitForFunction(() => document.querySelector('#terminal-status').textContent === '模拟清屏失败');
+      await page.locator('#terminal-back').click();
+      await page.locator('#open-terminal').click();
+      await page.waitForFunction(() => !document.querySelector('#terminal-send').disabled);
+      assert.equal(await page.locator('#terminal-status').isHidden(), true);
+      pass('面板重开不继承旧操作错误');
+    } else if (process.argv[2] === 'terminal-lifecycle') {
       openCalls = 1;
       await connect();
       await page.locator('#open-terminal').click();

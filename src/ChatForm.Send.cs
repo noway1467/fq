@@ -268,19 +268,42 @@ namespace FeiqLight
                 if (main.ActiveChat == this && Visible) Error("发送失败", description); else main.FileReceiveStatus("发送未完成：" + description);
             }
         }
-        private void RestorePreparedDraft(QueuedSend request) {
-            if(!request.DetachedDraft)return;
-            request.DetachedDraft=false;
-            if(String.IsNullOrEmpty(editor.Text)&&attachments.Count==0){
-                editor.Text=request.Text;attachments.AddRange(request.Paths);SetReply(request.Reply);UpdateQueued();
-                editorPreparationDraft=request;SaveDraft();
+        private void RestorePreparedDraft(QueuedSend request)
+        {
+            if (!request.DetachedDraft) return;
+            request.DetachedDraft = false;
+            if (String.IsNullOrEmpty(editor.Text) && attachments.Count == 0 && !editor.IsComposing)
+            {
+                if (editorPreparationDraft != null && !RemovePreparationDraft(editorPreparationDraft))
+                {
+                    failedPreparations.Add(request);
+                    return;
+                }
+                // 回填期间不属于旧草稿，避免 SetReply 的即时保存串写到上一批。
+                editorPreparationDraft = null;
+                editor.Text = request.Text;
+                attachments.AddRange(request.Paths);
+                SetReply(request.Reply);
+                UpdateQueued();
+                editorPreparationDraft = request;
+                SaveDraft();
             }
             else failedPreparations.Add(request);
         }
-        private void RemovePreparationDraft(QueuedSend request) {
-            if(request.DraftId==null)return;
-            try{store.SavePreparationDraft(peer.Id,request.DraftId,null);request.DraftId=null;}
-            catch(Exception error){main.FileReceiveStatus("已提交邀请，未发送草稿副本未清理："+error.Message);}
+        private bool RemovePreparationDraft(QueuedSend request)
+        {
+            if (request.DraftId == null) return true;
+            try
+            {
+                store.SavePreparationDraft(peer.Id, request.DraftId, null);
+                request.DraftId = null;
+                return true;
+            }
+            catch (Exception error)
+            {
+                main.FileReceiveStatus("未发送草稿副本未清理，原副本保留：" + error.Message);
+                return false;
+            }
         }
         private void RestorePreparationDrafts() {
             foreach(var item in store.LoadPreparationDrafts(peer.Id)) {

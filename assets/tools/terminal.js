@@ -5,11 +5,14 @@ window.createFeiqTerminal = host => {
   let timer = 0, pollAbort = null, epoch = 0;
   const history = [];
   let historyIndex = -1;
+  let operationError = '';
 
-  function status(text, error = false) {
-    $('terminal-status').textContent = text;
-    $('terminal-status').hidden = !text;
-    $('terminal-status').classList.toggle('error', error);
+  function status(text, error = false, source = 'operation') {
+    if (source === 'operation') operationError = error ? text : '';
+    const message = operationError || text;
+    $('terminal-status').textContent = message;
+    $('terminal-status').hidden = !message;
+    $('terminal-status').classList.toggle('error', Boolean(operationError) || error);
   }
   function stopPolling() {
     clearTimeout(timer);
@@ -60,8 +63,8 @@ window.createFeiqTerminal = host => {
     if (nearBottom || data.reset) scroll.scrollTop = scroll.scrollHeight;
     if (!running && session > 0) {
       const code = data.exitCode == null ? '' : `（退出码 ${data.exitCode}）`;
-      status(`终端已结束${code}，可在右上角“···”中重启终端。`);
-    } else if (running) status('');
+      status(`终端已结束${code}，可在右上角“···”中重启终端。`, false, 'output');
+    } else if (running) status('', false, 'output');
   }
   async function poll(version) {
     if (!current(version)) return;
@@ -77,7 +80,7 @@ window.createFeiqTerminal = host => {
     } catch (error) {
       if (!current(version) || pollAbort !== abort) return;
       if (error.status === 401) return host.recover();
-      status(error.message || '终端输出拉取失败，正在重试…', true);
+      status(error.message || '终端输出拉取失败，正在重试…', true, 'output');
       timer = setTimeout(() => poll(version), 600);
     } finally {
       if (pollAbort === abort) pollAbort = null;
@@ -137,6 +140,7 @@ window.createFeiqTerminal = host => {
     try {
       const data = await host.request('/api/terminal', {action}, 6000);
       if (!current(version)) return;
+      status('');
       if (action === 'close') {
         reset();
         host.resumeScreen();
@@ -145,7 +149,6 @@ window.createFeiqTerminal = host => {
       if (action === 'clear') {
         $('terminal-text').textContent = '';
         offset = data.offset;
-        status('');
       } else if (action === 'restart') applySnapshot(data);
     } catch (error) {
       if (!current(version)) return;
@@ -174,6 +177,7 @@ window.createFeiqTerminal = host => {
       }
       await host.request('/api/terminal', {action: 'input', text: raw + '\n'}, 6000);
       if (!current(version)) return;
+      status('');
       if (trimmed && history[history.length - 1] !== trimmed) {
         history.push(trimmed);
         if (history.length > 50) history.shift();
