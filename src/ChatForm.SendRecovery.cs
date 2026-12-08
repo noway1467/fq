@@ -1,6 +1,4 @@
 using System;
-using System.IO;
-using System.Linq;
 using System.Net.Sockets;
 using System.Threading;
 using System.Windows.Forms;
@@ -30,8 +28,8 @@ namespace FeiqLight
         private bool PreparationReady(QueuedSend request)
         {
             if (!CanRecoverPreparation(request)) return true;
-            Peer live = network.Peers.FirstOrDefault(candidate => candidate.Online &&
-                candidate.DeviceId == request.Target.DeviceId && candidate.Fingerprint == request.Target.Fingerprint);
+            int epoch = network.TransportEpoch;
+            bool online = network.RefreshSendTarget(request.Target, epoch);
             string token = main.PreparationRecoveryToken(request.Target.Id);
             if (request.AttemptToken != token)
             {
@@ -39,30 +37,26 @@ namespace FeiqLight
                 request.Attempts = 0;
                 request.NextAttempt = DateTime.MinValue;
             }
-            if (!network.NetworkAvailable || live == null || request.Attempts >= 4 ||
+            if (!online || request.Attempts >= 4 ||
                 DateTime.UtcNow < request.NextAttempt)
             {
                 request.Waiting = true;
                 request.PreparationStatus = request.Attempts >= 4
                     ? "等待再次上线重试"
                     : "等待上线自动发送";
-                if (network.NetworkAvailable && live != null && request.Attempts < 4)
+                if (online && request.Attempts < 4)
                     SchedulePreparationRetry(request.NextAttempt);
                 return false;
             }
-            request.Target.Endpoint = live.Endpoint;
-            request.Target.Login = live.Login;
-            request.Epoch = network.TransportEpoch;
+            request.Epoch = epoch;
             request.PreparationStatus = "等待设备身份验证";
             return true;
         }
 
         private bool DeferPreparation(QueuedSend request, Exception error)
         {
-            if (error == null || !CanRecoverPreparation(request) || error is SecureIdentity.TrustException ||
-                !(error is IOException || error is SocketException ||
-                    error is System.Security.Authentication.AuthenticationException) ||
-                !request.Verifying && request.Epoch == network.TransportEpoch)
+            if (!(error is LanService.TransportUnavailableException || error is SocketException ||
+                error is System.Security.Authentication.AuthenticationException) || !CanRecoverPreparation(request))
                 return false;
             request.Waiting = true;
             request.NextAttempt = DateTime.UtcNow.AddSeconds(request.Attempts <= 1 ? 2 : request.Attempts == 2 ? 5 : 15);

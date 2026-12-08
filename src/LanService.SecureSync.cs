@@ -130,7 +130,7 @@ namespace FeiqLight
             {
                 using (client)
                 {
-                    BindClient(client, target.Address);
+                    BindClient(client, target);
                     Task connecting = client.ConnectAsync(target.Address, target.Port);
                     connecting.ContinueWith(t => { var unused = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
                     if (!connecting.Wait(2500)) return;
@@ -523,6 +523,7 @@ namespace FeiqLight
         public void VerifyPeer(Peer peer, CancellationToken cancellation = default(CancellationToken),
             bool requireTrust = false) {
             RequireSecurePeer(peer.DeviceId,peer.Fingerprint);
+            int epoch = TransportEpoch;
             using(TcpClient client=SecurePeerConnect(peer,cancellation))
             using(cancellation.Register(()=>client.Close()))try{
                 using(SslStream stream=Security.Client(client,peer.Fingerprint)){
@@ -531,13 +532,31 @@ namespace FeiqLight
                     SecureIdentity.WriteText(stream,"V\n"+Port);
                     SecureIdentity.WriteFrame(stream,SecureHello());
                     if(SecureIdentity.ReadText(stream,16)!="OK")throw new IOException("身份验证未完成。");
-                    cancellation.ThrowIfCancellationRequested();Upsert(remote,peer.Endpoint,true);
+                    cancellation.ThrowIfCancellationRequested();
+                    UpsertInEpoch(remote, peer.Endpoint, true, epoch);
                 }
             }
             finally{
                 ReleaseConnection(client);
             }
         }
+        internal void VerifyPreparationPeer(Peer peer, CancellationToken cancellation, bool requireTrust, int epoch)
+        {
+            try { VerifyPeer(peer, cancellation, requireTrust); }
+            catch (SecureIdentity.TrustException)
+            {
+                if (requireTrust && epoch != TransportEpoch && Security.IsTrusted(peer.DeviceId, peer.Fingerprint))
+                    throw new TransportUnavailableException("网络已切换，请等待原设备重新上线。");
+                throw;
+            }
+            catch (IOException failure) { throw new TransportUnavailableException(failure.Message); }
+            catch (ObjectDisposedException)
+            {
+                cancellation.ThrowIfCancellationRequested();
+                throw new TransportUnavailableException("连接已中断，等待对方上线。");
+            }
+        }
+
         public string ForgetSecurity(Peer peer){
             return Security.Forget(peer.DeviceId);
         }

@@ -123,7 +123,13 @@ public final class ReliabilityTest {
     private static ExecutorService io(ChatService s)throws Exception { return (ExecutorService)field(s,"io"); }
     private static ChatStore store(ChatService s)throws Exception { return (ChatStore)field(s,"store"); }
     private static void settle(ChatService s)throws Exception { for(int i=0;i<4;i++) { io(s).submit(()->{}).get(5,TimeUnit.SECONDS); shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100)); } }
-    private static void transferDone(ChatService s)throws Exception { ((ExecutorService)field(s,"transferWorker")).submit(()->{}).get(5,TimeUnit.SECONDS); settle(s); assertFalse(s.busy()); }
+    private static void transferDone(ChatService s) throws Exception {
+        s.preparations.captureWorker.submit(() -> {}).get(5, TimeUnit.SECONDS);
+        settle(s);
+        s.transferWorker.submit(() -> {}).get(5, TimeUnit.SECONDS);
+        settle(s);
+        assertFalse(s.busy());
+    }
     private static LanNode.Peer peer(int port)throws Exception { LanNode.Peer p=new LanNode.Peer(LanNode.endpoint("127.0.0.1:"+port),"test","host","审查联系人","测试"); p.utf8=true; return p; }
     private static LanNode.Message message() { LanNode.Message m=new LanNode.Message(); m.number=1; m.time=System.currentTimeMillis(); m.text="未读消息"; m.state="已收到"; return m; }
     private static int freePort()throws Exception {
@@ -524,7 +530,11 @@ public final class ReliabilityTest {
         ServiceController<ChatService> sc=Robolectric.buildService(ChatService.class).create();ChatService s=sc.get();CountDownLatch release=new CountDownLatch(1),blocked=new CountDownLatch(1);java.util.concurrent.atomic.AtomicInteger released=new java.util.concurrent.atomic.AtomicInteger();
         boolean destroyed=false;
         try(TlsInbox target=new TlsInbox();LanNode n=node()) {
-            settle(s);set(s,"node",n);provider(s,null,1);block((ExecutorService)field(s,"transferWorker"),blocked,release);assertTrue(blocked.await(5,TimeUnit.SECONDS));
+            settle(s);
+            set(s, "node", n);
+            provider(s, null, 1);
+            block(s.preparations.captureWorker, blocked, release);
+            assertTrue(blocked.await(5, TimeUnit.SECONDS));
             assertTrue(s.sendKeyboardImage(target.peer,Uri.parse("content://feiq.test/file"),"image/png",released::incrementAndGet));assertEquals(0,released.get());
             sc.destroy();destroyed=true;assertEquals(1,released.get());
         } finally {release.countDown();if(!destroyed)sc.destroy();}
@@ -585,11 +595,23 @@ public final class ReliabilityTest {
         try(TlsInbox destination=new TlsInbox();LanNode node=node()) {
             settle(service);set(service,"node",node);TestProvider provider=provider(service,8L,8);provider.openedGate=new CountDownLatch(1);provider.releaseGate=release;
             LanNode.Peer peer=destination.peer;Uri uri=Uri.parse("content://feiq.test/file");service.sendFile(peer,uri);assertTrue(provider.openedGate.await(3,TimeUnit.SECONDS));
-            service.sendFile(peer,uri);assertEquals(1,service.queuedTransfers());release.countDown();
+            service.sendFile(peer, uri);
+            assertEquals(2, service.preparing(peer.id()).size());
+            release.countDown();
             long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(8);
             while((service.busy()||service.queuedTransfers()>0)&&System.nanoTime()<until){shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100));Thread.sleep(10);}
             settle(service);assertFalse(service.busy());assertEquals(0,service.queuedTransfers());assertEquals(2,provider.opened);assertEquals(2,((Map<?,?>)field(node,"offers")).size());
-            ((java.util.concurrent.atomic.AtomicBoolean)field(service,"busy")).set(true);service.sendFile(peer,uri);assertEquals(1,service.queuedTransfers());service.cancelQueuedTransfers();assertEquals(0,service.queuedTransfers());((java.util.concurrent.atomic.AtomicBoolean)field(service,"busy")).set(false);assertEquals(2,provider.opened);
+            service.busy.set(true);
+            service.sendFile(peer, uri);
+            service.preparations.captureWorker.submit(() -> {}).get(5, TimeUnit.SECONDS);
+            settle(service);
+            assertEquals(1, service.queuedTransfers());
+            service.cancelQueuedTransfers();
+            service.busy.set(false);
+            settle(service);
+            assertEquals(0, service.queuedTransfers());
+            assertEquals(3, provider.opened);
+            assertEquals(2, ((Map<?, ?>)field(node, "offers")).size());
         }finally{release.countDown();controller.destroy();}
     }
 }

@@ -43,6 +43,22 @@ public final class KeyboardInputTest {
         assertTrue(connection.setComposingText("zhongwen",1));assertEquals("zhongwen",input.getText().toString());
         assertTrue(connection.commitText("中文",1));assertEquals("中文",input.getText().toString());assertEquals(2,input.getSelectionStart());
     }
+    @Test public void systemImagePasteUsesSameReceiverAndPreservesDraft() {
+        android.content.Context context = RuntimeEnvironment.getApplication();
+        Uri source = Uri.parse("content://test/screenshot");
+        List<Uri> images = new ArrayList<>();
+        ChatInput input = new ChatInput(context, (uri, mime, release) -> {
+            assertEquals("image/png", mime);
+            return images.add(uri);
+        });
+        input.setText("仍在编辑");
+        context.getSystemService(android.content.ClipboardManager.class).setPrimaryClip(new android.content.ClipData(
+                "截图", new String[] {"image/png"}, new android.content.ClipData.Item(source)));
+        assertTrue(input.onTextContextMenuItem(android.R.id.paste));
+        assertEquals(Collections.singletonList(source), images);
+        assertEquals("仍在编辑", input.getText().toString());
+    }
+
     @Test public void unsupportedSchemeMimeAndBusyReceiverDoNotLeakPermission() {
         ChatInput input=new ChatInput(RuntimeEnvironment.getApplication(),(uri,mime,release)->false);InputConnection connection=input.onCreateInputConnection(new EditorInfo());
         assertFalse(connection.commitContent(image("content","application/pdf"),1,null));

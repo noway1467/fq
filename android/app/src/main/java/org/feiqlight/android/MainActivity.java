@@ -588,10 +588,11 @@ public final class MainActivity extends Activity implements ChatService.Observer
         if (item != null) title.setContentDescription(item.displayName() + " · " + item.peer.id());
         if (service == null) return;
 
-        transferStatus.setText(service.transferStatus().isEmpty() ? ""
-                : service.transferStatus() + (service.busy() ? " · 点击取消" : ""));
+        String transferLabel = service.transferStatus();
+        transferStatus.setText(transferLabel.isEmpty() ? ""
+                : transferLabel + (service.busy.get() ? " · 点击取消" : " · 点击关闭"));
         transferStatus.setVisibility(
-                service.transferStatus().isEmpty() || !service.preparing(selected).isEmpty()
+                transferLabel.isEmpty() || !service.preparing(selected).isEmpty()
                         ? View.GONE : View.VISIBLE);
         if (chatLoading) {
             chatReloadPending = true;

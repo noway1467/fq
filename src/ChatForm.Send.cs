@@ -14,7 +14,7 @@ namespace FeiqLight
             internal Peer Target;
             internal int Epoch, Submitted, Total;
             internal bool WasTrusted, FromEditor, WorkFinished, Abandoned, DetachedDraft;
-            internal bool Waiting, Verifying;
+            internal bool Waiting;
             internal int Attempts;
             internal string AttemptToken;
             internal DateTime NextAttempt;
@@ -64,8 +64,12 @@ namespace FeiqLight
                 bool trusted = network.Security != null && network.Security.IsTrusted(target.DeviceId, target.Fingerprint);
                 ChatRecord record;
                 if (network.CanQueueText(target)) record = network.CreateWaitingText(target, text, reply);
-                else record = await Task.Run(() => network.SendContent(target, text, new string[0], store.Root,
-                    null, epoch, trusted, CancellationToken.None, null, reply));
+                else
+                {
+                    if (trusted && !network.RefreshSendTarget(target, epoch)) throw new IOException("联系人离线，请等待对方上线。");
+                    record = await Task.Run(() => network.SendContent(target, text, new string[0], store.Root,
+                        null, epoch, trusted, CancellationToken.None, null, reply));
+                }
                 if (main.IsDisposed) return;
                 main.Sent(target, record);
                 if (IsDisposed) return;
@@ -227,11 +231,11 @@ namespace FeiqLight
         {
             network.CheckSendTarget(request.Epoch, request.Target.DeviceId, request.Target.Fingerprint, request.WasTrusted);
             request.Cancellation.Token.ThrowIfCancellationRequested();
+            if (request.WasTrusted && !network.RefreshSendTarget(request.Target, request.Epoch))
+                throw new LanService.TransportUnavailableException("联系人离线，请等待对方重新上线。");
             if (CanRecoverPreparation(request))
             {
-                request.Verifying = true;
-                network.VerifyPeer(request.Target, request.Cancellation.Token, true);
-                request.Verifying = false;
+                network.VerifyPreparationPeer(request.Target, request.Cancellation.Token, true, request.Epoch);
                 network.CheckSendTarget(request.Epoch, request.Target.DeviceId, request.Target.Fingerprint, true);
             }
             if (request.Retry != null)
@@ -270,7 +274,6 @@ namespace FeiqLight
                 return;
             }
             request.Waiting = false;
-            request.Verifying = false;
             request.Attempts++;
             UpdatePreparations(false);
             sendButton.Enabled = !textSending;

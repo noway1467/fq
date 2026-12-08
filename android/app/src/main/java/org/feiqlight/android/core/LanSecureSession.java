@@ -450,6 +450,7 @@ final class LanSecureSession {
 
     void verifyPeer(Peer peer,Transfer transfer)throws IOException {
         requireSecurePeer(peer);
+        int epoch = transfer != null && transfer.expectedEpoch != null ? transfer.expectedEpoch : node.transportEpoch();
         ConnectCancellation cancellation=new ConnectCancellation();Socket raw=null;
         if(transfer!=null)synchronized(transfer){if(transfer.isCancelled())throw new IOException("已取消发送");transfer.connecting=cancellation;}
         try {
@@ -462,7 +463,10 @@ final class LanSecureSession {
             SecureIdentity.writeText(tls.getOutputStream(),"V\n"+node.port);
             SecureIdentity.writeFrame(tls.getOutputStream(),secureHello());
             if(!"OK".equals(SecureIdentity.readText(tls.getInputStream(),16)))throw new IOException("身份验证未完成");
-            node.upsertPeer(remote,peer.endpoint,true);
+            synchronized (node.gate) {
+                if (epoch != node.transportEpoch) throw new LanNode.TransportUnavailableException("身份核验期间网络已切换");
+                node.upsertPeer(remote, peer.endpoint, true);
+            }
         }
         } finally{
             if(transfer!=null)synchronized(transfer){transfer.detach(raw);if(transfer.connecting==cancellation)transfer.connecting=null;}

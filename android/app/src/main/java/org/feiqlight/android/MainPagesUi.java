@@ -68,8 +68,12 @@ final class MainPagesUi {
         a.messageAvatarViews.clear();
         a.messageAvatarSignature = "";
         a.messageSelectionBar = null;
+        a.messageSelectionCount = null;
+        a.deleteSelectedMessages = null;
+        a.deleteSelectedFiles = null;
         a.closeHistory();
         a.chatRows.clear();
+        a.preparationRows.clear();
         a.chatFiles.clear();
         a.unavailableChatFiles.clear();
         a.chatMedia.clear();
@@ -90,8 +94,15 @@ final class MainPagesUi {
         a.editor = null;
         a.search = null;
         a.messages = null;
+        a.scroll = null;
+        a.returnToLatest = null;
+        a.transferStatus = null;
         a.scrollToBottom = null;
         a.list = null;
+        a.adapter = null;
+        a.connectionBar = null;
+        a.connect = null;
+        a.empty = null;
         a.chatAvatar = null;
         a.ownAvatar = null;
         a.sendStatus = null;
@@ -451,8 +462,13 @@ final class MainPagesUi {
         a.transferStatus.setPadding(a.dp(16), a.dp(8), a.dp(16), a.dp(8));
         a.transferStatus.setBackgroundColor(a.SURFACE);
         a.transferStatus.setOnClickListener(v -> {
-            if (a.service != null && a.service.busy()) {
-                a.fileActionsUi.confirm("文件传输", "取消当前任务？", "取消任务", () -> a.service.cancelTransfer());
+            if (a.service == null) return;
+            LanNode.Transfer current = a.service.transfer;
+            if (current != null) {
+                a.fileActionsUi.confirm("文件传输", "取消当前任务？", "取消任务", current::close);
+            } else {
+                a.service.transfers.dismissOutcome();
+                a.changed();
             }
         });
         a.body.addView(a.transferStatus);

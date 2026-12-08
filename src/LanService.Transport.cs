@@ -146,7 +146,8 @@ namespace FeiqLight
             try {
                 cancellation.ThrowIfCancellationRequested();
                 if(LoopbackOnly&&!IPAddress.IsLoopback(peer.Endpoint.Address))throw new IOException("回环模式禁止连接局域网。");
-                BindClient(direct,peer.Endpoint.Address);
+                var destination = new IPEndPoint(peer.Endpoint.Address, port);
+                BindClient(direct, destination);
                 if(request!=null)Task.Delay(150).ContinueWith(_=>{
                     lock(gate)if(cancellation.IsCancellationRequested||!reverseRequests.ContainsKey(ticket))return;
                     try{
@@ -160,7 +161,7 @@ namespace FeiqLight
                     }
                 },TaskScheduler.Default);
                 Exception failure=null;
-                try{PeerConnector(direct,new IPEndPoint(peer.Endpoint.Address,port));}
+                try{PeerConnector(direct, destination);}
                 catch(Exception e){if(!(e is SocketException||e is IOException||e is AggregateException||e is ObjectDisposedException))throw;failure=e;}
                 cancellation.ThrowIfCancellationRequested();
                 if(failure==null){lock(gate){cancellation.ThrowIfCancellationRequested();reverseRequests.Remove(ticket);if(request==null||request.Client==null){direct.ReceiveTimeout=45000;direct.SendTimeout=15000;return direct;}}}
@@ -204,7 +205,8 @@ namespace FeiqLight
             RegisterConnectionFingerprint(client,fingerprint);
             bool handedOff=false;
             try {
-                BindClient(client,endpoint.Address);if(!client.ConnectAsync(endpoint.Address,endpoint.Port).Wait(8000))throw new IOException("回连超时。");
+                BindClient(client, endpoint);
+                if (!client.ConnectAsync(endpoint.Address, endpoint.Port).Wait(8000)) throw new IOException("回连超时。");
                 client.ReceiveTimeout=5000;client.SendTimeout=15000;
                 byte[] prefix=System.Text.Encoding.ASCII.GetBytes("FQR\n"+ticket);client.GetStream().Write(prefix,0,prefix.Length);
                 if(servicePort==Port)handedOff=DispatchConnection(client);else Security.AcceptReverse(servicePort,client);
@@ -219,7 +221,7 @@ namespace FeiqLight
             if(!RegisterConnection(client,kind)){client.Close();if(disposed)throw new ObjectDisposedException("LanService");throw new ConnectionCapacityException();}
             try {
                 if(beforeConnect!=null)beforeConnect(client);
-                BindClient(client,endpoint.Address);
+                BindClient(client, endpoint);
                 Task connecting=client.ConnectAsync(endpoint.Address,endpoint.Port);
                 connecting.ContinueWith(t => { var unused = t.Exception; }, TaskContinuationOptions.OnlyOnFaulted);
                 if(!connecting.Wait(8000))throw new IOException("加密连接超时。");
@@ -227,18 +229,25 @@ namespace FeiqLight
             }
             catch{client.Close();ReleaseConnection(client);throw;}
         }
-        private void BindClient(TcpClient client,IPAddress destination)
+        internal sealed class TransportUnavailableException : IOException
         {
-            if(!LoopbackOnly){
-                LanNetwork.Link route=LanNetwork.Route(links,destination);
-                if(route==null)throw new IOException("目标不在当前物理局域网内。");
-                client.Client.Bind(new IPEndPoint(route.Address,0));
-                try{
-                    client.Client.SetSocketOption(SocketOptionLevel.IP,(SocketOptionName)31,IPAddress.HostToNetworkOrder(route.Index));
-                }
-                catch(SocketException){
-                }
+            internal TransportUnavailableException(string message) : base(message) { }
+        }
+
+        private void BindClient(TcpClient client, IPEndPoint destination)
+        {
+            if (LoopbackOnly) return;
+            var current = links;
+            if (destination.Port == Port && current.Any(link => link.Address.Equals(destination.Address)))
+                throw new TransportUnavailableException("目标地址是本机聊天端口，请等待对方重新上线。");
+            LanNetwork.Link route = LanNetwork.Route(current, destination.Address);
+            if (route == null) throw new TransportUnavailableException("目标不在当前物理局域网内。");
+            client.Client.Bind(new IPEndPoint(route.Address, 0));
+            try
+            {
+                client.Client.SetSocketOption(SocketOptionLevel.IP, (SocketOptionName)31, IPAddress.HostToNetworkOrder(route.Index));
             }
+            catch (SocketException) { }
         }
     }
 }

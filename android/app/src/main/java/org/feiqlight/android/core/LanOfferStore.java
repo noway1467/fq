@@ -214,8 +214,12 @@ final class LanOfferStore {
         long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(30);
         while(true){
             if(task.isCancelled())throw new IOException("已取消传输");
-            synchronized(node.gate){if(node.closed||node.udp==null)throw new IOException("连接已断开，已发邀请保留");if(node.pending.size()<64)return;}
-            if(System.nanoTime()>=until)throw new IOException("等待对方确认超时，已发邀请保留，请检查连接后继续");
+            synchronized (node.gate) {
+                if (node.closed || node.udp == null || task.expectedEpoch != null && task.expectedEpoch != node.transportEpoch)
+                    throw new LanNode.TransportUnavailableException("连接已变化，已发邀请保留");
+                if (node.pending.size() < 64) return;
+            }
+            if (System.nanoTime() >= until) throw new LanNode.TransportUnavailableException("等待对方确认超时，已发邀请保留");
             try{Thread.sleep(25);}catch(InterruptedException e){Thread.currentThread().interrupt();throw new IOException("发送等待已中断",e);}
         }
     }
@@ -436,7 +440,13 @@ final class LanOfferStore {
         return sendSources(peer,sources,task,null);
     }
     Message sendSources(Peer peer,List<Source> sources,Transfer task,Message reply)throws IOException {
-        int epoch;Pending item;synchronized(node.gate){epoch=node.transportEpoch;item=new Pending(peer);item.requireTrust=node.isPeerTrusted(peer);}
+        int epoch;
+        Pending item;
+        synchronized (node.gate) {
+            epoch = task != null && task.expectedEpoch != null ? task.expectedEpoch : node.transportEpoch;
+            item = new Pending(peer);
+            item.requireTrust = task != null && task.requireTrust || node.isPeerTrusted(peer);
+        }
         node.sessions.requireSecurePeer(item.deviceId,item.fingerprint);
         if(sources.isEmpty()||sources.size()>Protocol.MAX_ATTACHMENTS_PER_MESSAGE)throw new IOException("每批请选择 1–20 个文件");
         Message m=new Message();
@@ -564,7 +574,12 @@ final class LanOfferStore {
         if (paths.size()>Protocol.MAX_ATTACHMENTS_PER_MESSAGE) throw new IOException("每次最多发送 20 个文件");
         Pending item;
         // 发现报文可以更新联系人，但已发内容与授权必须固定在本次发送的接收地址。
-        int epoch;synchronized(node.gate){epoch=node.transportEpoch;item=new Pending(peer);item.requireTrust=node.isPeerTrusted(peer);}
+        int epoch;
+        synchronized (node.gate) {
+            epoch = task != null && task.expectedEpoch != null ? task.expectedEpoch : node.transportEpoch;
+            item = new Pending(peer);
+            item.requireTrust = task != null && task.requireTrust || node.isPeerTrusted(peer);
+        }
         node.sessions.requireSecurePeer(item.deviceId,item.fingerprint);
         Message m=new Message(); m.number=node.sequence.incrementAndGet(); m.time=System.currentTimeMillis(); m.text=text; m.state="等待确认"; m.outgoing=true;
         applyReply(m,peer,reply);
@@ -613,7 +628,9 @@ final class LanOfferStore {
         synchronized(StoredOffers.writer) {
             Map<String,Offer> next=null;Set<String> trim=Collections.emptySet();
             synchronized(node.gate) {
-                if(node.closed||node.udp==null||node.transportEpoch!=epoch||!valid.getAsBoolean())throw new IOException("消息或网络已变化，请重新发送");
+                if (node.closed || node.udp == null || node.transportEpoch != epoch)
+                    throw new LanNode.TransportUnavailableException("网络已变化，未提交发送");
+                if (!valid.getAsBoolean()) throw new IOException("消息已变化，未提交发送");
                 if(!Objects.equals(item.deviceId,item.peer.deviceId)||!Objects.equals(item.fingerprint,item.peer.fingerprint))throw new IOException("联系人身份已变化，未提交发送");
                 if(item.requireTrust&&!node.security.isTrusted(item.deviceId,item.fingerprint))throw new IOException("设备信任已撤销，未提交发送");
                 if(node.pending.containsKey(message.number))throw new IOException("此消息正在发送或已送达");

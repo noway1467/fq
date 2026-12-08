@@ -118,6 +118,7 @@ public final class LanNode implements AutoCloseable {
         default boolean shouldRetryWithoutSourceBind(InetAddress destination) throws IOException { return false; }
         default void bindAccepted(Socket socket) throws IOException { }
         default boolean allows(InetAddress address) throws IOException { return true; }
+        default boolean isLocalAddress(InetAddress address) throws IOException { return false; }
         default Collection<InetAddress> broadcasts() throws IOException { return null; }
         // null 表示没有实体局域网；键只包含路由身份和 IPv4，不包含互联网验证状态。
         default Object networkKey() throws IOException { return this; }
@@ -136,6 +137,12 @@ public final class LanNode implements AutoCloseable {
         public OfferRevokedException() { super("对方已取消发送"); }
     }
 
+    public static final class TransportUnavailableException extends IOException {
+        private static final long serialVersionUID = 1L;
+        public TransportUnavailableException(String message) { super(message); }
+        public TransportUnavailableException(IOException cause) { super(cause.getMessage(), cause); }
+    }
+
     public static final class Transfer implements AutoCloseable {
         private volatile boolean cancelled, paused;
         private volatile Socket socket;
@@ -144,6 +151,9 @@ public final class LanNode implements AutoCloseable {
         FileConnection parkedBatch;
         ConnectCancellation connecting;
         boolean requireTrust;
+        Integer expectedEpoch;
+
+        public void expectTransport(int epoch) { expectedEpoch = epoch; }
 
         public void requireTrustedPeer() { requireTrust = true; }
         public boolean isCancelled() { return cancelled; }
@@ -489,6 +499,20 @@ public final class LanNode implements AutoCloseable {
             return transportEpoch;
         }
     }
+    public boolean refreshSendTarget(Peer target, int epoch) {
+        synchronized (gate) {
+            if (closed || !networkAvailable || udp == null || epoch != transportEpoch) return false;
+            for (Peer peer : peers.values()) {
+                if (peer.online && target.deviceId.equals(peer.deviceId) && target.fingerprint.equals(peer.fingerprint)) {
+                    target.endpoint = peer.endpoint;
+                    target.login = peer.login;
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
     public List<Peer> peers() {
         synchronized (gate) {
             return new ArrayList<>(peers.values());

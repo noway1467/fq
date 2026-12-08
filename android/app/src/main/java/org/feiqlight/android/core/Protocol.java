@@ -23,7 +23,7 @@ public final class Protocol {
     static final int MAX_RELATIVE_PATH_SEGMENTS = 32;
     static final int MAX_PARSED_ATTACHMENTS = 100;
     static final int MAX_AVATAR_JPEG_BYTES = 16384;
-    static final int MAX_ATTACHMENTS_PER_MESSAGE = 20;
+    public static final int MAX_ATTACHMENTS_PER_MESSAGE = 20;
     static final int HELLO_FRAME_BYTES = 4096;
     private static final Charset GBK = Charset.forName("GBK");
     private Protocol() { }

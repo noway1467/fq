@@ -6,7 +6,6 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import org.feiqlight.android.core.LanNode;
-import org.feiqlight.android.core.SecureIdentity;
 
 /** 只恢复尚未提交的可信设备批次；已提交邀请仍由历史自动重试负责。 */
 final class SendPreparationRecovery {
@@ -25,19 +24,15 @@ final class SendPreparationRecovery {
     }
 
     boolean allowed(SendPreparationQueue.Preparation item) {
-        return item.recoverable && item.trusted && !item.canceled && item.submitted == 0
+        return item.trusted && !item.canceled && item.submitted == 0
                 && !service.stopped && !service.disconnecting && service.storage.autoRetry()
                 && item.node != null && service.node == item.node && item.node.isPeerTrusted(item.target);
     }
 
     boolean ready(SendPreparationQueue.Preparation item) {
         if (!allowed(item)) return true;
-        LanNode.Peer live = item.node.peers().stream()
-                .filter(peer -> item.target.deviceId.equals(peer.deviceId)
-                        && item.target.fingerprint.equals(peer.fingerprint) && peer.online)
-                .findFirst().orElse(null);
-        boolean online = item.node.networkAvailable() && live != null;
         int epoch = item.node.transportEpoch();
+        boolean online = item.node.refreshSendTarget(item.target, epoch);
         updatePresence(item, online, epoch);
         if (!online || item.attempts >= 4 || SystemClock.elapsedRealtime() < item.nextAttempt) {
             item.waiting = true;
@@ -48,30 +43,27 @@ final class SendPreparationRecovery {
             return false;
         }
         // 地址允许更新，目标 ID 与证书始终使用用户选择时的快照。
-        item.target.endpoint = live.endpoint;
-        item.target.login = live.login;
         item.epoch = epoch;
         return true;
     }
 
     void begin(SendPreparationQueue.Preparation item) {
-        item.waiting = false;
-        item.verifying = false;
         if (allowed(item)) item.attempts++;
     }
 
     boolean defer(SendPreparationQueue.Preparation item, Exception error) {
-        if (item == null || !allowed(item) || !(error instanceof IOException)
-                || error instanceof SecureIdentity.TrustException
-                || !item.verifying && item.epoch == item.node.transportEpoch()) {
+        if (!(error instanceof LanNode.TransportUnavailableException) || item == null || !allowed(item)) {
             return false;
         }
-        if (item.task != null && item.task.isCancelled()) return false;
+        return item.task == null || !item.task.isCancelled();
+    }
+
+    void backoff(SendPreparationQueue.Preparation item) {
         item.waiting = true;
-        item.nextAttempt = SystemClock.elapsedRealtime()
-                + (item.attempts <= 1 ? 2000 : item.attempts == 2 ? 5000 : 15000);
+        if (item.epoch == item.node.transportEpoch() && item.attempts > 0) {
+            item.nextAttempt = SystemClock.elapsedRealtime() + (item.attempts == 1 ? 2000 : item.attempts == 2 ? 5000 : 15000);
+        }
         item.state = "等待上线自动发送";
-        return true;
     }
 
     void schedule() {

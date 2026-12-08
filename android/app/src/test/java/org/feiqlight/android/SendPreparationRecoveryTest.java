@@ -57,6 +57,8 @@ public final class SendPreparationRecoveryTest {
         final LanNode local, remote;
         final LanNode.Peer target;
         final Uri uri = Uri.parse("content://recovery-fixture/source.txt");
+        volatile boolean canRead = true;
+        int network;
 
         Fixture() throws Exception {
             service.io.submit(() -> {}).get();
@@ -101,6 +103,7 @@ public final class SendPreparationRecoveryTest {
                         String selection, String[] args, String order) { return null; }
                 @Override public android.os.ParcelFileDescriptor openFile(Uri value, String mode)
                         throws FileNotFoundException {
+                    if (!canRead) throw new SecurityException("测试来源已撤回授权");
                     return android.os.ParcelFileDescriptor.open(source, android.os.ParcelFileDescriptor.MODE_READ_ONLY);
                 }
                 public String getType(Uri value) { return "text/plain"; }
@@ -118,15 +121,19 @@ public final class SendPreparationRecoveryTest {
             provider.attachInfo(service, info);
             // 用真实文件描述符同时覆盖openInputStream和可取消的openAssetFileDescriptor入口。
             org.robolectric.shadows.ShadowContentResolver.registerProviderInternal(info.authority, provider);
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
         }
 
-        void enqueue() { service.sendFiles(target, Collections.singletonList(uri)); }
+        void enqueue() throws Exception {
+            service.sendFiles(target, Collections.singletonList(uri));
+            waitFor(service, () -> !service.preparations.capturing());
+        }
 
         void switchNetwork() throws Exception {
             Object discovery = field(local, "discovery");
             Method switchNetwork = discovery.getClass().getDeclaredMethod("switchNetwork", Object.class);
             switchNetwork.setAccessible(true);
-            switchNetwork.invoke(discovery, "another-loopback-network");
+            switchNetwork.invoke(discovery, "loopback-network-" + ++network);
             Shadows.shadowOf(Looper.getMainLooper()).idle();
         }
 
@@ -192,6 +199,124 @@ public final class SendPreparationRecoveryTest {
             assertTrue("不能用固定两秒反复唤醒", (boolean) field(recovery, "scheduled"));
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(3000));
             assertFalse((boolean) field(recovery, "scheduled"));
+        }
+    }
+
+    @Test public void temporaryImagesAndTextSurviveGrantLossAndTwoNetworkChanges() throws Exception {
+        try (Fixture f = new Fixture(); TlsInbox other = new TlsInbox()) {
+            f.target.endpoint = LanNode.endpoint("127.0.0.1:" + f.local.port());
+            java.util.concurrent.atomic.AtomicInteger released = new java.util.concurrent.atomic.AtomicInteger();
+            assertTrue(f.service.sendKeyboardImage(f.target, f.uri, "image/png", released::incrementAndGet));
+            waitFor(f.service, () -> released.get() == 1 && !f.service.busy());
+            f.target.endpoint = other.peer.endpoint;
+            f.enqueue();
+            f.service.send(f.target, "图文同时等待", ok -> assertTrue(ok));
+            f.canRead = false;
+            waitFor(f.service, () -> f.service.store.history(f.target.id()).size() == 1);
+            assertEquals(2, f.service.preparing(f.target.id()).size());
+            assertTrue(f.service.preparing(f.target.id()).stream().allMatch(item -> item.attempts == 0));
+            assertEquals(2 * CONTENT.length, f.service.preparations.capturedBytes.get());
+            f.switchNetwork();
+            f.switchNetwork();
+            f.online();
+            waitFor(f.service, () -> f.inbox.size() == 3 && f.service.preparing(f.target.id()).isEmpty());
+            Set<Long> packets = new HashSet<>();
+            int images = 0;
+            for (LanNode.Message message : f.inbox) {
+                assertTrue(packets.add(message.number));
+                if (message.files.isEmpty()) assertEquals("图文同时等待", message.text);
+                else {
+                    File saved = new File(f.service.getFilesDir(), "verified-" + images++);
+                    f.remote.receiveFile(f.remote.peers().get(0), message.number, message.files.get(0), saved,
+                            new LanNode.Transfer(), null);
+                    assertArrayEquals(CONTENT, Files.readAllBytes(saved.toPath()));
+                }
+            }
+            assertEquals(2, images);
+            assertNull(other.sender);
+            assertTrue(f.errors.toString(), f.errors.isEmpty());
+            assertEquals(0, f.service.preparations.capturedBytes.get());
+        }
+    }
+
+    @Test public void lostGrantIsActionableAndNoticeEndsWithPageNetworkOrNewTask() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.service.active(f.target.id());
+            f.canRead = false;
+            f.enqueue();
+            waitFor(f.service, () -> f.service.transferStatus().contains("重新选择") && f.service.preparing(f.target.id()).isEmpty());
+            assertEquals(0, f.service.directory("offers").list().length);
+            f.service.transfers.dismissOutcome();
+            assertEquals("", f.service.transferStatus());
+            long oldPage = f.service.transfers.dismissOutcome();
+            f.service.active("");
+            f.service.active("其他联系人");
+            f.service.transfers.completeOutcome(oldPage, f.target.id(), "迟到的失败");
+            assertEquals("", f.service.transferStatus());
+            f.service.active(f.target.id());
+            f.enqueue();
+            waitFor(f.service, () -> !f.service.transferStatus().isEmpty());
+            f.switchNetwork();
+            assertEquals("", f.service.transferStatus());
+            f.enqueue();
+            waitFor(f.service, () -> !f.service.transferStatus().isEmpty());
+            f.service.send(f.target, "下一条正常消息", ok -> assertTrue(ok));
+            assertEquals("", f.service.transferStatus());
+        }
+    }
+
+    @Test public void unavailableNodeAndCommitInSameEpochCanDeferButLocalFailuresStop() throws Exception {
+        try (Fixture f = new Fixture()) {
+            SendPreparationQueue.Preparation p = new SendPreparationQueue.Preparation(f.service, f.target, "图片", 1);
+            Field available = LanNode.class.getDeclaredField("networkAvailable");
+            available.setAccessible(true);
+            available.setBoolean(f.local, false);
+            IOException unavailable = assertThrows(IOException.class, f.service::requireNode);
+            assertTrue(f.service.preparations.recovery.defer(p, unavailable));
+            available.setBoolean(f.local, true);
+            Field udp = LanNode.class.getDeclaredField("udp");
+            udp.setAccessible(true);
+            Object socket = udp.get(f.local);
+            try {
+                udp.set(f.local, null);
+                LanNode.Transfer task = new LanNode.Transfer();
+                assertTrue(f.service.preparations.recovery.defer(p,
+                        assertThrows(IOException.class, () -> f.local.awaitSendSlot(task))));
+                File image = new File(f.service.getFilesDir(), "recovery-source.txt");
+                assertTrue(f.service.preparations.recovery.defer(p, assertThrows(IOException.class,
+                        () -> f.local.sendFiles(f.target, Collections.singletonList(image), Collections.emptyMap(), task))));
+            } finally { udp.set(f.local, socket); }
+            assertFalse(f.service.preparations.recovery.defer(p, new SecureIdentity.TrustException("证书拒绝")));
+            assertFalse(f.service.preparations.recovery.defer(p, new FileNotFoundException()));
+            p.submitted = 1;
+            assertFalse(f.service.preparations.recovery.defer(p, unavailable));
+        }
+    }
+
+    @Test public void offlineQuotaAndCancellationReleaseUnpublishedBytesAndGrants() throws Exception {
+        try (Fixture f = new Fixture()) {
+            long occupied = SendDocumentBatch.CAPTURE_LIMIT - CONTENT.length + 1;
+            f.service.preparations.capturedBytes.set(occupied);
+            f.enqueue();
+            waitFor(f.service, () -> f.service.preparing(f.target.id()).isEmpty());
+            assertTrue(f.errors.toString(), f.errors.stream().anyMatch(value -> value.contains("1 GiB")));
+            assertEquals(occupied, f.service.preparations.capturedBytes.get());
+            assertEquals(0, f.service.directory("offers").list().length);
+            f.service.preparations.capturedBytes.set(0);
+            CountDownLatch release = new CountDownLatch(1);
+            java.util.concurrent.atomic.AtomicInteger grants = new java.util.concurrent.atomic.AtomicInteger();
+            f.service.preparations.captureWorker.submit(() -> { release.await(); return null; });
+            try {
+                assertTrue(f.service.sendKeyboardImage(f.target, f.uri, "image/png", grants::incrementAndGet));
+                String id = f.service.preparing(f.target.id()).get(0).id;
+                f.service.cancelPreparation(id);
+                f.service.cancelPreparation(id);
+                assertEquals(1, grants.get());
+            } finally { release.countDown(); }
+            waitFor(f.service, () -> f.service.preparations.preparing.isEmpty());
+            assertEquals(0, f.service.preparations.capturedBytes.get());
+            assertEquals(0, f.service.directory("offers").list().length);
+            assertEquals(1, grants.get());
         }
     }
 
@@ -398,9 +523,8 @@ public final class SendPreparationRecoveryTest {
             java.util.concurrent.atomic.AtomicInteger cleanups = new java.util.concurrent.atomic.AtomicInteger();
             f.service.transferJob(task -> {
                 if (runs.incrementAndGet() == 1) {
-                    item.verifying = true;
                     failed.countDown();
-                    throw new IOException("模拟旧任务网络中断");
+                    throw new LanNode.TransportUnavailableException("模拟旧任务网络中断");
                 }
             }, () -> {
                 cleanups.incrementAndGet();
@@ -446,7 +570,19 @@ public final class SendPreparationRecoveryTest {
             try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
                 MainActivity activity = controller.get();
                 activity.open(f.target.id());
+                f.service.send(f.target, "离线文本 😀", ok -> assertTrue(ok));
                 f.enqueue();
+                waitFor(f.service, () -> activity.messages.findViewWithTag("preparation-cancel") != null);
+                for (int turn = 0; turn < 3; turn++) {
+                    View previous = activity.messages.findViewWithTag("preparation-cancel");
+                    activity.open("");
+                    assertTrue(activity.preparationRows.isEmpty());
+                    activity.open(f.target.id());
+                    waitFor(f.service, () -> activity.messages.findViewWithTag("preparation-cancel") != null);
+                    assertNotSame(previous, activity.messages.findViewWithTag("preparation-cancel"));
+                    activity.rerenderPreservingState();
+                    waitFor(f.service, () -> activity.messages.findViewWithTag("preparation-cancel") != null);
+                }
                 for (int i = 0; i < 8; i++) {
                     f.service.io.submit(() -> {}).get(3, TimeUnit.SECONDS);
                     f.service.archive.submit(() -> {}).get(3, TimeUnit.SECONDS);

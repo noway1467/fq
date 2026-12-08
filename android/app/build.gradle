@@ -10,6 +10,9 @@ android {
         targetSdk 36
         versionCode 121
         versionName '0.9.12'
+        if (project.hasProperty('feiqOfflineChatTest')) {
+            testInstrumentationRunner 'org.feiqlight.android.OfflineChatInstrumentation'
+        }
     }
     compileOptions {
         sourceCompatibility JavaVersion.VERSION_17
@@ -21,6 +24,9 @@ android {
     sourceSets.main.assets.srcDirs += ['../../assets/avatars']
     sourceSets.main.assets.srcDirs += ['../../assets/tools']
     buildTypes {
+        if (project.hasProperty('feiqOfflineChatTest')) {
+            debug.applicationIdSuffix '.offlinecheck'
+        }
         release {
             minifyEnabled true
             shrinkResources true

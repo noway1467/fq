@@ -220,6 +220,7 @@ final class StorageMaintenance {
             long bytes = 0;
             for (File folder : folders) {
                 ChatService.checkTransfer(task);
+                if (service.preparations.unpublishedCopies.contains(folder)) continue;
                 if (folder.isDirectory()) {
                     File[] files = folder.listFiles();
                     if (files == null) throw new IOException("无法读取发送缓存");
@@ -249,7 +250,7 @@ final class StorageMaintenance {
         long cutoff = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(7);
         if (folders != null) {
             for (File folder : folders) {
-                if (folder.lastModified() >= cutoff) continue;
+                if (folder.lastModified() >= cutoff || service.preparations.unpublishedCopies.contains(folder)) continue;
                 File[] files = folder.listFiles();
                 if (files == null || Arrays.stream(files).anyMatch(current::isOffered)) continue;
                 for (File file : files) {

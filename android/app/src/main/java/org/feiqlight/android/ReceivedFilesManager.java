@@ -476,7 +476,7 @@ final class ReceivedFilesManager {
                     if (!service.stopped) {
                         service.waiting.remove(local.getName());
                         service.fileProgress(peer.id(), packet, file.id, false, 0, "本机文件已删除", null);
-                        if (!service.busy()) service.transferStatus = "文件已删除，消息记录保留";
+                        if (peer.id().equals(service.activePeer)) service.transfers.dismissOutcome();
                         service.changed();
                     }
                 });
@@ -605,7 +605,7 @@ final class ReceivedFilesManager {
                 service.storage.delete(guestFile);
                 service.main.post(() -> {
                     if (!service.stopped) {
-                        if (!service.busy()) service.transferStatus = "文件已删除，接收记录保留";
+                        service.transfers.dismissOutcome();
                         service.changed();
                         service.notifyTransfers.run();
                     }

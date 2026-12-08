@@ -67,4 +67,6 @@ Windows 接收队列与状态：[ChatForm.Receive.cs](../src/ChatForm.Receive.cs
 
 ## 版本管理与本地资料
 
+离线文本、图片暂存、聊天页重建与切网恢复的复现步骤及设备验收见[离线图文切网修复与验收](../离线图文切网修复与验收.md)。Android 的短期 URI 副本归 `SendDocumentBatch` 管理，雷电隔离包入口为 `OfflineChatInstrumentation`。
+
 现行文档随源码提交；验证记录放 `build/`，历史资料放 `docs/archive/`。密钥、签名、聊天资料和本机记录不提交。新增公开文档按 `.gitignore` 白名单放行；构建所需的 [素材许可](Twemoji-LICENSE-GRAPHICS.txt) 须保留。

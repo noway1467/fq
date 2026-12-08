@@ -369,6 +369,64 @@ internal static class SendPreparationRecoveryTests
         }
     }
 
+    private static void SameEpochAndLocalAddress(string root)
+    {
+        using (var f = new Fixture(Path.Combine(root, "same-epoch")))
+        {
+            f.Chat.ForwardContent("离线文本", new string[0]);
+            f.Send();
+            var requests = (System.Collections.IEnumerable)Field(f.Chat, "sendQueue");
+            object batch = requests.Cast<object>().Single();
+            var defer = typeof(ChatForm).GetMethod("DeferPreparation", BindingFlags.NonPublic | BindingFlags.Instance);
+            var udp = typeof(LanService).GetField("udp", BindingFlags.NonPublic | BindingFlags.Instance);
+            object socket = udp.GetValue(f.Local);
+            try
+            {
+                udp.SetValue(f.Local, null);
+                try
+                {
+                    f.Local.CheckSendTarget(f.Local.TransportEpoch, f.Target.DeviceId, f.Target.Fingerprint, true);
+                    throw new Exception("失去传输时仍准许提交");
+                }
+                catch (LanService.TransportUnavailableException error)
+                {
+                    Check((bool)defer.Invoke(f.Chat, new object[] {batch, error}), "同代次的节点不可用丢失了准备批次");
+                }
+                Check(!(bool)defer.Invoke(f.Chat, new object[] {batch, new FileNotFoundException()}), "错误重试已删除的原文件");
+                Check(!(bool)defer.Invoke(f.Chat, new object[] {batch, new SecureIdentity.TrustException("拒绝")}), "错误重试证书拒绝");
+            }
+            finally { udp.SetValue(f.Local, socket); }
+            Reset(f.Local);
+            Reset(f.Local);
+            f.Online();
+            Pump(() => f.Inbox.Count == 2 && !f.Chat.HasPreparingSends, "连续切网未能同时送达图文");
+            Check(f.Inbox.Count(m => m.Files.Count == 1) == 1 && f.Inbox.Count(m => m.Record.Text == "离线文本") == 1,
+                "图文重复或缺失");
+        }
+
+        using (var node = new LanService(new AppSettings(), 2425, true, "self-endpoint"))
+        using (var socket = new System.Net.Sockets.TcpClient())
+        {
+            // 不启动监听。仅为绑定检查提供合成网卡，避开开发机网卡与路由。
+            typeof(LanService).GetField("LoopbackOnly").SetValue(node, false);
+            var links = (System.Collections.Generic.List<LanNetwork.Link>)Field(node, "links");
+            links.Add(new LanNetwork.Link {Address = IPAddress.Loopback, Mask = IPAddress.Parse("255.0.0.0")});
+            var bind = typeof(LanService).GetMethod("BindClient", BindingFlags.NonPublic | BindingFlags.Instance);
+            try
+            {
+                bind.Invoke(node, new object[] {socket, new IPEndPoint(IPAddress.Loopback, node.Port)});
+                throw new Exception("允许连接本机聊天端口");
+            }
+            catch (TargetInvocationException error)
+            {
+                Check(error.InnerException is LanService.TransportUnavailableException && !socket.Client.IsBound,
+                    "本机端点没有在绑定之前被识别");
+            }
+            bind.Invoke(node, new object[] {socket, new IPEndPoint(IPAddress.Loopback, node.Port + 5)});
+            Check(socket.Client.IsBound, "误拦同地址上另一个监听端口");
+        }
+    }
+
     private static void StopRecovery(string root)
     {
         foreach (bool revoke in new[] { false, true })
@@ -535,6 +593,7 @@ internal static class SendPreparationRecoveryTests
         run("整条消息模态取消后跨线程收尾", () => CancelWithoutBlockingUi(args[0], true));
         run("剪贴板同步模态确认后异步核验失败回到界面", () => ClipboardConfirmation(args[0]));
         run("准备过程中切网不重复提交", () => InFlight(args[0]));
+        run("同代次节点不可用、连续切网图文恢复和本机端点", () => SameEpochAndLocalAddress(args[0]));
         run("关闭自动重试及撤信不恢复", () => StopRecovery(args[0]));
         run("自动重试开关连续切换、真实上线恢复及关闭后手动发送", () => ToggleRecovery(args[0]));
         run("静默身份核验不重新配对", () => NoRePair(args[0]));

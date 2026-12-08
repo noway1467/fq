@@ -568,17 +568,18 @@ public final class ChatService extends Service {
         LanNode current = node;
         return current != null && !connecting && current.networkAvailable();
     }
-    boolean busy() { return busy.get() || !activeReceives.isEmpty(); }
+    boolean busy() { return busy.get() || !activeReceives.isEmpty() || preparations.capturing(); }
     String status() { return status; }
     String contactStatus() { return connections.contactStatus(); }
     String connectionDetails() { return connections.connectionDetails(); }
     // 工作线程结束到主线程终态回调之间，不能继续显示“尚未发送”的旧准备提示。
     String transferStatus() {
-        String current = busy() ? transferStatus : transferOutcome;
-        return queuedTransfers.isEmpty() ? current : current + " · " + queuedTransfers.size() + " 项排队中";
+        if (!busy.get()) return transferOutcome;
+        return transfers.progressVisible() ? transferStatus : "";
     }
     void active(String peer) {
         String target = peer == null ? "" : peer;
+        if (!target.equals(activePeer)) transfers.dismissOutcome();
         activePeer = target;
         if (!target.isEmpty()) {
             queue(() -> {
@@ -671,7 +672,7 @@ public final class ChatService extends Service {
     LanNode requireNode() throws IOException {
         LanNode current = node;
         if (current == null || stopped || disconnecting) throw new IOException("请先连接局域网");
-        if (!current.networkAvailable()) throw new IOException(current.networkStatus());
+        if (!current.networkAvailable()) throw new LanNode.TransportUnavailableException(current.networkStatus());
         return current;
     }
     void send(LanNode.Peer peer, String text, Consumer<Boolean> done) { transfers.send(peer, text, true, done); }

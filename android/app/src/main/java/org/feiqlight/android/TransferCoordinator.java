@@ -287,6 +287,7 @@ final class TransferCoordinator {
     }
 
     void send(LanNode.Peer peer, String text, boolean fromEditor, Consumer<Boolean> done) {
+        if (peer.id().equals(service.activePeer)) dismissOutcome();
         DraftStore drafts = new DraftStore(service);
         DraftStore.Snapshot sent = fromEditor ? drafts.snapshot(peer.id()) : null;
         LanNode.Message reply = fromEditor ? service.replyTarget(peer.id()) : null;
@@ -304,8 +305,15 @@ final class TransferCoordinator {
             service.io.execute(() -> {
                 try {
                     if (queueText) textOutbox.submit(target, text, reply);
-                    else if (shortText) service.requireNode().sendReply(target, text, Collections.emptyList(), reply, null);
-                    else service.sendContent(target, text, Collections.emptyList(), reply);
+                    else {
+                        LanNode current = service.requireNode();
+                        int epoch = current.transportEpoch();
+                        if (current.isPeerTrusted(target) && !current.refreshSendTarget(target, epoch)) {
+                            throw new IOException("联系人离线，请等待对方上线");
+                        }
+                        if (shortText) current.sendReply(target, text, Collections.emptyList(), reply, null);
+                        else service.sendContent(target, text, Collections.emptyList(), reply);
+                    }
                     service.main.post(() -> {
                         if (sent != null && sent.text.equals(text)) drafts.clearIfUnchanged(peer.id(), sent);
                         if (fromEditor) service.clearReply(peer.id(), reply);
@@ -413,6 +421,24 @@ final class TransferCoordinator {
         }
     }
 
+    private long noticeGeneration;
+    private String progressPeer = "";
+
+    synchronized long dismissOutcome() {
+        service.transferOutcome = "";
+        return ++noticeGeneration;
+    }
+
+    synchronized void completeOutcome(long generation, String peer, String result) {
+        if (noticeGeneration == generation && (service.activePeer.isEmpty() || peer.equals(service.activePeer))) {
+            service.transferOutcome = result;
+        }
+    }
+
+    boolean progressVisible() {
+        return service.activePeer.isEmpty() || service.activePeer.equals(progressPeer);
+    }
+
     boolean transferJob(
             ChatService.Throwing job, Runnable finished, String completion, String cancellation,
             boolean allowQueue, SendPreparationQueue.Preparation preparation) {
@@ -449,7 +475,13 @@ final class TransferCoordinator {
                     cleanup,
                     preparation);
         }
-        service.transferCleanup = cleanup;
+        AtomicBoolean claimed = new AtomicBoolean();
+        service.transferCleanup = () -> {
+            if (claimed.compareAndSet(false, true)) cleanup.run();
+        };
+        String owner = preparation == null ? service.activePeer : preparation.peer;
+        progressPeer = owner;
+        long notice = dismissOutcome();
         long epoch = service.transferEpoch.incrementAndGet();
         LanNode.Transfer task = new LanNode.Transfer();
         service.transfer = task;
@@ -457,7 +489,9 @@ final class TransferCoordinator {
         service.diagnostics.record(Diagnostics.Event.TaskStarted);
         service.changed();
         if (preparation != null) {
+            service.preparations.recovery.begin(preparation);
             if (preparation.trusted) task.requireTrustedPeer();
+            task.expectTransport(preparation.epoch);
             preparation.task = task;
             if (preparation.canceled) task.close();
         }
@@ -481,12 +515,12 @@ final class TransferCoordinator {
         };
         try {
             service.transferWorker.execute(() -> {
+                if (!claimed.compareAndSet(false, true)) return;
                 String result = completion;
                 boolean deferred = false;
                 try {
                     ChatService.checkTransfer(task);
                     if (preparation != null) service.preparations.validate(preparation);
-                    if (preparation != null) service.preparations.recovery.begin(preparation);
                     job.run(task);
                     service.diagnostics.record(Diagnostics.Event.TaskCompleted);
                 } catch (Exception error) {
@@ -497,6 +531,9 @@ final class TransferCoordinator {
                         result = completion.isEmpty() && cancellation.isEmpty()
                                 ? ""
                                 : task.isCancelled() ? cancellation : "文件任务失败：" + error.getMessage();
+                        if (!task.isCancelled() && preparation != null && preparation.submitted > 0) {
+                            result += "；已发邀请保留，请重新选择剩余文件";
+                        }
                         service.diagnostics.record(task.isCancelled()
                                 ? Diagnostics.Event.TaskCancelled
                                 : Diagnostics.Event.TaskFailed);
@@ -504,11 +541,11 @@ final class TransferCoordinator {
                     }
                 } finally {
                     if (!deferred) cleanup.run();
-                    if (service.transferCleanup == cleanup) service.transferCleanup = null;
+                    service.transferCleanup = null;
                     if (preparation != null) preparation.task = null;
                     String outcome = result;
                     boolean resume = deferred;
-                    service.transferOutcome = outcome;
+                    completeOutcome(notice, owner, resume ? "" : outcome);
                     service.transfer = null;
                     service.busy.set(false);
                     service.main.post(() -> {
@@ -516,12 +553,15 @@ final class TransferCoordinator {
                         if (resume) {
                             if (preparation.canceled || service.stopped || service.disconnecting
                                     || service.node != preparation.node) cleanup.run();
-                            else service.preparations.enqueue(
+                            else {
+                                service.preparations.recovery.backoff(preparation);
+                                service.preparations.enqueue(
                                     () -> transferJob(job, cleanup, completion, cancellation, allowQueue, preparation),
                                     cleanup, preparation);
+                            }
                         }
                         if (!service.stopped && service.transferEpoch.get() == epoch) {
-                            service.transferStatus = outcome;
+                            service.transferStatus = service.transferOutcome;
                             service.changed();
                             if (!service.preparations.startNext()) service.drainReceives();
                         } else if (resume && !service.stopped && !service.disconnecting) {

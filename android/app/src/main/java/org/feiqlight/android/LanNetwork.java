@@ -301,6 +301,13 @@ final class LanNetwork implements LanNode.SocketBinding {
         for(LocalLink link:cachedLocalLinks)addresses.add(link.address.getHostAddress()+"/"+link.prefix);
         return addresses.isEmpty()?DISCONNECTED_STATUS:"热点 / USB 共享 · "+String.join("、",addresses);
     }
+    @Override public synchronized boolean isLocalAddress(InetAddress address) throws IOException {
+        select();
+        if (cachedLinks != null && cachedLinks.getLinkAddresses().stream()
+                .anyMatch(link -> address.equals(link.getAddress()))) return true;
+        return cachedLocalLinks.stream().anyMatch(link -> address.equals(link.address));
+    }
+
     synchronized List<String> addresses()throws IOException {
         Network network=select();List<String> addresses=new ArrayList<>();
         if(network!=null&&cachedLinks!=null){for(LinkAddress link:cachedLinks.getLinkAddresses())if(link.getAddress() instanceof Inet4Address)addresses.add(link.getAddress().getHostAddress());}

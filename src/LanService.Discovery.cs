@@ -112,10 +112,17 @@ namespace FeiqLight
         private void OnNetworkChanged(object sender, EventArgs e) { Interlocked.Exchange(ref networkDirty, 1); }
         private Peer Upsert(Packet packet, IPEndPoint endpoint, bool authenticated=false)
         {
+            return UpsertInEpoch(packet, endpoint, authenticated, null);
+        }
+
+        private Peer UpsertInEpoch(Packet packet, IPEndPoint endpoint, bool authenticated, int? epoch)
+        {
             string legacyId = endpoint + "/" + packet.Login; Peer peer;
             bool entry = packet.Mode == Protocol.Entry || packet.Mode == Protocol.AnswerEntry || packet.Mode == Protocol.Absence;
             lock (gate)
             {
+                if (epoch.HasValue && epoch.Value != transportEpoch)
+                    throw new TransportUnavailableException("身份核验期间网络已切换。");
                 if (disposed) return null;
                 peer = packet.DeviceId == null ? null : peers.Values.FirstOrDefault(p => p.DeviceId == packet.DeviceId);
                 string pin=Security==null?null:Security.TrustedFingerprint(packet.DeviceId);
@@ -288,7 +295,7 @@ namespace FeiqLight
             {
                 using (client)
                 {
-                    BindClient(client, target.Address);
+                    BindClient(client, target);
                     DiscoveryConnector(client,target);
                     connected = true;
                     client.ReceiveTimeout = 1500; client.SendTimeout = 1500;

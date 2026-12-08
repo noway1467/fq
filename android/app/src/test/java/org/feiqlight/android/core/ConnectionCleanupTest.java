@@ -57,6 +57,24 @@ public final class ConnectionCleanupTest {
         }
     }
 
+    @Test public void physicalBindingRejectsOnlyOwnListeningEndpointBeforeDial() throws Exception {
+        InetAddress address = InetAddress.getByName("192.168.42.3");
+        try (LanNode node = new LanNode(2425, false, "self", "test", "本机", "", new Inbox())) {
+            node.setSocketBinding(new LanNode.SocketBinding() {
+                public void bind(java.net.DatagramSocket socket) { }
+                public void bind(Socket socket) { }
+                public boolean isLocalAddress(InetAddress ip) { return address.equals(ip); }
+            });
+            try (Socket socket = new Socket()) {
+                LanNode.PeerConnector dial = (s, target) -> { throw new IOException("到达测试拨号器"); };
+                assertThrows(LanNode.TransportUnavailableException.class,
+                        () -> node.pool.connectSocket(socket, new InetSocketAddress(address, 2425), node.connections, null, dial));
+                assertEquals("到达测试拨号器", assertThrows(IOException.class, () -> node.pool.connectSocket(socket,
+                        new InetSocketAddress(address, 2426), node.connections, null, dial)).getMessage());
+            }
+        }
+    }
+
     @Test public void failedPreparationPreservesNetworkErrorAndReachableDeviceCanReceive() throws Exception {
         File root = Files.createTempDirectory("connect-cleanup-").toFile();
         Inbox receiving = new Inbox();

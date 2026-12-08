@@ -160,6 +160,10 @@ final class LanConnectionPool {
             throw new IOException("测试模式不能访问局域网");
         }
         LanNode.SocketBinding binding = node.socketBinding;
+        if (!node.loopback && target.getPort() == node.port && binding != null
+                && binding.isLocalAddress(target.getAddress())) {
+            throw new LanNode.TransportUnavailableException("目标地址是本机聊天端口，请等待对方重新上线");
+        }
         if (!node.loopback && binding != null && !binding.allows(target.getAddress())) {
             binding.bind(socket, target.getAddress());
             throw new IOException("目标不在当前物理局域网或共享子网内");

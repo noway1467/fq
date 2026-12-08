@@ -227,7 +227,8 @@ final class ReceiveScheduler {
             }
         }, () -> finishReceive(request, target));
         // 已有关联消息的任务不再占据输入框上方；复制等无消息任务仍保留公共提示。
-        service.transferStatus=""; service.changed();
+        if (!service.busy.get() && peer.id().equals(service.activePeer)) service.transfers.dismissOutcome();
+        service.changed();
     }
     void finishReceive(ReceiveRequest request, File target) {
         LanNode.Peer peer = request.peer;

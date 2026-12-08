@@ -29,6 +29,11 @@ final class ServiceConnectionHost {
                     "pending_file_limit", 10000));
         }
         service.autoRetry.onSettingsChanged(service.storage.autoRetry());
+        if (!service.storage.autoRetry()) {
+            for (SendPreparationQueue.Preparation item : service.preparations.preparing) {
+                if (item.waiting) service.cancelPreparation(item.id);
+            }
+        }
         service.preparations.recovery.close();
         service.preparations.startNext();
         service.drainReceives();
@@ -52,6 +57,7 @@ final class ServiceConnectionHost {
         service.screenshotSync.close();
         service.guestHost.stopGuest();
         service.cancelQueuedTransfers();
+        service.preparations.captureWorker.shutdown();
         service.guestHost.closeGateways();
         service.securityConfirmation = null;
         service.guestHost.closeSharing();
@@ -413,6 +419,7 @@ final class ServiceConnectionHost {
     }
 
     void disconnect() {
+        service.transfers.dismissOutcome();
         service.screenshotSync.suspend();
         service.shizukuClipboard.suspend();
         service.receives.networkReset();

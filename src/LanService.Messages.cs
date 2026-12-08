@@ -40,9 +40,24 @@ namespace FeiqLight
 
         internal void CheckSendTarget(int epoch, string deviceId, string fingerprint, bool requireTrust)
         {
-            if (epoch != TransportEpoch) throw new IOException("网络已切换，未提交的内容请重新发送。");
+            if (epoch != TransportEpoch || !NetworkAvailable)
+                throw new TransportUnavailableException("网络已变化，未提交发送。");
             if (requireTrust && !Security.IsTrusted(deviceId, fingerprint))
                 throw new SecureIdentity.TrustException("设备信任已撤销，未提交发送。");
+        }
+
+        internal bool RefreshSendTarget(Peer target, int epoch)
+        {
+            lock (gate)
+            {
+                if (!NetworkAvailable || epoch != transportEpoch) return false;
+                Peer live = peers.Values.FirstOrDefault(candidate => candidate.Online &&
+                    candidate.DeviceId == target.DeviceId && candidate.Fingerprint == target.Fingerprint);
+                if (live == null) return false;
+                target.Endpoint = live.Endpoint;
+                target.Login = live.Login;
+                return true;
+            }
         }
         private void NotifyDelivery(ChatRecord record) { Action<ChatRecord> handler=DeliveryChanged;if(!disposed&&handler!=null)handler(record); }
 
@@ -402,7 +417,7 @@ namespace FeiqLight
             if(longText&&expanded.Count>=limit)throw new IOException("超长正文需要一个 TXT 附件位置，请最多选择 "+(limit-1)+" 个文件。");
             CheckOfferCapacity(expanded.Count+(longText?1:0),null);
             CheckSendTarget(epoch,peer.DeviceId,peer.Fingerprint,requireTrust);
-            VerifyPeer(peer, cancellation, requireTrust);
+            VerifyPreparationPeer(peer, cancellation, requireTrust, epoch);
             List<ChatRecord> records=new List<ChatRecord>();
             for(int offset=0;offset<expanded.Count;){
                 TimeSpan deadline=clock.Elapsed+TimeSpan.FromSeconds(30);
@@ -410,7 +425,7 @@ namespace FeiqLight
                     cancellation.ThrowIfCancellationRequested();
                     CheckSendTarget(epoch,peer.DeviceId,peer.Fingerprint,true);
                     lock(gate){if(disposed)throw new IOException("连接已断开，已发邀请保留。");if(pending.Count<64)break;}
-                    if(clock.Elapsed>=deadline)throw new IOException("等待对方确认超时，已发邀请保留，请检查连接后继续。");
+                    if (clock.Elapsed >= deadline) throw new TransportUnavailableException("等待对方确认超时，已发邀请保留。");
                     Thread.Sleep(25);
                 }
                 var batch=expanded.Skip(offset).Take(offset==0&&longText?19:20).ToList();
@@ -551,7 +566,7 @@ namespace FeiqLight
             {
                 Dictionary<string,Offer> nextOffers=null;HashSet<string> trim=null;
                 lock(gate){
-                if (disposed || udp == null) throw new IOException("尚未连接局域网。");
+                if (disposed || udp == null) throw new TransportUnavailableException("尚未连接局域网。");
                 CheckSendTarget(epoch, delivery.DeviceId, delivery.Fingerprint, requireTrust);
                 cancellation.ThrowIfCancellationRequested();
                 if (original != null && (original.RetryInvalidated || pending.ContainsKey(original.Packet) || !original.CanRetryManually))
