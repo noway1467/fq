@@ -571,7 +571,7 @@ internal static class SendPreparationRecoveryTests
             Console.WriteLine("UI EXCEPTION " + error.Exception);
         };
         Action<string, Action> run = (name, test) => {
-            if (args.Length > 2 && !String.IsNullOrEmpty(args[2]) && !name.Contains(args[2])) return;
+            if (args.Length > 2 && !args[2].Split('|').Any(name.Contains)) return;
             executed++;
             try {
                 test();

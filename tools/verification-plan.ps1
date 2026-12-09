@@ -1,0 +1,103 @@
+# 这里只登记已有回归的选择关系；未登记的代码必须显式列出，不能用默认全量掩盖遗漏。
+function Get-VerificationChangedFiles([string]$Project, [string]$BaseRef = 'HEAD') {
+    $revision = & git -C $Project rev-parse --verify --end-of-options "$BaseRef^{commit}"
+    if ($LASTEXITCODE -ne 0) { throw "无法解析验证基线：$BaseRef" }
+    $files = [Collections.Generic.List[string]]::new()
+    foreach ($cached in @($false, $true)) {
+        $arguments = @('-C', $Project, '-c', 'core.quotepath=false', 'diff', '--name-only', '--no-renames')
+        if ($cached) { $arguments += '--cached' }
+        $changed = & git @arguments $revision --
+        if ($LASTEXITCODE -ne 0) { throw '读取 Git 改动失败' }
+        foreach ($file in $changed) { $files.Add($file) }
+    }
+    $untracked = & git -C $Project -c core.quotepath=false ls-files --others --exclude-standard
+    if ($LASTEXITCODE -ne 0) { throw '读取 Git 新文件失败' }
+    foreach ($file in $untracked) { $files.Add($file) }
+    return @($files | Sort-Object -Unique)
+}
+
+function Get-VerificationPlan([string[]]$Files) {
+    $android = 'org.feiqlight.android.'
+    $rules = @(
+        @{ Pattern = '^src/(ChatForm(\.(Send|SendRecovery))?|MainForm\.AutoRetry|ChatRecord)\.cs$'
+            WindowsSend = @('*'); WindowsRecheck = @('草稿') },
+        @{ Pattern = '^src/MainForm\.TransferActions\.cs$'; WindowsSend = @('取消发送等待写盘') },
+        @{ Pattern = '^src/(LanService\.(Messages|Transport|Discovery|SecureSync)|SecureIdentity|Protocol|MessageText)\.cs$'
+            WindowsSend = @('*'); Interop = $true },
+        @{ Pattern = '^src/(GuestWindow(\..+)?|ModernWindow)\.cs$'; WindowsRecheck = @('A ') },
+        @{ Pattern = '^src/(MainForm(\.(Menus|Shell))?|ContactDialogs|HistoryDialog)\.cs$'
+            WindowsRecheck = @('C '); WindowsSend = @('模态', '自动重试开关') },
+        @{ Pattern = '^src/RemoteTerminal\.cs$'; WindowsReview = @('UTF-8', '真实 cmd')
+            Browser = @('interaction', 'terminal-errors', 'terminal-lifecycle') },
+        @{ Pattern = '^src/HistoryBackup\.cs$'; WindowsReview = @('历史缺失时间') },
+        @{ Pattern = '^src/UpdateChecks\.cs$'; WindowsReview = @('持久化更新记录') },
+        @{ Pattern = '^assets/tools/(terminal\.js|app\.js|index\.html|app\.css)$'
+            Browser = @('interaction', 'terminal-errors', 'terminal-lifecycle') },
+        @{ Pattern = '^assets/tools/remote-input\.js$'; Browser = @('interaction') },
+        @{ Pattern = ('^android/app/src/main/java/org/feiqlight/android/' +
+                '(SendPreparation.+|SendDocumentBatch|TextOutbox|AutoRetryCoordinator|TransferCoordinator|ChatService|ChatStore)\.java$')
+            AndroidTests = @("${android}SendPreparationRecoveryTest") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(MainPagesUi|ChatMessageListUi|ChatInput)\.java$'
+            AndroidTests = @("${android}SendPreparationRecoveryTest.waitingCardRendersAndCancelsInBothThemes",
+                "${android}KeyboardInputTest") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/RemoteInputService\.java$'
+            AndroidTests = @("${android}RemoteInputDeadlineTest", "${android}Recheck128Test.remote*") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(DocumentGrants|ActivityResultsUi)\.java$'
+            AndroidTests = @("${android}Review128Test", "${android}Recheck128Test.batch*") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(BackgroundSettingsUi|SettingsUi)\.java$'
+            AndroidTests = @("${android}SettingsValidationTest",
+                "${android}Recheck128Test.systemSettingsFallbacksKeepBothEntryPointsSafe") },
+        @{ Pattern = ('^android/app/src/main/java/org/feiqlight/android/' +
+                '(core/(LanConnectionPool|LanDiscovery|LanSecureSession|Protocol|SecureIdentity)|LanNetwork)\.java$')
+            AndroidTests = @("${android}core.ConnectionCleanupTest", "${android}SendPreparationRecoveryTest")
+            Interop = $true },
+        @{ Pattern = '^tests/(Review128Tests\.cs|review128\.ps1)$'; WindowsReview = @('*') },
+        @{ Pattern = '^tests/(Recheck128Tests\.cs|recheck128\.ps1)$'; WindowsRecheck = @('*') },
+        @{ Pattern = '^tests/(SendPreparationRecoveryTests\.cs|send-preparation-recovery\.ps1)$'
+            WindowsSend = @('*') },
+        @{ Pattern = '^tests/review128-browser\.cjs$'
+            Browser = @('interaction', 'terminal-errors', 'terminal-lifecycle') },
+        @{ Pattern = '^(tools/verify\.ps1|tools/verification-plan\.ps1|tests/verification-plan\.ps1)$'
+            PlanCheck = $true },
+        @{ Pattern = '^tests/android-targeted\.ps1$'
+            AndroidTests = @("${android}core.ConnectionCleanupTest"); PlanCheck = $true }
+    )
+    $plan = [ordered]@{
+        Files = @($Files | Sort-Object -Unique)
+        WindowsReview = @(); WindowsRecheck = @(); WindowsSend = @(); AndroidTests = @(); Browser = @()
+        Interop = $false; PlanCheck = $false; Unmapped = @(); Documentation = @(); Reasons = @()
+    }
+    $listKeys = @('WindowsReview', 'WindowsRecheck', 'WindowsSend', 'AndroidTests', 'Browser')
+    foreach ($file in $plan.Files) {
+        if ($file -match '\.md$|^LICENSE$|^\.agents/') {
+            $plan.Documentation += $file
+            continue
+        }
+        $matched = $false
+        if ($file -match '^android/app/src/test/java/(.+Test)\.java$') {
+            $plan.AndroidTests += $Matches[1].Replace('/', '.')
+            $matched = $true
+        }
+        foreach ($rule in $rules) {
+            if ($file -notmatch $rule.Pattern) { continue }
+            $matched = $true
+            foreach ($key in $listKeys) {
+                if ($rule.ContainsKey($key)) { $plan[$key] += $rule[$key] }
+            }
+            if ($rule.Interop) { $plan.Interop = $true }
+            if ($rule.PlanCheck) { $plan.PlanCheck = $true }
+            $plan.Reasons += [pscustomobject]@{ file = $file; rule = $rule.Pattern }
+        }
+        if (!$matched) { $plan.Unmapped += $file }
+    }
+    foreach ($key in $listKeys) {
+        $plan[$key] = @($plan[$key] | Sort-Object -Unique)
+        if ($plan[$key] -contains '*') { $plan[$key] = @('*') }
+    }
+    # 整类已被选择时，不再追加它的方法过滤器；Gradle 只启动一次。
+    $plan.AndroidTests = @($plan.AndroidTests | Where-Object {
+        $candidate = $_
+        !@($plan.AndroidTests | Where-Object { $candidate.StartsWith($_ + '.') }).Count
+    })
+    return [pscustomobject]$plan
+}

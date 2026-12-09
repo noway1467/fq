@@ -15,6 +15,7 @@ internal static class Review128Tests
         Directory.CreateDirectory(root);
         int passed = 0, failed = 0;
         Action<string, Action> run = (name, test) => {
+            if (args.Length > 1 && !args[1].Split('|').Any(name.Contains)) return;
             try { test(); passed++; Console.WriteLine("PASS " + name); }
             catch (Exception error) { failed++; Console.WriteLine("FAIL " + name + ": " + error); }
         };
@@ -74,6 +75,6 @@ internal static class Review128Tests
             Check(new UpdateChecks(root).Unseen(new Version(1, 0, 0)) != null, "有效新版缓存被误拦截");
         });
         Console.WriteLine("RESULT passed=" + passed + " failed=" + failed);
-        return failed == 0 ? 0 : 1;
+        return failed == 0 && passed > 0 ? 0 : 1;
     }
 }

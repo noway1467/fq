@@ -384,7 +384,7 @@ internal static class Recheck128Tests
         int passed = 0, failed = 0;
         Action<string, Action> run = (name, test) =>
         {
-            if (!name.Contains(filter)) return;
+            if (!filter.Split('|').Any(name.Contains)) return;
             try
             {
                 int previousErrors = uiErrors.Count;

@@ -1,0 +1,68 @@
+#requires -Version 7.0
+param([Parameter(Mandatory)][string]$TemporaryDirectory)
+$ErrorActionPreference = 'Stop'
+$root = Split-Path -Parent $PSScriptRoot
+. "$PSScriptRoot/test-workspace.ps1"
+. "$root/tools/verification-plan.ps1"
+$temporary = Resolve-TestTemporaryDirectory $TemporaryDirectory
+New-Item -ItemType Directory -Force -Path $temporary | Out-Null
+$env:TEMP = $temporary
+$env:TMP = $temporary
+$env:TMPDIR = $temporary
+$passed = 0
+function Check([bool]$Condition, [string]$Message) {
+    if (!$Condition) { throw $Message }
+}
+function Case([string]$Name, [scriptblock]$Body) {
+    & $Body
+    $script:passed++
+    Write-Output "PASS $Name"
+}
+Case '文档改动不触发程序测试，未知代码明确列为未覆盖' {
+    $plan = Get-VerificationPlan @('docs/开发与验证.md', 'src/NewFeature.cs', 'src/ChatForm.Receive.cs')
+    Check ($plan.Documentation.Count -eq 1 -and $plan.Unmapped -contains 'src/NewFeature.cs') '丢失未覆盖文件'
+    Check ($plan.Unmapped -contains 'src/ChatForm.Receive.cs') '未登记接收回归却套用发送用例'
+    Check (!$plan.WindowsSend.Count -and !$plan.AndroidTests.Count -and !$plan.Interop) '自动扩成无关测试'
+}
+Case 'Windows 草稿和队列共用入口去重，不拉起 Android 或浏览器' {
+    $plan = Get-VerificationPlan @('src/ChatForm.cs', 'src/ChatForm.Send.cs', 'tests/Recheck128Tests.cs')
+    Check ($plan.WindowsSend.Count -eq 1 -and $plan.WindowsRecheck -contains '*') '未合并同一套测试'
+    Check (!$plan.AndroidTests.Count -and !$plan.Browser.Count -and !$plan.Interop) '单端修改误触发其他层'
+}
+Case '共用终端和页面只选一次浏览器回归' {
+    $plan = Get-VerificationPlan @('assets/tools/terminal.js', 'assets/tools/app.js', 'assets/tools/remote-input.js')
+    Check ($plan.Browser.Count -eq 3 -and !$plan.WindowsSend.Count -and !$plan.AndroidTests.Count) '网页选择不准确'
+}
+Case 'Android 远控保留超时及正常输入，整类包含的方法不重复选' {
+    $plan = Get-VerificationPlan @('android/app/src/main/java/org/feiqlight/android/RemoteInputService.java',
+        'android/app/src/test/java/org/feiqlight/android/Recheck128Test.java')
+    Check ($plan.AndroidTests.Count -eq 2) '同一测试类重复选择'
+    Check ($plan.AndroidTests -contains 'org.feiqlight.android.RemoteInputDeadlineTest') '遗漏超时回归'
+    Check (!$plan.WindowsReview.Count -and !$plan.Browser.Count) '远控服务修改误触发网页套件'
+}
+Case '双端网络改动只安排一次真实互通，保留两端恢复测试' {
+    $plan = Get-VerificationPlan @('src/LanService.Transport.cs',
+        'android/app/src/main/java/org/feiqlight/android/core/LanConnectionPool.java')
+    Check ($plan.Interop -and $plan.WindowsSend.Count -eq 1 -and $plan.AndroidTests.Count -eq 2) '双端覆盖遗漏'
+}
+Case '真实 Git 合并暂存、未暂存、新增与删除，不遗漏被工作区还原的暂存内容' {
+    $repo = Join-Path $temporary 'git'
+    New-Item -ItemType Directory -Path $repo | Out-Null
+    & git -C $repo init -q
+    if ($LASTEXITCODE) { throw '隔离 Git 仓库初始化失败' }
+    foreach ($name in @('staged.cs', 'deleted.cs', 'working.cs')) {
+        [IO.File]::WriteAllText("$repo/$name", 'original', [Text.UTF8Encoding]::new($false))
+    }
+    & git -C $repo add .
+    & git -C $repo -c user.name=Verification -c user.email=verification@example.invalid commit -qm baseline
+    if ($LASTEXITCODE) { throw '隔离 Git 基线失败' }
+    [IO.File]::WriteAllText("$repo/staged.cs", 'staged', [Text.UTF8Encoding]::new($false))
+    & git -C $repo add staged.cs
+    [IO.File]::WriteAllText("$repo/staged.cs", 'original', [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText("$repo/working.cs", 'changed', [Text.UTF8Encoding]::new($false))
+    [IO.File]::WriteAllText("$repo/new.cs", 'new', [Text.UTF8Encoding]::new($false))
+    Remove-Item -LiteralPath "$repo/deleted.cs"
+    $files = @(Get-VerificationChangedFiles $repo)
+    Check (($files -join ',') -eq 'deleted.cs,new.cs,staged.cs,working.cs') 'Git 改动集合遗漏或重复'
+}
+Write-Output "RESULT passed=$passed failed=0"

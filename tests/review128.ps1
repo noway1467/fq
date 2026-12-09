@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][string]$TemporaryDirectory)
+param([Parameter(Mandatory)][string]$TemporaryDirectory, [string]$TestFilter = '')
 $ErrorActionPreference = 'Stop'
 $project = Split-Path $PSScriptRoot -Parent
 . "$PSScriptRoot/test-workspace.ps1"
@@ -13,5 +13,5 @@ $arguments = @('/nologo','/utf8output','/warn:4','/warnaserror+','/target:exe',
     '/r:System.Windows.Forms.dll','/r:System.Web.Extensions.dll',"/out:$temporary/Review128Tests.exe")
 & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" @arguments @sources (Join-Path $project 'tests/Review128Tests.cs')
 if ($LASTEXITCODE) { throw '审查128定向回归编译失败' }
-& "$temporary/Review128Tests.exe" "$temporary/data"
+& "$temporary/Review128Tests.exe" "$temporary/data" $TestFilter
 if ($LASTEXITCODE) { throw '审查128定向回归失败' }

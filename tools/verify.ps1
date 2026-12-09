@@ -1,8 +1,23 @@
 #requires -Version 7.0
-param([ValidateSet('Fast','Full','Release')][string]$Mode='Fast')
+param(
+    [ValidateSet('Changed','Fast','Full','Release')][string]$Mode = 'Fast',
+    [string]$BaseRef = 'HEAD',
+    [switch]$PlanOnly
+)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 . "$root/tools/windows-package.ps1"
+. "$root/tools/verification-plan.ps1"
+if ($PlanOnly -and $Mode -ne 'Changed') { throw '-PlanOnly 仅用于 Changed 模式' }
+$plan = $null
+if ($Mode -eq 'Changed') {
+    $plan = Get-VerificationPlan (Get-VerificationChangedFiles $root $BaseRef)
+    if ($PlanOnly) {
+        $plan | ConvertTo-Json -Depth 5
+        if ($plan.Unmapped.Count) { exit 2 }
+        exit 0
+    }
+}
 $id=[Guid]::NewGuid().ToString('N').Substring(0,6)
 $tmpBase=[IO.Path]::GetFullPath("$root/build/tmp")
 $work=Join-Path $tmpBase "v$id"
@@ -21,28 +36,93 @@ $noCompiler=if(!$compiler -or !(Test-Path -LiteralPath $compiler)){'缺少 Windo
 $noJava=if(!(Test-Path -LiteralPath "$jdk/bin/javac.exe")){'缺少 JDK 17 或更高版本'}
 $noDesktop=if(!$desktop){'缺少交互式 Windows 桌面'}
 
-function Add-Result($name,$state,$detail,$log,$command){
-    $results.Add([pscustomobject]@{check=$name;status=$state;detail=$detail;log=$log;command=$command})
+function Add-Result($name, $state, $detail, $log, $command) {
+    $results.Add([pscustomobject]@{check=$name; status=$state; detail=$detail; log=$log; command=$command})
     Write-Host "$state $name $detail"
 }
-function Invoke-Check($name,$program,[string[]]$arguments,$blocked){
-    $log=Join-Path $report "$name.log"
-    $command=@($program)+$arguments
-    if($blocked){Add-Result $name 'BLOCKED' $blocked $null $command;return}
+function Invoke-Check($name, $program, [string[]]$arguments, $blocked) {
+    $log = Join-Path $report "$name.log"
+    $command = @($program) + $arguments
+    if ($blocked) {
+        Add-Result $name 'BLOCKED' $blocked $null $command
+        return
+    }
+    $watch = [Diagnostics.Stopwatch]::StartNew()
     try {
         & $program @arguments 2>&1 | Tee-Object -FilePath $log | Out-Host
-        $code=$LASTEXITCODE
-        if($code -eq 0){Add-Result $name 'PASS' '' $log $command}
-        elseif(Select-String -LiteralPath $log -Pattern 'BLOCKED:' -Quiet){Add-Result $name 'BLOCKED' "退出码 $code，见日志中的 BLOCKED 原因" $log $command}
-        else{Add-Result $name 'FAIL' "退出码 $code" $log $command}
-    }catch{Add-Result $name 'FAIL' $_.Exception.Message $log $command}
+        $code = $LASTEXITCODE
+        if ($code -eq 0) { Add-Result $name 'PASS' '' $log $command }
+        elseif (Select-String -LiteralPath $log -Pattern 'BLOCKED:' -Quiet) {
+            Add-Result $name 'BLOCKED' "退出码 $code，见日志中的 BLOCKED 原因" $log $command
+        } else { Add-Result $name 'FAIL' "退出码 $code" $log $command }
+    } catch { Add-Result $name 'FAIL' $_.Exception.Message $log $command }
+    finally {
+        $results[$results.Count - 1] | Add-Member -NotePropertyName elapsedSeconds -NotePropertyValue (
+            [Math]::Round($watch.Elapsed.TotalSeconds, 2))
+    }
 }
 function Invoke-Script($name,$file,[string[]]$options,$blocked){
     Invoke-Check $name $pwsh (@('-NoProfile','-File',"$root/$file")+$options) $blocked
 }
 
+function Invoke-SelectedRegressions($selection) {
+    foreach ($entry in @(
+        @('WindowsReview', 'review128', 'TestFilter'),
+        @('WindowsRecheck', 'recheck128', 'Case'),
+        @('WindowsSend', 'send-preparation-recovery', 'TestFilter')
+    )) {
+        $filters = @($selection.($entry[0]))
+        if (!$filters.Count) { continue }
+        $name = $entry[1]
+        $options = @('-TemporaryDirectory', "$work/$name")
+        if ($name -ne 'review128') { $options += @('-OutputDirectory', "$report/$name") }
+        if ($filters -notcontains '*') { $options += @('-' + $entry[2], ($filters -join '|')) }
+        Invoke-Script $name "tests/$name.ps1" $options ($noCompiler ?? $noDesktop)
+    }
+    if ($selection.AndroidTests.Count) {
+        Invoke-Script 'android-targeted' 'tests/android-targeted.ps1' @(
+            '-TestFilter', ($selection.AndroidTests -join '|'),
+            '-TemporaryDirectory', "$work/a", '-OutputDirectory', "$report/android-targeted"
+        ) $noJava
+    }
+    if ($selection.Browser.Count) {
+        $browserReason = $null
+        if (!(Get-Command node -ErrorAction SilentlyContinue)) { $browserReason = '缺少 Node.js' }
+        else {
+            $browserPath = & node -p "process.env.EDGE_PATH || require('playwright').chromium.executablePath()" 2>$null
+            if ($LASTEXITCODE -ne 0 -or !$browserPath -or !(Test-Path -LiteralPath $browserPath)) {
+                $browserReason = '缺少已有 Playwright 或浏览器；可设置 NODE_PATH、EDGE_PATH 后重试'
+            }
+        }
+        $env:FQ_BROWSER_TEMP = "$work/browser-regression"
+        $env:FQ_VALIDATION_DIR = "$report/browser-regression"
+        Invoke-Check 'browser-regression' 'node' @(
+            "$root/tests/review128-browser.cjs", ($selection.Browser -join ',')
+        ) $browserReason
+    }
+    if ($selection.PlanCheck) {
+        Invoke-Script 'verification-plan' 'tests/verification-plan.ps1' @('-TemporaryDirectory', "$work/plan") $null
+    }
+}
+
 Push-Location -LiteralPath $root
 try {
+    if ($Mode -eq 'Changed') {
+        $plan | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$report/plan.json" -Encoding utf8NoBOM
+        if ($plan.Unmapped.Count) {
+            Add-Result 'unmapped-changes' 'BLOCKED' (
+                '以下改动尚未登记验证入口，请按工程文档选测并补充映射：' + ($plan.Unmapped -join ', ')) $null
+        }
+        Invoke-SelectedRegressions $plan
+        if ($plan.Interop) {
+            Invoke-Script 'interop-tls' 'tests/android-interop.ps1' @(
+                '-TemporaryDirectory', "$work/i", '-OutputDirectory', "$report/interop"
+            ) ($noCompiler ?? $noJava)
+        }
+        if (!$results.Count) {
+            Add-Result 'change-scope' 'NOT_REQUIRED' '无代码改动；未执行程序测试，文档仍需核对链接和命令' $null
+        }
+    } else {
     $options=@('-TemporaryDirectory',"$work/p",'-OutputDirectory',"$report/protocol")
     if($Mode -eq 'Fast'){$options+='-VectorsOnly'}
     Invoke-Script 'protocol' 'tests/protocol-guest.ps1' $options ($noCompiler ?? $(if($Mode -ne 'Fast'){$noDesktop}))
@@ -62,6 +142,12 @@ try {
         Invoke-Script 'secure-upgrade' 'tests/secure-upgrade.ps1' @('-TemporaryDirectory',"$work/su") ($noCompiler ?? $noJava)
         foreach($entry in @('connection-status','transfer-features')){Invoke-Script $entry "tests/$entry.ps1" @('-TemporaryDirectory',"$work/$entry",'-OutputDirectory',"$report/$entry") ($noCompiler ?? $noDesktop)}
         Invoke-Script 'commit-audit' 'tests/commit-audit.ps1' @('-TemporaryDirectory',"$work/ca") ($noCompiler ?? $noDesktop)
+        # Android 已在 testDebugUnitTest 中覆盖这些类，只补默认入口遗漏的 Windows 和网页回归。
+        Invoke-SelectedRegressions ([pscustomobject]@{
+            WindowsReview = @('*'); WindowsRecheck = @('*'); WindowsSend = @('*')
+            AndroidTests = @(); Browser = @('interaction', 'terminal-errors', 'terminal-lifecycle')
+            PlanCheck = $true
+        })
     }
     if($Mode -eq 'Release'){
         if(!(Get-WindowsPackage -Directory (Join-Path $root 'dist')) -or !@(Get-ChildItem -LiteralPath "$root/dist" -Filter '*.apk' -File -ErrorAction SilentlyContinue).Count){
@@ -84,17 +170,39 @@ try {
         }
         Invoke-Check 'guest-browser' 'node' @("$root/tests/guest-folder-browser.cjs") $browserReason
     }
+    }
 } catch {
     Add-Result 'verification-runner' 'FAIL' $_.Exception.Message $null
 } finally {
     Pop-Location
-    $summary=[ordered]@{mode=$Mode;results=@($results);candidateDirectory=if($Mode -ne 'Fast'){$packages};manual=@('独立主动安全审计（未计入协议契约结果）','Android 物理设备验收')}
+    $summary=[ordered]@{
+        mode=$Mode; baseRef=if($Mode -eq 'Changed'){$BaseRef}; plan=$plan; results=@($results)
+        candidateDirectory=if($Mode -in @('Full','Release')){$packages}
+        manual=@('独立主动安全审计（未计入协议契约结果）','Android 物理设备验收')
+    }
     $summary | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$report/summary.json" -Encoding utf8NoBOM
     Write-Host "验证汇总：$report/summary.json"
     foreach($directory in $owned){
         $actual=(Get-Item -LiteralPath $directory).FullName
-        if([IO.Path]::GetDirectoryName($actual) -ne $tmpBase -or [IO.Path]::GetFileName($actual) -notin @("v$id","a$id") -or ((Get-Item -LiteralPath $actual).Attributes -band [IO.FileAttributes]::ReparsePoint)){throw "拒绝清理意外目录：$actual"}
-        Write-Host "清理本次创建且已核对的临时目录：$actual";Remove-Item -LiteralPath $actual -Recurse -Force
+        if ([IO.Path]::GetDirectoryName($actual) -ne $tmpBase -or
+            [IO.Path]::GetFileName($actual) -notin @("v$id", "a$id") -or
+            ((Get-Item -LiteralPath $actual).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "拒绝清理意外目录：$actual"
+        }
+        $occupants = @(Get-CimInstance Win32_Process | Where-Object {
+            $_.ExecutablePath -and $_.ExecutablePath.StartsWith($actual + '\', [StringComparison]::OrdinalIgnoreCase)
+        })
+        if ($occupants.Count) {
+            Write-Warning "保留仍有本轮进程占用的临时目录：$actual；PID=$($occupants.ProcessId -join ',')"
+            continue
+        }
+        Write-Host "已核对本轮用途、绝对路径和进程，移入回收站：$actual"
+        try {
+            [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($actual,
+                [Microsoft.VisualBasic.FileIO.UIOption]::OnlyErrorDialogs,
+                [Microsoft.VisualBasic.FileIO.RecycleOption]::SendToRecycleBin,
+                [Microsoft.VisualBasic.FileIO.UICancelOption]::ThrowException)
+        } catch { Write-Warning "清理未完成，保留 ${actual}：$($_.Exception.Message)" }
     }
 }
 if($results.status -contains 'FAIL'){exit 1};if($results.status -contains 'BLOCKED'){exit 2};exit 0

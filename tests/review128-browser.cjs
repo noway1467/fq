@@ -7,6 +7,11 @@ const {chromium} = require('playwright');
 const root = path.resolve(__dirname, '..');
 const output = process.env.FQ_VALIDATION_DIR;
 const temporary = process.env.FQ_BROWSER_TEMP;
+const selected = process.argv[2] || 'interaction';
+const sections = [...new Set(selected === 'all'
+  ? ['interaction', 'terminal-errors', 'terminal-lifecycle'] : selected.split(','))];
+assert.ok(sections.every(section => ['interaction', 'terminal-errors', 'terminal-lifecycle'].includes(section)),
+  '未知浏览器用例组');
 fs.mkdirSync(output, {recursive:true});
 fs.mkdirSync(temporary, {recursive:true});
 let phone = false, openCalls = 0, inputCalls = 0, terminalInput = '';
@@ -70,6 +75,12 @@ const server = http.createServer(async (req, res) => {
   const results = [], errors = [];
   const pass = name => { results.push({name,passed:true}); console.log('PASS ' + name); };
   try {
+    for (const section of sections) {
+    phone = false;
+    openCalls = inputCalls = pollCalls = terminalError = 0;
+    terminalInput = clipboardText = '';
+    pollError = actionError = false;
+    terminalRunning = true;
     const page = await browser.newPage();
     page.on('pageerror', error => errors.push(error.message));
     const connect = async () => {
@@ -79,7 +90,7 @@ const server = http.createServer(async (req, res) => {
       await page.locator('#connect').click();
       await page.waitForFunction(() => document.querySelector('#screen').width > 0);
     };
-    if (process.argv[2] === 'terminal-errors') {
+    if (section === 'terminal-errors') {
       for (const error of [400,500,408]) {
         openCalls = 0;
         pollCalls = 0;
@@ -98,6 +109,7 @@ const server = http.createServer(async (req, res) => {
         assert.equal(await page.locator('#terminal-status').textContent(), '模拟命令失败，草稿应保留');
         assert.equal(await page.locator('#terminal-status').isVisible(), true);
         assert.equal(await page.locator('#terminal-input').inputValue(), 'echo 失败草稿 English');
+        assert.equal(openCalls, 2);
         pollError = true;
         await page.waitForResponse(response => new URL(response.url()).pathname === '/api/terminal'
           && response.request().method() === 'GET' && response.status() === 503);
@@ -150,7 +162,7 @@ const server = http.createServer(async (req, res) => {
       await page.waitForFunction(() => !document.querySelector('#terminal-send').disabled);
       assert.equal(await page.locator('#terminal-status').isHidden(), true);
       pass('面板重开不继承旧操作错误');
-    } else if (process.argv[2] === 'terminal-lifecycle') {
+    } else if (section === 'terminal-lifecycle') {
       openCalls = 1;
       await connect();
       await page.locator('#open-terminal').click();
@@ -218,26 +230,6 @@ const server = http.createServer(async (req, res) => {
     assert.equal(await page.locator('#keyboard').getAttribute('aria-pressed'), 'false');
     assert.equal(await page.locator('#remote-text').inputValue(), '收起保留的草稿');
     pass('浮动键盘收起同步按钮状态并保留草稿');
-    for (const error of [400,500]) {
-      openCalls = 0;
-      pollCalls = 0;
-      terminalError = error;
-      await connect();
-      await page.locator('#open-terminal').click();
-      await page.waitForFunction(() => document.querySelector('#terminal-status').textContent.includes('重新连接'));
-      await page.locator('#terminal-input').fill('echo 保留的命令 English');
-      await page.locator('#terminal-send').click();
-      await page.waitForFunction(() => document.querySelector('#terminal-text').textContent.startsWith('新输出'));
-      assert.equal(await page.locator('#terminal-input').inputValue(), 'echo 保留的命令 English');
-      assert.equal(openCalls, 2);
-      const previousPolls = pollCalls;
-      await page.waitForFunction(previous =>
-        Number(document.querySelector('#terminal-text').textContent.split(' ')[1]) > previous, previousPolls);
-      assert.ok(pollCalls > previousPolls);
-      pass(`终端重连后 input ${error} 仍持续轮询并保留草稿`);
-      await page.locator('#terminal-back').click();
-    }
-    terminalError = 0;
     for (const dark of [false,true]) {
       const draft = '草稿 English 😀 ' + '长文本'.repeat(100);
       await page.evaluate(({draft,dark}) => {
@@ -290,6 +282,8 @@ const server = http.createServer(async (req, res) => {
     assert.equal(await page.locator('#remote-error').isVisible(), false);
     pass('提示展示期结束后恢复普通画面状态');
     }
+    await page.close();
+    }
     assert.deepEqual(errors, []);
     pass('浏览器无未处理脚本异常');
   } catch (error) {
@@ -297,7 +291,7 @@ const server = http.createServer(async (req, res) => {
     console.error(error);
     process.exitCode = 1;
   } finally {
-    fs.writeFileSync(path.join(output, 'review128-browser' + (process.argv[2] || '') + '.json'),
+    fs.writeFileSync(path.join(output, 'review128-browser-' + selected + '.json'),
       JSON.stringify(results, null, 2));
     await browser.close();
     server.closeAllConnections();
