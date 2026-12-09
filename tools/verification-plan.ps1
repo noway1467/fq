@@ -23,7 +23,7 @@ function Get-VerificationPlan([string[]]$Files) {
             WindowsSend = @('*'); WindowsRecheck = @('草稿') },
         @{ Pattern = '^src/MainForm\.TransferActions\.cs$'; WindowsSend = @('取消发送等待写盘') },
         @{ Pattern = '^src/(MainForm\.(Messages|Transfers)|IncomingCancellationStore|LocalStore(\.History)?)\.cs$'
-            WindowsSend = @('接收历史保存失败', '附件取消回执') },
+            WindowsSend = @('接收历史保存失败', '附件取消回执', '单一读出口') },
         @{ Pattern = '^src/ChatForm\.Receive\.cs$'; WindowsSend = @('附件取消回执') },
         @{ Pattern = '^(src/ToolsService(\.Requests)?|tests/ToolsTests(\.SharedFiles)?)\.cs$'; WindowsShare = $true },
         @{ Pattern = '^src/(LanService\.(Messages|Transport|Discovery|SecureSync)|SecureIdentity|Protocol|MessageText)\.cs$'
@@ -62,7 +62,8 @@ function Get-VerificationPlan([string[]]$Files) {
                 "${android}core.NetworkRecoveryTest.trustedCancellationArrivesBeforeRediscovery"); Interop = $true },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/SharedFiles\.java$'
             AndroidTests = @("${android}SharedFilesTest") },
-        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(IncomingOfferCompletion|ReceivedFilesManager)\.java$'
+        @{ Pattern = ('^android/app/src/main/java/org/feiqlight/android/' +
+                '(IncomingOfferCompletion|ReceivedFilesManager|ChatPageResolver|ChatCardUi|ChatMessageActionsUi|TransferTasksUi)\.java$')
             AndroidTests = @("${android}ReceiveRejectionTest",
                 "${android}TransferMilestoneTest.earlySingleCancelKeepsSiblingInvitationAndHistory",
                 "${android}FileFeaturesTest.cancelKeepsSavedHistory") },
@@ -85,8 +86,10 @@ function Get-VerificationPlan([string[]]$Files) {
             Interop = $true },
         @{ Pattern = '^tests/(Review128Tests\.cs|review128\.ps1)$'; WindowsReview = @('*') },
         @{ Pattern = '^tests/(Recheck128Tests\.cs|recheck128\.ps1)$'; WindowsRecheck = @('*') },
-        @{ Pattern = '^tests/(SendPreparationRecoveryTests\.cs|send-preparation-recovery\.ps1)$'
+        @{ Pattern = '^tests/(SendPreparationRecoveryTests(\.History)?\.cs|send-preparation-recovery\.ps1)$'
             WindowsSend = @('*') },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/ChatStore\.java$'
+            AndroidTests = @("${android}HistoryArchiveTest.encryptedSelectionImportIsAtomicDeduplicatedAndPreservesDeletion") },
         @{ Pattern = '^tests/review128-browser\.cjs$'
             Browser = @('interaction', 'terminal-errors', 'terminal-lifecycle') },
         @{ Pattern = '^(tools/verify\.ps1|tools/verification-plan\.ps1|tests/verification-plan\.ps1)$'

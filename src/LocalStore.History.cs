@@ -309,7 +309,34 @@ namespace FeiqLight
             if (changed) SaveReceivedFiles();
         }
 
-        private List<ChatRecord> ReadReceivedHistory(string path)
+        private HashSet<string> CancellationSnapshot()
+        {
+            if (cancellationKeys == null) IncomingCancellations();
+            return cancellationKeys;
+        }
+
+        // 锁内读取实时待确认表；归档的两遍扫描均使用打开文件时的快照。
+        // 返回 true 表示聊天页需要把上次退出遗留的等待态写回。
+        private bool HydrateRecord(ChatRecord record, HashSet<string> canceled = null, HashSet<string> pending = null)
+        {
+            if (record.Time.Kind == DateTimeKind.Utc) record.Time = record.Time.ToLocalTime();
+            ApplyIncomingCancellations(record, canceled);
+            if (!record.Outgoing || record.State != "等待确认") return false;
+            string key = record.PeerId + "/" + record.Packet;
+            if (pending != null ? pending.Contains(key) : activePending.ContainsKey(key)) return false;
+            record.State = "上次退出，未确认送达";
+            return true;
+        }
+
+        private static bool IsLegacySavedNotice(ChatRecord record)
+        {
+            return !record.Outgoing &&
+                record.Sender == "文件" &&
+                record.State == "已保存" &&
+                (record.Text ?? "").StartsWith("已保存：", StringComparison.Ordinal);
+        }
+
+        private List<ChatRecord> ReadReceivedHistory(string path, bool hydrate)
         {
             var latest = new Dictionary<string, ChatRecord>();
             foreach (string line in File.ReadLines(path, Encoding.UTF8))
@@ -325,7 +352,12 @@ namespace FeiqLight
                 }
                 latest[record.PeerId + "/" + record.Packet] = record;
             }
-            return latest.Values.Where(r => !r.Deleted && r.HasReceivedAttachments).ToList();
+            var records = latest.Values.Where(r => !r.Deleted && r.HasReceivedAttachments).ToList();
+            if (hydrate)
+            {
+                foreach (ChatRecord record in records) HydrateRecord(record);
+            }
+            return records;
         }
 
         internal ChatRecord[] ReceivedFileRecords()
@@ -335,7 +367,7 @@ namespace FeiqLight
                 LoadReceivedFiles();
                 // 只读取本程序的历史登记；绝不扫描默认或自定义接收目录。
                 var records = Directory.EnumerateFiles(HistoryRoot, "history-*.jsonl")
-                    .SelectMany(ReadReceivedHistory)
+                    .SelectMany(path => ReadReceivedHistory(path, true))
                     .ToList();
                 foreach (ChatRecord record in records) RegisterReceivedFiles(record);
                 var known = new HashSet<string>(records.Select(r => r.PeerId + "/" + r.Packet));
@@ -458,15 +490,7 @@ namespace FeiqLight
                     catch (ArgumentException) { }
                     catch (InvalidOperationException) { }
                 }
-                foreach (ChatRecord record in records.Values)
-                {
-                    ApplyIncomingCancellations(record);
-                    if (includeUnconfirmed && record.Outgoing && record.State == "等待确认" &&
-                        !activePending.ContainsKey(record.PeerId + "/" + record.Packet))
-                    {
-                        record.State = "上次退出，未确认送达";
-                    }
-                }
+                foreach (ChatRecord record in records.Values) HydrateRecord(record);
                 return records.Values
                     .Where(record => record.Transfers != null && record.Transfers.Length > 0 ||
                         includeUnconfirmed && record.Outgoing)
@@ -546,8 +570,6 @@ namespace FeiqLight
                             {
                                 continue;
                             }
-                            // JavaScriptSerializer 读回的是 UTC；聊天显示统一本地时间，保留同一个时间点。
-                            if (item.Time.Kind == DateTimeKind.Utc) item.Time = item.Time.ToLocalTime();
                             history.Apply(item);
                         }
                         catch (ArgumentException) { }
@@ -571,13 +593,7 @@ namespace FeiqLight
                 // 只恢复不属于当前进程的等待记录；仍在重试的消息不能被误判为失败。
                 foreach (ChatRecord record in result)
                 {
-                    ApplyIncomingCancellations(record);
-                    if (record.Outgoing && record.State == "等待确认" &&
-                        !activePending.ContainsKey(record.PeerId + "/" + record.Packet))
-                    {
-                        record.State = "上次退出，未确认送达";
-                        Append(record);
-                    }
+                    if (HydrateRecord(record)) Append(record);
                 }
                 // 旧版本同时存了邀请和独立完成行。仅在原邀请已持有同一路径时隐藏冗余行；不删原始历史。
                 var attached = new HashSet<string>(
@@ -586,8 +602,7 @@ namespace FeiqLight
                         .SelectMany(r => r.GetLocalFiles()),
                     StringComparer.OrdinalIgnoreCase);
                 return result
-                    .Where(r => r.Outgoing || r.Sender != "文件" || r.State != "已保存" ||
-                        !(r.Text ?? "").StartsWith("已保存：", StringComparison.Ordinal) ||
+                    .Where(r => !IsLegacySavedNotice(r) ||
                         r.GetLocalFiles().Length == 0 ||
                         !r.GetLocalFiles().All(attached.Contains))
                     .ToList();
@@ -600,6 +615,22 @@ namespace FeiqLight
             internal bool Matches;
             internal bool SavedNotice;
             internal string[] Paths;
+        }
+
+        private sealed class ArchiveStream : FileStream
+        {
+            private readonly long end;
+
+            internal ArchiveStream(string path)
+                : base(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete)
+            {
+                end = Length;
+            }
+
+            public override int Read(byte[] buffer, int offset, int count)
+            {
+                return base.Read(buffer, offset, (int)Math.Min(count, Math.Max(0, end - Position)));
+            }
         }
 
         internal bool LargeHistory(string peerId)
@@ -628,17 +659,14 @@ namespace FeiqLight
             var result = new ArchivePage();
             FileStream stream;
             HashSet<string> canceled;
+            HashSet<string> pending;
             lock (gate)
             {
                 string path = HistoryPath(peerId);
                 if (!File.Exists(path)) return result;
-                if (cancellationKeys == null) IncomingCancellations();
-                canceled = cancellationKeys;
-                stream = new FileStream(
-                    path,
-                    FileMode.Open,
-                    FileAccess.Read,
-                    FileShare.ReadWrite | FileShare.Delete);
+                canceled = CancellationSnapshot();
+                pending = new HashSet<string>(activePending.Keys, StringComparer.Ordinal);
+                stream = new ArchiveStream(path);
             }
             using (stream)
             using (var reader = new StreamReader(stream, Encoding.UTF8))
@@ -676,12 +704,10 @@ namespace FeiqLight
                         record.Text.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0 ||
                         (record.Transfers ?? new FileTransferState[0]).Any(file =>
                             (file.Name ?? "").IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0);
-                    if (textMatched && filter != null) ApplyIncomingCancellations(record, canceled);
+                    if (textMatched && filter != null) HydrateRecord(record, canceled, pending);
                     entry.Matches = textMatched && (filter == null || filter(record));
                     entry.Paths = record.Outgoing ? null : record.GetLocalFiles();
-                    entry.SavedNotice = record.Sender == "文件" &&
-                        record.State == "已保存" &&
-                        record.Text.StartsWith("已保存：", StringComparison.Ordinal);
+                    entry.SavedNotice = IsLegacySavedNotice(record);
                 }
                 var attached = new HashSet<string>(
                     order
@@ -730,18 +756,7 @@ namespace FeiqLight
                     int slot;
                     if (!slots.TryGetValue(++number, out slot)) continue;
                     ChatRecord record = parser.Deserialize<ChatRecord>(line);
-                    ApplyIncomingCancellations(record, canceled);
-                    if (record.Time.Kind == DateTimeKind.Utc) record.Time = record.Time.ToLocalTime();
-                    if (record.Outgoing && record.State == "等待确认")
-                    {
-                        lock (gate)
-                        {
-                            if (!activePending.ContainsKey(peerId + "/" + record.Packet))
-                            {
-                                record.State = "上次退出，未确认送达";
-                            }
-                        }
-                    }
+                    HydrateRecord(record, canceled, pending);
                     result.Records[slot] = record;
                     slots.Remove(number);
                 }

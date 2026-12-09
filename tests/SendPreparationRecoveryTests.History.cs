@@ -1,0 +1,63 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using FeiqLight;
+
+internal static partial class SendPreparationRecoveryTests
+{
+    private static void UnifiedStoreHydration(string root)
+    {
+        string dir = Path.Combine(root, "hydrate-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+        var writer = new LocalStore(dir);
+        const string peer = "device:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        DateTime utc = DateTime.UtcNow;
+        var incoming = new ChatRecord
+        {
+            PeerId = peer, Packet = 7001, Sender = "对方", Text = "配文\n[文件] 取消.bin", Time = utc, State = "已收到",
+            HasAttachments = true, AttachmentNames = new[] { "取消.bin" },
+            Transfers = new[] { new FileTransferState { Id = 0, Name = "取消.bin", Size = 12, Status = "等待接收" } }
+        };
+        var outgoing = new ChatRecord
+        {
+            PeerId = peer, Packet = 7002, Sender = "我", Text = "[文件] 发出.bin", Time = utc.AddSeconds(5), Outgoing = true,
+            State = "等待确认", HasAttachments = true, AttachmentNames = new[] { "发出.bin" },
+            Transfers = new[] { new FileTransferState { Id = 0, Name = "发出.bin", Size = 24, Status = "等待对方接收" } }
+        };
+        writer.Append(incoming);
+        writer.Append(outgoing);
+        var reopened = new LocalStore(dir);
+        Check(reopened.FindReplyTarget(peer, 7001, false).State == "已收到", "取消前引用状态不符");
+        reopened.CommitIncomingCancellation(peer, 7001, null);
+        Check(reopened.FindReplyTarget(peer, 7001, false).State == "对方已取消发送", "缓存仍返回取消前引用");
+        const string stale = "上次退出，未确认送达";
+        Check(reopened.FindReplyTarget(peer, 7002, true).State == stale, "冷引用仍显示等待确认");
+        var filtered = reopened.ReadArchive(peer, "", 0, null, CancellationToken.None, record => record.State == stale);
+        Check(filtered.Total == 1 && filtered.Records.Single().Packet == 7002, "归档第一遍过滤与展示状态不符");
+        var later = new ChatRecord { PeerId = peer, Packet = 7003, Outgoing = true, Text = "新消息", Time = utc, State = "等待确认" };
+        var snapshot = reopened.ReadArchive(peer, "", 0, null, CancellationToken.None, record => {
+            if (record.Packet == 7001) reopened.Append(later);
+            return true;
+        });
+        Check(snapshot.Total == 2, "当前归档混入了打开文件后追加的记录");
+        var archive = reopened.ReadArchive(peer, "", 0, null, CancellationToken.None);
+        Check(archive.Records.Single(row => row.Packet == later.Packet).State == "等待确认", "新归档误标当前进程的待确认消息");
+        foreach (var rows in new[] { archive.Records, reopened.AttachmentHistory(peer), reopened.History(peer, 50) })
+        {
+            var first = rows.Single(row => row.Packet == 7001);
+            var second = rows.Single(row => row.Packet == 7002);
+            Check(first.Time.Kind == DateTimeKind.Local && second.Time.Kind == DateTimeKind.Local, "返回时间未转为本地时间");
+            Check(first.State == "对方已取消发送" && first.Transfers[0].Status == first.State, "消息与逐项取消不符");
+            Check(second.State == stale, "上次退出后的出站状态不符");
+        }
+        var received = reopened.ReceivedFileRecords().Single(row => row.Packet == 7001);
+        Check(received.State == "对方已取消发送" && received.Transfers[0].Status == received.State, "接收登记未水合取消");
+
+        var text = new ChatRecord { PeerId = "text-only", Packet = 1, Text = "普通文本", Time = utc, State = "已收到" };
+        writer.Append(text);
+        File.WriteAllText(Path.Combine(dir, "incoming-cancellations.json"), "null");
+        var cold = new LocalStore(dir);
+        Check(cold.FindReplyTarget(text.PeerId, 1, false).Text == text.Text, "纯文本引用依赖附件取消登记");
+        Check(cold.History(text.PeerId, 5).Count == 1, "纯文本会话读取依赖附件取消登记");
+    }
+}

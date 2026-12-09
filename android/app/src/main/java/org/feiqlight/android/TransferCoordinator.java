@@ -73,44 +73,84 @@ final class TransferCoordinator {
         }
     }
 
-    void fileProgress(
+    private static final class ProgressWrite {
+        ChatService.FileProgress latest;
+        ProgressWrite(ChatService.FileProgress sample) { latest = sample; }
+    }
+    private final Map<String, ProgressWrite> progressWrites = new HashMap<>();
+
+    ChatService.FileProgress fileProgress(
             String peer, long packet, long file, boolean outgoing,
             int percent, String state, double bytesPerSecond, LanNode.Transfer task) {
         String key = ChatService.fileKey(peer, packet, file, outgoing);
-        ChatService.FileProgress previous = service.fileProgress.get(key);
+        ProgressWrite pending = progressWrites.get(key);
+        ChatService.FileProgress previous = pending == null ? service.fileProgress.get(key) : pending.latest;
         boolean transientReceive = !outgoing && !IncomingOfferCompletion.ended(state);
-        if (transientReceive && service.incomingOfferCanceled(peer, packet, file)) return;
-        if (outgoing && previous != null && "对方已校验保存".equals(previous.state)
-                && !"对方已校验保存".equals(state) && !TransferStage.replay(state)
-                && !TransferStage.REPLAY_INTERRUPTED.equals(state)) {
-            return;
-        }
-        if (!outgoing && previous != null
-                && (previous.state.equals("对方已取消发送") || previous.state.equals("已拒绝"))
-                && !state.equals(previous.state) && !state.equals("已保存")
-                && !state.startsWith("已接收") && !state.equals("本机文件已删除")) {
-            return;
-        }
-        ChatService.FileProgress next = new ChatService.FileProgress(
-                Math.max(0, Math.min(100, percent)), state, bytesPerSecond, task);
+        if (transientReceive && service.incomingOfferCanceled(peer, packet, file)) return null;
         if (outgoing && TransferStage.REPLAY_INTERRUPTED.equals(state)) {
             service.replayProgress.remove(key);
-        } else if (outgoing && TransferStage.replay(state)) {
-            service.replayProgress.put(key, next);
-        } else {
-            service.replayProgress.remove(key);
-            service.fileProgress.remove(key);
-            service.fileProgress.put(key, next);
-            if (previous == null || !previous.state.equals(state) || previous.percent / 10 != percent / 10) {
-                service.queue(() -> {
-                    if (!transientReceive || !service.incomingOfferCanceled(peer, packet, file))
-                        service.store.transfer(key, peer, packet, percent, state);
-                });
-            }
-            while (service.fileProgress.size() > 2000) {
-                service.fileProgress.remove(service.fileProgress.keySet().iterator().next());
-            }
+            notifyProgress();
+            return null;
         }
+        if (!IncomingOfferCompletion.canDisplayProgress(outgoing, previous == null ? null : previous.state, state)) return null;
+        ChatService.FileProgress next = new ChatService.FileProgress(
+                Math.max(0, Math.min(100, percent)), state, bytesPerSecond, task);
+        if (outgoing && TransferStage.replay(state)) {
+            service.replayProgress.put(key, next);
+            notifyProgress();
+            return next;
+        }
+        service.replayProgress.remove(key);
+        if (previous != null && previous.state.equals(state) && previous.percent / 10 == next.percent / 10) {
+            if (pending == null) publishProgress(key, next);
+            else pending.latest = next;
+            return next;
+        }
+        // 同一进度段内的采样合并。数据库拒绝旧状态时，只发布实际保留的记录。
+        ProgressWrite write = new ProgressWrite(next);
+        boolean redownload = !outgoing && service.receivedBefore.contains(key);
+        progressWrites.put(key, write);
+        if (!service.queue(() -> {
+            boolean accepted;
+            ChatStore.TransferState retained = null;
+            try {
+                accepted = service.store.transfer(key, peer, packet, next.percent, state, redownload);
+                if (accepted && !outgoing && "已保存".equals(state)) service.rememberReceivedBefore(key, false);
+                if (!accepted) {
+                    LanNode.Message row = service.store.findMessage(peer, packet, outgoing);
+                    if (row != null && row.files.stream().anyMatch(item -> item.id == file)) {
+                        retained = service.store.authoritativeTransfer(peer, packet, (int) file, outgoing, row.state);
+                    }
+                }
+            } catch (RuntimeException error) {
+                service.main.post(() -> progressWrites.remove(key, write));
+                throw error;
+            }
+            ChatStore.TransferState stored = retained;
+            service.main.post(() -> {
+                progressWrites.remove(key, write);
+                if (service.stopped) return;
+                if (accepted) publishProgress(key, write.latest);
+                else if (stored != null) restoreProgress(stored);
+                else publishProgress(key, null);
+            });
+        })) progressWrites.remove(key, write);
+        return next;
+    }
+
+    void restoreProgress(ChatStore.TransferState state) {
+        publishProgress(state.key, new ChatService.FileProgress(state.percent, state.state, null));
+    }
+
+    private void publishProgress(String key, ChatService.FileProgress progress) {
+        service.fileProgress.remove(key);
+        if (progress != null) service.fileProgress.put(key, progress);
+        while (service.fileProgress.size() > 2000) service.fileProgress.remove(service.fileProgress.keySet().iterator().next());
+        notifyProgress();
+        if (progress != null && "排队中".equals(progress.state)) service.drainReceives();
+    }
+
+    private void notifyProgress() {
         // 限频而非反复延后：连续的大文件进度也必须在传输途中画出来。
         if (!service.transferNotificationQueued) {
             service.transferNotificationQueued = true;
@@ -419,6 +459,17 @@ final class TransferCoordinator {
         request.task = task;
         service.activeReceives.put(key, request);
         service.diagnostics.record(Diagnostics.Event.TaskStarted);
+        Runnable complete = () -> {
+            try { finished.run(); }
+            finally {
+                service.activeReceives.remove(key, request);
+                if (!service.stopped) {
+                    service.drainReceives();
+                    service.changed();
+                    service.retryAfterTask();
+                }
+            }
+        };
         try {
             service.receiveWorker.execute(() -> {
                 try {
@@ -429,16 +480,9 @@ final class TransferCoordinator {
                     if (!task.isCancelled()) service.fail(error);
                 } finally {
                     service.main.post(() -> {
-                        try {
-                            finished.run();
-                        } finally {
-                            service.activeReceives.remove(key, request);
-                            if (!service.stopped) {
-                                service.drainReceives();
-                                service.changed();
-                                service.retryAfterTask();
-                            }
-                        }
+                        // 结束回调排在本任务已提交的进度之后，释放并发槽时卡片已经收到最终结果。
+                        if (progressWrites.containsKey(key) && service.queue(() -> service.main.post(complete))) return;
+                        complete.run();
                     });
                 }
             });
@@ -639,10 +683,16 @@ final class TransferCoordinator {
         }
     }
 
+    private Map<String, ChatService.FileProgress> progressSnapshot() {
+        Map<String, ChatService.FileProgress> snapshot = new HashMap<>(service.fileProgress);
+        snapshot.putAll(service.replayProgress);
+        return snapshot;
+    }
+
     void chatPage(
             String peer, LanNode.Message anchor, BooleanSupplier current,
             Consumer<ChatService.ChatPage> result, Consumer<String> error) {
-        Map<String, ChatService.FileProgress> before = new HashMap<>(service.fileProgress);
+        Map<String, ChatService.FileProgress> before = progressSnapshot();
         service.queue(() -> {
             if (!current.getAsBoolean()) return;
             try {
@@ -689,7 +739,7 @@ final class TransferCoordinator {
     void browseHistory(
             String peer, int category, int page, BooleanSupplier current,
             Consumer<ChatService.BrowsePage> ready, Consumer<String> error, String query) {
-        Map<String, ChatService.FileProgress> progress = new HashMap<>(service.fileProgress);
+        Map<String, ChatService.FileProgress> progress = progressSnapshot();
         service.archive.execute(() -> {
             try (ChatStore reader = new ChatStore(service)) {
                 ChatStore.HistoryPage found = reader.search(peer, query, page, null, current, category);

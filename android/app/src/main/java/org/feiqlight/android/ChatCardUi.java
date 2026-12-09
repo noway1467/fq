@@ -29,11 +29,13 @@ final class ChatCardUi {
     }
 
     ChatService.FileProgress chatProgress(LanNode.Message message, Protocol.Attachment file) {
-        ChatService.FileProgress live = a.service == null ? null
-                : a.service.progress(a.selected, message.number, file.id, message.outgoing);
-        return live != null ? live
-                : a.chatFileProgress.get(
-                        ChatService.fileKey(a.selected, message.number, file.id, message.outgoing));
+        return chatProgress(a.selected, message.number, file.id, message.outgoing);
+    }
+
+    ChatService.FileProgress chatProgress(String peer, long packet, int id, boolean outgoing) {
+        ChatService.FileProgress live = a.service == null ? null : a.service.progress(peer, packet, id, outgoing);
+        ChatService.FileProgress snapshot = a.chatFileProgress.get(ChatService.fileKey(peer, packet, id, outgoing));
+        return IncomingOfferCompletion.displayProgress(outgoing, snapshot, live);
     }
 
     boolean chatSaved(LanNode.Message message, Protocol.Attachment file) {

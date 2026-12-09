@@ -6,16 +6,21 @@ import android.database.Cursor;
 import android.database.DatabaseUtils;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
+import android.database.sqlite.SQLiteStatement;
 import org.feiqlight.android.core.LanNode;
 import org.feiqlight.android.core.Protocol;
 import org.feiqlight.android.core.SecureIdentity;
 import org.feiqlight.android.core.TransferStage;
 import java.io.IOException;
 import java.util.ArrayList;
-import java.util.List;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
-import java.util.Map;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
 
 /** 数据库只在 ChatService 的单线程队列使用，避免网络回调与界面写入乱序。 */
 final class ChatStore extends SQLiteOpenHelper {
@@ -78,12 +83,78 @@ final class ChatStore extends SQLiteOpenHelper {
         try(Cursor cursor=getReadableDatabase().rawQuery("SELECT token FROM incoming_cancellations ORDER BY id",null)){while(cursor.moveToNext())result.add(cursor.getString(0));}
         return result;
     }
+    Set<String> incomingCancellationSet() {
+        return new HashSet<>(incomingCancellations());
+    }
+    boolean hasIncomingCancellation(String peer, long packet, int fileId) {
+        String batch = peer + ":" + packet;
+        String item = batch + ":" + fileId;
+        try (Cursor cursor = getReadableDatabase().rawQuery(
+                "SELECT 1 FROM incoming_cancellations WHERE token=? OR token=? LIMIT 1",
+                new String[]{batch, item})) {
+            return cursor.moveToFirst();
+        }
+    }
+    private static int fileIdFromTaskKey(String key) {
+        int end = key.lastIndexOf('/');
+        int start = end <= 0 ? -1 : key.lastIndexOf('/', end - 1);
+        if (start < 0) return -1;
+        try { return Integer.parseInt(key.substring(start + 1, end)); }
+        catch (NumberFormatException ignored) { return -1; }
+    }
     private static void createReplies(SQLiteDatabase db){db.execSQL("ALTER TABLE messages ADD COLUMN reply_packet INTEGER DEFAULT 0");db.execSQL("ALTER TABLE messages ADD COLUMN reply_outgoing INTEGER DEFAULT 0");db.execSQL("ALTER TABLE messages ADD COLUMN reply_sender TEXT");db.execSQL("ALTER TABLE messages ADD COLUMN reply_preview TEXT");}
-    static final class TransferState {final String key,state;final int percent;TransferState(String key,int percent,String state){this.key=key;this.percent=percent;this.state=state;}}
-    void transfer(String key,String peer,long packet,int percent,String state){
-        // 文件终态属于历史，不能按缓存数量淘汰；迟到进度也不能重新登记已删除的消息。
-        getWritableDatabase().execSQL("INSERT OR REPLACE INTO transfer_states(task,peer,packet,percent,state,time) SELECT ?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM deleted_messages WHERE peer=? AND packet=? AND outgoing=?) AND NOT EXISTS (SELECT 1 FROM deleted_attachments WHERE peer || '/' || packet || '/' || file_id || '/' || CASE outgoing WHEN 1 THEN 'true' ELSE 'false' END=?)",
-            new Object[]{key,peer,packet,percent,state,System.currentTimeMillis(),peer,packet,key.endsWith("/true")?1:0,key});
+    static final class TransferState {
+        final String key, state;
+        final int percent;
+        final boolean derived;
+
+        TransferState(String key, int percent, String state) { this(key, percent, state, false); }
+        private TransferState(String key, int percent, String state, boolean derived) {
+            this.key = key;
+            this.percent = percent;
+            this.state = state;
+            this.derived = derived;
+        }
+    }
+    boolean transfer(String key, String peer, long packet, int percent, String state) {
+        return transfer(key, peer, packet, percent, state, false);
+    }
+    boolean transfer(String key, String peer, long packet, int percent, String state, boolean redownload) {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransactionNonExclusive();
+        try {
+            boolean written = writeTransfer(db, key, peer, packet, percent, state, redownload);
+            db.setTransactionSuccessful();
+            return written;
+        } finally { db.endTransaction(); }
+    }
+    private boolean writeTransfer(
+            SQLiteDatabase db, String key, String peer, long packet, int percent, String state, boolean redownload) {
+        boolean outgoing = key.endsWith("/true");
+        String prior = null;
+        try (Cursor cursor = db.rawQuery("SELECT state FROM transfer_states WHERE task=?", new String[]{key})) {
+            if (cursor.moveToFirst()) prior = cursor.getString(0);
+        }
+        if (!IncomingOfferCompletion.canTransitionTransfer(outgoing, prior, state)) return false;
+        if (!outgoing && !redownload && IncomingOfferCompletion.wasStored(prior)
+                && !IncomingOfferCompletion.wasStored(state)) return false;
+        int fileId = fileIdFromTaskKey(key);
+        if (!outgoing && !"已导入记录".equals(state) && !IncomingOfferCompletion.ended(prior)
+                && !IncomingOfferCompletion.canTransitionTransfer(false, IncomingOfferCompletion.CANCELED, state)
+                && fileId >= 0 && hasIncomingCancellation(peer, packet, fileId)) return false;
+        int dir = outgoing ? 1 : 0;
+        String sql = "INSERT OR REPLACE INTO transfer_states(task,peer,packet,percent,state,time)"
+                + " SELECT ?1,?2,?3,?4,?5,?6"
+                + " WHERE NOT EXISTS (SELECT 1 FROM deleted_messages WHERE peer=?2 AND packet=?3 AND outgoing=?7)"
+                + " AND NOT EXISTS (SELECT 1 FROM deleted_attachments"
+                + " WHERE peer=?2 AND packet=?3 AND outgoing=?7 AND file_id=?8)"
+                + " AND (?5='已导入记录' OR NOT EXISTS (SELECT 1 FROM messages"
+                + " WHERE peer=?2 AND packet=?3 AND outgoing=?7 AND state='已导入记录'))";
+        try (SQLiteStatement insert = db.compileStatement(sql)) {
+            Object[] parameters = {key, peer, packet, percent, state, System.currentTimeMillis(), dir, fileId};
+            for (int i = 0; i < parameters.length; i++) DatabaseUtils.bindObjectToProgram(insert, i + 1, parameters[i]);
+            return insert.executeInsert() != -1;
+        }
     }
     List<TransferState> transfers(){return transfers(null,0);}
     List<TransferState> transfers(String peer,int limit){
@@ -96,6 +167,88 @@ final class ChatStore extends SQLiteOpenHelper {
         try(Cursor cursor=getReadableDatabase().rawQuery("SELECT percent,state FROM transfer_states WHERE task=?",new String[]{key})){
             return cursor.moveToFirst()?restoredTransfer(key,cursor.getInt(0),cursor.getString(1)):null;
         }
+    }
+    Map<String, TransferState> transfersByKeys(Collection<String> keys) {
+        Map<String, TransferState> result = new HashMap<>();
+        if (keys == null || keys.isEmpty()) return result;
+        List<String> unique = new ArrayList<>(new HashSet<>(keys));
+        SQLiteDatabase db = getReadableDatabase();
+        for (int offset = 0; offset < unique.size(); offset += 400) {
+            int end = Math.min(unique.size(), offset + 400);
+            int count = end - offset;
+            String placeholders = String.join(",", Collections.nCopies(count, "?"));
+            String[] args = unique.subList(offset, end).toArray(new String[0]);
+            try (Cursor cursor = db.rawQuery(
+                    "SELECT task,percent,state FROM transfer_states WHERE task IN (" + placeholders + ")", args)) {
+                while (cursor.moveToNext()) {
+                    String task = cursor.getString(0);
+                    result.put(task, restoredTransfer(task, cursor.getInt(1), cursor.getString(2)));
+                }
+            }
+        }
+        return result;
+    }
+    TransferState authoritativeTransfer(
+            String peer, long packet, int fileId, boolean outgoing, String messageState) {
+        String key = ChatService.fileKey(peer, packet, fileId, outgoing);
+        TransferState saved = transfer(key);
+        boolean canceled = !outgoing && hasIncomingCancellation(peer, packet, fileId);
+        return mergeTransferState(key, outgoing, saved, canceled, messageState);
+    }
+    TransferState incomingFile(String peer, long packet, int fileId) {
+        LanNode.Message message = findMessage(peer, packet, false);
+        if (message == null || message.files.stream().noneMatch(file -> file.id == fileId)) return null;
+        TransferState state = authoritativeTransfer(peer, packet, fileId, false, message.state);
+        return state != null ? state : new TransferState(ChatService.fileKey(peer, packet, fileId, false), 0, "等待接收");
+    }
+    Map<String, TransferState> resolveMessageTransfers(String peer, List<LanNode.Message> rows) {
+        List<String> keys = new ArrayList<>();
+        boolean hasIncoming = false;
+        for (LanNode.Message message : rows) {
+            if (!message.outgoing && !message.files.isEmpty()) hasIncoming = true;
+            for (Protocol.Attachment file : message.files) {
+                keys.add(ChatService.fileKey(peer, message.number, file.id, message.outgoing));
+            }
+        }
+        if (keys.isEmpty()) return Collections.emptyMap();
+        Map<String, TransferState> stored = transfersByKeys(keys);
+        Set<String> canceled = hasIncoming ? incomingCancellationSet() : Collections.emptySet();
+        Map<String, TransferState> resolved = new HashMap<>(stored.size());
+        for (LanNode.Message message : rows) {
+            for (Protocol.Attachment file : message.files) {
+                String key = ChatService.fileKey(peer, message.number, file.id, message.outgoing);
+                boolean hit = !message.outgoing && isCanceledKey(canceled, peer, message.number, file.id);
+                TransferState state = mergeTransferState(
+                        key, message.outgoing, stored.get(key), hit, message.state);
+                if (state != null) resolved.put(key, state);
+            }
+        }
+        return resolved;
+    }
+    private static boolean isCanceledKey(Set<String> canceled, String peer, long packet, int fileId) {
+        if (canceled.isEmpty()) return false;
+        String batch = peer + ":" + packet;
+        return canceled.contains(batch) || canceled.contains(batch + ":" + fileId);
+    }
+    private static TransferState mergeTransferState(
+            String key,
+            boolean outgoing,
+            TransferState saved,
+            boolean canceled,
+            String messageState) {
+        String state;
+        if ("已导入记录".equals(messageState)) state = messageState;
+        else if (outgoing) {
+            if (!"已取消发送".equals(messageState) || saved != null && IncomingOfferCompletion.outgoingTerminal(saved.state)) {
+                return saved;
+            }
+            state = messageState;
+        } else {
+            state = IncomingOfferCompletion.resolveIncomingState(saved, canceled, messageState);
+        }
+        if (state == null) return null;
+        if (saved != null && state.equals(saved.state)) return saved;
+        return new TransferState(key, "已保存".equals(state) ? 100 : 0, state, true);
     }
     private static TransferState restoredTransfer(String key,int percent,String state){
         if(TransferStage.AWAITING_SAVE.equals(state))state="上次发送完毕，保存未确认";
@@ -299,13 +452,23 @@ final class ChatStore extends SQLiteOpenHelper {
         FileTask(String peer,LanNode.Message message,Protocol.Attachment file){this.peer=peer;this.message=message;this.file=file;}
     }
     List<FileTask> fileTasks() {
-        List<FileTask> rows=new ArrayList<>();
-        Map<String,TransferState> states=new HashMap<>();for(TransferState state:transfers())states.put(state.key,state);
-        try(Cursor cursor=getReadableDatabase().rawQuery("SELECT "+MESSAGE_COLUMNS+",peer FROM messages WHERE files<>'' ORDER BY time DESC,id DESC",null)) {
-            while(cursor.moveToNext()){
+        List<FileTask> rows = new ArrayList<>();
+        Map<String, TransferState> states = new HashMap<>();
+        for (TransferState state : transfers()) states.put(state.key, state);
+        Set<String> canceled = incomingCancellationSet();
+        String sql = "SELECT " + MESSAGE_COLUMNS + ",peer FROM messages WHERE files<>'' ORDER BY time DESC,id DESC";
+        try (Cursor cursor = getReadableDatabase().rawQuery(sql, null)) {
+            while (cursor.moveToNext()) {
                 LanNode.Message message = messageAt(cursor);
                 String peer = cursor.getString(cursor.getColumnIndexOrThrow("peer"));
-                for(Protocol.Attachment file:message.files){FileTask task=new FileTask(peer,message,file);task.savedProgress=states.get(peer+"/"+message.number+"/"+file.id+"/"+message.outgoing);rows.add(task);}
+                for (Protocol.Attachment file : message.files) {
+                    FileTask task = new FileTask(peer, message, file);
+                    String key = ChatService.fileKey(peer, message.number, file.id, message.outgoing);
+                    boolean hit = !message.outgoing && isCanceledKey(canceled, peer, message.number, file.id);
+                    task.savedProgress = mergeTransferState(
+                            key, message.outgoing, states.get(key), hit, message.state);
+                    rows.add(task);
+                }
             }
         }
         return rows;
@@ -314,6 +477,23 @@ final class ChatStore extends SQLiteOpenHelper {
         try(Cursor cursor=getReadableDatabase().rawQuery("SELECT "+MESSAGE_COLUMNS+" FROM messages WHERE peer=? AND packet=? AND outgoing=?",new String[]{peer,Long.toString(packet),outgoing?"1":"0"})) {
             return cursor.moveToFirst()?messageAt(cursor):null;
         }
+    }
+    List<LanNode.Message> selectedIncoming(String peer, List<LanNode.Message> selected) {
+        List<String> packets = new ArrayList<>();
+        for (LanNode.Message message : selected) {
+            if (!message.outgoing) packets.add(Long.toString(message.number));
+        }
+        List<LanNode.Message> result = new ArrayList<>();
+        for (int start = 0; start < packets.size(); start += 400) {
+            List<String> args = new ArrayList<>(packets.subList(start, Math.min(start + 400, packets.size())));
+            String slots = String.join(",", Collections.nCopies(args.size(), "?"));
+            args.add(peer);
+            String sql = "SELECT " + MESSAGE_COLUMNS + " FROM messages WHERE outgoing=0 AND packet IN (" + slots + ") AND peer=?";
+            try (Cursor rows = getReadableDatabase().rawQuery(sql, args.toArray(new String[0]))) {
+                while (rows.moveToNext()) result.add(messageAt(rows));
+            }
+        }
+        return result;
     }
     LanNode.Peer findPeer(String id) throws IOException {
         try(Cursor cursor=getReadableDatabase().rawQuery("SELECT endpoint,login,host,name,grp,device_id,fingerprint FROM peers WHERE id=?",new String[]{id})) {

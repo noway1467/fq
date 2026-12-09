@@ -76,9 +76,8 @@ public class ReceiveRejectionTest {
                 service.reject(peer, 901);
                 settle(service);
                 LanNode.Message stored = service.store.findMessage(peer.id(), 901, false);
-                assertEquals("已接收 1 / 2 · 已拒绝 1", stored.state);
+                assertMixedRefusal(service, peer, stored);
                 assertEquals(message.text, stored.text);
-                assertEquals(2, stored.files.size());
                 assertFalse(LanNode.partialFile(peer, 901, message.files.get(1), target).exists());
                 assertArrayEquals(new byte[]{1, 2, 3}, Files.readAllBytes(saved.toPath()));
                 assertEquals("已保存", service.progress(peer.id(), 901, 0, false).state);
@@ -92,6 +91,12 @@ public class ReceiveRejectionTest {
                 controller.destroy();
             }
         }
+    }
+    static void assertMixedRefusal(ChatService service, LanNode.Peer peer, LanNode.Message message) {
+        assertEquals(2, message.files.size());
+        assertEquals("已接收 1 / 2 · 已拒绝 1", message.state);
+        String key = ChatService.fileKey(peer.id(), message.number, message.files.get(1).id, false);
+        assertEquals("已拒绝", service.store.transfer(key).state);
     }
     private static void settle(ChatService service) throws Exception {
         for (int i = 0; i < 4; i++) {
@@ -259,6 +264,165 @@ public class ReceiveRejectionTest {
             waitFor(service, () -> service.activeReceives.isEmpty() && !part.exists());
             assertTrue(service.waiting.isEmpty());
             assertEquals("对方已取消发送", service.store.findMessage(peer.id(), message.number, false).state);
+        } finally {
+            release.countDown();
+            controller.destroy();
+        }
+    }
+
+    @Test public void authoritativeReadExitSurvivesCacheEvictionAndGuardsTerminalStates() throws Exception {
+        ServiceController<ChatService> controller = Robolectric.buildService(ChatService.class).create();
+        ChatService service = controller.get();
+        CountDownLatch started = new CountDownLatch(1), release = new CountDownLatch(1);
+        try {
+            settle(service);
+            service.getSharedPreferences("settings", 0).edit().putInt("concurrent_receive_limit", 1).commit();
+            LanNode.Peer peer = new LanNode.Peer(LanNode.endpoint("127.0.0.1:" + TestPorts.chat()), "auth", "test", "对端", "");
+            LanNode.Message refusedMsg = new LanNode.Message();
+            refusedMsg.number = 930;
+            refusedMsg.state = "已收到";
+            refusedMsg.text = "";
+            refusedMsg.files.add(new Protocol.Attachment(0, "refused.bin", 16, 1));
+            refusedMsg.files.add(new Protocol.Attachment(1, "canceled.bin", 16, 1));
+            LanNode.Message savedMsg = new LanNode.Message();
+            savedMsg.number = 931;
+            savedMsg.state = "已收到";
+            savedMsg.text = "";
+            savedMsg.files.add(new Protocol.Attachment(0, "saved.bin", 16, 1));
+            LanNode.Message busyMsg = new LanNode.Message();
+            busyMsg.number = 932;
+            busyMsg.state = "已收到";
+            busyMsg.text = "";
+            busyMsg.files.add(new Protocol.Attachment(0, "busy.bin", 16, 1));
+            LanNode.Message outMsg = new LanNode.Message();
+            outMsg.number = 933;
+            outMsg.outgoing = true;
+            outMsg.state = "已送达";
+            outMsg.text = "";
+            outMsg.files.add(new Protocol.Attachment(0, "sent.bin", 16, 1));
+            service.io.submit(() -> {
+                service.store.message(peer, refusedMsg, false, true);
+                service.store.message(peer, savedMsg, false, true);
+                service.store.message(peer, busyMsg, false, true);
+                service.store.message(peer, outMsg, false, true);
+                service.store.transfer(ChatService.fileKey(peer.id(), 930, 0, false), peer.id(), 930, 0, "已拒绝");
+                service.store.incomingCancellation(peer.id() + ":930:1");
+                service.store.transfer(ChatService.fileKey(peer.id(), 931, 0, false), peer.id(), 931, 100, "已保存");
+                service.store.transfer(ChatService.fileKey(peer.id(), 933, 0, true), peer.id(), 933, 100, "对方已校验保存");
+            }).get();
+            // 模拟 2000 条内存缓存淘汰：主线程缓存全空，仅剩数据库权威状态。
+            service.fileProgress.clear();
+            service.replayProgress.clear();
+            String refusedKey = ChatService.fileKey(peer.id(), 930, 0, false);
+            String canceledKey = ChatService.fileKey(peer.id(), 930, 1, false);
+            String savedKey = ChatService.fileKey(peer.id(), 931, 0, false);
+            String outKey = ChatService.fileKey(peer.id(), 933, 0, true);
+
+            // 1. 数据库写入守卫：缓存淘汰后迟到状态不能倒退已拒绝、已取消、已保存或对方已校验保存终态。
+            service.io.submit(() -> {
+                service.store.transfer(refusedKey, peer.id(), 930, 40, "接收中 · 点击取消");
+                service.store.transfer(canceledKey, peer.id(), 930, 20, "排队中");
+                service.store.transfer(savedKey, peer.id(), 931, 0, "已暂停");
+                service.store.transfer(savedKey, peer.id(), 931, 0, "已取消 · 点击重试");
+                service.store.transfer(outKey, peer.id(), 933, 30, "发送中");
+            }).get();
+            assertEquals("已拒绝", service.store.transfer(refusedKey).state);
+            assertNull(service.store.transfer(canceledKey));
+            assertEquals("已保存", service.store.transfer(savedKey).state);
+            assertEquals("对方已校验保存", service.store.transfer(outKey).state);
+            service.fileProgress(peer.id(), 933, 0, true, 30, "发送中", null);
+            settle(service);
+            assertEquals("对方已校验保存", service.progress(peer.id(), 933, 0, true).state);
+
+            String busyKey = ChatService.fileKey(peer.id(), 932, 0, false);
+            service.io.submit(() -> service.store.getWritableDatabase().execSQL(
+                    "CREATE TRIGGER deny_progress BEFORE INSERT ON transfer_states WHEN NEW.packet=932 "
+                            + "BEGIN SELECT RAISE(ABORT,'写入失败'); END")).get();
+            service.fileProgress(peer.id(), 932, 0, false, 0, "已暂停", null);
+            settle(service);
+            assertNull(service.progress(peer.id(), 932, 0, false));
+            assertNull(service.store.transfer(busyKey));
+            service.io.submit(() -> service.store.getWritableDatabase().execSQL("DROP TRIGGER deny_progress")).get();
+            service.fileProgress(peer.id(), 932, 0, false, 0, "已暂停", null);
+            settle(service);
+            assertEquals("已暂停", service.store.transfer(busyKey).state);
+
+            // 2. 正向允许：外部删文件后重新接收已保存项（已保存 -> 排队中 -> 本机文件已删除）不受误拦。
+            service.io.submit(() -> {
+                assertFalse(service.store.transfer(savedKey, peer.id(), 931, 0, "排队中"));
+                assertTrue(service.store.transfer(savedKey, peer.id(), 931, 0, "排队中", true));
+                service.store.transfer(savedKey, peer.id(), 931, 0, "本机文件已删除");
+            }).get();
+            assertEquals("本机文件已删除", service.store.transfer(savedKey).state);
+
+            // 3. 缓存淘汰后调用 cancelFile / pauseFile 不能覆写已拒绝、已取消或已删除终态。
+            service.cancelFile(peer.id(), 930, 0);
+            service.pauseFile(peer.id(), 930, 0);
+            service.cancelFile(peer.id(), 930, 1);
+            service.pauseFile(peer.id(), 931, 0);
+            service.cancelFile(peer.id(), 931, 0);
+            settle(service);
+            assertEquals("已拒绝", service.store.transfer(refusedKey).state);
+            assertNull(service.store.transfer(canceledKey));
+            assertEquals("本机文件已删除", service.store.transfer(savedKey).state);
+
+            // 4. 并发接收槽满且缓存淘汰时，尝试接收已拒绝项会被撤出 waiting 并还原权威终态。
+            ChatService.ReceiveRequest blocker = new ChatService.ReceiveRequest(peer, 932, busyMsg.files.get(0));
+            File blockerTarget = service.receivedFile(peer, 932, blocker.file);
+            service.receiveJob(blocker, task -> {
+                started.countDown();
+                assertTrue(release.await(10, TimeUnit.SECONDS));
+            }, () -> service.receives.finishReceive(blocker, blockerTarget));
+            assertTrue(started.await(2, TimeUnit.SECONDS));
+            service.fileProgress.clear();
+            service.receive(peer, 930, refusedMsg.files.get(0));
+            service.receive(peer, 930, refusedMsg.files.get(0));
+            settle(service);
+            assertTrue("已拒绝附件未被撤出等待队列", service.waiting.isEmpty());
+            assertEquals("已拒绝", service.store.transfer(refusedKey).state);
+            assertEquals("已拒绝", service.progress(peer.id(), 930, 0, false).state);
+            service.receive(peer, 931, savedMsg.files.get(0));
+            settle(service);
+            assertTrue(service.receivedBefore.contains(savedKey));
+            service.cancelFile(peer.id(), 931, 0);
+            settle(service);
+            assertEquals("本机文件已删除", service.store.transfer(savedKey).state);
+            assertFalse(service.receivedBefore.contains(savedKey));
+            release.countDown();
+            waitFor(service, () -> service.activeReceives.isEmpty());
+
+            // 5. fileTasks 与 ChatPageResolver 通过单一读出口融合 transfer_states、incoming_cancellations 与 replayProgress。
+            java.util.List<ChatStore.FileTask> tasks = service.io.submit(() -> service.store.fileTasks()).get();
+            ChatStore.FileTask canceledTask = tasks.stream()
+                    .filter(item -> item.message.number == 930 && item.file.id == 1)
+                    .findFirst().orElseThrow(AssertionError::new);
+            assertNotNull(canceledTask.savedProgress);
+            assertEquals("对方已取消发送", canceledTask.savedProgress.state);
+
+            service.fileProgress.clear();
+            service.fileProgress(peer.id(), 933, 0, true, 55, "重新发送中", 1024, null);
+            java.util.concurrent.atomic.AtomicReference<ChatService.ChatPage> resolved =
+                    new java.util.concurrent.atomic.AtomicReference<>();
+            service.chatPage(peer.id(), null, () -> true, resolved::set, err -> { throw new AssertionError(err); });
+            waitFor(service, () -> resolved.get() != null);
+            assertEquals("已拒绝", resolved.get().progress.get(refusedKey).state);
+            assertEquals("对方已取消发送", resolved.get().progress.get(canceledKey).state);
+            assertEquals("重新发送中", resolved.get().progress.get(outKey).state);
+            service.fileProgress(peer.id(), 933, 0, true, 55,
+                    org.feiqlight.android.core.TransferStage.REPLAY_INTERRUPTED, null);
+            MainActivity activity = Robolectric.buildActivity(MainActivity.class).get();
+            activity.selected = peer.id();
+            activity.service = service;
+            activity.chatFileProgress.putAll(resolved.get().progress);
+            assertEquals("对方已校验保存", activity.cardUi.chatProgress(outMsg, outMsg.files.get(0)).state);
+
+            // 单项取消先于邀请落盘，重启时只有取消键。随后整批拒收仍须保留两种逐项结果。
+            service.reject(peer, 930);
+            settle(service);
+            LanNode.Message mixed = service.store.findMessage(peer.id(), 930, false);
+            assertEquals(2, mixed.files.size());
+            assertEquals("已接收 0 / 2 · 已拒绝 1 · 对方已取消发送 1", mixed.state);
+            assertEquals("对方已取消发送", service.store.transfer(canceledKey).state);
         } finally {
             release.countDown();
             controller.destroy();

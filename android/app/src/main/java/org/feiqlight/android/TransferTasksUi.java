@@ -270,9 +270,9 @@ final class TransferTasksUi {
     ChatService.FileProgress taskProgress(ChatStore.FileTask item) {
         ChatService.FileProgress live = a.service == null ? null
                 : a.service.progress(item.peer, item.message.number, item.file.id, item.message.outgoing);
-        if (live != null) return live;
         ChatStore.TransferState saved = item.savedProgress;
-        return saved == null ? null : new ChatService.FileProgress(saved.percent, saved.state, null);
+        ChatService.FileProgress snapshot = saved == null ? null : new ChatService.FileProgress(saved.percent, saved.state, null);
+        return IncomingOfferCompletion.displayProgress(item.message.outgoing, snapshot, live);
     }
 
     String taskState(ChatStore.FileTask item) {

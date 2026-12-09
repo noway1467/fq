@@ -55,6 +55,7 @@ public final class ChatService extends Service {
         final Protocol.Attachment file;
         volatile boolean offerCanceled, rejected, rejectWholeOffer, connectionInterrupted, cancelRequested;
         boolean autoRetry;
+        ReceiveScheduler.Admission admission = ReceiveScheduler.Admission.AUTOMATIC;
         Runnable afterReject;
         volatile LanNode.Transfer task;
         ReceiveRequest(LanNode.Peer peer, long packet, Protocol.Attachment file) {
@@ -377,10 +378,10 @@ public final class ChatService extends Service {
         FileProgress replay = replayProgress.get(key);
         return replay != null ? replay : fileProgress.get(key);
     }
-    void fileProgress(
+    FileProgress fileProgress(
             String peer, long packet, long file, boolean outgoing,
             int percent, String state, LanNode.Transfer task) {
-        transfers.fileProgress(peer, packet, file, outgoing, percent, state, 0, task);
+        return transfers.fileProgress(peer, packet, file, outgoing, percent, state, 0, task);
     }
     void fileProgress(
             String peer, long packet, long file, boolean outgoing,

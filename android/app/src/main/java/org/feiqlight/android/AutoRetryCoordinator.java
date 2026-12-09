@@ -293,6 +293,7 @@ final class AutoRetryCoordinator {
         ChatService.ReceiveRequest request = new ChatService.ReceiveRequest(
                 peer, task.message.number, task.file);
         request.autoRetry = true;
+        request.admission = ReceiveScheduler.Admission.READY;
         service.waiting.put(target.getName(), request);
         int percent = progress != null
                 ? progress.percent
@@ -346,8 +347,11 @@ final class AutoRetryCoordinator {
             boolean trusted,
             BooleanSupplier valid,
             Consumer<Boolean> done) {
+        Map<String, ChatStore.TransferState> savedStates = record.files.isEmpty()
+                ? Collections.emptyMap()
+                : service.store.resolveMessageTransfers(peer.id(), Collections.singletonList(record));
         for (Protocol.Attachment file : record.files) {
-            ChatStore.TransferState saved = service.store.transfer(
+            ChatStore.TransferState saved = savedStates.get(
                     ChatService.fileKey(peer.id(), record.number, file.id, true));
             if (saved != null && ("已取消发送".equals(saved.state) || "对方已拒绝".equals(saved.state))) {
                 record.canceledFileIds.add(file.id);

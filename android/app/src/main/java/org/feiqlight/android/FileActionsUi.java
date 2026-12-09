@@ -408,9 +408,7 @@ final class FileActionsUi {
     }
 
     private String receiveAction(LanNode.Peer peer, long packet, Protocol.Attachment file) {
-        ChatService.FileProgress progress = a.service.progress(peer.id(), packet, file.id, false);
-        String key = ChatService.fileKey(peer.id(), packet, file.id, false);
-        if (progress == null) progress = a.chatFileProgress.get(key);
+        ChatService.FileProgress progress = a.cardUi.chatProgress(peer.id(), packet, file.id, false);
         String state = progress == null ? "" : progress.state;
         if (state.equals("已拒绝")
                 || state.equals("对方已取消发送")
@@ -467,10 +465,7 @@ final class FileActionsUi {
                     });
                 }
             } else {
-                ChatService.FileProgress state = a.service.progress(peer.id(), packet, file.id, false);
-                if (state == null) {
-                    state = a.chatFileProgress.get(ChatService.fileKey(peer.id(), packet, file.id, false));
-                }
+                ChatService.FileProgress state = a.cardUi.chatProgress(peer.id(), packet, file.id, false);
                 options.addView(a.text(state == null ? "文件邀请已结束" : state.state, 14, a.MUTED));
             }
             fileAction(options, dialog, "复制文件名", () -> copyText("文件名", file.name));

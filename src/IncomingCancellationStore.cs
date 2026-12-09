@@ -44,6 +44,8 @@ namespace FeiqLight
                 SecureIdentity.AtomicBytes(path, Encoding.UTF8.GetBytes(json.Serialize(keys)));
                 cancellationOrder = (string[])keys.Clone();
                 cancellationKeys = new HashSet<string>(keys, StringComparer.Ordinal);
+                replyRevision++;
+                replyTargets.Clear();
             }
         }
 

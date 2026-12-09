@@ -191,6 +191,7 @@ namespace FeiqLight
                         return current;
                     }
                     if (found == null || found.Deleted) return null;
+                    HydrateRecord(found);
                     CacheReply(found);
                     return replyTargets[peerId][key];
                 }
@@ -613,7 +614,7 @@ namespace FeiqLight
                 string path = HistoryPath(peerId);
                 if (!File.Exists(path)) return;
                 // 清空消息仍保留接收文件登记，换目录或重启后也能从设置清理。
-                var received = ReadReceivedHistory(path)
+                var received = ReadReceivedHistory(path, false)
                     .Where(r => keys == null || keys.Contains(RecordKey(r)));
                 foreach (ChatRecord record in received) RegisterReceivedFiles(record);
                 // 历史文件名含 64 位摘要；追加临时后缀会让原本可用的资料目录超过 Windows 路径上限。

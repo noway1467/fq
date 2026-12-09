@@ -4,9 +4,12 @@ import android.database.sqlite.SQLiteDatabase;
 import java.io.File;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import org.feiqlight.android.core.LanNode;
 import org.feiqlight.android.core.Protocol;
+import org.feiqlight.android.core.TransferStage;
 
 /** 在 ChatService 的串行 IO 队列里确定每项终态。事务结束后才能清断点、更新接收线程和界面。 */
 final class IncomingOfferCompletion {
@@ -21,18 +24,72 @@ final class IncomingOfferCompletion {
         return ChatService.wasStored(state) || CANCELED.equals(state) || REFUSED.equals(state);
     }
 
+    static boolean blockedReceive(String state) {
+        return REFUSED.equals(state) || CANCELED.equals(state) || "已导入记录".equals(state);
+    }
+
+    static boolean outgoingTerminal(String state) {
+        return "对方已校验保存".equals(state) || "已取消发送".equals(state) || "对方已拒绝".equals(state);
+    }
+
+    /** 统一判定内存与数据库的传输状态能否从 prior 迁移到 next，防止缓存淘汰后终态倒退。 */
+    static boolean canTransitionTransfer(boolean outgoing, String prior, String next) {
+        if (prior == null || prior.equals(next)) return true;
+        if ("已导入记录".equals(prior)) return false;
+        if (outgoing) return !outgoingTerminal(prior);
+        if (CANCELED.equals(prior) || REFUSED.equals(prior)) {
+            return "已保存".equals(next) || next.startsWith("已接收") || "本机文件已删除".equals(next);
+        }
+        if (wasStored(prior)) {
+            return wasStored(next) || "排队中".equals(next) || next.startsWith("连接中");
+        }
+        return true;
+    }
+
+    static boolean canDisplayProgress(boolean outgoing, String prior, String next) {
+        if (outgoing && TransferStage.replay(next)) {
+            return prior == null || "对方已校验保存".equals(prior) || TransferStage.replay(prior);
+        }
+        return canTransitionTransfer(outgoing, prior, next);
+    }
+
+    static ChatService.FileProgress displayProgress(
+            boolean outgoing, ChatService.FileProgress snapshot, ChatService.FileProgress live) {
+        if (live != null && live.live && !outgoing && snapshot != null && wasStored(snapshot.state)
+                && !blockedReceive(live.state)) return live;
+        if (live != null && (snapshot == null || canDisplayProgress(outgoing, snapshot.state, live.state))) return live;
+        // 核心只在已有校验保存回执时发 replay；该叠加退出后恢复回执结果。
+        if (outgoing && snapshot != null && TransferStage.replay(snapshot.state)) {
+            return new ChatService.FileProgress(100, "对方已校验保存", null);
+        }
+        return snapshot;
+    }
+
+    /** 合并逐项持久态、入站取消标记与消息级终态，返回入站附件的权威状态。 */
+    static String resolveIncomingState(ChatStore.TransferState saved, boolean canceled, String messageState) {
+        if (saved != null && (ended(saved.state) || "已导入记录".equals(saved.state))) return saved.state;
+        if (canceled) return CANCELED;
+        if (CANCELED.equals(messageState) || REFUSED.equals(messageState)) return messageState;
+        return saved != null ? saved.state : wasStored(messageState) ? messageState : null;
+    }
+
     static Runnable commit(ChatService service, LanNode.Peer peer, long packet, String state,
                            ChatService.ReceiveRequest exiting, Integer fileId, String cancellationKey) {
         LanNode.Message message = service.store.findMessage(peer.id(), packet, false);
         List<Runnable> writes = new ArrayList<>(), after = new ArrayList<>();
-        if (message != null && !message.files.isEmpty()) {
+        boolean imported = message != null && "已导入记录".equals(message.state);
+        if (imported && cancellationKey == null) return null;
+        if (message != null && !imported && !message.files.isEmpty()) {
+            Map<String, ChatStore.TransferState> states = service.store.resolveMessageTransfers(
+                    peer.id(), Collections.singletonList(message));
             int saved = 0, deleted = 0, refused = 0, canceled = 0;
             boolean active = false, restored = false, newlyEnded = false;
             for (Protocol.Attachment file : message.files) {
                 String key = ChatService.fileKey(peer.id(), packet, file.id, false);
                 File target = service.receivedFile(peer, packet, file);
-                ChatStore.TransferState previous = service.store.transfer(key);
+                ChatStore.TransferState previous = states.get(key);
                 String prior = previous == null ? null : previous.state;
+                boolean derived = previous != null && previous.derived;
                 boolean selected = fileId == null || file.id == fileId;
                 boolean receiving = service.activeReceives.containsKey(key) || exiting != null && exiting.file.id == file.id;
                 active |= receiving;
@@ -43,7 +100,7 @@ final class IncomingOfferCompletion {
                 } else if (service.receivedBefore.contains(key)) {
                     next = "本机文件已删除";
                     restored |= selected && !ChatService.wasStored(prior);
-                } else if (!ended(prior) && ChatService.wasStored(message.state)) {
+                } else if ((!ended(prior) || derived && wasStored(prior)) && wasStored(message.state)) {
                     next = "本机文件已删除";
                 } else if (selected && !ended(prior)) {
                     next = state;
@@ -53,18 +110,23 @@ final class IncomingOfferCompletion {
                 else if (ChatService.wasStored(next)) saved++;
                 else if (REFUSED.equals(next)) refused++;
                 else if (CANCELED.equals(next)) canceled++;
-                if (!selected) continue;
-                if (!receiving && (state.equals(next) || service.receivedBefore.contains(key))) {
+                if (!selected && !derived) continue;
+                if (selected && derived && state.equals(next)) newlyEnded = true;
+                if (selected && !receiving && (state.equals(next) || service.receivedBefore.contains(key))) {
                     after.add(() -> {
                         try { LanNode.discardPartial(peer, packet, file, target); }
                         catch (IOException error) { service.showError(state + "；断点清理未完成：" + error.getMessage()); }
                         service.rememberReceivedBefore(key, false);
                     });
                 }
-                if (!next.equals(prior)) {
+                if (derived || !next.equals(prior)) {
                     String outcome = next;
                     int percent = "已保存".equals(outcome) ? 100 : 0;
-                    writes.add(() -> service.store.transfer(key, peer.id(), packet, percent, outcome));
+                    writes.add(() -> {
+                        if (!service.store.transfer(key, peer.id(), packet, percent, outcome)) {
+                            throw new IllegalStateException("附件终态已变更，未提交整批结果");
+                        }
+                    });
                     after.add(() -> service.main.post(() -> {
                         if (!service.stopped) service.fileProgress(peer.id(), packet, file.id, false, percent, outcome, null);
                     }));

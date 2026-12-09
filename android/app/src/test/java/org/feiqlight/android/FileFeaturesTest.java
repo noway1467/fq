@@ -559,16 +559,18 @@ public final class FileFeaturesTest {
             assertFalse(external.exists());
             storage.settings().edit().putBoolean(ReceivedStorage.AUTO,false).apply();
             LanNode.Message partial=sender.sendMessage(sender.peers().get(0),"部分接收后拒绝剩余",Arrays.asList(one,empty));
-            waitFor(service,()->((Map<?,?>)uncheckedField(service,"waiting")).size()==2);
+            waitFor(service, () -> service.waiting.size() == 2);
             service.receive(remote,partial.number,partial.files.get(0));File kept=service.receivedFile(remote,partial.number,partial.files.get(0));waitFor(service,()->storage.exists(kept)&&!service.busy());
             service.reject(remote,partial.number); settle(service);
-            LanNode.Message record=((ChatStore)field(service,"store")).history(remote.id()).stream().filter(m->m.number==partial.number).findFirst().get();
-            assertEquals(1,record.files.size());assertTrue(storage.exists(kept));assertFalse(kept.isFile());assertTrue(((Map<?,?>)field(service,"waiting")).isEmpty());
+            LanNode.Message record = service.store.findMessage(remote.id(), partial.number, false);
+            ReceiveRejectionTest.assertMixedRefusal(service, remote, record);
+            assertTrue("已接收项仍在文档目录", storage.exists(kept) && !kept.isFile());
+            assertTrue(service.waiting.isEmpty());
             LanNode.Message failed=new LanNode.Message();failed.number=98765;failed.time=System.currentTimeMillis();failed.outgoing=true;failed.text="失败重发测试";failed.state="未确认送达，请检查网络后重发";
-            ((ExecutorService)field(service,"io")).submit(()->((ChatStore)uncheckedField(service,"store")).message(remote,failed,false,true)).get(5,TimeUnit.SECONDS);
+            service.io.submit(() -> service.store.message(remote, failed, false, true)).get(5, TimeUnit.SECONDS);
             java.util.List<Boolean> outcomes=new ArrayList<>();service.retryMessage(remote,failed,outcomes::add);waitFor(service,()->outcomes.size()==1);assertTrue(outcomes.get(0));
             service.retryMessage(remote,failed,outcomes::add);waitFor(service,()->outcomes.size()==2);assertFalse(outcomes.get(1));
-            waitFor(service,()->((ChatStore)uncheckedField(service,"store")).history(remote.id()).stream().anyMatch(m->m.number==98765&&m.state.equals("已送达")));
+            waitFor(service, () -> "已送达".equals(service.store.findMessage(remote.id(), failed.number, true).state));
             assertEquals(1,((ChatStore)field(service,"store")).history(remote.id()).stream().filter(m->m.text.equals(failed.text)).count());
         } finally { controller.destroy(); }
     }

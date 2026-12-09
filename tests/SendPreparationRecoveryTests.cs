@@ -10,7 +10,7 @@ using System.Threading;
 using System.Windows.Forms;
 using FeiqLight;
 
-internal static class SendPreparationRecoveryTests
+internal static partial class SendPreparationRecoveryTests
 {
     private static string output;
     private static readonly ConcurrentQueue<Exception> uiErrors = new ConcurrentQueue<Exception>();
@@ -749,6 +749,7 @@ internal static class SendPreparationRecoveryTests
         Application.EnableVisualStyles();
         run("接收历史保存失败不确认、解除占用后原号只保存一次", () => IncomingCommit(args[0]));
         run("附件取消回执等待保存，冷启动重投保留同批文件", () => IncomingCancellationCommit(args[0]));
+        run("单一读出口统一历史、附件、归档、接收登记与引用水合", () => UnifiedStoreHydration(args[0]));
         run("工具回连额度满时立即唤醒并归还票据", () => ReverseAtCapacity(args[0]));
         run("普通文本断网、转发、引用、取消、重启原号与顺序", () => TextRecovery(args[0]));
         run("普通文本关开关与撤信再配对停止", () => TextStops(args[0]));

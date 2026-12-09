@@ -125,19 +125,18 @@ final class ReceivedFilesManager {
         });
     }
 
-    // 首次收到的邀请可能还没有逐附件进度行。重启会清空 waiting，删除前要从数据库核对。
+    // 首次收到的邀请可能还没有逐附件进度行。重启会清空 waiting，删除前统一经数据库权威出口核对。
     private boolean hasWaitingInvitation(String peer, List<LanNode.Message> incoming) {
+        if (incoming.isEmpty()) return false;
+        Map<String, ChatStore.TransferState> states = service.store.resolveMessageTransfers(peer, incoming);
         for (LanNode.Message message : incoming) {
-            if (ChatService.wasStored(message.state)
-                    || "已拒绝".equals(message.state)
-                    || "对方已取消发送".equals(message.state)) {
+            if (IncomingOfferCompletion.ended(message.state) || "已导入记录".equals(message.state)) {
                 continue;
             }
             for (Protocol.Attachment file : message.files) {
                 if (!SecureIdentity.validFingerprint(file.sha256)) continue;
-                if (service.incomingOfferCanceled(peer, message.number, file.id)) continue;
                 String key = ChatService.fileKey(peer, message.number, file.id, false);
-                ChatStore.TransferState saved = service.store.transfer(key);
+                ChatStore.TransferState saved = states.get(key);
                 if (saved != null && !saved.state.startsWith("待接收") && !saved.state.equals("等待接收")) {
                     continue;
                 }
@@ -167,14 +166,17 @@ final class ReceivedFilesManager {
         if (!message.outgoing) {
             String key = ChatService.fileKey(peer.id(), message.number, fileId, false);
             service.queue(() -> {
-                ChatStore.TransferState saved = service.store.transfer(key);
-                boolean ended = IncomingOfferCompletion.ended(saved == null ? message.state : saved.state);
+                LanNode.Message latest = service.store.findMessage(peer.id(), message.number, false);
+                ChatStore.TransferState auth = service.store.authoritativeTransfer(
+                        peer.id(), message.number, fileId, false,
+                        latest == null ? message.state : latest.state);
+                boolean ended = auth != null
+                        && (IncomingOfferCompletion.ended(auth.state) || "已导入记录".equals(auth.state));
                 service.main.post(() -> {
                     if (service.stopped) return;
                     ChatService.FileProgress live = service.progress(peer.id(), message.number, fileId, false);
                     if (!service.activeReceives.containsKey(key) && (ended
-                            || live != null && IncomingOfferCompletion.ended(live.state)
-                            || service.incomingOfferCanceled(peer.id(), message.number, fileId))) {
+                            || live != null && IncomingOfferCompletion.ended(live.state))) {
                         service.waiting.values().removeIf(r -> r.peer.id().equals(peer.id())
                                 && r.packet == message.number && r.file.id == fileId);
                         service.queue(remove);
@@ -186,11 +188,10 @@ final class ReceivedFilesManager {
         service.queue(() -> {
             try {
                 LanNode current = service.node;
-                String key = ChatService.fileKey(peer.id(), message.number, fileId, true);
-                ChatStore.TransferState progress = service.store.transfer(key);
+                ChatStore.TransferState progress = service.store.authoritativeTransfer(
+                        peer.id(), message.number, fileId, true, message.state);
                 if (current == null
-                        && (progress == null
-                            || !Arrays.asList("对方已校验保存", "已取消发送", "对方已拒绝").contains(progress.state))) {
+                        && (progress == null || !IncomingOfferCompletion.outgoingTerminal(progress.state))) {
                     throw new IOException("请先连接，再停止此附件的发送并删除记录");
                 }
                 if (current != null) {
@@ -210,15 +211,12 @@ final class ReceivedFilesManager {
                         .anyMatch(r -> !message.outgoing && r.peer.id().equals(peer) && r.packet == message.number)
                 || (message.outgoing && current != null && current.hasActiveOutgoingTransfer(peer, message.number))
                 || message.files.stream().anyMatch(file -> {
-                    ChatService.FileProgress progress = service.progress(
-                            peer, message.number, file.id, message.outgoing);
-                    if (progress == null || !progress.live || !TransferStage.active(progress.state)) {
-                        return false;
+                    if (!message.outgoing) {
+                        return service.activeReceives.containsKey(ChatService.fileKey(peer, message.number, file.id, false));
                     }
-                    return message.outgoing
-                            ? service.offering(peer, message.number, file.id)
-                            : service.activeReceives.containsKey(
-                                    ChatService.fileKey(peer, message.number, file.id, false));
+                    ChatService.FileProgress progress = service.progress(peer, message.number, file.id, true);
+                    return progress != null && progress.live && TransferStage.active(progress.state)
+                            && service.offering(peer, message.number, file.id);
                 }));
         if (pending) {
             service.showError("请先完成、拒绝或取消选中消息的文件任务，再删除记录");
@@ -229,13 +227,7 @@ final class ReceivedFilesManager {
         service.queue(() -> {
             try {
                 LanNode active = service.node;
-                List<LanNode.Message> incoming = new ArrayList<>();
-                for (LanNode.Message message : selected) {
-                    if (!message.outgoing) {
-                        LanNode.Message stored = service.store.findMessage(peer, message.number, false);
-                        if (stored != null) incoming.add(stored);
-                    }
-                }
+                List<LanNode.Message> incoming = service.store.selectedIncoming(peer, selected);
                 boolean hasActiveOutgoing = selected.stream().anyMatch(message ->
                         message.outgoing && active != null && active.hasActiveOutgoingTransfer(peer, message.number));
                 if (hasWaitingInvitation(peer, incoming) || hasActiveOutgoing) {
@@ -457,6 +449,7 @@ final class ReceivedFilesManager {
 
     private boolean reserveDeletion(File local) {
         ChatService.ReceiveRequest pending = service.waiting.get(local.getName());
+        if (pending != null && pending.admission != ReceiveScheduler.Admission.AUTOMATIC) return false;
         ChatService.FileProgress progress = pending == null
                 ? null
                 : service.progress(pending.peer.id(), pending.packet, pending.file.id, false);
@@ -525,14 +518,10 @@ final class ReceivedFilesManager {
             ChatService.BatchFileDeleteResult result = null;
             try {
                 if (service.stopped || service.disconnecting) return;
-                List<LanNode.Message> storedMessages = new ArrayList<>();
+                List<LanNode.Message> storedMessages = service.store.selectedIncoming(peer, selected);
                 Set<String> storedTransfers = new HashSet<>();
-                // 删除与历史更新在同一 I/O 队列，接收仍在 transferWorker 独立运行。
-                for (LanNode.Message message : selected) {
-                    LanNode.Message stored = service.store.findMessage(peer, message.number, false);
-                    if (stored != null) storedMessages.add(stored);
-                }
-                for (ChatStore.TransferState stored : service.store.transfers(peer, 0)) {
+                for (ChatStore.TransferState stored :
+                        service.store.resolveMessageTransfers(peer, storedMessages).values()) {
                     if (ChatService.wasStored(stored.state)) storedTransfers.add(stored.key);
                 }
                 Set<String> seen = new HashSet<>();

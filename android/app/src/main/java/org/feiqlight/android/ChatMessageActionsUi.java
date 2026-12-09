@@ -312,7 +312,7 @@ final class ChatMessageActionsUi {
         if (!message.outgoing && source != null && a.service != null && message.files.stream().anyMatch(file -> {
             if (fileId != null && file.id != fileId) return false;
             String key = ChatService.fileKey(source.id(), message.number, file.id, false);
-            ChatService.FileProgress progress = a.service.progress(source.id(), message.number, file.id, false);
+            ChatService.FileProgress progress = a.cardUi.chatProgress(source.id(), message.number, file.id, false);
             String state = progress == null ? message.state : progress.state;
             return a.chatFiles.get(key) == null
                     && !Arrays.asList("已保存", "本机文件已删除", "已拒绝", "对方已取消发送", "已导入记录").contains(state);

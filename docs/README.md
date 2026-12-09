@@ -23,6 +23,8 @@
 
 ## 源码定位
 
+Windows 历史、归档和引用的共同读取规则由 `LocalStore.HydrateRecord` 维护，覆盖五个入口的用例在 [SendPreparationRecoveryTests.History.cs](../tests/SendPreparationRecoveryTests.History.cs)。Android 聊天、传输任务和重试从 `ChatStore` 读取逐项终态，临时重发进度由 `TransferCoordinator` 管理。
+
 Windows 的取消标记由 [IncomingCancellationStore.cs](../src/IncomingCancellationStore.cs) 保存。Android 的附件终态与消息汇总由 [IncomingOfferCompletion.java](../android/app/src/main/java/org/feiqlight/android/IncomingOfferCompletion.java) 事务提交，[ReceiveScheduler.java](../android/app/src/main/java/org/feiqlight/android/ReceiveScheduler.java) 接管提交后的在途任务。Android 待确认通知的数据和退避投递逻辑位于 [LanReleaseQueue.java](../android/app/src/main/java/org/feiqlight/android/core/LanReleaseQueue.java)。
 
 接收消息的提交与显示见 Windows [MainForm.Messages.cs](../src/MainForm.Messages.cs) 和 Android [LanIncoming.java](../android/app/src/main/java/org/feiqlight/android/core/LanIncoming.java)。Android 的系统文档选择入口共用 [DocumentPicker.java](../android/app/src/main/java/org/feiqlight/android/DocumentPicker.java)。

@@ -23,27 +23,37 @@ final class ChatPageResolver {
         if(size!=null)synchronized(mediaSizes){mediaSizes.put(key,size);}
         return size;
     }
-    ChatPage resolve(ChatStore store,ReceivedStorage storage,String peer,List<LanNode.Message> rows,Map<String,FileProgress> progress,java.util.function.BooleanSupplier current) {
-        ChatPage page=new ChatPage(rows,progress);
-        for(LanNode.Message message:rows)for(int index=0;index<message.files.size();index++) {
-            if(!current.getAsBoolean())return page;
-            Protocol.Attachment file=message.files.get(index);Uri uri;
-            String key=ChatService.fileKey(peer,message.number,file.id,message.outgoing);
-            // 仅补当前页被内存缓存淘汰的状态，数据库读取始终留在后台。
-            if(!progress.containsKey(key)) {
-                ChatStore.TransferState saved=store.transfer(key);
-                if(saved!=null)progress.put(key,new FileProgress(saved.percent,saved.state,null));
-            }
-            if(message.outgoing)uri=storage.outgoingUri(message,index);
-            else {
-                File local=service.receivedFile(peer,message.number,file);
-                uri=local.isFile()?ReceivedFileProvider.uri(service,local,file.name):storage.existingSaved(local);
-                if(uri==null&&storage.saved(local)!=null)page.unavailable.add(key);
-            }
-            page.files.put(key,uri);
-            // 尺寸随后台快照准备好，绑定和解码完成时均不读 SAF，也不改变气泡高度。
-            if(uri!=null&&MediaPreview.supported(file.name)&&!MediaPreview.video(file.name)) {
-                int[] size=mediaSize(uri);if(size!=null)page.media.put(key,size);
+    ChatPage resolve(
+            ChatStore store, ReceivedStorage storage, String peer, List<LanNode.Message> rows,
+            Map<String, FileProgress> progress, java.util.function.BooleanSupplier current) {
+        ChatPage page = new ChatPage(rows, progress);
+        if (!current.getAsBoolean()) return page;
+        // 批量补齐被内存缓存淘汰的状态与已提交入站取消，数据库读取始终留在后台。
+        Map<String, ChatStore.TransferState> savedStates = store.resolveMessageTransfers(peer, rows);
+        for (LanNode.Message message : rows) {
+            for (int index = 0; index < message.files.size(); index++) {
+                if (!current.getAsBoolean()) return page;
+                Protocol.Attachment file = message.files.get(index);
+                Uri uri;
+                String key = ChatService.fileKey(peer, message.number, file.id, message.outgoing);
+                ChatStore.TransferState saved = savedStates.get(key);
+                if (saved != null) {
+                    FileProgress existing = progress.get(key);
+                    FileProgress durable = new FileProgress(saved.percent, saved.state, null);
+                    progress.put(key, IncomingOfferCompletion.displayProgress(message.outgoing, durable, existing));
+                }
+                if (message.outgoing) uri = storage.outgoingUri(message, index);
+                else {
+                    File local = service.receivedFile(peer, message.number, file);
+                    uri = local.isFile() ? ReceivedFileProvider.uri(service, local, file.name) : storage.existingSaved(local);
+                    if (uri == null && storage.saved(local) != null) page.unavailable.add(key);
+                }
+                page.files.put(key, uri);
+                // 尺寸随后台快照准备好，绑定和解码完成时均不读 SAF，也不改变气泡高度。
+                if (uri != null && MediaPreview.supported(file.name) && !MediaPreview.video(file.name)) {
+                    int[] size = mediaSize(uri);
+                    if (size != null) page.media.put(key, size);
+                }
             }
         }
         return page;
