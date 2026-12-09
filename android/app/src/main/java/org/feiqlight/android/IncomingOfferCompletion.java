@@ -65,12 +65,27 @@ final class IncomingOfferCompletion {
         return IncomingBatchState.resolveIncomingState(saved == null ? null : saved.state, canceled, messageState);
     }
 
-    static Runnable commit(ChatService service, LanNode.Peer peer, long packet, String state,
+    static final class Committed implements Runnable {
+        final IncomingBatchState.BatchOutcome batch;
+        private final List<Runnable> after;
+
+        Committed(IncomingBatchState.BatchOutcome batch, List<Runnable> after) {
+            this.batch = batch;
+            this.after = after;
+        }
+
+        @Override public void run() {
+            for (Runnable action : after) action.run();
+        }
+    }
+
+    static Committed commit(ChatService service, LanNode.Peer peer, long packet, String state,
                            ChatService.ReceiveRequest exiting, Integer fileId, String cancellationKey) {
         LanNode.Message message = service.store.findMessage(peer.id(), packet, false);
         List<Runnable> writes = new ArrayList<>(), after = new ArrayList<>();
         boolean imported = message != null && IncomingBatchState.IMPORTED.equals(message.state);
         if (imported && cancellationKey == null) return null;
+        IncomingBatchState.BatchOutcome batch = null;
         if (message != null && !imported && !message.files.isEmpty()) {
             Map<String, ChatStore.TransferState> states = service.store.resolveMessageTransfers(
                     peer.id(), Collections.singletonList(message));
@@ -92,7 +107,7 @@ final class IncomingOfferCompletion {
                         previous != null && previous.derived));
                 targets.put(file.id, new AttachmentTarget(file, target));
             }
-            IncomingBatchState.BatchOutcome batch = IncomingBatchState.apply(message.state, state, fileId, inputs);
+            batch = IncomingBatchState.apply(message.state, state, fileId, inputs);
             for (IncomingBatchState.ItemOutcome item : batch.items) {
                 String key = ChatService.fileKey(peer.id(), packet, item.id, false);
                 boolean selected = fileId == null || item.id == fileId;
@@ -144,9 +159,7 @@ final class IncomingOfferCompletion {
             for (Runnable write : writes) write.run();
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
-        return () -> {
-            for (Runnable action : after) action.run();
-            if (message != null) service.publish();
-        };
+        if (message != null) after.add(service::publish);
+        return new Committed(batch, after);
     }
 }

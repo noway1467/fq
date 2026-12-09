@@ -53,10 +53,9 @@ public final class ChatService extends Service {
         final LanNode.Peer peer;
         final long packet;
         final Protocol.Attachment file;
-        volatile boolean offerCanceled, rejected, rejectWholeOffer, connectionInterrupted, cancelRequested;
+        volatile boolean offerCanceled, rejected, connectionInterrupted, cancelRequested;
         boolean autoRetry;
         ReceiveScheduler.Admission admission = ReceiveScheduler.Admission.AUTOMATIC;
-        Runnable afterReject;
         volatile LanNode.Transfer task;
         ReceiveRequest(LanNode.Peer peer, long packet, Protocol.Attachment file) {
             this.peer = peer;

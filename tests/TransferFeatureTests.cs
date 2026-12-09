@@ -184,6 +184,7 @@ namespace FeiqLight.Tests
             {
                 Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);WindowsFormsSynchronizationContext.AutoInstall=false;SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
                 Run("传输任务真实停滞TCP：直接取消与活跃拒绝释放句柄、保留同批终态",ActiveTransferOperationsRegression);
+                Run("正式落盘后拒收保留保存提示，仅通知同批实际拒收项", SavedDuringRejectionRegression);
                 Console.WriteLine("TOTAL "+passed+" passed, "+failed+" failed");return failed==0?0:1;
             }
             string sample=Path.Combine(root,"资料 中文 English.txt");File.WriteAllText(sample,"访客下载原文 😀",new UTF8Encoding(false));
@@ -333,6 +334,7 @@ namespace FeiqLight.Tests
             Run("重新接收遇到失效邀请：恢复本机文件已删除、不改写接收历史并持久化",ExpiredReReceiveRegression);
             Run("传输任务：默认选中、直接拒绝、暂停断点清理、右键和访客文件删除",TransferOperationsRegression);
             Run("传输任务真实停滞TCP：直接取消与活跃拒绝释放句柄、保留同批终态",ActiveTransferOperationsRegression);
+            Run("正式落盘后拒收保留保存提示，仅通知同批实际拒收项", SavedDuringRejectionRegression);
             Run("传输背景边界：极小高度、原生TopIndex=-1和ItemHeight=0不崩溃",()=>{
                 Type type=typeof(TransferWindow).GetNestedType("TransferListBox",BindingFlags.NonPublic);
                 using(var host=new Form())using(var list=(ListBox)Activator.CreateInstance(type,true))

@@ -313,13 +313,20 @@ namespace FeiqLight.Tests
                 }
             });
             run("共享 ZIP：源变化即时断流、不写 EOCD、停止与注销关闭句柄",()=>{
-                foreach(string action in new[]{"source","stop","logout","reconnect"})
+                foreach (string action in new[] { "source", "stop", "logout", "reconnect", "forget" })
                 {
                     string folder=Path.Combine(root,"zip-cancel-"+action+"-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
                     using(FileStream file=File.Create(Path.Combine(folder,"a-large.bin")))file.SetLength(16*1024*1024);File.WriteAllText(Path.Combine(folder,"b-source.txt"),"original");
-                    using(ToolsService server=new ToolsService(0,true))
+                    string profile = action == "forget" ? Path.Combine(root, "forget-settings") : null;
+                    using (ToolsService server = new ToolsService(0, true, profile))
                     {
                         server.Share(folder);
+                        if (action == "forget")
+                        {
+                            server.AllowRemote();
+                            server.ConfirmRemote = address => true;
+                            Login(server, "remote");
+                        }
                         Reply login = Request(server.Port, "/api/login", "", "{\"mode\":\"share\",\"code\":\"" + server.ShareCode + "\"}");
                         Assert(login.Code == 200, "共享登录失败");
                         string cookie = "fq_share=" + login.Json()["token"];
@@ -330,6 +337,23 @@ namespace FeiqLight.Tests
                             Stopwatch wait=Stopwatch.StartNew();
                             if (action == "source") File.WriteAllText(Path.Combine(folder,"b-source.txt"), "changed");
                             else if (action == "stop") server.StopSharing();
+                            else if (action == "forget")
+                            {
+                                bool failed = false;
+                                string settings = Path.Combine(profile, "tools-settings.json");
+                                using (File.Open(settings, FileMode.Open, FileAccess.Read, FileShare.Read))
+                                {
+                                    try { server.ForgetPairings(); }
+                                    catch (IOException) { failed = true; }
+                                }
+                                wait.Stop();
+                                Assert(failed && !server.RemoteEnabled && !server.RemoteActive, "设置写失败未上报或远控未断开");
+                                Assert(!input.CanRead && Request(server.Port, "/api/share-status", cookie).Code == 401,
+                                    "清除配对后旧共享会话或归档仍有效");
+                                Assert(Reconnect(server, "share", PairCookie(login)).Code == 401, "配对撤销未持久化");
+                                server.ForgetPairings();
+                                Assert(!new ToolsPreferences(profile).Value.RemoteEnabled, "解除占用后重试未保存关闭状态");
+                            }
                             else if (action == "reconnect")
                             {
                                 Reply next = Reconnect(server, "share", PairCookie(login));

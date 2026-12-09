@@ -2,6 +2,7 @@ package org.feiqlight.android;
 
 import android.content.SharedPreferences;
 import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteException;
 import android.net.Uri;
 import java.io.*;
 import java.nio.file.Files;
@@ -165,6 +166,7 @@ final class ReceivedFilesManager {
             return;
         }
         if (!message.outgoing) {
+            if (service.receives.joinRejection(peer.id(), message.number, fileId, remove)) return;
             String key = ChatService.fileKey(peer.id(), message.number, fileId, false);
             service.queue(() -> {
                 LanNode.Message latest = service.store.findMessage(peer.id(), message.number, false);
@@ -174,7 +176,7 @@ final class ReceivedFilesManager {
                 boolean ended = auth != null
                         && (IncomingOfferCompletion.ended(auth.state) || "已导入记录".equals(auth.state));
                 service.main.post(() -> {
-                    if (service.stopped) return;
+                    if (service.stopped || service.receives.joinRejection(peer.id(), message.number, fileId, remove)) return;
                     ChatService.FileProgress live = service.progress(peer.id(), message.number, fileId, false);
                     if (!service.activeReceives.containsKey(key) && (ended
                             || live != null && IncomingOfferCompletion.ended(live.state))) {
@@ -458,6 +460,23 @@ final class ReceivedFilesManager {
                 && service.receivedFileOperations.add(local);
     }
 
+    private boolean commitDeletion(String key, String peer, long packet, File local, boolean removeFromDisk, long epoch)
+            throws IOException {
+        SQLiteDatabase db = service.store.getWritableDatabase();
+        db.beginTransactionNonExclusive();
+        try {
+            if (!service.store.transfer(key, peer, packet, 0, "本机文件已删除")) {
+                throw new IOException("附件记录已变更，请刷新后重试");
+            }
+            if (!service.receiveCurrent(epoch)) return false;
+            if (removeFromDisk) service.storage.delete(local);
+            db.setTransactionSuccessful();
+        } finally {
+            db.endTransaction();
+        }
+        return true;
+    }
+
     void deleteReceivedFile(LanNode.Peer peer, long packet, Protocol.Attachment file) {
         if (service.stopped || service.disconnecting) {
             service.showError("文件服务已停止，请重新连接");
@@ -469,19 +488,7 @@ final class ReceivedFilesManager {
             return;
         }
         String key = ChatService.fileKey(peer.id(), packet, file.id, false);
-        CommitPublish.commitAsync(service, () -> {
-            SQLiteDatabase db = service.store.getWritableDatabase();
-            db.beginTransactionNonExclusive();
-            try {
-                if (!service.store.transfer(key, peer.id(), packet, 0, "本机文件已删除")) {
-                    throw new IOException("附件记录已变更，请刷新后重试");
-                }
-                service.storage.delete(local);
-                db.setTransactionSuccessful();
-            } finally {
-                db.endTransaction();
-            }
-        }, () -> {
+        CommitPublish.commitAsync(service, epoch -> commitDeletion(key, peer.id(), packet, local, true, epoch), () -> {
             service.waiting.remove(local.getName());
             service.transfers.restoreProgress(new ChatStore.TransferState(key, 0, "本机文件已删除"));
             if (peer.id().equals(service.activePeer)) service.transfers.dismissOutcome();
@@ -513,11 +520,16 @@ final class ReceivedFilesManager {
             }
         }
         Map<String, ChatService.FileProgress> progressSnapshot = new HashMap<>(service.fileProgress);
-        service.queue(() -> {
-            List<ChatStore.FileTask> removed = new ArrayList<>();
+        long epoch = service.receiveEpoch();
+        Runnable release = () -> {
+            service.receivedFileOperations.removeAll(reserved);
+            service.drainReceives();
+        };
+        boolean queued = service.queue(() -> {
+            Map<File, ChatStore.TransferState> removed = new LinkedHashMap<>();
             ChatService.BatchFileDeleteResult result = null;
             try {
-                if (service.stopped || service.disconnecting) return;
+                if (!service.receiveCurrent(epoch)) return;
                 List<LanNode.Message> storedMessages = service.store.selectedIncoming(peer, selected);
                 Set<String> storedTransfers = new HashSet<>();
                 for (ChatStore.TransferState stored :
@@ -534,11 +546,9 @@ final class ReceivedFilesManager {
                         if (!seen.add(key)) continue;
                         File target = service.receivedFile(peer, message.number, file);
                         if (!reserved.contains(target)) continue;
-                        if (service.stopped || service.disconnecting) return;
-                        if (service.storage.exists(target)) {
-                            service.storage.delete(target);
-                            deleted++;
-                        } else {
+                        if (!service.receiveCurrent(epoch)) return;
+                        boolean exists = service.storage.exists(target);
+                        if (!exists) {
                             if (service.storage.saved(target) != null) {
                                 throw new IOException("保存目录授权已失效，文件未删除，请重新授权后重试");
                             }
@@ -549,37 +559,36 @@ final class ReceivedFilesManager {
                                 unreceived++;
                                 continue;
                             }
-                            skippedDeleted++;
                         }
-                        removed.add(new ChatStore.FileTask(peer, message, file));
-                        service.store.transfer(key, peer, message.number, 0, "本机文件已删除");
+                        if (!commitDeletion(key, peer, message.number, target, exists, epoch)) return;
+                        removed.put(target, new ChatStore.TransferState(key, 0, "本机文件已删除"));
+                        if (exists) deleted++;
+                        else skippedDeleted++;
                     }
                 }
                 result = new ChatService.BatchFileDeleteResult(
                         deleted, skippedDeleted, unreceived, skipped.size());
-            } catch (IOException error) {
-                service.fail(error);
+            } catch (IOException | SQLiteException error) {
+                if (service.receiveCurrent(epoch)) service.fail(error);
             } finally {
                 ChatService.BatchFileDeleteResult completed = result;
                 service.main.post(() -> {
                     try {
-                        if (service.stopped) return;
-                        for (ChatStore.FileTask item : removed) {
-                            service.waiting.remove(
-                                    service.receivedFile(peer, item.message.number, item.file).getName());
-                            service.fileProgress(
-                                    peer, item.message.number, item.file.id, false, 0, "本机文件已删除", null);
-                        }
+                        if (!service.receiveCurrent(epoch)) return;
+                        removed.forEach((target, state) -> {
+                            service.waiting.remove(target.getName());
+                            service.transfers.restoreProgress(state);
+                        });
                         service.changed();
                         service.notifyTransfers.run();
                         if (completed != null) done.accept(completed);
                     } finally {
-                        service.receivedFileOperations.removeAll(reserved);
-                        service.drainReceives();
+                        release.run();
                     }
                 });
             }
         });
+        if (!queued) release.run();
     }
 
     void deleteGuestFile(File guestFile) {
@@ -591,7 +600,7 @@ final class ReceivedFilesManager {
             service.showError("此文件正在处理，请完成后再删除");
             return;
         }
-        CommitPublish.commitAsync(service, () -> {
+        CommitPublish.commitAsync(service, epoch -> {
             SharedPreferences guests = service.getSharedPreferences(
                     "guest_received", ChatService.MODE_PRIVATE);
             if (!guests.contains(guestFile.getName())) {

@@ -1,9 +1,13 @@
 package org.feiqlight.android;
 
 import android.os.Looper;
+import android.provider.DocumentsContract;
 import java.io.File;
 import java.nio.file.Files;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -149,6 +153,15 @@ public class ReceiveRejectionTest {
             }
             assertTrue(started.await(3, TimeUnit.SECONDS));
             AtomicInteger completed = new AtomicInteger();
+            List<String> notices = new ArrayList<>();
+            service.observe(new ChatService.Observer() {
+                public void changed() { }
+                public void error(String text) { notices.add(text); }
+            });
+            service.deleteAttachmentRecord(peer, message, 0);
+            settle(service);
+            assertTrue(service.activeReceives.get(ChatService.fileKey(peer.id(), message.number, 0, false)).rejected);
+            service.reject(peer, message.number);
             service.receives.reject(peer, message.number, null, () -> {
                 assertEquals(2, service.store.findMessage(peer.id(), message.number, false).files.size());
                 completed.incrementAndGet();
@@ -165,6 +178,7 @@ public class ReceiveRejectionTest {
             waitFor(service, () -> service.activeReceives.isEmpty() && completed.get() == 1);
             settle(service);
             assertEquals(1, completed.get());
+            assertFalse(notices.toString(), notices.stream().anyMatch(text -> text.contains("已本地拒收")));
             assertEquals(1, service.store.findMessage(peer.id(), message.number, false).files.size());
             assertEquals(1, service.store.findMessage(peer.id(), message.number, false).files.get(0).id);
             assertEquals("已保存", service.progress(peer.id(), message.number, 1, false).state);
@@ -174,6 +188,120 @@ public class ReceiveRejectionTest {
             }
         } finally {
             for (CountDownLatch barrier : release) barrier.countDown();
+            controller.destroy();
+        }
+    }
+
+    @Test public void activeSingleRejectionKeepsFirstDeletionUntilWriterExits() throws Exception {
+        ServiceController<ChatService> controller = Robolectric.buildService(ChatService.class).create();
+        ChatService service = controller.get();
+        CountDownLatch started = new CountDownLatch(1), release = new CountDownLatch(1);
+        try {
+            settle(service);
+            LanNode.Peer peer = new LanNode.Peer(LanNode.endpoint("127.0.0.1:31234"), "single", "host", "发送方", "");
+            LanNode.Message message = interrupted(service, peer, 942);
+            ChatService.ReceiveRequest writer = new ChatService.ReceiveRequest(peer, message.number, message.files.get(1));
+            File target = service.receivedFile(peer, writer.packet, writer.file);
+            File part = LanNode.partialFile(peer, writer.packet, writer.file, target);
+            service.receivedFileOperations.add(target);
+            service.receiveJob(writer, task -> {
+                started.countDown();
+                assertTrue(release.await(10, TimeUnit.SECONDS));
+            }, () -> service.receives.finishReceive(writer, target));
+            assertTrue(started.await(2, TimeUnit.SECONDS));
+            AtomicInteger first = new AtomicInteger(), duplicate = new AtomicInteger();
+            service.reject(peer, writer.packet, writer.file.id);
+            settle(service);
+            assertTrue(writer.task.isCancelled());
+            service.receives.reject(peer, writer.packet, writer.file.id, first::incrementAndGet);
+            settle(service);
+            service.receives.reject(peer, writer.packet, writer.file.id, duplicate::incrementAndGet);
+            settle(service);
+            assertEquals(0, first.get() + duplicate.get());
+            assertTrue(part.isFile());
+            release.countDown();
+            waitFor(service, () -> service.activeReceives.isEmpty() && !service.receivedFileOperations.contains(target));
+            settle(service);
+            assertEquals(1, first.get());
+            assertEquals(0, duplicate.get());
+            assertFalse(part.exists());
+            assertEquals("已拒绝", service.store.incomingFile(peer.id(), writer.packet, writer.file.id).state);
+        } finally {
+            release.countDown();
+            controller.destroy();
+        }
+    }
+
+    @Test public void stoppingWithARejectedWriterReleasesItsReservationAndDropsDeletion() throws Exception {
+        ServiceController<ChatService> controller = Robolectric.buildService(ChatService.class).create();
+        ChatService service = controller.get();
+        CountDownLatch started = new CountDownLatch(1), release = new CountDownLatch(1);
+        boolean destroyed = false;
+        try {
+            settle(service);
+            LanNode.Peer peer = new LanNode.Peer(LanNode.endpoint("127.0.0.1:31234"), "stop", "host", "发送方", "");
+            LanNode.Message message = interrupted(service, peer, 945);
+            ChatService.ReceiveRequest writer = new ChatService.ReceiveRequest(peer, message.number, message.files.get(1));
+            File target = service.receivedFile(peer, writer.packet, writer.file);
+            service.receivedFileOperations.add(target);
+            service.receiveJob(writer, task -> {
+                started.countDown();
+                assertTrue(release.await(10, TimeUnit.SECONDS));
+            }, () -> service.receives.finishReceive(writer, target));
+            assertTrue(started.await(2, TimeUnit.SECONDS));
+            AtomicBoolean deleted = new AtomicBoolean();
+            service.receives.reject(peer, writer.packet, writer.file.id, () -> deleted.set(true));
+            settle(service);
+            assertTrue(writer.rejected && service.receivedFileOperations.contains(target));
+            controller.destroy();
+            destroyed = true;
+            assertTrue(service.receiveWorker.awaitTermination(3, TimeUnit.SECONDS));
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertFalse(service.receives.rejecting(peer.id(), writer.packet, writer.file.id));
+            assertFalse(service.receivedFileOperations.contains(target));
+            assertFalse(deleted.get());
+        } finally {
+            release.countDown();
+            if (!destroyed) controller.destroy();
+        }
+    }
+
+    @Test public void drainStartsAnotherPeerWhileFirstInvitationIsBeingRejected() throws Exception {
+        ServiceController<ChatService> controller = Robolectric.buildService(ChatService.class).create();
+        ChatService service = controller.get();
+        try (LanNode node = new LanNode(TestPorts.chat(), true, "queue", "host", "本机", "", new LanNode.Listener() {
+            public void peersChanged() { }
+            public void error(String text) { }
+            public void message(LanNode.Peer peer, LanNode.Message message, boolean update) { }
+        })) {
+            settle(service);
+            service.getSharedPreferences("settings", 0).edit().putBoolean(ReceivedStorage.AUTO, true).commit();
+            LanNode.Peer first = new LanNode.Peer(LanNode.endpoint("127.0.0.1:31234"), "first", "host", "甲", "");
+            LanNode.Peer other = new LanNode.Peer(LanNode.endpoint("127.0.0.1:31235"), "other", "host", "乙", "");
+            LanNode.Message message = new LanNode.Message();
+            message.number = 943;
+            message.text = "排队中的附件";
+            message.state = "已收到";
+            Protocol.Attachment file = new Protocol.Attachment(0, "queued.bin", 3, 0);
+            message.files.add(file);
+            for (LanNode.Peer sender : new LanNode.Peer[]{first, other}) {
+                service.store.message(sender, message, false, false);
+                service.receives.enqueue(sender, message);
+            }
+            File saved = service.receivedFile(other, message.number, file);
+            Files.createDirectories(saved.toPath().getParent());
+            Files.write(saved.toPath(), new byte[]{3, 2, 1});
+            node.start();
+            service.node = node;
+            service.reject(first, message.number);
+            service.drainReceives();
+            assertTrue(service.waiting.containsKey(service.receivedFile(first, message.number, file).getName()));
+            assertTrue("排头的拒收挡住了另一联系人", service.activeReceives.containsKey(
+                    ChatService.fileKey(other.id(), message.number, file.id, false)));
+            waitFor(service, () -> service.activeReceives.isEmpty() && service.waiting.isEmpty());
+            assertEquals("已保存", service.store.incomingFile(other.id(), message.number, file.id).state);
+        } finally {
+            service.node = null;
             controller.destroy();
         }
     }
@@ -248,6 +376,7 @@ public class ReceiveRejectionTest {
                     + "WHEN NEW.task LIKE '%/1/false' BEGIN SELECT RAISE(ABORT,'第二项写入失败'); END");
             service.reject(peer, message.number);
             settle(service);
+            assertFalse(service.receives.rejecting(peer.id(), message.number, active.file.id));
             assertFalse("本地拒收写失败提前停止了接收", active.rejected || active.task.isCancelled());
             assertFalse("本地拒收写失败移除了排队项", service.waiting.isEmpty());
             assertArrayEquals(new byte[]{4, 2}, Files.readAllBytes(part.toPath()));
@@ -463,6 +592,80 @@ public class ReceiveRejectionTest {
         } finally { controller.destroy(); }
     }
 
+    @Test public void batchDeletionPublishesCommittedPrefixAndKeepsFailedFileForRetry() throws Exception {
+        ServiceController<ChatService> controller = Robolectric.buildService(ChatService.class).create();
+        ChatService service = controller.get();
+        CountDownLatch unblock = new CountDownLatch(1);
+        try {
+            settle(service);
+            LanNode.Peer peer = new LanNode.Peer(LanNode.endpoint("127.0.0.1:31234"), "batch", "host", "发送方", "");
+            LanNode.Message message = interrupted(service, peer, 944);
+            File first = service.receivedFile(peer, message.number, message.files.get(0));
+            File second = service.receivedFile(peer, message.number, message.files.get(1));
+            byte[] bytes = new byte[(int)message.files.get(1).size];
+            new java.util.Random(944).nextBytes(bytes);
+            Files.write(second.toPath(), bytes);
+            service.fileProgress(peer.id(), message.number, 1, false, 100, "已保存", null);
+            settle(service);
+            List<ChatService.BatchFileDeleteResult> results = new ArrayList<>();
+            List<String> errors = new ArrayList<>();
+            service.observe(new ChatService.Observer() {
+                public void changed() { }
+                public void error(String text) { errors.add(text); }
+            });
+            service.io.submit(() -> unblock.await(5, TimeUnit.SECONDS));
+            Runnable delete = () -> service.deleteReceivedFiles(peer.id(), Collections.singletonList(message), results::add);
+            delete.run();
+            service.connectionEpoch++;
+            unblock.countDown();
+            settle(service);
+            assertTrue(first.exists() && second.exists() && results.isEmpty() && service.receivedFileOperations.isEmpty());
+
+            var db = service.store.getWritableDatabase();
+            db.execSQL("CREATE TRIGGER deny_second BEFORE INSERT ON transfer_states WHEN NEW.task LIKE '%/1/false' "
+                    + "AND NEW.state='本机文件已删除' BEGIN SELECT RAISE(ABORT,'第二项删除写失败'); END");
+            delete.run();
+            settle(service);
+            assertTrue(errors.toString(), errors.stream().anyMatch(text -> text.contains("第二项删除写失败")));
+            assertTrue(results.isEmpty() && service.receivedFileOperations.isEmpty());
+            assertFalse(first.exists());
+            assertArrayEquals(bytes, Files.readAllBytes(second.toPath()));
+            try (ChatStore reopened = new ChatStore(service)) {
+                for (int id = 0; id < 2; id++) {
+                    String expected = id == 0 ? "本机文件已删除" : "已保存";
+                    assertEquals(expected, reopened.incomingFile(peer.id(), message.number, id).state);
+                    assertEquals(expected, service.progress(peer.id(), message.number, id, false).state);
+                }
+            }
+            db.execSQL("DROP TRIGGER deny_second");
+            FileFeaturesTest.Docs docs = FileFeaturesTest.provider(service);
+            android.net.Uri tree = DocumentsContract.buildTreeDocumentUri("feiq.documents", "root");
+            service.storage.choose(tree, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    | android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
+            android.net.Uri saved = service.storage.save(second, message.files.get(1).name, new LanNode.Transfer());
+            File document = docs.files.get(DocumentsContract.getDocumentId(saved));
+            docs.refuseDelete = true;
+            delete.run();
+            settle(service);
+            assertTrue(results.isEmpty() && service.receivedFileOperations.isEmpty());
+            assertArrayEquals(bytes, Files.readAllBytes(document.toPath()));
+            assertEquals(saved, service.storage.saved(second));
+            assertEquals("已保存", service.store.incomingFile(peer.id(), message.number, 1).state);
+            docs.refuseDelete = false;
+            delete.run();
+            settle(service);
+            assertEquals(1, results.size());
+            assertEquals(1, results.get(0).deleted);
+            assertEquals(1, results.get(0).skippedDeleted);
+            assertFalse(document.exists());
+            assertNull(service.storage.saved(second));
+            assertEquals("本机文件已删除", service.store.incomingFile(peer.id(), message.number, 1).state);
+        } finally {
+            unblock.countDown();
+            controller.destroy();
+        }
+    }
+
     @Test public void commitPublishesOnlyToItsConnectionAndReturnsFatalCommitFailure() throws Exception {
         ServiceController<ChatService> controller = Robolectric.buildService(ChatService.class).create();
         ChatService service = controller.get();
@@ -482,7 +685,7 @@ public class ReceiveRejectionTest {
             AtomicBoolean published = new AtomicBoolean();
             AtomicBoolean cleaned = new AtomicBoolean();
             CountDownLatch wrote = new CountDownLatch(1);
-            CommitPublish.commitAsync(service, wrote::countDown, () -> published.set(true), () -> cleaned.set(true));
+            CommitPublish.commitAsync(service, captured -> wrote.countDown(), () -> published.set(true), () -> cleaned.set(true));
             assertTrue(wrote.await(3, TimeUnit.SECONDS));
             service.connectionEpoch++;
             settle(service);

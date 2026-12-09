@@ -209,7 +209,17 @@ namespace FeiqLight
         }
         internal void StopSharing() { lock (gate) { EndSharing(); preferences.SaveFolders(preferences.Value.Folders, false, preferences.Value.RemoteEnabled); } }
         private void EndSharing() { shareEpoch++; folders = new string[0]; shareCode = ""; shareUntil = 0; CancelArchives(archive=>true); entries.Clear(); entryIds.Clear(); entryOrder.Clear(); entryNodes.Clear(); sessions.RemoveAll(s => s.Mode == "share"); }
-        internal void ForgetPairings() { lock (gate) { pairings.Clear(); shareEpoch++; StopRemote(); CancelArchives(archive=>true); sessions.Clear(); } }
+        internal void ForgetPairings()
+        {
+            lock (gate)
+            {
+                pairings.Clear();
+                shareEpoch++;
+                CancelArchives(archive => true);
+                sessions.Clear();
+                StopRemote();
+            }
+        }
         private string Scope(string mode) { return mode == "remote" ? "remote" : ShareScope(folders); }
         private static string ShareScope(string[] folders)
         {

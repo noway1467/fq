@@ -249,6 +249,9 @@ namespace FeiqLight
             var pending = receivedFiles.Values.Where(item => item.Packet == record.Packet
                 && (!fileId.HasValue || item.File.Id == fileId.Value)).ToArray();
             record = main.CurrentTransferRecord(pending.Select(item => item.Record).FirstOrDefault() ?? record);
+            var refused = new HashSet<int>((record.Transfers ?? new FileTransferState[0])
+                .Where(file => (!fileId.HasValue || file.Id == fileId.Value) && file.Status != IncomingBatchState.Refused)
+                .Select(file => file.Id));
             if (!store.CommitIncomingRejection(record, fileId)) return;
             EnsureChatContext();
             var finished = new List<Task>();
@@ -265,10 +268,20 @@ namespace FeiqLight
             }
             main.TrackTransfer(record);
             history.Delivery(record);
-            string notice = fileId.HasValue ? "已拒绝此文件，同批其他文件保留。" : "已拒绝这批尚未保存的附件。";
-            try { network.RejectFiles(peer, record.Packet, fileId); }
-            catch (IOException error) { notice = "已本地拒收；拒绝通知未送达：" + error.Message; }
             await Task.WhenAll(finished);
+            // 正式文件可能已经改名落盘，下载的 UI 回调此时才把同一行推进到「已保存」。
+            refused.IntersectWith(record.Transfers.Where(file => file.Status == IncomingBatchState.Refused)
+                .Select(file => file.Id));
+            bool whole = refused.Count > 0 && !fileId.HasValue && record.Transfers.All(file => refused.Contains(file.Id));
+            string status = fileId.HasValue || whole ? IncomingBatchState.Refused
+                : ChatRecord.ReceivedBatchStatus(record.Transfers);
+            string notice = fileId.HasValue ? "已拒绝此文件，同批其他文件保留。" : whole ? "已拒绝这批尚未保存的附件。" : status;
+            try
+            {
+                if (whole) network.RejectFiles(peer, record.Packet);
+                else foreach (int id in refused) network.RejectFiles(peer, record.Packet, id);
+            }
+            catch (IOException error) { notice += " 拒绝通知未送达：" + error.Message; }
             // 先清理实际接收线程记录的全部目录，再补清没有加载进聊天列表的历史附件。
             Exception cleanupError = null;
             foreach (ReceivedFile item in pending)
@@ -276,7 +289,7 @@ namespace FeiqLight
                 try { DeletePartials(item); }
                 catch (IOException error) { cleanupError = cleanupError ?? error; }
                 catch (UnauthorizedAccessException error) { cleanupError = cleanupError ?? error; }
-                if (!IsDisposed) RemoveReceived(item);
+                if (!IsDisposed && FindReceived(item.Packet, item.File.Id) == item) RemoveReceived(item);
             }
             try { main.DeleteIncomingPartials(peer, record, fileId); }
             catch (IOException error) { cleanupError = cleanupError ?? error; }
@@ -284,7 +297,8 @@ namespace FeiqLight
             if (cleanupError != null) throw new IOException("已本地拒收；断点清理未完成：" + cleanupError.Message, cleanupError);
             if (IsDisposed) return;
             if (files.Items.Count > 0 && files.SelectedIndex < 0) files.SelectedIndex = 0;
-            fileStatus.Text = "已拒绝";
+            if (refused.Count == 0) return;
+            fileStatus.Text = status;
             main.FileReceiveStatus(notice);
         }
         internal void OfferCanceled(long packet, int? fileId = null)

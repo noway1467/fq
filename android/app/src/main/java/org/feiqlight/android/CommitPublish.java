@@ -10,7 +10,7 @@ import java.util.function.Supplier;
 /** 统一 Android「先串行持久化提交，再发布内存/界面与收尾」执行器，杜绝写失败提前发布。 */
 final class CommitPublish {
     interface ThrowingAction {
-        void run() throws IOException;
+        void run(long epoch) throws IOException;
     }
 
     private CommitPublish() { }
@@ -58,7 +58,7 @@ final class CommitPublish {
             boolean committed = false;
             try {
                 if (!service.receiveCurrent(epoch)) return;
-                persist.run();
+                persist.run(epoch);
                 committed = true;
             } catch (IOException | SQLiteException error) {
                 service.fail(error);

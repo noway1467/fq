@@ -92,6 +92,7 @@ final class ServiceConnectionHost {
             });
             service.io.shutdown();
         }
+        service.receives.stopRejections();
         service.waiting.clear();
         service.cancelTransfer();
         service.connections.releaseNetwork();

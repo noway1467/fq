@@ -260,6 +260,91 @@ namespace FeiqLight.Tests
             }
         }
 
+        private static void SavedDuringRejectionRegression()
+        {
+            foreach (bool mixed in new[] { false, true })
+            {
+                var store = new LocalStore(Path.Combine(root, "saved-during-reject-" + mixed));
+                var server = new TcpListener(IPAddress.Loopback, 0);
+                server.Start();
+                var settings = new AppSettings {
+                    Notifications = false, AutoReceiveFiles = false, CloseToTray = false,
+                    ReceiveFolder = Path.Combine(store.Root, "received"),
+                    Conversations = new[] { new SavedConversation { Endpoint = server.LocalEndpoint.ToString(), Login = "source" } }
+                };
+                using (var network = new LanService(settings, FreePort(), true, "saved-during-reject"))
+                using (var main = new MainForm(network, store))
+                using (var source = new TlsFilePeer(store.Root, (IPEndPoint)server.LocalEndpoint, network))
+                using (var connected = new ManualResetEventSlim())
+                using (var send = new ManualResetEventSlim())
+                {
+                    Peer peer = network.Peers.Single();
+                    peer.DeviceId = source.Peer.DeviceId;
+                    peer.Fingerprint = source.Peer.Fingerprint;
+                    byte[] bytes = { 4, 3, 2, 1 };
+                    var file = new Attachment { Id = 0, Name = "完成.bin", Size = bytes.Length, Sha256 = SecureIdentity.Hash(bytes) };
+                    var record = new ChatRecord {
+                        PeerId = peer.Id, Packet = 202, Text = "落盘后拒收", State = "已收到", Time = DateTime.Now, HasAttachments = true,
+                        Transfers = Enumerable.Range(0, mixed ? 2 : 1).Select(id => new FileTransferState {
+                            Id = id, Name = id == 0 ? file.Name : "仍待接收.bin", Size = file.Size, Sha256 = file.Sha256, Status = "等待接收"
+                        }).ToArray()
+                    };
+                    Task sender = Task.Run(() => {
+                        using (TcpClient client = server.AcceptTcpClient())
+                        {
+                            long offset;
+                            using (Stream stream = source.Open(client, file, out offset))
+                            {
+                                connected.Set();
+                                Check(send.Wait(5000), "未释放发送端");
+                                stream.Write(bytes, 0, bytes.Length);
+                                Check(SecureIdentity.ReadText(stream, 128) == "STORED\n" + file.Sha256, "未收到正式落盘回执");
+                            }
+                        }
+                    });
+                    try
+                    {
+                        store.Append(record);
+                        main.TrackTransfer(record);
+                        main.Show();
+                        main.OpenChat(peer);
+                        main.TransferAction(record, 0, false);
+                        Pump(() => connected.IsSet, "下载未连接到回环文件源");
+                        // 主线程暂停派发保存回调，实际 TLS 下载、校验、改名和 STORED 都已完成。
+                        send.Set();
+                        Check(sender.Wait(5000), "下载未在拒收前落盘");
+                        Task reject = main.RejectTransfer(record, mixed ? (int?)null : 0);
+                        Check(!reject.IsCompleted && store.IncomingAttachments(peer.Id, 202).Single().Transfers[0].Status == "已拒绝",
+                            "未命中拒收提交后、下载保存回调前的窗口");
+                        Pump(() => reject.IsCompleted, "拒收没有等到下载退出");
+                        reject.GetAwaiter().GetResult();
+                        ChatRecord restored = new LocalStore(store.Root).IncomingAttachments(peer.Id, 202).Single();
+                        Check(restored.Transfers[0].Status == "已保存"
+                            && File.ReadAllBytes(restored.Transfers[0].LocalPath).SequenceEqual(bytes),
+                            "拒收改写了正式文件或重启后的保存态");
+                        string status = mixed ? "已接收 1 / 2 · 已拒绝 1" : "已保存";
+                        Check(restored.State == status && Field<Label>(main.ActiveChat, "fileStatus").Text == status,
+                            "聊天状态栏与最终历史不一致");
+                        Check(Field<Label>(main, "status").Text == (mixed ? status : "文件已保存：" + file.Name), "主窗口状态栏不正确");
+                        lock (Field<object>(network, "gate"))
+                        {
+                            var releases = Field<System.Collections.IDictionary>(network, "pendingReleases");
+                            string[] refused = releases.Values.Cast<object>().Select(item => Field<string>(item, "Body"))
+                                .Where(body => body == "202" || body.StartsWith("reject:202:")).ToArray();
+                            Check(refused.SequenceEqual(mixed ? new[] { "reject:202:1" } : new string[0]), "拒收通知发给了已保存项");
+                        }
+                        main.ExitApplication();
+                    }
+                    finally
+                    {
+                        send.Set();
+                        server.Stop();
+                        if (!sender.IsCompleted) sender.Wait(5000);
+                    }
+                }
+            }
+        }
+
         private static void ActiveTransferOperationsRegression()
         {
             foreach (bool reject in new[]
