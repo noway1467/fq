@@ -289,10 +289,30 @@ public final class TransferMilestoneTest {
             LanNode.Peer peer=new LanNode.Peer(LanNode.endpoint("127.0.0.1:31234"),"early","test","发送方","");
             LanNode.Message message=new LanNode.Message();message.number=900;message.text="两件文件";message.state="已收到";
             for(int index=0;index<2;index++){Protocol.Attachment file=new Protocol.Attachment(index,"file-"+index+".txt",4,1);file.sha256=SecureIdentity.hash(new byte[4]);message.files.add(file);}
-            Field field=ChatService.class.getDeclaredField("receives");field.setAccessible(true);((ReceiveScheduler)field.get(service)).offerCanceled(peer,900,0);service.incoming(peer,message,false);
+            service.io.submit(() -> service.store.getWritableDatabase().execSQL(
+                    "CREATE TRIGGER deny_cancel BEFORE INSERT ON incoming_cancellations " +
+                    "BEGIN SELECT RAISE(ABORT,'测试取消记录写入失败'); END")).get();
+            assertThrows(IllegalStateException.class, () -> service.receives.offerCanceled(peer, 900, 0));
+            try (ChatStore reopened = new ChatStore(service)) {
+                assertTrue(reopened.incomingCancellations().isEmpty());
+            }
+            service.io.submit(() -> service.store.getWritableDatabase().execSQL("DROP TRIGGER deny_cancel")).get();
+            service.receives.offerCanceled(peer, 900, 0);
+            service.receives.offerCanceled(peer, 900, 0);
+            try (ChatStore reopened = new ChatStore(service)) {
+                assertEquals(Collections.singletonList(peer.id() + ":900:0"), reopened.incomingCancellations());
+            }
+            service.incoming(peer,message,false);
             waitFor(service,()->service.store.findMessage(peer.id(),900,false)!=null&&service.progress(peer.id(),900,0,false)!=null);
             LanNode.Message saved=service.store.findMessage(peer.id(),900,false);assertEquals(2,saved.files.size());assertEquals("已收到",saved.state);
             assertEquals("对方已取消发送",service.progress(peer.id(),900,0,false).state);assertFalse(service.incomingOfferCanceled(peer.id(),900,1));
+            service.reject(peer, 900, 1);
+            waitFor(service, () -> service.progress(peer.id(), 900, 1, false) != null
+                    && "已拒绝".equals(service.progress(peer.id(), 900, 1, false).state));
+            service.receives.offerCanceled(peer, 900, 1);
+            try (ChatStore reopened = new ChatStore(service)) {
+                assertEquals("已拒绝", reopened.transfer(ChatService.fileKey(peer.id(), 900, 1, false)).state);
+            }
             assertFalse(service.busy());
         }finally{controller.destroy();}
     }
@@ -366,7 +386,15 @@ public final class TransferMilestoneTest {
         try(LanNode node=new LanNode(TestPorts.chat(),true,"prepare","test","本机","",QUIET);ServerSocket quiet=new ServerSocket(0,4,InetAddress.getLoopbackAddress())) {
             service.io.submit(()->{}).get();set(service,"node",node);TlsFilePeer.enable(node);node.start();
             LanNode.Peer peer=new LanNode.Peer(new InetSocketAddress(InetAddress.getLoopbackAddress(),quiet.getLocalPort()),"offline","test","准备目标","");peer.deviceId="a".repeat(32);peer.fingerprint="b".repeat(64);node.security().ensureTrusted(peer.deviceId,peer.fingerprint,peer.name);
-            for(int index=0;index<3;index++)service.sendFiles(peer,Collections.singletonList(Uri.parse("content://m1-fixture/file-"+index)));
+            peer.online = true;
+            node.rememberPeers(Collections.singletonList(peer));
+            FileFeaturesTest.Docs docs = FileFeaturesTest.provider(service);
+            for (int index = 0; index < 3; index++) {
+                String id = docs.createDocument("root", "text/plain", "队列-" + index + ".txt");
+                Uri uri = android.provider.DocumentsContract.buildDocumentUri("feiq.documents", id);
+                DocumentGrants.get(service).takePermanent(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                service.sendFiles(peer, Collections.singletonList(uri));
+            }
             assertEquals(3,service.preparing(peer.id()).size());assertTrue("准备阶段写入了历史",service.store.history(peer.id()).isEmpty());assertTrue("准备阶段产生了任务",service.store.fileTasks().isEmpty());
             quiet.setSoTimeout(5000);try(Socket accepted=quiet.accept()) {
                 List<SendPreparationQueue.Preparation> preparing=service.preparing(peer.id());assertNotNull(preparing.get(0).task);assertNull(preparing.get(1).task);

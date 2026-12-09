@@ -11,8 +11,6 @@ namespace FeiqLight
     public sealed partial class MainForm
     {
         private readonly Dictionary<string, ChatRecord> transferRecords = new Dictionary<string, ChatRecord>();
-        private readonly HashSet<string> canceledIncomingOffers = new HashSet<string>();
-        private readonly Queue<string> canceledIncomingOrder = new Queue<string>();
         private int transferArchiveRevision;
 
         private static string TransferKey(ChatRecord record)
@@ -156,11 +154,7 @@ namespace FeiqLight
 
         internal bool IncomingOfferCanceled(string peerId, long packet, int? fileId = null)
         {
-            lock (canceledIncomingOffers)
-            {
-                return canceledIncomingOffers.Contains(peerId + ":" + packet) ||
-                    (fileId.HasValue && canceledIncomingOffers.Contains(peerId + ":" + packet + ":" + fileId.Value));
-            }
+            return store.IncomingOfferCanceled(peerId, packet, fileId);
         }
 
         private void OnOfferCanceled(Peer peer, long packet)
@@ -175,39 +169,27 @@ namespace FeiqLight
 
         private void OnIncomingCanceled(Peer peer, long packet, int? fileId)
         {
-            Ui(() =>
+            try { store.CommitIncomingCancellation(peer.Id, packet, fileId); }
+            catch (UnauthorizedAccessException error) { throw new IOException("无法保存附件取消记录。", error); }
+            finally { Ui(() => FinishIncomingCancellation(peer, packet, fileId)); }
+        }
+
+        private void FinishIncomingCancellation(Peer peer, long packet, int? fileId)
+        {
+            try
             {
-                string key = peer.Id + ":" + packet + (fileId.HasValue ? ":" + fileId.Value : "");
-                lock (canceledIncomingOffers)
+                ChatForm chat;
+                if (chats.TryGetValue(peer.Id, out chat) && !chat.IsDisposed)
                 {
-                    if (canceledIncomingOffers.Add(key))
-                    {
-                        canceledIncomingOrder.Enqueue(key);
-                        while (canceledIncomingOrder.Count > 2048)
-                            canceledIncomingOffers.Remove(canceledIncomingOrder.Dequeue());
-                    }
+                    chat.OfferCanceled(packet, fileId);
                 }
-                try
+                else
                 {
-                    ChatForm chat;
-                    store.SaveIncomingCancellations(canceledIncomingOrder.ToArray());
-                    if (chats.TryGetValue(peer.Id, out chat) && !chat.IsDisposed)
-                    {
-                        chat.OfferCanceled(packet, fileId);
-                    }
-                    else
-                    {
-                        foreach (ChatRecord record in store.IncomingAttachments(peer.Id, packet))
-                        {
-                            CancelIncomingOffer(peer, record, true, fileId);
-                        }
-                    }
+                    foreach (ChatRecord record in store.IncomingAttachments(peer.Id, packet))
+                        CancelIncomingOffer(peer, record, true, fileId);
                 }
-                catch (Exception e)
-                {
-                    FileReceiveStatus("对方已取消发送；本地处理未完成：" + e.Message);
-                }
-            });
+            }
+            catch (Exception e) { FileReceiveStatus("对方已取消发送；本地处理未完成：" + e.Message); }
         }
 
         internal void DeleteIncomingPartials(Peer peer, ChatRecord record, int? fileId = null)
@@ -252,41 +234,8 @@ namespace FeiqLight
                 try { DeleteIncomingPartials(peer, record, fileId); }
                 catch (Exception e) { FileReceiveStatus("对方已取消发送；断点清理未完成：" + e.Message); }
             }
-            bool changed = false;
-            bool restored = false;
-            foreach (FileTransferState file in transfers)
-            {
-                if (!String.IsNullOrEmpty(file.LocalPath) ||
-                    file.Status == "已保存" ||
-                    file.Status == "本机文件已删除" ||
-                    file.Status == "已拒绝")
-                {
-                    continue;
-                }
-                if (file.SavedBefore)
-                {
-                    file.Percent = 0;
-                    file.Status = "本机文件已删除";
-                    file.BytesPerSecond = 0;
-                    file.Error = null;
-                    file.MarkCurrent();
-                    restored = true;
-                    continue;
-                }
-                file.Percent = 0;
-                file.Status = "对方已取消发送";
-                file.BytesPerSecond = 0;
-                changed = true;
-            }
-            if (changed)
-            {
-                record.State = fileId.HasValue ? ChatForm.ReceivedBatchStatus(record.Transfers) : "对方已取消发送";
-                TrySave(record);
-            }
-            else if (restored)
-            {
-                TrySave(record);
-            }
+            if (record.CancelIncomingFiles(fileId)) TrySave(record);
+            else TrackTransfer(record);
         }
 
         private void OnTransfer(ChatRecord record, int id, int percent, string statusText, double bytesPerSecond)

@@ -22,7 +22,8 @@ if ($LASTEXITCODE -ne 0) { throw '安卓通信核心编译失败' }
 $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $service = @(Get-ChildItem -LiteralPath "$root/src" -Filter 'LanService*.cs' -File | ForEach-Object FullName)
 $service+=@((Join-Path $root 'src\HistoryBackup.cs'),(Join-Path $root 'src\HistoryStorage.cs'))
-$core = @('Protocol.cs','Models.cs','ChatRecord.cs','LocalStore.cs','LocalStore.History.cs','HistoryCompaction.cs',
+$core = @('Protocol.cs','Models.cs','ChatRecord.cs','LocalStore.cs','LocalStore.History.cs',
+    'IncomingCancellationStore.cs','HistoryCompaction.cs',
     'MessageText.cs','RequestInput.cs','PairingCode.cs','SecureIdentity.cs','LanNetwork.cs','SendBatch.cs') |
     ForEach-Object { Join-Path "$root/src" $_ }
 & $csc /nologo /utf8output /target:exe /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll `

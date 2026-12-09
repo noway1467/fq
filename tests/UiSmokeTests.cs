@@ -197,6 +197,8 @@ namespace FeiqLight.Tests
                 a.ConfigureSecurity(store.Root,(name,code)=>true);b.ConfigureSecurity(Path.Combine(store.Root,"remote"),(name,code)=>true);a.Start();b.Start();a.Probe(new IPEndPoint(IPAddress.Loopback,b.Port));
                 Pump(()=>a.Peers.Count==1&&b.Peers.Count==1,"自动重试节点未发现");Peer remote=a.Peers.Single();a.VerifyPeer(remote);
                 IncomingMessage incoming=null;a.MessageReceived+=message=>incoming=message;
+                var remoteInbox = new LocalStore(Path.Combine(store.Root, "remote-inbox"));
+                b.MessageReceived += message => remoteInbox.AppendIncoming(message.Record);
                 string source=Path.Combine(store.Root,"original.bin");byte[] content=Enumerable.Range(0,128).Select(i=>(byte)i).ToArray();File.WriteAllBytes(source,content);
                 b.SendMessage(b.Peers.Single(),"",new[]{source});Pump(()=>incoming!=null,"恢复邀请未收到");
                 ChatRecord record=incoming.Record;Attachment attachment=incoming.Files.Single();record.Transfers=new[]{new FileTransferState{Id=attachment.Id,Name=attachment.Name,Size=attachment.Size,Modified=attachment.Modified,Sha256=attachment.Sha256,Status="接收失败 · 点击续传",Percent=25}};store.AppendIncoming(record);
@@ -1347,8 +1349,20 @@ namespace FeiqLight.Tests
                         main.Show();main.PrepareNetworkCallbacks();main.NetworkStarted();main.OpenChat(peer);ChatForm chat=main.ActiveChat;Check(chat.PendingFileCount==0,"早期邀请不应依赖150条预加载");
                         BubbleHistory history=Find<BubbleHistory>(chat,"聊天记录");var request=(Action<ChatRecord,int>)typeof(BubbleHistory).GetField("FileRequested",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(history);request(old.Record,0);
                         Pump(()=>store.History(peer.Id,1000).Any(row=>row.Packet==old.Record.Packet&&row.Transfers!=null&&row.Transfers[0].Status=="已保存"),"早期附件点击未动态恢复");
-                        b.SendMessage(b.Peers.Single(),"",Enumerable.Repeat(source,7).ToArray());Pump(()=>incoming.Count==1,"七项邀请未收到");IncomingMessage batch;incoming.TryDequeue(out batch);batch.Record.Transfers=batch.Files.Select(file=>new FileTransferState{Id=file.Id,Name=file.Name,Size=file.Size,Modified=file.Modified,Sha256=file.Sha256,Status="连接已断开"}).ToArray();main.TrySave(batch.Record);
-                        var partials=new List<string>();foreach(Attachment file in batch.Files){string destination=SendBatch.Destination(settings.ReceiveFolder,file);string part=LanService.PartialPath(peer,batch.Record.Packet,file,destination);File.WriteAllBytes(part,File.ReadAllBytes(source).Take(32).ToArray());partials.Add(part);}
+                        var paths = Enumerable.Range(0, 7).Select(i => Path.Combine(store.Root, "incoming-" + i + ".bin")).ToArray();
+                        foreach (string path in paths) File.Copy(source, path);
+                        b.SendMessage(b.Peers.Single(), "", paths);
+                        Pump(() => incoming.Count == 1 && chat.PendingFileCount == 7, "七项邀请未提交到接收列表");
+                        IncomingMessage batch;
+                        incoming.TryDequeue(out batch);
+                        var partials = new List<string>();
+                        foreach (Attachment file in batch.Files)
+                        {
+                            string destination = SendBatch.Destination(settings.ReceiveFolder, file);
+                            string part = LanService.PartialPath(peer, batch.Record.Packet, file, destination);
+                            File.WriteAllBytes(part, File.ReadAllBytes(source).Take(32).ToArray());
+                            partials.Add(part);
+                        }
                         int entered=0;using(var release=new ManualResetEventSlim()) {
                             a.VerificationRead=count=>{Interlocked.Increment(ref entered);Check(release.Wait(10000),"未释放接收测试门闩");};
                             try {
@@ -1376,13 +1390,38 @@ namespace FeiqLight.Tests
                 using(var sender=new LanService(new AppSettings{Notifications=false},Port(),true,"reply-sender"))using(var receiver=new LanService(new AppSettings{Notifications=false},Port(),true,"reply-receiver")) {
                     sender.ConfigureSecurity(Path.Combine(store.Root,"a"),(name,code)=>true);receiver.ConfigureSecurity(Path.Combine(store.Root,"b"),(name,code)=>true);sender.Start();receiver.Start();sender.Probe(new IPEndPoint(IPAddress.Loopback,receiver.Port));Pump(()=>sender.Peers.Count==1,"引用延迟节点未发现");Peer target=sender.Peers.Single();sender.VerifyPeer(target);
                     // 先完成发送路径首次JIT；引用缓存仍为空，计时包含真实TLS与第一次全文件查询。
-                    ChatRecord warm=sender.SendMessage(target,"预热发送路径",null);Pump(()=>warm.State=="已送达","发送路径预热未确认");
-                    receiver.MessageReceived+=message=>{var query=Stopwatch.StartNew();ChatRecord reference=incomingStore.FindReplyTarget("peer",message.Record.ReplyPacket,false);queries.Enqueue(query.ElapsedMilliseconds);Check(reference!=null&&reference.Sender=="发送者"&&reference.Text.StartsWith("消息 "+message.Record.ReplyPacket),"引用正文或发送者错误");};
+                    int warmCount = 0;
+                    receiver.MessageReceived += message => {
+                        if (message.Record.ReplyPacket == 0) { Interlocked.Increment(ref warmCount); return; }
+                        var query = Stopwatch.StartNew();
+                        ChatRecord reference = incomingStore.FindReplyTarget("peer", message.Record.ReplyPacket, false);
+                        queries.Enqueue(query.ElapsedMilliseconds);
+                        Check(reference != null && reference.Sender == "发送者" &&
+                            reference.Text.StartsWith("消息 " + message.Record.ReplyPacket), "引用正文或发送者错误");
+                    };
+                    ChatRecord warm = sender.SendMessage(target, "预热发送路径", null);
+                    Pump(() => warm.State == "已送达" && Volatile.Read(ref warmCount) == 1, "发送路径预热未确认");
                     sender.DeliveryChanged+=record=>{Stopwatch timer;if(record.State=="已送达"&&started.TryRemove(record.Text,out timer))latencies.Enqueue(timer.ElapsedMilliseconds);};
                     for(int i=0;i<20;i++){long number=i%2==0?1:50000;string text="引用检查 "+i;var submit=Stopwatch.StartNew();started[text]=submit;sender.SendReply(target,text,null,new ChatRecord{Packet=number,Outgoing=true,Text="引用目标"});submits.Add(submit.ElapsedMilliseconds);int expected=i+1;Pump(()=>latencies.Count==expected,"引用消息ACK超时");}
                 }
                 Console.WriteLine("METRIC reply_20_tls_ack_ms="+String.Join(",",latencies)+" query_ms="+String.Join(",",queries)+" submit_ms="+String.Join(",",submits));Check(latencies.Max()<100,"引用消息P99 ACK超过100ms");
                 store.DeleteRecords("peer",new[]{new ChatRecord{PeerId="peer",Packet=1}});Check(store.FindReplyTarget("peer",1,false)==null,"删除后引用缓存没有失效");
+                // 旧历史可能含重复快照和删除后的迟到行。倒序读块时仍要保留最新同方向快照，并尊重较早的删除记录。
+                using (var writer = new StreamWriter(path, true, new System.Text.UTF8Encoding(false)))
+                {
+                    foreach (var row in new[] {
+                        new ChatRecord { PeerId="peer", Packet=91, Text="较早快照" },
+                        new ChatRecord { PeerId="peer", Packet=910, Text="编号前缀相同" },
+                        new ChatRecord { PeerId="peer", Packet=91, Text="最新快照" },
+                        new ChatRecord { PeerId="peer", Packet=91, Outgoing=true, Text="同号出站" },
+                        new ChatRecord { PeerId="peer", Packet=92, Deleted=true, Text="已删除" },
+                        new ChatRecord { PeerId="peer", Packet=93, Text=new string('x', 70000) },
+                        new ChatRecord { PeerId="peer", Packet=92, Text="迟到快照" } }) writer.WriteLine(serializer.Serialize(row));
+                }
+                var reopened = new LocalStore(store.Root);
+                Check(reopened.FindReplyTarget("peer", 91, false).Text == "最新快照" &&
+                    reopened.FindReplyTarget("peer", 91, true).Text == "同号出站", "引用混淆方向、前缀或快照顺序");
+                Check(reopened.FindReplyTarget("peer", 92, false) == null, "较早块中的删除记录被迟到快照覆盖");
             });
             test("消息回调异常回滚去重键与引用查询IOException降级不丢消息",()=>{
                 string folder=Path.Combine(directory,"seen-rollback-reply-io");
@@ -1405,16 +1444,22 @@ namespace FeiqLight.Tests
                     main.Show();sender.Start();receiver.Start();sender.Probe(new IPEndPoint(IPAddress.Loopback,receiver.Port));Pump(()=>sender.Peers.Count==1&&receiver.Peers.Count==1,"引用降级节点未发现");
                     Peer target=sender.Peers.Single();sender.VerifyPeer(target);Peer senderOnReceiver=receiver.Peers.Single();
                     string historyPath=(string)typeof(LocalStore).GetMethod("HistoryPath",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(mainStore,new object[]{senderOnReceiver.Id});
-                    File.WriteAllText(historyPath,"",new System.Text.UTF8Encoding(false));
+                    mainStore.AppendIncoming(new ChatRecord { PeerId = senderOnReceiver.Id, Packet = 17,
+                        Time = DateTime.Now, Sender = "测试", Text = "已有历史", State = "已收到" });
                     ChatRecord replySent;
-                    // 模拟网络线程读取引用历史时遭遇短暂文件占用 IOException；待发端收到 ACK 后释放句柄再让 UI 回调落盘。
-                    using(new FileStream(historyPath,FileMode.Open,FileAccess.Read,FileShare.Write)) {
+                    // 仅锁住历史首字节。引用查询无法读取旧行，新记录仍能读取末尾换行并追加。
+                    using(var held = new FileStream(historyPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) {
+                        held.Lock(0, 1);
+                        bool readFailed = false;
+                        try { mainStore.FindReplyTarget(senderOnReceiver.Id, 999, false); }
+                        catch (IOException) { readFailed = true; }
+                        Check(readFailed, "夹具未触发独立的引用读取故障");
                         replySent=sender.SendReply(target,"引用读取失败仍应送达",null,new ChatRecord{Packet=999,Outgoing=true,Text="原消息"});
                         Stopwatch ackWait=Stopwatch.StartNew();
                         while(replySent.State!="已送达"&&ackWait.ElapsedMilliseconds<5000)Thread.Sleep(10);
                         Check(replySent.State=="已送达","FindReplyTarget 抛出 IOException 导致回复消息未送达");
                     }
-                    Pump(()=>mainStore.History(senderOnReceiver.Id,10).Any(r=>r.Text=="引用读取失败仍应送达"),"回复消息未在 UI 回调落盘");
+                    Pump(()=>mainStore.History(senderOnReceiver.Id,10).Any(r=>r.Text=="引用读取失败仍应送达"),"回复消息确认后未落盘");
                     var saved=mainStore.History(senderOnReceiver.Id,10);
                     ChatRecord received=saved.SingleOrDefault(r=>r.Text=="引用读取失败仍应送达");
                     Check(received!=null&&received.ReplyPacket==999&&received.ReplyPreview=="原消息未在本机历史中","回复消息丢失或未降级预览");
@@ -2569,8 +2614,21 @@ namespace FeiqLight.Tests
                     });
                     test("菜单回归：退出释放菜单并保存未确认消息终态", () =>
                     {
-                        Peer offline = a.Peers.Single(p => p.Login == "ui-b");
-                        b.Dispose();
+                        using (var allowAck = new ManualResetEventSlim())
+                        using (var target = new LanService(new AppSettings { Notifications = false }, Port(), true, "exit-receiver"))
+                        {
+                        target.ConfigureSecurity(Path.Combine(storeA.Root, "exit-receiver"), (name, code) => true);
+                        target.Security.EnsureTrusted(a.Settings.DeviceId, a.Security.Fingerprint, "发送方");
+                        a.Security.EnsureTrusted(target.Settings.DeviceId, target.Security.Fingerprint, "接收方");
+                        target.MessageReceived += msg => { if (!allowAck.Wait(15000)) throw new IOException("退出测试没有释放回执"); };
+                        target.Start();
+                        a.Probe(new IPEndPoint(IPAddress.Loopback, target.Port));
+                        Pump(() => a.Peers.Any(p => p.DeviceId == target.Settings.DeviceId && p.Online), "退出测试接收方未上线");
+                        Peer recipient = a.Peers.Single(p => p.DeviceId == target.Settings.DeviceId);
+                        mainA.OpenChat(recipient);
+                        chatA = mainA.ActiveChat;
+                        a.Settings.AutoRetryTransfers = false;
+                        try {
                         ownedMenus.Add(Find<RichTextBox>(chatA,"消息输入框").ContextMenuStrip);
                         ownedMenus.Add(Find<BubbleHistory>(chatA,"聊天记录").ContextMenuStrip);
                         ownedMenus.Add(((NotifyIcon)typeof(MainForm).GetField("tray",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(mainA)).ContextMenuStrip);
@@ -2578,13 +2636,15 @@ namespace FeiqLight.Tests
                             button.PerformClick();ToolStripDropDown opened=OpenMenu();ownedMenus.Add(opened);opened.Close();
                         }
                         Find<RichTextBox>(chatA, "消息输入框").Text = "退出前未收到 ACK"; Find<Button>(chatA, "发送消息").PerformClick();
-                        Pump(()=>Find<Button>(chatA,"发送消息").Enabled,"退出前发送动作未结束");
-                        Check(storeA.History(offline.Id, 20).Last().State == "等待确认", "退出前状态不正确");
+                        Pump(() => storeA.History(recipient.Id, 20).Any(row => row.Text == "退出前未收到 ACK" && row.State == "等待确认"),
+                            "退出前未进入等待确认状态");
                         Find<Button>(mainA, "菜单").PerformClick(); ToolStripDropDown menu = OpenMenu(); ClickMenu(menu, "退出");
                         Check(!menu.IsDisposed, "退出操作在菜单事件派发中直接销毁了菜单");
                         Pump(() => mainA.IsDisposed, "菜单退出未结束主窗口");
                         Check(ownedMenus.Count >= 5 && ownedMenus.All(m => m.IsDisposed), "窗口退出后仍有菜单未释放");
-                        Check(new LocalStore(storeA.Root).History(offline.Id, 20).Last().State == "已退出，未确认送达", "窗口正常退出未保存待确认终态");
+                        Check(new LocalStore(storeA.Root).History(recipient.Id, 20).Last().State == "已退出，未确认送达", "窗口正常退出未保存待确认终态");
+                        } finally { allowAck.Set(); }
+                        }
                     });
                 }
                 finally { if (!mainA.IsDisposed) mainA.ExitApplication(); if (!mainB.IsDisposed) mainB.ExitApplication(); Application.DoEvents(); }

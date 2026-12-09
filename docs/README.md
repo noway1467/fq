@@ -23,6 +23,8 @@
 
 ## 源码定位
 
+附件取消落盘见 [IncomingCancellationStore.cs](../src/IncomingCancellationStore.cs) 和 [ReceiveScheduler.java](../android/app/src/main/java/org/feiqlight/android/ReceiveScheduler.java)。Android 待确认通知的数据和退避投递逻辑位于 [LanReleaseQueue.java](../android/app/src/main/java/org/feiqlight/android/core/LanReleaseQueue.java)。
+
 接收消息的提交与显示见 Windows [MainForm.Messages.cs](../src/MainForm.Messages.cs) 和 Android [LanIncoming.java](../android/app/src/main/java/org/feiqlight/android/core/LanIncoming.java)。Android 的系统文档选择入口共用 [DocumentPicker.java](../android/app/src/main/java/org/feiqlight/android/DocumentPicker.java)。
 
 | 领域 | Windows | Android / 共用资源 |

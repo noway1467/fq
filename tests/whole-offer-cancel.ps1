@@ -12,7 +12,8 @@ $env:TEMP = $temporary
 $env:TMP = $temporary
 $env:TMPDIR = $temporary
 $sources = @(
-    'Protocol.cs', 'Models.cs', 'ChatRecord.cs', 'LocalStore.cs', 'LocalStore.History.cs', 'HistoryCompaction.cs',
+    'Protocol.cs', 'Models.cs', 'ChatRecord.cs', 'LocalStore.cs', 'LocalStore.History.cs',
+    'IncomingCancellationStore.cs', 'HistoryCompaction.cs',
     'HistoryBackup.cs', 'HistoryStorage.cs', 'ReceiveCoordinator.cs', 'MessageText.cs',
     'RequestInput.cs', 'SecureIdentity.cs', 'LanNetwork.cs', 'SendBatch.cs'
 ) | ForEach-Object { Join-Path "$root/src" $_ }

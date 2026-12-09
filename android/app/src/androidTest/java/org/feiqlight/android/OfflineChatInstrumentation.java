@@ -38,7 +38,7 @@ public final class OfflineChatInstrumentation extends Instrumentation {
         Bundle result = new Bundle();
         try {
             runScenario();
-            result.putString("result", "PASS 离线文本和输入法图片，往返聊天页，明暗重绘，切网后各送一次并核对 PNG 字节");
+            result.putString("result", "PASS 离线图文、明暗重绘、切网恢复及 PNG 字节；单附件取消持久化，同批另一项可下载");
             finish(Activity.RESULT_OK, result);
         } catch (Throwable failure) {
             result.putString("failure", android.util.Log.getStackTraceString(failure));
@@ -76,7 +76,8 @@ public final class OfflineChatInstrumentation extends Instrumentation {
         }
         context.getSharedPreferences("settings", 0).edit().putBoolean("auto_connect", false)
                 .putBoolean("connection_enabled", false).putBoolean("follow_system_theme", false)
-                .putBoolean("dark_mode", false).putBoolean(ReceivedStorage.AUTO_RETRY, true).commit();
+                .putBoolean("dark_mode", false).putBoolean(ReceivedStorage.AUTO, false)
+                .putBoolean(ReceivedStorage.AUTO_RETRY, true).commit();
         activity = (MainActivity) startActivitySync(new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         await("等待聊天服务", () -> activity.service != null);
         ChatService service = activity.service;
@@ -171,6 +172,27 @@ public final class OfflineChatInstrumentation extends Instrumentation {
             File saved = new File(context.getFilesDir(), "verified-" + id + ".png");
             other.receiveFile(other.peers().get(0), picture.number, picture.files.get(0), saved, new LanNode.Transfer(), null);
             if (!Arrays.equals(original, Files.readAllBytes(saved.toPath()))) throw new AssertionError("PNG 字节不一致");
+
+            File sibling = new File(context.getFilesDir(), "source-" + id + ".txt");
+            byte[] expected = "单项取消后保留的文件".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            Files.write(sibling.toPath(), expected);
+            LanNode.Peer recipient = other.peers().get(0);
+            LanNode.Message offer = other.sendMessage(recipient, "保留两件附件的配文", Arrays.asList(saved, sibling));
+            await("接收邀请未确认", () -> other.pendingMessageCount() == 0);
+            if (!other.cancelOutgoingFile(recipient.id(), offer.number, 0, null, true)) throw new AssertionError("无法取消第一项");
+            await("单项取消未显示", () -> {
+                ChatService.FileProgress progress = service.progress(peer.id(), offer.number, 0, false);
+                return progress != null && "对方已取消发送".equals(progress.state);
+            });
+            try (ChatStore reader = new ChatStore(context)) {
+                LanNode.Message received = reader.findMessage(peer.id(), offer.number, false);
+                if (received == null || received.files.size() != 2 || !offer.text.equals(received.text)
+                        || !reader.incomingCancellations().contains(peer.id() + ":" + offer.number + ":0")
+                        || service.incomingOfferCanceled(peer.id(), offer.number, 1)) throw new AssertionError("取消影响配文或同批附件");
+            }
+            File copy = new File(context.getFilesDir(), "received-" + id + ".txt");
+            local.receiveFile(local.peers().get(0), offer.number, offer.files.get(1), copy, new LanNode.Transfer(), null);
+            if (!Arrays.equals(expected, Files.readAllBytes(copy.toPath()))) throw new AssertionError("同批保留文件字节不一致");
         } finally {
             ui(() -> { service.disconnect(); activity.finish(); return null; });
         }

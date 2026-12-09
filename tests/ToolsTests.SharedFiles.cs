@@ -313,18 +313,32 @@ namespace FeiqLight.Tests
                 }
             });
             run("共享 ZIP：源变化即时断流、不写 EOCD、停止与注销关闭句柄",()=>{
-                foreach(string action in new[]{"source","stop","logout"})
+                foreach(string action in new[]{"source","stop","logout","reconnect"})
                 {
                     string folder=Path.Combine(root,"zip-cancel-"+action+"-"+Guid.NewGuid().ToString("N"));Directory.CreateDirectory(folder);
                     using(FileStream file=File.Create(Path.Combine(folder,"a-large.bin")))file.SetLength(16*1024*1024);File.WriteAllText(Path.Combine(folder,"b-source.txt"),"original");
                     using(ToolsService server=new ToolsService(0,true))
                     {
-                        server.Share(folder);string cookie=Login(server,"share"),id=(string)Request(server.Port,"/api/list?limit=1",cookie).Json()["id"];
+                        server.Share(folder);
+                        Reply login = Request(server.Port, "/api/login", "", "{\"mode\":\"share\",\"code\":\"" + server.ShareCode + "\"}");
+                        Assert(login.Code == 200, "共享登录失败");
+                        string cookie = "fq_share=" + login.Json()["token"];
+                        string id = (string)Request(server.Port, "/api/list?limit=1", cookie).Json()["id"];
                         using(ArchiveConnection download=new ArchiveConnection(server.Port,"/file?id="+id+"&archive=store",cookie))
                         {
                             Assert(download.Reply.Code==200,"归档未开始");Await(()=>{Stream current=ArchiveHandle(server,cookie.Substring(9));return current!=null&&current.CanRead;},"来源句柄未打开");Stream input=ArchiveHandle(server,cookie.Substring(9));
                             Stopwatch wait=Stopwatch.StartNew();
-                            if(action=="source")File.WriteAllText(Path.Combine(folder,"b-source.txt"),"changed");else if(action=="stop")server.StopSharing();else Assert(Request(server.Port,"/api/logout",cookie,"{\"mode\":\"share\"}",TokenHeader(cookie)).Code==200,"注销失败");
+                            if (action == "source") File.WriteAllText(Path.Combine(folder,"b-source.txt"), "changed");
+                            else if (action == "stop") server.StopSharing();
+                            else if (action == "reconnect")
+                            {
+                                Reply next = Reconnect(server, "share", PairCookie(login));
+                                Assert(next.Code == 200 &&
+                                    Request(server.Port, "/api/list", "fq_share=" + next.Json()["token"]).Code == 200,
+                                    "下载期间重连后新会话不可用");
+                            }
+                            else Assert(Request(server.Port, "/api/logout", cookie, "{\"mode\":\"share\"}",
+                                TokenHeader(cookie)).Code == 200, "注销失败");
                             Await(()=>!input.CanRead,"取消没有关闭来源句柄："+action);Assert(wait.ElapsedMilliseconds<1000,"取消过慢："+action);
                             byte[] partial=download.ReadBody();Assert(partial.Length<HeaderLength(download.Reply)&&!Eocd(partial),"取消后有完整 ZIP："+action);
                         }

@@ -143,7 +143,12 @@ namespace FeiqLight
             if (!discovery && !(secure && (packet.Mode == Protocol.SendMessage || packet.Mode == Protocol.ReleaseFiles))) return;
             if (packet.Mode == Protocol.ReleaseFiles)
             {
-                if(!Security.IsTrusted(packet.DeviceId,packet.Fingerprint))return;
+                if (!Security.IsTrusted(packet.DeviceId, packet.Fingerprint))
+                {
+                    if ((packet.Body ?? "").StartsWith("cancel:", StringComparison.Ordinal))
+                        throw new IOException("附件取消通知所属设备已撤销信任。");
+                    return;
+                }
                 if((packet.Body??"").StartsWith("stored:",StringComparison.Ordinal)) {
                     string[] fields=packet.Body.Substring(7).Split(':');long number;int id;
                     if(fields.Length!=3||!Int64.TryParse(fields[0],NumberStyles.None,CultureInfo.InvariantCulture,out number)||number<=0
@@ -160,16 +165,20 @@ namespace FeiqLight
                 {
                     int? fileId;
                     if (!Protocol.TryParseCancellation(packet.Body, out messageId, out fileId)) return;
-                    Peer sender;
-                    lock (gate)
+                    // 已配对设备可能在重启后的首轮发现前重投。沿用认证消息的联系人归属规则。
+                    Peer sender = Upsert(packet, remote, true);
+                    if (sender == null) throw new IOException("无法接收该联系人的附件取消通知。");
+                    if (fileId.HasValue)
                     {
-                        if (!Security.IsTrusted(packet.DeviceId, packet.Fingerprint)) return;
-                        sender = peers.Values.FirstOrDefault(p => p.DeviceId == packet.DeviceId && p.Fingerprint == packet.Fingerprint);
+                        Action<Peer, long, int> canceled = OfferFileCanceled;
+                        if (canceled == null) throw new IOException("附件取消处理尚未就绪。");
+                        canceled(sender, messageId, fileId.Value);
                     }
-                    if (sender != null)
+                    else
                     {
-                        if (fileId.HasValue) { Action<Peer, long, int> canceled = OfferFileCanceled; if (canceled != null) canceled(sender, messageId, fileId.Value); }
-                        else { Action<Peer, long> canceled = OfferCanceled; if (canceled != null) canceled(sender, messageId); }
+                        Action<Peer, long> canceled = OfferCanceled;
+                        if (canceled == null) throw new IOException("附件取消处理尚未就绪。");
+                        canceled(sender, messageId);
                     }
                     return;
                 }

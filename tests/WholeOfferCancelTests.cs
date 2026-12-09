@@ -47,6 +47,9 @@ namespace FeiqLight.Tests
             {
                 using (var receiver = Node(Path.Combine(root, "receiver"), new string('b', 32)))
                 {
+                    var inbox = new LocalStore(Path.Combine(root, "receiver-history"));
+                    receiver.MessageReceived += message => inbox.AppendIncoming(message.Record);
+                    receiver.OfferCanceled += (peer, packet) => inbox.CommitIncomingCancellation(peer.Id, packet, null);
                     using (var sender = Node(Path.Combine(root, "sender"), new string('a', 32)))
                     using (var hashing = new ManualResetEventSlim())
                     using (var resume = new ManualResetEventSlim())

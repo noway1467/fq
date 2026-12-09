@@ -121,6 +121,53 @@ internal static class SendPreparationRecoveryTests
         }
     }
 
+    private static void IncomingCancellationCommit(string root)
+    {
+        using (var f = new Fixture(Path.Combine(root, "incoming-cancel")))
+        {
+            f.Remote.Start();
+            var target = new Peer { DeviceId = f.Local.Settings.DeviceId, Fingerprint = f.Local.Security.Fingerprint,
+                Login = "local", Endpoint = new IPEndPoint(IPAddress.Loopback, f.Local.Port) };
+            const long packet = 814;
+            string key = f.Target.Id + ":" + packet + ":0";
+            var record = new ChatRecord { PeerId = f.Target.Id, Packet = packet, Text = "原配文", State = "已收到",
+                Time = DateTime.Now, Transfers = new[] {
+                    new FileTransferState { Id = 0, Name = "pending.txt", Status = "待接收 · 点击接收" },
+                    new FileTransferState { Id = 1, Name = "saved.txt", Status = "已保存", LocalPath = f.Source, Percent = 100 }
+                } };
+            f.Store.AppendIncoming(record);
+            f.Main.TrackTransfer(record);
+            MethodInfo send = typeof(LanService).GetMethod("SendReleaseFiles", BindingFlags.Instance | BindingFlags.NonPublic);
+            Action<long> deliver = number => send.Invoke(f.Remote, new object[] { target, "cancel:" + number + ":0" });
+            f.Store.SaveIncomingCancellations(new string[0]);
+            Check(!f.Local.Peers.Any(p => p.DeviceId == f.Remote.Settings.DeviceId), "冷启动夹具提前发现了发送方");
+            deliver(packet - 1);
+            string early = f.Target.Id + ":" + (packet - 1) + ":0";
+            bool coldSaved = new LocalStore(f.Store.Root).IncomingCancellations().Contains(early);
+            f.Local.Probe(new IPEndPoint(IPAddress.Loopback, f.Remote.Port));
+            Pump(() => f.Local.Peers.Any(p => p.DeviceId == f.Remote.Settings.DeviceId && p.Online), "已配对联系人未就绪");
+            bool acknowledged = true;
+            using (File.Open(Path.Combine(f.Store.Root, "incoming-cancellations.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                try { deliver(packet); }
+                catch (TargetInvocationException e) { if (!(e.InnerException is IOException)) throw; acknowledged = false; }
+                Console.WriteLine("OBSERVED 首轮发现前保存=" + coldSaved + " 已知联系人写失败时确认=" + acknowledged);
+                Check(!acknowledged, "取消记录无法写入时，接收方仍返回了成功回执");
+            }
+            Check(coldSaved, "冷启动收到成功回执但未保存早到取消");
+            deliver(packet);
+            deliver(packet);
+            var reopened = new LocalStore(f.Store.Root);
+            Check(reopened.IncomingCancellations().SequenceEqual(new[] { early, key }), "重投确认后取消记录缺失或重复");
+            ChatRecord saved = reopened.History(f.Target.Id, 10).Single();
+            Check(saved.Transfers[0].Status == "对方已取消发送" && saved.Transfers[1].Status == "已保存"
+                && saved.Transfers[1].LocalPath == f.Source && saved.Text == "原配文", "重开后取消状态或同批已保存文件不正确");
+            Application.DoEvents();
+            var shown = f.Main.TransferRecords.Single(row => row.Packet == packet);
+            Check(shown.Transfers[0].Status == "对方已取消发送" && shown.Transfers[1].Status == "已保存", "任务列表仍显示旧邀请");
+        }
+    }
+
     private static void Recovery(string root)
     {
         foreach (bool dark in new[] { false, true })
@@ -618,6 +665,7 @@ internal static class SendPreparationRecoveryTests
         };
         Application.EnableVisualStyles();
         run("接收历史保存失败不确认、解除占用后原号只保存一次", () => IncomingCommit(args[0]));
+        run("附件取消回执等待保存，冷启动重投保留同批文件", () => IncomingCancellationCommit(args[0]));
         run("普通文本断网、转发、引用、取消、重启原号与顺序", () => TextRecovery(args[0]));
         run("普通文本关开关与撤信再配对停止", () => TextStops(args[0]));
         run("哈希阻塞期间普通文本自动和手动重发", () => TextDuringHash(args[0]));

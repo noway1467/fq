@@ -164,7 +164,7 @@ namespace FeiqLight
                 selected.Record.LocalFiles = selected.Record.GetLocalFiles().Concat(new[] { saved })
                     .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
                 FileState(selected, 100, "已保存", saved);
-                selected.Record.State = ReceivedBatchStatus(selected.Record.Transfers);
+                selected.Record.State = ChatRecord.ReceivedBatchStatus(selected.Record.Transfers);
                 // 完成状态与本地附件回写原邀请，不另造一条聊天消息或重复媒体卡片。
                 main.TrySave(selected.Record);
                 history.Delivery(selected.Record);
@@ -240,20 +240,6 @@ namespace FeiqLight
                     catch (Exception e) { main.FileReceiveStatus("对方已取消发送；断点清理未完成：" + e.Message); }
                 }
             }
-        }
-        internal static string ReceivedBatchStatus(FileTransferState[] transfers)
-        {
-            var files = transfers.GroupBy(file => file.Id).Select(group => group.First()).ToArray();
-            int saved = files.Count(file => file.Status == "已保存" && !String.IsNullOrEmpty(file.LocalPath));
-            int deleted = files.Count(file => file.Status == "本机文件已删除"
-                || file.SavedBefore && String.IsNullOrEmpty(file.LocalPath));
-            int refused = files.Count(file => file.Status == "已拒绝");
-            int canceled = files.Count(file => file.Status == "对方已取消发送");
-            if (saved == files.Length) return "已保存";
-            return "已接收 " + (saved + deleted) + " / " + files.Length
-                + (deleted > 0 ? " · 本机已删除 " + deleted : "")
-                + (refused > 0 ? " · 已拒绝 " + refused : "")
-                + (canceled > 0 ? " · 对方已取消发送 " + canceled : "");
         }
         private void DeletePartials(ReceivedFile item)
         {

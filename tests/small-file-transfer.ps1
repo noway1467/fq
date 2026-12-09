@@ -13,7 +13,8 @@ $bin=Join-Path $temporary 'bin';$logs=Join-Path $temporary 'logs'
 New-Item -ItemType Directory -Force -Path $temporary,$data,$bin,$logs | Out-Null
 $env:TEMP=$temporary;$env:TMP=$temporary;$env:TMPDIR=$temporary;$env:JAVA_TOOL_OPTIONS='-Djava.io.tmpdir="'+$temporary+'"'
 if(!$AndroidOnly) {
-    $sources = @('Protocol.cs','Models.cs','ChatRecord.cs','LocalStore.cs','LocalStore.History.cs','HistoryCompaction.cs',
+    $sources = @('Protocol.cs','Models.cs','ChatRecord.cs','LocalStore.cs','LocalStore.History.cs',
+        'IncomingCancellationStore.cs','HistoryCompaction.cs',
         'HistoryBackup.cs','HistoryStorage.cs','ReceiveCoordinator.cs','MessageText.cs','RequestInput.cs',
         'SecureIdentity.cs','LanNetwork.cs','SendBatch.cs') | ForEach-Object { Join-Path "$root/src" $_ }
     $sources+=@(Get-ChildItem -LiteralPath "$root/src" -Filter 'LanService*.cs' -File | ForEach-Object FullName)

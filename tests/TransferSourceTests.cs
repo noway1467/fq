@@ -219,8 +219,9 @@ namespace FeiqLight.Tests
             using (var window = new TransferWindow(main))
             {
                 Peer first = network.Peers.Single(peer => peer.Login == "scope-a"), second = network.Peers.Single(peer => peer.Login == "scope-b");
-                string[] names = { "scope-receive.bin", "other-paused.bin", "scope-active.bin", "scope-done.bin", "scope-outgoing.bin", "scope-other-peer.bin", "scope-other-active.bin", "other-queued.bin" };
-                string[] states = { "已暂停", "已暂停", "连接中", "已保存", "等待对方接收", "已暂停", "连接中", "排队中" };
+                string[] names = { "scope-receive.bin", "other-paused.bin", "scope-active.bin", "scope-done.bin",
+                    "scope-outgoing.bin", "scope-other-peer.bin", "scope-other-active.bin", "other-queued.bin", "scope-queued.bin" };
+                string[] states = { "已暂停", "已暂停", "连接中", "已保存", "等待对方接收", "已暂停", "连接中", "排队中", "排队中" };
                 var records = new List<ChatRecord>();
                 for (int i = 0; i < names.Length; i++)
                 {
@@ -238,11 +239,14 @@ namespace FeiqLight.Tests
                 Check(records[0].Transfers[0].Status == "排队中" && records.Skip(1).Select(record => record.Transfers[0].Status).SequenceEqual(states.Skip(1)), "继续改变了搜索、状态、来源外任务或发送任务");
                 Pump(() => store.IncomingAttachments(first.Id, 301).Single().Transfers[0].Status == "排队中", "继续当前列表没有持久化排队状态");
                 Field<RoundedButton[]>(window, "filters")[1].PerformClick();
-                Check(list.Items.Count == 2 && list.Items.Cast<object>().All(item => new long[] { 301, 303 }.Contains(Field<ChatRecord>(item, "Record").Packet)), "批量暂停夹具没有形成进行中交集");
+                Check(list.Items.Count == 3 && list.Items.Cast<object>().All(item =>
+                    new long[] { 301, 303, 309 }.Contains(Field<ChatRecord>(item, "Record").Packet)), "批量暂停夹具没有形成进行中交集");
                 RightClickTransfer(list, TransferIndex(list, 301, 0)); menu.Items.Cast<ToolStripItem>().Single(item => item.Text == "暂停当前列表中的接收").PerformClick(); menu.Close();
-                Check(records[0].Transfers[0].Status == "已暂停" && records[2].Transfers[0].Status == "已暂停", "暂停没有处理当前列表接收");
-                foreach (int index in new[] { 1, 3, 4, 5, 6, 7 }) Check(records[index].Transfers[0].Status == states[index], "暂停越过当前列表或终态边界：" + names[index]);
-                Pump(() => store.IncomingAttachments(first.Id, 303).Single().Transfers[0].Status == "已暂停", "暂停当前列表没有持久化状态");
+                Check(records[0].Transfers[0].Status == "已暂停" && records[8].Transfers[0].Status == "已暂停", "暂停没有处理列表中的两项排队接收");
+                // 303 只有历史状态文字，调度器没有这条活跃接收。暂停不能改写它或列表之外的条目。
+                foreach (int index in new[] { 1, 2, 3, 4, 5, 6, 7 })
+                    Check(records[index].Transfers[0].Status == states[index], "暂停越过当前列表或实际任务边界：" + names[index]);
+                Pump(() => store.IncomingAttachments(first.Id, 309).Single().Transfers[0].Status == "已暂停", "暂停当前列表没有持久化状态");
                 window.Close(); main.ExitApplication();
             }
         }

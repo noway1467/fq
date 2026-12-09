@@ -207,10 +207,10 @@ final class ServiceConnectionHost {
                     service.transfers.outgoingProgress(peer, packet, file, percent, state, speed, epoch);
                 }
                 @Override public void offerCanceled(LanNode.Peer peer, long packet) {
-                    if (service.currentConnection(epoch)) service.offerCanceled(peer, packet);
+                    service.receives.offerCanceled(peer, packet, null, epoch);
                 }
                 @Override public void offerFileCanceled(LanNode.Peer peer, long packet, int fileId) {
-                    if (service.currentConnection(epoch)) service.receives.offerCanceled(peer, packet, fileId);
+                    service.receives.offerCanceled(peer, packet, fileId, epoch);
                 }
             });
             next.setDeviceId(deviceId);

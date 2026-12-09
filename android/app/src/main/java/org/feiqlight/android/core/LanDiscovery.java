@@ -477,21 +477,10 @@ final class LanDiscovery {
         if (secure && p.mode() == Protocol.RELEASE && p.body.startsWith("cancel:")) {
             Protocol.Cancellation cancellation = Protocol.parseCancellation(p.body);
             if (cancellation == null) return;
-            LanNode.Peer sender = null;
-            synchronized (node.gate) {
-                if (node.closed || !node.security.isTrusted(p.deviceId, p.fingerprint)) return;
-                for (LanNode.Peer peer : node.peers.values()) {
-                    if (Objects.equals(peer.deviceId, p.deviceId)
-                            && Objects.equals(peer.fingerprint, p.fingerprint)) {
-                        sender = peer;
-                        break;
-                    }
-                }
-            }
-            if (sender != null) {
-                if (cancellation.fileId == null) node.listener.offerCanceled(sender, cancellation.packet);
-                else node.listener.offerFileCanceled(sender, cancellation.packet, cancellation.fileId);
-            }
+            LanNode.Peer sender = upsertPeer(p, from, true);
+            if (sender == null) throw new IOException("无法接收该联系人的附件取消通知");
+            if (cancellation.fileId == null) node.listener.offerCanceled(sender, cancellation.packet);
+            else node.listener.offerFileCanceled(sender, cancellation.packet, cancellation.fileId);
             return;
         }
         if (node.closed) {

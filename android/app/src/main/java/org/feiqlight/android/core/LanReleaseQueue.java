@@ -14,6 +14,16 @@ import org.feiqlight.android.core.LanNode.*;
 
 /** 可靠文件控制通知的投递、退避与同步补发。 */
 final class LanReleaseQueue {
+    static final class PendingRelease {
+        String key, deviceId, fingerprint, body;
+        Peer peerHint;
+        long createdAt, lastAttempt;
+        int attempts;
+        boolean done;
+        final AtomicBoolean sending = new AtomicBoolean();
+        final AtomicBoolean transmitting = new AtomicBoolean();
+    }
+
     private final LanNode node;
 
     LanReleaseQueue(LanNode node) { this.node=node; }

@@ -11,6 +11,33 @@ import java.util.function.BooleanSupplier;
 import static org.junit.Assert.*;
 
 public final class NetworkRecoveryTest {
+    @Test public void trustedCancellationArrivesBeforeRediscovery() throws Exception {
+        List<String> canceled = new CopyOnWriteArrayList<>();
+        LanNode.Listener listener = new LanNode.Listener() {
+            public void peersChanged() { }
+            public void message(LanNode.Peer peer, LanNode.Message message, boolean update) { }
+            public void error(String text) { }
+            public void offerFileCanceled(LanNode.Peer peer, long packet, int fileId) {
+                canceled.add(peer.id() + ":" + packet + ":" + fileId);
+            }
+        };
+        try (LanNode sender = new LanNode(port(), true, "sender", "test", "发送方", "", new Events());
+             LanNode receiver = new LanNode(port(), true, "receiver", "test", "接收方", "", listener)) {
+            TlsFilePeer.enable(sender);
+            TlsFilePeer.enable(receiver);
+            sender.security().ensureTrusted(receiver.deviceId, receiver.security().fingerprint, "接收方");
+            receiver.security().ensureTrusted(sender.deviceId, sender.security().fingerprint, "发送方");
+            sender.start();
+            receiver.start();
+            LanNode.Peer target = new LanNode.Peer(LanNode.endpoint("127.0.0.1:" + receiver.port()), "receiver", "test", "接收方", "");
+            target.deviceId = receiver.deviceId;
+            target.fingerprint = receiver.security().fingerprint;
+            assertTrue(receiver.peers().isEmpty());
+            sender.releaseQueue.deliverRelease(target, "cancel:814:0", null);
+            assertEquals(Collections.singletonList("device:" + sender.deviceId + ":814:0"), canceled);
+        }
+    }
+
     @Test public void tlsDisconnectIsRetryableButCertificateMismatchRemainsBlocked()throws Exception {
         File root=Files.createTempDirectory("tls-retry-kind").toFile();
         SecureIdentity local=new SecureIdentity(new File(root,"local")),remote=new SecureIdentity(new File(root,"remote"));

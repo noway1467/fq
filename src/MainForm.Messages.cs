@@ -6,26 +6,6 @@ namespace FeiqLight
 {
     public sealed partial class MainForm
     {
-        private bool ApplyIncomingCancellations(ChatRecord record)
-        {
-            if (record.Transfers.Length == 0) return false;
-            bool whole = IncomingOfferCanceled(record.PeerId, record.Packet);
-            bool changed = false;
-            foreach (FileTransferState file in record.Transfers)
-            {
-                if (file.Status == "对方已取消发送" || !(whole || IncomingOfferCanceled(record.PeerId, record.Packet, file.Id)))
-                    continue;
-                file.Status = "对方已取消发送";
-                changed = true;
-            }
-            if (whole && record.State != "对方已取消发送")
-            {
-                record.State = "对方已取消发送";
-                changed = true;
-            }
-            return changed;
-        }
-
         private void OnMessage(IncomingMessage message)
         {
             if (message.Record.ReplyPacket > 0)
@@ -55,7 +35,6 @@ namespace FeiqLight
                 message.Record.AttachmentNames = message.Files.Select(file => file.Name).ToArray();
                 message.Record.Text += (String.IsNullOrEmpty(message.Record.Text) ? "" : "\n") +
                     "[文件] " + String.Join("、", message.Files.Select(file => file.Name));
-                ApplyIncomingCancellations(message.Record);
             }
             // 网络层在回调成功返回后才确认送达；界面调度不能代替历史提交。
             try
@@ -74,12 +53,6 @@ namespace FeiqLight
                 if (message.Record.Deleted) return;
                 if (message.Record.DeletedAttachmentIds != null && message.Record.DeletedAttachmentIds.Length > 0)
                     message.Files.RemoveAll(file => message.Record.DeletedAttachmentIds.Contains(file.Id));
-                if (ApplyIncomingCancellations(message.Record))
-                {
-                    try { store.Append(message.Record); }
-                    catch (IOException error) { FileReceiveStatus("取消状态保存失败：" + error.Message); }
-                    catch (UnauthorizedAccessException error) { FileReceiveStatus("取消状态保存失败：" + error.Message); }
-                }
                 bool canceled = message.Record.State == "对方已取消发送";
                 if (canceled)
                 {

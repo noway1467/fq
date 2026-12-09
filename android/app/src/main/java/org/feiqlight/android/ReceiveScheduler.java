@@ -324,17 +324,35 @@ final class ReceiveScheduler {
         catch(IOException e) {service.showError("已本地拒收；通知无法排队："+e.getMessage());}
         if(!current.networkAvailable())service.showError("已本地拒收，待网络恢复后自动同步给对方");
     }
-    void offerCanceled(LanNode.Peer peer,long packet) {offerCanceled(peer,packet,null);}
-    void offerCanceled(LanNode.Peer peer,long packet,Integer fileId) {
-        synchronized(service.canceledIncomingOffers) {
-            service.canceledIncomingOffers.put(peer.id()+":"+packet+(fileId==null?"":":"+fileId),true);
-            while(service.canceledIncomingOffers.size()>2048)service.canceledIncomingOffers.remove(service.canceledIncomingOffers.keySet().iterator().next());
+    void offerCanceled(LanNode.Peer peer, long packet) { offerCanceled(peer, packet, null); }
+    void offerCanceled(LanNode.Peer peer, long packet, Integer fileId) {
+        offerCanceled(peer, packet, fileId, service.receiveEpoch());
+    }
+
+    void offerCanceled(LanNode.Peer peer, long packet, Integer fileId, long epoch) {
+        if (!service.currentConnection(epoch)) throw new IllegalStateException("取消通知所属连接已结束");
+        String key = peer.id() + ":" + packet + (fileId == null ? "" : ":" + fileId);
+        synchronized (service.canceledIncomingOffers) {
+            service.canceledIncomingOffers.put(key, true);
+            if (service.canceledIncomingOffers.size() > 2048)
+                service.canceledIncomingOffers.remove(service.canceledIncomingOffers.keySet().iterator().next());
         }
-        for(ReceiveRequest active:service.activeReceives.values())if(active.peer.id().equals(peer.id())&&active.packet==packet&&(fileId==null||active.file.id==fileId)) {
-            active.offerCanceled=true;LanNode.Transfer task=active.task;if(task!=null)task.close();discardReceiveBatch(active);
+        for (ReceiveRequest active : service.activeReceives.values()) {
+            if (!active.peer.id().equals(peer.id()) || active.packet != packet || fileId != null && active.file.id != fileId) continue;
+            active.offerCanceled = true;
+            if (active.task != null) active.task.close();
+            discardReceiveBatch(active);
         }
-        service.main.post(()->{if(!service.stopped){waiting.values().removeIf(r->r.peer.id().equals(peer.id())&&r.packet==packet&&(fileId==null||r.file.id==fileId));service.changed();}});
-        service.queue(()->{service.store.incomingCancellation(peer.id()+":"+packet+(fileId==null?"":":"+fileId));finishIncomingOffer(peer,packet,"对方已取消发送",null,fileId);});
+        service.main.post(() -> {
+            if (!service.currentConnection(epoch)) return;
+            waiting.values().removeIf(r -> r.peer.id().equals(peer.id()) && r.packet == packet && (fileId == null || r.file.id == fileId));
+            service.changed();
+        });
+        service.transfers.commitIncoming(epoch, () -> {
+            service.store.incomingCancellation(key);
+            finishIncomingOffer(peer, packet, "对方已取消发送", null, fileId);
+            return null;
+        }, null);
     }
     void finishIncomingOffer(LanNode.Peer peer,long packet,String state,ReceiveRequest exiting) {
         finishIncomingOffer(peer,packet,state,exiting,null);
@@ -342,17 +360,23 @@ final class ReceiveScheduler {
     void finishIncomingOffer(LanNode.Peer peer,long packet,String state,ReceiveRequest exiting,Integer fileId) {
         LanNode.Message message=service.store.findMessage(peer.id(),packet,false);
         if(message==null)return;
-        Set<String> stored=new HashSet<>();
-        for(ChatStore.TransferState item:service.store.transfers(peer.id(),0))if(wasStored(item.state))stored.add(item.key);
         List<Protocol.Attachment> unfinished=new ArrayList<>();int kept=0;boolean restored=false;
         for(Protocol.Attachment file:message.files) {
             if(fileId!=null&&file.id!=fileId){kept++;continue;}
             File target=service.receivedFile(peer,packet,file);String key=fileKey(peer.id(),packet,file.id,false);
+            ChatStore.TransferState previous = service.store.transfer(key);
+            boolean stored = previous != null && wasStored(previous.state);
+            // 先到的拒收或撤销已经是终态。对端迟到的另一种通知不能把数据库和界面改成两种结果。
+            if (previous != null && !state.equals(previous.state)
+                    && ("已拒绝".equals(previous.state) || "对方已取消发送".equals(previous.state))) {
+                kept++;
+                continue;
+            }
             if(service.storage.exists(target)){service.rememberReceivedBefore(key,false);kept++;continue;}
             if(service.receivedBefore.contains(key)) {
                 // 重新接收途中邀请失效或被拒绝：附件此前保存过，只恢复「本机文件已删除」，不从消息里移除。
                 kept++;
-                if(!stored.contains(key))restored=true;
+                if(!stored)restored=true;
                 if(!service.activeReceives.containsKey(key)&&(exiting==null||exiting.file.id!=file.id)) {
                     try {LanNode.discardPartial(peer,packet,file,target);}
                     catch(IOException e){service.showError(state+"；断点清理未完成："+e.getMessage());}
@@ -363,7 +387,7 @@ final class ReceiveScheduler {
                 continue;
             }
             // 已接收后删除的是本机文件；取消剩余邀请不能再把这条附件历史当成未完成项移除。
-            if(wasStored(message.state)||stored.contains(key)){kept++;continue;}
+            if(wasStored(message.state)||stored){kept++;continue;}
             unfinished.add(file);
             // 活跃线程的 finally 负责释放句柄；完成回调还会用原附件元数据补清一次。
             if(!service.activeReceives.containsKey(key)&&(exiting==null||exiting.file.id!=file.id))

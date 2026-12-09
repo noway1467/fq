@@ -75,8 +75,7 @@ namespace FeiqLight
             string key = outgoing + ":" + packet;
             string packetText = packet.ToString(CultureInfo.InvariantCulture);
             byte[] marker = Encoding.ASCII.GetBytes("\"Packet\":" + packetText);
-            int[] skip = Enumerable.Repeat(marker.Length, 256).ToArray();
-            for (int i = marker.Length - 1; i > 0; i--) skip[marker[i]] = i;
+            int anchor = Array.IndexOf(marker, (byte)'k');
 
             for (int attempt = 0; attempt < 3; attempt++)
             {
@@ -126,32 +125,31 @@ namespace FeiqLight
                         int end = first < 0 && position > 0 ? available : first + 1;
                         if (end < available)
                         {
-                            // 倒序跳跃预筛原始字节，避免为每块未命中的正文分配和解码字符串。
-                            int offset = available - marker.Length;
-                            while (offset >= end)
+                            // 块按新到旧读取。块内用字节查找定位 Packet 字段，再逐字核对编号。
+                            int cursor = end + anchor;
+                            int last = available - marker.Length + anchor;
+                            ChatRecord newestInBlock = null;
+                            while (cursor <= last)
                             {
+                                int hit = Array.IndexOf(block, (byte)'k', cursor, last - cursor + 1);
+                                if (hit < 0) break;
+                                cursor = hit + 1;
+                                int offset = hit - anchor;
                                 int matched = 0;
                                 while (matched < marker.Length && block[offset + matched] == marker[matched])
                                 {
                                     matched++;
                                 }
-                                if (matched < marker.Length)
-                                {
-                                    offset -= skip[block[offset]];
-                                    continue;
-                                }
+                                if (matched < marker.Length) continue;
                                 int next = offset + marker.Length;
                                 if (next < available && block[next] >= '0' && block[next] <= '9')
-                                {
-                                    offset--;
                                     continue;
-                                }
                                 int start = offset;
                                 int finish = next;
                                 while (start > end && block[start - 1] != 10) start--;
                                 while (finish < available && block[finish] != 10) finish++;
                                 string line = Encoding.UTF8.GetString(block, start, finish - start);
-                                offset = start - 1;
+                                cursor = finish + 1 + anchor;
                                 if (found != null &&
                                     line.IndexOf("\"Deleted\":true", StringComparison.Ordinal) < 0)
                                 {
@@ -170,12 +168,13 @@ namespace FeiqLight
                                             found = match;
                                             break;
                                         }
-                                        if (found == null) found = match;
+                                        if (found == null) newestInBlock = match;
                                     }
                                 }
                                 catch (ArgumentException) { }
                                 catch (InvalidOperationException) { }
                             }
+                            if (found == null) found = newestInBlock;
                         }
                         if (found != null && found.Deleted) break;
                         if (end > 8 * 1024 * 1024) throw new IOException("历史单条记录超过安全读取范围。");
@@ -520,6 +519,7 @@ namespace FeiqLight
                 {
                     record.RemoveAttachments(removed);
                 }
+                ApplyIncomingCancellations(record);
             }
         }
 

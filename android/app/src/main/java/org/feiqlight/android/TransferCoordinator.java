@@ -18,6 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import org.feiqlight.android.core.*;
 
 /** 负责消息入站、文本发送、传输任务调度、进度推送、流拷贝与历史查询。 */
@@ -189,22 +190,26 @@ final class TransferCoordinator {
     }
 
     void incoming(LanNode.Peer peer, LanNode.Message message, boolean update, long epoch) {
-        boolean inbound = !message.outgoing && !update;
-        CompletableFuture<Void> committed = inbound ? new CompletableFuture<>() : null;
+        Supplier<Boolean> persist = () -> persistMessage(peer, message, update);
+        Consumer<Boolean> publish = inserted -> afterMessageStored(peer, message, update, epoch, inserted);
+        if (message.outgoing || update) service.queue(() -> publish.accept(persist.get()));
+        else commitIncoming(epoch, persist, publish);
+    }
+
+    <T> void commitIncoming(long epoch, Supplier<T> persist, Consumer<T> afterCommit) {
+        CompletableFuture<Void> committed = new CompletableFuture<>();
         boolean queued = service.queue(() -> {
-            boolean inserted;
+            T result;
             try {
-                if (inbound && !service.currentConnection(epoch)) throw new IllegalStateException("消息所属连接已结束");
-                inserted = persistMessage(peer, message, update);
+                if (!service.currentConnection(epoch)) throw new IllegalStateException("消息所属连接已结束");
+                result = persist.get();
             } catch (RuntimeException error) {
-                if (inbound) committed.completeExceptionally(error);
+                committed.completeExceptionally(error);
                 throw error;
             }
-            // 网络只等待 SQLite 事务。列表刷新、通知与自动接收仍按原顺序在提交之后运行。
-            if (inbound) committed.complete(null);
-            afterMessageStored(peer, message, update, epoch, inserted);
+            committed.complete(null);
+            if (afterCommit != null) afterCommit.accept(result);
         });
-        if (!inbound) return;
         if (!queued) throw new IllegalStateException("消息接收服务已停止");
         try {
             committed.get();

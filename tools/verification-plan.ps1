@@ -22,8 +22,10 @@ function Get-VerificationPlan([string[]]$Files) {
         @{ Pattern = '^src/(ChatForm(\.(Send|SendRecovery))?|MainForm\.AutoRetry|ChatRecord)\.cs$'
             WindowsSend = @('*'); WindowsRecheck = @('草稿') },
         @{ Pattern = '^src/MainForm\.TransferActions\.cs$'; WindowsSend = @('取消发送等待写盘') },
-        @{ Pattern = '^src/MainForm\.(Messages|Transfers)\.cs$'; WindowsSend = @('接收历史保存失败') },
-        @{ Pattern = '^(src/ToolsService(\.Requests)?|tests/ToolsTests)\.cs$'; WindowsShare = $true },
+        @{ Pattern = '^src/(MainForm\.(Messages|Transfers)|IncomingCancellationStore|LocalStore(\.History)?)\.cs$'
+            WindowsSend = @('接收历史保存失败', '附件取消回执') },
+        @{ Pattern = '^src/ChatForm\.Receive\.cs$'; WindowsSend = @('附件取消回执') },
+        @{ Pattern = '^(src/ToolsService(\.Requests)?|tests/ToolsTests(\.SharedFiles)?)\.cs$'; WindowsShare = $true },
         @{ Pattern = '^src/(LanService\.(Messages|Transport|Discovery|SecureSync)|SecureIdentity|Protocol|MessageText)\.cs$'
             WindowsSend = @('*'); Interop = $true },
         @{ Pattern = '^src/(GuestWindow(\..+)?|ModernWindow)\.cs$'; WindowsRecheck = @('A ') },
@@ -50,6 +52,10 @@ function Get-VerificationPlan([string[]]$Files) {
                 '(core/LanIncoming|core/LanDiscovery|ServiceConnectionHost|TransferCoordinator)\.java$')
             AndroidTests = @("${android}CollaborationTest.incomingAckWaitsForSqliteAndOriginalPacketSurvivesRetry")
             Interop = $true },
+        @{ Pattern = ('^android/app/src/main/java/org/feiqlight/android/' +
+                '(core/(LanDiscovery|LanNode|LanReleaseQueue|LanSecureSession)|ReceiveScheduler|ServiceConnectionHost|TransferCoordinator)\.java$')
+            AndroidTests = @("${android}TransferMilestoneTest.earlySingleCancelKeepsSiblingInvitationAndHistory",
+                "${android}core.NetworkRecoveryTest.trustedCancellationArrivesBeforeRediscovery"); Interop = $true },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/SharedFiles\.java$'
             AndroidTests = @("${android}SharedFilesTest") },
         @{ Pattern = ('^android/app/src/main/java/org/feiqlight/android/' +

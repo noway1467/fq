@@ -1,4 +1,6 @@
-param([switch]$Server,[string]$TemporaryDirectory,[string]$OutputDirectory,[ValidateSet('chat-header','sources','source-layout','source-location','scrollbar','active-actions','local-files','settings-cleanup','ui-corrections','guest-quota','guest-text','zip')][string]$Case)
+param([switch]$Server,[string]$TemporaryDirectory,[string]$OutputDirectory,
+    [ValidateSet('chat-header','sources','source-layout','source-location','scrollbar','active-actions','local-files',
+        'settings-cleanup','ui-corrections','guest-quota','guest-text','zip','receive-menus')][string]$Case)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 $temporary=if($TemporaryDirectory){[IO.Path]::GetFullPath($TemporaryDirectory)}else{Join-Path $root 'build/tmp/transfer-features'}

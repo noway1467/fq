@@ -573,6 +573,7 @@ namespace FeiqLight
                 // 只恢复不属于当前进程的等待记录；仍在重试的消息不能被误判为失败。
                 foreach (ChatRecord record in result)
                 {
+                    ApplyIncomingCancellations(record);
                     if (record.Outgoing && record.State == "等待确认" &&
                         !activePending.ContainsKey(record.PeerId + "/" + record.Packet))
                     {

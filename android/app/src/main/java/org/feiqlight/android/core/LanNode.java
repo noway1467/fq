@@ -9,6 +9,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.*;
 import javax.net.ssl.SSLSocket;
+import org.feiqlight.android.core.LanReleaseQueue.PendingRelease;
 
 /** 无 Android 依赖的通信核心，JVM 测试直接运行 APK 使用的同一份代码。 */
 public final class LanNode implements AutoCloseable {
@@ -98,8 +99,8 @@ public final class LanNode implements AutoCloseable {
         void error(String text);
         default void networkStateChanged(boolean available, String reason) { }
         default void networkReset() { }
-        default void offerCanceled(Peer peer, long packet) { }
-        default void offerFileCanceled(Peer peer, long packet, int fileId) { }
+        default void offerCanceled(Peer peer, long packet) { throw new IllegalStateException("附件取消处理尚未就绪"); }
+        default void offerFileCanceled(Peer peer, long packet, int fileId) { throw new IllegalStateException("附件取消处理尚未就绪"); }
         default void fileProgress(Peer peer, long packet, long file, int percent, String state) { }
         default void fileProgress(
                 Peer peer, long packet, long file, int percent, String state, double bytesPerSecond) {
@@ -328,16 +329,6 @@ public final class LanNode implements AutoCloseable {
 
     public interface SourceResolver {
         Source resolve(String key) throws IOException;
-    }
-
-    static final class PendingRelease {
-        String key, deviceId, fingerprint, body;
-        Peer peerHint;
-        long createdAt, lastAttempt;
-        int attempts;
-        boolean done;
-        final AtomicBoolean sending = new AtomicBoolean();
-        final AtomicBoolean transmitting = new AtomicBoolean();
     }
 
     volatile SocketBinding socketBinding;

@@ -81,7 +81,7 @@ function Invoke-SelectedRegressions($selection) {
     }
     if ($selection.WindowsShare) {
         Invoke-Script 'shared-reconnect' 'tests/shared-remote.ps1' @(
-            '-TestFilter', '6 位数字连接码|多目录：追加|远控重连仍需', '-TemporaryDirectory', "$work/share"
+            '-TestFilter', '6 位数字连接码|多目录：追加|远控重连仍需|源变化即时断流', '-TemporaryDirectory', "$work/share"
         ) $noCompiler
     }
     if ($selection.AndroidTests.Count) {

@@ -528,14 +528,28 @@ public final class SharedFilesTest {
         }
     }
     @Test public void sourceNotificationMetadataChangeStopAndLogoutInterruptArchivesWithoutEocd()throws Exception {
-        for(String mode:Arrays.asList("notification","metadata","close","logout")) {
+        for(String mode:Arrays.asList("notification","metadata","close","logout","reconnect")) {
             docs.documents.clear();docs.children.clear();Doc large=large("root",mode);
             try(SharedFiles server=new SharedFiles(context,TREE,0,true)) {
-                String cookie=login(server),id=get(server,"/api/list?limit=1",cookie).json().getString("id");
+                String body = new JSONObject().put("mode", "share").put("code", server.code()).toString();
+                Reply login = request(server.port(), "/api/login", "", body, "", "POST");
+                assertEquals(200, login.code);
+                String cookie = "fq_share=" + login.json().getString("token");
+                String id = get(server, "/api/list?limit=1", cookie).json().getString("id");
                 try(ArchiveConnection download=new ArchiveConnection(server,id,cookie)) {
                     assertEquals(200,download.reply.code);InputStream input=awaitArchive(server,cookie);long start=System.nanoTime();
                     if(mode.equals("notification")){large.modified++;context.getContentResolver().notifyChange(TREE,null);}
-                    else if(mode.equals("metadata"))large.modified++;else if(mode.equals("close"))server.close();else assertEquals(200,request(server.port(),"/api/logout",cookie,"{\"mode\":\"share\"}","X-FQ-Token: "+cookie.substring(9)+"\r\n","POST").code);
+                    else if (mode.equals("metadata")) large.modified++;
+                    else if (mode.equals("close")) server.close();
+                    else if (mode.equals("reconnect")) {
+                        String pair = Arrays.stream(login.headers.split("\r\n")).filter(h -> h.startsWith("Set-Cookie: fq_pair_"))
+                                .findFirst().get().substring(12).split(";")[0];
+                        Reply next = request(server.port(), "/api/reconnect", pair,
+                                "{\"mode\":\"share\"}", "X-FQ-Reconnect: 1\r\n", "POST");
+                        assertEquals(200, next.code);
+                        assertEquals(200, get(server, "/api/list", "fq_share=" + next.json().getString("token")).code);
+                    } else assertEquals(200, request(server.port(), "/api/logout", cookie, "{\"mode\":\"share\"}",
+                            "X-FQ-Token: " + cookie.substring(9) + "\r\n", "POST").code);
                     byte[] partial=download.readBody();assertTrue(partial.length<contentLength(download.reply));assertFalse(eocd(partial));assertFalse(open(input));assertTrue(mode,System.nanoTime()-start<TimeUnit.SECONDS.toNanos(2));
                 }
             }

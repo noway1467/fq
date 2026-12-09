@@ -102,11 +102,7 @@ namespace FeiqLight
             network.ReceiveClipboardImage = (peer, png, authorized) =>
                 ClipboardDelivery.ReceiveImage(
                     this, peer, png, authorized, FileReceiveStatus, clipboardSync.ReceivedImage);
-            foreach (string key in store.IncomingCancellations())
-            {
-                canceledIncomingOffers.Add(key);
-                canceledIncomingOrder.Enqueue(key);
-            }
+            store.IncomingCancellations();
             Activated += delegate
             {
                 if (ActiveChat != null && ActiveChat.Visible) ActiveChat.RefreshLocalFilesAsync();

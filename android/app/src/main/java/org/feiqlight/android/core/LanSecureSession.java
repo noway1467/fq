@@ -11,6 +11,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import javax.net.ssl.SSLSocket;
 import org.feiqlight.android.core.LanNode.*;
+import org.feiqlight.android.core.LanReleaseQueue.PendingRelease;
 
 /** 已认证连接上的操作分派、消息投递和对端同步。 */
 final class LanSecureSession {

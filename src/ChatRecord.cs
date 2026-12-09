@@ -45,6 +45,47 @@ namespace FeiqLight
         public string ReplySender { get; set; }
         public string ReplyPreview { get; set; }
 
+        internal bool CancelIncomingFiles(int? fileId)
+        {
+            if (Outgoing || State == "已导入记录" || Transfers == null) return false;
+            bool changed = false;
+            foreach (FileTransferState file in Transfers)
+            {
+                if (fileId.HasValue && file.Id != fileId.Value) continue;
+                if (!String.IsNullOrEmpty(file.LocalPath) || file.Status == "已保存" || file.Status == "本机文件已删除" ||
+                    file.Status == "已拒绝" || file.Status == "对方已取消发送") continue;
+                file.Percent = 0;
+                file.BytesPerSecond = 0;
+                file.Error = null;
+                file.Status = file.SavedBefore ? "本机文件已删除" : "对方已取消发送";
+                file.MarkCurrent();
+                changed = true;
+            }
+            if (Transfers.Any(file => file.Status == "对方已取消发送") &&
+                (!fileId.HasValue || changed) && State != "对方已取消发送")
+            {
+                string next = fileId.HasValue ? ReceivedBatchStatus(Transfers) : "对方已取消发送";
+                if (State != next) changed = true;
+                State = next;
+            }
+            return changed;
+        }
+
+        internal static string ReceivedBatchStatus(FileTransferState[] transfers)
+        {
+            var files = transfers.GroupBy(file => file.Id).Select(group => group.First()).ToArray();
+            int saved = files.Count(file => file.Status == "已保存" && !String.IsNullOrEmpty(file.LocalPath));
+            int deleted = files.Count(file => file.Status == "本机文件已删除"
+                || file.SavedBefore && String.IsNullOrEmpty(file.LocalPath));
+            int refused = files.Count(file => file.Status == "已拒绝");
+            int canceled = files.Count(file => file.Status == "对方已取消发送");
+            if (saved == files.Length) return "已保存";
+            return "已接收 " + (saved + deleted) + " / " + files.Length
+                + (deleted > 0 ? " · 本机已删除 " + deleted : "")
+                + (refused > 0 ? " · 已拒绝 " + refused : "")
+                + (canceled > 0 ? " · 对方已取消发送 " + canceled : "");
+        }
+
         public string ReplySummary()
         {
             string text = DisplayText();

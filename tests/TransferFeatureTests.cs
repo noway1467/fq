@@ -292,7 +292,10 @@ namespace FeiqLight.Tests
                     foreach(string text in new[]{"打开文件","打开方式…","打开文件位置","删除本机文件","查看所在会话"})Check(menu.Items.Cast<ToolStripItem>().Any(item=>item.Text==text),"已存任务缺少菜单："+text);SaveMenu(menu,"transfer-saved-menu-"+(dark?"dark":"light"));
                     FinishDialogs(()=>menu.Items.Cast<ToolStripItem>().Single(item=>item.Text=="删除本机文件").PerformClick(),"删除这个文件？","删除文件");menu.Close();Check(!File.Exists(saved)&&store.IncomingAttachments(peer.Id,101).Single().Transfers[1].Status=="本机文件已删除","任务菜单删除文件未执行或未落盘");
                     more.PerformClick();Check(menu.Items.Cast<ToolStripItem>().Any(item=>item.Text=="重新接收"),"已删除聊天附件缺少重新接收入口");menu.Close();
-                    RightClickTransfer(list,TransferIndex(list,102,0));Check(menu.Items.Cast<ToolStripItem>().Any(item=>item.Text=="继续接收")&&menu.Items.Cast<ToolStripItem>().Any(item=>item.Text=="继续当前列表中的接收")&&menu.Items.Cast<ToolStripItem>().Any(item=>item.Text=="暂停当前列表中的接收"),"待处理任务菜单缺少调度操作");
+                    RightClickTransfer(list, TransferIndex(list, 102, 0));
+                    var actions = menu.Items.Cast<ToolStripItem>().Select(item => item.Text).ToArray();
+                    Check(actions.Contains("继续接收") && actions.Contains("继续当前列表中的接收"), "待处理任务菜单缺少继续操作");
+                    Check(!actions.Contains("暂停当前列表中的接收"), "没有排队或活跃接收时出现了批量暂停");
                     FinishDialogs(()=>menu.Items.Cast<ToolStripItem>().Single(item=>item.Text=="取消接收并清理断点").PerformClick(),null,null,()=>store.IncomingAttachments(peer.Id,102).Single().Transfers[0].Status=="已取消 · 点击重试");menu.Close();Check(!File.Exists(canceledPart)&&store.IncomingAttachments(peer.Id,102).Single().Transfers[0].Percent==0,"取消暂停任务未清断点或清进度");
                     RightClickTransfer(list,TransferIndex(list,103,0));Check(more.Visible&&menu.Visible&&secondary.Text=="打开文件"&&!menu.Items.Cast<ToolStripItem>().Any(item=>item.Text=="查看所在会话"),"访客文件菜单缺失或显示了假会话操作");SaveMenu(menu,"transfer-guest-menu-"+(dark?"dark":"light"));
                     FinishDialogs(()=>menu.Items.Cast<ToolStripItem>().Single(item=>item.Text=="删除本机文件").PerformClick(),"删除这个文件？","删除文件");menu.Close();Check(!File.Exists(guestFile)&&new LocalStore(store.Root).AttachmentHistory("browser-guests").Single().Transfers[0].Status=="本机文件已删除","访客本机文件删除未持久化");
@@ -538,7 +541,9 @@ namespace FeiqLight.Tests
         {
             Run("批次按附件编号统计保存、拒收和曾保存后删",()=>{
                 var saved=new FileTransferState{Id=0,Status="已保存",LocalPath="saved"};var deleted=new FileTransferState{Id=1,Status="本机文件已删除",SavedBefore=true};
-                var rejected=new FileTransferState{Id=2,Status="已拒绝"};Check(ChatForm.ReceivedBatchStatus(new[]{saved,deleted,rejected,saved})=="已接收 2 / 3 · 本机已删除 1 · 已拒绝 1","分母或历史保存数错误");
+                var rejected = new FileTransferState { Id = 2, Status = "已拒绝" };
+                Check(ChatRecord.ReceivedBatchStatus(new[] { saved, deleted, rejected, saved }) ==
+                    "已接收 2 / 3 · 本机已删除 1 · 已拒绝 1", "分母或历史保存数错误");
             });
             Run("外部删除已保存入站文件：点击提示、灰徽章、菜单、完成筛选与重收落盘", SavedLocalFileMissingRegression);
             Run("本地文件自动核验：会话、定时器、前台、历史搜索、恢复与静止零重绘", LocalFileAutomaticRestoreRegression);
@@ -554,6 +559,18 @@ namespace FeiqLight.Tests
             
             root=Path.GetFullPath(args[0]);output=Path.GetFullPath(args[1]);Directory.CreateDirectory(root);Directory.CreateDirectory(output);
             headerOnly = args.Length > 2 && args[2] == "chat-header";
+            if (args.Length > 2 && args[2] == "receive-menus")
+            {
+                Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                WindowsFormsSynchronizationContext.AutoInstall = false;
+                SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+                Run("批量继续与暂停：只处理当前列表的可操作接收", TransferBatchScopeRegression);
+                Run("传输任务：收发菜单及暂停断点清理", TransferOperationsRegression);
+                Console.WriteLine("TOTAL " + passed + " passed, " + failed + " failed");
+                return failed == 0 ? 0 : 1;
+            }
             if (args.Length > 2 && args[2] == "local-files")
             {
                 Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException); Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false); WindowsFormsSynchronizationContext.AutoInstall = false; SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());

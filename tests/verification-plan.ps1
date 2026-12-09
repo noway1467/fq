@@ -19,10 +19,11 @@ function Case([string]$Name, [scriptblock]$Body) {
     Write-Output "PASS $Name"
 }
 Case '文档改动不触发程序测试，未知代码明确列为未覆盖' {
-    $plan = Get-VerificationPlan @('docs/开发与验证.md', 'src/NewFeature.cs', 'src/ChatForm.Receive.cs')
+    $plan = Get-VerificationPlan @('docs/开发与验证.md', 'src/NewFeature.cs')
     Check ($plan.Documentation.Count -eq 1 -and $plan.Unmapped -contains 'src/NewFeature.cs') '丢失未覆盖文件'
-    Check ($plan.Unmapped -contains 'src/ChatForm.Receive.cs') '未登记接收回归却套用发送用例'
     Check (!$plan.WindowsSend.Count -and !$plan.AndroidTests.Count -and !$plan.Interop) '自动扩成无关测试'
+    $receive = Get-VerificationPlan @('src/ChatForm.Receive.cs')
+    Check ($receive.WindowsSend.Count -eq 1 -and $receive.WindowsSend -contains '附件取消回执') '接收改动未选中对应的回执回归'
 }
 Case 'Windows 草稿和队列共用入口去重，不拉起 Android 或浏览器' {
     $plan = Get-VerificationPlan @('src/ChatForm.cs', 'src/ChatForm.Send.cs', 'tests/Recheck128Tests.cs')

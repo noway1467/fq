@@ -26,7 +26,9 @@ public class PairingCodeTest {
                 try(javax.net.ssl.SSLSocket tls=a.sessions.authenticatedClient(raw,b.security().fingerprint)){
                     a.sessions.authenticateSecureClient(tls,b.deviceId,b.security().fingerprint,"乙",false,true);
                     SecureIdentity.writeText(tls.getOutputStream(),"C\n"+a.port());SecureIdentity.writeFrame(tls.getOutputStream(),invalid);
-                    assertEquals("REJECTED",SecureIdentity.readText(tls.getInputStream(),32));assertEquals(0,writes.get());
+                    // 这两个测试节点的 TLS Hello 都声明了 FQCLIPREASON，接收方返回协商后的具体原因。
+                    assertEquals("INVALID", SecureIdentity.readText(tls.getInputStream(), 32));
+                    assertEquals(0, writes.get());
                 }finally{raw.close();a.releaseConnection(raw);}
             }
         }
