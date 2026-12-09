@@ -1,6 +1,6 @@
 # 飞Q项目文档
 
-本次整理：2026-12-08，补齐 0.9.12 的接收、系统选择器、访客配置与授权管理入口。当前版本以 [Windows](../src/AssemblyInfo.cs) / [Android](../android/app/build.gradle) 为准，版本变化见 [变更记录](变更记录.md)；安装包与设备验收状态按实际交付记录核对。
+本次整理：2026-12-09，清理过期审查、计划与交接快照，保留现行说明、验证入口和原始证据。当前版本以 [Windows](../src/AssemblyInfo.cs) / [Android](../android/app/build.gradle) 为准，版本变化见 [变更记录](变更记录.md)；安装包与设备验收状态按实际交付记录核对。
 
 ## 阅读入口
 
@@ -18,7 +18,7 @@
 | 文档维护 | [文档维护规范](文档维护规范.md) |
 | 小文件性能 | [基准说明](../tests/small-file-bench.md) |
 
-功能以源码为准；安装包与验收结果查对应交付记录。本机另存的实施计划、审计方案及带日期的交接是历史快照，首段注明原基线；其中的旧待办、包摘要和任务授权不替代本导航的现行文档。
+功能以源码为准；安装包与验收结果查对应交付记录。已结项方案中的有效行为与命令并入现行文档，版本历史查 Git；未定位现象与原始证据留在 `build/` 对应记录中。
 
 ## 源码定位
 
@@ -68,6 +68,6 @@ Windows 接收队列与状态：[ChatForm.Receive.cs](../src/ChatForm.Receive.cs
 
 ## 版本管理与本地资料
 
-离线文本、图片暂存、聊天页重建与切网恢复的复现步骤及设备验收见[离线图文切网修复与验收](../离线图文切网修复与验收.md)。Android 的短期 URI 副本归 `SendDocumentBatch` 管理，雷电隔离包入口为 `OfflineChatInstrumentation`。
+离线文本、图片暂存、聊天页重建与切网恢复的验证入口见[开发与验证](开发与验证.md#离线图文设备验证)。Android 的短期 URI 副本归 `SendDocumentBatch` 管理，雷电隔离包入口为 `OfflineChatInstrumentation`。
 
-现行文档随源码提交；验证记录放 `build/`，历史资料放 `docs/archive/`。密钥、签名、聊天资料和本机记录不提交。新增公开文档按 `.gitignore` 白名单放行；构建所需的 [素材许可](Twemoji-LICENSE-GRAPHICS.txt) 须保留。
+现行文档随源码提交；验证记录放 `build/`，过期审查和重复计划按用户要求回收，不再累积历史快照目录。密钥、签名、聊天资料和本机记录不提交。新增公开文档按 `.gitignore` 白名单放行；构建所需的 [素材许可](Twemoji-LICENSE-GRAPHICS.txt) 须保留。
