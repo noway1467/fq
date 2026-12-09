@@ -79,10 +79,16 @@ function Invoke-SelectedRegressions($selection) {
         if ($filters -notcontains '*') { $options += @('-' + $entry[2], ($filters -join '|')) }
         Invoke-Script $name "tests/$name.ps1" $options ($noCompiler ?? $noDesktop)
     }
-    if ($selection.WindowsShare) {
+    $toolsFilters = @($selection.WindowsTools | Where-Object { $_ })
+    if ($selection.WindowsShare) { $toolsFilters += @('6 位数字连接码', '多目录：追加', '远控重连仍需', '源变化即时断流') }
+    if ($toolsFilters.Count) {
         Invoke-Script 'shared-reconnect' 'tests/shared-remote.ps1' @(
-            '-TestFilter', '6 位数字连接码|多目录：追加|远控重连仍需|源变化即时断流', '-TemporaryDirectory', "$work/share"
+            '-TestFilter', ($toolsFilters -join '|'), '-TemporaryDirectory', "$work/share"
         ) $noCompiler
+    }
+    if ($selection.DesktopInput) {
+        $desktopOptions = @('-Desktop', '-TemporaryDirectory', "$work/desktop")
+        Invoke-Script 'desktop-input' 'tests/shared-remote.ps1' $desktopOptions ($noCompiler ?? $noDesktop)
     }
     if ($selection.AndroidTests.Count) {
         Invoke-Script 'android-targeted' 'tests/android-targeted.ps1' @(

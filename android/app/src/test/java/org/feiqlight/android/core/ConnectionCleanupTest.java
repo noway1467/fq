@@ -162,4 +162,35 @@ public final class ConnectionCleanupTest {
             }
         }
     }
+
+    @Test public void fullToolSlotsWakePendingReverseWithoutWaitingForTimeout() throws Exception {
+        File root = Files.createTempDirectory("reverse-capacity-").toFile();
+        try (LanNode local = node(new File(root, "local"), "5".repeat(32), new Inbox());
+             LanNode remote = node(new File(root, "remote"), "6".repeat(32), new Inbox())) {
+            LanNode.Peer target = peer(remote);
+            local.security().ensureTrusted(target.deviceId, target.fingerprint, target.name);
+            local.peerConnector = (direct, address) -> {
+                synchronized (local.gate) {
+                    local.releaseConnection(direct);
+                    for (int i = 0; i < 12; i++) assertTrue(local.registerConnection(new Socket(), LanNode.ConnectionClass.TOOL, true));
+                    String ticket = local.reverseRequests.keySet().iterator().next();
+                    try (Socket incoming = new Socket()) {
+                        assertTrue(local.registerConnection(incoming, LanNode.ConnectionClass.CONTROL, false));
+                        java.lang.reflect.Method accept = LanConnectionPool.class.getDeclaredMethod("acceptReverse",
+                                Socket.class, java.io.InputStream.class);
+                        accept.setAccessible(true);
+                        byte[] bytes = ticket.getBytes(java.nio.charset.StandardCharsets.US_ASCII);
+                        assertEquals(false, accept.invoke(local.pool, incoming, new java.io.ByteArrayInputStream(bytes)));
+                        local.releaseConnection(incoming);
+                    } catch (ReflectiveOperationException error) { throw new AssertionError(error); }
+                }
+                throw new IOException("直连已结束");
+            };
+            long start = System.nanoTime();
+            assertThrows(LanNode.ConnectionCapacityException.class, () -> local.connectPeer(target, target.endpoint.getPort()));
+            assertTrue(System.nanoTime() - start < TimeUnit.SECONDS.toNanos(2));
+            assertTrue(local.reverseRequests.isEmpty());
+            assertEquals(12, local.toolActive);
+        }
+    }
 }

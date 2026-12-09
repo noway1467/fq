@@ -57,6 +57,32 @@ public final class GuestLifetimeTest {
             }
         } finally { request.disconnect(); }
     }
+    @Test public void stopDuringExportKeepsCompleteUploadInReceivedList() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        byte[] bytes = {2, 4, 6};
+        try (GuestTransfer server = new GuestTransfer(context, Collections.emptyList(), true, true)) {
+            byte[] meta = new JSONObject().put("name", "stop.bin").put("size", bytes.length).toString()
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            String id = upload(server, "/api/prepare", meta, true).getString("id");
+            upload(server, "/api/chunk?id=" + id + "&offset=0", bytes, false);
+            server.saveUpload = (file, name, relative, task) -> {
+                server.requestStop();
+                throw new IOException("系统导出已停止");
+            };
+            HttpURLConnection finish = (HttpURLConnection)new URL("http://127.0.0.1:" + server.port()
+                    + "/api/finish?id=" + id).openConnection(java.net.Proxy.NO_PROXY);
+            try {
+                finish.setRequestMethod("POST");
+                finish.setRequestProperty("X-FQ-Guest", server.token);
+                finish.setDoOutput(true);
+                finish.getOutputStream().close();
+                assertEquals(410, finish.getResponseCode());
+            } finally { finish.disconnect(); }
+            server.close();
+            assertEquals("stop.bin", context.getSharedPreferences("guest_received", 0).getString(id, ""));
+            assertArrayEquals(bytes, java.nio.file.Files.readAllBytes(new File(context.getFilesDir(), "received/" + id).toPath()));
+        }
+    }
     private static Object field(Object target,String name)throws Exception {Field f=target.getClass().getDeclaredField(name);f.setAccessible(true);return f.get(target);}
     private static void set(Object target,String name,Object value)throws Exception {Field f=target.getClass().getDeclaredField(name);f.setAccessible(true);f.set(target,value);}
     private static void invoke(Object target,String name)throws Exception {Method method=target.getClass().getDeclaredMethod(name);method.setAccessible(true);method.invoke(target);}

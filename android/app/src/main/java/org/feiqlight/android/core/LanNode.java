@@ -271,6 +271,7 @@ public final class LanNode implements AutoCloseable {
     }
 
     static final class ReverseRequest {
+        boolean atCapacity;
         String deviceId, fingerprint;
         int port;
         Socket client, direct;

@@ -61,10 +61,10 @@ namespace FeiqLight
                 file.MarkCurrent();
                 changed = true;
             }
-            if (Transfers.Any(file => file.Status == "对方已取消发送") &&
-                (!fileId.HasValue || changed) && State != "对方已取消发送")
+            if (Transfers.Any(file => file.Status == "对方已取消发送"))
             {
-                string next = fileId.HasValue ? ReceivedBatchStatus(Transfers) : "对方已取消发送";
+                string next = Transfers.All(file => file.Status == "对方已取消发送")
+                    ? "对方已取消发送" : ReceivedBatchStatus(Transfers);
                 if (State != next) changed = true;
                 State = next;
             }

@@ -371,11 +371,7 @@ public final class ChatService extends Service {
         else editor.remove(key);
         editor.apply();
     }
-    static boolean wasStored(String state) {
-        return "已保存".equals(state)
-                || "本机文件已删除".equals(state)
-                || (state != null && state.startsWith("已接收"));
-    }
+    static boolean wasStored(String state) { return IncomingOfferCompletion.wasStored(state); }
     FileProgress progress(String peer, long packet, long file, boolean outgoing) {
         String key = fileKey(peer, packet, file, outgoing);
         FileProgress replay = replayProgress.get(key);

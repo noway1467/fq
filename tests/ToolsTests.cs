@@ -87,6 +87,8 @@ namespace FeiqLight.Tests
             };
             if(args.Length>0&&args[0]=="shared-files"){RunSharedFiles(run,root,args.Length>2?args[2]:"");Console.WriteLine("RESULT "+passed+" passed, "+failed+" failed");return failed==0?0:1;}
             RemoteReuseTests.Run(run, root);
+            run("关闭终端唤醒有效会话轮询并串行释放写端", TerminalCloseWhileReading);
+            run("新登录移除过期远控时回收原终端进程", () => ExpiredRemoteRetiresTerminal(root));
             if(args.Length>0&&args[0]=="remote-reuse"){Console.WriteLine(passed+" passed, "+failed+" failed");return failed==0?0:1;}
             RunSharedFiles(run,root);
             string folder = Path.Combine(root, "shared"); Directory.CreateDirectory(folder); Directory.CreateDirectory(Path.Combine(folder, "子目录"));
@@ -556,35 +558,7 @@ namespace FeiqLight.Tests
                     Assert(Request(server.Port,"/native/paired").Code==204&&Request(server.Port,"/native/unavailable").Code==204,"原生状态通知端点应返回 204");
                 }
             });
-            run("终端等待桌面检查期间可读取状态并结束会话", () => {
-                using (var entered = new System.Threading.ManualResetEventSlim())
-                using (var release = new System.Threading.ManualResetEventSlim())
-                using (var terminal = new RemoteTerminal(() => { entered.Set(); return release.Wait(5000); }))
-                using (var server = new ToolsService(0, true))
-                {
-                    server.Terminal = terminal;
-                    server.ConfirmRemote = address => true;
-                    server.AllowRemote();
-                    string cookie = Login(server, "remote");
-                    var open = System.Threading.Tasks.Task.Run(() => {
-                        try { return Request(server.Port, "/api/terminal", cookie,
-                            "{\"action\":\"open\"}", TokenHeader(cookie)).Code; }
-                        catch (EndOfStreamException) { return 0; }
-                    });
-                    try
-                    {
-                        Assert(entered.Wait(2000), "终端未进入桌面检查");
-                        var stop = System.Threading.Tasks.Task.Run(() => {
-                            bool active = server.RemoteActive;
-                            server.SuspendRemote();
-                            return active;
-                        });
-                        Assert(stop.Wait(2000) && stop.Result && !server.RemoteActive, "慢终端操作占用公共状态锁");
-                    }
-                    finally { release.Set(); }
-                    Assert(open.Wait(3000) && (open.Result == 0 || open.Result == 401), "旧会话恢复了终端");
-                }
-            });
+            run("终端等待桌面检查期间可读取状态并结束会话", TerminalWaitForDesktop);
             run("远控快捷键与远程终端：鉴权、中文命令、Ctrl+C中断子进程、重启与会话结束回收", () => {
                 ushort[] taskView = RemoteDesktop.ParseChord(new Dictionary<string, object> { { "modifiers", new object[] { "win" } }, { "key", "tab" } });
                 Assert(taskView.SequenceEqual(new ushort[] { 0x5b, 0x09 }), "Win+Tab 任务视图键码无效");

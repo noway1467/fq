@@ -83,7 +83,8 @@ final class PhoneRemoteAccess implements AutoCloseable {
             request.requireCurrentTrust(security);
             if(!data.optString("mode").equals("remote"))throw new ToolsHttp.Failure(403,"此端口仅供手机远控");
             if(reconnect){if(!request.header("X-FQ-Reconnect").equals("1"))throw new ToolsHttp.Failure(403,"请求校验失败");if(!pairings.contains(remembered,request.pairScope("phone-remote")))throw new ToolsHttp.Failure(401,"请先输入连接码配对");}
-            else if(codeUsed||now-created>=600000000000L||!code.equals(data.optString("code")))throw new ToolsHttp.Failure(403,"连接码错误或过期");
+            else if (codeUsed || now - created >= 600000000000L || !code.equals(data.optString("code").trim()))
+                throw new ToolsHttp.Failure(403, "连接码错误或过期");
             boolean sameController = reconnect && currentPairing.equals(remembered)
                     && java.util.Objects.equals(fingerprint, request.fingerprint);
             if(pending||valid()&&!sameController)throw new ToolsHttp.Failure(409,"已有控制端或请求等待确认");

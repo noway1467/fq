@@ -187,7 +187,6 @@ namespace FeiqLight
                     if (remainingTicks <= 0) return SnapshotLocked(since, clientSession);
                     int waitMs = Math.Max(1, (int)(remainingTicks * 1000L / Stopwatch.Frequency));
                     Monitor.Wait(gate, Math.Min(waitMs, 100));
-                    if (disposed || ownerToken != sessionToken) throw new ToolsHttp.HttpError(401, "控制已停止");
                 }
             }
         }
@@ -506,10 +505,15 @@ namespace FeiqLight
                 if (Process != null)
                 {
                     try { if (!Process.HasExited) Process.Kill(); } catch { }
-                    try { Process.Dispose(); } catch { }
                 }
                 // 先结束读取管道的进程，解除可能阻塞的写入，再释放写端。
-                if (Writer != null) { try { Writer.Dispose(); } catch { } }
+                if (Writer != null) lock (Writer)
+                {
+                    try { Writer.Dispose(); }
+                    catch (IOException) { }
+                    catch (ObjectDisposedException) { }
+                }
+                if (Process != null) Process.Dispose();
             }
         }
 

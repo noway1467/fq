@@ -184,6 +184,20 @@ final class ChatStore extends SQLiteOpenHelper {
         }finally{db.endTransaction();historyChanged.run();}
     }
     private static String replyPreview(LanNode.Message message){return message.text.isEmpty()&&!message.files.isEmpty()?"[文件] "+message.files.get(0).name:message.text;}
+    void updateIncomingOffer(String peer, LanNode.Message message) {
+        SQLiteDatabase db = getWritableDatabase();
+        ContentValues fields = new ContentValues();
+        fields.put("state", message.state);
+        fields.put("text", message.text);
+        fields.put("files", Protocol.files(message.files));
+        db.update("messages", fields, "peer=? AND packet=? AND outgoing=0",
+                new String[]{peer, Long.toString(message.number)});
+        db.execSQL("UPDATE peers SET preview=? WHERE id=? AND "
+                + "(SELECT id FROM messages WHERE peer=? ORDER BY time DESC,id DESC LIMIT 1)="
+                + "(SELECT id FROM messages WHERE peer=? AND packet=? AND outgoing=0)",
+                new Object[]{MessageText.normalizeLineBreaks(replyPreview(message)).replace('\n', ' '),
+                        peer, peer, peer, message.number});
+    }
     void deleteMessages(String peer,List<LanNode.Message> selected) {
         SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
         try {

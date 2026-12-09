@@ -23,7 +23,7 @@ final class GuestTransfer implements AutoCloseable {
     }
     private static final class Upload {
         final String id,name,relative;final long size;final File partial,target;long offset,time;boolean canceled,moved,placed,saved;String warning="";
-        boolean saving;CountDownLatch finished;volatile LanNode.Transfer saveTask;
+        boolean saving, registered;CountDownLatch finished;volatile LanNode.Transfer saveTask;
         RandomAccessFile output;long flushed,touched;
         Upload(String name,long size,File directory,String relative){this.name=name;this.size=size;this.relative=relative;id=SharedFiles.random(32);target=new File(directory,id);partial=new File(directory,".fq-guest-"+id+".part");}
     }
@@ -260,23 +260,53 @@ final class GuestTransfer implements AutoCloseable {
             finishUpload(upload,response);return;
         }
         try {
-                check();if(!upload.moved){Files.move(upload.partial.toPath(),upload.target.toPath());upload.moved=true;upload.time=System.currentTimeMillis();}
+                check();
+                if (!upload.moved) {
+                    Files.move(upload.partial.toPath(), upload.target.toPath());
+                    upload.moved = true;
+                    upload.time = System.currentTimeMillis();
+                }
+                // 私有接收区已拥有完整文件。先登记，再进入可被停止的系统目录导出。
+                if (!upload.registered) {
+                    String meta = new JSONObject().put("size", upload.size).put("time", upload.time)
+                            .put("relativePath", upload.relative).toString();
+                    android.content.SharedPreferences guests = context.getSharedPreferences("guest_received", Context.MODE_PRIVATE);
+                    if (!guests.edit().putString(upload.id, upload.name).putString("meta:" + upload.id, meta).commit()) {
+                        guests.edit().remove(upload.id).remove("meta:" + upload.id).commit();
+                        throw new IOException("文件已接收，接收记录未能写入");
+                    }
+                    upload.registered = true;
+                }
                 ReceivedStorage storage=new ReceivedStorage(context);
                 if(!upload.placed) {
                     try{saveUpload.save(upload.target,upload.name,upload.relative,upload.saveTask);}
-                    catch(IOException e){if(upload.saveTask.isCancelled())throw e;upload.warning=e.getMessage();}
+                    catch (IOException e) {
+                        if (upload.saveTask.isCancelled()) {
+                            check();
+                            throw e;
+                        }
+                        upload.warning = e.getMessage();
+                    }
                     upload.placed=true;
                 }
                 check();
                 if(!storage.exists(upload.target))throw new IOException("已接收的本机文件已删除，请重新选择文件上传");
-                // 文件已移动后记录仍可能写入失败；重试只补写记录，完成时间和原文件保持不变。
-                String meta=new JSONObject().put("size",upload.size).put("time",upload.time).put("relativePath",upload.relative).toString();
-                if(!context.getSharedPreferences("guest_received",Context.MODE_PRIVATE).edit().putString(upload.id,upload.name).putString("meta:"+upload.id,meta).commit())throw new IOException("文件已保存，接收记录未能写入");
                 synchronized(upload){upload.saved=true;}
                 if(!upload.warning.isEmpty())warning.accept(upload.warning);
                 received.run();
                 response.json(new JSONObject().put("complete",true).put("name",upload.name).put("warning",upload.warning).toString(),"");return;
-        }finally{synchronized(upload){upload.saveTask.close();upload.saveTask=null;upload.saving=false;upload.finished.countDown();if(stopping&&!upload.moved)Files.deleteIfExists(upload.partial.toPath());}}
+        } finally {
+            synchronized (upload) {
+                upload.saveTask.close();
+                upload.saveTask = null;
+                upload.saving = false;
+                upload.finished.countDown();
+                if (stopping) cleanUnregistered(upload);
+            }
+        }
+    }
+    private void cleanUnregistered(Upload upload) throws IOException {
+        if (!upload.registered) Files.deleteIfExists((upload.moved ? upload.target : upload.partial).toPath());
     }
     List<TextEntry> texts(boolean published) {
         if(!active())return Collections.emptyList();
@@ -339,10 +369,13 @@ final class GuestTransfer implements AutoCloseable {
         }
         ended.run();
     }
-    private void validateArchiveSource(Download file,InputStream input)throws IOException {
-        check();
+    private void checkSnapshot(Download file) throws IOException {
         if(!file.name.equals(file.source.name())||file.size!=file.source.size()||file.modified!=file.source.modified())
             throw new ToolsHttp.Failure(409,"原文件已变化，请让对方重新选择");
+    }
+    private void validateArchiveSource(Download file,InputStream input)throws IOException {
+        check();
+        checkSnapshot(file);
         if(file.source instanceof DocumentSource)((DocumentSource)file.source).check(archiveCancellation);
         else try(InputStream probe=file.source.open(0)) {
             if(probe instanceof FileInputStream&&((FileInputStream)probe).getChannel().size()!=file.size)
@@ -408,14 +441,36 @@ final class GuestTransfer implements AutoCloseable {
         }
     }
     private void send(ToolsHttp.Request request,ToolsHttp.Response response)throws Exception {
-        Download file=downloads.get(request.parameter("id"));if(file==null)throw new ToolsHttp.Failure(404,"文件不在本次分享中");
-        long size=file.source.size();long[] range=ToolsHttp.range(request.header("Range"),size);
-        if(range==null){response.bytes(416,"application/octet-stream",new byte[0],"Content-Range: bytes */"+size+"\r\n");return;}
-        try(InputStream input=file.source.open(range[0])) {
-            long left=Math.max(0,range[1]-range[0]+1);String headers="Content-Disposition: attachment; filename*=UTF-8''"+ToolsHttp.encodeDownloadName(file.source.name())+"\r\nAccept-Ranges: bytes\r\n";
-            if(!request.header("Range").isEmpty())headers+="Content-Range: bytes "+range[0]+"-"+range[1]+"/"+size+"\r\n";
-            response.begin(request.header("Range").isEmpty()?200:206,"application/octet-stream",left,headers);if(request.method.equals("HEAD"))return;
-            byte[] buffer=new byte[262144];while(left>0){check();int count=input.read(buffer,0,(int)Math.min(left,buffer.length));if(count<0)throw new EOFException();response.write(buffer,count);left-=count;}
+        Download file = downloads.get(request.parameter("id"));
+        if (file == null) throw new ToolsHttp.Failure(404, "文件不在本次分享中");
+        checkSnapshot(file);
+        String requested = request.header("Range");
+        long[] range = ToolsHttp.range(requested, file.size);
+        if (range == null) {
+            response.bytes(416, "application/octet-stream", new byte[0], "Content-Range: bytes */" + file.size + "\r\n");
+            return;
+        }
+        InputStream opened;
+        try { opened = file.source.open(range[0]); }
+        catch (IOException error) { throw new ToolsHttp.Failure(409, "原文件已变化或不可用，请让对方重新选择"); }
+        try (InputStream input = opened) {
+            if (input instanceof FileInputStream && ((FileInputStream)input).getChannel().size() != file.size)
+                throw new ToolsHttp.Failure(409, "原文件已变化，请让对方重新选择");
+            long left = Math.max(0, range[1] - range[0] + 1);
+            String headers = "Content-Disposition: attachment; filename*=UTF-8''" + ToolsHttp.encodeDownloadName(file.name)
+                    + "\r\nAccept-Ranges: bytes\r\n";
+            if (!requested.isEmpty()) headers += "Content-Range: bytes " + range[0] + "-" + range[1] + "/" + file.size + "\r\n";
+            check();
+            response.begin(requested.isEmpty() ? 200 : 206, "application/octet-stream", left, headers);
+            if (request.method.equals("HEAD")) return;
+            byte[] buffer = new byte[262144];
+            while (left > 0) {
+                check();
+                int count = input.read(buffer, 0, (int)Math.min(left, buffer.length));
+                if (count < 0) throw new EOFException();
+                response.write(buffer, count);
+                left -= count;
+            }
         }
     }
     void requestStop(){stopping=true;clearTexts();List<Upload> current;synchronized(this){current=new ArrayList<>(uploads.values());}for(Upload upload:current){LanNode.Transfer task=upload.saveTask;if(task!=null)task.close();}}
@@ -438,7 +493,12 @@ final class GuestTransfer implements AutoCloseable {
         clearTexts();
         http.close();expiry.shutdownNow();
         if(input!=null)try{input.close();}catch(IOException error){cleanupError="打包读取关闭失败："+error.getMessage();}
-        for(Upload upload:pending)synchronized(upload){try{closeUpload(upload,false);if(!upload.saved&&!upload.saving)Files.deleteIfExists(upload.partial.toPath());}catch(IOException e){cleanupError="未完成文件清理失败："+e.getMessage();}}
+        for (Upload upload : pending) synchronized (upload) {
+            try {
+                closeUpload(upload, false);
+                if (!upload.saving) cleanUnregistered(upload);
+            } catch (IOException e) { cleanupError = "未完成文件清理失败：" + e.getMessage(); }
+        }
         } finally {
             Runnable callback;
             synchronized (this) {

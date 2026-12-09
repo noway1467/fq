@@ -115,11 +115,25 @@ namespace FeiqLight
         }
         private bool AcceptReverse(TcpClient client,Stream input)
         {
-            string ticket=System.Text.Encoding.ASCII.GetString(SecureIdentity.ReadBytes(input,32));
-            lock(gate){ReverseRequest request;if(!reverseRequests.TryGetValue(ticket,out request)||!Security.IsTrusted(request.DeviceId,request.Fingerprint))return false;
-                request.Direct.Close();ReleaseConnection(request.Direct);
-                if(!MoveConnection(client,request.Kind))return false;
-                reverseRequests.Remove(ticket);request.Client=client;RegisterConnectionFingerprint(client,request.Fingerprint);request.Direct.Close();request.Ready.Set();return true;}
+            string ticket = System.Text.Encoding.ASCII.GetString(SecureIdentity.ReadBytes(input, 32));
+            lock (gate)
+            {
+                ReverseRequest request;
+                if (!reverseRequests.TryGetValue(ticket, out request) ||
+                    !Security.IsTrusted(request.DeviceId, request.Fingerprint)) return false;
+                reverseRequests.Remove(ticket);
+                // 直连仍在拨号时，其槽位在同一把锁内交给回连；直连已失败时才可能没有空位。
+                ReleaseConnection(request.Direct);
+                if (MoveConnection(client, request.Kind))
+                {
+                    request.Client = client;
+                    RegisterConnectionFingerprint(client, request.Fingerprint);
+                    request.Direct.Close();
+                }
+                else request.AtCapacity = true;
+                request.Ready.Set();
+                return request.Client != null;
+            }
         }
         // 回连只改变 TCP 建连方向，调用方仍执行原有 TLS、设备配对和业务权限检查。
         internal TcpClient ConnectPeer(Peer peer,int port,CancellationToken cancellation = default(CancellationToken),bool control=false)
@@ -175,6 +189,7 @@ namespace FeiqLight
                     if (disposed) throw new IOException("连接已取消。");
                     if (!Security.IsTrusted(request.DeviceId, request.Fingerprint))
                         throw new SecureIdentity.TrustException("设备信任已撤销。");
+                    if (request.AtCapacity) throw new ConnectionCapacityException();
                     if (request.Client == null) throw new IOException("对方未建立回连，请等待设备重新上线。");
                 }
                 request.Client.ReceiveTimeout=45000;request.Client.SendTimeout=15000;return request.Client;

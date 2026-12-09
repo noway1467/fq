@@ -1,6 +1,11 @@
 package org.feiqlight.android;
 
 import android.content.*;
+import android.media.projection.MediaProjection;
+import android.media.projection.MediaProjectionManager;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
+import org.robolectric.shadow.api.Shadow;
 import org.json.*;
 import org.junit.*;
 import org.junit.runner.RunWith;
@@ -40,7 +45,10 @@ public final class PhoneRemoteTest {
         for(Map.Entry<String,List<String>> header:connection.getHeaderFields().entrySet())if("Set-Cookie".equalsIgnoreCase(header.getKey()))for(String value:header.getValue()){if(value.startsWith("fq_phone=")||value.matches("g[0-9a-f]{16}_fq_phone=.*"))reply.session=value.split(";")[0];if(value.startsWith("fq_pair_phone_"))reply.pair=value.split(";")[0];}
         connection.disconnect();return reply;
     }
-    private static Reply login(PhoneRemoteAccess access)throws Exception{return call(access.port(),"/api/login","",new JSONObject().put("mode","remote").put("code",access.code()).toString(),true);}
+    private static Reply login(PhoneRemoteAccess access) throws Exception {
+        String body = new JSONObject().put("mode", "remote").put("code", " " + access.code() + " ").toString();
+        return call(access.port(), "/api/login", "", body, true);
+    }
     private static SecureIdentity[] identities()throws Exception{
         File root=java.nio.file.Files.createTempDirectory(new File(System.getProperty("java.io.tmpdir")).toPath(),"phone-tls-").toFile();
         SecureIdentity server=new SecureIdentity(new File(root,"server")),client=new SecureIdentity(new File(root,"client"));server.confirmation=client.confirmation=(name,code)->true;
@@ -160,7 +168,27 @@ public final class PhoneRemoteTest {
             assertEquals(401, call(server.port(), "/api/screen", old, null, false).code);
         }
     }
-    @Test public void remotePortUsesActiveConnectionAndRejectsDisconnectedService()throws Exception {
+    @Implements(MediaProjection.class)
+    public static class OldProjection {
+        boolean stopped;
+        MediaProjection.Callback callback;
+        @Implementation protected void stop() { stopped = true; }
+        @Implementation protected void registerCallback(MediaProjection.Callback value, android.os.Handler handler) {
+            callback = value;
+        }
+        @Implementation protected void unregisterCallback(MediaProjection.Callback value) { }
+        @Implementation protected android.hardware.display.VirtualDisplay createVirtualDisplay(String name, int width,
+                int height, int density, int flags, android.view.Surface surface,
+                android.hardware.display.VirtualDisplay.Callback value, android.os.Handler handler) { return null; }
+    }
+    @Implements(MediaProjectionManager.class)
+    public static class ProjectionGrant {
+        @Implementation protected MediaProjection getMediaProjection(int result, Intent data) {
+            return result == android.app.Activity.RESULT_OK ? Shadow.newInstanceOf(MediaProjection.class) : null;
+        }
+    }
+    @Test @Config(shadows = {OldProjection.class, ProjectionGrant.class})
+    public void remotePortUsesActiveConnectionAndRejectsDisconnectedService()throws Exception {
         context.getSharedPreferences("settings",0).edit().putBoolean("auto_connect",false).putBoolean("connection_enabled",false).commit();
         org.robolectric.android.controller.ServiceController<ChatService> controller=Robolectric.buildService(ChatService.class).create();
         org.feiqlight.android.core.LanNode.Listener listener=new org.feiqlight.android.core.LanNode.Listener(){public void peersChanged(){}public void error(String text){}public void message(org.feiqlight.android.core.LanNode.Peer peer,org.feiqlight.android.core.LanNode.Message message,boolean update){}};
@@ -169,6 +197,30 @@ public final class PhoneRemoteTest {
             node.start();field(controller.get(),"node",node);
             context.getSharedPreferences("settings",0).edit().putInt("port",3000).commit();
             assertEquals(PhoneRemoteAccess.portFor(port),ChatService.phoneRemotePort());
+            var remote = Robolectric.buildService(PhoneRemoteService.class).create();
+            var input = Robolectric.buildService(RemoteInputService.class).create();
+            try {
+                input.get().onServiceConnected();
+                remote.get().accessFactory = p -> new PhoneRemoteAccess(context, p, true, remote.get());
+                Intent grant = new Intent().putExtra("projection", new Intent()).putExtra("result", android.app.Activity.RESULT_OK);
+                remote.get().onStartCommand(grant, 0, 1);
+                java.lang.reflect.Field projection = PhoneRemoteService.class.getDeclaredField("projection");
+                projection.setAccessible(true);
+                OldProjection old = Shadow.extract(projection.get(remote.get()));
+                assertNotNull(old.callback);
+                PhoneRemoteService.stopActive();
+                remote.get().onStartCommand(new Intent(grant), 0, 2);
+                old.callback.onStop();
+                Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+                assertTrue("新授权请求未释放旧录屏", old.stopped);
+                assertEquals(41, Shadows.shadowOf(remote.get()).getLastForegroundNotificationId());
+                assertSame(remote.get(), PhoneRemoteService.active());
+                assertFalse(Shadows.shadowOf(remote.get()).isStoppedBySelf());
+                assertTrue(remote.get().code().matches("[0-9]{6}"));
+            } finally {
+                remote.destroy();
+                input.destroy();
+            }
             field(controller.get(),"node",null);
             try{ChatService.phoneRemotePort();fail("无连接仍开放被控端口");}catch(IOException expected){assertTrue(expected.getMessage().contains("连接"));}
         }finally{controller.destroy();}

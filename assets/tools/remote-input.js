@@ -2,7 +2,13 @@
 window.createFeiqInput = host => {
   const $ = id => document.getElementById(id);
   const clamp = (n, limit) => Math.max(-limit, Math.min(limit, Math.round(n)));
-  let pending = [], sending = false;
+  let pending = [], sending = false, dragging = false;
+  function setDrag(pressed) {
+    dragging = pressed;
+    $('drag').setAttribute('aria-pressed', String(pressed));
+    $('drag').textContent = pressed ? '松开拖拽' : '拖拽';
+  }
+  $('drag').onclick = () => input({type:dragging ? 'release' : 'drag'});
   function input(data, done) {
     const {token, mode, pagePaused, phone, display, generation} = host.state();
     if (!token || pagePaused || mode !== 'remote' || !$('screen').width) return;
@@ -23,6 +29,8 @@ window.createFeiqInput = host => {
       host.end('网络响应过慢，已停止控制以避免积压操作。请重新连接。', true);
       return;
     }
+    if (data.type === 'drag') setDrag(true);
+    else if (dragging && (data.type === 'click' || data.type === 'release')) setDrag(false);
     pending.push({data, done, time: Date.now(), version: generation});
     pump();
   }
@@ -84,7 +92,8 @@ window.createFeiqInput = host => {
     }
     input({type:'wheel', y});
   }
-  return {send:input, wheel, reset:() => {
+  return {send:input, wheel, releaseDrag:() => { if (dragging) input({type:'release'}); }, reset:() => {
+    setDrag(false);
     pending = [];
     sending = false;
   }};

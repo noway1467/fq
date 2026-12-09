@@ -10,7 +10,6 @@ namespace FeiqLight
     {
         private const int IncomingCancellationLimit = 2048;
         private string[] cancellationOrder;
-        private bool cancellationWritePending;
         // 发布后不再修改集合，界面检查正在接收的文件时无需等待磁盘写入。
         private volatile HashSet<string> cancellationKeys;
 
@@ -41,10 +40,10 @@ namespace FeiqLight
         {
             lock (gate)
             {
-                SecureIdentity.AtomicBytes(Path.Combine(Root, "incoming-cancellations.json"), Encoding.UTF8.GetBytes(json.Serialize(keys)));
+                string path = Path.Combine(Root, "incoming-cancellations.json");
+                SecureIdentity.AtomicBytes(path, Encoding.UTF8.GetBytes(json.Serialize(keys)));
                 cancellationOrder = (string[])keys.Clone();
                 cancellationKeys = new HashSet<string>(keys, StringComparer.Ordinal);
-                cancellationWritePending = false;
             }
         }
 
@@ -56,11 +55,14 @@ namespace FeiqLight
             return keys.Contains(prefix) || fileId.HasValue && keys.Contains(prefix + ":" + fileId.Value);
         }
 
-        internal void ApplyIncomingCancellations(ChatRecord record)
+        internal void ApplyIncomingCancellations(ChatRecord record, HashSet<string> keys = null)
         {
             if (record.Outgoing || record.Transfers == null || record.Transfers.Length == 0) return;
-            if (cancellationKeys == null) IncomingCancellations();
-            var keys = cancellationKeys;
+            if (keys == null)
+            {
+                if (cancellationKeys == null) IncomingCancellations();
+                keys = cancellationKeys;
+            }
             if (keys.Count == 0) return;
             string prefix = record.PeerId + ":" + record.Packet;
             if (keys.Contains(prefix)) record.CancelIncomingFiles(null);
@@ -74,18 +76,24 @@ namespace FeiqLight
             lock (gate)
             {
                 if (cancellationKeys == null) IncomingCancellations();
-                if (!cancellationKeys.Contains(key))
-                {
-                    int skip = Math.Max(0, cancellationOrder.Length + 1 - IncomingCancellationLimit);
-                    cancellationOrder = cancellationOrder.Skip(skip).Concat(new[] { key }).ToArray();
-                    cancellationKeys = new HashSet<string>(cancellationOrder, StringComparer.Ordinal);
-                    cancellationWritePending = true;
-                }
-                // 在同一把历史锁内提交。邀请先到则更新现有记录，后到则由 Append 读取早到标记。
-                foreach (ChatRecord record in IncomingAttachments(peer, packet))
-                    if (record.CancelIncomingFiles(fileId)) Append(record);
-                if (cancellationWritePending) SaveIncomingCancellations(cancellationOrder);
+                if (cancellationKeys.Contains(key)) return;
+                int skip = cancellationOrder.Length == IncomingCancellationLimit ? 1 : 0;
+                // 取消键是单一提交点。淘汰前把旧键已生效的状态写入原邀请，历史写失败仍保留旧键。
+                if (skip != 0) CheckpointIncomingCancellation(cancellationOrder[0]);
+                SaveIncomingCancellations(cancellationOrder.Skip(skip).Concat(new[] { key }).ToArray());
             }
+        }
+
+        private void CheckpointIncomingCancellation(string key)
+        {
+            // 旧会话键可能含端口，设备键含 device: 前缀；从完整会话标识之后解析消息号。
+            int start = key.StartsWith("device:", StringComparison.Ordinal) ? "device:".Length : key.LastIndexOf('/') + 1;
+            int split = key.IndexOf(':', start);
+            if (split < 0) return;
+            string[] parts = key.Substring(split + 1).Split(':');
+            long packet;
+            if (!Int64.TryParse(parts[0], out packet)) return;
+            foreach (ChatRecord record in IncomingAttachments(key.Substring(0, split), packet)) Append(record);
         }
     }
 }

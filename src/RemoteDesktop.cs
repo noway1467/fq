@@ -239,7 +239,17 @@ namespace FeiqLight
                 Cursor.Position = new Point(screen.X + (int)((screen.Width - 1) * x / 10000L), screen.Y + (int)((screen.Height - 1) * y / 10000L)); return;
             }
             if (type == "wheel") { Mouse(0x800, unchecked((uint)Number(data, "y", -1200, 1200))); return; }
-            if (type == "click" || type == "right") { uint down = type == "click" ? 2U : 8U; try { Mouse(down); } finally { Mouse(down * 2); } return; }
+            if (type == "click" || type == "right")
+            {
+                uint down = type == "click" ? 2U : 8U;
+                try { Mouse(down); }
+                finally
+                {
+                    Mouse(down * 2);
+                    if (type == "click") dragging = false;
+                }
+                return;
+            }
             if (type == "drag") { if (!dragging) { Mouse(2); dragging = true; } return; }
             if (type == "release") { Release(); return; }
             if (type == "chord") { Chord(ParseChord(data)); return; }

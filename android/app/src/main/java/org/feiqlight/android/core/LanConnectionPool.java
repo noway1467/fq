@@ -381,6 +381,7 @@ final class LanConnectionPool {
                 if (!node.security.isTrusted(request.deviceId, request.fingerprint)) {
                     throw new SecureIdentity.TrustException("设备信任已撤销");
                 }
+                if (request.atCapacity) throw new LanNode.ConnectionCapacityException();
                 if (request.client == null) throw new IOException("对方未建立回连，请等待设备重新上线");
                 node.connectionFingerprints.put(request.client, peer.fingerprint);
             }
@@ -615,15 +616,17 @@ final class LanConnectionPool {
             if (request == null || !node.security.isTrusted(request.deviceId, request.fingerprint)) {
                 return false;
             }
-            LanNode.closeSocket(request.direct);
-            releaseConnection(request.direct);
-            if (!moveConnection(socket, request.kind)) return false;
             node.reverseRequests.remove(ticket);
-            request.client = socket;
-            node.connectionFingerprints.put(socket, request.fingerprint);
-            LanNode.closeSocket(request.direct);
+            releaseConnection(request.direct);
+            if (moveConnection(socket, request.kind)) {
+                request.client = socket;
+                node.connectionFingerprints.put(socket, request.fingerprint);
+                LanNode.closeSocket(request.direct);
+            } else {
+                request.atCapacity = true;
+            }
             request.ready.countDown();
-            return true;
+            return request.client != null;
         }
     }
 }

@@ -141,7 +141,7 @@ namespace FeiqLight
                 if(remotePending&&pendingRemoteFingerprint==fingerprint){remoteEpoch++;remotePending=false;pendingRemoteFingerprint=null;}
                 Monitor.PulseAll(gate);
                 if(remote&&ReleaseInput!=null)ReleaseInput();
-                if (remote && terminalSession != null && terminalSession.Fingerprint == fingerprint) RetireTerminal(terminalSession);
+                if (terminalSession != null && terminalSession.Fingerprint == fingerprint) RetireTerminal(terminalSession);
                 pairings.ForgetFingerprint(fingerprint);
             }
         }
@@ -303,13 +303,16 @@ namespace FeiqLight
             bool trusted;
             lock (gate)
             {
-                foreach (Session expired in sessions.Where(s => s.Mode == "remote" && !Valid(s)))
+                foreach (Session expired in sessions.Where(s => !Valid(s)).ToArray())
                 {
-                    http.DisconnectRemoteClients(expired.Token);
-                    RetireTerminal(expired);
+                    if (expired.Mode == "remote")
+                    {
+                        http.DisconnectRemoteClients(expired.Token);
+                        RetireTerminal(expired);
+                    }
+                    sessions.Remove(expired);
                 }
                 CancelArchives(archive => !Valid(archive.Session));
-                sessions.RemoveAll(s => !Valid(s));
                 if (clock.ElapsedMilliseconds - attemptsSince >= 60000)
                 {
                     attemptsSince = clock.ElapsedMilliseconds;

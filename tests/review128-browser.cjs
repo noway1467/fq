@@ -258,6 +258,36 @@ const server = http.createServer(async (req, res) => {
       assert.equal(await page.locator('#keyboard').getAttribute('aria-pressed'), 'true');
       pass('空剪贴板保草稿及收起状态，非空仍能读取：' + (dark ? '暗' : '亮'));
     }
+    const sentTypes = [];
+    await page.route('**/api/input', async route => {
+      sentTypes.push(route.request().postDataJSON().type);
+      await route.continue();
+    });
+    const lastDrag = page.waitForResponse(r => r.url().endsWith('/api/input') && sentTypes.length === 3);
+    await page.evaluate(() => {
+      document.querySelector('#drag').click();
+      document.querySelector('[data-input="click"]').click();
+      if (document.querySelector('#drag').getAttribute('aria-pressed') !== 'false') throw Error('左击后仍在拖拽');
+      document.querySelector('#drag').click();
+    });
+    await lastDrag;
+    assert.deepEqual(sentTypes, ['drag', 'click', 'drag']);
+    assert.equal(await page.locator('#drag').getAttribute('aria-pressed'), 'true');
+    pass('拖拽中左击复位，第二次拖拽重新按下');
+    let clipboardRequests = 0;
+    await page.route('**/api/clipboard', async route => {
+      clipboardRequests++;
+      await route.fulfill({status:401, contentType:'application/json', body:'{"error":"会话已结束"}'});
+    });
+    const renewed = page.waitForResponse(r => r.url().endsWith('/api/reconnect') && r.status() === 200);
+    await page.evaluate(() => document.querySelector('#clipboard-send').click());
+    await renewed;
+    await page.waitForFunction(() => document.querySelector('#screen').width > 0);
+    assert.equal(clipboardRequests, 1);
+    assert.equal(await page.locator('#drag').getAttribute('aria-pressed'), 'false');
+    pass('剪贴板 401 恢复会话，写操作只提交一次');
+    await page.unroute('**/api/input');
+    await page.unroute('**/api/clipboard');
     phone = true;
     inputCalls = 0;
     await page.goto('about:blank');

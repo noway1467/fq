@@ -78,6 +78,8 @@ final class TransferCoordinator {
             int percent, String state, double bytesPerSecond, LanNode.Transfer task) {
         String key = ChatService.fileKey(peer, packet, file, outgoing);
         ChatService.FileProgress previous = service.fileProgress.get(key);
+        boolean transientReceive = !outgoing && !IncomingOfferCompletion.ended(state);
+        if (transientReceive && service.incomingOfferCanceled(peer, packet, file)) return;
         if (outgoing && previous != null && "对方已校验保存".equals(previous.state)
                 && !"对方已校验保存".equals(state) && !TransferStage.replay(state)
                 && !TransferStage.REPLAY_INTERRUPTED.equals(state)) {
@@ -100,7 +102,10 @@ final class TransferCoordinator {
             service.fileProgress.remove(key);
             service.fileProgress.put(key, next);
             if (previous == null || !previous.state.equals(state) || previous.percent / 10 != percent / 10) {
-                service.queue(() -> service.store.transfer(key, peer, packet, percent, state));
+                service.queue(() -> {
+                    if (!transientReceive || !service.incomingOfferCanceled(peer, packet, file))
+                        service.store.transfer(key, peer, packet, percent, state);
+                });
             }
             while (service.fileProgress.size() > 2000) {
                 service.fileProgress.remove(service.fileProgress.keySet().iterator().next());

@@ -293,6 +293,7 @@ public final class TransferMilestoneTest {
                     "CREATE TRIGGER deny_cancel BEFORE INSERT ON incoming_cancellations " +
                     "BEGIN SELECT RAISE(ABORT,'测试取消记录写入失败'); END")).get();
             assertThrows(IllegalStateException.class, () -> service.receives.offerCanceled(peer, 900, 0));
+            assertFalse("取消键提交失败却已对接收线程可见", service.incomingOfferCanceled(peer.id(), 900, 0));
             try (ChatStore reopened = new ChatStore(service)) {
                 assertTrue(reopened.incomingCancellations().isEmpty());
             }
@@ -313,6 +314,47 @@ public final class TransferMilestoneTest {
             try (ChatStore reopened = new ChatStore(service)) {
                 assertEquals("已拒绝", reopened.transfer(ChatService.fileKey(peer.id(), 900, 1, false)).state);
             }
+            String savedKey = ChatService.fileKey(peer.id(), 900, 1, false);
+            service.fileProgress.remove(savedKey);
+            List<String> errors = new ArrayList<>();
+            service.observe(new ChatService.Observer() {
+                public void changed() { }
+                public void error(String text) { errors.add(text); }
+            });
+            service.deleteAttachmentRecord(peer, saved, 1);
+            waitFor(service, () -> service.store.findMessage(peer.id(), 900, false).files.size() == 1);
+            assertTrue("已结束附件触发了离线拒收提示", errors.isEmpty());
+            service.store.getWritableDatabase().delete("transfer_states", "task=?",
+                    new String[]{ChatService.fileKey(peer.id(), 900, 0, false)});
+            List<Boolean> deleted = new ArrayList<>();
+            service.deleteMessages(peer.id(), Collections.singletonList(saved), deleted::add);
+            waitFor(service, () -> !deleted.isEmpty());
+            assertEquals(Collections.singletonList(true), deleted);
+            LanNode.Message older = new LanNode.Message();
+            older.number = 901;
+            older.text = "";
+            older.state = "已收到";
+            older.files.add(message.files.get(0));
+            service.store.message(peer, older, false, true);
+            service.store.transfer(ChatService.fileKey(peer.id(), 901, 0, false), peer.id(), 901, 100, "已保存");
+            File kept = service.receivedFile(peer, 901, older.files.get(0));
+            Files.createDirectories(kept.toPath().getParent());
+            Files.write(kept.toPath(), new byte[]{1, 2});
+            assertNull(service.progress(peer.id(), 901, 0, false));
+            service.deleteAttachmentRecord(peer, older, 0);
+            waitFor(service, () -> service.store.findMessage(peer.id(), 901, false) == null);
+            assertArrayEquals(new byte[]{1, 2}, Files.readAllBytes(kept.toPath()));
+            assertTrue("旧的已保存附件重复发起拒收", errors.isEmpty());
+            LanNode.Message refused = message.copy();
+            refused.number = 902;
+            service.store.message(peer, refused, false, true);
+            for (Protocol.Attachment file : refused.files)
+                service.store.transfer(ChatService.fileKey(peer.id(), 902, file.id, false), peer.id(), 902, 0, "已拒绝");
+            service.receives.offerCanceled(peer, 902);
+            LanNode.Message unchanged = service.store.findMessage(peer.id(), 902, false);
+            assertEquals("已拒绝", unchanged.state);
+            assertEquals(refused.files.size(), unchanged.files.size());
+            assertEquals(refused.text, unchanged.text);
             assertFalse(service.busy());
         }finally{controller.destroy();}
     }

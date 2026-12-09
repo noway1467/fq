@@ -24,9 +24,13 @@ public final class PhoneRemoteService extends Service implements PhoneRemoteAcce
     private HandlerThread captureThread;
     private Handler captureHandler;
     private MediaProjection projection;
+    private MediaProjection.Callback projectionCallback;
+    private int latestStartId;
     private VirtualDisplay display;
     private volatile ImageReader reader;
     private volatile PhoneRemoteAccess access;
+    interface AccessFactory { PhoneRemoteAccess open(int port) throws java.io.IOException; }
+    AccessFactory accessFactory = port -> new PhoneRemoteAccess(this, port, false, this);
     private CompletableFuture<Integer> approval;
     private String pendingAddress="";
     private final PhoneFrameEncoder encoder=new PhoneFrameEncoder();
@@ -37,7 +41,19 @@ public final class PhoneRemoteService extends Service implements PhoneRemoteAcce
     private volatile boolean stopping;
     private boolean receiverRegistered;
     static PhoneRemoteService active(){PhoneRemoteService service=instance;return service==null||service.stopping?null:service;}
-    static void stopActive(){PhoneRemoteService service=instance;if(service!=null){service.stopping=true;service.answer(false);PhoneRemoteAccess current=service.access;if(current!=null)current.close();service.main.post(service::stopSelf);}}
+    static void stopActive() {
+        PhoneRemoteService service = instance;
+        if (service != null) service.requestStop();
+    }
+    private synchronized void requestStop() {
+        stopping = true;
+        answer(false);
+        if (access != null) access.close();
+        int startId = latestStartId;
+        main.post(() -> {
+            if (stopping && latestStartId == startId) stopSelfResult(startId);
+        });
+    }
     String code(){return access==null?"准备中":access.code();}
     String pendingAddress(){synchronized(confirmation){return pendingAddress;}}
     String connectedAddress(){return access==null?"":access.address();}
@@ -53,29 +69,52 @@ public final class PhoneRemoteService extends Service implements PhoneRemoteAcce
         if(Build.VERSION.SDK_INT>=33)registerReceiver(locked,filter,Context.RECEIVER_NOT_EXPORTED);else registerReceiver(locked,filter);receiverRegistered=true;
     }
     @Override public IBinder onBind(Intent intent){return null;}
-    @Override public int onStartCommand(Intent intent,int flags,int startId){
-        if(intent==null||"stop".equals(intent.getAction())){stopActive();return START_NOT_STICKY;}
-        if(projection!=null)return START_NOT_STICKY;
-        try{
-            int port=ChatService.phoneRemotePort();
-            if(!RemoteInputService.available())throw new IllegalStateException("请先开启飞Q远控辅助服务");
-            if(Build.VERSION.SDK_INT>=29)startForeground(41,notification(),ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);else startForeground(41,notification());
-            Intent result=Build.VERSION.SDK_INT>=33?intent.getParcelableExtra("projection",Intent.class):intent.getParcelableExtra("projection");
-            if(result==null||intent.getIntExtra("result",0)!=Activity.RESULT_OK)throw new IllegalStateException("未获得系统录屏授权");
-            projection=getSystemService(MediaProjectionManager.class).getMediaProjection(Activity.RESULT_OK,result);
-            projection.registerCallback(new MediaProjection.Callback(){
-                @Override public void onStop(){stopActive();}
+    @Override public synchronized int onStartCommand(Intent intent, int flags, int startId) {
+        latestStartId = startId;
+        if (intent == null || "stop".equals(intent.getAction())) {
+            requestStop();
+            return START_NOT_STICKY;
+        }
+        if (stopping) releaseCapture();
+        else if (projection != null) return START_NOT_STICKY;
+        stopping = false;
+        try {
+            int port = ChatService.phoneRemotePort();
+            if (!RemoteInputService.available()) throw new IllegalStateException("请先开启飞Q远控辅助服务");
+            if (Build.VERSION.SDK_INT >= 29)
+                startForeground(41, notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+            else startForeground(41, notification());
+            Intent result = Build.VERSION.SDK_INT >= 33 ? intent.getParcelableExtra("projection", Intent.class)
+                    : intent.getParcelableExtra("projection");
+            if (result == null || intent.getIntExtra("result", 0) != Activity.RESULT_OK)
+                throw new IllegalStateException("未获得系统录屏授权");
+            projection = getSystemService(MediaProjectionManager.class).getMediaProjection(Activity.RESULT_OK, result);
+            final MediaProjection owner = projection;
+            projectionCallback = new MediaProjection.Callback(){
+                @Override public void onStop() { if (projection == owner) requestStop(); }
                 @Override public void onCapturedContentResize(int width,int height){
-                    if(width<=0||height<=0||stopping)return;
+                    if(width<=0||height<=0||stopping||projection!=owner)return;
                     DisplayMetrics metrics=realMetrics();
                     // 单应用投屏坐标不等于整屏触摸坐标，拒绝继续控制，避免点到其他窗口。
-                    if(width!=metrics.widthPixels||height!=metrics.heightPixels){android.util.Log.w("FeiQRemote","录屏尺寸与屏幕不一致："+width+"x"+height+" / "+metrics.widthPixels+"x"+metrics.heightPixels);stopActive();return;}
+                    if (width != metrics.widthPixels || height != metrics.heightPixels) {
+                        android.util.Log.w("FeiQRemote", "录屏尺寸与屏幕不一致：" + width + "x" + height
+                                + " / " + metrics.widthPixels + "x" + metrics.heightPixels);
+                        requestStop();
+                        return;
+                    }
                     resize(width,height);
                 }
-            },main);
-            DisplayMetrics metrics=realMetrics();resize(metrics.widthPixels,metrics.heightPixels);
-            access=new PhoneRemoteAccess(this,port,false,this);main.post(heartbeat);
-        }catch(Exception e){android.util.Log.e("FeiQRemote","手机远控启动失败",e);android.widget.Toast.makeText(this,"手机远控未开启："+e.getMessage(),android.widget.Toast.LENGTH_LONG).show();stopActive();}
+            };
+            projection.registerCallback(projectionCallback, main);
+            DisplayMetrics metrics = realMetrics();
+            resize(metrics.widthPixels, metrics.heightPixels);
+            access = accessFactory.open(port);
+            main.post(heartbeat);
+        } catch (Exception error) {
+            android.util.Log.e("FeiQRemote", "手机远控启动失败", error);
+            android.widget.Toast.makeText(this, "手机远控未开启：" + error.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+            requestStop();
+        }
         return START_NOT_STICKY;
     }
     @SuppressWarnings("deprecation") private DisplayMetrics realMetrics(){DisplayMetrics metrics=new DisplayMetrics();getSystemService(WindowManager.class).getDefaultDisplay().getRealMetrics(metrics);return metrics;}
@@ -106,7 +145,13 @@ public final class PhoneRemoteService extends Service implements PhoneRemoteAcce
             }
             rawBitmap.copyPixelsFromBuffer(buffer);new Canvas(croppedBitmap).drawBitmap(rawBitmap,0,0,null);
             publishFrame(croppedBitmap,orientation,()->reader==source&&!stopping);
-        }catch(java.io.IOException|RuntimeException e){if(reader==source&&!stopping){android.util.Log.e("FeiQRemote","读取录屏帧失败",e);stopActive();}}
+        } catch (java.io.IOException | RuntimeException error) {
+            main.post(() -> {
+                if (reader != source || stopping) return;
+                android.util.Log.e("FeiQRemote", "读取录屏帧失败", error);
+                requestStop();
+            });
+        }
     }
     void publishFrame(Bitmap bitmap,int orientation,BooleanSupplier current)throws java.io.IOException {
         synchronized(frames){if(!stopping&&current.getAsBoolean()&&encoder.update(bitmap,orientation,()->!stopping&&current.getAsBoolean()))frames.notifyAll();}
@@ -169,11 +214,39 @@ public final class PhoneRemoteService extends Service implements PhoneRemoteAcce
         return new Notification.Builder(this,"phone-remote").setSmallIcon(R.drawable.ic_notify).setContentTitle(waiting.isEmpty()?connected.isEmpty()?"手机远控已开启":"手机正在被远程控制":"远控请求待确认").setContentText(waiting.isEmpty()?connected:waiting).setContentIntent(open).setOngoing(true).setOnlyAlertOnce(true).setVisibility(Notification.VISIBILITY_PRIVATE).addAction(new Notification.Action.Builder(null,"停止远控",stop).build()).build();
     }
     private void updateNotification(){if(!stopping)getSystemService(NotificationManager.class).notify(41,notification());}
-    @Override public void onDestroy(){
-        stopping=true;if(instance==this)instance=null;main.removeCallbacksAndMessages(null);answer(false);
-        if(access!=null){access.close();access=null;}synchronized(frames){encoder.close();frames.notifyAll();}
-        if(display!=null){display.release();display=null;}ImageReader old=reader;reader=null;if(old!=null)old.close();
-        if(projection!=null){projection.stop();projection=null;}
+    private void releaseCapture() {
+        main.removeCallbacks(heartbeat);
+        if (access != null) {
+            access.close();
+            access = null;
+        }
+        ImageReader old;
+        synchronized (frames) {
+            old = reader;
+            reader = null;
+            encoder.reset();
+            frames.notifyAll();
+        }
+        if (display != null) {
+            display.release();
+            display = null;
+        }
+        if (old != null) old.close();
+        MediaProjection previous = projection;
+        projection = null;
+        if (previous != null) {
+            if (projectionCallback != null) previous.unregisterCallback(projectionCallback);
+            projectionCallback = null;
+            previous.stop();
+        }
+    }
+    @Override public synchronized void onDestroy(){
+        stopping = true;
+        if (instance == this) instance = null;
+        answer(false);
+        releaseCapture();
+        main.removeCallbacksAndMessages(null);
+        encoder.close();
         if(captureThread!=null){captureHandler.post(()->{if(rawBitmap!=null)rawBitmap.recycle();if(croppedBitmap!=null)croppedBitmap.recycle();rawBitmap=croppedBitmap=null;paddedBuffer=null;});captureThread.quitSafely();}
         if(receiverRegistered)unregisterReceiver(locked);stopForeground(STOP_FOREGROUND_REMOVE);super.onDestroy();
     }

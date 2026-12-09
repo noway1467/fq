@@ -16,6 +16,89 @@ namespace FeiqLight.Tests
 {
     internal static partial class ToolsTests
     {
+        private static void ExpiredRemoteRetiresTerminal(string root)
+        {
+            using (var terminal = new RemoteTerminal(() => true))
+            using (var server = new ToolsService(0, true))
+            {
+                server.Terminal = terminal;
+                server.ConfirmRemote = address => true;
+                server.Share(root);
+                server.AllowRemote();
+                string cookie = Login(server, "remote");
+                Assert(Request(server.Port, "/api/terminal", cookie, "{\"action\":\"open\"}", TokenHeader(cookie)).Code == 200,
+                    "受控终端未打开");
+                var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                var session = typeof(ToolsService).GetField("terminalSession", flags).GetValue(server);
+                int pid = (int)typeof(RemoteTerminal).GetField("processId", flags).GetValue(terminal);
+                using (var child = Process.GetProcessById(pid))
+                {
+                    session.GetType().GetField("Last", flags).SetValue(session, -30001L);
+                    Login(server, "share");
+                    Assert(child.WaitForExit(2000), "回收过期会话时仍留下原终端进程");
+                }
+            }
+        }
+        private static void TerminalWaitForDesktop()
+        {
+            using (var entered = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            using (var terminal = new RemoteTerminal(() => { entered.Set(); return release.Wait(5000); }))
+            using (var server = new ToolsService(0, true))
+            {
+                server.Terminal = terminal;
+                server.ConfirmRemote = address => true;
+                server.AllowRemote();
+                string cookie = Login(server, "remote");
+                var open = Task.Run(() => {
+                    try { return Request(server.Port, "/api/terminal", cookie,
+                        "{\"action\":\"open\"}", TokenHeader(cookie)).Code; }
+                    catch (EndOfStreamException) { return 0; }
+                });
+                try
+                {
+                    Assert(entered.Wait(2000), "终端未进入桌面检查");
+                    var stop = Task.Run(() => {
+                        bool active = server.RemoteActive;
+                        server.SuspendRemote();
+                        return active;
+                    });
+                    Assert(stop.Wait(2000) && stop.Result && !server.RemoteActive, "慢终端操作占用公共状态锁");
+                }
+                finally { release.Set(); }
+                Assert(open.Wait(3000) && (open.Result == 0 || open.Result == 401), "旧会话恢复了终端");
+            }
+        }
+        private static void TerminalCloseWhileReading()
+        {
+            using (var terminal = new RemoteTerminal(() => true))
+            {
+                const string owner = "isolated-session";
+                object opened = terminal.Open(owner);
+                int session = (int)opened.GetType().GetProperty("session").GetValue(opened, null);
+                var flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+                var writer = (StreamWriter)typeof(RemoteTerminal).GetField("inputWriter", flags).GetValue(terminal);
+                object result = null;
+                Exception error = null;
+                var reader = new Thread(() => {
+                    try { result = terminal.Read(owner, Int64.MaxValue, session, 500, () => true); }
+                    catch (Exception e) { error = e; }
+                });
+                Task closing;
+                lock (writer)
+                {
+                    reader.Start();
+                    Assert(SpinWait.SpinUntil(() => (reader.ThreadState & System.Threading.ThreadState.WaitSleepJoin) != 0,
+                        2000), "轮询没有进入等待");
+                    closing = Task.Run(() => terminal.Close(owner));
+                    Assert(reader.Join(2000) && error == null && result != null, "有效会话关闭终端后轮询失败：" + error);
+                    Assert(!(bool)result.GetType().GetProperty("running").GetValue(result, null), "轮询仍认为终端运行中");
+                    Assert(!closing.Wait(100), "并发写入尚未结束就释放了写端");
+                }
+                Assert(closing.Wait(2000), "写端释放后终端仍未关闭");
+            }
+        }
+
         private static void Desktop(string root)
         {
             using (Form form = new Form { Text = "飞Q隔离远控测试（不会操作其他软件）", StartPosition = FormStartPosition.CenterScreen, ClientSize = new Size(640, 400), TopMost = true })
@@ -52,6 +135,30 @@ namespace FeiqLight.Tests
                         editor.Select(editor.TextLength,0);
                         remote.Apply(new Dictionary<string,object>{{"type","chord"},{"key","a"},{"modifiers",new object[]{"ctrl"}}});await Task.Delay(150);
                         Assert(editor.SelectionLength==editor.TextLength,"新chord Ctrl+A未到测试窗口");
+                        Point oldCursor = Cursor.Position;
+                        try
+                        {
+                            Point target = editor.PointToScreen(new Point(12, 12));
+                            Cursor.Position = target;
+                            await Task.Delay(100);
+                            foreach (string type in new[] { "drag", "click", "drag" })
+                            {
+                                Point cursor = Cursor.Position;
+                                uint owner;
+                                GetWindowThreadProcessId(WindowFromPoint(cursor), out owner);
+                                Assert(GetForegroundWindow() == form.Handle && owner == (uint)Process.GetCurrentProcess().Id
+                                    && editor.ClientRectangle.Contains(editor.PointToClient(cursor)),
+                                    "鼠标目标不是隔离编辑器，前台=" + (GetForegroundWindow() == form.Handle)
+                                    + "，本进程窗口=" + (owner == (uint)Process.GetCurrentProcess().Id)
+                                    + "，请求=" + target + "，实际=" + cursor);
+                                remote.Apply(new Dictionary<string, object> { { "type", type } });
+                                await Task.Delay(80);
+                                bool held = (Control.MouseButtons & MouseButtons.Left) != 0;
+                                Assert(held == (type == "drag"), "鼠标左键状态错误：" + type);
+                            }
+                            Console.WriteLine("PASS 拖拽、左击、再次拖拽的实际左键状态");
+                        }
+                        finally { remote.Release(); Cursor.Position = oldCursor; }
                         byte[] frame = remote.Capture(); using (MemoryStream buffer = new MemoryStream(frame)) using (Image image = Image.FromStream(buffer)) Assert(image.Width > 0 && image.Width <= 1600, "真实桌面捕获无效");
                         using (Bitmap snapshot = new Bitmap(form.Width, form.Height)) { form.DrawToBitmap(snapshot, form.ClientRectangle); snapshot.Save(Path.Combine(root, "desktop-input.png")); }
                         Console.WriteLine("PASS actual SendInput Chinese / multiline / emoji / legacy and new chord Ctrl+A / desktop JPEG capture");

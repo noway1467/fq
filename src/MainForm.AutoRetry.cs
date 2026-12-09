@@ -297,6 +297,13 @@ namespace FeiqLight
                 record.TextRecipient = peer.DeviceId + "/" + peer.Fingerprint;
                 record.State = ChatRecord.WaitingText;
                 SaveTextState(record);
+                AutoRetryAttempt previous;
+                if (autoRetriedSends.TryGetValue(peer.Id + "/" + record.Packet, out previous))
+                {
+                    previous.Count = 0;
+                    previous.Next = DateTime.MinValue;
+                }
+                ScheduleAutoRetry();
                 return true;
             }
             ChatRecord snapshot = BeginRetry(record);

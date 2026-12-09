@@ -82,6 +82,17 @@ public final class GuestArchiveTest {
             assertEquals(file.name,item.getString("name"));Reply reply=request(server,"/file?id="+item.getString("id"));
             assertEquals(200,reply.code);assertArrayEquals(file.bytes,reply.body);
             assertTrue(reply.headers,reply.headers.contains("filename*=UTF-8''%E4%B8%AD%27%28%29%20%2B.txt\r\n"));
+            file.modified++;
+            Reply changed = request(server, "/file?id=" + item.getString("id"), server.token, "Range: bytes=1-1\r\n");
+            assertEquals(409, changed.code);
+            assertTrue(changed.json().getString("error").contains("重新选择"));
+            java.net.HttpURLConnection head = (java.net.HttpURLConnection)new java.net.URL("http://127.0.0.1:"
+                    + server.port() + "/file?id=" + item.getString("id")).openConnection(java.net.Proxy.NO_PROXY);
+            try {
+                head.setRequestMethod("HEAD");
+                head.setRequestProperty("X-FQ-Guest", server.token);
+                assertEquals(409, head.getResponseCode());
+            } finally { head.disconnect(); }
         }
         assertEquals("%27%22%28%29%2A",ToolsHttp.encodeDownloadName("'\"()*"));
     }
@@ -242,6 +253,10 @@ public final class GuestArchiveTest {
                 }};
                 try{invokeArchive(server,output);fail("SAF 变化后仍完成归档");}catch(IOException expected){assertNotNull(expected.getMessage());}
                 assertTrue(changed.get());assertTrue(new String(output.toByteArray(),0,8,StandardCharsets.US_ASCII).startsWith("HTTP/1.1"));assertFalse(eocd(output.toByteArray()));
+                String id = request(server, "/api/guest").json().getJSONArray("files").getJSONObject(0).getString("id");
+                Reply single = request(server, "/file?id=" + id);
+                assertEquals(409, single.code);
+                assertTrue(single.json().getString("error").contains("重新选择"));
             }
         }
         context.getContentResolver().releasePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION);

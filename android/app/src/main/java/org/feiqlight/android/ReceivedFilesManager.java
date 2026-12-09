@@ -135,6 +135,7 @@ final class ReceivedFilesManager {
             }
             for (Protocol.Attachment file : message.files) {
                 if (!SecureIdentity.validFingerprint(file.sha256)) continue;
+                if (service.incomingOfferCanceled(peer, message.number, file.id)) continue;
                 String key = ChatService.fileKey(peer, message.number, file.id, false);
                 ChatStore.TransferState saved = service.store.transfer(key);
                 if (saved != null && !saved.state.startsWith("待接收") && !saved.state.equals("等待接收")) {
@@ -165,14 +166,21 @@ final class ReceivedFilesManager {
         }
         if (!message.outgoing) {
             String key = ChatService.fileKey(peer.id(), message.number, fileId, false);
-            ChatService.FileProgress progress = service.progress(peer.id(), message.number, fileId, false);
-            if (progress != null
-                    && ChatService.wasStored(progress.state)
-                    && !service.activeReceives.containsKey(key)) {
-                service.queue(remove);
-                return;
-            }
-            service.receives.reject(peer, message.number, fileId, remove);
+            service.queue(() -> {
+                ChatStore.TransferState saved = service.store.transfer(key);
+                boolean ended = IncomingOfferCompletion.ended(saved == null ? message.state : saved.state);
+                service.main.post(() -> {
+                    if (service.stopped) return;
+                    ChatService.FileProgress live = service.progress(peer.id(), message.number, fileId, false);
+                    if (!service.activeReceives.containsKey(key) && (ended
+                            || live != null && IncomingOfferCompletion.ended(live.state)
+                            || service.incomingOfferCanceled(peer.id(), message.number, fileId))) {
+                        service.waiting.values().removeIf(r -> r.peer.id().equals(peer.id())
+                                && r.packet == message.number && r.file.id == fileId);
+                        service.queue(remove);
+                    } else service.receives.reject(peer, message.number, fileId, remove);
+                });
+            });
             return;
         }
         service.queue(() -> {

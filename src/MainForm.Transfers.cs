@@ -171,7 +171,7 @@ namespace FeiqLight
         {
             try { store.CommitIncomingCancellation(peer.Id, packet, fileId); }
             catch (UnauthorizedAccessException error) { throw new IOException("无法保存附件取消记录。", error); }
-            finally { Ui(() => FinishIncomingCancellation(peer, packet, fileId)); }
+            Ui(() => FinishIncomingCancellation(peer, packet, fileId));
         }
 
         private void FinishIncomingCancellation(Peer peer, long packet, int? fileId)

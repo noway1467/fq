@@ -137,6 +137,12 @@ internal static class SendPreparationRecoveryTests
                 } };
             f.Store.AppendIncoming(record);
             f.Main.TrackTransfer(record);
+            f.Local.Settings.ReceiveFolder = Path.Combine(f.Store.Root, "incoming");
+            Directory.CreateDirectory(f.Local.Settings.ReceiveFolder);
+            var item = new Attachment { Name = "pending.txt", Id = 0 };
+            string partial = LanService.PartialPath(f.Target, packet, item,
+                Path.Combine(f.Local.Settings.ReceiveFolder, item.Name));
+            File.WriteAllBytes(partial, new byte[] { 4, 2 });
             MethodInfo send = typeof(LanService).GetMethod("SendReleaseFiles", BindingFlags.Instance | BindingFlags.NonPublic);
             Action<long> deliver = number => send.Invoke(f.Remote, new object[] { target, "cancel:" + number + ":0" });
             f.Store.SaveIncomingCancellations(new string[0]);
@@ -153,6 +159,13 @@ internal static class SendPreparationRecoveryTests
                 catch (TargetInvocationException e) { if (!(e.InnerException is IOException)) throw; acknowledged = false; }
                 Console.WriteLine("OBSERVED 首轮发现前保存=" + coldSaved + " 已知联系人写失败时确认=" + acknowledged);
                 Check(!acknowledged, "取消记录无法写入时，接收方仍返回了成功回执");
+                Application.DoEvents();
+                Check(!f.Store.IncomingOfferCanceled(f.Target.Id, packet, 0), "写入失败污染了内存取消键");
+                Check(File.ReadAllBytes(partial).SequenceEqual(new byte[] { 4, 2 }), "失败通知提前清理了断点");
+                Check(new LocalStore(f.Store.Root).IncomingAttachments(f.Target.Id, packet).Single().Transfers[0].Status
+                    == "待接收 · 点击接收", "写入失败改写了磁盘任务");
+                Check(f.Main.TransferRecords.Single(row => row.Packet == packet).Transfers[0].Status == "待接收 · 点击接收",
+                    "写入失败提前更新了界面任务");
             }
             Check(coldSaved, "冷启动收到成功回执但未保存早到取消");
             deliver(packet);
@@ -164,7 +177,66 @@ internal static class SendPreparationRecoveryTests
                 && saved.Transfers[1].LocalPath == f.Source && saved.Text == "原配文", "重开后取消状态或同批已保存文件不正确");
             Application.DoEvents();
             var shown = f.Main.TransferRecords.Single(row => row.Packet == packet);
+            Check(!File.Exists(partial), "取消提交成功后未清理断点");
             Check(shown.Transfers[0].Status == "对方已取消发送" && shown.Transfers[1].Status == "已保存", "任务列表仍显示旧邀请");
+            reopened.CommitIncomingCancellation(f.Target.Id, packet, null);
+            string mixed = "已接收 1 / 2 · 对方已取消发送 1";
+            Check(reopened.AttachmentHistory(f.Target.Id).Single().State == mixed, "整批取消覆盖了混合状态");
+            Check(reopened.ReadArchive(f.Target.Id, "", 0, null, CancellationToken.None,
+                row => row.State == mixed).Records.Single().State == mixed, "归档筛选和任务列表不一致");
+            var full = new[] { key }.Concat(Enumerable.Range(1, 2047).Select(i => "fixture:" + i)).ToArray();
+            reopened.SaveIncomingCancellations(full);
+            string history = (string)typeof(LocalStore).GetMethod("HistoryPath", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(reopened, new object[] { f.Target.Id });
+            using (File.Open(history, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                try { reopened.CommitIncomingCancellation(f.Target.Id, packet + 1, null); }
+                catch (IOException) { }
+                Check(reopened.IncomingCancellations().SequenceEqual(full), "历史不可写时仍淘汰旧键或发布新键");
+            }
+            reopened.CommitIncomingCancellation(f.Target.Id, packet + 1, null);
+            var evicted = new LocalStore(f.Store.Root);
+            Check(!evicted.IncomingCancellations().Contains(key) && evicted.AttachmentHistory(f.Target.Id).Single().State == mixed,
+                "取消键淘汰后旧邀请复活");
+        }
+    }
+
+    private static void ReverseAtCapacity(string root)
+    {
+        using (var f = new Fixture(Path.Combine(root, "reverse-capacity")))
+        {
+            var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var register = typeof(LanService).GetMethod("RegisterConnection", flags);
+            var accept = typeof(LanService).GetMethod("AcceptReverse", flags);
+            var kind = register.GetParameters()[1].ParameterType;
+            var requests = (System.Collections.IDictionary)Field(f.Local, "reverseRequests");
+            f.Local.PeerConnector = (direct, address) => {
+                lock (Field(f.Local, "gate"))
+                {
+                    f.Local.ReleaseConnection(direct);
+                    for (int i = 0; i < 12; i++)
+                        Check((bool)register.Invoke(f.Local, new object[] {
+                            new System.Net.Sockets.TcpClient(), Enum.Parse(kind, "Tool"), true }), "工具夹具未占满");
+                    using (var incoming = new System.Net.Sockets.TcpClient())
+                    {
+                        register.Invoke(f.Local, new object[] { incoming, Enum.Parse(kind, "Control"), false });
+                        string ticket = requests.Keys.Cast<string>().Single();
+                        using (var bytes = new MemoryStream(System.Text.Encoding.ASCII.GetBytes(ticket)))
+                            Check(!(bool)accept.Invoke(f.Local, new object[] { incoming, bytes }), "超额回连被接纳");
+                        f.Local.ReleaseConnection(incoming);
+                    }
+                }
+                throw new IOException("直连已结束");
+            };
+            var elapsed = Stopwatch.StartNew();
+            try { using (f.Local.ConnectPeer(f.Target, f.Target.Endpoint.Port)) { } }
+            catch (IOException error)
+            {
+                Check(error.Message.Contains("额度") && elapsed.ElapsedMilliseconds < 2000, "回连满额迟报或误报：" + error.Message);
+                Check(requests.Count == 0 && (int)Field(f.Local, "toolActive") == 12, "票据或工具槽错误");
+                return;
+            }
+            throw new Exception("额度满时没有返回错误");
         }
     }
 
@@ -256,6 +328,17 @@ internal static class SendPreparationRecoveryTests
             ChatRecord queued = f.Store.History(f.Target.Id, 10).Single();
             first = queued.Packet;
             Check(queued.State == ChatRecord.WaitingText && f.Local.PendingMessageCount == 0, "离线转发没有先落盘");
+            var attempts = Field(f.Main, "autoRetriedSends");
+            string key = f.Target.Id + "/" + first;
+            MethodInfo mark = typeof(MainForm).GetMethod("MarkAutoRetry", BindingFlags.Static | BindingFlags.NonPublic);
+            MethodInfo ready = typeof(MainForm).GetMethod("AutoRetryReady", BindingFlags.Instance | BindingFlags.NonPublic);
+            for (int i = 0; i < 4; i++) mark.Invoke(null, new object[] { attempts, Field(f.Main, "autoSendOrder"), key, "同代" });
+            object[] check = { attempts, key, "同代" };
+            Check(!(bool)ready.Invoke(f.Main, check), "未耗尽夹具的重试额度");
+            var timer = (System.Windows.Forms.Timer)Field(f.Main, "autoRetryTimer");
+            timer.Stop();
+            Check(f.Main.RetryText(f.Target, queued, false) && (bool)ready.Invoke(f.Main, check) && timer.Enabled,
+                "离线手动重发没有恢复本条额度和调度");
             using (var image = new Bitmap(f.Main.Width, f.Main.Height))
             {
                 f.Main.DrawToBitmap(image, f.Main.ClientRectangle);
@@ -666,6 +749,7 @@ internal static class SendPreparationRecoveryTests
         Application.EnableVisualStyles();
         run("接收历史保存失败不确认、解除占用后原号只保存一次", () => IncomingCommit(args[0]));
         run("附件取消回执等待保存，冷启动重投保留同批文件", () => IncomingCancellationCommit(args[0]));
+        run("工具回连额度满时立即唤醒并归还票据", () => ReverseAtCapacity(args[0]));
         run("普通文本断网、转发、引用、取消、重启原号与顺序", () => TextRecovery(args[0]));
         run("普通文本关开关与撤信再配对停止", () => TextStops(args[0]));
         run("哈希阻塞期间普通文本自动和手动重发", () => TextDuringHash(args[0]));

@@ -33,6 +33,10 @@ function Get-VerificationPlan([string[]]$Files) {
             WindowsRecheck = @('C '); WindowsSend = @('模态', '自动重试开关') },
         @{ Pattern = '^src/RemoteTerminal\.cs$'; WindowsReview = @('UTF-8', '真实 cmd')
             Browser = @('interaction', 'terminal-errors', 'terminal-lifecycle') },
+        @{ Pattern = '^(src/(RemoteTerminal|ToolsService)|tests/ToolsTests(\.Desktop)?)\.cs$'
+            WindowsTools = @('关闭终端唤醒', '终端等待桌面', '远控快捷键与远程终端', '移除过期远控') },
+        @{ Pattern = '^(src/RemoteDesktop|tests/ToolsTests\.Desktop)\.cs$'; DesktopInput = $true; Browser = @('interaction') },
+        @{ Pattern = '^src/LanService\.cs$'; WindowsSend = @('工具回连额度'); Interop = $true },
         @{ Pattern = '^src/HistoryBackup\.cs$'; WindowsReview = @('历史缺失时间') },
         @{ Pattern = '^src/UpdateChecks\.cs$'; WindowsReview = @('持久化更新记录') },
         @{ Pattern = '^assets/tools/(terminal\.js|app\.js|index\.html|app\.css)$'
@@ -58,6 +62,16 @@ function Get-VerificationPlan([string[]]$Files) {
                 "${android}core.NetworkRecoveryTest.trustedCancellationArrivesBeforeRediscovery"); Interop = $true },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/SharedFiles\.java$'
             AndroidTests = @("${android}SharedFilesTest") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(IncomingOfferCompletion|ReceivedFilesManager)\.java$'
+            AndroidTests = @("${android}ReceiveRejectionTest",
+                "${android}TransferMilestoneTest.earlySingleCancelKeepsSiblingInvitationAndHistory",
+                "${android}FileFeaturesTest.cancelKeepsSavedHistory") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/GuestTransfer\.java$'
+            AndroidTests = @("${android}GuestLifetimeTest.stopDuringExportKeepsCompleteUploadInReceivedList",
+                "${android}GuestArchiveTest.singleGuestDownloadEncodesTheFilenameWithoutChangingItsName") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/PhoneRemote(Access|Service)\.java$'
+            AndroidTests = @("${android}PhoneRemoteTest.remotePortUsesActiveConnectionAndRejectsDisconnectedService",
+                "${android}PhoneRemoteTest.clipboardRoutesRequireAuthorizationRejectReadAndValidateText") },
         @{ Pattern = ('^android/app/src/main/java/org/feiqlight/android/' +
                 '(DocumentPicker|FileActionsUi|AppearanceSettingsUi|GuestConfigurationUi|GuestSharingUi|HistoryStorageUi|QrScanActivity)\.java$')
             AndroidTests = @("${android}Recheck128Test.deniedFilePickerAndInstallSettingsKeepActivityUsable",
@@ -83,9 +97,10 @@ function Get-VerificationPlan([string[]]$Files) {
     $plan = [ordered]@{
         Files = @($Files | Sort-Object -Unique)
         WindowsReview = @(); WindowsRecheck = @(); WindowsSend = @(); AndroidTests = @(); Browser = @()
-        Interop = $false; WindowsShare = $false; PlanCheck = $false; Unmapped = @(); Documentation = @(); Reasons = @()
+        Interop = $false; WindowsShare = $false; WindowsTools = @(); DesktopInput = $false
+        PlanCheck = $false; Unmapped = @(); Documentation = @(); Reasons = @()
     }
-    $listKeys = @('WindowsReview', 'WindowsRecheck', 'WindowsSend', 'AndroidTests', 'Browser')
+    $listKeys = @('WindowsReview', 'WindowsRecheck', 'WindowsSend', 'WindowsTools', 'AndroidTests', 'Browser')
     foreach ($file in $plan.Files) {
         if ($file -match '\.md$|^LICENSE$|^\.agents/') {
             $plan.Documentation += $file
@@ -104,6 +119,7 @@ function Get-VerificationPlan([string[]]$Files) {
             }
             if ($rule.Interop) { $plan.Interop = $true }
             if ($rule.WindowsShare) { $plan.WindowsShare = $true }
+            if ($rule.DesktopInput) { $plan.DesktopInput = $true }
             if ($rule.PlanCheck) { $plan.PlanCheck = $true }
             $plan.Reasons += [pscustomobject]@{ file = $file; rule = $rule.Pattern }
         }

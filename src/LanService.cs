@@ -84,6 +84,7 @@ namespace FeiqLight
             internal int Port;
             internal ConnectionClass Kind;
             internal TcpClient Client, Direct;
+            internal bool AtCapacity;
             internal readonly ManualResetEventSlim Ready = new ManualResetEventSlim(false);
         }
         private readonly Dictionary<string,ReverseRequest> reverseRequests = new Dictionary<string,ReverseRequest>();

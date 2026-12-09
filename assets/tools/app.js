@@ -4,7 +4,7 @@
   const mode = location.hash === '#remote' ? 'remote' : 'share';
   const queryParams = new URLSearchParams(location.search);
   const gatewayAccess = queryParams.get('gateway') || queryParams.get('access') || '';
-  let token = '', generation = 0, frameTimer = 0, drag = false, frameFailures = 0;
+  let token = '', generation = 0, frameTimer = 0, frameFailures = 0;
   let lastSeq = 0, chordSupported = false, muteSupported = false, terminalSupported = false, actionNoticeUntil = 0;
   let frameCycle = 0;
   let pagePaused = false;
@@ -200,7 +200,7 @@
       .catch(()=>{}).finally(()=>clearTimeout(timeout));
   }
   function end(message, error = false, options = {}) {
-    const previousToken = token; token = ''; generation++; listing++; clearTimeout(frameTimer); inputQueue.reset(); drag = false;
+    const previousToken = token; token = ''; generation++; listing++; clearTimeout(frameTimer); inputQueue.reset();
     for (const abort of requests) abort.abort();
     requests.clear();
     clearTimeout(capabilityTimer);
@@ -211,8 +211,8 @@
     $('file-list').setAttribute('aria-busy','false');$('load-more').hidden=true;$('download-folder').hidden=true;
     frameFailures=0;
     if(frameAbort){frameAbort.abort();frameAbort=null;}
-    $('drag').setAttribute('aria-pressed', 'false'); $('disconnect').hidden = true; $('remote').hidden = true; $('files').hidden = true; $('login').hidden = false;
-    points.clear(); previous = null; start = null; $('drag').textContent = '拖拽';
+    $('disconnect').hidden = true; $('remote').hidden = true; $('files').hidden = true; $('login').hidden = false;
+    points.clear(); previous = null; start = null;
     resetWheel();
     $('type-text').disabled = false;
     $('clipboard-send').disabled = $('clipboard-read').disabled = false;
@@ -625,19 +625,16 @@
         if(!text||text.length>4000||text.includes('\0')||new TextEncoder().encode(text).length>12000||new TextEncoder().encode(JSON.stringify({text})).length>16384)throw new Error('请输入 1 至 4000 字的纯文本，过长内容请用文件传输');
         await request('/api/clipboard',{text},5000);if(version!==generation)return;status('已写入对方剪贴板');
       }
-    } catch(error) { if(version===generation)status(error.retryable?'剪贴板请求结果不确定，未自动重发。请检查对方状态。':error.message,true); }
+    } catch (error) {
+      if (version !== generation) return;
+      if (error.status === 401) recoverRemoteSession(version);
+      else status(error.retryable ? '剪贴板请求结果不确定，未自动重发。请检查对方状态。' : error.message, true);
+    }
     finally { if(version===generation){actionNoticeUntil=Date.now()+5000;$('clipboard-send').disabled=$('clipboard-read').disabled=false;} }
   }
   $('clipboard-send').onclick=()=>clipboard(false);$('clipboard-read').onclick=()=>clipboard(true);
   document.querySelectorAll('[data-input]').forEach(button => { button.onclick = () => input({type: button.dataset.input}); });
   $('double-click').onclick = () => { input({type: 'click'}); input({type: 'click'}); };
-  $('drag').onclick = () => {
-    if (!token || pagePaused || !$('screen').width) return;
-    drag = !drag;
-    $('drag').setAttribute('aria-pressed', String(drag));
-    $('drag').textContent = drag ? '松开拖拽' : '拖拽';
-    input({type: drag ? 'drag' : 'release'});
-  };
   $('type-text').onclick = () => {
     const text = $('remote-text').value;
     if (!text || !token || pagePaused || !$('screen').width) return;
@@ -753,7 +750,7 @@
   $('layout').onclick = () => { const stacked = !document.body.classList.contains('layout-stacked'); setLayout(stacked); try { localStorage.setItem('fq-remote-layout', stacked ? 'stacked' : 'side'); } catch (_) { /* 无痕或禁用存储时只保留本次布局。 */ } };
   $('rotate').onclick = () => { location.href = '/native/rotate'; };
   $('display').onchange = () => {
-    if (drag) { input({type:'release'}); drag = false; $('drag').setAttribute('aria-pressed','false'); $('drag').textContent = '拖拽'; }
+    inputQueue.releaseDrag();
     display = Number($('display').value); displayVersion++; lastSeq=0;resetModifiers();zoomLevel=0;scale=1;sizeScreen();screenDown=null;resetWheel();
     $('screen-wrap').scrollTop = 0; $('screen-wrap').scrollLeft = 0;
   };
