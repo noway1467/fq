@@ -41,7 +41,13 @@ final class HistoryStorageUi {
         },contacts->select(contacts,false,selected->{exportIds=new ArrayList<>(selected);launch(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/octet-stream").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"飞Q聊天记录-"+System.currentTimeMillis()+".fqh"),EXPORT);})));
         importButton.setOnClickListener(v->launch(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),IMPORT));
     }
-    private void launch(Intent intent,int request){if(busy){host.error("正在处理聊天记录，请稍候");return;}try{host.startActivityForResult(intent,request);}catch(ActivityNotFoundException error){result("系统没有可用的文件选择器");}}
+    private void launch(Intent intent, int request) {
+        if (busy) {
+            host.error("正在处理聊天记录，请稍候");
+            return;
+        }
+        DocumentPicker.open(host, intent, request, this::result);
+    }
     void associate(ChatStore.Conversation target) {
         ChatService service=host.service;
         if(service==null||service.node==null||!service.node.isPeerTrusted(target.peer)){host.error("请先向当前设备发送一条消息，在两端核对身份后再关联旧会话");return;}

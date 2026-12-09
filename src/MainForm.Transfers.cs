@@ -120,117 +120,6 @@ namespace FeiqLight
                 ? FormWindowState.Maximized : FormWindowState.Normal);
         }
 
-        private void OnMessage(IncomingMessage message)
-        {
-            if (message.Record.ReplyPacket > 0)
-            {
-                var reference = new ChatRecord
-                {
-                    PeerId = message.Peer.Id,
-                    Packet = message.Record.ReplyPacket,
-                    Outgoing = message.Record.ReplyOutgoing
-                };
-                ChatRecord original = null;
-                try { original = store.FindReplyTarget(message.Peer.Id, reference.Packet, reference.Outgoing); }
-                catch (IOException) { }
-                message.Record.ReplySender = original == null
-                    ? (reference.Outgoing ? network.Settings.Nickname : message.Peer.DisplayName)
-                    : original.Sender;
-                message.Record.ReplyPreview = original == null ? "原消息未在本机历史中" : original.ReplySummary();
-            }
-            Ui(() =>
-            {
-                message.Record.Transfers = message.Files.Select(f => new FileTransferState
-                {
-                    Id = f.Id,
-                    Name = f.Name,
-                    Size = f.Size,
-                    Modified = f.Modified,
-                    Sha256 = f.Sha256,
-                    RelativePath = f.RelativePath,
-                    Status = "待接收 · 点击接收"
-                }).ToArray();
-                bool canceled = IncomingOfferCanceled(message.Peer.Id, message.Record.Packet);
-                if (canceled && message.Files.Count > 0)
-                {
-                    message.Record.State = "对方已取消发送";
-                    foreach (FileTransferState file in message.Record.Transfers) file.Status = "对方已取消发送";
-                }
-                else
-                {
-                    foreach (FileTransferState file in message.Record.Transfers)
-                    {
-                        if (IncomingOfferCanceled(message.Peer.Id, message.Record.Packet, file.Id))
-                        {
-                            file.Status = "对方已取消发送";
-                        }
-                    }
-                }
-                if (message.Files.Count > 0)
-                {
-                    message.Record.HasAttachments = true;
-                    message.Record.AttachmentNames = message.Files.Select(f => f.Name).ToArray();
-                    message.Record.Text += (String.IsNullOrEmpty(message.Record.Text) ? "" : "\n") +
-                        "[文件] " + String.Join("、", message.Files.Select(f => f.Name));
-                }
-                // ACK 已由网络层返回；重复邀请不能回退本机状态、增加未读或再次触发自动接收。
-                try
-                {
-                    if (!store.AppendIncoming(message.Record)) return;
-                }
-                catch (Exception e)
-                {
-                    status.Text = "记录保存失败：" + e.Message;
-                }
-                if (canceled)
-                {
-                    try { DeleteIncomingPartials(message.Peer, message.Record); }
-                    catch (Exception error) { FileReceiveStatus("对方已取消发送；断点清理未完成：" + error.Message); }
-                }
-                TrackTransfer(message.Record);
-                message.Peer.Hidden = false;
-                Remember(message.Peer, message.Record);
-                ChatForm chat;
-                chats.TryGetValue(message.Peer.Id, out chat);
-                bool visible = chat != null && chat == ActiveChat && ContainsFocus;
-                if (!visible)
-                {
-                    if (!unread.ContainsKey(message.Peer.Id)) unread[message.Peer.Id] = 0;
-                    unread[message.Peer.Id]++;
-                }
-                bool loaded = false;
-                if ((chat == null || chat.IsDisposed) && message.Files.Count > 0)
-                {
-                    chat = GetOrCreateChat(message.Peer);
-                    loaded = true;
-                }
-                if (chat != null && !chat.IsDisposed)
-                {
-                    if (!loaded) chat.Append(message.Record);
-                    if (!canceled)
-                    {
-                        int pendingTotal = chats.Values.Sum(c => c.PendingFileCount) + (loaded ? 0 : message.Files.Count);
-                        if (pendingTotal <= network.Settings.PendingFileLimit)
-                        {
-                            chat.AddAttachments(message);
-                        }
-                        else
-                        {
-                            status.Text = "待接收文件已达设置上限 " + network.Settings.PendingFileLimit +
-                                "，可调大上限后从传输任务继续。";
-                        }
-                    }
-                }
-                latestSender = message.Peer;
-                RefreshPeers();
-                if (!visible && network.Settings.Notifications)
-                {
-                    tray.BalloonTipTitle = message.Peer.DisplayName;
-                    tray.BalloonTipText = message.Files.Count > 0 ? "收到文件" : "收到新消息";
-                    tray.ShowBalloonTip(3000);
-                }
-            });
-        }
 
         private void OnDelivery(ChatRecord record)
         {
@@ -267,8 +156,11 @@ namespace FeiqLight
 
         internal bool IncomingOfferCanceled(string peerId, long packet, int? fileId = null)
         {
-            return canceledIncomingOffers.Contains(peerId + ":" + packet) ||
-                (fileId.HasValue && canceledIncomingOffers.Contains(peerId + ":" + packet + ":" + fileId.Value));
+            lock (canceledIncomingOffers)
+            {
+                return canceledIncomingOffers.Contains(peerId + ":" + packet) ||
+                    (fileId.HasValue && canceledIncomingOffers.Contains(peerId + ":" + packet + ":" + fileId.Value));
+            }
         }
 
         private void OnOfferCanceled(Peer peer, long packet)
@@ -286,12 +178,13 @@ namespace FeiqLight
             Ui(() =>
             {
                 string key = peer.Id + ":" + packet + (fileId.HasValue ? ":" + fileId.Value : "");
-                if (canceledIncomingOffers.Add(key))
+                lock (canceledIncomingOffers)
                 {
-                    canceledIncomingOrder.Enqueue(key);
-                    while (canceledIncomingOrder.Count > 2048)
+                    if (canceledIncomingOffers.Add(key))
                     {
-                        canceledIncomingOffers.Remove(canceledIncomingOrder.Dequeue());
+                        canceledIncomingOrder.Enqueue(key);
+                        while (canceledIncomingOrder.Count > 2048)
+                            canceledIncomingOffers.Remove(canceledIncomingOrder.Dequeue());
                     }
                 }
                 try

@@ -38,13 +38,19 @@ final class SharedFiles implements AutoCloseable {
         Entry(Uri tree,Uri uri,String name,long size,boolean directory,long modified){this.tree=tree;this.uri=uri;this.name=name;this.size=size;this.directory=directory;this.modified=modified>0?modified:-1;normalName=normalize(name);}
     }
     private static final class Session {
-        final String token,address,fingerprint;
+        final String token,address,fingerprint,pairing;
         volatile long last;
         boolean listing;
         int listEpoch;
         CancellationSignal listSignal;
         final List<Snapshot> snapshots=new ArrayList<>();
-        Session(String token,String address,String fingerprint){this.token=token;this.address=address;this.fingerprint=fingerprint;last=SystemClock.elapsedRealtime();}
+        Session(String token, String address, String fingerprint, String pairing) {
+            this.token = token;
+            this.address = address;
+            this.fingerprint = fingerprint;
+            this.pairing = pairing;
+            last = SystemClock.elapsedRealtime();
+        }
     }
     private static final class Snapshot {
         Entry parent;
@@ -170,20 +176,44 @@ final class SharedFiles implements AutoCloseable {
         }
         throw new ToolsHttp.Failure(401,"连接已结束，请重新连接");
     }
-    private synchronized void login(ToolsHttp.Request request,ToolsHttp.Response response,boolean reconnect) throws Exception {
-        JSONObject data=json(request);long now=SystemClock.elapsedRealtime();
-        if(!data.optString("mode").equals("share"))throw new ToolsHttp.Failure(403,"Android 仅提供文件共享，远控请连接 Windows");
-        if(reconnect&&!request.header("X-FQ-Reconnect").equals("1"))throw new ToolsHttp.Failure(403,"请求校验失败");
-        if(now-attemptsSince>=60000){attempts=0;attemptsSince=now;}if(++attempts>8)throw new ToolsHttp.Failure(429,"尝试过多，请一分钟后重试");
-        String remembered=cookie(request,pairCookie()),scope=request.pairScope(this.scope);
-        if(closed)throw new ToolsHttp.Failure(403,"共享已关闭");
+    private synchronized void login(ToolsHttp.Request request, ToolsHttp.Response response, boolean reconnect) throws Exception {
+        JSONObject data = json(request);
+        long now = SystemClock.elapsedRealtime();
+        if (!data.optString("mode").equals("share")) throw new ToolsHttp.Failure(403, "此入口仅提供文件共享");
+        if (reconnect && !request.header("X-FQ-Reconnect").equals("1")) throw new ToolsHttp.Failure(403, "请求校验失败");
+        if (closed) throw new ToolsHttp.Failure(403, "共享已关闭");
         request.requireCurrentTrust(security);
-        if(reconnect){if(!pairings.contains(remembered,scope))throw new ToolsHttp.Failure(401,"没有可用的上次连接，请输入连接码");}
-        else if(now>=codeUntil||!data.optString("code").trim().equals(code))throw new ToolsHttp.Failure(403,"连接码错误或已过期");
-        cancelArchives(archive->!valid(archive.session));sessions.removeIf(s->!valid(s));if(sessions.size()>=8)throw new ToolsHttp.Failure(409,"连接人数已满");
-        remembered=pairings.remember(remembered,scope);
-        Session session=new Session(random(32),request.address,request.fingerprint);sessions.add(session);
-        response.json(new JSONObject().put("token",session.token).put("mode","share").toString(),"Set-Cookie: fq_share="+session.token+"; Path=/; HttpOnly; SameSite=Strict\r\nSet-Cookie: "+pairCookie()+"="+remembered+"; Path=/; HttpOnly; SameSite=Strict; Max-Age=7776000\r\n");
+        String remembered = cookie(request, pairCookie());
+        String boundScope = request.pairScope(scope);
+        boolean paired = pairings.contains(remembered, boundScope);
+        if (now - attemptsSince >= 60000) {
+            attempts = 0;
+            attemptsSince = now;
+        }
+        if (!(reconnect && paired) && ++attempts > 8) throw new ToolsHttp.Failure(429, "尝试过多，请一分钟后重试");
+        if (reconnect && !paired) throw new ToolsHttp.Failure(401, "没有可用的上次连接，请输入连接码");
+        if (!reconnect && (now >= codeUntil || !data.optString("code").trim().equals(code)))
+            throw new ToolsHttp.Failure(403, "连接码错误或已过期");
+
+        cancelArchives(archive -> !valid(archive.session));
+        sessions.removeIf(s -> !valid(s));
+        Session previous = paired ? sessions.stream().filter(s -> s.pairing.equals(remembered)
+                && Objects.equals(s.fingerprint, request.fingerprint)).findFirst().orElse(null) : null;
+        if (previous == null && sessions.size() >= 8) throw new ToolsHttp.Failure(409, "连接人数已满");
+        String pairing = pairings.remember(remembered, boundScope);
+        if (previous != null) endSession(previous);
+        Session session = new Session(random(32), request.address, request.fingerprint, pairing);
+        sessions.add(session);
+        String flags = "; Path=/; HttpOnly; SameSite=Strict";
+        response.json(new JSONObject().put("token", session.token).put("mode", "share").toString(),
+                "Set-Cookie: fq_share=" + session.token + flags + "\r\nSet-Cookie: " + pairCookie() + "="
+                        + pairing + flags + "; Max-Age=7776000\r\n");
+    }
+
+    private synchronized void endSession(Session session) {
+        sessions.remove(session);
+        cancelArchives(archive -> archive.session == session);
+        if (session.listSignal != null) session.listSignal.cancel();
     }
     private void handle(ToolsHttp.Request request,ToolsHttp.Response response) throws Exception {
         if(!request.method.equals("GET")&&!request.method.equals("HEAD")&&!request.method.equals("POST"))throw new ToolsHttp.Failure(405,"不支持此操作");
@@ -193,7 +223,11 @@ final class SharedFiles implements AutoCloseable {
         }
         if(request.method.equals("POST")) {
             if(request.path.equals("/api/login")||request.path.equals("/api/reconnect")){login(request,response,request.path.equals("/api/reconnect"));return;}
-            if(request.path.equals("/api/logout")){Session session=authorize(request);synchronized(this){sessions.remove(session);cancelArchives(archive->archive.session==session);if(session.listSignal!=null)session.listSignal.cancel();}response.json("{\"ok\":true}","");return;}
+            if (request.path.equals("/api/logout")) {
+                endSession(authorize(request));
+                response.json("{\"ok\":true}", "");
+                return;
+            }
             throw new ToolsHttp.Failure(404,"没有此操作");
         }
         if(request.path.equals("/api/list")||request.path.equals("/api/files")){list(request,response,authorize(request));return;}

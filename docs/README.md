@@ -12,6 +12,7 @@
 | 行为、权限与限制 | [设计与边界](设计与边界.md) |
 | 设置、数据与升级 | [配置与数据](配置与数据.md) |
 | 构建、测试与交付 | [开发与验证](开发与验证.md) |
+| 缺陷审查、验收判据和进度记录 | [审查与验收标准](审查与验收标准.md) |
 | 按改动选择回归、控制测试成本 | [验证策略与命令](开发与验证.md#控制回归成本)、[验证入口](../tools/verify.ps1)、[用例映射](../tools/verification-plan.ps1) |
 | 通信格式与兼容 | [协议](协议.md) |
 | 版本变化 | [变更记录](变更记录.md) |
@@ -21,6 +22,8 @@
 功能以源码为准；安装包与验收结果查对应交付记录。已结项方案中的有效行为与命令并入现行文档，版本历史查 Git；未定位现象与原始证据留在 `build/` 对应记录中。
 
 ## 源码定位
+
+接收消息的提交与显示见 Windows [MainForm.Messages.cs](../src/MainForm.Messages.cs) 和 Android [LanIncoming.java](../android/app/src/main/java/org/feiqlight/android/core/LanIncoming.java)。Android 的系统文档选择入口共用 [DocumentPicker.java](../android/app/src/main/java/org/feiqlight/android/DocumentPicker.java)。
 
 | 领域 | Windows | Android / 共用资源 |
 | --- | --- | --- |

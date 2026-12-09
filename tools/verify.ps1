@@ -79,6 +79,11 @@ function Invoke-SelectedRegressions($selection) {
         if ($filters -notcontains '*') { $options += @('-' + $entry[2], ($filters -join '|')) }
         Invoke-Script $name "tests/$name.ps1" $options ($noCompiler ?? $noDesktop)
     }
+    if ($selection.WindowsShare) {
+        Invoke-Script 'shared-reconnect' 'tests/shared-remote.ps1' @(
+            '-TestFilter', '6 位数字连接码|多目录：追加|远控重连仍需', '-TemporaryDirectory', "$work/share"
+        ) $noCompiler
+    }
     if ($selection.AndroidTests.Count) {
         Invoke-Script 'android-targeted' 'tests/android-targeted.ps1' @(
             '-TestFilter', ($selection.AndroidTests -join '|'),

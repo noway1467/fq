@@ -277,12 +277,9 @@ public final class QrScanActivity extends Activity {
 
     private void chooseImage() {
         stopCamera();
-        try {
-            startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),PICK_IMAGE);
-        } catch (android.content.ActivityNotFoundException error) {
-            showCameraError("系统没有图片选择器，请粘贴连接串。");
-        }
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        DocumentPicker.open(this, pick, PICK_IMAGE, error -> showCameraError(error + "，也可粘贴连接串。"));
     }
     @Override protected void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);

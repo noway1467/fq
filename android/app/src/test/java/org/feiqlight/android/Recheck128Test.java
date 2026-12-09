@@ -131,6 +131,32 @@ public final class Recheck128Test extends UiTestSupport {
             if (securityFailure) throw new SecurityException("测试设备拒绝设置入口");
             throw new android.content.ActivityNotFoundException("测试设备缺少设置入口");
         }
+        @Implementation protected void startActivityForResult(android.content.Intent intent, int request) {
+            throw new SecurityException("系统拒绝打开文档选择器");
+        }
+    }
+
+    @Test @Config(shadows = SettingsActivityShadow.class)
+    public void deniedFilePickerAndInstallSettingsKeepActivityUsable() throws Exception {
+        android.content.Context context = org.robolectric.RuntimeEnvironment.getApplication();
+        context.getSharedPreferences("settings", 0).edit().putBoolean("auto_connect", false)
+                .putBoolean("connection_enabled", false).commit();
+        ServiceController<ChatService> service = Robolectric.buildService(ChatService.class).create();
+        Shadows.shadowOf(org.robolectric.RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(
+                new android.content.ComponentName(service.get(), ChatService.class), service.get().onBind(new android.content.Intent()));
+        try (var controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity activity = controller.get();
+            SettingsActivityShadow.securityFailure = true;
+            activity.fileActionsUi.chooseFolder();
+            assertTrue(org.robolectric.shadows.ShadowToast.getTextOfLatestToast().contains("选择器"));
+            activity.fileActionsUi.openFile(android.net.Uri.parse("content://test/item"), "样例.apk", false);
+            clickDialogButton("前往系统设置");
+            assertTrue(org.robolectric.shadows.ShadowToast.getTextOfLatestToast().contains("安装授权"));
+            assertFalse(activity.isFinishing());
+        } finally {
+            SettingsActivityShadow.securityFailure = false;
+            service.destroy();
+        }
     }
 
     @Test @Config(shadows = SettingsActivityShadow.class)

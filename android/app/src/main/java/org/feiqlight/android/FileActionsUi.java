@@ -489,15 +489,9 @@ final class FileActionsUi {
                     "允许安装此来源的应用",
                     "系统尚未允许飞Q请求安装 APK。请在下一页允许此来源，返回后再次点击打开文件；安装仍需系统确认。只安装可信来源的文件。",
                     "前往系统设置",
-                    () -> {
-                        try {
-                            a.startActivity(new Intent(
-                                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                    Uri.parse("package:" + a.getPackageName())));
-                        } catch (ActivityNotFoundException e) {
-                            a.error("系统不提供安装授权页面，可使用分享文件交给支持安装的应用");
-                        }
-                    });
+                    () -> a.settingsUi.openSystemSettings("无法打开安装授权页面，可使用分享文件交给支持安装的应用",
+                            new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                    Uri.parse("package:" + a.getPackageName()))));
             return;
         }
         Intent intent = new Intent(share ? Intent.ACTION_SEND : Intent.ACTION_VIEW)
@@ -587,7 +581,7 @@ final class FileActionsUi {
                         .setType("*/*")
                         .addCategory(Intent.CATEGORY_OPENABLE)
                         .putExtra(DocumentsContract.EXTRA_INITIAL_URI, folder));
-            } catch (ActivityNotFoundException missing) {
+            } catch (ActivityNotFoundException | SecurityException missing) {
                 a.error("系统文件管理器不支持打开此位置");
             }
         } catch (SecurityException e) {
@@ -676,11 +670,7 @@ final class FileActionsUi {
         if (a.receivedStorage.tree() != null) {
             intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, a.receivedStorage.tree());
         }
-        try {
-            a.startActivityForResult(intent, 22);
-        } catch (ActivityNotFoundException e) {
-            a.error("系统没有可用的目录选择器");
-        }
+        DocumentPicker.open(a, intent, 22, a::error);
     }
 
     void pickFile() {
@@ -693,15 +683,10 @@ final class FileActionsUi {
                 return;
             }
             a.pickerPeer = a.selected;
-            try {
-                Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
-                                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-                                | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
-                a.startActivityForResult(pick, 26);
-            } catch (ActivityNotFoundException e) {
-                a.error("系统没有目录选择器");
-            }
+            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                            | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+            DocumentPicker.open(a, pick, 26, a::error);
         });
     }
 
@@ -717,11 +702,7 @@ final class FileActionsUi {
                 .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
                         | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        try {
-            a.startActivityForResult(intent, 20);
-        } catch (ActivityNotFoundException e) {
-            a.error("系统没有可用的文件选择器");
-        }
+        DocumentPicker.open(a, intent, 20, a::error);
     }
 
     static List<Uri> selectedFiles(Intent data) {

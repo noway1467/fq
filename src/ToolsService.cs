@@ -293,10 +293,14 @@ namespace FeiqLight
         }
         private void Login(ToolsHttp.Request request, ToolsHttp.Response response, bool reconnect)
         {
-            Dictionary<string, object> data = request.Json(); string mode = Text(data, "mode"), code = reconnect ? "" : Text(data, "code").Trim();
+            Dictionary<string, object> data = request.Json();
+            string mode = Text(data, "mode");
+            string code = reconnect ? "" : Text(data, "code").Trim();
             if (mode != "share" && mode != "remote") throw new ToolsHttp.HttpError(400, "未知连接类型");
             if (reconnect && request.Header("X-FQ-Reconnect") != "1") throw new ToolsHttp.HttpError(403, "请求校验失败");
-            string expected, scope, remembered = Cookie(request, PairCookie(mode)); int epoch; bool trusted;
+            string scope, remembered = Cookie(request, PairCookie(mode));
+            int epoch;
+            bool trusted;
             lock (gate)
             {
                 foreach (Session expired in sessions.Where(s => s.Mode == "remote" && !Valid(s)))
@@ -304,56 +308,77 @@ namespace FeiqLight
                     http.DisconnectRemoteClients(expired.Token);
                     RetireTerminal(expired);
                 }
-                CancelArchives(archive=>!Valid(archive.Session));
+                CancelArchives(archive => !Valid(archive.Session));
                 sessions.RemoveAll(s => !Valid(s));
-                if (clock.ElapsedMilliseconds - attemptsSince >= 60000) { attemptsSince = clock.ElapsedMilliseconds; attempts = 0; }
-                expected = mode == "share" ? shareCode : remoteCode;
-                epoch = mode == "share" ? shareEpoch : remoteEpoch; scope = request.PairScope(Scope(mode));
-                bool pairedReconnect = reconnect && pairings.Contains(remembered, scope);
-                if (!pairedReconnect && ++attempts > 8) throw new ToolsHttp.HttpError(429, "尝试过多，请一分钟后重试");
-                trusted = reconnect && pairings.AlwaysAllows(remembered, scope);
-                if (closed || (mode == "share" ? folders.Length == 0 : !remoteEnabled)) throw new ToolsHttp.HttpError(403, "对方尚未开启此功能");
-                if (reconnect) { if (!pairings.Contains(remembered, scope)) throw new ToolsHttp.HttpError(401, "没有可用的上次连接，请输入连接码"); }
-                else if (expected.Length == 0 || code != expected || clock.ElapsedMilliseconds >= (mode == "share" ? shareUntil : remoteUntil)) throw new ToolsHttp.HttpError(403, "连接码错误或已过期");
-                if (sessions.Count(s => mode != "remote" || s.Mode != "remote") >= 8)
-                    throw new ToolsHttp.HttpError(409, "连接人数已满");
-                // 远控码只接受一个请求，确认期间其他请求不能借同一码排队。
-                if (mode == "remote")
+                if (clock.ElapsedMilliseconds - attemptsSince >= 60000)
                 {
-                    if (remotePending || sessions.Any(s => s.Mode == "remote" &&
-                        (!reconnect || s.Pairing != remembered || s.Fingerprint != request.Fingerprint)))
-                        throw new ToolsHttp.HttpError(409, "已有设备正在控制或等待确认");
-                    remotePending = true;pendingRemoteFingerprint=request.Fingerprint; if (!reconnect) { remoteCode = ""; remoteUntil = 0; }
+                    attemptsSince = clock.ElapsedMilliseconds;
+                    attempts = 0;
+                }
+                string expected = mode == "share" ? shareCode : remoteCode;
+                epoch = mode == "share" ? shareEpoch : remoteEpoch;
+                scope = request.PairScope(Scope(mode));
+                bool pairedReconnect = reconnect && pairings.Contains(remembered, scope);
+                if (!pairedReconnect && ++attempts > 8)
+                    throw new ToolsHttp.HttpError(429, "尝试过多，请一分钟后重试");
+                trusted = reconnect && pairings.AlwaysAllows(remembered, scope);
+                if (closed || (mode == "share" ? folders.Length == 0 : !remoteEnabled))
+                    throw new ToolsHttp.HttpError(403, "对方尚未开启此功能");
+                if (reconnect && !pairedReconnect)
+                    throw new ToolsHttp.HttpError(401, "没有可用的上次连接，请输入连接码");
+                if (!reconnect && (expected.Length == 0 || code != expected ||
+                    clock.ElapsedMilliseconds >= (mode == "share" ? shareUntil : remoteUntil)))
+                    throw new ToolsHttp.HttpError(403, "连接码错误或已过期");
+                if (mode == "share")
+                {
+                    OpenShareSession(request, response, remembered, scope);
+                    return;
+                }
+                // 远控码只接受一个请求，确认期间其他请求不能借同一码排队。
+                if (sessions.Count(s => s.Mode != "remote") >= 8) throw new ToolsHttp.HttpError(409, "连接人数已满");
+                if (remotePending || sessions.Any(s => s.Mode == "remote" &&
+                    (!reconnect || s.Pairing != remembered || s.Fingerprint != request.Fingerprint)))
+                    throw new ToolsHttp.HttpError(409, "已有设备正在控制或等待确认");
+                remotePending = true;
+                pendingRemoteFingerprint = request.Fingerprint;
+                if (!reconnect)
+                {
+                    remoteCode = "";
+                    remoteUntil = 0;
                 }
             }
             try
             {
                 int approval = 1;
-                if (mode == "remote" && !trusted) approval = ConfirmRemoteDevice != null ? ConfirmRemoteDevice(request.Address) : ConfirmRemote != null && ConfirmRemote(request.Address) ? 1 : 0;
+                if (!trusted)
+                    approval = ConfirmRemoteDevice != null ? ConfirmRemoteDevice(request.Address) :
+                        ConfirmRemote != null && ConfirmRemote(request.Address) ? 1 : 0;
                 if (approval == 0) throw new ToolsHttp.HttpError(403, "Windows 未同意本次控制");
                 lock (gate)
                 {
-                    if (closed || (mode == "share" ? shareEpoch : remoteEpoch) != epoch) throw new ToolsHttp.HttpError(403, "共享或控制已关闭");
-                    if(security!=null&&!security.IsTrustedFingerprint(request.Fingerprint))throw new ToolsHttp.HttpError(403,"设备信任已撤销");
-                    if (sessions.Count(s => mode != "remote" || s.Mode != "remote") >= 8)
-                        throw new ToolsHttp.HttpError(409, "连接人数已满");
-                    if (mode == "remote")
+                    if (closed || remoteEpoch != epoch) throw new ToolsHttp.HttpError(403, "共享或控制已关闭");
+                    if (security != null && !security.IsTrustedFingerprint(request.Fingerprint))
+                        throw new ToolsHttp.HttpError(403, "设备信任已撤销");
+                    if (sessions.Count(s => s.Mode != "remote") >= 8) throw new ToolsHttp.HttpError(409, "连接人数已满");
+                    foreach (Session previous in sessions.Where(s => s.Mode == "remote").ToArray())
                     {
-                        foreach (Session previous in sessions.Where(s => s.Mode == "remote").ToArray())
-                        {
-                            http.DisconnectRemoteClients(previous.Token);
-                            RetireTerminal(previous);
-                            sessions.Remove(previous);
-                        }
-                        if (ReleaseInput != null) ReleaseInput();
+                        http.DisconnectRemoteClients(previous.Token);
+                        RetireTerminal(previous);
+                        sessions.Remove(previous);
                     }
+                    if (ReleaseInput != null) ReleaseInput();
                     remembered = pairings.Remember(remembered, scope, approval == 2);
-                    Session session = new Session { Mode = mode, Address = request.Address, Fingerprint=request.Fingerprint, Token = RandomToken(32), Last = clock.ElapsedMilliseconds };
-                    session.Pairing = remembered;
-                    sessions.Add(session); response.Json(new { token = session.Token, mode = mode }, "Set-Cookie: fq_" + mode + "=" + session.Token + "; Path=/; HttpOnly; SameSite=Strict\r\nSet-Cookie: " + PairCookie(mode) + "=" + remembered + "; Path=/; HttpOnly; SameSite=Strict; Max-Age=7776000\r\n");
+                    IssueSession(request, response, mode, remembered);
                 }
             }
-            finally { if (mode == "remote") lock (gate) { if (remoteEpoch == epoch) {remotePending = false;pendingRemoteFingerprint=null;} } }
+            finally
+            {
+                lock (gate) if (remoteEpoch == epoch)
+                {
+                    remotePending = false;
+                    pendingRemoteFingerprint = null;
+                }
+            }
         }
         internal static string Text(Dictionary<string, object> data, string key)
         {

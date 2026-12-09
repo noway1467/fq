@@ -17,6 +17,7 @@ namespace FeiqLight
 {
     public sealed partial class LanService
     {
+        private readonly HashSet<string> receivingMessages = new HashSet<string>();
         internal Func<string, string> HashOutgoingFile = SecureIdentity.HashFile;
         [StructLayout(LayoutKind.Sequential)]
         private struct SourceStamp {
@@ -202,7 +203,9 @@ namespace FeiqLight
                 }
                 return;
             }
-            Peer peer = Upsert(packet, remote, secure); if (peer == null) return;
+            Peer peer = Upsert(packet, remote, secure);
+            if (peer == null && packet.Mode == Protocol.SendMessage) throw new IOException("无法接收该联系人的消息。");
+            if (peer == null) return;
             if (packet.Mode == Protocol.Entry)
             {
                 uint flags = Protocol.AnswerEntry | Protocol.CapUtf8 | Protocol.FileAttach | (peer.Utf8 ? Protocol.Utf8 : 0);
@@ -213,25 +216,45 @@ namespace FeiqLight
             lock (gate)
             {
                 if (seen.ContainsKey(seenKey)) return;
-                if (seen.Count >= 8192) seen.Remove(seen.OrderBy(p => p.Value).First().Key);
-                seen[seenKey] = DateTime.UtcNow;
+                // 直连和反向同步可同时投递原号。另一条连接稍后再试，不能提前替正在落盘的一份确认。
+                if (!receivingMessages.Add(seenKey)) throw new IOException("消息正在保存，请稍后重试。");
             }
             try
             {
-                IncomingMessage message = new IncomingMessage {
-                    Peer = peer, Record = new ChatRecord {
-                        Packet = packet.Number, PeerId = peer.Id, Sender = peer.Nickname, Text = packet.Body, Time = DateTime.Now, Outgoing = false, State = "已收到"
-                    }
-                };
-                if(packet.ReplyPacket>0&&(packet.ReplyDeviceId==Settings.DeviceId||packet.ReplyDeviceId==peer.DeviceId)){message.Record.ReplyPacket=packet.ReplyPacket;message.Record.ReplyOutgoing=packet.ReplyDeviceId==Settings.DeviceId;}
-                if ((packet.Command & Protocol.FileAttach) != 0) message.Files = Protocol.ParseFiles(packet.Extra);
-                Action<IncomingMessage> handler = MessageReceived; if (handler != null) handler(message);
+                DeliverIncoming(peer, packet);
+                lock (gate)
+                {
+                    if (seen.Count >= 8192) seen.Remove(seen.OrderBy(item => item.Value).First().Key);
+                    seen[seenKey] = DateTime.UtcNow;
+                }
             }
-            catch
+            finally
             {
-                lock (gate) { seen.Remove(seenKey); }
-                throw;
+                lock (gate) receivingMessages.Remove(seenKey);
             }
+        }
+
+        private void DeliverIncoming(Peer peer, Packet packet)
+        {
+            IncomingMessage message = new IncomingMessage
+            {
+                Peer = peer,
+                Record = new ChatRecord
+                {
+                    Packet = packet.Number, PeerId = peer.Id, Sender = peer.Nickname,
+                    Text = packet.Body, Time = DateTime.Now, Outgoing = false, State = "已收到"
+                }
+            };
+            if (packet.ReplyPacket > 0 &&
+                (packet.ReplyDeviceId == Settings.DeviceId || packet.ReplyDeviceId == peer.DeviceId))
+            {
+                message.Record.ReplyPacket = packet.ReplyPacket;
+                message.Record.ReplyOutgoing = packet.ReplyDeviceId == Settings.DeviceId;
+            }
+            if ((packet.Command & Protocol.FileAttach) != 0) message.Files = Protocol.ParseFiles(packet.Extra);
+            Action<IncomingMessage> handler = MessageReceived;
+            if (handler == null) throw new IOException("消息接收尚未就绪，请稍后重试。");
+            handler(message);
         }
         private void Complete(ChatRecord record, string state)
         {

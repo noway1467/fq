@@ -28,7 +28,7 @@ final class LanDiscovery {
     private final Object udpSendGate = new Object();
     private final AtomicBoolean networkDirty = new AtomicBoolean();
     private final Set<InetSocketAddress> remembered = new LinkedHashSet<>();
-    private final Map<String, Long> seen = new LinkedHashMap<>();
+    private final LanIncoming incoming;
     final Set<InetSocketAddress> pendingTcpTargets = new LinkedHashSet<>();
     private final Set<InetSocketAddress> activeTcpProbes = new HashSet<>();
     private final Map<InetSocketAddress, ProbeCooldown> probeCooldowns = new HashMap<>();
@@ -45,7 +45,10 @@ final class LanDiscovery {
     private volatile long refreshAt;
     private long lastMaintenance = System.currentTimeMillis();
 
-    LanDiscovery(LanNode node) { this.node = node; }
+    LanDiscovery(LanNode node) {
+        this.node = node;
+        incoming = new LanIncoming(node);
+    }
     String networkStatus() { return networkStatus; }
 
     static InetSocketAddress endpoint(String text) throws IOException {
@@ -491,7 +494,10 @@ final class LanDiscovery {
             }
             return;
         }
-        if (node.closed) return;
+        if (node.closed) {
+            if (secure && p.mode() == Protocol.MESSAGE) throw new IOException("消息所属连接已结束");
+            return;
+        }
         boolean discovery = p.mode() == Protocol.ENTRY || p.mode() == Protocol.ANSWER
                 || p.mode() == Protocol.ABSENCE || p.mode() == Protocol.EXIT;
         if (!discovery && !(secure && (p.mode() == Protocol.MESSAGE || p.mode() == Protocol.RELEASE))) {
@@ -501,8 +507,10 @@ final class LanDiscovery {
             node.offerStore.handleRelease(p);
             return;
         }
+        LanNode.Peer peer;
         synchronized (node.gate) {
-            LanNode.Peer peer = upsertPeer(p, from, secure);
+            peer = upsertPeer(p, from, secure);
+            if (peer == null && p.mode() == Protocol.MESSAGE) throw new IOException("无法接收该联系人的消息");
             if (peer == null) return;
             if (p.mode() == Protocol.ENTRY) {
                 try {
@@ -512,24 +520,8 @@ final class LanDiscovery {
                 } catch (IOException ignored) { }
             }
             if (p.mode() != Protocol.MESSAGE) return;
-            String key = peer.id() + ":" + p.number;
-            if (seen.containsKey(key)) return;
-            if (seen.size() >= 8192) seen.remove(seen.keySet().iterator().next());
-            seen.put(key, System.nanoTime());
-            LanNode.Message message = new LanNode.Message();
-            message.number = p.number;
-            message.time = System.currentTimeMillis();
-            message.text = p.body;
-            message.state = "已收到";
-            if (p.replyPacket > 0
-                    && (Objects.equals(p.replyDeviceId, node.deviceId)
-                        || Objects.equals(p.replyDeviceId, peer.deviceId))) {
-                message.replyPacket = p.replyPacket;
-                message.replyOutgoing = Objects.equals(p.replyDeviceId, node.deviceId);
-            }
-            if ((p.command & Protocol.FILE) != 0) message.files = Protocol.parseFiles(p.extra);
-            node.listener.message(peer, message, false);
         }
+        incoming.deliver(peer, p);
     }
 
     void tick() {
@@ -566,7 +558,7 @@ final class LanDiscovery {
                         node.listener.message(item.peer, item.message.copy(), true);
                     }
                 }
-                seen.entrySet().removeIf(entry -> now - entry.getValue() > TimeUnit.MINUTES.toNanos(10));
+                incoming.expire(now);
                 node.offers.entrySet().removeIf(entry -> {
                     LanNode.Offer offer = entry.getValue();
                     if (offer.expires >= now || !offer.activeSockets.isEmpty()) return false;

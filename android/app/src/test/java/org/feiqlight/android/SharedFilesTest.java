@@ -184,8 +184,18 @@ public final class SharedFilesTest {
         }
         try(SharedFiles server=new SharedFiles(context,TREE,port,true)){
             assertEquals(403,request(port,"/api/reconnect",pair,"{\"mode\":\"share\"}","","POST").code);
-            Reply reconnect=request(port,"/api/reconnect",pair,"{\"mode\":\"share\"}","X-FQ-Reconnect: 1\r\n","POST");assertEquals(200,reconnect.code);
-            String session="fq_share="+reconnect.json().getString("token");assertEquals(200,get(server,"/api/list",session).code);
+            String other = login(server);
+            String session = null, previous = null;
+            for (int i = 0; i < 10; i++) {
+                Reply resumed = request(port, "/api/reconnect", pair, "{\"mode\":\"share\"}", "X-FQ-Reconnect: 1\r\n", "POST");
+                assertEquals(200, resumed.code);
+                previous = session;
+                session = "fq_share=" + resumed.json().getString("token");
+            }
+            assertEquals(401, request(port, "/api/logout", previous, "{\"mode\":\"share\"}",
+                    "X-FQ-Token: " + previous.substring(9) + "\r\n", "POST").code);
+            assertEquals(200, get(server, "/api/list", session).code);
+            assertEquals(200, get(server, "/api/list", other).code);
             server.forgetPairings();assertEquals(401,get(server,"/api/list",session).code);
             assertEquals(401,request(port,"/api/reconnect",pair,"{\"mode\":\"share\"}","X-FQ-Reconnect: 1\r\n","POST").code);
         }
@@ -335,8 +345,12 @@ public final class SharedFilesTest {
             int revision=get(server,"/api/share-status",cookie).json().getInt("revision");
             server.updateFolders(Arrays.asList(TREE,second));assertEquals(code,server.code());assertEquals(2,get(server,"/api/list",cookie).json().getJSONArray("items").length());
             assertTrue(get(server,"/api/share-status",cookie).json().getInt("revision")>revision);assertEquals(200,get(server,"/file?id="+file,cookie).code);
-            assertEquals(200,request(server.port(),"/api/reconnect",pair,"{\"mode\":\"share\"}","X-FQ-Reconnect: 1\r\n","POST").code);
-            server.updateFolders(Collections.singletonList(second));assertEquals(404,get(server,"/file?id="+file,cookie).code);assertEquals(200,get(server,"/api/list",cookie).code);
+            Reply resumed = request(server.port(), "/api/reconnect", pair, "{\"mode\":\"share\"}", "X-FQ-Reconnect: 1\r\n", "POST");
+            assertEquals(200, resumed.code);
+            cookie = "fq_share=" + resumed.json().getString("token");
+            server.updateFolders(Collections.singletonList(second));
+            assertEquals(404, get(server, "/file?id=" + file, cookie).code);
+            assertEquals(200, get(server, "/api/list", cookie).code);
         }
         assertEquals("image/png",SharedFiles.previewMime("图片.png"));assertEquals("application/pdf",SharedFiles.previewMime("doc.pdf"));assertEquals("text/plain; charset=utf-8",SharedFiles.previewMime("data.json"));
     }

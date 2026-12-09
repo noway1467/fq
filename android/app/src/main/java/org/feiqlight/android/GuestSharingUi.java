@@ -610,18 +610,11 @@ final class GuestSharingUi {
             });
         }
         a.fileActionsUi.fileAction(box, dialog, "添加文件夹并开启", () -> {
-            try {
-                Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
-                                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-                                | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
-                if (!savedTrees.isEmpty()) {
-                    pick.putExtra(DocumentsContract.EXTRA_INITIAL_URI, savedTrees.get(0));
-                }
-                a.startActivityForResult(pick, 24);
-            } catch (ActivityNotFoundException e) {
-                a.error("系统没有可用的文件夹选择器");
-            }
+            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                            | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+            if (!savedTrees.isEmpty()) pick.putExtra(DocumentsContract.EXTRA_INITIAL_URI, savedTrees.get(0));
+            DocumentPicker.open(a, pick, 24, a::error);
         });
         if (current != null) {
             a.fileActionsUi.fileAction(box, dialog, "停止共享", () -> {

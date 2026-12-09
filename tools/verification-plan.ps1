@@ -22,6 +22,8 @@ function Get-VerificationPlan([string[]]$Files) {
         @{ Pattern = '^src/(ChatForm(\.(Send|SendRecovery))?|MainForm\.AutoRetry|ChatRecord)\.cs$'
             WindowsSend = @('*'); WindowsRecheck = @('草稿') },
         @{ Pattern = '^src/MainForm\.TransferActions\.cs$'; WindowsSend = @('取消发送等待写盘') },
+        @{ Pattern = '^src/MainForm\.(Messages|Transfers)\.cs$'; WindowsSend = @('接收历史保存失败') },
+        @{ Pattern = '^(src/ToolsService(\.Requests)?|tests/ToolsTests)\.cs$'; WindowsShare = $true },
         @{ Pattern = '^src/(LanService\.(Messages|Transport|Discovery|SecureSync)|SecureIdentity|Protocol|MessageText)\.cs$'
             WindowsSend = @('*'); Interop = $true },
         @{ Pattern = '^src/(GuestWindow(\..+)?|ModernWindow)\.cs$'; WindowsRecheck = @('A ') },
@@ -44,6 +46,16 @@ function Get-VerificationPlan([string[]]$Files) {
             AndroidTests = @("${android}RemoteInputDeadlineTest", "${android}Recheck128Test.remote*") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(DocumentGrants|ActivityResultsUi)\.java$'
             AndroidTests = @("${android}Review128Test", "${android}Recheck128Test.batch*") },
+        @{ Pattern = ('^android/app/src/main/java/org/feiqlight/android/' +
+                '(core/LanIncoming|core/LanDiscovery|ServiceConnectionHost|TransferCoordinator)\.java$')
+            AndroidTests = @("${android}CollaborationTest.incomingAckWaitsForSqliteAndOriginalPacketSurvivesRetry")
+            Interop = $true },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/SharedFiles\.java$'
+            AndroidTests = @("${android}SharedFilesTest") },
+        @{ Pattern = ('^android/app/src/main/java/org/feiqlight/android/' +
+                '(DocumentPicker|FileActionsUi|AppearanceSettingsUi|GuestConfigurationUi|GuestSharingUi|HistoryStorageUi|QrScanActivity)\.java$')
+            AndroidTests = @("${android}Recheck128Test.deniedFilePickerAndInstallSettingsKeepActivityUsable",
+                "${android}UiTest.fileOpeningUsesMimeReadGrantChooserAndExplicitApkPermission") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(BackgroundSettingsUi|SettingsUi)\.java$'
             AndroidTests = @("${android}SettingsValidationTest",
                 "${android}Recheck128Test.systemSettingsFallbacksKeepBothEntryPointsSafe") },
@@ -65,7 +77,7 @@ function Get-VerificationPlan([string[]]$Files) {
     $plan = [ordered]@{
         Files = @($Files | Sort-Object -Unique)
         WindowsReview = @(); WindowsRecheck = @(); WindowsSend = @(); AndroidTests = @(); Browser = @()
-        Interop = $false; PlanCheck = $false; Unmapped = @(); Documentation = @(); Reasons = @()
+        Interop = $false; WindowsShare = $false; PlanCheck = $false; Unmapped = @(); Documentation = @(); Reasons = @()
     }
     $listKeys = @('WindowsReview', 'WindowsRecheck', 'WindowsSend', 'AndroidTests', 'Browser')
     foreach ($file in $plan.Files) {
@@ -85,6 +97,7 @@ function Get-VerificationPlan([string[]]$Files) {
                 if ($rule.ContainsKey($key)) { $plan[$key] += $rule[$key] }
             }
             if ($rule.Interop) { $plan.Interop = $true }
+            if ($rule.WindowsShare) { $plan.WindowsShare = $true }
             if ($rule.PlanCheck) { $plan.PlanCheck = $true }
             $plan.Reasons += [pscustomobject]@{ file = $file; rule = $rule.Pattern }
         }

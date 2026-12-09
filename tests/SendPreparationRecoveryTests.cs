@@ -87,6 +87,40 @@ internal static class SendPreparationRecoveryTests
         }
     }
 
+    private static void IncomingCommit(string root)
+    {
+        using (var f = new Fixture(Path.Combine(root, "incoming")))
+        {
+            f.Remote.HeartbeatRetry = TimeSpan.FromMilliseconds(200);
+            f.Online();
+            var recipient = new Peer { DeviceId = f.Local.Settings.DeviceId, Fingerprint = f.Local.Security.Fingerprint,
+                Login = "local", Endpoint = new IPEndPoint(IPAddress.Loopback, f.Local.Port) };
+            string history = (string)typeof(LocalStore).GetMethod("HistoryPath", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(f.Store, new object[] { f.Target.Id });
+            ChatRecord sent;
+            File.WriteAllBytes(history, new byte[0]);
+            using (new FileStream(history, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                sent = f.Remote.SendMessage(recipient, "保存后才确认", new string[0]);
+                Pump(() => sent.CanRetryManually || sent.State == "已送达", "等待接收历史写入失败超时");
+                Check(sent.State != "已送达" && f.Store.History(f.Target.Id, 10).Count == 0, "历史未保存就确认送达");
+            }
+            using (var acknowledged = new ManualResetEventSlim())
+            {
+                f.Remote.DeliveryChanged += row => { if (row.Packet == sent.Packet && row.State == "已送达") acknowledged.Set(); };
+                f.Remote.RetryMessage(recipient, sent);
+                Check(acknowledged.Wait(10000), "界面忙时原号未送达");
+                // 用户在显示回调前返回最新历史，此时磁盘上已有本条消息。
+                f.Chat.RefreshHistory();
+                Application.DoEvents();
+                var visible = ((BubbleHistory)Field(f.Chat, "history")).Records;
+                Check(visible.Count(row => row.Packet == sent.Packet && !row.Outgoing) == 1, "重载历史后出现重复气泡");
+            }
+            ChatRecord saved = new LocalStore(f.Store.Root).History(f.Target.Id, 10).Single();
+            Check(saved.Packet == sent.Packet && saved.Text == sent.Text, "原号或历史正文不一致");
+        }
+    }
+
     private static void Recovery(string root)
     {
         foreach (bool dark in new[] { false, true })
@@ -583,6 +617,7 @@ internal static class SendPreparationRecoveryTests
             catch (Exception error) { failed++; Console.WriteLine("FAIL " + name + ": " + error); }
         };
         Application.EnableVisualStyles();
+        run("接收历史保存失败不确认、解除占用后原号只保存一次", () => IncomingCommit(args[0]));
         run("普通文本断网、转发、引用、取消、重启原号与顺序", () => TextRecovery(args[0]));
         run("普通文本关开关与撤信再配对停止", () => TextStops(args[0]));
         run("哈希阻塞期间普通文本自动和手动重发", () => TextDuringHash(args[0]));

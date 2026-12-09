@@ -39,6 +39,66 @@ public class CollaborationTest {
         while(!condition.getAsBoolean()&&System.nanoTime()<until){Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(30));Thread.sleep(10);}
         assertTrue("等待目标状态超时",condition.getAsBoolean());
     }
+    @Test public void incomingAckWaitsForSqliteAndOriginalPacketSurvivesRetry() throws Exception {
+        ServiceController<ChatService> controller = Robolectric.buildService(ChatService.class).create();
+        ChatService service = controller.get();
+        CountDownLatch rejected = new CountDownLatch(1);
+        BlockingQueue<LanNode.Message> outcomes = new LinkedBlockingQueue<>();
+        LanNode.Listener send = new LanNode.Listener() {
+            public void peersChanged() { }
+            public void error(String text) { }
+            public void message(LanNode.Peer peer, LanNode.Message message, boolean update) {
+                if (update && (message.canRetry() || "已送达".equals(message.state))) outcomes.add(message);
+            }
+        };
+        LanNode.Listener receive = new LanNode.Listener() {
+            public void peersChanged() { }
+            public void error(String text) { }
+            public void message(LanNode.Peer peer, LanNode.Message message, boolean update) {
+                try { service.incoming(peer, message, update); }
+                catch (IllegalStateException failure) {
+                    rejected.countDown();
+                    throw failure;
+                }
+            }
+        };
+        try (LanNode a = new LanNode(TestPorts.chat(), true, "sender", "test", "甲", "", send);
+             LanNode b = new LanNode(TestPorts.chat(), true, "receiver", "test", "乙", "", receive)) {
+            TlsFilePeer.enable(a);
+            TlsFilePeer.enable(b);
+            a.start();
+            b.start();
+            a.probe(LanNode.endpoint("127.0.0.1:" + b.port()));
+            waitFor(() -> a.peers().size() == 1 && b.peers().size() == 1);
+            LanNode.Peer target = a.peers().get(0);
+            a.verifyPeer(target);
+            String source = b.peers().get(0).id();
+            service.io.submit(() -> service.store.getWritableDatabase().execSQL("CREATE TRIGGER fail_insert " +
+                    "BEFORE INSERT ON messages BEGIN SELECT RAISE(ABORT,'测试写入失败'); END")).get(5, TimeUnit.SECONDS);
+            LanNode.Message sent = a.sendMessage(target, "保存后才确认", Collections.emptyList());
+            assertTrue("接收线程没有得知写入失败", rejected.await(5, TimeUnit.SECONDS));
+            LanNode.Message failed = outcomes.poll(40, TimeUnit.SECONDS);
+            assertNotNull("发送方没有收到失败状态", failed);
+            assertTrue(failed.state, failed.canRetry());
+            assertTrue(service.io.submit(() -> service.store.history(source).isEmpty()).get(5, TimeUnit.SECONDS));
+            service.io.submit(() -> service.store.getWritableDatabase().execSQL("DROP TRIGGER fail_insert")).get(5, TimeUnit.SECONDS);
+            a.retryMessage(target, failed);
+            LanNode.Message delivered = outcomes.poll(15, TimeUnit.SECONDS);
+            assertNotNull("原号重试没有结果", delivered);
+            assertEquals("已送达", delivered.state);
+            assertEquals(sent.number, delivered.number);
+            try (ChatStore reader = new ChatStore(service)) {
+                List<LanNode.Message> history = reader.history(source);
+                assertEquals(1, history.size());
+                assertEquals(sent.number, history.get(0).number);
+                assertEquals(sent.text, history.get(0).text);
+                assertEquals(1, reader.conversations().get(0).unread);
+            }
+        } finally {
+            controller.destroy();
+        }
+    }
+
     @Test public void tlsRepliesKeepDirectionAndClipboardNeverEntersHistory()throws Exception {
         List<LanNode.Message> inbox=new CopyOnWriteArrayList<>();
         try(LanNode a=new LanNode(TestPorts.chat(),true,"a","test","甲","",listener(new CopyOnWriteArrayList<>()));

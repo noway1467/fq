@@ -159,7 +159,10 @@ public final class OfflineChatInstrumentation extends Instrumentation {
             Object discovery = field.get(local);
             Method change = discovery.getClass().getDeclaredMethod("switchNetwork", Object.class);
             change.setAccessible(true);
-            change.invoke(discovery, "wifi-b");
+            // 仅注入旧网断开，重新绑端口经过正式刷新入口，等待 Android 释放旧 UDP 描述符。
+            change.invoke(discovery, new Object[]{null});
+            local.networkChanged();
+            await("网络重建后未恢复可用状态", local::networkAvailable);
             other.start();
             local.probe(LanNode.endpoint("127.0.0.1:" + other.port()));
             await("切网后未完成两条消息", () -> inbox.size() == 2 && service.preparing(peer.id()).isEmpty());

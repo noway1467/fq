@@ -198,7 +198,7 @@ final class ServiceConnectionHost {
                     });
                 }
                 @Override public void message(LanNode.Peer peer, LanNode.Message message, boolean update) {
-                    if (service.currentConnection(epoch) || update) {
+                    if (!message.outgoing || update || service.currentConnection(epoch)) {
                         service.transfers.incoming(peer, message, update, epoch);
                     }
                 }

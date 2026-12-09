@@ -79,8 +79,9 @@ namespace FeiqLight.Tests
             if (args.Length > 2 && args[0] == "upgrade") { try { Upgrade(root, Path.GetFullPath(args[2]), args.Length > 3 ? Path.GetFullPath(args[3]) : Path.GetFullPath(args[2])); return 0; } catch(Exception error) { Console.WriteLine("UPGRADE FAIL: " + error.GetType().Name + " " + error.Message); return 1; } }
             if(args.Length>2&&args[0]=="loopback-package"){try{LoopbackPackage(root,Path.GetFullPath(args[2]));return 0;}catch(Exception error){Console.WriteLine("LOOPBACK FAIL: "+error);return 1;}}
             int passed = 0, failed = 0;
+            string[] filters = args.Length > 2 ? args[2].Split(new[] { '|' }, StringSplitOptions.RemoveEmptyEntries) : new string[0];
             Action<string, Action> run = (name, test) => {
-                if (args.Length > 2 && args[2].Length > 0 && !name.Contains(args[2])) return;
+                if (filters.Length > 0 && !filters.Any(name.Contains)) return;
                 try { test(); Console.WriteLine("PASS " + name); passed++; }
                 catch (Exception e) { Console.WriteLine("FAIL " + name + ": " + e); failed++; }
             };
@@ -243,13 +244,20 @@ namespace FeiqLight.Tests
                     string oldCookie = "fq_share=" + first.Json()["token"], oldPair = PairCookie(first);
                     string code=server.ShareCode;int revision=Convert.ToInt32(Request(server.Port,"/api/share-status",oldCookie).Json()["revision"]);
                     server.AddFolders(new[] { second, folder + "\\" }); Assert(server.Folders.Length == 2 && server.SavedFolders.Length == 2, "追加覆盖旧目录或未去重");
-                    Assert(server.ShareCode==code,"追加目录更换连接码");Assert(Request(server.Port, "/api/list", oldCookie).Code == 200, "追加目录断开旧会话"); Assert(Reconnect(server, "share", oldPair).Code == 200, "追加目录丢失配对");
+                    Assert(server.ShareCode == code, "追加目录更换连接码");
+                    Assert(Request(server.Port, "/api/list", oldCookie).Code == 200, "追加目录断开旧会话");
                     Assert(Convert.ToInt32(Request(server.Port,"/api/share-status",oldCookie).Json()["revision"])>revision,"目录变更未通知网页");
+                    Reply resumed = Reconnect(server, "share", oldPair);
+                    Assert(resumed.Code == 200, "追加目录丢失配对");
+                    string resumedCookie = "fq_share=" + resumed.Json()["token"];
                     string cookie = Login(server, "share"); var roots = Items(Request(server.Port, "/api/list", cookie)); Assert(roots.Length == 2 && roots.All(i => (bool)i["dir"]), "没有虚拟目录列表");
                     var secondRoot = roots.Single(i => (string)i["name"] == "另一文件夹"); var children = Items(Request(server.Port, "/api/list?id=" + secondRoot["id"], cookie)); string file = "/file?id=" + children.Single()["id"];
                     Assert(Encoding.UTF8.GetString(Request(server.Port, file, cookie).Body) == "second folder", "读取第二个目录失败");
                     Assert(Request(server.Port, "/file?id=" + secondRoot["id"], cookie).Code == 404, "把目录当文件读取");
-                    server.RemoveFolder(second); Assert(server.Folders.SequenceEqual(new[] { folder }), "移除影响其他目录"); Assert(Request(server.Port, file, cookie).Code == 404, "移除未撤销下载");Assert(Request(server.Port,"/api/list",oldCookie).Code==200,"移除断开其他目录");
+                    server.RemoveFolder(second);
+                    Assert(server.Folders.SequenceEqual(new[] { folder }), "移除影响其他目录");
+                    Assert(Request(server.Port, file, cookie).Code == 404, "移除未撤销下载");
+                    Assert(Request(server.Port, "/api/list", resumedCookie).Code == 200, "移除断开其他目录");
                     string fresh = Login(server, "share"); Assert(Request(server.Port, file, fresh).Code == 404, "旧索引仍可读取移除目录"); Assert(File.Exists(Path.Combine(second, "second.txt")), "移除删除了用户文件");
                     Assert(Items(Request(server.Port, "/api/list", fresh)).Any(i => (string)i["name"] == "视频 sample.mp4"), "单目录旧浏览方式不兼容");
                     server.RemoveFolder(folder); Assert(server.Folder == null && server.SavedFolders.Length == 0, "移除最后一项未关闭");
@@ -328,7 +336,20 @@ namespace FeiqLight.Tests
                     Assert(login.Headers.Contains("HttpOnly; SameSite=Strict; Max-Age=7776000"), "配对没有持久 cookie");
                     Assert(!File.ReadAllText(Path.Combine(settings, "tools-pairings.json")).Contains(pair.Split('=')[1]), "保存了原始凭据");
                     string session = "fq_share=" + login.Json()["token"]; Request(port, "/api/logout", session, "{\"mode\":\"share\"}", TokenHeader(session));
-                    Assert(Reconnect(server, "share", pair).Code == 200, "断开后无法重连");
+                    string other = Login(server, "share");
+                    string previous = session;
+                    for (int i = 0; i < 10; i++)
+                    {
+                        Reply resumed = Reconnect(server, "share", pair);
+                        Assert(resumed.Code == 200, "连续重连占用多份名额");
+                        previous = session;
+                        session = "fq_share=" + resumed.Json()["token"];
+                        Assert(session != previous, "重连复用了旧令牌");
+                    }
+                    Assert(Request(port, "/api/logout", previous, "{\"mode\":\"share\"}", TokenHeader(previous)).Code == 401,
+                        "已结束的会话仍可注销");
+                    Assert(Request(port, "/api/list", session).Code == 200 && Request(port, "/api/list", other).Code == 200,
+                        "重连影响了新会话或其他配对");
                     Assert(Request(port, "/api/reconnect", pair, "{\"mode\":\"share\"}").Code == 403, "无请求校验也能重连");
                     Assert(Reconnect(server, "remote", pair).Code == 401, "共享配对获得远控权限");
                 }
@@ -631,7 +652,8 @@ namespace FeiqLight.Tests
                     Assert(afterLogout.Code == 200 && !(bool)afterLogout.Json()["running"], "登出后旧终端进程未关闭");
                 }
             });
-            Console.WriteLine("RESULT " + passed + " passed, " + failed + " failed"); return failed == 0 ? 0 : 1;
+            Console.WriteLine("RESULT " + passed + " passed, " + failed + " failed");
+            return passed > 0 && failed == 0 ? 0 : 1;
         }
         private static void Serve(string root)
         {

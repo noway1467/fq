@@ -1,7 +1,6 @@
 package org.feiqlight.android;
 
 import android.app.Dialog;
-import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
@@ -183,29 +182,17 @@ final class GuestConfigurationUi {
         }
         pickBtn.setOnClickListener(v -> {
             dialog.dismiss();
-            try {
-                Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                        .setType("*/*")
-                        .addCategory(Intent.CATEGORY_OPENABLE)
-                        .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
-                                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-                a.startActivityForResult(pick, 27);
-            } catch (ActivityNotFoundException e) {
-                a.error("系统文件选择器不可用");
-            }
+            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
+                    .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            DocumentPicker.open(a, pick, 27, a::error);
         });
         folderBtn.setOnClickListener(v -> {
             dialog.dismiss();
-            try {
-                Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
-                                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-                                | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
-                a.startActivityForResult(pick, 28);
-            } catch (ActivityNotFoundException e) {
-                a.error("系统没有目录选择器");
-            }
+            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                            | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
+            DocumentPicker.open(a, pick, 28, a::error);
         });
         if (clearBtn != null) {
             clearBtn.setOnClickListener(v -> {

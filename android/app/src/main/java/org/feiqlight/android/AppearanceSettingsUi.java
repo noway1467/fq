@@ -1,6 +1,5 @@
 package org.feiqlight.android;
 
-import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
@@ -213,16 +212,10 @@ final class AppearanceSettingsUi {
             Button chooseBackground = a.button("选择背景图片…", false);
             box.addView(chooseBackground, a.settingsUi.settingSpacing(0, 4));
             chooseBackground.setOnClickListener(v -> {
-                try {
-                    Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                            .setType("image/*")
-                            .addCategory(Intent.CATEGORY_OPENABLE)
-                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
-                                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-                    a.startActivityForResult(pick, 23);
-                } catch (ActivityNotFoundException e) {
-                    a.error("系统没有可用的图片选择器");
-                }
+                Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*")
+                        .addCategory(Intent.CATEGORY_OPENABLE)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                DocumentPicker.open(a, pick, 23, a::error);
             });
         }
 
@@ -355,16 +348,9 @@ final class AppearanceSettingsUi {
             a.avatarImageRevision = ++state.revision;
             state.loading = false;
             updateAvatarPicker(state, identity);
-            try {
-                Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT)
-                        .setType("image/*")
-                        .addCategory(Intent.CATEGORY_OPENABLE)
-                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                a.startActivityForResult(pick, 25);
-            } catch (ActivityNotFoundException e) {
-                a.avatarImageRequest = null;
-                a.error("系统没有可用的图片选择器");
-            }
+            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*")
+                    .addCategory(Intent.CATEGORY_OPENABLE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            if (!DocumentPicker.open(a, pick, 25, a::error)) a.avatarImageRequest = null;
         });
         state.dialog = a.sheet("更换头像", box, "使用此头像", dialog -> {
             if (!state.loading) {

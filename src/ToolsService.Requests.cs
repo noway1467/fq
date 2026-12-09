@@ -2,12 +2,44 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Globalization;
+using System.Linq;
 using System.Threading;
 
 namespace FeiqLight
 {
     internal sealed partial class ToolsService
     {
+        // Login 持有 gate。颁发新令牌后，旧页面迟到的注销不能结束本次重连。
+        private void OpenShareSession(ToolsHttp.Request request, ToolsHttp.Response response, string remembered, string scope)
+        {
+            if (security != null && !security.IsTrustedFingerprint(request.Fingerprint))
+                throw new ToolsHttp.HttpError(403, "设备信任已撤销");
+            Session previous = pairings.Contains(remembered, scope) ? sessions.FirstOrDefault(s =>
+                s.Mode == "share" && s.Pairing == remembered && s.Fingerprint == request.Fingerprint) : null;
+            if (previous == null && sessions.Count >= 8) throw new ToolsHttp.HttpError(409, "连接人数已满");
+            remembered = pairings.Remember(remembered, scope);
+            if (previous != null)
+            {
+                sessions.Remove(previous);
+                CancelArchives(archive => archive.Session == previous);
+            }
+            IssueSession(request, response, "share", remembered);
+        }
+
+        private void IssueSession(ToolsHttp.Request request, ToolsHttp.Response response, string mode, string pairing)
+        {
+            var session = new Session
+            {
+                Mode = mode, Address = request.Address, Fingerprint = request.Fingerprint,
+                Pairing = pairing, Token = RandomToken(32), Last = clock.ElapsedMilliseconds
+            };
+            sessions.Add(session);
+            string flags = "; Path=/; HttpOnly; SameSite=Strict";
+            response.Json(new { token = session.Token, mode = mode },
+                "Set-Cookie: fq_" + mode + "=" + session.Token + flags + "\r\nSet-Cookie: " +
+                PairCookie(mode) + "=" + pairing + flags + "; Max-Age=7776000\r\n");
+        }
+
         private void HandleTerminal(ToolsHttp.Request request, ToolsHttp.Response response)
         {
             Session session = Authorize(request, "remote");

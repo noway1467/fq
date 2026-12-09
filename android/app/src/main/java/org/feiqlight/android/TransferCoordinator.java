@@ -10,7 +10,9 @@ import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.*;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -187,76 +189,92 @@ final class TransferCoordinator {
     }
 
     void incoming(LanNode.Peer peer, LanNode.Message message, boolean update, long epoch) {
-        service.queue(() -> {
-            if (!message.outgoing && message.replyPacket > 0) {
-                LanNode.Message original = service.store.findMessage(
-                        peer.id(), message.replyPacket, message.replyOutgoing);
-                String localName = service.getSharedPreferences("settings", 0).getString("name", Build.MODEL);
-                message.replySender = message.replyOutgoing ? localName : peer.name;
-                message.replyPreview = original == null
-                        ? "原消息未在本机历史中"
-                        : ChatService.replySummary(original);
+        boolean inbound = !message.outgoing && !update;
+        CompletableFuture<Void> committed = inbound ? new CompletableFuture<>() : null;
+        boolean queued = service.queue(() -> {
+            boolean inserted;
+            try {
+                if (inbound && !service.currentConnection(epoch)) throw new IllegalStateException("消息所属连接已结束");
+                inserted = persistMessage(peer, message, update);
+            } catch (RuntimeException error) {
+                if (inbound) committed.completeExceptionally(error);
+                throw error;
             }
-            boolean inserted = service.store.message(
-                    peer, message, update, peer.id().equals(service.activePeer));
-            if (inserted && message.outgoing) {
-                for (Protocol.Attachment file : message.files) {
-                    service.outgoingExists.put(
-                            ChatService.fileKey(peer.id(), message.number, file.id, true), true);
-                }
-            }
-            if (inserted && !message.outgoing && service.incomingOfferCanceled(peer.id(), message.number)) {
-                service.receives.finishIncomingOffer(peer, message.number, "对方已取消发送", null);
-            } else {
-                service.publish();
-            }
-            if (update && message.outgoing) {
-                if (message.textRecipient != null && "已送达".equals(message.state)) service.scheduleAutoRetry();
-                else service.retryAfterTask();
-            }
-            if (inserted && !message.outgoing) {
-                for (Protocol.Attachment file : message.files) {
-                    if (service.incomingOfferCanceled(peer.id(), message.number, file.id)
-                            && !service.incomingOfferCanceled(peer.id(), message.number)) {
-                        service.receives.finishIncomingOffer(
-                                peer, message.number, "对方已取消发送", null, file.id);
-                    }
-                }
-            }
-            if (inserted && !update && message.outgoing) {
-                service.main.post(() -> {
-                    if (service.currentConnection(epoch)) {
-                        for (ChatService.Observer observer : new ArrayList<>(service.observers)) {
-                            observer.sent(peer.id());
-                        }
-                    }
-                });
-            }
-            if (inserted && !update && !message.outgoing) {
-                service.main.post(() -> {
-                    if (!service.currentConnection(epoch)
-                            || service.disconnecting
-                            || service.incomingOfferCanceled(peer.id(), message.number)) {
-                        return;
-                    }
-                    service.receives.enqueue(peer, message);
-                    boolean canNotify = Build.VERSION.SDK_INT < 33
-                            || service.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
-                                == PackageManager.PERMISSION_GRANTED;
-                    if (!peer.id().equals(service.activePeer) && canNotify) {
-                        String sender = service.conversations.stream()
-                                .filter(c -> c.peer.id().equals(peer.id()))
-                                .map(ChatStore.Conversation::displayName)
-                                .findFirst().orElse(peer.name);
-                        String body = message.files.isEmpty()
-                                ? "收到一条局域网消息"
-                                : service.storage.automatic() ? "收到文件，正在自动接收" : "收到文件邀请";
-                        service.getSystemService(NotificationManager.class).notify(
-                                2, service.connections.notification("messages", sender, body, false));
-                    }
-                });
-            }
+            // 网络只等待 SQLite 事务。列表刷新、通知与自动接收仍按原顺序在提交之后运行。
+            if (inbound) committed.complete(null);
+            afterMessageStored(peer, message, update, epoch, inserted);
         });
+        if (!inbound) return;
+        if (!queued) throw new IllegalStateException("消息接收服务已停止");
+        try {
+            committed.get();
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("消息保存被中断", error);
+        } catch (ExecutionException error) {
+            throw new IllegalStateException("消息保存未完成", error.getCause());
+        }
+    }
+
+    private boolean persistMessage(LanNode.Peer peer, LanNode.Message message, boolean update) {
+        if (!message.outgoing && message.replyPacket > 0) {
+            LanNode.Message original = service.store.findMessage(peer.id(), message.replyPacket, message.replyOutgoing);
+            String localName = service.getSharedPreferences("settings", 0).getString("name", Build.MODEL);
+            message.replySender = message.replyOutgoing ? localName : peer.name;
+            message.replyPreview = original == null ? "原消息未在本机历史中" : ChatService.replySummary(original);
+        }
+        return service.store.message(peer, message, update, peer.id().equals(service.activePeer));
+    }
+
+    private void afterMessageStored(
+            LanNode.Peer peer, LanNode.Message message, boolean update, long epoch, boolean inserted) {
+        if (inserted && message.outgoing) {
+            for (Protocol.Attachment file : message.files) {
+                service.outgoingExists.put(ChatService.fileKey(peer.id(), message.number, file.id, true), true);
+            }
+        }
+        if (inserted && !message.outgoing && service.incomingOfferCanceled(peer.id(), message.number)) {
+            service.receives.finishIncomingOffer(peer, message.number, "对方已取消发送", null);
+        } else {
+            service.publish();
+        }
+        if (update && message.outgoing) {
+            if (message.textRecipient != null && "已送达".equals(message.state)) service.scheduleAutoRetry();
+            else service.retryAfterTask();
+        }
+        if (inserted && !message.outgoing) {
+            for (Protocol.Attachment file : message.files) {
+                if (service.incomingOfferCanceled(peer.id(), message.number, file.id)
+                        && !service.incomingOfferCanceled(peer.id(), message.number)) {
+                    service.receives.finishIncomingOffer(peer, message.number, "对方已取消发送", null, file.id);
+                }
+            }
+        }
+        if (inserted && !update && message.outgoing) {
+            service.main.post(() -> {
+                if (service.currentConnection(epoch)) {
+                    for (ChatService.Observer observer : new ArrayList<>(service.observers)) {
+                        observer.sent(peer.id());
+                    }
+                }
+            });
+        }
+        if (inserted && !update && !message.outgoing) {
+            service.main.post(() -> {
+                if (!service.receiveCurrent(epoch) || service.incomingOfferCanceled(peer.id(), message.number)) return;
+                service.receives.enqueue(peer, message);
+                boolean canNotify = Build.VERSION.SDK_INT < 33 || service.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                        == PackageManager.PERMISSION_GRANTED;
+                if (!peer.id().equals(service.activePeer) && canNotify) {
+                    String sender = service.conversations.stream().filter(c -> c.peer.id().equals(peer.id()))
+                            .map(ChatStore.Conversation::displayName).findFirst().orElse(peer.name);
+                    String body = message.files.isEmpty() ? "收到一条局域网消息" :
+                            service.storage.automatic() ? "收到文件，正在自动接收" : "收到文件邀请";
+                    service.getSystemService(NotificationManager.class).notify(
+                            2, service.connections.notification("messages", sender, body, false));
+                }
+            });
+        }
     }
 
     void publish() {

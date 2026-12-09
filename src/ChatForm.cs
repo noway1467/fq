@@ -350,8 +350,15 @@ namespace FeiqLight
             }
         }
         public void FocusEditor() { editor.Focus(); }
-        public void Append(ChatRecord record) {
-            if(showingArchive){if(record.Outgoing)LoadLatest();return;}
+        public void Append(ChatRecord record)
+        {
+            if (showingArchive)
+            {
+                if (record.Outgoing) LoadLatest();
+                return;
+            }
+            // 提交后打开聊天页可能已经从历史加载了这条消息。
+            if (!record.Outgoing && history.Records.Any(row => !row.Outgoing && row.Packet == record.Packet)) return;
             history.Append(record);
         }
         private void CenterReturnToLatest()
