@@ -161,7 +161,8 @@ final class ReceiveScheduler {
         }
     }
     void receive(LanNode.Peer peer,long packet,Protocol.Attachment file,boolean autoRetry) {
-        if (rejections.containsKey(peer.id() + ":" + packet)) return;
+        String batchKey = peer.id() + ":" + packet;
+        if (rejections.containsKey(batchKey) || rejections.containsKey(batchKey + ":" + file.id)) return;
         if(autoRetry&&(!service.storage.autoRetry()||service.node==null||!peer.online||!service.node.isPeerTrusted(peer)))return;
         if(service.incomingOfferCanceled(peer.id(),packet,file.id))return;
         File target=service.receivedFile(peer,packet,file);
@@ -371,36 +372,70 @@ final class ReceiveScheduler {
     }
     void reject(LanNode.Peer peer,long packet,Integer fileId,Runnable done) {
         String batchKey = peer.id() + ":" + packet;
+        String scope = fileId == null ? batchKey : batchKey + ":" + fileId;
         PendingRejection pending = rejections.get(batchKey);
+        if (pending == null) pending = rejections.get(scope);
         if (pending != null) {
             if (fileId != null && done != null) pending.deletions.putIfAbsent(fileId, done);
             return;
         }
-        PendingRejection batch = fileId == null ? new PendingRejection(done) : null;
-        if (batch != null) {
-            for (ReceiveRequest request : service.activeReceives.values()) {
-                if (request.peer.id().equals(peer.id()) && request.packet == packet) {
-                    batch.remaining.add(request);
-                    if (request.afterReject != null) batch.deletions.put(request.file.id, request.afterReject);
-                }
+        PendingRejection operation = new PendingRejection(done);
+        rejections.put(scope, operation);
+        boolean hadWriter = service.activeReceives.values().stream().anyMatch(request -> request.packet == packet
+                && request.peer.id().equals(peer.id()) && (fileId == null || request.file.id == fileId));
+        boolean queued = service.queue(() -> {
+            boolean posted = false;
+            try {
+                if (!finishIncomingOffer(peer, packet, IncomingOfferCompletion.REFUSED, null, fileId)) return;
+                posted = service.main.post(() -> finishCommittedRejection(peer, packet, fileId, scope, operation, hadWriter));
+            } finally {
+                if (!posted) service.main.post(() -> {
+                    if (rejections.remove(scope, operation)) drain();
+                });
             }
-            if (!batch.remaining.isEmpty()) rejections.put(batchKey, batch);
+        });
+        if (!queued) rejections.remove(scope, operation);
+    }
+
+    private void finishCommittedRejection(LanNode.Peer peer, long packet, Integer fileId,
+                                          String scope, PendingRejection operation, boolean hadWriter) {
+        if (service.stopped) {
+            rejections.remove(scope, operation);
+            return;
         }
-        waiting.values().removeIf(r->r.peer.id().equals(peer.id())&&r.packet==packet&&(fileId==null||r.file.id==fileId));
-        boolean active=false;
-        for(ReceiveRequest request:service.activeReceives.values())if(request.peer.id().equals(peer.id())&&request.packet==packet&&(fileId==null||request.file.id==fileId)) {
-            // 接收线程退出并释放句柄后，再在完成回调中清理断点和拒收，避免删除仍在写入的文件。
+        waiting.values().removeIf(r -> r.peer.id().equals(peer.id()) && r.packet == packet
+                && (fileId == null || r.file.id == fileId));
+        boolean whole = fileId == null;
+        Runnable done = !whole && operation.done == null ? operation.deletions.get(fileId) : operation.done;
+        boolean active = false;
+        for (ReceiveRequest request : service.activeReceives.values()) {
+            if (request.packet != packet || !request.peer.id().equals(peer.id())
+                    || (!whole && request.file.id != fileId)) continue;
+            if (whole) {
+                operation.remaining.add(request);
+                if (request.afterReject != null) operation.deletions.put(request.file.id, request.afterReject);
+            }
             active = true;
-            request.rejectWholeOffer |= fileId == null;
+            request.rejectWholeOffer |= whole;
             request.rejected = true;
             if (fileId != null && done != null) request.afterReject = done;
-            LanNode.Transfer task=request.task;if(task!=null)task.close();discardReceiveBatch(request);
+            if (request.task != null) request.task.close();
+            discardReceiveBatch(request);
         }
-        if(active)return;
-        service.queue(()->{rejectIncomingOffer(peer,packet,fileId);if(done!=null)done.run();});
+        if (!whole || !active) rejections.remove(scope, operation);
+        if (active) return;
+        service.queue(() -> {
+            // 写线程可能在事务与主线程回调之间完成，通知前按最终文件再合并一次。
+            if (hadWriter) rejectIncomingOffer(peer, packet, fileId);
+            else notifyRejection(peer, packet, fileId);
+            if (done != null) done.run();
+            if (whole) for (Runnable delete : operation.deletions.values()) delete.run();
+        });
     }
     private void rejectIncomingOffer(LanNode.Peer peer,long packet,Integer fileId) {
-        if (!finishIncomingOffer(peer, packet, "已拒绝", null, fileId)) return;
+        if (finishIncomingOffer(peer, packet, IncomingOfferCompletion.REFUSED, null, fileId)) notifyRejection(peer, packet, fileId);
+    }
+    private void notifyRejection(LanNode.Peer peer, long packet, Integer fileId) {
         LanNode current=service.node;
         if(current==null||service.stopped||service.disconnecting) {service.showError("已本地拒收并清理未完成文件；连接后请重新同步拒收通知");return;}
         try {current.reject(peer,packet,fileId);}

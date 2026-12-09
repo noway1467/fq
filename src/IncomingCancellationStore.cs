@@ -86,6 +86,21 @@ namespace FeiqLight
             }
         }
 
+        internal bool CommitIncomingRejection(ChatRecord record, int? fileId)
+        {
+            lock (gate)
+            {
+                ChatRecord next = record.Snapshot();
+                FilterDeletedAttachments(next);
+                if (next.Deleted || !next.RejectIncomingFiles(fileId)) return false;
+                Append(next);
+                // 保留聊天与传输窗口持有的对象，只在历史落盘后发布相同的逐项迁移。
+                FilterDeletedAttachments(record);
+                record.RejectIncomingFiles(fileId);
+                return true;
+            }
+        }
+
         private void CheckpointIncomingCancellation(string key)
         {
             // 旧会话键可能含端口，设备键含 device: 前缀；从完整会话标识之后解析消息号。

@@ -1,0 +1,497 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+
+namespace FeiqLight.Tests
+{
+    internal static partial class TransferFeatureTests
+    {
+        private static void TransferOperationsRegression()
+        {
+            foreach (bool dark in new[]
+            {
+                false,
+                true
+            }
+
+            )
+            {
+                Theme.Configure(dark, "blue");
+                var store = new LocalStore(Path.Combine(root, "transfer-actions-" + dark));
+                var settings = new AppSettings
+                {
+                    CloseToTray = false,
+                    Notifications = false,
+                    AutoReceiveFiles = false,
+                    ReceiveFolder = Path.Combine(store.Root, "received"),
+                    Conversations = new[]
+                    {
+                        new SavedConversation
+                        {
+                            Endpoint = "127.0.0.1:" + FreePort(),
+                            Login = "actions-peer",
+                            Nickname = "传输操作设备"
+                        }
+                    }
+                };
+                using (var network = new LanService(settings, FreePort(), true, "transfer-actions"))
+                using (var main = new MainForm(network, store))
+                using (var window = new TransferWindow(main))
+                {
+                    Peer peer = network.Peers.Single();
+                    string saved = Path.Combine(store.Root, "聊天接收.txt"), guestFile = Path.Combine(store.Root, "访客接收.txt");
+                    File.WriteAllText(saved, "saved");
+                    File.WriteAllText(guestFile, "guest");
+                    var file = new FileTransferState
+                    {
+                        Id = 0,
+                        Name = "拒绝.bin",
+                        Status = "已暂停",
+                        Size = 4096,
+                        Modified = 1,
+                        Sha256 = new string ('a', 64),
+                        RelativePath = "拒绝/空子目录/拒绝.bin",
+                        Percent = 30
+                    };
+                    var record = new ChatRecord
+                    {
+                        PeerId = peer.Id,
+                        Packet = 101,
+                        Text = "混合状态邀请",
+                        Sender = peer.Nickname,
+                        Time = DateTime.Now,
+                        State = "已接收 1 / 3",
+                        HasAttachments = true,
+                        LocalFiles = new[]
+                        {
+                            saved
+                        },
+                        Transfers = new[]
+                        {
+                            file,
+                            new FileTransferState
+                            {
+                                Id = 1,
+                                Name = "聊天接收.txt",
+                                LocalPath = saved,
+                                Status = "已保存",
+                                Percent = 100
+                            },
+                            new FileTransferState
+                            {
+                                Id = 2,
+                                Name = "之前删除.txt",
+                                Status = "本机文件已删除"
+                            }
+                        }
+                    };
+                    var canceled = new ChatRecord
+                    {
+                        PeerId = peer.Id,
+                        Packet = 102,
+                        Text = "清理暂停断点",
+                        Sender = peer.Nickname,
+                        Time = DateTime.Now.AddMinutes(-2),
+                        HasAttachments = true,
+                        Transfers = new[]
+                        {
+                            new FileTransferState
+                            {
+                                Id = 0,
+                                Name = "暂停.bin",
+                                Status = "已暂停",
+                                Size = 4096,
+                                Modified = 1,
+                                Sha256 = new string ('b', 64),
+                                RelativePath = "暂停/暂停.bin",
+                                Percent = 40
+                            }
+                        }
+                    };
+                    var guest = new ChatRecord
+                    {
+                        PeerId = "browser-guests",
+                        Packet = 103,
+                        Sender = "浏览器访客",
+                        Text = "访客接收记录",
+                        Time = DateTime.Now.AddMinutes(-1),
+                        State = "已保存",
+                        HasAttachments = true,
+                        LocalFiles = new[]
+                        {
+                            guestFile
+                        },
+                        Transfers = new[]
+                        {
+                            new FileTransferState
+                            {
+                                Id = 0,
+                                Name = "访客接收.txt",
+                                LocalPath = guestFile,
+                                Status = "已保存",
+                                Percent = 100
+                            }
+                        }
+                    };
+                    foreach (ChatRecord item in new[]
+                    {
+                        record,
+                        canceled,
+                        guest
+                    }
+
+                    )
+                    {
+                        store.Append(item);
+                        main.TrackTransfer(item);
+                    }
+
+                    Func<ChatRecord, string> partPath = item =>
+                    {
+                        FileTransferState state = item.Transfers[0];
+                        var attachment = new Attachment
+                        {
+                            Id = state.Id,
+                            Name = state.Name,
+                            Size = state.Size,
+                            Modified = state.Modified,
+                            Sha256 = state.Sha256,
+                            RelativePath = state.RelativePath
+                        };
+                        return LanService.PartialPath(peer, item.Packet, attachment,
+                            SendBatch.Destination(settings.ReceiveFolder, attachment));
+                    };
+                    string rejectedPart = partPath(record), canceledPart = partPath(canceled);
+                    File.WriteAllBytes(rejectedPart, new byte[128]);
+                    File.WriteAllBytes(canceledPart, new byte[128]);
+                    main.Show();
+                    window.Show();
+                    PumpFor(60);
+                    ListBox list = Field<ListBox>(window, "list");
+                    Button secondary = Field<Button>(window, "secondary"), more = Field<Button>(window, "more");
+                    Check(main.ActiveChat == null && list.SelectedIndex == 0 && secondary.Visible &&
+                        secondary.Text == "拒绝" && Field<Button>(window, "action").Text == "继续接收", "默认任务未选中或拒绝次操作缺失");
+                    var footer = (TableLayoutPanel)secondary.Parent;
+                    Check(footer.ColumnCount == 4 && footer.GetColumn(secondary) == 2 && footer.GetColumn(more) == 3, "次操作未位于主操作和菜单之间");
+                    window.ClientSize = new Size(620, 560);
+                    Application.DoEvents();
+                    foreach (Button button in footer.Controls.OfType<Button>().Where(button => button.Visible))
+                        Check(footer.ClientRectangle.Contains(button.Bounds), "窄窗传输操作越界：" + button.Text);
+                    SaveSnapshot(window, "transfer-refuse-" + (dark ? "dark" : "light"));
+                    if (!dark)
+                    {
+                        string historyPath = (string)typeof(LocalStore).GetMethod("HistoryPath",
+                            BindingFlags.Instance | BindingFlags.NonPublic).Invoke(store, new object[] { peer.Id });
+                        bool failedToSave = false;
+                        using (File.Open(historyPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                        {
+                            try { main.RejectTransfer(record, 0).GetAwaiter().GetResult(); }
+                            catch (IOException) { failedToSave = true; }
+                        }
+                        Check(failedToSave && record.Transfers[0].Status == "已暂停", "写失败提前发布了拒收");
+                        Check(File.ReadAllBytes(rejectedPart).Length == 128, "写失败清掉了可重试断点");
+                        Check(store.IncomingAttachments(peer.Id, 101).Single().Transfers[0].Status == "已暂停",
+                            "写失败后历史与内存不一致");
+                    }
+                    FinishDialogs(() => secondary.PerformClick(), "拒绝此文件？", "拒绝", () =>
+                        store.IncomingAttachments(peer.Id, 101).Single().Transfers[0].Status == "已拒绝");
+                    ChatRecord refused = store.IncomingAttachments(peer.Id, 101).Single();
+                    Check(refused.State == "已接收 2 / 3 · 本机已删除 1 · 已拒绝 1" && refused.Transfers[1].Status == "已保存" &&
+                        refused.Transfers[2].Status == "本机文件已删除" && File.Exists(saved) &&
+                        !File.Exists(rejectedPart) && !Directory.Exists(Path.GetDirectoryName(rejectedPart)), "未打开会话拒绝误改已存附件或残留断点");
+                    typeof(TransferWindow).GetMethod("RefreshRows", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(window, null);
+                    RightClickTransfer(list, TransferIndex(list, 101, 1));
+                    ContextMenuStrip menu = Field<ContextMenuStrip>(window, "menu");
+                    Check(menu.Visible && secondary.Text == "打开文件" && Field<Button>(window, "action").Text == "打开文件位置", "已保存文件次操作或右键菜单缺失");
+                    foreach (string text in new[]
+                    {
+                        "打开文件",
+                        "打开方式…",
+                        "打开文件位置",
+                        "删除本机文件",
+                        "查看所在会话"
+                    }
+
+                    )
+                        Check(menu.Items.Cast<ToolStripItem>().Any(item => item.Text == text), "已存任务缺少菜单：" + text);
+                    SaveMenu(menu, "transfer-saved-menu-" + (dark ? "dark" : "light"));
+                    FinishDialogs(() => menu.Items.Cast<ToolStripItem>().Single(item =>
+                        item.Text == "删除本机文件").PerformClick(), "删除这个文件？", "删除文件");
+                    menu.Close();
+                    Check(!File.Exists(saved) && store.IncomingAttachments(peer.Id,
+                        101).Single().Transfers[1].Status == "本机文件已删除", "任务菜单删除文件未执行或未落盘");
+                    more.PerformClick();
+                    Check(menu.Items.Cast<ToolStripItem>().Any(item => item.Text == "重新接收"), "已删除聊天附件缺少重新接收入口");
+                    menu.Close();
+                    RightClickTransfer(list, TransferIndex(list, 102, 0));
+                    var actions = menu.Items.Cast<ToolStripItem>().Select(item => item.Text).ToArray();
+                    Check(actions.Contains("继续接收") && actions.Contains("继续当前列表中的接收"), "待处理任务菜单缺少继续操作");
+                    Check(!actions.Contains("暂停当前列表中的接收"), "没有排队或活跃接收时出现了批量暂停");
+                    FinishDialogs(() => menu.Items.Cast<ToolStripItem>().Single(item =>
+                        item.Text == "取消接收并清理断点").PerformClick(), null, null, () =>
+                        store.IncomingAttachments(peer.Id, 102).Single().Transfers[0].Status == "已取消 · 点击重试");
+                    menu.Close();
+                    Check(!File.Exists(canceledPart) && store.IncomingAttachments(peer.Id,
+                        102).Single().Transfers[0].Percent == 0, "取消暂停任务未清断点或清进度");
+                    RightClickTransfer(list, TransferIndex(list, 103, 0));
+                    Check(more.Visible && menu.Visible && secondary.Text == "打开文件" &&
+                        !menu.Items.Cast<ToolStripItem>().Any(item => item.Text == "查看所在会话"), "访客文件菜单缺失或显示了假会话操作");
+                    SaveMenu(menu, "transfer-guest-menu-" + (dark ? "dark" : "light"));
+                    FinishDialogs(() => menu.Items.Cast<ToolStripItem>().Single(item =>
+                        item.Text == "删除本机文件").PerformClick(), "删除这个文件？", "删除文件");
+                    menu.Close();
+                    Check(!File.Exists(guestFile) &&
+                        new LocalStore(store.Root).AttachmentHistory("browser-guests").Single(
+                        ).Transfers[0].Status == "本机文件已删除", "访客本机文件删除未持久化");
+                    window.Close();
+                    main.ExitApplication();
+                }
+            }
+        }
+
+        private static void ActiveTransferOperationsRegression()
+        {
+            foreach (bool reject in new[]
+            {
+                false,
+                true
+            }
+
+            )
+            {
+                Console.WriteLine("DETAIL 活跃接收开始：" + (reject ? "拒绝" : "取消"));
+                Theme.Configure(reject, "blue");
+                var store = new LocalStore(Path.Combine(root, "active-actions-" + reject));
+                TcpListener server = new TcpListener(IPAddress.Loopback, 0);
+                server.Start();
+                using (var release = new ManualResetEventSlim(false))
+                {
+                    Task serving = null;
+                    var settings = new AppSettings
+                    {
+                        CloseToTray = false,
+                        Notifications = false,
+                        AutoReceiveFiles = false,
+                        ReceiveFolder = Path.Combine(store.Root, "received"),
+                        Conversations = new[]
+                        {
+                            new SavedConversation
+                            {
+                                Endpoint = server.LocalEndpoint.ToString(),
+                                Login = "source",
+                                Host = "host",
+                                Nickname = "真实停滞发送端"
+                            }
+                        }
+                    };
+                    try
+                    {
+                        using (var network = new LanService(settings, FreePort(), true, "active-actions"))
+                        using (var main = new MainForm(network, store))
+                        using (var window = new TransferWindow(main))
+                        using (var source = new TlsFilePeer(store.Root, (IPEndPoint)server.LocalEndpoint, network))
+                        {
+                            Peer peer = network.Peers.Single();
+                            string saved = Path.Combine(store.Root, "此前已存.txt");
+                            File.WriteAllText(saved, "keep");
+                            peer.DeviceId = source.Peer.DeviceId;
+                            peer.Fingerprint = source.Peer.Fingerprint;
+                            serving = Task.Run(() =>
+                            {
+                                try
+                                {
+                                    using (TcpClient socket = server.AcceptTcpClient())
+                                    {
+                                        long offset;
+                                        using (Stream stream = source.Open(socket, new Attachment { Size = 1048576,
+                                            Sha256 = new string ('a', 64) }, out offset))
+                                        {
+                                            byte[] bytes = new byte[131072];
+                                            stream.Write(bytes, 0, bytes.Length);
+                                            release.Wait(8000);
+                                        }
+                                    }
+                                }
+                                catch (IOException)
+                                {
+                                }
+                                catch (SocketException)
+                                {
+                                }
+                            });
+                            var active = new FileTransferState
+                            {
+                                Id = 0,
+                                Name = "活跃.bin",
+                                Size = 1048576,
+                                Modified = 1,
+                                Sha256 = new string ('a', 64),
+                                RelativePath = "活跃/空目录/活跃.bin",
+                                Status = "已暂停"
+                            };
+                            var paused = new FileTransferState
+                            {
+                                Id = 1,
+                                Name = "同批暂停.bin",
+                                Size = 4096,
+                                Modified = 1,
+                                Sha256 = new string ('b', 64),
+                                RelativePath = "另一断点/同批暂停.bin",
+                                Status = "已暂停",
+                                Percent = 30
+                            };
+                            var record = new ChatRecord
+                            {
+                                PeerId = peer.Id,
+                                Packet = 201,
+                                Sender = peer.Nickname,
+                                Text = "活跃接收取消边界",
+                                Time = DateTime.Now,
+                                State = "已接收 1 / 4",
+                                HasAttachments = true,
+                                LocalFiles = new[]
+                                {
+                                    saved
+                                },
+                                Transfers = new[]
+                                {
+                                    active,
+                                    paused,
+                                    new FileTransferState
+                                    {
+                                        Id = 2,
+                                        Name = "此前已存.txt",
+                                        Status = "已保存",
+                                        Percent = 100,
+                                        LocalPath = saved
+                                    },
+                                    new FileTransferState
+                                    {
+                                        Id = 3,
+                                        Name = "此前已删.txt",
+                                        Status = "本机文件已删除"
+                                    }
+                                }
+                            };
+                            store.Append(record);
+                            main.TrackTransfer(record);
+                            Func<FileTransferState, string> partPath = file =>
+                            {
+                                var attachment = new Attachment
+                                {
+                                    Id = file.Id,
+                                    Name = file.Name,
+                                    Size = file.Size,
+                                    Modified = file.Modified,
+                                    Sha256 = file.Sha256,
+                                    RelativePath = file.RelativePath
+                                };
+                                return LanService.PartialPath(peer, record.Packet, attachment,
+                                    SendBatch.Destination(settings.ReceiveFolder, attachment));
+                            };
+                            string activePart = partPath(active), pausedPart = partPath(paused);
+                            File.WriteAllBytes(pausedPart, new byte[128]);
+                            main.Show();
+                            main.OpenChat(peer);
+                            Console.WriteLine("DETAIL 活跃接收排队");
+                            main.TransferAction(record, 0, false);
+                            Pump(() => main.ReceivingTask(record, 0) && File.Exists(activePart) &&
+                                new FileInfo(activePart).Length > 0, "真实接收未形成非空活跃断点");
+                            Console.WriteLine("DETAIL 活跃断点已形成");
+                            string disposable = Path.Combine(store.Root, "传输期间删除 中文 English.txt");
+                            File.WriteAllText(disposable, "delete independently");
+                            var completed = new ChatRecord
+                            {
+                                PeerId = peer.Id,
+                                Packet = 202,
+                                Text = "独立已保存消息",
+                                Time = DateTime.Now,
+                                HasAttachments = true,
+                                LocalFiles = new[]
+                                {
+                                    disposable
+                                },
+                                Transfers = new[]
+                                {
+                                    new FileTransferState
+                                    {
+                                        Id = 0,
+                                        Name = Path.GetFileName(disposable),
+                                        LocalPath = disposable,
+                                        Status = "已保存",
+                                        Percent = 100
+                                    }
+                                }
+                            };
+                            main.TrySave(completed);
+                            FinishDialogs(() => main.DeleteTransferFile(completed, disposable), "删除这个文件？", "删除文件");
+                            Check(!File.Exists(disposable) && main.ReceivingTask(record, 0) &&
+                                File.Exists(activePart) && File.Exists(saved), "删除独立文件中断了正在接收的文件");
+                            Check(new LocalStore(store.Root).History(peer.Id, 20).Single(item =>
+                                item.Packet == 202).Transfers[0].Status == "本机文件已删除", "传输期间删除未持久化");
+                            window.Show();
+                            PumpFor(50);
+                            ListBox list = Field<ListBox>(window, "list");
+                            list.SelectedIndex = TransferIndex(list, 201, 0);
+                            Check(Field<Button>(window, "secondary").Text == "取消接收" && Field<Button>(window,
+                                "action").Text == "暂停接收", "活跃接收主次操作文案错误");
+                            Console.WriteLine("DETAIL 传输窗口已选中活跃任务");
+                            if (reject)
+                            {
+                                RightClickTransfer(list, list.SelectedIndex);
+                                ContextMenuStrip menu = Field<ContextMenuStrip>(window, "menu");
+                                Check(menu.Items.Cast<ToolStripItem>().Any(item => item.Text == "暂停并保留断点"), "活跃接收菜单没有暂停操作");
+                                FinishDialogs(() => menu.Items.Cast<ToolStripItem>().Single(item =>
+                                    item.Text == "拒绝此文件").PerformClick(), "拒绝此文件？", "拒绝", () =>
+                                    !main.ReceivingTask(record, 0) && main.ActiveChat.PendingFileCount == 1);
+                                menu.Close();
+                            }
+                            else
+                            {
+                                Field<Button>(window, "secondary").PerformClick();
+                                Pump(() => !main.ReceivingTask(record, 0) && !File.Exists(activePart) &&
+                                    store.IncomingAttachments(peer.Id,
+                                    201).Single().Transfers[0].Status == "已取消 · 点击重试", "直接取消接收未停止真实下载或清断点");
+                            }
+
+                            Console.WriteLine("DETAIL 活跃操作完成");
+                            ChatRecord stored = new LocalStore(store.Root).IncomingAttachments(peer.Id, 201).Single();
+                            Check(!File.Exists(activePart) && !Directory.Exists(Path.GetDirectoryName(activePart)) &&
+                                File.ReadAllText(saved) == "keep" && stored.Transfers[2].Status == "已保存" &&
+                                stored.Transfers[3].Status == "本机文件已删除", "活跃取消/拒绝误删已保存文件、覆盖终态或残留断点目录");
+                            Check(stored.Transfers[1].Status == "已暂停" && File.Exists(pausedPart), "单附件操作误改同批暂停文件");
+                            Check(reject ? stored.Transfers[0].Status == "已拒绝" &&
+                                main.ActiveChat.PendingFileCount == 1 : stored.Transfers[0].Percent == 0 &&
+                                main.ActiveChat.PendingFileCount == 2, "活跃操作清理范围或持久化状态错误");
+                            Check(!Application.OpenForms.OfType<NoticeDialog>().Any() && !Field<Label>(main,
+                                "status").Text.Contains("接收失败"), "正常取消或拒绝出现迟到失败提示");
+                            SaveSnapshot(window, "transfer-active-" + (reject ? "reject-dark" : "cancel-light"));
+                            window.Close();
+                            main.ExitApplication();
+                        }
+                    }
+                    finally
+                    {
+                        release.Set();
+                        server.Stop();
+                        if (serving != null)
+                            Check(serving.Wait(5000), "停滞接收测试进程未退出");
+                    }
+                }
+            }
+
+            Theme.Configure(false, "blue");
+        }
+    }
+}

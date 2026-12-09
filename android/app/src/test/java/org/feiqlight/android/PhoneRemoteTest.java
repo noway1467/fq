@@ -199,17 +199,30 @@ public final class PhoneRemoteTest {
             assertEquals(PhoneRemoteAccess.portFor(port),ChatService.phoneRemotePort());
             var remote = Robolectric.buildService(PhoneRemoteService.class).create();
             var input = Robolectric.buildService(RemoteInputService.class).create();
+            Intent grant = new Intent().putExtra("projection", new Intent()).putExtra("result", android.app.Activity.RESULT_OK);
             try {
                 input.get().onServiceConnected();
                 remote.get().accessFactory = p -> new PhoneRemoteAccess(context, p, true, remote.get());
-                Intent grant = new Intent().putExtra("projection", new Intent()).putExtra("result", android.app.Activity.RESULT_OK);
                 remote.get().onStartCommand(grant, 0, 1);
                 java.lang.reflect.Field projection = PhoneRemoteService.class.getDeclaredField("projection");
                 projection.setAccessible(true);
                 OldProjection old = Shadow.extract(projection.get(remote.get()));
                 assertNotNull(old.callback);
+                FutureTask<byte[]> frame = new FutureTask<>(remote.get()::capture);
+                Thread reader = new Thread(frame, "waiting-for-first-frame");
+                reader.setDaemon(true);
+                reader.start();
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+                while (reader.getState() != Thread.State.TIMED_WAITING && System.nanoTime() < deadline) Thread.yield();
+                assertEquals(Thread.State.TIMED_WAITING, reader.getState());
                 PhoneRemoteService.stopActive();
                 remote.get().onStartCommand(new Intent(grant), 0, 2);
+                try {
+                    frame.get(1, TimeUnit.SECONDS);
+                    fail("旧录屏等待交付了新会话画面");
+                } catch (ExecutionException stopped) {
+                    assertEquals(503, ((org.feiqlight.android.core.ToolsHttp.Failure) stopped.getCause()).code);
+                }
                 old.callback.onStop();
                 Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
                 assertTrue("新授权请求未释放旧录屏", old.stopped);
@@ -219,6 +232,9 @@ public final class PhoneRemoteTest {
                 assertTrue(remote.get().code().matches("[0-9]{6}"));
             } finally {
                 remote.destroy();
+                remote.get().onStartCommand(new Intent(grant), 0, 3);
+                assertNull("销毁后迟到的启动请求复活了手机远控", PhoneRemoteService.active());
+                assertEquals("准备中", remote.get().code());
                 input.destroy();
             }
             field(controller.get(),"node",null);

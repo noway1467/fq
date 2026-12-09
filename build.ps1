@@ -56,7 +56,7 @@ if ($previous) {
 if ($Test) {
     New-Item -ItemType Directory -Force -Path $testOut | Out-Null
     $tests = @('SelfTests.cs','UiSmokeTests.cs','UiSmokeTests.SettingsTabs.cs','ProtocolVectorTests.cs',
-        'TlsFilePeer.cs','StoreZipTests.cs') | ForEach-Object { Join-Path "$root/tests" $_ }
+        'IncomingBatchVectorTests.cs','TlsFilePeer.cs','StoreZipTests.cs') | ForEach-Object { Join-Path "$root/tests" $_ }
     & $compiler @common '/r:System.IO.Compression.dll' '/target:exe' '/main:FeiqLight.Tests.SelfTests' `
         "/win32manifest:$root\src\app.manifest" "/out:$testOut\FeiqLight.Tests.exe" @sources @tests
     if ($LASTEXITCODE -ne 0) { throw '测试编译失败' }

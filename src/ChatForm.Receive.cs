@@ -229,14 +229,8 @@ namespace FeiqLight
             {
                 if (selected.OfferCanceled)
                 {
-                    // 取消回调先移除队列；下载 finally 释放独占句柄后再兜底清理。
-                    try
-                    {
-                        DeletePartials(selected);
-                        // 下载退出后写回最终状态，收敛插入取消通知之前已经开始的失败回调。
-                        main.CancelIncomingOffer(peer, selected.Record, false,
-                            selected.Record.State == "对方已取消发送" ? (int?)null : selected.File.Id);
-                    }
+                    // 下载释放独占句柄后清理断点，保留首次取消显示的结果。
+                    try { DeletePartials(selected); }
                     catch (Exception e) { main.FileReceiveStatus("对方已取消发送；断点清理未完成：" + e.Message); }
                 }
             }
@@ -249,6 +243,50 @@ namespace FeiqLight
                     item.PartialPaths.Where(part => item.PartialRoots.ContainsKey(part)
                         && String.Equals(root, item.PartialRoots[part], StringComparison.OrdinalIgnoreCase)));
         }
+        internal async Task RejectTransfer(ChatRecord record, int? fileId = null)
+        {
+            if (record.Outgoing || record.PeerId != peer.Id) return;
+            var pending = receivedFiles.Values.Where(item => item.Packet == record.Packet
+                && (!fileId.HasValue || item.File.Id == fileId.Value)).ToArray();
+            record = main.CurrentTransferRecord(pending.Select(item => item.Record).FirstOrDefault() ?? record);
+            if (!store.CommitIncomingRejection(record, fileId)) return;
+            EnsureChatContext();
+            var finished = new List<Task>();
+            foreach (ReceivedFile item in pending)
+            {
+                item.Record = record;
+                item.AutomaticPending = false;
+                item.Rejected = true;
+                if (item.Cancellation == null) continue;
+                finished.Add(item.Finished.Task);
+                item.PauseRequested = false;
+                item.Cancellation.Cancel();
+                main.Receives.CancelWaiting(ReceiveCoordinator.Key(peer.Id, item.Packet, item.File.Id));
+            }
+            main.TrackTransfer(record);
+            history.Delivery(record);
+            string notice = fileId.HasValue ? "已拒绝此文件，同批其他文件保留。" : "已拒绝这批尚未保存的附件。";
+            try { network.RejectFiles(peer, record.Packet, fileId); }
+            catch (IOException error) { notice = "已本地拒收；拒绝通知未送达：" + error.Message; }
+            await Task.WhenAll(finished);
+            // 先清理实际接收线程记录的全部目录，再补清没有加载进聊天列表的历史附件。
+            Exception cleanupError = null;
+            foreach (ReceivedFile item in pending)
+            {
+                try { DeletePartials(item); }
+                catch (IOException error) { cleanupError = cleanupError ?? error; }
+                catch (UnauthorizedAccessException error) { cleanupError = cleanupError ?? error; }
+                if (!IsDisposed) RemoveReceived(item);
+            }
+            try { main.DeleteIncomingPartials(peer, record, fileId); }
+            catch (IOException error) { cleanupError = cleanupError ?? error; }
+            catch (UnauthorizedAccessException error) { cleanupError = cleanupError ?? error; }
+            if (cleanupError != null) throw new IOException("已本地拒收；断点清理未完成：" + cleanupError.Message, cleanupError);
+            if (IsDisposed) return;
+            if (files.Items.Count > 0 && files.SelectedIndex < 0) files.SelectedIndex = 0;
+            fileStatus.Text = "已拒绝";
+            main.FileReceiveStatus(notice);
+        }
         internal void OfferCanceled(long packet, int? fileId = null)
         {
             List<ReceivedFile> pending = files.Items.Cast<ReceivedFile>()
@@ -257,6 +295,7 @@ namespace FeiqLight
             ChatRecord record = pending.Select(f => f.Record).FirstOrDefault()
                 ?? store.IncomingAttachments(peer.Id, packet).FirstOrDefault();
             if (record == null) return;
+            string cleanupFailure = null;
             foreach (ReceivedFile item in pending)
             {
                 item.OfferCanceled = true;
@@ -269,13 +308,13 @@ namespace FeiqLight
                 }
                 if (!TaskReceiving(item.Packet, item.File.Id))
                     try { DeletePartials(item); }
-                    catch (Exception e) { main.FileReceiveStatus("对方已取消发送；断点清理未完成：" + e.Message); }
+                    catch (IOException e) { cleanupFailure = e.Message; }
+                    catch (UnauthorizedAccessException e) { cleanupFailure = e.Message; }
                 RemoveReceived(item);
             }
-            main.CancelIncomingOffer(peer, record, !active, fileId);
+            string notice = main.CancelIncomingOffer(peer, record, !active, fileId, cleanupFailure);
             history.Delivery(record);
-            fileStatus.Text = (record.Transfers ?? new FileTransferState[0]).Any(f => f.Status == "对方已取消发送")
-                ? "对方已取消发送" : "原邀请已失效，请让对方重新发送";
+            fileStatus.Text = notice;
         }
         internal void NetworkInterrupted()
         {
@@ -327,7 +366,7 @@ namespace FeiqLight
             if (state == null) return;
             if (!String.IsNullOrEmpty(state.LocalPath) && status != "已保存") return;
             // 传输失败/进度可能晚于取消通知派发；终态只能被真实保存完成推进。
-            if ((state.Status == "对方已取消发送" || state.Status == "已拒绝") && status != state.Status && status != "已保存") return;
+            if (!IncomingBatchState.CanTransitionTransfer(false, state.Status, status)) return;
             if (state.Status != status || path != null) main.InvalidateLocalFileCheck(state.LocalPath);
             if (percent.HasValue) state.Percent = percent.Value;
             state.Status = status;

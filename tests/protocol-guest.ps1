@@ -15,7 +15,9 @@ $common+=@("/resource:$root\src\emoji-atlas.png,FeiqLight.EmojiAtlas.png","/reso
 $entries=@('ProtocolVectorTests');if(!$VectorsOnly){$entries+='GuestLifetimeTests'}
 foreach($entry in $entries) {
     $exe=Join-Path $temporary ($entry+'.exe')
-    & $compiler @common "/main:FeiqLight.Tests.$entry" "/out:$exe" @sources "$root\tests\$entry.cs"
+    $testSources = @((Join-Path $PSScriptRoot "$entry.cs"))
+    if ($entry -eq 'ProtocolVectorTests') { $testSources += Join-Path $PSScriptRoot 'IncomingBatchVectorTests.cs' }
+    & $compiler @common "/main:FeiqLight.Tests.$entry" "/out:$exe" @sources @testSources
     if($LASTEXITCODE -ne 0){throw "$entry 编译失败"}
     & $exe (Join-Path $temporary ('data-'+[Guid]::NewGuid().ToString('N').Substring(0,8))) $output | Tee-Object -FilePath (Join-Path $output ($entry+'.log'))
     if($LASTEXITCODE -ne 0){throw "$entry 验证失败"}

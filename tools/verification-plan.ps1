@@ -21,7 +21,8 @@ function Get-VerificationPlan([string[]]$Files) {
     $rules = @(
         @{ Pattern = '^src/(ChatForm(\.(Send|SendRecovery))?|MainForm\.AutoRetry|ChatRecord)\.cs$'
             WindowsSend = @('*'); WindowsRecheck = @('草稿') },
-        @{ Pattern = '^src/MainForm\.TransferActions\.cs$'; WindowsSend = @('取消发送等待写盘') },
+        @{ Pattern = '^src/(MainForm\.TransferActions|CommitPublish)\.cs$'
+            WindowsSend = @('取消发送等待写盘', '接收历史保存失败', '附件取消回执') },
         @{ Pattern = '^src/(MainForm\.(Messages|Transfers)|IncomingCancellationStore|LocalStore(\.History)?)\.cs$'
             WindowsSend = @('接收历史保存失败', '附件取消回执', '单一读出口') },
         @{ Pattern = '^src/ChatForm\.Receive\.cs$'; WindowsSend = @('附件取消回执') },
@@ -33,8 +34,8 @@ function Get-VerificationPlan([string[]]$Files) {
             WindowsRecheck = @('C '); WindowsSend = @('模态', '自动重试开关') },
         @{ Pattern = '^src/RemoteTerminal\.cs$'; WindowsReview = @('UTF-8', '真实 cmd')
             Browser = @('interaction', 'terminal-errors', 'terminal-lifecycle') },
-        @{ Pattern = '^(src/(RemoteTerminal|ToolsService)|tests/ToolsTests(\.Desktop)?)\.cs$'
-            WindowsTools = @('关闭终端唤醒', '终端等待桌面', '远控快捷键与远程终端', '移除过期远控') },
+        @{ Pattern = '^(src/(RemoteTerminal|ToolsService(\.Requests)?)|tests/ToolsTests(\.Desktop)?)\.cs$'
+            WindowsTools = @('关闭终端唤醒', '终端等待桌面', '远控快捷键与远程终端', '移除过期远控', '锁屏或注销') },
         @{ Pattern = '^(src/RemoteDesktop|tests/ToolsTests\.Desktop)\.cs$'; DesktopInput = $true; Browser = @('interaction') },
         @{ Pattern = '^src/LanService\.cs$'; WindowsSend = @('工具回连额度'); Interop = $true },
         @{ Pattern = '^src/HistoryBackup\.cs$'; WindowsReview = @('历史缺失时间') },
@@ -63,10 +64,14 @@ function Get-VerificationPlan([string[]]$Files) {
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/SharedFiles\.java$'
             AndroidTests = @("${android}SharedFilesTest") },
         @{ Pattern = ('^android/app/src/main/java/org/feiqlight/android/' +
-                '(IncomingOfferCompletion|ReceivedFilesManager|ChatPageResolver|ChatCardUi|ChatMessageActionsUi|TransferTasksUi)\.java$')
+                '(IncomingOfferCompletion|ReceivedFilesManager|ReceiveScheduler|ChatPageResolver|ChatCardUi|' +
+                'ChatMessageActionsUi|TransferTasksUi|CommitPublish)\.java$')
             AndroidTests = @("${android}ReceiveRejectionTest",
                 "${android}TransferMilestoneTest.earlySingleCancelKeepsSiblingInvitationAndHistory",
                 "${android}FileFeaturesTest.cancelKeepsSavedHistory") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/core/IncomingBatchState\.java$'
+            AndroidTests = @("${android}core.IncomingBatchVectorTest", "${android}ReceiveRejectionTest") },
+        @{ Pattern = '^android/app/build\.gradle$'; AndroidTests = @("${android}core.IncomingBatchVectorTest") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/GuestTransfer\.java$'
             AndroidTests = @("${android}GuestLifetimeTest.stopDuringExportKeepsCompleteUploadInReceivedList",
                 "${android}GuestArchiveTest.singleGuestDownloadEncodesTheFilenameWithoutChangingItsName") },
@@ -88,6 +93,14 @@ function Get-VerificationPlan([string[]]$Files) {
         @{ Pattern = '^tests/(Recheck128Tests\.cs|recheck128\.ps1)$'; WindowsRecheck = @('*') },
         @{ Pattern = '^tests/(SendPreparationRecoveryTests(\.History)?\.cs|send-preparation-recovery\.ps1)$'
             WindowsSend = @('*') },
+        @{ Pattern = '^tests/(IncomingBatchVectorTests\.cs|incoming-batch-vectors\.json)$'
+            WindowsSend = @('跨端共用入站批次'); AndroidTests = @("${android}core.IncomingBatchVectorTest") },
+        @{ Pattern = '^(build\.ps1|tests/(ProtocolVectorTests\.cs|protocol-guest\.ps1|package-smoke\.ps1|incoming-batch-vectors\.json))$'
+            ProtocolVectors = $true },
+        @{ Pattern = ('^(src/(ChatForm(\.Receive)?|IncomingCancellationStore)\.cs|' +
+                'tests/(transfer-features\.ps1|TransferFeatureTests(\.(Receive|TransferActions))?\.cs))$')
+            WindowsTransfer = @('receive-menus', 'active-actions') },
+        @{ Pattern = '^tests/TransferFeatureTests\.LocalFiles\.cs$'; WindowsTransfer = @('local-files') },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/ChatStore\.java$'
             AndroidTests = @("${android}HistoryArchiveTest.encryptedSelectionImportIsAtomicDeduplicatedAndPreservesDeletion") },
         @{ Pattern = '^tests/review128-browser\.cjs$'
@@ -101,9 +114,9 @@ function Get-VerificationPlan([string[]]$Files) {
         Files = @($Files | Sort-Object -Unique)
         WindowsReview = @(); WindowsRecheck = @(); WindowsSend = @(); AndroidTests = @(); Browser = @()
         Interop = $false; WindowsShare = $false; WindowsTools = @(); DesktopInput = $false
-        PlanCheck = $false; Unmapped = @(); Documentation = @(); Reasons = @()
+        PlanCheck = $false; ProtocolVectors = $false; WindowsTransfer = @(); Unmapped = @(); Documentation = @(); Reasons = @()
     }
-    $listKeys = @('WindowsReview', 'WindowsRecheck', 'WindowsSend', 'WindowsTools', 'AndroidTests', 'Browser')
+    $listKeys = @('WindowsReview', 'WindowsRecheck', 'WindowsSend', 'WindowsTools', 'WindowsTransfer', 'AndroidTests', 'Browser')
     foreach ($file in $plan.Files) {
         if ($file -match '\.md$|^LICENSE$|^\.agents/') {
             $plan.Documentation += $file
@@ -124,6 +137,7 @@ function Get-VerificationPlan([string[]]$Files) {
             if ($rule.WindowsShare) { $plan.WindowsShare = $true }
             if ($rule.DesktopInput) { $plan.DesktopInput = $true }
             if ($rule.PlanCheck) { $plan.PlanCheck = $true }
+            if ($rule.ProtocolVectors) { $plan.ProtocolVectors = $true }
             $plan.Reasons += [pscustomobject]@{ file = $file; rule = $rule.Pattern }
         }
         if (!$matched) { $plan.Unmapped += $file }

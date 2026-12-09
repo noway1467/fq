@@ -1,0 +1,290 @@
+{
+  "version": 1,
+  "transitions": [
+    { "name": "入站已拒绝拒绝倒退为接收中", "outgoing": false, "prior": "已拒绝", "next": "接收中 · 点击取消", "expected": false },
+    { "name": "入站已拒绝拒绝被对方取消覆盖", "outgoing": false, "prior": "已拒绝", "next": "对方已取消发送", "expected": false },
+    { "name": "入站已拒绝允许晚到的已保存落盘覆盖", "outgoing": false, "prior": "已拒绝", "next": "已保存", "expected": true },
+    { "name": "入站对方取消拒绝倒退为排队中", "outgoing": false, "prior": "对方已取消发送", "next": "排队中", "expected": false },
+    { "name": "入站对方取消允许本机文件已删除覆盖", "outgoing": false, "prior": "对方已取消发送", "next": "本机文件已删除", "expected": true },
+    { "name": "入站已保存禁止倒退为已暂停", "outgoing": false, "prior": "已保存", "next": "已暂停", "expected": false },
+    { "name": "入站已保存禁止倒退为已取消重试", "outgoing": false, "prior": "已保存", "next": "已取消 · 点击重试", "expected": false },
+    { "name": "入站已保存允许删后重收排队", "outgoing": false, "prior": "已保存", "next": "排队中", "expected": true },
+    { "name": "入站已保存允许删后重收连接中", "outgoing": false, "prior": "已保存", "next": "连接中 · 点击取消", "expected": true },
+    { "name": "入站本机已删除允许转为已保存", "outgoing": false, "prior": "本机文件已删除", "next": "已保存", "expected": true },
+    { "name": "入站已导入记录拒绝任何覆盖", "outgoing": false, "prior": "已导入记录", "next": "排队中", "expected": false },
+    { "name": "出站对方已校验保存拒绝倒退发送中", "outgoing": true, "prior": "对方已校验保存", "next": "发送中", "expected": false },
+    { "name": "出站已取消发送拒绝倒退等待接收", "outgoing": true, "prior": "已取消发送", "next": "等待对方接收", "expected": false },
+    { "name": "出站对方已拒绝拒绝倒退发送中", "outgoing": true, "prior": "对方已拒绝", "next": "发送中", "expected": false },
+    { "name": "出站发送中允许迁移到已校验保存", "outgoing": true, "prior": "发送中", "next": "对方已校验保存", "expected": true },
+    { "name": "入站对方取消拒绝被部分批次摘要覆盖", "outgoing": false, "prior": "对方已取消发送", "next": "已接收 1 / 2", "expected": false },
+    { "name": "无前置状态允许首次写入", "outgoing": false, "prior": null, "next": "排队中", "expected": true }
+  ],
+  "resolveIncoming": [
+    { "name": "历史单文件已接收仍可兜底", "savedState": null, "canceled": false, "messageState": "已接收", "expected": "已接收" },
+    { "name": "混合摘要不能推断兄弟项", "savedState": null, "canceled": false, "messageState": "已接收 1 / 2 · 已拒绝 1", "expected": null },
+    { "name": "导入的消息盖过旧取消键", "savedState": null, "canceled": true, "messageState": "已导入记录", "expected": "已导入记录" },
+    { "name": "已拒绝持久态不被迟到取消覆盖", "savedState": "已拒绝", "canceled": true, "messageState": "对方已取消发送", "expected": "已拒绝" },
+    { "name": "已保存持久态不被取消键覆盖", "savedState": "已保存", "canceled": true, "messageState": "已收到", "expected": "已保存" },
+    { "name": "已导入持久态不被取消键覆盖", "savedState": "已导入记录", "canceled": true, "messageState": "已收到", "expected": "已导入记录" },
+    { "name": "排队中遇到取消键收敛为对方取消", "savedState": "排队中", "canceled": true, "messageState": "已收到", "expected": "对方已取消发送" },
+    { "name": "无逐项记录但命中取消键返回对方取消", "savedState": null, "canceled": true, "messageState": "已收到", "expected": "对方已取消发送" },
+    { "name": "无逐项记录按消息已拒绝兜底", "savedState": null, "canceled": false, "messageState": "已拒绝", "expected": "已拒绝" },
+    { "name": "无逐项记录按消息已保存兜底", "savedState": null, "canceled": false, "messageState": "已保存", "expected": "已保存" },
+    { "name": "部分已接收消息不把未决兄弟项推导为已保存", "savedState": null, "canceled": false, "messageState": "已接收 1 / 2", "expected": null },
+    { "name": "全部曾保存后删除的消息可作为已保存兜底", "savedState": null, "canceled": false, "messageState": "已接收 2 / 2 · 本机已删除 1", "expected": "已接收 2 / 2 · 本机已删除 1" },
+    { "name": "未终态消息且无取消键返回空", "savedState": null, "canceled": false, "messageState": "已收到", "expected": null }
+  ],
+  "summaries": [
+    { "name": "全部已保存返回已保存", "total": 2, "saved": 2, "deleted": 0, "refused": 0, "canceled": 0, "expected": "已保存" },
+    { "name": "保存与取消混合汇总", "total": 2, "saved": 1, "deleted": 0, "refused": 0, "canceled": 1, "expected": "已接收 1 / 2 · 对方已取消发送 1" },
+    { "name": "保存删除与拒收混合汇总", "total": 3, "saved": 1, "deleted": 1, "refused": 1, "canceled": 0, "expected": "已接收 2 / 3 · 本机已删除 1 · 已拒绝 1" },
+    { "name": "全态四项混合汇总", "total": 4, "saved": 1, "deleted": 1, "refused": 1, "canceled": 1, "expected": "已接收 2 / 4 · 本机已删除 1 · 已拒绝 1 · 对方已取消发送 1" },
+    { "name": "全部曾保存后本机已删除", "total": 2, "saved": 0, "deleted": 2, "refused": 0, "canceled": 0, "expected": "已接收 2 / 2 · 本机已删除 2" }
+  ],
+  "batches": [
+    {
+      "name": "单项取消不能结束另一项删后重收",
+      "messageState": "已接收 1 / 2", "actionState": "对方已取消发送", "selectedFileId": 1,
+      "items": [
+        { "id": 0, "priorState": "排队中", "savedOnDisk": false, "savedBefore": true, "receiving": true, "derived": false },
+        { "id": 1, "priorState": "已暂停", "savedOnDisk": false, "savedBefore": false, "receiving": false, "derived": false }
+      ],
+      "expected": {
+        "summaryState": "已接收 1 / 2", "clearFiles": false, "clearMarker": null, "expiredNotice": false,
+        "items": [
+          { "id": 0, "nextState": "排队中", "changed": false, "shouldDiscardPartial": false, "shouldWrite": false },
+          { "id": 1, "nextState": "对方已取消发送", "changed": true, "shouldDiscardPartial": true, "shouldWrite": true }
+        ]
+      }
+    },
+    {
+      "name": "先单项拒收再收到整批取消时保留明细",
+      "messageState": "已收到", "actionState": "对方已取消发送", "selectedFileId": null,
+      "items": [
+        { "id": 0, "priorState": "已拒绝", "savedOnDisk": false, "savedBefore": false, "receiving": false, "derived": false },
+        { "id": 1, "priorState": "已暂停", "savedOnDisk": false, "savedBefore": false, "receiving": false, "derived": false }
+      ],
+      "expected": {
+        "summaryState": "已接收 0 / 2 · 已拒绝 1 · 对方已取消发送 1", "clearFiles": false, "clearMarker": null, "expiredNotice": false,
+        "items": [
+          { "id": 0, "nextState": "已拒绝", "changed": false, "shouldDiscardPartial": false, "shouldWrite": false },
+          { "id": 1, "nextState": "对方已取消发送", "changed": true, "shouldDiscardPartial": true, "shouldWrite": true }
+        ]
+      }
+    },
+    {
+      "name": "只撤销删后重收的指定项时忽略兄弟项的历史取消",
+      "messageState": "已接收 1 / 2", "actionState": "对方已取消发送", "selectedFileId": 0,
+      "items": [
+        { "id": 0, "priorState": "排队中", "savedOnDisk": false, "savedBefore": true, "receiving": false, "derived": false },
+        { "id": 1, "priorState": "对方已取消发送", "savedOnDisk": false, "savedBefore": false, "receiving": false, "derived": false }
+      ],
+      "expected": {
+        "summaryState": "已接收 1 / 2 · 本机已删除 1 · 对方已取消发送 1", "clearFiles": false, "clearMarker": null, "expiredNotice": true,
+        "items": [
+          { "id": 0, "nextState": "本机文件已删除", "changed": true, "shouldDiscardPartial": true, "shouldWrite": true },
+          { "id": 1, "nextState": "对方已取消发送", "changed": false, "shouldDiscardPartial": false, "shouldWrite": false }
+        ]
+      }
+    },
+    {
+      "name": "整批全部未决取消可清空附件列表",
+      "messageState": "已收到",
+      "actionState": "对方已取消发送",
+      "selectedFileId": null,
+      "items": [
+        { "id": 0, "priorState": "待接收 · 点击接收", "savedOnDisk": false, "savedBefore": false, "receiving": false, "derived": false },
+        { "id": 1, "priorState": null, "savedOnDisk": false, "savedBefore": false, "receiving": false, "derived": false }
+      ],
+      "expected": {
+        "summaryState": "对方已取消发送",
+        "clearFiles": true,
+        "clearMarker": "[对方已取消发送]",
+        "expiredNotice": false,
+        "items": [
+          { "id": 0, "nextState": "对方已取消发送", "changed": true, "shouldDiscardPartial": true, "shouldWrite": true },
+          { "id": 1, "nextState": "对方已取消发送", "changed": true, "shouldDiscardPartial": true, "shouldWrite": true }
+        ]
+      }
+    },
+    {
+      "name": "整批取消时存在在途接收不清空附件列表",
+      "messageState": "已收到",
+      "actionState": "对方已取消发送",
+      "selectedFileId": null,
+      "items": [
+        { "id": 0, "priorState": "接收中 · 点击取消", "savedOnDisk": false, "savedBefore": false, "receiving": true, "derived": false },
+        { "id": 1, "priorState": "排队中", "savedOnDisk": false, "savedBefore": false, "receiving": false, "derived": false }
+      ],
+      "expected": {
+        "summaryState": "对方已取消发送",
+        "clearFiles": false,
+        "clearMarker": null,
+        "expiredNotice": false,
+        "items": [
+          { "id": 0, "nextState": "对方已取消发送", "changed": true, "shouldDiscardPartial": false, "shouldWrite": true },
+          { "id": 1, "nextState": "对方已取消发送", "changed": true, "shouldDiscardPartial": true, "shouldWrite": true }
+        ]
+      }
+    },
+    {
+      "name": "已保存与未决混合批次整批拒收保留双项卡片",
+      "messageState": "已接收 1 / 2",
+      "actionState": "已拒绝",
+      "selectedFileId": null,
+      "items": [
+        { "id": 0, "priorState": "已保存", "savedOnDisk": true, "savedBefore": false, "receiving": false, "derived": false },
+        { "id": 1, "priorState": "待接收 · 点击接收", "savedOnDisk": false, "savedBefore": false, "receiving": false, "derived": false }
+      ],
+      "expected": {
+        "summaryState": "已接收 1 / 2 · 已拒绝 1",
+        "clearFiles": false,
+        "clearMarker": null,
+        "expiredNotice": false,
+        "items": [
+          { "id": 0, "nextState": "已保存", "changed": false, "shouldDiscardPartial": false, "shouldWrite": false },
+          { "id": 1, "nextState": "已拒绝", "changed": true, "shouldDiscardPartial": true, "shouldWrite": true }
+        ]
+      }
+    },
+    {
+      "name": "先单项取消后整批拒收保留取消项并补写派生取消",
+      "messageState": "已收到",
+      "actionState": "已拒绝",
+      "selectedFileId": null,
+      "items": [
+        { "id": 0, "priorState": "对方已取消发送", "savedOnDisk": false, "savedBefore": false, "receiving": false, "derived": true },
+        { "id": 1, "priorState": null, "savedOnDisk": false, "savedBefore": false, "receiving": false, "derived": false }
+      ],
+      "expected": {
+        "summaryState": "已接收 0 / 2 · 已拒绝 1 · 对方已取消发送 1",
+        "clearFiles": false,
+        "clearMarker": null,
+        "expiredNotice": false,
+        "items": [
+          { "id": 0, "nextState": "对方已取消发送", "changed": false, "shouldDiscardPartial": false, "shouldWrite": true },
+          { "id": 1, "nextState": "已拒绝", "changed": true, "shouldDiscardPartial": true, "shouldWrite": true }
+        ]
+      }
+    },
+    {
+      "name": "全部已拒绝后迟到整批取消保持已拒绝且不清空附件",
+      "messageState": "已收到",
+      "actionState": "对方已取消发送",
+      "selectedFileId": null,
+      "items": [
+        { "id": 0, "priorState": "已拒绝", "savedOnDisk": false, "savedBefore": false, "receiving": false, "derived": false },
+        { "id": 1, "priorState": "已拒绝", "savedOnDisk": false, "savedBefore": false, "receiving": false, "derived": false }
+      ],
+      "expected": {
+        "summaryState": "已拒绝",
+        "clearFiles": false,
+        "clearMarker": null,
+        "expiredNotice": false,
+        "items": [
+          { "id": 0, "nextState": "已拒绝", "changed": false, "shouldDiscardPartial": false, "shouldWrite": false },
+          { "id": 1, "nextState": "已拒绝", "changed": false, "shouldDiscardPartial": false, "shouldWrite": false }
+        ]
+      }
+    },
+    {
+      "name": "两项中仅单项取消时未决兄弟项保留消息状态不变",
+      "messageState": "已收到",
+      "actionState": "对方已取消发送",
+      "selectedFileId": 0,
+      "items": [
+        { "id": 0, "priorState": "待接收 · 点击接收", "savedOnDisk": false, "savedBefore": false, "receiving": false, "derived": false },
+        { "id": 1, "priorState": "待接收 · 点击接收", "savedOnDisk": false, "savedBefore": false, "receiving": false, "derived": false }
+      ],
+      "expected": {
+        "summaryState": "已收到",
+        "clearFiles": false,
+        "clearMarker": null,
+        "expiredNotice": false,
+        "items": [
+          { "id": 0, "nextState": "对方已取消发送", "changed": true, "shouldDiscardPartial": true, "shouldWrite": true },
+          { "id": 1, "nextState": "待接收 · 点击接收", "changed": false, "shouldDiscardPartial": false, "shouldWrite": false }
+        ]
+      }
+    },
+    {
+      "name": "曾保存删后重收遇取消恢复删除态并触发失效提示",
+      "messageState": "已保存",
+      "actionState": "对方已取消发送",
+      "selectedFileId": null,
+      "items": [
+        { "id": 0, "priorState": "已暂停", "savedOnDisk": false, "savedBefore": true, "receiving": false, "derived": false },
+        { "id": 1, "priorState": "本机文件已删除", "savedOnDisk": false, "savedBefore": false, "receiving": false, "derived": false }
+      ],
+      "expected": {
+        "summaryState": "已保存",
+        "clearFiles": false,
+        "clearMarker": null,
+        "expiredNotice": true,
+        "items": [
+          { "id": 0, "nextState": "本机文件已删除", "changed": true, "shouldDiscardPartial": true, "shouldWrite": true },
+          { "id": 1, "nextState": "本机文件已删除", "changed": false, "shouldDiscardPartial": false, "shouldWrite": false }
+        ]
+      }
+    },
+    {
+      "name": "曾保存删后重收与未接收混合取消不弹纯失效提示",
+      "messageState": "已接收 1 / 2",
+      "actionState": "对方已取消发送",
+      "selectedFileId": null,
+      "items": [
+        { "id": 0, "priorState": "已暂停", "savedOnDisk": false, "savedBefore": true, "receiving": false, "derived": false },
+        { "id": 1, "priorState": "已暂停", "savedOnDisk": false, "savedBefore": false, "receiving": false, "derived": false }
+      ],
+      "expected": {
+        "summaryState": "已接收 1 / 2 · 本机已删除 1 · 对方已取消发送 1",
+        "clearFiles": false,
+        "clearMarker": null,
+        "expiredNotice": false,
+        "items": [
+          { "id": 0, "nextState": "本机文件已删除", "changed": true, "shouldDiscardPartial": true, "shouldWrite": true },
+          { "id": 1, "nextState": "对方已取消发送", "changed": true, "shouldDiscardPartial": true, "shouldWrite": true }
+        ]
+      }
+    },
+    {
+      "name": "已导入记录拒绝被整批拒收改写",
+      "messageState": "已导入记录",
+      "actionState": "已拒绝",
+      "selectedFileId": null,
+      "items": [
+        { "id": 0, "priorState": "已导入记录", "savedOnDisk": false, "savedBefore": false, "receiving": false, "derived": false }
+      ],
+      "expected": {
+        "summaryState": "已导入记录",
+        "clearFiles": false,
+        "clearMarker": null,
+        "expiredNotice": false,
+        "items": [
+          { "id": 0, "nextState": "已导入记录", "changed": false, "shouldDiscardPartial": false, "shouldWrite": false }
+        ]
+      }
+    },
+    {
+      "name": "重复编号附件按首次出现去重",
+      "messageState": "已接收 1 / 2",
+      "actionState": "已拒绝",
+      "selectedFileId": null,
+      "items": [
+        { "id": 0, "priorState": "已保存", "savedOnDisk": true, "savedBefore": false, "receiving": false, "derived": false },
+        { "id": 0, "priorState": "待接收 · 点击接收", "savedOnDisk": false, "savedBefore": false, "receiving": false, "derived": false },
+        { "id": 1, "priorState": "待接收 · 点击接收", "savedOnDisk": false, "savedBefore": false, "receiving": false, "derived": false }
+      ],
+      "expected": {
+        "summaryState": "已接收 1 / 2 · 已拒绝 1",
+        "clearFiles": false,
+        "clearMarker": null,
+        "expiredNotice": false,
+        "items": [
+          { "id": 0, "nextState": "已保存", "changed": false, "shouldDiscardPartial": false, "shouldWrite": false },
+          { "id": 1, "nextState": "已拒绝", "changed": true, "shouldDiscardPartial": true, "shouldWrite": true }
+        ]
+      }
+    }
+  ]
+}

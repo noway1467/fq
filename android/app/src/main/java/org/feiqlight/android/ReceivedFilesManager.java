@@ -1,6 +1,7 @@
 package org.feiqlight.android;
 
 import android.content.SharedPreferences;
+import android.database.sqlite.SQLiteDatabase;
 import android.net.Uri;
 import java.io.*;
 import java.nio.file.Files;
@@ -467,28 +468,27 @@ final class ReceivedFilesManager {
             service.showError("此文件正在接收或处理，请完成后再删除");
             return;
         }
-        service.queue(() -> {
+        String key = ChatService.fileKey(peer.id(), packet, file.id, false);
+        CommitPublish.commitAsync(service, () -> {
+            SQLiteDatabase db = service.store.getWritableDatabase();
+            db.beginTransactionNonExclusive();
             try {
-                if (service.stopped || service.disconnecting) return;
+                if (!service.store.transfer(key, peer.id(), packet, 0, "本机文件已删除")) {
+                    throw new IOException("附件记录已变更，请刷新后重试");
+                }
                 service.storage.delete(local);
-                String key = ChatService.fileKey(peer.id(), packet, file.id, false);
-                service.store.transfer(key, peer.id(), packet, 0, "本机文件已删除");
-                service.main.post(() -> {
-                    if (!service.stopped) {
-                        service.waiting.remove(local.getName());
-                        service.fileProgress(peer.id(), packet, file.id, false, 0, "本机文件已删除", null);
-                        if (peer.id().equals(service.activePeer)) service.transfers.dismissOutcome();
-                        service.changed();
-                    }
-                });
-            } catch (IOException error) {
-                service.fail(error);
+                db.setTransactionSuccessful();
             } finally {
-                service.main.post(() -> {
-                    service.receivedFileOperations.remove(local);
-                    service.drainReceives();
-                });
+                db.endTransaction();
             }
+        }, () -> {
+            service.waiting.remove(local.getName());
+            service.transfers.restoreProgress(new ChatStore.TransferState(key, 0, "本机文件已删除"));
+            if (peer.id().equals(service.activePeer)) service.transfers.dismissOutcome();
+            service.changed();
+        }, () -> {
+            service.receivedFileOperations.remove(local);
+            service.drainReceives();
         });
     }
 
@@ -591,28 +591,18 @@ final class ReceivedFilesManager {
             service.showError("此文件正在处理，请完成后再删除");
             return;
         }
-        service.queue(() -> {
-            try {
-                if (service.stopped || service.disconnecting) return;
-                SharedPreferences guests = service.getSharedPreferences(
-                        "guest_received", ChatService.MODE_PRIVATE);
-                if (!guests.contains(guestFile.getName())) {
-                    throw new IOException("文件尚未完成保存，请完成后再删除");
-                }
-                service.storage.delete(guestFile);
-                service.main.post(() -> {
-                    if (!service.stopped) {
-                        service.transfers.dismissOutcome();
-                        service.changed();
-                        service.notifyTransfers.run();
-                    }
-                });
-            } catch (IOException error) {
-                service.fail(error);
-            } finally {
-                service.main.post(() -> service.receivedFileOperations.remove(guestFile));
+        CommitPublish.commitAsync(service, () -> {
+            SharedPreferences guests = service.getSharedPreferences(
+                    "guest_received", ChatService.MODE_PRIVATE);
+            if (!guests.contains(guestFile.getName())) {
+                throw new IOException("文件尚未完成保存，请完成后再删除");
             }
-        });
+            service.storage.delete(guestFile);
+        }, () -> {
+            service.transfers.dismissOutcome();
+            service.changed();
+            service.notifyTransfers.run();
+        }, () -> service.receivedFileOperations.remove(guestFile));
     }
 
     private void deleteIncomingPartials(LanNode.Peer peer, LanNode.Message message) throws IOException {

@@ -66,6 +66,16 @@ function Invoke-Script($name,$file,[string[]]$options,$blocked){
 }
 
 function Invoke-SelectedRegressions($selection) {
+    if ($selection.ProtocolVectors) {
+        Invoke-Script 'protocol-vectors' 'tests/protocol-guest.ps1' @(
+            '-VectorsOnly', '-TemporaryDirectory', "$work/p", '-OutputDirectory', "$report/protocol"
+        ) $noCompiler
+    }
+    foreach ($case in $selection.WindowsTransfer) {
+        Invoke-Script $case 'tests/transfer-features.ps1' @(
+            '-Case', $case, '-TemporaryDirectory', "$work/t", '-OutputDirectory', "$report/$case"
+        ) ($noCompiler ?? $noDesktop)
+    }
     foreach ($entry in @(
         @('WindowsReview', 'review128', 'TestFilter'),
         @('WindowsRecheck', 'recheck128', 'Case'),

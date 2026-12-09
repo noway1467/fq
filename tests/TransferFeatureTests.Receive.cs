@@ -1,0 +1,557 @@
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Sockets;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+
+namespace FeiqLight.Tests
+{
+    internal static partial class TransferFeatureTests
+    {
+        private static void PauseResume()
+        {
+            byte[] content = new byte[4 * 1024 * 1024];
+            new Random(17).NextBytes(content);
+            TcpListener listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            long resumed = -1;
+            using (var node = new LanService(new AppSettings(), FreePort(), true, "receiver"))
+            using (var cancel = new CancellationTokenSource())
+            using (var sender = new TlsFilePeer(Path.Combine(root, "pause-fixture"), (IPEndPoint)listener.LocalEndpoint, node))
+            {
+                var file = new Attachment
+                {
+                    Id = 1,
+                    Name = "pause.bin",
+                    Size = content.Length,
+                    Modified = 1,
+                    Sha256 = SecureIdentity.Hash(content)
+                };
+                Peer peer = sender.Peer;
+                string path = Path.Combine(root, "pause.bin"), partial = LanService.PartialPath(peer, 1, file, path);
+                Task serving = Task.Run(() =>
+                {
+                    try
+                    {
+                        for (int attempt = 0; attempt < 2; attempt++)
+                            using (TcpClient socket = listener.AcceptTcpClient())
+                            {
+                                long offset;
+                                using (Stream stream = sender.Open(socket, file, out offset))
+                                {
+                                    if (attempt == 1)
+                                        resumed = offset;
+                                    try
+                                    {
+                                        for (long pos = offset; pos < content.Length; pos += 32768)
+                                        {
+                                            int count = (int)Math.Min(32768, content.Length - pos);
+                                            stream.Write(content, (int)pos, count);
+                                            Thread.Sleep(4);
+                                        }
+
+                                        SecureIdentity.ReadText(stream, 128);
+                                    }
+                                    catch (IOException)
+                                    {
+                                    }
+                                }
+                            }
+                    }
+                    finally
+                    {
+                        listener.Stop();
+                    }
+                });
+                var progress = new Progress
+                {
+                    Update = value =>
+                    {
+                        if (value.Percent >= 10)
+                            cancel.Cancel();
+                    }
+                };
+                try
+                {
+                    node.ReceiveFileAsync(peer, 1, file, path, null, cancel.Token, true, progress, () => true).GetAwaiter().GetResult();
+                    throw new Exception("暂停未中止下载");
+                }
+                catch (OperationCanceledException)
+                {
+                }
+
+                long size = new FileInfo(partial).Length;
+                Check(size > 0 && size < content.Length, "暂停未保留非空断点");
+                string saved = node.ReceiveFileAsync(peer, 1, file, path, null, CancellationToken.None, true).GetAwaiter().GetResult();
+                Check(resumed == size, "续传未使用落盘偏移");
+                Check(File.ReadAllBytes(saved).SequenceEqual(content), "续传内容变化");
+                Check(serving.Wait(5000), "发送测试未结束");
+            }
+        }
+
+        private static void BatchDeleteRegression()
+        {
+            foreach (bool dark in new[]
+            {
+                false,
+                true
+            }
+
+            )
+            {
+                Theme.Configure(dark, "blue");
+                var store = new LocalStore(Path.Combine(root, "batch-delete-" + dark));
+                var settings = new AppSettings
+                {
+                    CloseToTray = false,
+                    Notifications = false,
+                    AutoReceiveFiles = false,
+                    ReceiveFolder = Path.Combine(store.Root, "received"),
+                    Conversations = new[]
+                    {
+                        new SavedConversation
+                        {
+                            Endpoint = "127.0.0.1:" + FreePort(),
+                            Login = "batch-peer",
+                            Nickname = "批量删除 中文 English"
+                        }
+                    }
+                };
+                using (var network = new LanService(settings, FreePort(), true, "batch-delete"))
+                using (var main = new MainForm(network, store))
+                {
+                    Peer peer = network.Peers.Single();
+                    string saved = Path.Combine(store.Root, "已保存.txt"), missing = Path.Combine(store.Root,
+                        "外部已删.txt"), original = Path.Combine(store.Root, "发送原文件.txt");
+                    File.WriteAllText(saved, "received");
+                    File.WriteAllText(missing, "removed externally");
+                    File.Delete(missing);
+                    File.WriteAllText(original, "sender original");
+                    var pending = new FileTransferState
+                    {
+                        Id = 4,
+                        Name = "待接收.bin",
+                        Size = 4096,
+                        Modified = 1,
+                        Sha256 = new string ('a', 64),
+                        RelativePath = "未接收/待接收.bin",
+                        Status = "已暂停",
+                        Percent = 40
+                    };
+                    var incoming = new ChatRecord
+                    {
+                        PeerId = peer.Id,
+                        Packet = 11,
+                        Sender = peer.Nickname,
+                        Text = "保留整条消息",
+                        Time = DateTime.Now,
+                        State = "已收到",
+                        HasAttachments = true,
+                        LocalFiles = new[]
+                        {
+                            saved,
+                            missing
+                        },
+                        Transfers = new[]
+                        {
+                            new FileTransferState
+                            {
+                                Id = 0,
+                                Name = "已保存.txt",
+                                LocalPath = saved,
+                                Status = "已保存",
+                                Percent = 100
+                            },
+                            new FileTransferState
+                            {
+                                Id = 1,
+                                Name = "外部已删.txt",
+                                LocalPath = missing,
+                                Status = "已保存",
+                                Percent = 100
+                            },
+                            new FileTransferState
+                            {
+                                Id = 2,
+                                Name = "以前已删.txt",
+                                Status = "本机文件已删除"
+                            },
+                            new FileTransferState
+                            {
+                                Id = 3,
+                                Name = "旧保存记录.txt",
+                                Status = "已保存",
+                                Percent = 100
+                            },
+                            pending
+                        }
+                    };
+                    string alias = Path.Combine(store.Root, "规范化目录", "..", Path.GetFileName(saved));
+                    var duplicate = new ChatRecord
+                    {
+                        PeerId = peer.Id,
+                        Packet = 12,
+                        Sender = peer.Nickname,
+                        Text = "同路径附件",
+                        Time = DateTime.Now,
+                        HasAttachments = true,
+                        LocalFiles = new[]
+                        {
+                            alias
+                        },
+                        Transfers = new[]
+                        {
+                            new FileTransferState
+                            {
+                                Id = 0,
+                                Name = "已保存.txt",
+                                LocalPath = alias,
+                                Status = "已保存",
+                                Percent = 100
+                            }
+                        }
+                    };
+                    var outgoing = new ChatRecord
+                    {
+                        PeerId = peer.Id,
+                        Packet = 13,
+                        Sender = "自己",
+                        Text = "原文件保留",
+                        Time = DateTime.Now,
+                        Outgoing = true,
+                        State = "已送达",
+                        HasAttachments = true,
+                        LocalFiles = new[]
+                        {
+                            original
+                        },
+                        Transfers = new[]
+                        {
+                            new FileTransferState
+                            {
+                                Id = 0,
+                                Name = "发送原文件.txt",
+                                LocalPath = original,
+                                Status = "等待对方接收"
+                            }
+                        }
+                    };
+                    foreach (ChatRecord record in new[]
+                    {
+                        incoming,
+                        duplicate,
+                        outgoing
+                    }
+
+                    )
+                    {
+                        store.Append(record);
+                        main.TrackTransfer(record);
+                    }
+
+                    var attachment = new Attachment
+                    {
+                        Id = pending.Id,
+                        Name = pending.Name,
+                        Size = pending.Size,
+                        Modified = pending.Modified,
+                        Sha256 = pending.Sha256,
+                        RelativePath = pending.RelativePath
+                    };
+                    string partial = LanService.PartialPath(peer, incoming.Packet, attachment,
+                        SendBatch.Destination(settings.ReceiveFolder, attachment));
+                    File.WriteAllBytes(partial, new byte[128]);
+                    main.Show();
+                    main.OpenChat(peer);
+                    ChatForm chat = main.ActiveChat;
+                    BubbleHistory history = Field<BubbleHistory>(chat, "history");
+                    Button deleteFiles = Controls(chat).OfType<Button>().Single(button => button.AccessibleName == "批量删除本机文件");
+                    history.SetRecords(new[] { outgoing });
+                    history.SelectAllMessages();
+                    Check(!deleteFiles.Enabled, "只选发送原文件时仍可批量删文件");
+                    history.SetRecords(new[] { incoming, duplicate, outgoing });
+                    history.SelectAllMessages();
+                    typeof(BubbleHistory).GetField("selected", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(history, 0);
+                    Check(deleteFiles.Enabled && deleteFiles.ForeColor.ToArgb() == Theme.Danger.ToArgb(), "混合入站附件未启用危险色删除文件按钮");
+                    TableLayoutPanel bar = Controls(chat).OfType<TableLayoutPanel>().Single(panel => panel.AccessibleName == "消息多选操作栏");
+                    Check(bar.ColumnCount == 5 && new[] { "全选", "删除", "取消" }.All(text =>
+                        bar.Controls.OfType<Button>().Any(button => button.Text == text)), "旧多选按钮文案或列数被破坏");
+                    main.ClientSize = new Size(720, 620);
+                    Application.DoEvents();
+                    foreach (Button button in bar.Controls.OfType<Button>())
+                        Check(bar.ClientRectangle.Contains(button.Bounds) &&
+                            button.Width >= TextRenderer.MeasureText(button.Text, button.Font, Size.Empty,
+                            TextFormatFlags.NoPadding).Width + 8, "720px多选按钮裁切：" + button.Text);
+                    SaveSnapshot(main, "batch-selection-" + (dark ? "dark" : "light") + "-720");
+                    history.ContextMenuStrip.Show(history, new Point(20, 40));
+                    Application.DoEvents();
+                    Check(history.ContextMenuStrip.Items.OfType<ToolStripMenuItem>().Single(item =>
+                        item.Text == "删除所选本机文件").Enabled, "多选右键缺少删除文件操作");
+                    SaveMenu(history.ContextMenuStrip, "batch-menu-" + (dark ? "dark" : "light"));
+                    history.ContextMenuStrip.Close();
+                    FinishDialogs(() => deleteFiles.PerformClick(), "删除选中的本机文件？", "取消");
+                    Check(File.Exists(saved) && incoming.Transfers[1].LocalPath == missing &&
+                        incoming.Transfers[3].Status == "已保存" && history.SelectionMode, "确认取消后删除、订正了文件或退出多选");
+                    string feedback = FinishDialogs(() => deleteFiles.PerformClick(), "删除选中的本机文件？", "删除文件", null, () =>
+                    {
+                        Check(File.Exists(saved) && File.Exists(original) && incoming.Transfers[1].LocalPath == missing, "确认之前已经修改文件");
+                        pending.Status = "接收中";
+                    });
+                    string result = "已删除 1 个本机文件，3 个已删除跳过。";
+                    Check(feedback != null && feedback.StartsWith("文件删除完成\n") && feedback.Contains(result) &&
+                        feedback.Contains("1 个正在接收或处理的文件已跳过"), "删除统计错误：" + feedback);
+                    Check(Field<Label>(main, "status").Text.Contains(result) && history.SelectionMode &&
+                        feedback.Contains("1 个正在接收或处理的文件已跳过"), "活跃附件没有逐项跳过并保留多选");
+                    Check(!File.Exists(saved) && File.ReadAllText(original) == "sender original" &&
+                        File.Exists(partial) && pending.Status == "接收中", "批量删除误删发送原文件、断点或活跃接收状态");
+                    ChatRecord[] restored = new LocalStore(store.Root).History(peer.Id, 10).ToArray();
+                    Check(restored.Length == 3 && restored.Single(record => record.Packet == 11).Text == "保留整条消息", "文件删除同时删除了聊天记录");
+                    Check(restored.Where(record => !record.Outgoing).SelectMany(record =>
+                        record.Transfers).Where(file => file.Id != 4).All(file => file.LocalPath == null &&
+                        file.Status == "本机文件已删除" && file.Percent == 0), "重启丢失文件删除或失效路径订正");
+                    var unreceived = new ChatRecord
+                    {
+                        PeerId = peer.Id,
+                        Packet = 21,
+                        Text = "尚未接收",
+                        Time = DateTime.Now,
+                        HasAttachments = true,
+                        Transfers = new[]
+                        {
+                            new FileTransferState
+                            {
+                                Id = 0,
+                                Name = "未保存.bin",
+                                Status = "已暂停",
+                                Percent = 30
+                            }
+                        }
+                    };
+                    main.TrySave(unreceived);
+                    history.SetRecords(new[] { unreceived });
+                    history.SelectAllMessages();
+                    feedback = FinishDialogs(() => deleteFiles.PerformClick(), null, null);
+                    Check(feedback != null && feedback.Contains("没有可删除的本机文件") && feedback.Contains("传输任务") &&
+                        history.SelectionMode && unreceived.Transfers[0].Status == "已暂停", "未接收附件没有正确提示或被改写");
+                    unreceived.Transfers[0].Status = "接收中";
+                    feedback = FinishDialogs(() => deleteFiles.PerformClick(), null, null);
+                    Check(feedback != null && feedback.Contains("没有可删除") && feedback.Contains("1 个正在接收或处理的文件已跳过") &&
+                        history.SelectionMode, "仅有活跃文件时没有说明跳过并保留多选");
+                    main.ExitApplication();
+                }
+            }
+        }
+
+        private static void BatchDeleteFailureRegression()
+        {
+            var store = new LocalStore(Path.Combine(root, "batch-delete-failure"));
+            string gone = Path.Combine(store.Root, "edge", "gone"), keep = Path.Combine(store.Root, "edge", "keep");
+            Directory.CreateDirectory(gone);
+            Directory.CreateDirectory(keep);
+            Func<long, string[], ChatRecord> make = (packet, paths) => new ChatRecord
+            {
+                PeerId = "edge-peer",
+                Packet = packet,
+                Sender = "peer",
+                Text = "files " + packet,
+                Time = DateTime.Now,
+                State = "已保存",
+                HasAttachments = true,
+                LocalFiles = paths,
+                Transfers = paths.Select((path, index) => new FileTransferState { Id = index,
+                    Name = Path.GetFileName(path), LocalPath = path, Status = "已保存", Percent = 100 }).ToArray()
+            };
+            string a = Path.Combine(gone, "a.txt"), b = Path.Combine(keep, "b.txt"), locked = Path.Combine(keep,
+                "占用.txt"), c = Path.Combine(keep, "c.txt"), env = Path.Combine(keep, "%OS%.txt"),
+                single = Path.Combine(keep, "%TEMP% 单个.txt");
+            foreach (string path in new[]
+            {
+                a,
+                b,
+                locked,
+                c,
+                env,
+                single
+            }
+
+            )
+                File.WriteAllText(path, "x");
+            Directory.Delete(gone, true);
+            ChatRecord missingParent = make(1, new[] { a }), mixed = make(2, new[] { b, locked, c }), named = make(3,
+                new[] { env }), one = make(4, new[] { single });
+            ReceivedFilesDeletionResult planned = store.DeleteReceivedFiles(new[] { missingParent, mixed, named }, false);
+            Check(planned.DeletedCount == 4 && planned.SkippedDeletedCount == 1 && planned.FailedCount == 0 &&
+                File.Exists(b) && mixed.Transfers[0].Status == "已保存", "预览统计错误或提前修改文件");
+            ReceivedFilesDeletionResult result;
+            using (new FileStream(locked, FileMode.Open, FileAccess.Read, FileShare.None))
+                result = store.DeleteReceivedFiles(new[] { missingParent, mixed, named });
+            Check(result.DeletedCount == 3 && result.SkippedDeletedCount == 1 && result.FailedCount == 1 &&
+                result.Text.StartsWith("已删除 3 个本机文件，1 个已删除跳过。") && result.Text.Contains("1 个删除失败") &&
+                result.Text.Contains("占用.txt"), "占用或父目录缺失时统计错误：" + result.Text);
+            Check(!File.Exists(b) && !File.Exists(c) && !File.Exists(env) && File.Exists(locked), "占用文件中断了同批其余文件，或含环境变量写法的文件名未删除");
+            Check(missingParent.Transfers[0].Status == "本机文件已删除" && missingParent.Transfers[0].LocalPath == null &&
+                mixed.Transfers[0].Status == "本机文件已删除" && mixed.Transfers[2].Status == "本机文件已删除" &&
+                mixed.Transfers[1].Status == "已保存" && mixed.Transfers[1].LocalPath == locked &&
+                named.Transfers[0].Status == "本机文件已删除", "失败项被错标或成功项未订正");
+            ChatRecord restored = new LocalStore(store.Root).History("edge-peer", 10).Single(record => record.Packet == 2);
+            Check(restored.Transfers[1].LocalPath == locked && restored.Transfers[1].Status == "已保存" &&
+                restored.Transfers[0].Status == "本机文件已删除" && restored.GetLocalFiles().Single() == locked, "部分失败后的落盘状态错误");
+            result = store.DeleteReceivedFiles(new[] { mixed });
+            Check(result.DeletedCount == 1 && result.SkippedDeletedCount == 2 && result.FailedCount == 0 &&
+                !File.Exists(locked) && mixed.Transfers[1].Status == "本机文件已删除", "解除占用后重试未完成：" + result.Text);
+            store.DeleteReceivedFile(one, single);
+            Check(!File.Exists(single) && one.Transfers[0].Status == "本机文件已删除", "单个删除仍展开文件名中的环境变量");
+            string saving = Path.Combine(keep, "保存中.txt"), other = Path.Combine(keep, "另一份.txt");
+            File.WriteAllText(saving, "active");
+            File.WriteAllText(other, "ready");
+            ChatRecord active = make(5, new[] { saving, other }), aliasRecord = make(6, new[] { Path.Combine(keep,
+                "..", "keep", "保存中.txt") });
+            active.Transfers[0].Status = "保存中";
+            result = store.DeleteReceivedFiles(new[] { aliasRecord, active }, true, (record, file) => file.Status == "保存中");
+            Check(result.DeletedCount == 1 && result.SkippedBusyCount == 1 && File.ReadAllText(saving) == "active" &&
+                !File.Exists(other) && active.Transfers[0].Status == "保存中" &&
+                aliasRecord.Transfers[0].LocalPath != null, "100%保存中或同路径旧记录未受到保护");
+        }
+
+        private static void ExpiredReReceiveRegression()
+        {
+            Theme.Configure(false, "blue");
+            var store = new LocalStore(Path.Combine(root, "expired-rereceive"));
+            var settings = new AppSettings
+            {
+                CloseToTray = false,
+                Notifications = false,
+                AutoReceiveFiles = false,
+                ReceiveFolder = Path.Combine(store.Root, "received"),
+                Conversations = new[]
+                {
+                    new SavedConversation
+                    {
+                        Endpoint = "127.0.0.1:" + FreePort(),
+                        Login = "expired-peer",
+                        Nickname = "失效邀请设备"
+                    }
+                }
+            };
+            using (var network = new LanService(settings, FreePort(), true, "expired-rereceive"))
+            using (var main = new MainForm(network, store))
+            {
+                Peer peer = network.Peers.Single();
+                string sha = new string ('c', 64);
+                Func<int, string, string, bool, FileTransferState> file = (id, name, status, before) => new FileTransferState
+                {
+                    Id = id,
+                    Name = name,
+                    Size = 4096,
+                    Modified = 1,
+                    Sha256 = sha,
+                    RelativePath = name,
+                    Status = status,
+                    Percent = status == "已暂停" ? 30 : 0,
+                    SavedBefore = before
+                };
+                // 未打开会话：暂停中的重新接收遇到撤销通知，只恢复删除态。
+                var closed = new ChatRecord
+                {
+                    PeerId = peer.Id,
+                    Packet = 201,
+                    Sender = peer.Nickname,
+                    Text = "[文件] 重收.bin",
+                    Time = DateTime.Now,
+                    State = "已保存",
+                    HasAttachments = true,
+                    Transfers = new[]
+                    {
+                        file(0, "重收.bin", "已暂停", true),
+                        file(1, "早已删除.bin", "本机文件已删除", false)
+                    }
+                };
+                var mixed = new ChatRecord
+                {
+                    PeerId = peer.Id,
+                    Packet = 202,
+                    Sender = peer.Nickname,
+                    Text = "[文件] 混合",
+                    Time = DateTime.Now,
+                    State = "已接收 1 / 2",
+                    HasAttachments = true,
+                    Transfers = new[]
+                    {
+                        file(0, "重收2.bin", "已暂停", true),
+                        file(1, "未接收.bin", "已暂停", false)
+                    }
+                };
+                var opened = new ChatRecord
+                {
+                    PeerId = peer.Id,
+                    Packet = 203,
+                    Sender = peer.Nickname,
+                    Text = "[文件] 会话内重收.bin",
+                    Time = DateTime.Now,
+                    State = "已保存",
+                    HasAttachments = true,
+                    Transfers = new[]
+                    {
+                        file(0, "会话内重收.bin", "本机文件已删除", false)
+                    }
+                };
+                foreach (ChatRecord record in new[]
+                {
+                    closed,
+                    mixed,
+                    opened
+                }
+
+                )
+                {
+                    store.Append(record);
+                    main.TrackTransfer(record);
+                }
+
+                var attachment = new Attachment
+                {
+                    Id = 0,
+                    Name = "重收.bin",
+                    Size = 4096,
+                    Modified = 1,
+                    Sha256 = sha,
+                    RelativePath = "重收.bin"
+                };
+                string partial = LanService.PartialPath(peer, 201, attachment, SendBatch.Destination(settings.ReceiveFolder, attachment));
+                File.WriteAllBytes(partial, new byte[64]);
+                main.Show();
+                main.CancelIncomingOffer(peer, closed, true);
+                Check(closed.Transfers.All(item => item.Status == "本机文件已删除" && item.Percent == 0) &&
+                    closed.State == "已保存" && !File.Exists(partial), "失效邀请把已接收历史改成对方取消或残留断点");
+                Check(Field<Label>(main, "status").Text.Contains("原邀请已失效"), "失效邀请缺少准确提示：" + Field<Label>(main, "status").Text);
+                ChatRecord saved = new LocalStore(store.Root).History(peer.Id, 10).Single(record => record.Packet == 201);
+                Check(saved.Transfers[0].Status == "本机文件已删除" && saved.Transfers[0].SavedBefore && saved.State == "已保存", "恢复的删除态或标记未持久化");
+                main.CancelIncomingOffer(peer, mixed, true);
+                Check(mixed.Transfers[0].Status == "本机文件已删除" && mixed.Transfers[1].Status == "对方已取消发送" &&
+                    mixed.State == "已接收 1 / 2 · 本机已删除 1 · 对方已取消发送 1" &&
+                    Field<Label>(main, "status").Text.Contains("对方已取消发送"), "混合批次的取消摘要与逐项状态不一致");
+                // 会话内点「重新接收」后对方撤销：先记下曾保存，再恢复删除态。
+                main.OpenChat(peer);
+                ChatForm chat = main.ActiveChat;
+                chat.QueueTask(opened, 0);
+                Check(opened.Transfers[0].SavedBefore && opened.Transfers[0].Status != "本机文件已删除", "重新接收未登记曾保存标记");
+                chat.OfferCanceled(203);
+                PumpFor(400);
+                Check(opened.Transfers[0].Status == "本机文件已删除" && opened.State == "已保存" && Field<Label>(chat,
+                    "fileStatus").Text.Contains("原邀请已失效"), "会话内重新接收失效后状态错误：" + opened.Transfers[0].Status + " / " + opened.State);
+                Check(new LocalStore(store.Root).History(peer.Id, 10).Single(record =>
+                    record.Packet == 203).Transfers[0].Status == "本机文件已删除", "会话内恢复未落盘");
+                main.ExitApplication();
+            }
+        }
+    }
+}

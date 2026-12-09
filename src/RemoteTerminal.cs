@@ -107,6 +107,8 @@ namespace FeiqLight
         [return: MarshalAs(UnmanagedType.Bool)]
         private static extern bool Process32Next(IntPtr snapshot, ref ProcessEntry32 entry);
 
+        internal enum LifecycleState { Idle, Running, Exited, Disposed }
+
         private readonly object gate = new object();
         private readonly StringBuilder buffer = new StringBuilder();
         private readonly Func<bool> checkDesktop;
@@ -119,9 +121,11 @@ namespace FeiqLight
         private DateTime processStartUtc;
         private long bufferStart;
         private long totalChars;
-        private bool running;
+        private LifecycleState state = LifecycleState.Idle;
         private int? exitCode;
-        private bool disposed;
+
+        private bool IsRunning { get { return state == LifecycleState.Running; } }
+        private bool IsDisposed { get { return state == LifecycleState.Disposed; } }
 
         internal RemoteTerminal(Func<bool> checkDesktop = null)
         {
@@ -136,9 +140,9 @@ namespace FeiqLight
             {
                 lock (gate)
                 {
-                    if (disposed) throw new ObjectDisposedException("RemoteTerminal");
+                    if (IsDisposed) throw new ObjectDisposedException("RemoteTerminal");
                     if (authorized != null && !authorized()) throw new ToolsHttp.HttpError(401, "控制已停止");
-                    if (ownerToken != sessionToken || !running) cleanup = DetachLocked();
+                    if (ownerToken != sessionToken || !IsRunning) cleanup = DetachLocked();
                     if (process == null) StartLocked(sessionToken);
                     return SnapshotLocked(0, 0);
                 }
@@ -154,7 +158,7 @@ namespace FeiqLight
             {
                 lock (gate)
                 {
-                    if (disposed) throw new ObjectDisposedException("RemoteTerminal");
+                    if (IsDisposed) throw new ObjectDisposedException("RemoteTerminal");
                     if (authorized != null && !authorized()) throw new ToolsHttp.HttpError(401, "控制已停止");
                     cleanup = DetachLocked();
                     StartLocked(sessionToken);
@@ -174,14 +178,14 @@ namespace FeiqLight
                 if (stillValid != null && !stillValid()) throw new ToolsHttp.HttpError(401, "控制已停止");
                 lock (gate)
                 {
-                    if (disposed) throw new ToolsHttp.HttpError(401, "控制已停止");
+                    if (IsDisposed) throw new ToolsHttp.HttpError(401, "控制已停止");
                     if (ownerToken != sessionToken || sessionId == 0)
                         return new
                         {
                             running = false, session = 0, shell = "cmd", offset = 0L,
                             reset = true, output = "", exitCode = (int?)null
                         };
-                    if (!running || sessionId != clientSession || since < bufferStart || since < totalChars)
+                    if (!IsRunning || sessionId != clientSession || since < bufferStart || since < totalChars)
                         return SnapshotLocked(since, clientSession);
                     long remainingTicks = deadline - Stopwatch.GetTimestamp();
                     if (remainingTicks <= 0) return SnapshotLocked(since, clientSession);
@@ -206,8 +210,8 @@ namespace FeiqLight
             int currentSession;
             lock (gate)
             {
-                if (disposed) throw new ObjectDisposedException("RemoteTerminal");
-                if (ownerToken != sessionToken || !running || inputWriter == null)
+                if (IsDisposed) throw new ObjectDisposedException("RemoteTerminal");
+                if (ownerToken != sessionToken || !IsRunning || inputWriter == null)
                     throw new ToolsHttp.HttpError(409, "终端未运行，请先开启或重启终端");
                 writer = inputWriter;
                 currentSession = sessionId;
@@ -226,7 +230,7 @@ namespace FeiqLight
             catch (ObjectDisposedException) { throw new ToolsHttp.HttpError(409, "终端已结束，请重新开启"); }
             lock (gate)
             {
-                return new { ok = true, session = currentSession, running = running };
+                return new { ok = true, session = currentSession, running = IsRunning };
             }
         }
 
@@ -239,8 +243,8 @@ namespace FeiqLight
             int currentSession;
             lock (gate)
             {
-                if (disposed) throw new ObjectDisposedException("RemoteTerminal");
-                if (ownerToken != sessionToken || !running || process == null)
+                if (IsDisposed) throw new ObjectDisposedException("RemoteTerminal");
+                if (ownerToken != sessionToken || !IsRunning || process == null)
                     throw new ToolsHttp.HttpError(409, "终端未运行");
                 rootPid = processId;
                 started = processStartUtc;
@@ -262,7 +266,7 @@ namespace FeiqLight
                 catch (IOException) { }
                 catch (ObjectDisposedException) { }
             }
-            lock (gate) { return new { ok = true, interrupted = killed, session = currentSession, running = running }; }
+            lock (gate) { return new { ok = true, interrupted = killed, session = currentSession, running = IsRunning }; }
         }
 
         internal object Clear(string sessionToken)
@@ -294,8 +298,8 @@ namespace FeiqLight
             CleanupHandle cleanup;
             lock (gate)
             {
-                if (disposed) return;
-                disposed = true;
+                if (IsDisposed) return;
+                state = LifecycleState.Disposed;
                 cleanup = DetachLocked();
             }
             if (cleanup != null) cleanup.Dispose();
@@ -387,7 +391,7 @@ namespace FeiqLight
             buffer.Clear();
             bufferStart = 0;
             totalChars = 0;
-            running = true;
+            state = LifecycleState.Running;
             exitCode = null;
             int currentSession = sessionId;
             StartReader(started.StandardOutput, currentSession, true, started);
@@ -461,8 +465,8 @@ namespace FeiqLight
             catch { }
             lock (gate)
             {
-                if (sessionId != currentSession) return;
-                running = false;
+                if (sessionId != currentSession || state != LifecycleState.Running) return;
+                state = LifecycleState.Exited;
                 exitCode = code;
                 Monitor.PulseAll(gate);
             }
@@ -480,7 +484,7 @@ namespace FeiqLight
             }
             return new
             {
-                running = running,
+                running = IsRunning,
                 session = sessionId,
                 shell = "cmd",
                 offset = totalChars,
@@ -535,7 +539,7 @@ namespace FeiqLight
             inputWriter = null;
             ownerToken = "";
             processId = 0;
-            running = false;
+            if (state != LifecycleState.Disposed) state = LifecycleState.Idle;
             exitCode = null;
             buffer.Clear();
             bufferStart = 0;

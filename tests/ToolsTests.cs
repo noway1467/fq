@@ -431,7 +431,11 @@ namespace FeiqLight.Tests
                 }
                 using(ToolsService restarted=new ToolsService(port,true,profile)) {
                     restarted.ConfirmRemoteDevice=address=>0;Assert(restarted.RestoreSettings()==null&&restarted.RemoteEnabled,"重启没有恢复远控");
-                    Assert(Reconnect(restarted,"remote",pair).Code==200,"重启后无法连接上次设备");restarted.StopRemote();restarted.ResumeRemote();Assert(!restarted.RemoteEnabled,"系统恢复绕过了用户手动停止");
+                    Assert(Reconnect(restarted, "remote", pair).Code == 200, "重启后无法连接上次设备");
+                    CheckStopPersistenceFailure(restarted, profile);
+                    restarted.StopRemote();
+                    restarted.ResumeRemote();
+                    Assert(!restarted.RemoteEnabled, "系统恢复绕过了用户手动停止");
                 }
             });
             run("本机确认勾选始终允许，真实控件返回设备信任选项", () => {

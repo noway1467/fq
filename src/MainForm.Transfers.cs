@@ -169,9 +169,11 @@ namespace FeiqLight
 
         private void OnIncomingCanceled(Peer peer, long packet, int? fileId)
         {
-            try { store.CommitIncomingCancellation(peer.Id, packet, fileId); }
-            catch (UnauthorizedAccessException error) { throw new IOException("无法保存附件取消记录。", error); }
-            Ui(() => FinishIncomingCancellation(peer, packet, fileId));
+            CommitPublish.Run(
+                () => store.CommitIncomingCancellation(peer.Id, packet, fileId),
+                () => Ui(() => FinishIncomingCancellation(peer, packet, fileId)),
+                null,
+                "无法保存附件取消记录。");
         }
 
         private void FinishIncomingCancellation(Peer peer, long packet, int? fileId)
@@ -194,13 +196,13 @@ namespace FeiqLight
 
         internal void DeleteIncomingPartials(Peer peer, ChatRecord record, int? fileId = null)
         {
-            if (record.Outgoing || record.PeerId != peer.Id) return;
+            if (record.Outgoing || record.PeerId != peer.Id || record.State == IncomingBatchState.Imported) return;
             foreach (FileTransferState state in record.Transfers ?? new FileTransferState[0])
             {
                 if (fileId.HasValue && state.Id != fileId.Value) continue;
                 if (!String.IsNullOrEmpty(state.LocalPath) ||
                     state.Status == "已保存" ||
-                    state.Status == "本机文件已删除")
+                    (state.Status == IncomingBatchState.Deleted && !state.SavedBefore))
                 {
                     continue;
                 }
@@ -217,25 +219,22 @@ namespace FeiqLight
             }
         }
 
-        internal void CancelIncomingOffer(Peer peer, ChatRecord record, bool cleanup, int? fileId = null)
+        internal string CancelIncomingOffer(Peer peer, ChatRecord record, bool cleanup, int? fileId = null, string cleanupFailure = null)
         {
-            FileTransferState[] transfers = (record.Transfers ?? new FileTransferState[0])
-                .Where(f => !fileId.HasValue || f.Id == fileId.Value)
-                .ToArray();
-            // 重新接收「本机文件已删除」的附件时邀请失效，只恢复删除态，不把已接收历史改写成对方取消。
-            bool expiredOnly = transfers.Any(f => String.IsNullOrEmpty(f.LocalPath) && f.SavedBefore) &&
-                !transfers.Any(f => String.IsNullOrEmpty(f.LocalPath) &&
-                    !f.SavedBefore &&
-                    f.Status != "本机文件已删除" &&
-                    f.Status != "已拒绝");
-            FileReceiveStatus(expiredOnly ? "原邀请已失效，请让对方重新发送。" : "对方已取消发送；未完成附件不再接收。");
             if (cleanup)
             {
                 try { DeleteIncomingPartials(peer, record, fileId); }
-                catch (Exception e) { FileReceiveStatus("对方已取消发送；断点清理未完成：" + e.Message); }
+                catch (IOException e) { cleanupFailure = e.Message; }
+                catch (UnauthorizedAccessException e) { cleanupFailure = e.Message; }
             }
-            if (record.CancelIncomingFiles(fileId)) TrySave(record);
+            bool expiredOnly;
+            bool changed = record.CancelIncomingFiles(fileId, out expiredOnly);
+            string notice = cleanupFailure != null ? "对方已取消发送；断点清理未完成：" + cleanupFailure
+                : expiredOnly ? "原邀请已失效，请让对方重新发送。" : "对方已取消发送；未完成附件不再接收。";
+            FileReceiveStatus(notice);
+            if (changed) TrySave(record);
             else TrackTransfer(record);
+            return notice;
         }
 
         private void OnTransfer(ChatRecord record, int id, int percent, string statusText, double bytesPerSecond)

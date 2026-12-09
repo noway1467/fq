@@ -10,9 +10,7 @@ import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.*;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -242,28 +240,7 @@ final class TransferCoordinator {
     }
 
     <T> void commitIncoming(long epoch, Supplier<T> persist, Consumer<T> afterCommit) {
-        CompletableFuture<Void> committed = new CompletableFuture<>();
-        boolean queued = service.queue(() -> {
-            T result;
-            try {
-                if (!service.currentConnection(epoch)) throw new IllegalStateException("消息所属连接已结束");
-                result = persist.get();
-            } catch (RuntimeException error) {
-                committed.completeExceptionally(error);
-                throw error;
-            }
-            committed.complete(null);
-            if (afterCommit != null) afterCommit.accept(result);
-        });
-        if (!queued) throw new IllegalStateException("消息接收服务已停止");
-        try {
-            committed.get();
-        } catch (InterruptedException error) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("消息保存被中断", error);
-        } catch (ExecutionException error) {
-            throw new IllegalStateException("消息保存未完成", error.getCause());
-        }
+        CommitPublish.commitBlocking(service, epoch, persist, afterCommit);
     }
 
     private boolean persistMessage(LanNode.Peer peer, LanNode.Message message, boolean update) {

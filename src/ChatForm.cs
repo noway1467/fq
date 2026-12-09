@@ -397,7 +397,8 @@ namespace FeiqLight
             return !record.Outgoing && (record.Transfers ?? new FileTransferState[0]).Any(file => {
                 if(fileId.HasValue&&file.Id!=fileId.Value)return false;
                 string status = history.EffectiveStatus(record, file);
-                return !new[] { "已保存", "本机文件已删除", "已拒绝", "对方已取消发送" }.Contains(status) && (String.IsNullOrEmpty(file.LocalPath) || main.IsLocalFileMissing(file.LocalPath));
+                return !IncomingBatchState.Ended(status) &&
+                    (String.IsNullOrEmpty(file.LocalPath) || main.IsLocalFileMissing(file.LocalPath));
             });
         }
         private bool rejectingFiles;
@@ -465,37 +466,6 @@ namespace FeiqLight
                 main.FileReceiveStatus("已取消接收并清理断点。");
             }
             finally{item.CancelRequested=false;}
-        }
-        internal async Task RejectTransfer(ChatRecord record,int? fileId=null)
-        {
-            if(record.Outgoing||record.PeerId!=peer.Id)return;
-            ReceivedFile[] pending=files.Items.Cast<ReceivedFile>().Where(f=>f.Packet==record.Packet&&(!fileId.HasValue||f.File.Id==fileId.Value)).ToArray();
-            record=main.CurrentTransferRecord(pending.Select(f=>f.Record).FirstOrDefault()??record);
-            foreach(ReceivedFile item in pending){item.Record=record;item.AutomaticPending=false;item.Rejected=true;}
-            EnsureChatContext();
-            Task[] finishedReceives=pending.Where(item=>item.Cancellation!=null).Select(item=>item.Finished.Task).ToArray();
-            foreach(ReceivedFile item in pending)if(item.Cancellation!=null){item.PauseRequested=false;item.Cancellation.Cancel();main.Receives.CancelWaiting(ReceiveCoordinator.Key(peer.Id,item.Packet,item.File.Id));}
-            await Task.WhenAll(finishedReceives);
-            if(IsDisposed)return;
-            bool hasSaved=record.GetLocalFiles().Length>0||(record.Transfers??new FileTransferState[0]).Any(f=>!String.IsNullOrEmpty(f.LocalPath)||f.Status=="已保存"||f.Status=="本机文件已删除"||f.SavedBefore);
-            Exception cleanupError=null;
-            foreach(FileTransferState state in record.Transfers??new FileTransferState[0])
-            {
-                if(fileId.HasValue&&state.Id!=fileId.Value)continue;
-                if(!String.IsNullOrEmpty(state.LocalPath)||state.Status=="已保存"||state.Status=="本机文件已删除")continue;
-                ReceivedFile item=pending.FirstOrDefault(f=>f.File.Id==state.Id)??new ReceivedFile{Packet=record.Packet,Record=record,File=new Attachment{Id=state.Id,Name=state.Name,Size=state.Size,Modified=state.Modified,Sha256=state.Sha256,RelativePath=state.RelativePath}};
-                try{DeletePartials(item);}catch(Exception error){if(cleanupError==null)cleanupError=error;}
-                // 重新接收途中拒绝：此前已保存过的附件回到删除态，不抹掉接收历史。
-                state.LocalPath=null;state.Percent=0;state.Status=state.SavedBefore?"本机文件已删除":"已拒绝";state.BytesPerSecond=0;state.Error=null;state.MarkCurrent();
-            }
-            foreach(ReceivedFile item in pending)RemoveReceived(item);
-            if(files.Items.Count>0&&files.SelectedIndex<0)files.SelectedIndex=0;
-            if(!hasSaved&&!fileId.HasValue)record.State="已拒绝";
-            main.TrySave(record);history.Delivery(record);fileStatus.Text="已拒绝";
-            main.FileReceiveStatus(fileId.HasValue?"已拒绝此文件，同批其他文件保留。":"已拒绝这批尚未保存的附件。");
-            try{network.RejectFiles(peer,record.Packet,fileId);}
-            catch(Exception error){main.FileReceiveStatus("已本地拒收并清理断点；拒绝通知未送达："+error.Message);}
-            if(cleanupError!=null)throw new IOException("已本地拒收；断点清理未完成："+cleanupError.Message,cleanupError);
         }
         internal void QueueTask(ChatRecord record, int fileId, bool autoRetry = false)
         {

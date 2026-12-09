@@ -9,6 +9,136 @@ namespace FeiqLight
 {
     internal sealed partial class ToolsService
     {
+        private enum RemoteLifecycle { Disabled, Ready, PendingConfirmation, Suspended, Closed }
+        private bool IsClosed { get { return remoteState == RemoteLifecycle.Closed; } }
+        private bool IsRemoteEnabled
+        {
+            get { return remoteState == RemoteLifecycle.Ready || remoteState == RemoteLifecycle.PendingConfirmation; }
+        }
+        private bool IsRemotePending { get { return remoteState == RemoteLifecycle.PendingConfirmation; } }
+
+        private void OnTrustRevoked(string fingerprint)
+        {
+            lock (gate)
+            {
+                bool remote = sessions.Any(session => session.Mode == "remote" && session.Fingerprint == fingerprint);
+                CancelArchives(archive => archive.Session.Fingerprint == fingerprint);
+                sessions.RemoveAll(session => session.Fingerprint == fingerprint);
+                // 只撤销该证书正在等待确认的登录，不改变其他设备的登录代次。
+                if (IsRemotePending && pendingRemoteFingerprint == fingerprint)
+                {
+                    remoteEpoch++;
+                    remoteState = RemoteLifecycle.Ready;
+                    pendingRemoteFingerprint = null;
+                }
+                Monitor.PulseAll(gate);
+                if (remote && ReleaseInput != null) ReleaseInput();
+                if (terminalSession != null && terminalSession.Fingerprint == fingerprint)
+                {
+                    RetireTerminal(terminalSession);
+                }
+                pairings.ForgetFingerprint(fingerprint);
+            }
+        }
+
+        internal void NetworkReset()
+        {
+            lock (gate)
+            {
+                long now = clock.ElapsedMilliseconds;
+                CancelArchives(archive => true);
+                sessions.Clear();
+                Monitor.PulseAll(gate);
+                remoteEpoch++;
+                shareEpoch++;
+                if (IsRemotePending) remoteState = RemoteLifecycle.Ready;
+                pendingRemoteFingerprint = null;
+                if (folders.Length > 0 && now < shareUntil && shareCode.Length == 6)
+                {
+                    shareCode = ConnectionCode();
+                    shareUntil = now + 600000;
+                }
+                if (IsRemoteEnabled && now < remoteUntil && remoteCode.Length == 6)
+                {
+                    remoteCode = ConnectionCode();
+                    remoteUntil = now + 600000;
+                }
+                http.DisconnectClients();
+                if (ReleaseInput != null) ReleaseInput();
+                RetireTerminal(terminalSession);
+            }
+        }
+
+        internal void AllowRemote() { StartRemote(true); }
+
+        private void StartRemote(bool save)
+        {
+            lock (gate)
+            {
+                if (IsClosed) throw new ObjectDisposedException("ToolsService");
+                if (save) preferences.SaveFolders(preferences.Value.Folders, preferences.Value.ShareEnabled, true);
+                EndRemote();
+                remoteState = RemoteLifecycle.Ready;
+                remoteCode = ConnectionCode();
+                remoteUntil = clock.ElapsedMilliseconds + 600000;
+            }
+        }
+
+        internal void StopRemote()
+        {
+            lock (gate)
+            {
+                EndRemote();
+                preferences.SaveFolders(preferences.Value.Folders, preferences.Value.ShareEnabled, false);
+            }
+        }
+
+        // 锁屏、注销和显示器切换只结束当前会话，不能把用户保存的开机恢复意愿改成关闭。
+        internal void SuspendRemote()
+        {
+            lock (gate)
+            {
+                if (!IsRemoteEnabled) return;
+                EndRemote();
+                remoteState = RemoteLifecycle.Suspended;
+            }
+        }
+
+        internal void ResumeRemote()
+        {
+            lock (gate)
+            {
+                if (remoteState == RemoteLifecycle.Suspended && preferences.Value.RemoteEnabled) StartRemote(false);
+            }
+        }
+
+        private void EndRemote()
+        {
+            remoteEpoch++;
+            if (!IsClosed) remoteState = RemoteLifecycle.Disabled;
+            pendingRemoteFingerprint = null;
+            remoteCode = "";
+            remoteUntil = 0;
+            sessions.RemoveAll(s => s.Mode == "remote");
+            http.DisconnectRemoteClients();
+            Monitor.PulseAll(gate);
+            if (ReleaseInput != null) ReleaseInput();
+            RetireTerminal(terminalSession);
+        }
+
+        // 应用退出或覆盖更新只结束会话；只有用户主动停止才修改保存的开关。
+        public void Dispose()
+        {
+            if (security != null) security.TrustRevoked -= OnTrustRevoked;
+            lock (gate)
+            {
+                if (IsClosed) return;
+                remoteState = RemoteLifecycle.Closed;
+                EndRemote();
+                EndSharing();
+            }
+            http.Dispose();
+        }
         // Login 持有 gate。颁发新令牌后，旧页面迟到的注销不能结束本次重连。
         private void OpenShareSession(ToolsHttp.Request request, ToolsHttp.Response response, string remembered, string scope)
         {
@@ -111,11 +241,11 @@ namespace FeiqLight
                 lock (gate)
                 {
                     string sharePair = Cookie(request, PairCookie("share")), remotePair = Cookie(request, PairCookie("remote"));
-                    bool sharePaired = !closed && folders.Length > 0 && pairings.Contains(sharePair, request.PairScope(Scope("share")));
-                    bool remotePaired = !closed && remoteEnabled && pairings.Contains(remotePair, request.PairScope(Scope("remote")));
+                    bool sharePaired = !IsClosed && folders.Length > 0 && pairings.Contains(sharePair, request.PairScope(Scope("share")));
+                    bool remotePaired = !IsClosed && IsRemoteEnabled && pairings.Contains(remotePair, request.PairScope(Scope("remote")));
                     response.Json(new
                     {
-                        remote = remoteEnabled, share = folders.Length > 0, paired = sharePaired,
+                        remote = IsRemoteEnabled, share = folders.Length > 0, paired = sharePaired,
                         remotePaired = remotePaired,
                         trusted = remotePaired && pairings.AlwaysAllows(remotePair, request.PairScope(Scope("remote"))),
                         platform = "windows", listPaging = true, directoryArchive = true, entryCheck = true,

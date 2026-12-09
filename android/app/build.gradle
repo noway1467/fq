@@ -8,7 +8,7 @@ android {
         applicationId 'org.feiqlight.android'
         minSdk 26
         targetSdk 36
-        versionCode 123
+        versionCode 124
         versionName '0.9.13'
         if (project.hasProperty('feiqOfflineChatTest')) {
             testInstrumentationRunner 'org.feiqlight.android.OfflineChatInstrumentation'
@@ -42,6 +42,7 @@ android {
     testOptions {
         unitTests.includeAndroidResources = true
         unitTests.all {
+            inputs.file(file('../../tests/incoming-batch-vectors.json'))
             // Robolectric 注册的 Conscrypt 会影响后续纯 JVM TLS；按测试类隔离密码库状态。
             forkEvery = 1
             systemProperty 'java.io.tmpdir', System.getProperty('java.io.tmpdir', file('../../build/tmp').absolutePath)

@@ -91,7 +91,7 @@ namespace FeiqLight
         private string shareCode = "", remoteCode = "";
         private long shareUntil, remoteUntil, attemptsSince;
         private int attempts, remoteEpoch, shareEpoch, shareRevision;
-        private bool closed, remoteEnabled, remotePending;
+        private RemoteLifecycle remoteState = RemoteLifecycle.Disabled;
         private string pendingRemoteFingerprint;
         internal Func<string, bool> ConfirmRemote;
         internal Func<string, int> ConfirmRemoteDevice;
@@ -124,41 +124,12 @@ namespace FeiqLight
             ThreadPool.QueueUserWorkItem(delegate { lock (terminalActions) terminal.Close(session.Token); });
         }
         internal string RemoteAddress { get { lock (gate) { Session session = sessions.FirstOrDefault(s => s.Mode == "remote" && Valid(s)); return session == null ? "" : session.Address; } } }
-        internal bool RemoteEnabled { get { lock (gate) return remoteEnabled; } }
+        internal bool RemoteEnabled { get { lock (gate) return IsRemoteEnabled; } }
         internal bool RemoteClipboardRead { get { lock (gate) return preferences.Value.RemoteClipboardRead; } }
         internal void SetRemoteClipboardRead(bool enabled) { lock (gate) preferences.SaveRemoteClipboardRead(enabled); }
         internal string SavedFolder { get { lock (gate) return preferences.Value.Folder; } }
         internal string[] SavedFolders { get { lock (gate) return preferences.Value.Folders.ToArray(); } }
         internal ToolsService(int port, bool loopback, string root = null,SecureIdentity security=null) { this.security=security;pairings = new ToolsPairings(root); preferences = new ToolsPreferences(root); http = new ToolsHttp(port, loopback, Handle,security);if(security!=null)security.TrustRevoked+=OnTrustRevoked; }
-        private void OnTrustRevoked(string fingerprint)
-        {
-            lock(gate)
-            {
-                bool remote=sessions.Any(session=>session.Mode=="remote"&&session.Fingerprint==fingerprint);
-                CancelArchives(archive=>archive.Session.Fingerprint==fingerprint);
-                sessions.RemoveAll(session=>session.Fingerprint==fingerprint);
-                // 只撤销该证书正在等待确认的登录，不改变其他设备的登录代次。
-                if(remotePending&&pendingRemoteFingerprint==fingerprint){remoteEpoch++;remotePending=false;pendingRemoteFingerprint=null;}
-                Monitor.PulseAll(gate);
-                if(remote&&ReleaseInput!=null)ReleaseInput();
-                if (terminalSession != null && terminalSession.Fingerprint == fingerprint) RetireTerminal(terminalSession);
-                pairings.ForgetFingerprint(fingerprint);
-            }
-        }
-        internal void NetworkReset()
-        {
-            lock(gate)
-            {
-                long now=clock.ElapsedMilliseconds;
-                CancelArchives(archive=>true);sessions.Clear();Monitor.PulseAll(gate);
-                remoteEpoch++;shareEpoch++;remotePending=false;pendingRemoteFingerprint=null;
-                if(folders.Length>0 && now<shareUntil && shareCode.Length==6){shareCode=ConnectionCode();shareUntil=now+600000;}
-                if(remoteEnabled && now<remoteUntil && remoteCode.Length==6){remoteCode=ConnectionCode();remoteUntil=now+600000;}
-                http.DisconnectClients();
-                if (ReleaseInput != null) ReleaseInput();
-                RetireTerminal(terminalSession);
-            }
-        }
         internal string RestoreSettings()
         {
             lock (gate)
@@ -216,7 +187,7 @@ namespace FeiqLight
             foreach (string path in full) { CheckNoLinks(path); if (!Directory.Exists(path)) throw new IOException("共享文件夹不存在：" + path); }
             lock (gate)
             {
-                if (closed) throw new ObjectDisposedException("ToolsService");
+                if (IsClosed) throw new ObjectDisposedException("ToolsService");
                 bool starting=folders.Length==0;
                 ToolsPreferences.State previous=preferences.Value;
                 bool write=save && (!previous.ShareEnabled || !full.SequenceEqual(previous.Folders,StringComparer.OrdinalIgnoreCase));
@@ -238,29 +209,6 @@ namespace FeiqLight
         }
         internal void StopSharing() { lock (gate) { EndSharing(); preferences.SaveFolders(preferences.Value.Folders, false, preferences.Value.RemoteEnabled); } }
         private void EndSharing() { shareEpoch++; folders = new string[0]; shareCode = ""; shareUntil = 0; CancelArchives(archive=>true); entries.Clear(); entryIds.Clear(); entryOrder.Clear(); entryNodes.Clear(); sessions.RemoveAll(s => s.Mode == "share"); }
-        internal void AllowRemote() { StartRemote(true); }
-        private void StartRemote(bool save)
-        {
-            lock (gate) { if (closed) throw new ObjectDisposedException("ToolsService"); if (save) preferences.SaveFolders(preferences.Value.Folders, preferences.Value.ShareEnabled, true); EndRemote(); remoteEnabled = true; remoteCode = ConnectionCode(); remoteUntil = clock.ElapsedMilliseconds + 600000; }
-        }
-        internal void StopRemote() { lock (gate) { EndRemote(); preferences.SaveFolders(preferences.Value.Folders, preferences.Value.ShareEnabled, false); } }
-        // 锁屏、注销和显示器切换只结束当前会话，不能把用户保存的开机恢复意愿改成关闭。
-        internal void SuspendRemote() { lock (gate) EndRemote(); }
-        internal void ResumeRemote() { lock (gate) { if (!closed && preferences.Value.RemoteEnabled && !remoteEnabled) StartRemote(false); } }
-        private void EndRemote()
-        {
-            remoteEpoch++;
-            remoteEnabled = false;
-            remotePending = false;
-            pendingRemoteFingerprint = null;
-            remoteCode = "";
-            remoteUntil = 0;
-            sessions.RemoveAll(s => s.Mode == "remote");
-            http.DisconnectRemoteClients();
-            Monitor.PulseAll(gate);
-            if (ReleaseInput != null) ReleaseInput();
-            RetireTerminal(terminalSession);
-        }
         internal void ForgetPairings() { lock (gate) { pairings.Clear(); shareEpoch++; StopRemote(); CancelArchives(archive=>true); sessions.Clear(); } }
         private string Scope(string mode) { return mode == "remote" ? "remote" : ShareScope(folders); }
         private static string ShareScope(string[] folders)
@@ -275,7 +223,11 @@ namespace FeiqLight
             string item = request.Header("Cookie").Split(';').Select(s => s.Trim()).FirstOrDefault(s => s.StartsWith(name + "=", StringComparison.Ordinal));
             return item == null ? "" : item.Substring(name.Length + 1);
         }
-        private bool Valid(Session session) { return !closed && sessions.Contains(session) && clock.ElapsedMilliseconds - session.Last < (session.Mode == "remote" ? 30000 : 1800000); }
+        private bool Valid(Session session)
+        {
+            long lifetime = session.Mode == "remote" ? 30000 : 1800000;
+            return !IsClosed && sessions.Contains(session) && clock.ElapsedMilliseconds - session.Last < lifetime;
+        }
         private Session Authorize(ToolsHttp.Request request, string mode)
         {
             string cookie = request.Header("Cookie").Split(';').Select(s => s.Trim()).FirstOrDefault(s => s.StartsWith("fq_" + mode + "=", StringComparison.Ordinal));
@@ -325,7 +277,7 @@ namespace FeiqLight
                 if (!pairedReconnect && ++attempts > 8)
                     throw new ToolsHttp.HttpError(429, "尝试过多，请一分钟后重试");
                 trusted = reconnect && pairings.AlwaysAllows(remembered, scope);
-                if (closed || (mode == "share" ? folders.Length == 0 : !remoteEnabled))
+                if (IsClosed || (mode == "share" ? folders.Length == 0 : !IsRemoteEnabled))
                     throw new ToolsHttp.HttpError(403, "对方尚未开启此功能");
                 if (reconnect && !pairedReconnect)
                     throw new ToolsHttp.HttpError(401, "没有可用的上次连接，请输入连接码");
@@ -339,10 +291,10 @@ namespace FeiqLight
                 }
                 // 远控码只接受一个请求，确认期间其他请求不能借同一码排队。
                 if (sessions.Count(s => s.Mode != "remote") >= 8) throw new ToolsHttp.HttpError(409, "连接人数已满");
-                if (remotePending || sessions.Any(s => s.Mode == "remote" &&
+                if (IsRemotePending || sessions.Any(s => s.Mode == "remote" &&
                     (!reconnect || s.Pairing != remembered || s.Fingerprint != request.Fingerprint)))
                     throw new ToolsHttp.HttpError(409, "已有设备正在控制或等待确认");
-                remotePending = true;
+                remoteState = RemoteLifecycle.PendingConfirmation;
                 pendingRemoteFingerprint = request.Fingerprint;
                 if (!reconnect)
                 {
@@ -359,7 +311,7 @@ namespace FeiqLight
                 if (approval == 0) throw new ToolsHttp.HttpError(403, "Windows 未同意本次控制");
                 lock (gate)
                 {
-                    if (closed || remoteEpoch != epoch) throw new ToolsHttp.HttpError(403, "共享或控制已关闭");
+                    if (IsClosed || remoteEpoch != epoch) throw new ToolsHttp.HttpError(403, "共享或控制已关闭");
                     if (security != null && !security.IsTrustedFingerprint(request.Fingerprint))
                         throw new ToolsHttp.HttpError(403, "设备信任已撤销");
                     if (sessions.Count(s => s.Mode != "remote") >= 8) throw new ToolsHttp.HttpError(409, "连接人数已满");
@@ -378,7 +330,7 @@ namespace FeiqLight
             {
                 lock (gate) if (remoteEpoch == epoch)
                 {
-                    remotePending = false;
+                    if (IsRemotePending) remoteState = RemoteLifecycle.Ready;
                     pendingRemoteFingerprint = null;
                 }
             }
@@ -794,7 +746,5 @@ namespace FeiqLight
                 default: return "application/octet-stream";
             }
         }
-        // 应用退出或覆盖更新只结束会话；只有用户主动停止才修改保存的开关。
-        public void Dispose() { if(security!=null)security.TrustRevoked-=OnTrustRevoked;lock (gate) { if (closed) return; closed = true; EndRemote(); EndSharing(); } http.Dispose(); }
     }
 }

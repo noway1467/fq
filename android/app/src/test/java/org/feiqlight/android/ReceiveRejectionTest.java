@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import org.feiqlight.android.core.LanNode;
@@ -245,6 +246,11 @@ public class ReceiveRejectionTest {
             assertTrue(started.await(2, TimeUnit.SECONDS));
             service.store.getWritableDatabase().execSQL("CREATE TRIGGER deny_last BEFORE INSERT ON transfer_states "
                     + "WHEN NEW.task LIKE '%/1/false' BEGIN SELECT RAISE(ABORT,'第二项写入失败'); END");
+            service.reject(peer, message.number);
+            settle(service);
+            assertFalse("本地拒收写失败提前停止了接收", active.rejected || active.task.isCancelled());
+            assertFalse("本地拒收写失败移除了排队项", service.waiting.isEmpty());
+            assertArrayEquals(new byte[]{4, 2}, Files.readAllBytes(part.toPath()));
             assertThrows(IllegalStateException.class, () -> service.receives.offerCanceled(peer, message.number));
             settle(service);
             assertFalse(active.offerCanceled);
@@ -423,9 +429,65 @@ public class ReceiveRejectionTest {
             assertEquals(2, mixed.files.size());
             assertEquals("已接收 0 / 2 · 已拒绝 1 · 对方已取消发送 1", mixed.state);
             assertEquals("对方已取消发送", service.store.transfer(canceledKey).state);
+
         } finally {
             release.countDown();
             controller.destroy();
         }
+    }
+
+    @Test public void deletingStoredFileRequiresDatabaseWriteAndReleasesReservationForRetry() throws Exception {
+        ServiceController<ChatService> controller = Robolectric.buildService(ChatService.class).create();
+        ChatService service = controller.get();
+        try {
+            settle(service);
+            LanNode.Peer peer = new LanNode.Peer(LanNode.endpoint("127.0.0.1:31234"), "delete", "test", "发送方", "");
+            LanNode.Message message = interrupted(service, peer, 941);
+            Protocol.Attachment file = message.files.get(0);
+            File target = service.receivedFile(peer, message.number, file);
+            String key = ChatService.fileKey(peer.id(), message.number, file.id, false);
+            var db = service.store.getWritableDatabase();
+            db.execSQL("CREATE TRIGGER fail_delete BEFORE INSERT ON transfer_states WHEN NEW.state='本机文件已删除' "
+                    + "BEGIN SELECT RAISE(ABORT, '模拟删除记录写失败'); END");
+            service.deleteReceivedFile(peer, message.number, file);
+            settle(service);
+            assertArrayEquals(new byte[]{1, 2, 3}, Files.readAllBytes(target.toPath()));
+            assertFalse(service.receivedFileOperations.contains(target));
+            assertEquals("已保存", service.progress(peer.id(), message.number, file.id, false).state);
+            assertEquals("已保存", service.store.transfer(key).state);
+            db.execSQL("DROP TRIGGER fail_delete");
+            service.deleteReceivedFile(peer, message.number, file);
+            settle(service);
+            assertFalse(target.exists());
+            assertEquals("本机文件已删除", service.store.transfer(key).state);
+        } finally { controller.destroy(); }
+    }
+
+    @Test public void commitPublishesOnlyToItsConnectionAndReturnsFatalCommitFailure() throws Exception {
+        ServiceController<ChatService> controller = Robolectric.buildService(ChatService.class).create();
+        ChatService service = controller.get();
+        try {
+            settle(service);
+            long epoch = service.receiveEpoch();
+            AssertionError fatal = new AssertionError("模拟持久化线程错误");
+            var caller = java.util.concurrent.CompletableFuture.runAsync(() -> CommitPublish.commitBlocking(service, epoch, () -> {
+                throw fatal;
+            }, null));
+            try {
+                caller.get(3, TimeUnit.SECONDS);
+                fail("提交错误没有返回到调用线程");
+            } catch (java.util.concurrent.ExecutionException failure) {
+                assertSame(fatal, failure.getCause());
+            }
+            AtomicBoolean published = new AtomicBoolean();
+            AtomicBoolean cleaned = new AtomicBoolean();
+            CountDownLatch wrote = new CountDownLatch(1);
+            CommitPublish.commitAsync(service, wrote::countDown, () -> published.set(true), () -> cleaned.set(true));
+            assertTrue(wrote.await(3, TimeUnit.SECONDS));
+            service.connectionEpoch++;
+            settle(service);
+            assertFalse("切网后旧提交发布到了新连接", published.get());
+            assertTrue("切网后没有释放占用", cleaned.get());
+        } finally { controller.destroy(); }
     }
 }

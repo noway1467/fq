@@ -60,4 +60,43 @@ internal static partial class SendPreparationRecoveryTests
         Check(cold.FindReplyTarget(text.PeerId, 1, false).Text == text.Text, "纯文本引用依赖附件取消登记");
         Check(cold.History(text.PeerId, 5).Count == 1, "纯文本会话读取依赖附件取消登记");
     }
+
+    private static void IncomingBatchVectors()
+    {
+        FeiqLight.Tests.IncomingBatchVectorTests.RunAll();
+        bool published = false;
+        bool failedNotified = false;
+        bool caught = false;
+        try
+        {
+            CommitPublish.Run(
+                () => { throw new IOException("模拟提交失败"); },
+                () => { published = true; },
+                _ => { failedNotified = true; },
+                "提交失败");
+        }
+        catch (IOException) { caught = true; }
+        Check(caught && failedNotified && !published, "CommitPublish 写失败后仍执行了发布回调");
+        var unexpected = new InvalidOperationException("模拟提交编程错误");
+        var dispatchFailure = new IOException("模拟发布异常");
+        foreach (bool failInCommit in new[] { true, false })
+        {
+            Exception propagated = null;
+            try
+            {
+                System.Threading.Tasks.Task.Run(() => CommitPublish.RunAsync(
+                    () =>
+                    {
+                        if (failInCommit) throw unexpected;
+                        return true;
+                    },
+                    _ => { throw dispatchFailure; },
+                    _ => { throw new Exception("错误地报告为写盘失败"); },
+                    action => action())).GetAwaiter().GetResult();
+            }
+            catch (Exception error) { propagated = error; }
+            Check(Object.ReferenceEquals(propagated, failInCommit ? (Exception)unexpected : dispatchFailure),
+                "异步提交或发布的原始异常丢失");
+        }
+    }
 }

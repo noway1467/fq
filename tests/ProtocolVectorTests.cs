@@ -182,6 +182,8 @@ namespace FeiqLight.Tests
                 Console.WriteLine("PASS protocol "+group+" "+tests.Length);
             }
             Console.WriteLine("PASS 共用协议向量 "+count+" 项 + 常量核对");
+            IncomingBatchVectorTests.RunAll();
+            Console.WriteLine("PASS 共用入站批次状态向量核对");
         }
         public static int Main() { try { RunAll();return 0; }catch(Exception e){Console.Error.WriteLine(e);return 1;} }
     }

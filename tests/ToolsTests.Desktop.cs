@@ -16,6 +16,20 @@ namespace FeiqLight.Tests
 {
     internal static partial class ToolsTests
     {
+        private static void CheckStopPersistenceFailure(ToolsService service, string profile)
+        {
+            bool failed = false;
+            using (File.OpenRead(Path.Combine(profile, "tools-settings.json")))
+            {
+                try { service.StopRemote(); }
+                catch (IOException) { failed = true; }
+            }
+            Assert(failed && !service.RemoteEnabled, "设置写失败时应结束远控并报告保存错误");
+            service.SuspendRemote();
+            service.ResumeRemote();
+            Assert(!service.RemoteEnabled, "设置写失败后锁屏、解锁重新开启了手动停止的远控");
+        }
+
         private static void ExpiredRemoteRetiresTerminal(string root)
         {
             using (var terminal = new RemoteTerminal(() => true))
@@ -96,6 +110,15 @@ namespace FeiqLight.Tests
                     Assert(!closing.Wait(100), "并发写入尚未结束就释放了写端");
                 }
                 Assert(closing.Wait(2000), "写端释放后终端仍未关闭");
+                terminal.Dispose();
+                bool disposedRejected = false;
+                try { terminal.Open(owner); }
+                catch (ObjectDisposedException) { disposedRejected = true; }
+                Assert(disposedRejected, "Disposed 终态后仍允许开启终端");
+                bool readRejected = false;
+                try { terminal.Read(owner, 0, 0, 10, () => true); }
+                catch (ToolsHttp.HttpError e) { readRejected = e.Code == 401; }
+                Assert(readRejected, "Disposed 终态后轮询未返回 401");
             }
         }
 

@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
 namespace FeiqLight
@@ -47,26 +48,56 @@ namespace FeiqLight
 
         internal bool CancelIncomingFiles(int? fileId)
         {
-            if (Outgoing || State == "已导入记录" || Transfers == null) return false;
-            bool changed = false;
-            foreach (FileTransferState file in Transfers)
+            bool expired;
+            return ApplyIncomingBatchAction(IncomingBatchState.Canceled, fileId, out expired);
+        }
+
+        internal bool CancelIncomingFiles(int? fileId, out bool expiredNotice)
+        {
+            return ApplyIncomingBatchAction(IncomingBatchState.Canceled, fileId, out expiredNotice);
+        }
+
+        internal bool RejectIncomingFiles(int? fileId)
+        {
+            bool expired;
+            return ApplyIncomingBatchAction(IncomingBatchState.Refused, fileId, out expired);
+        }
+
+        private bool ApplyIncomingBatchAction(string actionState, int? fileId, out bool expiredNotice)
+        {
+            expiredNotice = false;
+            if (Outgoing || State == IncomingBatchState.Imported || Transfers == null || Transfers.Length == 0)
             {
-                if (fileId.HasValue && file.Id != fileId.Value) continue;
-                if (!String.IsNullOrEmpty(file.LocalPath) || file.Status == "已保存" || file.Status == "本机文件已删除" ||
-                    file.Status == "已拒绝" || file.Status == "对方已取消发送") continue;
-                file.Percent = 0;
+                return false;
+            }
+            var files = Transfers.GroupBy(file => file.Id).Select(group => group.First()).ToArray();
+            var inputs = files.Select(file => new IncomingBatchState.ItemInput(
+                file.Id,
+                file.Status,
+                !String.IsNullOrEmpty(file.LocalPath),
+                file.SavedBefore && String.IsNullOrEmpty(file.LocalPath),
+                false,
+                false)).ToArray();
+            IncomingBatchState.BatchOutcome batch = IncomingBatchState.Apply(State, actionState, fileId, inputs);
+            expiredNotice = batch.ExpiredNotice;
+            bool changed = false;
+            for (int i = 0; i < files.Length; i++)
+            {
+                FileTransferState file = files[i];
+                IncomingBatchState.ItemOutcome outcome = batch.Items[i];
+                if (!outcome.ShouldWrite || !outcome.Changed) continue;
+                if (outcome.NextState != IncomingBatchState.Saved) file.LocalPath = null;
+                file.Percent = outcome.NextState == IncomingBatchState.Saved ? 100 : 0;
                 file.BytesPerSecond = 0;
                 file.Error = null;
-                file.Status = file.SavedBefore ? "本机文件已删除" : "对方已取消发送";
+                file.Status = outcome.NextState;
                 file.MarkCurrent();
                 changed = true;
             }
-            if (Transfers.Any(file => file.Status == "对方已取消发送"))
+            if (State != batch.SummaryState)
             {
-                string next = Transfers.All(file => file.Status == "对方已取消发送")
-                    ? "对方已取消发送" : ReceivedBatchStatus(Transfers);
-                if (State != next) changed = true;
-                State = next;
+                State = batch.SummaryState;
+                changed = true;
             }
             return changed;
         }
@@ -74,16 +105,12 @@ namespace FeiqLight
         internal static string ReceivedBatchStatus(FileTransferState[] transfers)
         {
             var files = transfers.GroupBy(file => file.Id).Select(group => group.First()).ToArray();
-            int saved = files.Count(file => file.Status == "已保存" && !String.IsNullOrEmpty(file.LocalPath));
-            int deleted = files.Count(file => file.Status == "本机文件已删除"
-                || file.SavedBefore && String.IsNullOrEmpty(file.LocalPath));
-            int refused = files.Count(file => file.Status == "已拒绝");
-            int canceled = files.Count(file => file.Status == "对方已取消发送");
-            if (saved == files.Length) return "已保存";
-            return "已接收 " + (saved + deleted) + " / " + files.Length
-                + (deleted > 0 ? " · 本机已删除 " + deleted : "")
-                + (refused > 0 ? " · 已拒绝 " + refused : "")
-                + (canceled > 0 ? " · 对方已取消发送 " + canceled : "");
+            int saved = files.Count(file => file.Status == IncomingBatchState.Saved && !String.IsNullOrEmpty(file.LocalPath));
+            int deleted = files.Count(file => file.Status == IncomingBatchState.Deleted
+                || (file.SavedBefore && String.IsNullOrEmpty(file.LocalPath)));
+            int refused = files.Count(file => file.Status == IncomingBatchState.Refused);
+            int canceled = files.Count(file => file.Status == IncomingBatchState.Canceled);
+            return IncomingBatchState.FormatBatchSummary(files.Length, saved, deleted, refused, canceled);
         }
 
         public string ReplySummary()
@@ -193,6 +220,260 @@ namespace FeiqLight
                 return new[] { Text.Substring(4) };
             }
             return new string[0];
+        }
+    }
+
+    /// <summary>双端共用的入站附件批次状态与传输终态迁移纯函数，零界面及磁盘依赖。</summary>
+    internal static class IncomingBatchState
+    {
+        internal const string Canceled = "对方已取消发送";
+        internal const string Refused = "已拒绝";
+        internal const string Saved = "已保存";
+        internal const string Deleted = "本机文件已删除";
+        internal const string Imported = "已导入记录";
+        internal const string CanceledMarker = "[对方已取消发送]";
+        internal const string RefusedMarker = "[附件已拒绝]";
+        private static readonly Regex CompleteSummary = new Regex(@"\A已接收 ([1-9][0-9]*) / \1(?: · 本机已删除 [0-9]+)?\z");
+
+        internal sealed class ItemInput
+        {
+            internal readonly int Id;
+            internal readonly string PriorState;
+            internal readonly bool SavedOnDisk;
+            internal readonly bool SavedBefore;
+            internal readonly bool Receiving;
+            internal readonly bool Derived;
+
+            internal ItemInput(
+                int id,
+                string priorState,
+                bool savedOnDisk,
+                bool savedBefore,
+                bool receiving,
+                bool derived)
+            {
+                Id = id;
+                PriorState = priorState;
+                SavedOnDisk = savedOnDisk;
+                SavedBefore = savedBefore;
+                Receiving = receiving;
+                Derived = derived;
+            }
+        }
+
+        internal sealed class ItemOutcome
+        {
+            internal readonly int Id;
+            internal readonly string NextState;
+            internal readonly bool Changed;
+            internal readonly bool NewlyEnded;
+            internal readonly bool RestoredFromDeleted;
+            internal readonly bool ShouldDiscardPartial;
+            internal readonly bool ShouldWrite;
+
+            internal ItemOutcome(
+                int id,
+                string nextState,
+                bool changed,
+                bool newlyEnded,
+                bool restoredFromDeleted,
+                bool shouldDiscardPartial,
+                bool shouldWrite)
+            {
+                Id = id;
+                NextState = nextState;
+                Changed = changed;
+                NewlyEnded = newlyEnded;
+                RestoredFromDeleted = restoredFromDeleted;
+                ShouldDiscardPartial = shouldDiscardPartial;
+                ShouldWrite = shouldWrite;
+            }
+        }
+
+        internal sealed class BatchOutcome
+        {
+            internal readonly ItemOutcome[] Items;
+            internal readonly string SummaryState;
+            internal readonly bool ClearFiles;
+            internal readonly string ClearMarker;
+            internal readonly bool ExpiredNotice;
+            internal readonly int SavedCount;
+            internal readonly int DeletedCount;
+            internal readonly int RefusedCount;
+            internal readonly int CanceledCount;
+            internal readonly int PendingCount;
+
+            internal BatchOutcome(
+                ItemOutcome[] items,
+                string summaryState,
+                bool clearFiles,
+                string clearMarker,
+                bool expiredNotice,
+                int savedCount,
+                int deletedCount,
+                int refusedCount,
+                int canceledCount,
+                int pendingCount)
+            {
+                Items = items;
+                SummaryState = summaryState;
+                ClearFiles = clearFiles;
+                ClearMarker = clearMarker;
+                ExpiredNotice = expiredNotice;
+                SavedCount = savedCount;
+                DeletedCount = deletedCount;
+                RefusedCount = refusedCount;
+                CanceledCount = canceledCount;
+                PendingCount = pendingCount;
+            }
+        }
+
+        internal static bool WasStored(string state)
+        {
+            return state == Saved || state == Deleted || state == "已接收"
+                || (state != null && CompleteSummary.IsMatch(state));
+        }
+
+        internal static bool Ended(string state)
+        {
+            return WasStored(state) || state == Canceled || state == Refused;
+        }
+
+        internal static bool BlockedReceive(string state)
+        {
+            return state == Refused || state == Canceled || state == Imported;
+        }
+
+        internal static bool OutgoingTerminal(string state)
+        {
+            return state == "对方已校验保存" || state == "已取消发送" || state == "对方已拒绝";
+        }
+
+        internal static bool CanTransitionTransfer(bool outgoing, string prior, string next)
+        {
+            if (prior == null || String.Equals(prior, next, StringComparison.Ordinal)) return true;
+            if (prior == Imported) return false;
+            if (outgoing) return !OutgoingTerminal(prior);
+            if (prior == Canceled || prior == Refused) return WasStored(next);
+            if (WasStored(prior))
+            {
+                return WasStored(next)
+                    || next == "排队中"
+                    || (next != null && next.StartsWith("连接中", StringComparison.Ordinal));
+            }
+            return true;
+        }
+
+        internal static string ResolveIncomingState(string savedState, bool canceled, string messageState)
+        {
+            if (messageState == Imported) return Imported;
+            if (savedState != null && (Ended(savedState) || savedState == Imported)) return savedState;
+            if (canceled) return Canceled;
+            if (messageState == Canceled || messageState == Refused) return messageState;
+            return savedState != null ? savedState : WasStored(messageState) ? messageState : null;
+        }
+
+        internal static string FormatBatchSummary(int total, int saved, int deleted, int refused, int canceled)
+        {
+            if (total > 0 && saved == total) return Saved;
+            return "已接收 " + (saved + deleted) + " / " + total
+                + (deleted == 0 ? "" : " · 本机已删除 " + deleted)
+                + (refused == 0 ? "" : " · 已拒绝 " + refused)
+                + (canceled == 0 ? "" : " · 对方已取消发送 " + canceled);
+        }
+
+        internal static BatchOutcome Apply(
+            string messageState, string actionState, int? selectedFileId, IEnumerable<ItemInput> rawItems)
+        {
+            var unique = new List<ItemInput>();
+            var seen = new HashSet<int>();
+            foreach (ItemInput item in rawItems)
+            {
+                if (seen.Add(item.Id)) unique.Add(item);
+            }
+            if (messageState == Imported || unique.Count == 0)
+            {
+                var unchanged = unique
+                    .Select(item => new ItemOutcome(item.Id, item.PriorState, false, false, false, false, false))
+                    .ToArray();
+                return new BatchOutcome(unchanged, messageState, false, null, false, 0, 0, 0, 0, unique.Count);
+            }
+            bool messageWasStored = WasStored(messageState);
+            int saved = 0, deleted = 0, refused = 0, canceled = 0, pending = 0;
+            bool active = false, restoredAny = false, newlyEndedAny = false, selectedCanceled = false;
+            var outcomes = new List<ItemOutcome>(unique.Count);
+            foreach (ItemInput item in unique)
+            {
+                bool selected = !selectedFileId.HasValue || item.Id == selectedFileId.Value;
+                active |= item.Receiving;
+                string prior = item.PriorState;
+                string next = prior;
+                bool itemRestored = false;
+                bool itemNewlyEnded = false;
+                bool canUpdate = prior != Imported && (selected || item.Derived);
+                if (prior != Imported && item.SavedOnDisk)
+                {
+                    next = Saved;
+                }
+                else if (canUpdate && item.SavedBefore)
+                {
+                    next = Deleted;
+                    if (selected && !WasStored(prior)) itemRestored = true;
+                }
+                else if (canUpdate && messageWasStored && (!Ended(prior) || (item.Derived && WasStored(prior))))
+                {
+                    next = Deleted;
+                }
+                else if (canUpdate && selected && !Ended(prior))
+                {
+                    next = actionState;
+                    itemNewlyEnded = true;
+                }
+                if (selected && item.Derived && actionState == next) itemNewlyEnded = true;
+                restoredAny |= itemRestored;
+                newlyEndedAny |= itemNewlyEnded;
+                selectedCanceled |= selected && next == Canceled;
+                if (next == Deleted) deleted++;
+                else if (WasStored(next)) saved++;
+                else if (next == Refused) refused++;
+                else if (next == Canceled) canceled++;
+                else pending++;
+                bool changed = !String.Equals(next, prior, StringComparison.Ordinal);
+                bool shouldDiscard = selected && !item.Receiving && (actionState == next || (next == Deleted && item.SavedBefore));
+                bool shouldWrite = canUpdate && next != null && (item.Derived || changed);
+                outcomes.Add(new ItemOutcome(
+                    item.Id, next, changed, itemNewlyEnded, itemRestored, shouldDiscard, shouldWrite));
+            }
+            int total = unique.Count;
+            string summary = messageState;
+            bool clearFiles = false;
+            string clearMarker = null;
+            if (saved + deleted + refused + canceled == total && refused + canceled > 0)
+            {
+                if (refused == total || canceled == total)
+                {
+                    summary = refused == total ? Refused : Canceled;
+                    if (!selectedFileId.HasValue && !active && newlyEndedAny)
+                    {
+                        clearFiles = true;
+                        clearMarker = refused == total ? RefusedMarker : CanceledMarker;
+                    }
+                }
+                else
+                {
+                    summary = FormatBatchSummary(total, saved, deleted, refused, canceled);
+                }
+            }
+            if (saved + deleted == total
+                && (messageState == Canceled || messageState == Refused
+                    || (messageState != null && messageState.StartsWith("已接收 ", StringComparison.Ordinal))))
+            {
+                summary = FormatBatchSummary(total, saved, deleted, 0, 0);
+            }
+            bool expiredNotice = restoredAny && actionState != Refused && !selectedCanceled;
+            return new BatchOutcome(
+                outcomes.ToArray(), summary, clearFiles, clearMarker, expiredNotice,
+                saved, deleted, refused, canceled, pending);
         }
     }
 }
