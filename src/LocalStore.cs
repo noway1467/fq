@@ -142,6 +142,7 @@ namespace FeiqLight
                     Packet = record.Packet,
                     Outgoing = record.Outgoing,
                     State = record.State,
+                    SendRetryCode = record.SendRetryCode,
                     TextRecipient = record.TextRecipient,
                     Sender = record.Sender,
                     Text = record.ReplySummary()
@@ -491,24 +492,7 @@ namespace FeiqLight
                 if (DeletedKeys(record.PeerId).Contains(RecordKey(record))) return;
                 FilterDeletedAttachments(record);
                 RegisterReceivedFiles(record);
-                byte[] bytes = new UTF8Encoding(false).GetBytes(json.Serialize(record) + "\n");
-                long historyBytes;
-                using (var stream = new FileStream(
-                    HistoryPath(record.PeerId),
-                    FileMode.OpenOrCreate,
-                    FileAccess.ReadWrite,
-                    FileShare.Read))
-                {
-                    // 保留坏尾行原文，仅补记录分隔符；完整但缺换行的末条也能继续读取。
-                    if (stream.Length > 0)
-                    {
-                        stream.Position = stream.Length - 1;
-                        if (stream.ReadByte() != '\n') stream.WriteByte((byte)'\n');
-                    }
-                    stream.Position = stream.Length;
-                    stream.Write(bytes, 0, bytes.Length);
-                    historyBytes = stream.Length;
-                }
+                long historyBytes = AppendHistorySnapshot(record);
                 string key = record.PeerId + "/" + record.Packet;
                 HashSet<long> packets;
                 if (!record.Outgoing && incomingPackets.TryGetValue(record.PeerId, out packets))
@@ -517,7 +501,7 @@ namespace FeiqLight
                 }
                 if (record.Outgoing)
                 {
-                    if (record.State == "等待确认") activePending[key] = record;
+                    if (record.DeliveryPolicy == SendRetry.AwaitingAck) activePending[key] = record;
                     else activePending.Remove(key);
                 }
                 if (!compactionChecked.Contains(record.PeerId))
@@ -537,7 +521,7 @@ namespace FeiqLight
             {
                 foreach (ChatRecord record in activePending.Values.ToList())
                 {
-                    if (record.State == "等待确认") record.State = "已退出，未确认送达";
+                    if (record.DeliveryPolicy == SendRetry.AwaitingAck) record.SetDelivery("已退出，未确认送达", SendRetry.Retryable);
                     Append(record);
                 }
             }
@@ -660,21 +644,7 @@ namespace FeiqLight
                 else
                 {
                     // 完整快照与删除标记一起落盘；失败时不改变当前消息或去重索引。
-                    byte[] bytes = new UTF8Encoding(false).GetBytes(json.Serialize(next) + "\n");
-                    using (var stream = new FileStream(
-                        HistoryPath(record.PeerId),
-                        FileMode.OpenOrCreate,
-                        FileAccess.ReadWrite,
-                        FileShare.Read))
-                    {
-                        if (stream.Length > 0)
-                        {
-                            stream.Position = stream.Length - 1;
-                            if (stream.ReadByte() != '\n') stream.WriteByte((byte)'\n');
-                        }
-                        stream.Position = stream.Length;
-                        stream.Write(bytes, 0, bytes.Length);
-                    }
+                    AppendHistorySnapshot(next);
                     DeletedAttachmentKeys(record.PeerId)[RecordKey(record)] = removed;
                 }
                 record.RemoveAttachments(removed);
@@ -740,6 +710,7 @@ namespace FeiqLight
                         }
                     }
                     File.Replace(temporary, path, null);
+                    attachmentIndexes.Remove(peerId);
                     largeHistories.Remove(peerId);
                     replyRevision++;
                     replyTargets.Remove(peerId);

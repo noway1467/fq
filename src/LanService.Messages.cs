@@ -19,25 +19,6 @@ namespace FeiqLight
     {
         private readonly HashSet<string> receivingMessages = new HashSet<string>();
         internal Func<string, string> HashOutgoingFile = SecureIdentity.HashFile;
-        [StructLayout(LayoutKind.Sequential)]
-        private struct SourceStamp {
-            internal uint Attributes;
-            internal System.Runtime.InteropServices.ComTypes.FILETIME Created,Accessed,Written;
-            internal uint Volume,SizeHigh,SizeLow,Links,IndexHigh,IndexLow;
-            internal bool Same(SourceStamp other) { return Volume==other.Volume&&IndexHigh==other.IndexHigh&&IndexLow==other.IndexLow
-                &&SizeHigh==other.SizeHigh&&SizeLow==other.SizeLow&&Written.dwHighDateTime==other.Written.dwHighDateTime&&Written.dwLowDateTime==other.Written.dwLowDateTime; }
-        }
-        [DllImport("kernel32.dll",SetLastError=true)]
-        [return:MarshalAs(UnmanagedType.Bool)]
-        private static extern bool GetFileInformationByHandle(SafeFileHandle file,out SourceStamp info);
-        [StructLayout(LayoutKind.Sequential)]
-        private struct SourceTimes {
-            internal long Created,Accessed,Written,Changed;
-            internal uint Attributes;
-        }
-        [DllImport("kernel32.dll",SetLastError=true)]
-        [return:MarshalAs(UnmanagedType.Bool)]
-        private static extern bool GetFileInformationByHandleEx(SafeFileHandle file,int kind,out SourceTimes info,uint bytes);
 
         internal void CheckSendTarget(int epoch, string deviceId, string fingerprint, bool requireTrust)
         {
@@ -83,6 +64,7 @@ namespace FeiqLight
             return new ChatRecord {
                 Packet = packet, PeerId = target.Id, Outgoing = true, Time = DateTime.Now, Sender = Settings.Nickname,
                 Text = text, TextRecipient = target.DeviceId + "/" + target.Fingerprint, State = ChatRecord.WaitingText,
+                SendRetryCode = (int)SendRetry.Retryable,
                 ReplyPacket = reference, ReplyOutgoing = outgoing, ReplySender = reply == null ? null : reply.Sender,
                 ReplyPreview = reply == null ? null : reply.ReplySummary()
             };
@@ -103,7 +85,7 @@ namespace FeiqLight
                 if (!pending.TryGetValue(known.Packet, out item)) return true;
                 if (item.Record.PeerId != known.PeerId || item.Record.HasAttachments) return false;
                 item.Canceled = true;
-                item.Record.State = state;
+                item.Record.SetDelivery(state, SendRetry.Stopped);
                 pending.Remove(known.Packet);
                 connecting = item.ConnectingClient;
                 item.ConnectingClient = null;
@@ -265,13 +247,13 @@ namespace FeiqLight
             if (handler == null) throw new IOException("消息接收尚未就绪，请稍后重试。");
             handler(message);
         }
-        private void Complete(ChatRecord record, string state)
+        private void Complete(ChatRecord record, string state, SendRetry policy = SendRetry.Stopped)
         {
             lock (gate)
             {
                 // 取消是本机的终态，晚到的切网或发送失败回调不能重新开启重发入口。
                 if (record.Outgoing && record.State == "已取消发送" && state != "已取消发送") return;
-                record.State = state;
+                record.SetDelivery(state, policy);
             }
             NotifyDelivery(record);
         }
@@ -330,7 +312,7 @@ namespace FeiqLight
                     if(stateRecord==null)stateRecord=offer.Record;
                 }
                 updateRecordState=wasPending||(IsUnconfirmedState(effectiveState)&&effectiveState!="已送达");
-                if(updateRecordState&&stateRecord!=null)stateRecord.State="已取消发送";
+                if (updateRecordState && stateRecord != null) stateRecord.SetDelivery("已取消发送", SendRetry.Stopped);
             }}
             if(connectingToClose!=null)try{connectingToClose.Close();}catch{}
             foreach(TcpClient client in socketsToClose)try{client.Close();}catch{}
@@ -375,7 +357,13 @@ namespace FeiqLight
                     FileTransferState state = (selected.Record.Transfers ?? new FileTransferState[0]).FirstOrDefault(file => file.Id == fileId);
                     if (state != null) state.SetOutgoingProgress(selected.Percent, "已取消发送", 0);
                     clients = selected.ActiveClients.ToArray(); selected.ActiveClients.Clear(); selected.ActiveStreams.Clear();
-                    if (ended) { delivery.Canceled = true; pending.Remove(packet); connecting = delivery.ConnectingClient; delivery.ConnectingClient = null; delivery.Record.State = "已取消发送"; }
+                    if (ended) {
+                        delivery.Canceled = true;
+                        pending.Remove(packet);
+                        connecting = delivery.ConnectingClient;
+                        delivery.ConnectingClient = null;
+                        delivery.Record.SetDelivery("已取消发送", SendRetry.Stopped);
+                    }
                 }
             }
             if (connecting != null) connecting.Close();
@@ -534,12 +522,10 @@ namespace FeiqLight
                     if (String.IsNullOrEmpty(path)) throw new IOException("原附件不可访问，请重新选择文件。");
                     FileInfo info = new FileInfo(Path.GetFullPath(path));
                     if (!info.Exists || !Protocol.SafeFileName(info.Name)) throw new IOException("文件不存在、文件名不安全或过长：" + info.Name);
-                    SourceStamp stamp;string digest;long changed;
+                    FileStamp stamp;string digest;long changed;
                     using(var source=new FileStream(info.FullName,FileMode.Open,FileAccess.Read,FileShare.Read)) {
-                        if(!GetFileInformationByHandle(source.SafeFileHandle,out stamp))throw new IOException("无法核对原文件身份。",new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()));
-                        SourceTimes times;
-                        // 变更时间也能识别同长编辑后恢复修改时间；不支持此信息的文件系统继续完整哈希。
-                        changed=GetFileInformationByHandleEx(source.SafeFileHandle,0,out times,(uint)Marshal.SizeOf(typeof(SourceTimes)))?times.Changed:0;
+                        if (!FileStamp.Read(source, out stamp, out changed)) throw new IOException("无法核对原文件身份。",
+                            new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()));
                         info.Refresh();
                         bool reuse=existing!=null&&!existing.Canceled&&!existing.SourceMissing&&existing.Expires>=DateTime.UtcNow&&existing.VerifiedSource.HasValue
                             &&existing.VerifiedSource.Value.Same(stamp)&&existing.Path==info.FullName&&existing.DeviceId==delivery.DeviceId&&existing.Fingerprint==delivery.Fingerprint
@@ -571,6 +557,7 @@ namespace FeiqLight
             if (files.Count > 0) display += (display.Length > 0 ? "\n" : "") + "[文件] " + String.Join("、", files.Select(f => f.Name));
             ChatRecord record = new ChatRecord {
                 Packet = number, PeerId = peer.Id, Sender = Settings.Nickname, Text = display, Time = DateTime.Now, Outgoing = true, State = "等待确认",
+                SendRetryCode = (int)SendRetry.AwaitingAck,
                     LocalFiles = paths == null ? null : files.Select(file => preparedPaths[file.Id]).ToArray()
             };
             record.ReplyPacket=replyPacket;record.ReplyOutgoing=replyOutgoing;record.ReplySender=original!=null?original.ReplySender:reply==null?null:reply.Sender;record.ReplyPreview=original!=null?original.ReplyPreview:reply==null?null:reply.ReplySummary();
@@ -621,7 +608,7 @@ namespace FeiqLight
                 lock(gate){
                 if(trim!=null)foreach(string key in trim)offers.Remove(key);
                 if (retryTransfers != null) record.Transfers = retryTransfers;
-                record.State = "等待确认";
+                record.SetDelivery("等待确认", SendRetry.AwaitingAck);
                 if(original!=null)original.RetrySubmitted=true;
                 foreach (var item in additions) offers[item.Key] = item.Value;
                 delivery.Bytes = bytes; delivery.Record = record; delivery.Last = DateTime.MinValue; delivery.Attempts = 0;

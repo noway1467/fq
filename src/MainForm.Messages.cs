@@ -27,7 +27,8 @@ namespace FeiqLight
                 Modified = file.Modified,
                 Sha256 = file.Sha256,
                 RelativePath = file.RelativePath,
-                Status = "待接收 · 点击接收"
+                Status = "待接收 · 点击接收",
+                ReceiveRetryCode = (int)ReceiveRetry.Invitation
             }).ToArray();
             if (message.Files.Count > 0)
             {

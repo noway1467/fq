@@ -138,19 +138,19 @@ namespace FeiqLight
 
         internal static bool AutoRetryReceiveState(string state, bool autoReceive)
         {
-            state = state ?? "";
-            return state.StartsWith("已恢复") ||
-                state.StartsWith("接收失败") ||
-                state == "连接已断开" ||
-                state == "上次退出，未完成" ||
-                state == "上次退出 · 点击续传" ||
-                autoReceive && (state.StartsWith("待接收") || state == "等待接收");
+            return ReceiveRetryPolicy.Eligible(ReceiveRetryPolicy.Legacy(state), autoReceive);
         }
 
         internal static bool AutoRetrySendState(string state, bool recoverLegacyIdentityFailure = false)
         {
+            SendRetry policy = LegacySendRetry(state);
+            return policy == SendRetry.Retryable || recoverLegacyIdentityFailure && policy == SendRetry.LegacyIdentity;
+        }
+        internal static SendRetry LegacySendRetry(string state)
+        {
             // 0.9.8 将 TLS 断流也记为这个旧状态；恢复入口须先核对已信任设备，投递时再次认证。
-            if (recoverLegacyIdentityFailure && state == "身份核对未通过，未确认送达") return true;
+            if (state == "等待确认") return SendRetry.AwaitingAck;
+            if (state == "身份核对未通过，未确认送达") return SendRetry.LegacyIdentity;
             string[] retryable =
             {
                 ChatRecord.WaitingText,
@@ -161,7 +161,7 @@ namespace FeiqLight
                 "未确认送达，请检查网络后重发",
                 "发送失败"
             };
-            return retryable.Contains(state);
+            return retryable.Contains(state) ? SendRetry.Retryable : SendRetry.Stopped;
         }
 
         public static string[] NormalizeKnownPeers(IEnumerable<string> values)
@@ -607,7 +607,21 @@ namespace FeiqLight
         public string Sha256 { get; set; }
         public string RelativePath { get; set; }
         public int Percent { get; set; }
-        public string Status { get; set; }
+        private string status;
+        public string Status {
+            get { return status; }
+            set { if (status != null && status != value) ReceiveRetryCode = null; status = value; }
+        }
+        public int? ReceiveRetryCode { get; set; }
+        internal ReceiveRetry RetryPolicy
+        {
+            get { return ReceiveRetryCode.HasValue ? (ReceiveRetry)ReceiveRetryCode.Value : ReceiveRetryPolicy.Legacy(Status); }
+        }
+        internal void SetReceiveStatus(string label, ReceiveRetry policy)
+        {
+            Status = label;
+            ReceiveRetryCode = (int)policy;
+        }
         public string LocalPath { get; set; }
         [ScriptIgnore] public double BytesPerSecond { get; set; }
         public string Error { get; set; }

@@ -40,7 +40,7 @@ namespace FeiqLight
                     && item.Cancellation == null)
                 {
                     item.AutomaticPending = false;
-                    QueueState(item, "连接已断开");
+                    QueueState(item, "连接已断开", ReceiveRetry.Interrupted);
                 }
             }
         }
@@ -96,7 +96,7 @@ namespace FeiqLight
             selected.Cancellation = cancel;
             var finished = new TaskCompletionSource<bool>();
             selected.Finished = finished;
-            FileState(selected, null, "排队中");
+            FileState(selected, null, "排队中", policy: ReceiveRetry.Active);
             int epoch = network.TransportEpoch;
             try
             {
@@ -105,21 +105,21 @@ namespace FeiqLight
                     if (selected.AutoRetry && !network.Settings.AutoRetryTransfers)
                     {
                         selected.Status = "连接已断开";
-                        FileState(selected, null, selected.Status);
+                        FileState(selected, null, selected.Status, policy: ReceiveRetry.Interrupted);
                         main.TrySave(selected.Record);
                         return;
                     }
                     if (epoch != network.TransportEpoch)
                     {
                         selected.Status = "连接已断开";
-                        FileState(selected, null, selected.Status);
+                        FileState(selected, null, selected.Status, policy: ReceiveRetry.Interrupted);
                         main.TrySave(selected.Record);
                         return;
                     }
                     await ReceiveStartedAsync(selected, automatic, cancel);
                 }, selected.Origin, () => peer.Online && network.Security != null
                     && network.Security.IsTrusted(peer.DeviceId, peer.Fingerprint),
-                    () => QueueState(selected, "连接已断开"));
+                    () => QueueState(selected, "连接已断开", ReceiveRetry.Interrupted));
             }
             finally
             {
@@ -135,7 +135,7 @@ namespace FeiqLight
             if (IsDisposed || cancel.IsCancellationRequested || selected.OfferCanceled || selected.Rejected) return;
             selected.Status = "接收中";
             files.SelectedItem = selected;
-            FileState(selected, null, "连接中 · 点击取消");
+            FileState(selected, null, "连接中 · 点击取消", policy: ReceiveRetry.Active);
             try
             {
                 string receiveRoot = network.Settings.ReceiveFolder;
@@ -150,7 +150,7 @@ namespace FeiqLight
                         && !selected.OfferCanceled && !selected.Rejected && !selected.CancelRequested
                         && selected.Status != "已保存")
                     {
-                        FileState(selected, p.Percent, p.Stage ?? "接收中 · 点击取消", null, p.BytesPerSecond);
+                        FileState(selected, p.Percent, p.Stage ?? "接收中 · 点击取消", null, p.BytesPerSecond, ReceiveRetry.Active);
                         selected.Status = p.Percent + "% · " + (p.Stage ?? (p.BytesPerSecond > 0
                             ? Theme.SizeText((long)p.BytesPerSecond) + "/s" : "接收中"));
                         fileStatus.Text = selected.Status;
@@ -183,7 +183,8 @@ namespace FeiqLight
                         || selected.NetworkEpoch != network.TransportEpoch) && !selected.CancelRequested;
                     selected.Status = selected.PauseRequested ? "已暂停" : keep ? "连接已断开" : "已取消 · 点击重试";
                     fileStatus.Text = keep ? selected.Status + "，保留断点" : "已取消，可重新接收";
-                    FileState(selected, keep ? (int?)null : 0, selected.Status);
+                    FileState(selected, keep ? (int?)null : 0, selected.Status,
+                        policy: keep && !selected.PauseRequested ? ReceiveRetry.Interrupted : ReceiveRetry.Stopped);
                     main.TrySave(selected.Record);
                 }
             }
@@ -194,7 +195,8 @@ namespace FeiqLight
                     if (selected.NetworkInterrupted || selected.NetworkEpoch != network.TransportEpoch)
                     {
                         selected.Status = selected.PauseRequested ? "已暂停" : "连接已断开";
-                        FileState(selected, null, selected.Status);
+                        FileState(selected, null, selected.Status,
+                            policy: selected.PauseRequested ? ReceiveRetry.Stopped : ReceiveRetry.Interrupted);
                         main.TrySave(selected.Record);
                         return;
                     }
@@ -216,7 +218,7 @@ namespace FeiqLight
                     fileStatus.Text = "重试时继续已有断点";
                     FileTransferState failed = selected.Record.Transfers.FirstOrDefault(f => f.Id == selected.File.Id);
                     if (failed != null) failed.Error = error.GetBaseException().Message;
-                    FileState(selected, null, "接收失败 · 点击续传");
+                    FileState(selected, null, "接收失败 · 点击续传", policy: ReceiveRetry.Interrupted);
                     main.TrySave(selected.Record);
                     // 更新卡片期间可能派发取消回调，旧失败提示不能覆盖已生效的取消状态。
                     if (selected.OfferCanceled) return;
@@ -338,7 +340,7 @@ namespace FeiqLight
                     || !item.AutomaticPending && item.Cancellation == null) continue;
                 item.NetworkInterrupted = true;
                 item.AutomaticPending = false;
-                QueueState(item, "连接已断开");
+                QueueState(item, "连接已断开", ReceiveRetry.Interrupted);
                 if (item.Cancellation != null)
                 {
                     item.Cancellation.Cancel();
@@ -373,7 +375,8 @@ namespace FeiqLight
             CancelAllReceives();
             base.OnFormClosing(e);
         }
-        private void FileState(ReceivedFile item, int? percent, string status, string path = null, double bytesPerSecond = 0)
+        private void FileState(ReceivedFile item, int? percent, string status, string path = null,
+            double bytesPerSecond = 0, ReceiveRetry policy = ReceiveRetry.Stopped)
         {
             FileTransferState state = item.Record.Transfers == null ? null
                 : item.Record.Transfers.FirstOrDefault(f => f.Id == item.File.Id);
@@ -383,7 +386,7 @@ namespace FeiqLight
             if (!IncomingBatchState.CanTransitionTransfer(false, state.Status, status)) return;
             if (state.Status != status || path != null) main.InvalidateLocalFileCheck(state.LocalPath);
             if (percent.HasValue) state.Percent = percent.Value;
-            state.Status = status;
+            state.SetReceiveStatus(status, policy);
             state.BytesPerSecond = bytesPerSecond;
             if (path != null) state.LocalPath = path;
             if (path != null)

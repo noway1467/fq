@@ -64,7 +64,8 @@ namespace FeiqLight
                 foreach(Pending item in pending.Values.Where(item=>item.Fingerprint==fingerprint).ToArray()) {
                     item.Canceled=true;pending.Remove(item.Record.Packet);
                     if(item.ConnectingClient!=null){clients.Add(item.ConnectingClient);item.ConnectingClient=null;}
-                    item.Record.State="设备信任已撤销，未确认送达";deliveries.Add(item.Record.Snapshot());
+                    item.Record.SetDelivery("设备信任已撤销，未确认送达", SendRetry.Stopped);
+                    deliveries.Add(item.Record.Snapshot());
                 }
                 foreach(var entry in offers.Where(item=>item.Value.Fingerprint==fingerprint).ToArray()) {
                     Offer offer=entry.Value;offer.Canceled=true;offer.ProgressVersion++;clients.UnionWith(offer.ActiveClients);
@@ -266,7 +267,7 @@ namespace FeiqLight
                             Pending active;
                             if(item.Canceled||!pending.TryGetValue(item.Record.Packet,out active)||active!=item)return;
                             item.Delivered=true;
-                            item.Record.State="已送达";
+                            item.Record.SetDelivery("已送达", SendRetry.Stopped);
                             pending.Remove(item.Record.Packet);
                         }
                         Upsert(remote,item.Endpoint,true);
@@ -294,7 +295,8 @@ namespace FeiqLight
                     {
                         Pending active;
                         if(item.Canceled||item.Delivered||!pending.TryGetValue(item.Record.Packet,out active)||active!=item)return;
-                        pending.Remove(item.Record.Packet);item.Record.State="设备身份核对未通过，未确认送达";
+                        pending.Remove(item.Record.Packet);
+                        item.Record.SetDelivery("设备身份核对未通过，未确认送达", SendRetry.Stopped);
                     }
                     NotifyDelivery(item.Record);
                 }
@@ -385,7 +387,7 @@ namespace FeiqLight
                                         Pending active;
                                         if(!item.Canceled&&pending.TryGetValue(item.Record.Packet,out active)&&active==item){
                                             item.Delivered=true;
-                                            item.Record.State="已送达";
+                                            item.Record.SetDelivery("已送达", SendRetry.Stopped);
                                             connecting=item.ConnectingClient;
                                             item.ConnectingClient=null;
                                             pending.Remove(item.Record.Packet);

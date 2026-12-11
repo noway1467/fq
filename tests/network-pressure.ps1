@@ -10,7 +10,7 @@ $data=Join-Path $temporary ('d-'+[Guid]::NewGuid().ToString('N').Substring(0,8))
 New-Item -ItemType Directory -Force -Path $temporary,$logs,$data | Out-Null
 $env:TEMP=$temporary;$env:TMP=$temporary;$env:TMPDIR=$temporary;$env:JAVA_TOOL_OPTIONS='-Djava.io.tmpdir="'+$temporary+'"'
 $sources = @('Protocol.cs','Models.cs','ChatRecord.cs','LocalStore.cs','LocalStore.History.cs',
-    'LocalStore.ReceivedRecovery.cs',
+    'LocalStore.AttachmentIndex.cs','LocalStore.ReceivedRecovery.cs','FileStamp.cs',
     'IncomingCancellationStore.cs','HistoryCompaction.cs',
     'HistoryBackup.cs','HistoryStorage.cs','MessageText.cs','RequestInput.cs','SecureIdentity.cs','LanNetwork.cs',
     'SendBatch.cs') | ForEach-Object { Join-Path "$root/src" $_ }

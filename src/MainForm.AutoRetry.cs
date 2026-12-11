@@ -136,7 +136,7 @@ namespace FeiqLight
             try
             {
                 Dictionary<string, List<ChatRecord>> records = await Task.Run(
-                    () => peers.ToDictionary(p => p.Id, p => store.AttachmentHistory(p.Id, includeUnconfirmed: true)));
+                    () => peers.ToDictionary(p => p.Id, p => store.RetryHistory(p.Id)));
                 foreach (Peer snapshot in peers)
                 {
                     if (IsDisposed || exiting ||
@@ -166,13 +166,13 @@ namespace FeiqLight
                             foreach (FileTransferState file in record.Transfers ?? new FileTransferState[0])
                             {
                                 if (!chats.ContainsKey(peer.Id) &&
-                                    (FileTransferState.ActiveStage(file.Status) || file.Status == "排队中"))
+                                    file.RetryPolicy == ReceiveRetry.Active)
                                 {
-                                    file.Status = "已恢复 · 点击续传";
+                                    file.SetReceiveStatus("已恢复 · 点击续传", ReceiveRetry.Interrupted);
                                 }
                                 if (!String.IsNullOrEmpty(file.LocalPath) ||
                                     !SecureIdentity.ValidFingerprint(file.Sha256) ||
-                                    !AppSettings.AutoRetryReceiveState(file.Status, network.Settings.AutoReceiveFiles))
+                                    !ReceiveRetryPolicy.Eligible(file.RetryPolicy, network.Settings.AutoReceiveFiles))
                                 {
                                     continue;
                                 }
@@ -190,7 +190,7 @@ namespace FeiqLight
                                 }
                             }
                         }
-                        else if (AppSettings.AutoRetrySendState(record.State, true) &&
+                        else if (record.CanAutoRetrySend(true) &&
                             AutoRetryReady(autoRetriedSends, peer.Id + "/" + record.Packet, tokens[peer.Id]))
                         {
                             if (network.PendingMessageCount >= 64)
@@ -287,7 +287,7 @@ namespace FeiqLight
                 if (latest.State != record.State && !(latest.State == "等待确认" && record.State == "上次退出，未确认送达"))
                 {
                     if (automatic || !latest.CanRetryManually) return false;
-                    record.State = latest.State;
+                    record.SetDelivery(latest.State, latest.DeliveryPolicy);
                 }
             }
             if (automatic && (!network.CanQueueText(peer) || !peer.Online || !network.NetworkAvailable)) return false;
@@ -295,7 +295,7 @@ namespace FeiqLight
             if (!automatic && network.CanQueueText(peer) && (!network.NetworkAvailable || !peer.Online))
             {
                 record.TextRecipient = peer.DeviceId + "/" + peer.Fingerprint;
-                record.State = ChatRecord.WaitingText;
+                record.SetDelivery(ChatRecord.WaitingText, SendRetry.Retryable);
                 SaveTextState(record);
                 AutoRetryAttempt previous;
                 if (autoRetriedSends.TryGetValue(peer.Id + "/" + record.Packet, out previous))
@@ -326,10 +326,10 @@ namespace FeiqLight
         internal bool StopText(ChatRecord record, string state)
         {
             ChatRecord latest = store.FindReplyTarget(record.PeerId, record.Packet, true);
-            if (latest == null || !(latest.State == "等待确认" || AppSettings.AutoRetrySendState(latest.State))) return false;
+            if (latest == null || !(latest.DeliveryPolicy == SendRetry.AwaitingAck || latest.CanAutoRetrySend(false))) return false;
             InvalidateRetry(record);
             if (!network.StopTextDelivery(store.ActiveTextRecord(record), state)) return false;
-            record.State = state;
+            record.SetDelivery(state, SendRetry.Stopped);
             SaveTextState(record);
             return true;
         }
@@ -337,7 +337,7 @@ namespace FeiqLight
         private void StopWaitingTexts(IEnumerable<string> peerIds, string state)
         {
             foreach (string id in peerIds.Distinct())
-                foreach (ChatRecord row in store.AttachmentHistory(id, includeUnconfirmed: true))
+                foreach (ChatRecord row in store.RetryHistory(id))
                     if (row.WaitingForTextDelivery) StopText(row, state);
         }
 
@@ -393,7 +393,7 @@ namespace FeiqLight
                 .Where(file => !String.IsNullOrEmpty(file.LocalPath))
                 .Select(file => file.LocalPath)
                 .ToArray();
-            if (source.State != "已送达") source.State = snapshot.State;
+            if (source.State != "已送达") source.SetDelivery(snapshot.State, snapshot.DeliveryPolicy);
             network.RebindRetryRecord(snapshot, source);
             TrySave(source);
             ChatForm chat;

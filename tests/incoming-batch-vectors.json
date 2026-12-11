@@ -1,5 +1,21 @@
 {
   "version": 1,
+  "retryPolicies": [
+    { "kind":"receive", "code":1, "label":"新文件", "enabled":false, "expected":false },
+    { "kind":"receive", "code":1, "label":"新文件", "enabled":true, "expected":true },
+    { "kind":"receive", "code":2, "label":"Waiting for network", "enabled":false, "expected":true },
+    { "kind":"receive", "code":0, "label":"接收失败", "enabled":true, "expected":false },
+    { "kind":"receive", "code":3, "label":"正在处理", "enabled":true, "expected":false },
+    { "kind":"receive", "code":77, "label":"连接已断开", "enabled":true, "expected":false },
+    { "kind":"receive", "code":-1, "label":"接收失败 · 点击续传", "enabled":false, "expected":true },
+    { "kind":"receive", "code":-1, "label":"已暂停", "enabled":true, "expected":false },
+    { "kind":"send", "code":1, "label":"Waiting for network", "enabled":false, "expected":true },
+    { "kind":"send", "code":0, "label":"发送失败", "enabled":true, "expected":false },
+    { "kind":"send", "code":2, "label":"等待回执", "enabled":true, "expected":false },
+    { "kind":"send", "code":-1, "label":"身份核对未通过，未确认送达", "enabled":false, "expected":false },
+    { "kind":"send", "code":-1, "label":"身份核对未通过，未确认送达", "enabled":true, "expected":true },
+    { "kind":"send", "code":-1, "label":"设备身份核对未通过，未确认送达", "enabled":true, "expected":false }
+  ],
   "transitions": [
     { "name": "入站已拒绝拒绝倒退为接收中", "outgoing": false, "prior": "已拒绝", "next": "接收中 · 点击取消", "expected": false },
     { "name": "入站已拒绝拒绝被对方取消覆盖", "outgoing": false, "prior": "已拒绝", "next": "对方已取消发送", "expected": false },

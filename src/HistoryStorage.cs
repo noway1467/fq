@@ -39,6 +39,7 @@ namespace FeiqLight
         private void SwitchHistoryDirectory(string destination) {
             if(BeforeHistorySwitch!=null)BeforeHistorySwitch(destination);
             SecureIdentity.AtomicBytes(Path.Combine(Root,"history-location.json"),Encoding.UTF8.GetBytes(json.Serialize(destination)));
+            attachmentIndexes.Clear();
             HistoryRoot=destination;largeHistories.Clear();deletedRecords.Clear();deletedAttachments.Clear();incomingPackets.Clear();compactionAppends.Clear();compactionChecked.Clear();replyTargets.Clear();replyRevision++;
         }
         internal string MigrateHistory(string parent) {

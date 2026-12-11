@@ -7,6 +7,26 @@ using System.Web.Script.Serialization;
 
 namespace FeiqLight
 {
+    internal enum ReceiveRetry { Stopped = 0, Invitation = 1, Interrupted = 2, Active = 3 }
+    internal enum SendRetry { Stopped = 0, Retryable = 1, AwaitingAck = 2, LegacyIdentity = 3 }
+
+    internal static class ReceiveRetryPolicy
+    {
+        internal static ReceiveRetry Legacy(string text)
+        {
+            text = text ?? "";
+            if (text.StartsWith("待接收", StringComparison.Ordinal) || text == "等待接收") return ReceiveRetry.Invitation;
+            if (text.StartsWith("已恢复", StringComparison.Ordinal) || text.StartsWith("接收失败", StringComparison.Ordinal) ||
+                text == "连接已断开" || text == "上次退出，未完成" || text == "上次退出 · 点击续传") return ReceiveRetry.Interrupted;
+            return FileTransferState.ActiveStage(text) ? ReceiveRetry.Active : ReceiveRetry.Stopped;
+        }
+
+        internal static bool Eligible(ReceiveRetry code, bool automatic)
+        {
+            return code == ReceiveRetry.Interrupted || automatic && code == ReceiveRetry.Invitation;
+        }
+    }
+
     public sealed class ChatRecord
     {
         internal const string WaitingText = "等待上线自动发送";
@@ -14,7 +34,22 @@ namespace FeiqLight
         public string TextRecipient { get; set; }
         internal bool WaitingForTextDelivery
         {
-            get { return TextRecipient != null && (State == "等待确认" || AppSettings.AutoRetrySendState(State)); }
+            get { return TextRecipient != null && (DeliveryPolicy == SendRetry.AwaitingAck || CanAutoRetrySend(false)); }
+        }
+        public int? SendRetryCode { get; set; }
+        internal SendRetry DeliveryPolicy
+        {
+            get { return SendRetryCode.HasValue ? (SendRetry)SendRetryCode.Value : AppSettings.LegacySendRetry(State); }
+        }
+        internal bool CanAutoRetrySend(bool trustedLegacy)
+        {
+            var policy = DeliveryPolicy;
+            return policy == SendRetry.Retryable || trustedLegacy && policy == SendRetry.LegacyIdentity;
+        }
+        internal void SetDelivery(string label, SendRetry policy)
+        {
+            State = label;
+            SendRetryCode = (int)policy;
         }
         internal volatile bool RetryInvalidated = false;
         internal bool RetrySubmitted;
@@ -23,8 +58,8 @@ namespace FeiqLight
             get
             {
                 string state = State ?? "";
-                return Outgoing && !state.Contains("取消") &&
-                    (state.Contains("未确认") || state == "发送失败" || state == WaitingText);
+                return Outgoing && (CanAutoRetrySend(false) || !state.Contains("取消") &&
+                    (state.Contains("未确认") || state == "发送失败" || state == WaitingText));
             }
         }
         public long Packet { get; set; }
@@ -33,7 +68,11 @@ namespace FeiqLight
         public string Text { get; set; }
         public DateTime Time { get; set; }
         public bool Outgoing { get; set; }
-        public string State { get; set; }
+        private string messageState;
+        public string State {
+            get { return messageState; }
+            set { if (messageState != null && value != messageState) SendRetryCode = null; messageState = value; }
+        }
         // 只由本机发送/接收流程写入，不从对方的消息正文推导可打开的路径。
         public string[] LocalFiles { get; set; }
         public bool HasAttachments { get; set; }
@@ -90,7 +129,7 @@ namespace FeiqLight
                 file.Percent = outcome.NextState == IncomingBatchState.Saved ? 100 : 0;
                 file.BytesPerSecond = 0;
                 file.Error = null;
-                file.Status = outcome.NextState;
+                file.SetReceiveStatus(outcome.NextState, ReceiveRetry.Stopped);
                 file.MarkCurrent();
                 changed = true;
             }
@@ -165,7 +204,7 @@ namespace FeiqLight
             return !Outgoing && Transfers != null && Transfers.Any(file =>
                 SecureIdentity.ValidFingerprint(file.Sha256) &&
                 String.IsNullOrEmpty(file.LocalPath) &&
-                (file.Status == "等待接收" || (file.Status ?? "").StartsWith("待接收", StringComparison.Ordinal)));
+                file.RetryPolicy == ReceiveRetry.Invitation);
         }
 
         public string DisplayText()

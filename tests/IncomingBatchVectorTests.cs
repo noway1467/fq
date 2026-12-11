@@ -53,6 +53,25 @@ namespace FeiqLight.Tests
             string raw = File.ReadAllText(LocateVectors(), new UTF8Encoding(false, true));
             var root = Map(Json.DeserializeObject(raw));
             ExpectEqual(1, IntValue(root, "version"), "向量版本");
+            foreach (object entry in (object[])root["retryPolicies"])
+            {
+                var test = Map(entry);
+                int code = IntValue(test, "code");
+                string label = Text(test, "label");
+                bool enabled = BoolValue(test, "enabled");
+                bool actual;
+                if (Text(test, "kind") == "receive")
+                {
+                    var file = new FileTransferState { Status = label, ReceiveRetryCode = code == -1 ? (int?)null : code };
+                    actual = ReceiveRetryPolicy.Eligible(Json.Deserialize<FileTransferState>(Json.Serialize(file)).RetryPolicy, enabled);
+                }
+                else
+                {
+                    var row = new ChatRecord { State = label, SendRetryCode = code == -1 ? (int?)null : code };
+                    actual = Json.Deserialize<ChatRecord>(Json.Serialize(row)).CanAutoRetrySend(enabled);
+                }
+                ExpectEqual(BoolValue(test, "expected"), actual, "自动重试 " + label);
+            }
 
             var transitions = (object[])root["transitions"];
             if (transitions.Length < 10) throw new Exception("迁移向量数量不足");

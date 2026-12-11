@@ -110,7 +110,7 @@ namespace FeiqLight
                 var current = (target.Transfers ?? new FileTransferState[0]).FirstOrDefault(file => file.Id == source.Id);
                 if (current == null || current.Status != IncomingBatchState.Deleted || !String.IsNullOrEmpty(current.LocalPath)) continue;
                 current.LocalPath = path;
-                current.Status = IncomingBatchState.Saved;
+                current.SetReceiveStatus(IncomingBatchState.Saved, ReceiveRetry.Stopped);
                 current.Percent = 100;
                 current.MarkCurrent();
                 changed = true;

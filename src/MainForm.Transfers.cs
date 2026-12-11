@@ -148,7 +148,7 @@ namespace FeiqLight
                 ChatForm chat;
                 if (chats.TryGetValue(record.PeerId, out chat) && !chat.IsDisposed) chat.Delivery(record);
                 if (record.TextRecipient != null && record.State == "已送达") TriggerAutoRetry();
-                else if (AppSettings.AutoRetrySendState(record.State)) ScheduleAutoRetry();
+                else if (record.CanAutoRetrySend(false)) ScheduleAutoRetry();
             });
         }
 

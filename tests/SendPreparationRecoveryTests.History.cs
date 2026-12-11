@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Text;
 using System.Threading;
 using FeiqLight;
 
@@ -52,6 +53,28 @@ internal static partial class SendPreparationRecoveryTests
         }
         var received = reopened.ReceivedFileRecords().Single(row => row.Packet == 7001);
         Check(received.State == "对方已取消发送" && received.Transfers[0].Status == received.State, "接收登记未水合取消");
+
+        var sample = new LocalStore(Path.Combine(root, "attachment-index"));
+        var attached = outgoing.Snapshot();
+        attached.State = "已送达";
+        attached.Transfers[0].Name = "A.bin";
+        sample.Append(attached);
+        var cached = sample.AttachmentHistory(peer).Single();
+        cached.Transfers[0].Name = "调用方修改";
+        Check(sample.AttachmentHistory(peer).Single().Transfers[0].Name == "A.bin", "调用方污染索引");
+        attached.Transfers[0].Name = "B.bin";
+        sample.Append(attached);
+        Check(sample.AttachmentHistory(peer).Single().Transfers[0].Name == "B.bin", "追加后索引过期");
+        string history = Directory.GetFiles(sample.Root, "history-*.jsonl").Single();
+        string replacement = Path.Combine(sample.Root, "replacement.tmp");
+        File.WriteAllText(replacement, File.ReadAllText(history).Replace("B.bin", "C.bin"), new UTF8Encoding(false));
+        File.SetLastWriteTimeUtc(replacement, File.GetLastWriteTimeUtc(history));
+        File.Replace(replacement, history, null);
+        Check(sample.AttachmentHistory(peer).Single().Transfers[0].Name == "C.bin", "同长度同时间替换后未重建");
+        sample.CompactHistory(peer);
+        Check(sample.AttachmentHistory(peer).Single().Transfers[0].Name == "C.bin", "整理后索引错误");
+        sample.DeleteRecords(peer, new[] { attached });
+        Check(sample.AttachmentHistory(peer).Count == 0 && sample.RetryHistory(peer).Count == 0, "删除后缓存复活了附件");
 
         var text = new ChatRecord { PeerId = "text-only", Packet = 1, Text = "普通文本", Time = utc, State = "已收到" };
         writer.Append(text);

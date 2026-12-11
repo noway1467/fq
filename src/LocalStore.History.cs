@@ -69,7 +69,7 @@ namespace FeiqLight
         private static void MarkFileDeleted(FileTransferState file)
         {
             file.LocalPath = null;
-            file.Status = IncomingBatchState.Deleted;
+            file.SetReceiveStatus(IncomingBatchState.Deleted, ReceiveRetry.Stopped);
             file.Percent = 0;
             file.BytesPerSecond = 0;
             file.Error = null;
@@ -333,10 +333,10 @@ namespace FeiqLight
         {
             if (record.Time.Kind == DateTimeKind.Utc) record.Time = record.Time.ToLocalTime();
             ApplyIncomingCancellations(record, canceled);
-            if (!record.Outgoing || record.State != "等待确认") return false;
+            if (!record.Outgoing || record.DeliveryPolicy != SendRetry.AwaitingAck) return false;
             string key = record.PeerId + "/" + record.Packet;
             if (pending != null ? pending.Contains(key) : activePending.ContainsKey(key)) return false;
-            record.State = "上次退出，未确认送达";
+            record.SetDelivery("上次退出，未确认送达", SendRetry.Retryable);
             return true;
         }
 
@@ -467,48 +467,7 @@ namespace FeiqLight
             bool incomingOnly = false,
             bool includeUnconfirmed = false)
         {
-            lock (gate)
-            {
-                string path = HistoryPath(peerId);
-                var records = new Dictionary<string, ChatRecord>();
-                if (!File.Exists(path)) return records.Values.ToList();
-                HashSet<string> deleted = DeletedKeys(peerId);
-                // 清空与后台取消必须覆盖全部历史，不能沿用聊天页的尾部读取上限。
-                foreach (string line in File.ReadLines(path, Encoding.UTF8))
-                {
-                    try
-                    {
-                        ChatRecord record = json.Deserialize<ChatRecord>(line);
-                        if (record == null || record.PeerId != peerId ||
-                            incomingOnly && record.Outgoing ||
-                            packet.HasValue && record.Packet != packet.Value)
-                        {
-                            continue;
-                        }
-                        if (record.Deleted || deleted.Contains(RecordKey(record)))
-                        {
-                            records.Remove(RecordKey(record));
-                            continue;
-                        }
-                        if (record.Transfers != null && record.Transfers.Length > 0 ||
-                            includeUnconfirmed && record.Outgoing)
-                        {
-                            records[RecordKey(record)] = record;
-                        }
-                        else
-                        {
-                            records.Remove(RecordKey(record));
-                        }
-                    }
-                    catch (ArgumentException) { }
-                    catch (InvalidOperationException) { }
-                }
-                foreach (ChatRecord record in records.Values) HydrateRecord(record);
-                return records.Values
-                    .Where(record => record.Transfers != null && record.Transfers.Length > 0 ||
-                        includeUnconfirmed && record.Outgoing)
-                    .ToList();
-            }
+            return IndexedAttachments(peerId, packet, incomingOnly, includeUnconfirmed, false);
         }
 
         private sealed class RecentHistory

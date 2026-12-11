@@ -94,7 +94,7 @@ namespace FeiqLight
                 pendingTcpTargets.Clear();
                 probeCooldowns.Clear();
             }}
-            foreach(Pending item in interrupted)Complete(item.Record,"网络已切换，未确认送达");
+            foreach (Pending item in interrupted) Complete(item.Record, "网络已切换，未确认送达", SendRetry.Retryable);
             Action reset=NetworkReset;if(reset!=null)reset();Changed();
         }
         // 网络切换或用户刷新时立即复核：仍能回应的联系人保持在线，失联者约 6 秒内离线。
@@ -196,7 +196,11 @@ namespace FeiqLight
                     foreach (Pending item in pending.Values.ToList())
                     {
                         if (item.Canceled || item.Sending!=0 || item.Transmitting!=0 || item.Delivered || (now - item.Last).TotalSeconds < 2) continue;
-                        if (item.Attempts >= 4) { pending.Remove(item.Record.Packet); item.Record.State="未确认送达，请检查网络后重发"; failed.Add(item); }
+                        if (item.Attempts >= 4) {
+                            pending.Remove(item.Record.Packet);
+                            item.Record.SetDelivery("未确认送达，请检查网络后重发", SendRetry.Retryable);
+                            failed.Add(item);
+                        }
                     }
                     foreach (string key in seen.Where(p => (now - p.Value).TotalMinutes > 10).Select(p => p.Key).ToList()) seen.Remove(key);
                     foreach (var entry in offers.Where(pair=>pair.Value.Expires<now&&pair.Value.ActiveClients.Count==0).ToArray()) {

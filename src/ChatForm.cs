@@ -30,12 +30,14 @@ namespace FeiqLight
         private ReceivedFile FindReceived(long packet,int fileId) { ReceivedFile item;receivedFiles.TryGetValue(packet+":"+fileId,out item);return item; }
         private void AddReceived(ReceivedFile item) { receivedFiles.Add(item.Packet+":"+item.File.Id,item);files.Items.Add(item); }
         private void RemoveReceived(ReceivedFile item) { receivedFiles.Remove(item.Packet+":"+item.File.Id);files.Items.Remove(item); }
-        private void QueueState(ReceivedFile item,string status)
+        private void QueueState(ReceivedFile item, string status, ReceiveRetry policy = ReceiveRetry.Active)
         {
             item.Status=status;
             FileTransferState state=(item.Record.Transfers??new FileTransferState[0]).FirstOrDefault(file=>file.Id==item.File.Id);
             if(state==null)return;
-            state.Status=status;state.MarkCurrent();queuedChanges[item.Packet]=item.Record;
+            state.SetReceiveStatus(status, policy);
+            state.MarkCurrent();
+            queuedChanges[item.Packet] = item.Record;
             if(queueFlushPosted)return;
             queueFlushPosted=true;main.Ui(FlushQueueChanges);
         }
@@ -219,7 +221,7 @@ namespace FeiqLight
                 foreach(ChatRecord record in records.Where(r=>!r.Outgoing))foreach(FileTransferState file in record.Transfers??new FileTransferState[0]) {
                     if(files.Items.Count>=network.Settings.PendingFileLimit)break;
                     if(file.Status=="已拒绝"||file.Status=="对方已取消发送"||file.Status=="本机文件已删除"||file.Status=="已保存"||!String.IsNullOrEmpty(file.LocalPath)||!SecureIdentity.ValidFingerprint(file.Sha256))continue;
-                    if(FileTransferState.ActiveStage(file.Status)||file.Status=="排队中")file.Status="已恢复 · 点击续传";
+                    if (file.RetryPolicy == ReceiveRetry.Active) file.SetReceiveStatus("已恢复 · 点击续传", ReceiveRetry.Interrupted);
                     file.MarkCurrent();
                     AddReceived(new ReceivedFile{Packet=record.Packet,Record=record,File=new Attachment{Id=file.Id,Name=file.Name,Size=file.Size,Modified=file.Modified,Sha256=file.Sha256,RelativePath=file.RelativePath},AutomaticPending=false,Status=file.Status});
                 }
@@ -501,7 +503,8 @@ namespace FeiqLight
             ReceivedFile existing = FindReceived(record.Packet,fileId);
             if (existing != null) record = existing.Record;
             FileTransferState state = (record.Transfers ?? new FileTransferState[0]).FirstOrDefault(f => f.Id == fileId);
-            if (state == null || !String.IsNullOrEmpty(state.LocalPath) || !AppSettings.AutoRetryReceiveState(state.Status, network.Settings.AutoReceiveFiles) ||
+            if (state == null || !String.IsNullOrEmpty(state.LocalPath) ||
+                !ReceiveRetryPolicy.Eligible(state.RetryPolicy, network.Settings.AutoReceiveFiles) ||
                 TaskReceiving(record.Packet, fileId) || existing == null && PendingFileCount >= network.Settings.PendingFileLimit) return false;
             QueueTask(record, fileId, true);
             return true;

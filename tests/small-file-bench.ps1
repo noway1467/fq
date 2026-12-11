@@ -125,12 +125,13 @@ if($WindowsRevision){
     $revisionSources=@(& git -C $root ls-tree -r --name-only $WindowsRevision -- src)
     if($LASTEXITCODE){throw "无法列出基准版本 Windows 源码：$WindowsRevision"}
     if ($revisionSources -contains 'src/ChatRecord.cs') { $windowsFiles += 'src/ChatRecord.cs' }
+    if ($revisionSources -contains 'src/FileStamp.cs') { $windowsFiles += 'src/FileStamp.cs' }
     if ($revisionSources -contains 'src/IncomingCancellationStore.cs') { $windowsFiles += 'src/IncomingCancellationStore.cs' }
     $windowsFiles+=@($revisionSources | Where-Object {$_ -like 'src/LanService*.cs' -or $_ -like 'src/LocalStore*.cs' -or $_ -eq 'src/HistoryCompaction.cs' -or $_ -eq 'src/HistoryBackup.cs' -or $_ -eq 'src/HistoryStorage.cs'})
 }else{
     $windowsFiles += @('src/ChatRecord.cs','src/IncomingCancellationStore.cs')
     $windowsFiles+=@('src/LocalStore.cs','src/LocalStore.History.cs','src/HistoryCompaction.cs','src/HistoryBackup.cs','src/HistoryStorage.cs')
-    $windowsFiles+=@('src/LocalStore.ReceivedRecovery.cs')
+    $windowsFiles+=@('src/LocalStore.AttachmentIndex.cs','src/LocalStore.ReceivedRecovery.cs','src/FileStamp.cs')
     $windowsFiles+=@(Get-ChildItem -LiteralPath "$root/src" -Filter 'LanService*.cs' -File | ForEach-Object { 'src/'+$_.Name })
 }
 $windowsSources=@($windowsFiles | ForEach-Object { Write-BenchSource $_ $WindowsRevision })

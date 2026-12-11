@@ -47,7 +47,7 @@ namespace FeiqLight
             public string DeviceId, Fingerprint, Sha256;
             public int Pushing;
             public bool Canceled, Stored, SourceMissing;
-            public SourceStamp? VerifiedSource;
+            public FileStamp? VerifiedSource;
             public long VerifiedChangeTime;
             public readonly HashSet<TcpClient> ActiveClients = new HashSet<TcpClient>();
             public readonly Dictionary<TcpClient,long> ActiveStreams = new Dictionary<TcpClient,long>();
@@ -237,7 +237,7 @@ namespace FeiqLight
                 offers.Clear();
                 RemoveReleases(item=>true);
                 // 即使 UI 已销毁，持久层仍持有原记录，可在退出时保存明确终态。
-                foreach (Pending item in pending.Values) item.Record.State = "已退出，未确认送达";
+                foreach (Pending item in pending.Values) item.Record.SetDelivery("已退出，未确认送达", SendRetry.Retryable);
                 pending.Clear();
             }
             if(Security!=null){Security.TrustRevoked-=OnTransportRevoked;Security.Dispose();}
