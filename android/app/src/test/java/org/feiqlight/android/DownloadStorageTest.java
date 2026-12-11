@@ -121,10 +121,26 @@ public final class DownloadStorageTest {
     @Test public void selectedFolderAndHistoricalLocationsRemainUnchanged()throws Exception {
         Context context=RuntimeEnvironment.getApplication();Media media=provider(context);FileFeaturesTest.Docs docs=FileFeaturesTest.provider(context);
         ReceivedStorage storage=new ReceivedStorage(context);File old=source(context,"旧下载文件");Uri downloaded=storage.save(old,"旧.txt",new LanNode.Transfer());
-        storage.choose(TREE,FLAGS);File custom=source(context,"自选目录文件");Uri saved=storage.save(custom,"自选.txt",new LanNode.Transfer());
+        storage.choose(TREE, FLAGS);
+        File custom = source(context, "自选目录文件");
+        Uri saved = storage.save(custom, "自选.txt", "旧目录/自选.txt", new LanNode.Transfer());
         assertEquals(TREE,new ReceivedStorage(context).tree());assertEquals("feiq.documents",saved.getAuthority());assertEquals(1,media.files.size());
         assertEquals(downloaded,storage.save(old,"旧.txt",new LanNode.Transfer()));assertEquals(1,docs.files.size());
         storage.useDefault();assertEquals(saved,storage.save(custom,"自选.txt",new LanNode.Transfer()));assertEquals(saved,storage.existingSaved(custom));
+        String id = DocumentsContract.getDocumentId(saved);
+        File external = docs.files.remove(id);
+        docs.missingResponse = 2;
+        context.getSharedPreferences("received_locations", 0).edit().remove(custom.getName() + ".parent").commit();
+        assertNull(storage.existingSaved(custom));
+        assertEquals(0, storage.bytes(custom));
+        fails(() -> { storage.delete(custom); return null; });
+        assertEquals(saved, storage.saved(custom));
+        assertTrue(external.isFile());
+        docs.files.put(id, external);
+        assertEquals(saved, new ReceivedStorage(context).existingSaved(custom));
+        docs.deleteDocument(id);
+        assertNull(storage.existingSaved(custom));
+        assertNull(storage.saved(custom));
     }
     @Test public void failedWriteCorruptionAndCancellationKeepFullPrivateFile()throws Exception {
         Context context=RuntimeEnvironment.getApplication();Media media=provider(context);ReceivedStorage storage=new ReceivedStorage(context);
