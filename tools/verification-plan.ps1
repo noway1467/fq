@@ -19,6 +19,18 @@ function Get-VerificationChangedFiles([string]$Project, [string]$BaseRef = 'HEAD
 function Get-VerificationPlan([string[]]$Files) {
     $android = 'org.feiqlight.android.'
     $rules = @(
+        @{ Pattern = '^src/(LocalStore\.(AttachmentIndex|ReceivedRecovery)|FileStamp|HistoryCompaction|HistoryStorage|Models)\.cs$'
+            WindowsTransfer = @('local-files'); WindowsSend = @('单一读出口', '跨端共用入站批次', '普通文本') },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(FileTaskIndex|HistoryArchive|TaskAdapter|TaskPageQuery)\.java$'
+            AndroidTests = @("${android}FileTaskIndexTest", "${android}TaskSourceTest",
+                "${android}HistoryArchiveTest.encryptedSelectionImportIsAtomicDeduplicatedAndPreservesDeletion") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/IconButton\.java$'
+            AndroidTests = @("${android}TaskSourceTest.pagesKeepTheOldestSearchMatchAndGuestAtThePageBoundary") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/core/(ReceiveRetry|SendRetry|LanOfferStore|SourceDigest)\.java$'
+            AndroidTests = @("${android}core.IncomingBatchVectorTest", "${android}FileTaskIndexTest",
+                "${android}TransferMilestoneTest.failureAfterOnlineScanRetriesTextAndFileWithoutAnotherPresenceEvent"); Interop = $true },
+        @{ Pattern = '^tests/(android-interop|partial-interop|network-pressure|small-file-transfer|small-file-bench|whole-offer-cancel)\.ps1$'
+            Interop = $true; PlanCheck = $true },
         @{ Pattern = '^src/(ChatForm(\.(Send|SendRecovery))?|MainForm\.AutoRetry|ChatRecord)\.cs$'
             WindowsSend = @('*'); WindowsRecheck = @('草稿') },
         @{ Pattern = '^src/(MainForm\.TransferActions|CommitPublish)\.cs$'

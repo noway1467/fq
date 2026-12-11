@@ -4,6 +4,8 @@
 
 ## 阅读入口
 
+附件历史索引与中断恢复分别见 [Windows 附件索引](../src/LocalStore.AttachmentIndex.cs) 和 [删除恢复](../src/LocalStore.ReceivedRecovery.cs)。Android 的 [SQLite 附件索引](../android/app/src/main/java/org/feiqlight/android/FileTaskIndex.java) 为分页和重试提供候选，来源摘要校验见 [SourceDigest](../android/app/src/main/java/org/feiqlight/android/core/SourceDigest.java)。
+
 普通文本恢复的记录模型见 [ChatRecord.cs](../src/ChatRecord.cs)，Android 的持久提交入口见 [TextOutbox.java](../android/app/src/main/java/org/feiqlight/android/TextOutbox.java)。Windows 会话剪贴板的模态确认和身份核验见 [ChatForm.ClipboardSync.cs](../src/ChatForm.ClipboardSync.cs)。
 
 | 内容 | 文档 |
