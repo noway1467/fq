@@ -97,6 +97,19 @@ namespace FeiqLight
             return transferRecords.TryGetValue(TransferKey(record), out current) ? current : record;
         }
 
+        private void OnReceivedFileRecovered(ChatRecord recovered, string path)
+        {
+            Ui(() => {
+                var current = CurrentTransferRecord(recovered);
+                if (current != recovered && !LocalStore.RestoreReceivedPath(current, recovered, path)) return;
+                TrackTransfer(current);
+                ChatForm chat;
+                if (chats.TryGetValue(current.PeerId, out chat) && !chat.IsDisposed) chat.Delivery(current);
+                InvalidateLocalFileCheck(path);
+                NotifyLocalFilesChanged(new[] { path });
+            });
+        }
+
         internal void CheckLocalFilesAsync(IEnumerable<ChatRecord> records)
         {
             if (IsDisposed || Disposing || !IsHandleCreated) return;
@@ -143,13 +156,16 @@ namespace FeiqLight
             }
             pendingLocalFileRecords.Clear();
             LocalFileCheck[] snapshot = checks.Values.Where(check => !busyPaths.Contains(check.Path)).ToArray();
-            if (snapshot.Length == 0) return;
+            if (snapshot.Length == 0 && !store.HasPendingReceivedDeletion) return;
             lock (localFilesGate)
             {
                 foreach (LocalFileCheck check in snapshot) localFileRevisions.TryGetValue(check.Path, out check.Revision);
             }
             checkingLocalFiles = true;
-            Task.Run(() => snapshot.Select(check => !File.Exists(check.Path)).ToArray()).ContinueWith(task => Ui(() =>
+            Task.Run(() => {
+                store.RecoverReceivedDeletion();
+                return snapshot.Select(check => !File.Exists(check.Path)).ToArray();
+            }).ContinueWith(task => Ui(() =>
             {
                 try
                 {

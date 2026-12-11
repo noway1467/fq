@@ -23,6 +23,7 @@ $core = @(Get-ChildItem -LiteralPath "$root/android/app/src/main/java/org/feiqli
 & "$JavaHome/bin/javac.exe" -encoding UTF-8 -sourcepath "$root/android/app/src/main/java" -d $temporary @core $javaTestSource
 if ($LASTEXITCODE -ne 0) { throw 'Android 断点互通入口编译失败' }
 $sources = @('Protocol.cs','Models.cs','ChatRecord.cs','LocalStore.cs','LocalStore.History.cs',
+    'LocalStore.ReceivedRecovery.cs',
     'IncomingCancellationStore.cs','HistoryCompaction.cs',
     'HistoryBackup.cs','HistoryStorage.cs','MessageText.cs','RequestInput.cs','SecureIdentity.cs','LanNetwork.cs',
     'SendBatch.cs') | ForEach-Object { Join-Path "$root/src" $_ }

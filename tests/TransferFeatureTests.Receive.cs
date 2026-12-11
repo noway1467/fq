@@ -422,7 +422,8 @@ namespace FeiqLight.Tests
                 aliasRecord.Transfers[0].LocalPath != null, "100%保存中或同路径旧记录未受到保护");
 
             var bytes = new byte[] { 11, 0, 37 };
-            string pathToKeep = Path.Combine(keep, "原件.bin");
+            string removable = Directory.CreateDirectory(Path.Combine(keep, "可拔目录")).FullName;
+            string pathToKeep = Path.Combine(removable, "原件.bin");
             File.WriteAllBytes(pathToKeep, bytes);
             ChatRecord original = make(7, new[] { pathToKeep });
             original.Transfers[0].Size = bytes.Length;
@@ -446,11 +447,26 @@ namespace FeiqLight.Tests
                 Length = entry.Length, WriteUtcTicks = entry.WriteUtcTicks });
             result = store.DeleteReceivedFiles(new[] { original }, true, null, true);
             Check(result.DeletedCount == 1 && !File.Exists(pathToKeep), "解除占用后原项未能重试");
-            File.WriteAllBytes(pathToKeep, bytes);
-            File.SetLastWriteTimeUtc(pathToKeep, new DateTime(entry.WriteUtcTicks, DateTimeKind.Utc));
+            Directory.Delete(removable);
             File.WriteAllText(Path.Combine(store.Root, "received-delete.pending.json"), recovery);
             var recovered = new LocalStore(store.Root);
+            Check(recovered.HasPendingReceivedDeletion, "目录离线时丢失了恢复日志");
+            var later = recovered.History(original.PeerId, 10).Single(r => r.Packet == original.Packet);
+            later.Text = "目录离线期间更新的正文";
+            recovered.Append(later);
+            string independent = Path.Combine(keep, "同一时段的其他文件.txt");
+            File.WriteAllText(independent, "x");
+            recovered.DeleteReceivedFile(make(8, new[] { independent }), independent);
+            Check(!File.Exists(independent) && recovered.HasPendingReceivedDeletion, "无关删除覆盖了离线项的恢复日志");
+            Directory.CreateDirectory(removable);
+            File.WriteAllBytes(pathToKeep, bytes);
+            File.SetLastWriteTimeUtc(pathToKeep, new DateTime(entry.WriteUtcTicks, DateTimeKind.Utc));
+            using (new FileStream(registry, FileMode.Open, FileAccess.Read, FileShare.Read)) {
+                recovered.History(original.PeerId, 10);
+                Check(recovered.HasPendingReceivedDeletion && File.Exists(pathToKeep), "登记写失败提前消费了恢复日志");
+            }
             var row = recovered.History(original.PeerId, 10).Single(r => r.Packet == original.Packet);
+            Check(!recovered.HasPendingReceivedDeletion && row.Text == later.Text, "恢复覆盖了后续消息或遗留日志");
             Check(row.Transfers[0].LocalPath == pathToKeep && File.ReadAllBytes(pathToKeep).SequenceEqual(bytes),
                 "重启未恢复仍存在的原件");
             result = recovered.DeleteReceivedFiles(new[] { row }, true, null, true);

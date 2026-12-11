@@ -25,7 +25,9 @@ namespace FeiqLight
                 if (!registered.Any(p => SameReceivedPath(p, fullPath)))
                     throw new IOException("只能删除这条消息中已接收的本机文件。");
                 if (Directory.Exists(fullPath)) throw new IOException("不能通过附件入口删除文件夹。");
-                RecoverReceivedDeletion();
+                RecoverReceivedDeletion(selectedPath: fullPath);
+                if (pendingDeletions.Values.Any(item => SameReceivedPath(item.Path, fullPath)))
+                    throw new IOException("此附件的保存记录仍待恢复，请检查目录连接和写入权限后重试。");
                 LoadReceivedFiles();
                 var remaining = registered.Where(p => !SameReceivedPath(p, fullPath)).ToArray();
                 ChatRecord next = record.Snapshot();
@@ -374,6 +376,7 @@ namespace FeiqLight
         {
             lock (gate)
             {
+                RecoverReceivedDeletion();
                 LoadReceivedFiles();
                 // 只读取本程序的历史登记；绝不扫描默认或自定义接收目录。
                 var records = Directory.EnumerateFiles(HistoryRoot, "history-*.jsonl")
@@ -547,6 +550,7 @@ namespace FeiqLight
         {
             lock (gate)
             {
+                RecoverReceivedDeletion(peerId);
                 if (limit < 1 || limit > 10000) throw new ArgumentOutOfRangeException("limit");
                 string path = HistoryPath(peerId);
                 if (!File.Exists(path)) return new List<ChatRecord>();
@@ -672,6 +676,7 @@ namespace FeiqLight
             HashSet<string> pending;
             lock (gate)
             {
+                RecoverReceivedDeletion(peerId);
                 string path = HistoryPath(peerId);
                 if (!File.Exists(path)) return result;
                 canceled = CancellationSnapshot();

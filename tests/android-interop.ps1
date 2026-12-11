@@ -23,6 +23,7 @@ $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
 $service = @(Get-ChildItem -LiteralPath "$root/src" -Filter 'LanService*.cs' -File | ForEach-Object FullName)
 $service+=@((Join-Path $root 'src\HistoryBackup.cs'),(Join-Path $root 'src\HistoryStorage.cs'))
 $core = @('Protocol.cs','Models.cs','ChatRecord.cs','LocalStore.cs','LocalStore.History.cs',
+    'LocalStore.ReceivedRecovery.cs',
     'IncomingCancellationStore.cs','HistoryCompaction.cs',
     'MessageText.cs','RequestInput.cs','PairingCode.cs','SecureIdentity.cs','LanNetwork.cs','SendBatch.cs') |
     ForEach-Object { Join-Path "$root/src" $_ }
