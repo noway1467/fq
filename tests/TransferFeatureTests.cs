@@ -70,10 +70,12 @@ namespace FeiqLight.Tests
                     try
                     {
                         ConfirmDialog confirm=Application.OpenForms.OfType<ConfirmDialog>().FirstOrDefault();
-                        if(confirm!=null)
+                        if (confirm != null && !confirmed)
                         {
                             Check(confirmTitle!=null&&confirm.Text==confirmTitle,"出现意外确认框："+confirm.Text);
-                            if(beforeConfirm!=null)beforeConfirm();confirmed=true;
+                            // 截图会处理窗口消息，必须先认领确认框，防止同一个定时器回调再次进入。
+                            confirmed = true;
+                            if (beforeConfirm != null) beforeConfirm();
                             Controls(confirm).OfType<Button>().Single(button=>button.Text==confirmButton).PerformClick();
                         }
                         NoticeDialog notice=Application.OpenForms.OfType<NoticeDialog>().FirstOrDefault();
@@ -163,7 +165,10 @@ namespace FeiqLight.Tests
             if (args.Length > 2 && args[2] == "local-files")
             {
                 Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException); Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false); WindowsFormsSynchronizationContext.AutoInstall = false; SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
-                LocalFileRegressions(); Console.WriteLine("TOTAL " + passed + " passed, " + failed + " failed"); return failed == 0 ? 0 : 1;
+                LocalFileRegressions();
+                Run("批量删除时的文件占用、写盘失败和重启恢复", BatchDeleteFailureRegression);
+                Console.WriteLine("TOTAL " + passed + " passed, " + failed + " failed");
+                return failed == 0 ? 0 : 1;
             }
             if(args.Length>2&&(args[2]=="settings-cleanup"||args[2]=="ui-corrections"))
             {

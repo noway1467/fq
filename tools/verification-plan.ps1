@@ -25,6 +25,7 @@ function Get-VerificationPlan([string[]]$Files) {
             WindowsSend = @('取消发送等待写盘', '接收历史保存失败', '附件取消回执') },
         @{ Pattern = '^src/(MainForm\.(Messages|Transfers)|IncomingCancellationStore|LocalStore(\.History)?)\.cs$'
             WindowsSend = @('接收历史保存失败', '附件取消回执', '单一读出口') },
+        @{ Pattern = '^src/(MainForm\.LocalFiles|LocalStore(\.History)?)\.cs$'; WindowsTransfer = @('local-files') },
         @{ Pattern = '^src/ChatForm\.Receive\.cs$'; WindowsSend = @('附件取消回执') },
         @{ Pattern = '^(src/ToolsService(\.Requests)?|tests/ToolsTests(\.SharedFiles)?)\.cs$'; WindowsShare = $true },
         @{ Pattern = '^src/(LanService\.(Messages|Transport|Discovery|SecureSync)|SecureIdentity|Protocol|MessageText)\.cs$'
@@ -63,6 +64,10 @@ function Get-VerificationPlan([string[]]$Files) {
                 "${android}core.NetworkRecoveryTest.trustedCancellationArrivesBeforeRediscovery"); Interop = $true },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/SharedFiles\.java$'
             AndroidTests = @("${android}SharedFilesTest") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/ReceivedStorage\.java$'
+            AndroidTests = @("${android}DownloadStorageTest", "${android}FileFeaturesTest.missingSavedFilesDiscardOnlyStaleLocations") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/ReceiveScheduler\.java$'
+            AndroidTests = @("${android}TransferMilestoneTest.connectionAndServiceInterruptionKeepRealPartials") },
         @{ Pattern = ('^android/app/src/main/java/org/feiqlight/android/' +
                 '(IncomingOfferCompletion|ReceivedFilesManager|ReceiveScheduler|ChatPageResolver|ChatCardUi|' +
                 'ChatMessageActionsUi|TransferTasksUi|CommitPublish)\.java$')
@@ -100,7 +105,7 @@ function Get-VerificationPlan([string[]]$Files) {
         @{ Pattern = ('^(src/(ChatForm(\.Receive)?|IncomingCancellationStore)\.cs|' +
                 'tests/(transfer-features\.ps1|TransferFeatureTests(\.(Receive|TransferActions))?\.cs))$')
             WindowsTransfer = @('receive-menus', 'active-actions') },
-        @{ Pattern = '^tests/TransferFeatureTests\.LocalFiles\.cs$'; WindowsTransfer = @('local-files') },
+        @{ Pattern = '^tests/TransferFeatureTests(\.(LocalFiles|Receive))?\.cs$'; WindowsTransfer = @('local-files') },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/ChatStore\.java$'
             AndroidTests = @("${android}HistoryArchiveTest.encryptedSelectionImportIsAtomicDeduplicatedAndPreservesDeletion") },
         @{ Pattern = '^tests/review128-browser\.cjs$'
