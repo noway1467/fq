@@ -11,7 +11,7 @@ namespace FeiqLight
 {
     public sealed partial class LocalStore
     {
-        internal void DeleteReceivedFile(ChatRecord record, string path, bool removeFromDisk = true)
+        internal void DeleteReceivedFile(ChatRecord record, string path, bool removeFromDisk = true, int? retryFileId = null)
         {
             lock (gate)
             {
@@ -21,51 +21,57 @@ namespace FeiqLight
                 }
                 // 登记路径是真实文件名，不能像接收目录设置那样展开 %OS% 之类的环境变量。
                 string fullPath = Path.GetFullPath(path);
-                string[] registered = record.GetLocalFiles()
-                    .Concat((record.Transfers ?? new FileTransferState[0])
-                        .Select(f => f.LocalPath)
-                        .Where(p => !String.IsNullOrEmpty(p)))
-                    .ToArray();
-                bool matches = registered.Any(p =>
-                    Path.IsPathRooted(p) &&
-                    String.Equals(Path.GetFullPath(p), fullPath, StringComparison.OrdinalIgnoreCase));
-                if (!matches) throw new IOException("只能删除这条消息中已接收的本机文件。");
+                string[] registered = ReceivedPaths(record);
+                if (!registered.Any(p => SameReceivedPath(p, fullPath)))
+                    throw new IOException("只能删除这条消息中已接收的本机文件。");
                 if (Directory.Exists(fullPath)) throw new IOException("不能通过附件入口删除文件夹。");
+                RecoverReceivedDeletion();
                 LoadReceivedFiles();
-                // 父目录或磁盘已不存在时文件必然已不在，按已删除订正记录。
-                if (removeFromDisk)
-                {
-                    try { File.Delete(fullPath); }
-                    catch (DirectoryNotFoundException) { }
-                    catch (DriveNotFoundException) { }
-                }
-                if (receivedFiles.Remove(fullPath)) SaveReceivedFiles();
-                record.LocalFiles = registered
-                    .Where(p => !Path.IsPathRooted(p) ||
-                        !String.Equals(Path.GetFullPath(p), fullPath, StringComparison.OrdinalIgnoreCase))
-                    .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .ToArray();
-                foreach (FileTransferState file in record.Transfers ?? new FileTransferState[0])
-                {
-                    if (!String.IsNullOrEmpty(file.LocalPath) &&
-                        String.Equals(Path.GetFullPath(file.LocalPath), fullPath, StringComparison.OrdinalIgnoreCase))
-                    {
-                        file.LocalPath = null;
-                        file.Status = "本机文件已删除";
-                        file.Percent = 0;
-                        file.BytesPerSecond = 0;
-                        file.Error = null;
-                        file.MarkCurrent();
-                    }
-                }
-                if ((record.Transfers == null || record.Transfers.Length == 0) &&
-                    record.LocalFiles.Length == 0)
-                {
-                    record.HasAttachments = true;
-                    record.State = "本机文件已删除";
-                }
-                if (!record.Deleted) Append(record);
+                var remaining = registered.Where(p => !SameReceivedPath(p, fullPath)).ToArray();
+                ChatRecord next = record.Snapshot();
+                MarkReceivedFileDeleted(next, fullPath, remaining, retryFileId);
+                CommitReceivedDeletion(record, next, fullPath, removeFromDisk);
+                MarkReceivedFileDeleted(record, fullPath, remaining, retryFileId);
             }
+        }
+
+        private static string[] ReceivedPaths(ChatRecord record)
+        {
+            return record.GetLocalFiles().Concat((record.Transfers ?? new FileTransferState[0])
+                .Select(f => f.LocalPath).Where(p => !String.IsNullOrEmpty(p)))
+                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        }
+
+        private static bool SameReceivedPath(string path, string fullPath)
+        {
+            return !String.IsNullOrEmpty(path) && Path.IsPathRooted(path) &&
+                String.Equals(Path.GetFullPath(path), fullPath, StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static void MarkReceivedFileDeleted(ChatRecord record, string path, string[] remaining, int? retryFileId)
+        {
+            record.LocalFiles = remaining;
+            foreach (var file in record.Transfers ?? new FileTransferState[0])
+            {
+                if (!SameReceivedPath(file.LocalPath, path)) continue;
+                if (file.Id == retryFileId) file.SavedBefore = true;
+                MarkFileDeleted(file);
+            }
+            if ((record.Transfers == null || record.Transfers.Length == 0) && remaining.Length == 0)
+            {
+                record.HasAttachments = true;
+                record.State = "本机文件已删除";
+            }
+        }
+
+        private static void MarkFileDeleted(FileTransferState file)
+        {
+            file.LocalPath = null;
+            file.Status = IncomingBatchState.Deleted;
+            file.Percent = 0;
+            file.BytesPerSecond = 0;
+            file.Error = null;
+            file.MarkCurrent();
         }
 
         internal ReceivedFilesDeletionResult DeleteReceivedFiles(
@@ -181,7 +187,8 @@ namespace FeiqLight
                             else result.SkippedDeletedCount++;
                         }
                     }
-                    bool corrected = false;
+                    var corrections = new List<FileTransferState>();
+                    bool correctLegacy = false;
                     var unlinked = files
                         .Where(f => String.IsNullOrEmpty(f.Item2) && !busyFiles.Contains(f.Item1))
                         .GroupBy(f => f.Item1.Id)
@@ -195,13 +202,7 @@ namespace FeiqLight
                             if (apply && (file.Status != "本机文件已删除" || file.Percent != 0 ||
                                 file.BytesPerSecond != 0 || file.Error != null))
                             {
-                                file.LocalPath = null;
-                                file.Status = "本机文件已删除";
-                                file.Percent = 0;
-                                file.BytesPerSecond = 0;
-                                file.Error = null;
-                                file.MarkCurrent();
-                                corrected = true;
+                                corrections.Add(file);
                             }
                         }
                         else
@@ -215,19 +216,27 @@ namespace FeiqLight
                         if (record.State == "已保存" || record.State == "本机文件已删除")
                         {
                             result.SkippedDeletedCount += count;
-                            if (apply)
-                            {
-                                record.LocalFiles = new string[0];
-                                record.State = "本机文件已删除";
-                                corrected = true;
-                            }
+                            correctLegacy = apply && record.State != IncomingBatchState.Deleted;
                         }
                         else
                         {
                             result.UnreceivedCount += count;
                         }
                     }
-                    if (corrected && !record.Deleted) Append(record);
+                    if (correctLegacy || corrections.Count != 0)
+                    {
+                        var next = record.Snapshot();
+                        foreach (var file in corrections) MarkFileDeleted(next.Transfers[Array.IndexOf(record.Transfers, file)]);
+                        if (correctLegacy)
+                        {
+                            next.LocalFiles = new string[0];
+                            next.State = IncomingBatchState.Deleted;
+                        }
+                        if (!next.Deleted) Append(next);
+                        foreach (var file in corrections) MarkFileDeleted(file);
+                        record.LocalFiles = next.LocalFiles;
+                        record.State = next.State;
+                    }
                 }
             }
             return result;
@@ -265,12 +274,13 @@ namespace FeiqLight
             receivedFiles = loaded;
         }
 
-        private void SaveReceivedFiles()
+        private void SaveReceivedFiles(Dictionary<string, ReceivedFileRegistration> next)
         {
-            string serialized = json.Serialize(receivedFiles.Values.ToArray());
+            string serialized = json.Serialize(next.Values.ToArray());
             SecureIdentity.AtomicBytes(
                 Path.Combine(Root, "received-files.json"),
                 Encoding.UTF8.GetBytes(serialized));
+            receivedFiles = next;
         }
 
         private void RegisterReceivedFiles(ChatRecord record)
@@ -284,19 +294,20 @@ namespace FeiqLight
                 .ToArray();
             if (paths.Length == 0) return;
             LoadReceivedFiles();
-            bool changed = false;
+            Dictionary<string, ReceivedFileRegistration> next = null;
             foreach (string path in paths)
             {
                 if (!Path.IsPathRooted(path)) continue;
                 string fullPath = Path.GetFullPath(path);
-                if (receivedFiles.ContainsKey(fullPath) || !File.Exists(fullPath)) continue;
+                if ((next ?? receivedFiles).ContainsKey(fullPath) || !File.Exists(fullPath)) continue;
                 var info = new FileInfo(fullPath);
                 FileTransferState transfer = (record.Transfers ?? new FileTransferState[0])
                     .FirstOrDefault(f =>
                         String.Equals(f.LocalPath, path, StringComparison.OrdinalIgnoreCase));
                 // 升级导入旧记录时，长度已不符的同名文件不能认作原接收文件。
                 if (transfer != null && transfer.Size != info.Length) continue;
-                receivedFiles.Add(fullPath, new ReceivedFileRegistration
+                if (next == null) next = new Dictionary<string, ReceivedFileRegistration>(receivedFiles, receivedFiles.Comparer);
+                next.Add(fullPath, new ReceivedFileRegistration
                 {
                     Path = fullPath,
                     PeerId = record.PeerId,
@@ -304,9 +315,8 @@ namespace FeiqLight
                     Length = info.Length,
                     WriteUtcTicks = info.LastWriteTimeUtc.Ticks
                 });
-                changed = true;
             }
-            if (changed) SaveReceivedFiles();
+            if (next != null) SaveReceivedFiles(next);
         }
 
         private HashSet<string> CancellationSnapshot()

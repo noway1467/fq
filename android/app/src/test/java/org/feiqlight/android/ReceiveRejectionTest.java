@@ -576,14 +576,19 @@ public class ReceiveRejectionTest {
             File target = service.receivedFile(peer, message.number, file);
             String key = ChatService.fileKey(peer.id(), message.number, file.id, false);
             var db = service.store.getWritableDatabase();
-            db.execSQL("CREATE TRIGGER fail_delete BEFORE INSERT ON transfer_states WHEN NEW.state='本机文件已删除' "
-                    + "BEGIN SELECT RAISE(ABORT, '模拟删除记录写失败'); END");
+            db.setForeignKeyConstraintsEnabled(true);
+            db.execSQL("CREATE TABLE delete_parent(id INTEGER PRIMARY KEY)");
+            db.execSQL("CREATE TABLE delete_child(id INTEGER REFERENCES delete_parent(id) DEFERRABLE INITIALLY DEFERRED)");
+            db.execSQL("CREATE TRIGGER fail_delete AFTER INSERT ON transfer_states WHEN NEW.state='本机文件已删除' "
+                    + "BEGIN INSERT INTO delete_child VALUES(1); END");
             service.deleteReceivedFile(peer, message.number, file);
             settle(service);
             assertArrayEquals(new byte[]{1, 2, 3}, Files.readAllBytes(target.toPath()));
             assertFalse(service.receivedFileOperations.contains(target));
             assertEquals("已保存", service.progress(peer.id(), message.number, file.id, false).state);
-            assertEquals("已保存", service.store.transfer(key).state);
+            try (ChatStore reopened = new ChatStore(service)) {
+                assertEquals("已保存", reopened.transfer(key).state);
+            }
             db.execSQL("DROP TRIGGER fail_delete");
             service.deleteReceivedFile(peer, message.number, file);
             settle(service);

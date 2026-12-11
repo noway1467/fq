@@ -7,6 +7,7 @@ import android.database.DatabaseUtils;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteOpenHelper;
 import android.database.sqlite.SQLiteStatement;
+import org.feiqlight.android.core.IncomingBatchState;
 import org.feiqlight.android.core.LanNode;
 import org.feiqlight.android.core.Protocol;
 import org.feiqlight.android.core.SecureIdentity;
@@ -119,6 +120,10 @@ final class ChatStore extends SQLiteOpenHelper {
     boolean transfer(String key, String peer, long packet, int percent, String state) {
         return transfer(key, peer, packet, percent, state, false);
     }
+    boolean commitReceivedFileDeletion(String key, String peer, long packet) {
+        // 单条条件写入由 SQLite 自动提交。延迟约束失败也会回滚，下一次删除可沿用同一连接。
+        return writeTransfer(getWritableDatabase(), key, peer, packet, 0, IncomingBatchState.DELETED, false);
+    }
     boolean transfer(String key, String peer, long packet, int percent, String state, boolean redownload) {
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransactionNonExclusive();
@@ -145,13 +150,14 @@ final class ChatStore extends SQLiteOpenHelper {
         int dir = outgoing ? 1 : 0;
         String sql = "INSERT OR REPLACE INTO transfer_states(task,peer,packet,percent,state,time)"
                 + " SELECT ?1,?2,?3,?4,?5,?6"
-                + " WHERE NOT EXISTS (SELECT 1 FROM deleted_messages WHERE peer=?2 AND packet=?3 AND outgoing=?7)"
+                + " WHERE (SELECT state FROM transfer_states WHERE task=?1) IS ?9"
+                + " AND NOT EXISTS (SELECT 1 FROM deleted_messages WHERE peer=?2 AND packet=?3 AND outgoing=?7)"
                 + " AND NOT EXISTS (SELECT 1 FROM deleted_attachments"
                 + " WHERE peer=?2 AND packet=?3 AND outgoing=?7 AND file_id=?8)"
                 + " AND (?5='已导入记录' OR NOT EXISTS (SELECT 1 FROM messages"
                 + " WHERE peer=?2 AND packet=?3 AND outgoing=?7 AND state='已导入记录'))";
         try (SQLiteStatement insert = db.compileStatement(sql)) {
-            Object[] parameters = {key, peer, packet, percent, state, System.currentTimeMillis(), dir, fileId};
+            Object[] parameters = {key, peer, packet, percent, state, System.currentTimeMillis(), dir, fileId, prior};
             for (int i = 0; i < parameters.length; i++) DatabaseUtils.bindObjectToProgram(insert, i + 1, parameters[i]);
             return insert.executeInsert() != -1;
         }

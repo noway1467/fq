@@ -40,6 +40,114 @@ namespace FeiqLight
             Root = Path.GetFullPath(root);
             Directory.CreateDirectory(Root);
             LoadHistoryDirectory();
+            RecoverReceivedDeletion();
+        }
+
+        private sealed class ReceivedDeletion
+        {
+            public string Path { get; set; }
+            public ChatRecord Original { get; set; }
+            public ReceivedFileRegistration Registration { get; set; }
+            public long Length { get; set; }
+            public long WriteUtcTicks { get; set; }
+        }
+
+        private void SetReceivedRegistration(string path, ReceivedFileRegistration registration)
+        {
+            if (registration == null && !receivedFiles.ContainsKey(path)) return;
+            var entries = new Dictionary<string, ReceivedFileRegistration>(receivedFiles, receivedFiles.Comparer);
+            if (registration != null) entries[path] = registration;
+            else entries.Remove(path);
+            SaveReceivedFiles(entries);
+        }
+
+        private void CommitReceivedDeletion(ChatRecord original, ChatRecord next, string path, bool removeFromDisk)
+        {
+            string journal = Path.Combine(Root, "received-delete.pending.json");
+            ReceivedFileRegistration registration;
+            receivedFiles.TryGetValue(path, out registration);
+            ReceivedDeletion undo = null;
+            // 文件仍在原处。中途退出时，用这份记录恢复文件的历史位置和原始登记信息。
+            if (removeFromDisk)
+            {
+                var info = new FileInfo(path);
+                undo = new ReceivedDeletion { Path = path, Original = original, Registration = registration };
+                try { undo.Length = info.Length; }
+                catch (FileNotFoundException) { removeFromDisk = false; }
+                catch (DirectoryNotFoundException) { removeFromDisk = false; }
+                if (removeFromDisk)
+                {
+                    undo.WriteUtcTicks = info.LastWriteTimeUtc.Ticks;
+                    SecureIdentity.AtomicBytes(journal, Encoding.UTF8.GetBytes(json.Serialize(undo)));
+                }
+            }
+            bool removedRegistration = false, wroteHistory = false;
+            try
+            {
+                if (registration != null)
+                {
+                    SetReceivedRegistration(path, null);
+                    removedRegistration = true;
+                }
+                if (!next.Deleted)
+                {
+                    Append(next);
+                    wroteHistory = true;
+                }
+                if (removeFromDisk)
+                {
+                    try
+                    {
+                        var current = new FileInfo(path);
+                        if (current.Length != undo.Length || current.LastWriteTimeUtc.Ticks != undo.WriteUtcTicks)
+                            throw new IOException("文件在更新记录期间发生变化，已保留。");
+                        File.Delete(path);
+                    }
+                    catch (FileNotFoundException) { }
+                    catch (DirectoryNotFoundException) { }
+                    catch (DriveNotFoundException) { }
+                }
+            }
+            catch
+            {
+                if (removedRegistration) SetReceivedRegistration(path, registration);
+                if (wroteHistory) Append(original.Snapshot());
+                if (removeFromDisk) File.Delete(journal);
+                throw;
+            }
+            if (!removeFromDisk) return;
+            try { File.Delete(journal); }
+            catch (IOException error) { Warning = "接收文件已删除，恢复记录待清理：" + error.Message; }
+            catch (UnauthorizedAccessException error) { Warning = "接收文件已删除，恢复记录待清理：" + error.Message; }
+        }
+
+        private void RecoverReceivedDeletion()
+        {
+            string journal = Path.Combine(Root, "received-delete.pending.json");
+            if (!File.Exists(journal)) return;
+            var undo = json.Deserialize<ReceivedDeletion>(File.ReadAllText(journal, Encoding.UTF8));
+            if (undo == null || undo.Original == null || undo.Original.Outgoing || !Path.IsPathRooted(undo.Path) ||
+                !ReceivedPaths(undo.Original).Any(p => SameReceivedPath(p, undo.Path)) ||
+                undo.Registration != null && !SameReceivedPath(undo.Registration.Path, undo.Path))
+            {
+                throw new IOException("接收文件删除恢复记录损坏，请保留资料目录以便恢复。");
+            }
+            // 恢复只修订元数据，不能按旧路径再次删除用户可能新放入的文件。
+            bool originalPresent = false;
+            try
+            {
+                var info = new FileInfo(undo.Path);
+                originalPresent = info.Length == undo.Length && info.LastWriteTimeUtc.Ticks == undo.WriteUtcTicks;
+            }
+            catch (FileNotFoundException) { }
+            catch (DirectoryNotFoundException) { }
+            if (originalPresent)
+            {
+                LoadReceivedFiles();
+                if (undo.Registration != null) SetReceivedRegistration(undo.Path, undo.Registration);
+                if (!undo.Original.Deleted) Append(undo.Original);
+            }
+            File.Delete(journal);
         }
 
         private void CacheReply(ChatRecord record)

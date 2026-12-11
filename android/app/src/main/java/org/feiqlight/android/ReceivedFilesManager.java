@@ -1,7 +1,6 @@
 package org.feiqlight.android;
 
 import android.content.SharedPreferences;
-import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteException;
 import android.net.Uri;
 import java.io.*;
@@ -105,19 +104,15 @@ final class ReceivedFilesManager {
                         String previousState = previous != null
                                 ? previous.state
                                 : task.savedProgress != null ? task.savedProgress.state : task.message.state;
-                        if (task.stored) {
-                            if ("本机文件已删除".equals(previousState)) {
-                                task.savedProgress = new ChatStore.TransferState(key, 100, "已保存");
-                                service.fileProgress(
-                                        task.peer, task.message.number, task.file.id, false, 100, "已保存", null);
-                            }
-                            continue;
-                        }
-                        if (ChatService.wasStored(previousState) && !"本机文件已删除".equals(previousState)) {
-                            task.savedProgress = new ChatStore.TransferState(key, 0, "本机文件已删除");
-                            service.fileProgress(
-                                    task.peer, task.message.number, task.file.id, false, 0, "本机文件已删除", null);
-                        }
+                        if (!ChatService.wasStored(previousState)) continue;
+                        boolean markedDeleted = IncomingBatchState.DELETED.equals(previousState);
+                        if (task.stored != markedDeleted) continue;
+                        File target = service.receivedFile(task.peer, task.message.number, task.file);
+                        if (service.receivedFileOperations.contains(target)) continue;
+                        int percent = task.stored ? 100 : 0;
+                        String state = task.stored ? IncomingBatchState.SAVED : IncomingBatchState.DELETED;
+                        task.savedProgress = new ChatStore.TransferState(key, percent, state);
+                        service.fileProgress(task.peer, task.message.number, task.file.id, false, percent, state, null);
                     }
                     result.accept(rows);
                 });
@@ -462,17 +457,20 @@ final class ReceivedFilesManager {
 
     private boolean commitDeletion(String key, String peer, long packet, File local, boolean removeFromDisk, long epoch)
             throws IOException {
-        SQLiteDatabase db = service.store.getWritableDatabase();
-        db.beginTransactionNonExclusive();
+        if (!service.receiveCurrent(epoch)) return false;
+        if (!service.store.commitReceivedFileDeletion(key, peer, packet)) {
+            throw new IOException("附件记录已变更，请刷新后重试");
+        }
+        if (!removeFromDisk) return true;
         try {
-            if (!service.store.transfer(key, peer, packet, 0, "本机文件已删除")) {
-                throw new IOException("附件记录已变更，请刷新后重试");
+            service.storage.delete(local);
+        } catch (IOException | RuntimeException failure) {
+            if (local.isFile() || service.storage.saved(local) != null) {
+                if (!service.store.transfer(key, peer, packet, 100, "已保存")) {
+                    throw new IOException("文件仍保留，附件记录已变更，请刷新后重试", failure);
+                }
             }
-            if (!service.receiveCurrent(epoch)) return false;
-            if (removeFromDisk) service.storage.delete(local);
-            db.setTransactionSuccessful();
-        } finally {
-            db.endTransaction();
+            throw failure;
         }
         return true;
     }

@@ -219,8 +219,7 @@ namespace FeiqLight
                 SetLocalFileMissing(full, false);
                 return false;
             }
-            file.SavedBefore = true;
-            store.DeleteReceivedFile(record, full, false);
+            store.DeleteReceivedFile(record, full, false, fileId);
             TrackTransfer(record);
             ChatForm chat;
             if (chats.TryGetValue(record.PeerId, out chat) && !chat.IsDisposed) chat.Delivery(record);

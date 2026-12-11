@@ -420,6 +420,41 @@ namespace FeiqLight.Tests
             Check(result.DeletedCount == 1 && result.SkippedBusyCount == 1 && File.ReadAllText(saving) == "active" &&
                 !File.Exists(other) && active.Transfers[0].Status == "保存中" &&
                 aliasRecord.Transfers[0].LocalPath != null, "100%保存中或同路径旧记录未受到保护");
+
+            var bytes = new byte[] { 11, 0, 37 };
+            string pathToKeep = Path.Combine(keep, "原件.bin");
+            File.WriteAllBytes(pathToKeep, bytes);
+            ChatRecord original = make(7, new[] { pathToKeep });
+            original.Transfers[0].Size = bytes.Length;
+            store.Append(original);
+            string registry = Path.Combine(store.Root, "received-files.json");
+            string history = Directory.GetFiles(store.Root, "history-*.jsonl").Single();
+            foreach (string lockedMetadata in new[] { registry, history })
+            {
+                using (new FileStream(lockedMetadata, FileMode.Open, FileAccess.Read, FileShare.Read))
+                    result = store.DeleteReceivedFiles(new[] { original }, true, null, true);
+                Check(result.FailedCount == 1 && result.DeletedCount == 0 && File.ReadAllBytes(pathToKeep).SequenceEqual(bytes),
+                    "元数据写失败破坏了原文件：" + result.Text);
+                var reopened = new LocalStore(store.Root).History(original.PeerId, 10).Single(r => r.Packet == original.Packet);
+                Check(original.Transfers[0].LocalPath == pathToKeep && reopened.Transfers[0].LocalPath == pathToKeep,
+                    "元数据写失败却发布了删除状态");
+            }
+            // 还原历史已提交、原文件尚未删除时的断电现场，重开须找回原位置与清理登记。
+            var serializer = new JavaScriptSerializer();
+            var entry = serializer.Deserialize<ReceivedFileRegistration[]>(File.ReadAllText(registry)).Single(r => r.Path == pathToKeep);
+            string recovery = serializer.Serialize(new { Path = pathToKeep, Original = original.Snapshot(), Registration = entry,
+                Length = entry.Length, WriteUtcTicks = entry.WriteUtcTicks });
+            result = store.DeleteReceivedFiles(new[] { original }, true, null, true);
+            Check(result.DeletedCount == 1 && !File.Exists(pathToKeep), "解除占用后原项未能重试");
+            File.WriteAllBytes(pathToKeep, bytes);
+            File.SetLastWriteTimeUtc(pathToKeep, new DateTime(entry.WriteUtcTicks, DateTimeKind.Utc));
+            File.WriteAllText(Path.Combine(store.Root, "received-delete.pending.json"), recovery);
+            var recovered = new LocalStore(store.Root);
+            var row = recovered.History(original.PeerId, 10).Single(r => r.Packet == original.Packet);
+            Check(row.Transfers[0].LocalPath == pathToKeep && File.ReadAllBytes(pathToKeep).SequenceEqual(bytes),
+                "重启未恢复仍存在的原件");
+            result = recovered.DeleteReceivedFiles(new[] { row }, true, null, true);
+            Check(result.FailedCount == 0 && result.DeletedCount == 1 && !File.Exists(pathToKeep), "恢复后原登记不可重试");
         }
 
         private static void ExpiredReReceiveRegression()
