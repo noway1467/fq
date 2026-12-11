@@ -92,14 +92,29 @@ final class TransferTasksUi {
         controls.addView(input, ip);
 
         TextView count = a.text("正在读取传输记录…", 12, a.MUTED);
-        count.setPadding(a.dp(20), a.dp(4), a.dp(20), a.dp(6));
+        count.setPadding(a.dp(8), a.dp(4), a.dp(4), a.dp(6));
         TaskAdapter tasks = new TaskAdapter(a, count, input, dialog, sourceKey);
         a.taskAdapter = tasks;
         controls.addView(tasks.sourceBar, 0);
 
         LinearLayout filters = buildFilterBar(tasks);
         controls.addView(filters);
-        controls.addView(count);
+        LinearLayout paging = a.row();
+        paging.setGravity(Gravity.CENTER_VERTICAL);
+        paging.setPadding(a.dp(12), 0, a.dp(12), a.dp(2));
+        paging.addView(count, a.weight());
+        tasks.previous = new IconButton(a, "previousPage", "上一页", a.BLUE);
+        tasks.next = new IconButton(a, "nextPage", "下一页", a.BLUE);
+        for (IconButton button : new IconButton[]{tasks.previous, tasks.next}) {
+            button.setTooltipText(button.getContentDescription());
+            button.setVisibility(View.GONE);
+            LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(a.dp(48), a.dp(48));
+            place.setMarginStart(button == tasks.next ? a.dp(12) : a.dp(4));
+            paging.addView(button, place);
+        }
+        tasks.previous.setOnClickListener(v -> tasks.turnPage(-1));
+        tasks.next.setOnClickListener(v -> tasks.turnPage(1));
+        controls.addView(paging);
 
         FrameLayout area = new FrameLayout(a);
         ListView rows = new ListView(a);
@@ -176,7 +191,7 @@ final class TransferTasksUi {
         a.fileActionsUi.fileAction(options, menu, "暂停当前列表中的接收", () -> {
             if (a.service == source && a.taskAdapter != null) {
                 a.taskAdapter.refresh();
-                source.pauseReceives(new ArrayList<>(a.taskAdapter.items));
+                currentReceives(source::pauseReceives);
             }
         });
         int queued = source.queuedTransfers();
@@ -228,6 +243,7 @@ final class TransferTasksUi {
             filters.addView(pick, new LinearLayout.LayoutParams(0, -2, 1));
             picks.add(pick);
             pick.setOnClickListener(v -> {
+                boolean changed = tasks.filter != index;
                 tasks.filter = index;
                 for (int j = 0; j < picks.size(); j++) {
                     picks.get(j).setTextColor(j == index ? a.BLUE : a.MUTED);
@@ -235,6 +251,7 @@ final class TransferTasksUi {
                             j == index ? a.accentSoftColor() : a.SURFACE, MainActivity.CONTROL_RADIUS));
                 }
                 tasks.refresh();
+                if (changed) tasks.resetPage();
             });
         }
         picks.get(0).performClick();
@@ -249,13 +266,26 @@ final class TransferTasksUi {
         }
         TaskAdapter expected = a.taskAdapter;
         ChatService source = a.service;
+        TaskPageQuery selected = expected.selection();
+        TaskPageQuery query = expected.completeCatalog ? new TaskPageQuery("", "", 0, 0) : selected;
         a.loadingTasks = true;
-        source.fileTasks(rows -> {
+        source.receivedFiles.fileTasks(query, false, page -> {
             if (a.taskAdapter != expected) return;
             a.loadingTasks = false;
             if (a.isDestroyed()) return;
-            if (source == a.service) {
-                expected.all = rows;
+            if (source == a.service && (expected.completeCatalog || selected.same(expected.selection()))) {
+                expected.completeCatalog = page.sources.isEmpty() || query.source.isEmpty() && query.search.isEmpty()
+                        && query.filter == 0 && query.page == 0 && !page.more;
+                if (!expected.completeCatalog && !query.same(expected.selection())) { loadTaskRows(); return; }
+                if (page.number < query.page) {
+                    expected.page = page.number;
+                    loadTaskRows();
+                    return;
+                }
+                expected.all = page.rows;
+                expected.sources = page.sources;
+                expected.more = page.more;
+                expected.updatePaging();
                 expected.times.clear();
                 if (!expected.scrolling && a.resumed) expected.refresh();
                 expected.scheduleStorageRefresh();
@@ -263,6 +293,12 @@ final class TransferTasksUi {
             if (a.reloadTasksPending && a.tasksDialog != null && a.tasksDialog.isShowing()) {
                 a.reloadTasksPending = false;
                 loadTaskRows();
+            }
+        }, () -> {
+            if (a.taskAdapter == expected) {
+                a.loadingTasks = false;
+                expected.loadFailed();
+                if (a.reloadTasksPending) { a.reloadTasksPending = false; loadTaskRows(); }
             }
         });
     }
@@ -477,17 +513,32 @@ final class TransferTasksUi {
         ChatService source = a.service;
         if (source == null || a.taskAdapter == null) return;
         a.taskAdapter.refresh();
-        for (ChatStore.FileTask item : new ArrayList<>(a.taskAdapter.items)) {
-            ChatStore.Conversation contact = a.conversation(item.peer);
-            String state = taskState(item);
-            if (item.guestFile == null
-                    && contact != null
-                    && !item.message.outgoing
-                    && !taskEnded(state)
-                    && !taskActive(state)) {
-                source.receive(contact.peer, item.message.number, item.file);
+        currentReceives(rows -> {
+            for (ChatStore.FileTask item : rows) {
+                ChatStore.Conversation contact = a.conversation(item.peer);
+                String state = taskState(item);
+                if (item.guestFile == null && contact != null && !item.message.outgoing && !taskEnded(state) && !taskActive(state)) {
+                    source.receive(contact.peer, item.message.number, item.file);
+                }
             }
+        });
+    }
+
+    private void currentReceives(java.util.function.Consumer<List<ChatStore.FileTask>> action) {
+        TaskAdapter expected = a.taskAdapter;
+        ChatService source = a.service;
+        if (expected == null || source == null) return;
+        TaskPageQuery query = expected.selection();
+        if (expected.page == 0 && !expected.more && !a.loadingTasks) {
+            action.accept(new ArrayList<>(expected.items));
+            return;
         }
+        source.receivedFiles.fileTasks(query, true, result -> {
+            if (a.service == source && a.taskAdapter == expected && query.same(expected.selection())) {
+                result.rows.removeIf(item -> !query.matchesState(taskState(item)));
+                action.accept(result.rows);
+            }
+        }, () -> { });
     }
 
     static String taskTime(long time, long now) {

@@ -115,6 +115,83 @@ public final class TaskSourceTest {
         }
     }
 
+    @Test public void pagesKeepTheOldestSearchMatchAndGuestAtThePageBoundary() throws Exception {
+        try (Fixture f = new Fixture()) {
+            LanNode.Peer sender = peer("pages", "长历史设备");
+            f.contacts(sender);
+            LanNode.Message batch = file(sender.id(), 77, "中文 English 0.txt", 1000).message;
+            for (int i = 1; i < 55; i++) batch.files.add(new Protocol.Attachment(i, "中文 English " + i + ".txt", 1, 1));
+            f.io.submit(() -> f.store.message(sender, batch, false, false)).get(5, TimeUnit.SECONDS);
+            String guest = String.join("", Collections.nCopies(64, "a"));
+            f.service.getSharedPreferences("guest_received", 0).edit().putString(guest, "访客.txt")
+                    .putString("meta:" + guest, "{\"size\":1,\"time\":900}").commit();
+            f.show();
+            TaskAdapter tasks = (TaskAdapter)f.adapter();
+            assertEquals(50, tasks.getCount());
+            assertTrue(tasks.next.isEnabled());
+            assertFalse(tasks.previous.isEnabled());
+            View decor = f.dialog().getWindow().getDecorView();
+            measure(decor, 786, 1500);
+            assertEquals("上一页", tasks.previous.getContentDescription());
+            assertEquals("下一页", tasks.next.getContentDescription());
+            assertEquals(dp(f.activity, 48), tasks.previous.getWidth());
+            assertEquals(dp(f.activity, 48), tasks.next.getHeight());
+            assertTrue(tasks.next.getLeft() - tasks.previous.getRight() >= dp(f.activity, 12));
+            preview(decor, "transfer-page-first.png");
+            assertTrue(tasks.next.performClick()); settle(f.service);
+            assertEquals(6, tasks.getCount());
+            assertFalse(tasks.next.isEnabled());
+            assertTrue(tasks.previous.isEnabled());
+            measure(decor, 786, 1500);
+            preview(decor, "transfer-page-last.png");
+            assertEquals(50, tasks.items.get(0).file.id);
+            assertNotNull(tasks.items.get(5).guestFile);
+            assertTrue(tasks.previous.performClick()); settle(f.service);
+            f.search("English 54"); settle(f.service);
+            assertEquals(Collections.singletonList("中文 English 54.txt"), fileNames(tasks));
+            f.search("没有这种文件"); settle(f.service);
+            assertEquals(0, tasks.getCount());
+            f.search(""); settle(f.service);
+            f.pick("guest"); settle(f.service);
+            assertEquals(Collections.singletonList("访客.txt"), fileNames(tasks));
+        }
+        RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit().putBoolean("dark_mode", true).commit();
+        try (Fixture f = new Fixture()) {
+            f.show();
+            TaskAdapter tasks = (TaskAdapter)f.adapter();
+            assertEquals(50, tasks.getCount());
+            View decor = f.dialog().getWindow().getDecorView();
+            measure(decor, 786, 1500);
+            preview(decor, "transfer-page-dark.png");
+        }
+    }
+
+    @Test public void bulkPauseFromLastPageKeepsTasksOutsideTheSource() throws Exception {
+        try (Fixture f = new Fixture()) {
+            LanNode.Peer a = peer("paged-a", "A"), b = peer("paged-b", "B");
+            f.contacts(a, b);
+            LanNode.Message batch = file(a.id(), 31, "zero", 100).message;
+            for (int i = 1; i < 55; i++) batch.files.add(new Protocol.Attachment(i, "文件" + i, 1, 1));
+            ChatStore.FileTask outside = file(b.id(), 32, "other", 110);
+            f.io.submit(() -> {
+                f.store.message(a, batch, false, false);
+                f.store.message(b, outside.message, false, false);
+            }).get(5, TimeUnit.SECONDS);
+            ChatStore.FileTask first = new ChatStore.FileTask(a.id(), batch, batch.files.get(0));
+            ChatStore.FileTask last = new ChatStore.FileTask(a.id(), batch, batch.files.get(54));
+            enqueue(f.service, a, first); enqueue(f.service, a, last); enqueue(f.service, b, outside);
+            f.state(first, 10, "排队中", null); f.state(last, 10, "排队中", null); f.state(outside, 10, "排队中", null);
+            f.show("peer:" + a.id());
+            TaskAdapter tasks = (TaskAdapter)f.adapter();
+            assertTrue(tasks.next.performClick()); settle(f.service);
+            assertEquals(5, tasks.getCount());
+            assertTrue(findButton(f.menu(), "暂停当前列表中的接收").performClick()); settle(f.service);
+            assertEquals("已暂停", f.service.progress(a.id(), 31, 0, false).state);
+            assertEquals("已暂停", f.service.progress(a.id(), 31, 54, false).state);
+            assertEquals("排队中", f.service.progress(b.id(), 32, 0, false).state);
+        }
+    }
+
     @Test public void chatMenuAndNoArgumentChooseTheirOwnDefaultAndKeepToggleBehavior()throws Exception {
         try(Fixture f=new Fixture()) {
             LanNode.Peer peer=peer("a","没有文件记录的联系人");f.contacts(peer);
@@ -259,12 +336,18 @@ public final class TaskSourceTest {
         try(Fixture f=new Fixture()) {
             LanNode.Peer a=peer("a","设备 A"),b=peer("b","设备 B");f.contacts(a,b);f.show();
             ChatStore.FileTask inside=file(a.id(),1,"match-pending.txt",100),hiddenSearch=file(a.id(),2,"hidden.txt",100),hiddenState=file(a.id(),3,"match-saved.txt",100),outsideQueue=file(b.id(),4,"match-outside.txt",100),outsideActive=file(b.id(),5,"active.txt",100);
+            f.io.submit(() -> f.store.message(a, inside.message, false, true)).get(5, TimeUnit.SECONDS);
             Files.write(f.service.receivedFile(hiddenState.peer,hiddenState.message.number,hiddenState.file).toPath(),new byte[]{1});hiddenState.message.state="已保存";
             LanNode.Transfer active=new LanNode.Transfer();setActive(f.service,b,outsideActive,active);Object queued=enqueue(f.service,b,outsideQueue);f.state(outsideQueue,10,"排队中",null);f.state(inside,20,"已暂停",null);f.state(hiddenSearch,20,"已暂停",null);
             f.rows(inside,hiddenSearch,hiddenState,outsideQueue,outsideActive);f.pick("peer:"+a.id());f.search("match");findButton(f.dialog().getWindow().getDecorView(),"待处理").performClick();assertEquals(Collections.singletonList("match-pending.txt"),fileNames(f.adapter()));
-            Button resume=findButton(f.menu(),"继续当前列表中的接收");assertNotNull(resume);assertTrue(resume.performClick());assertEquals("排队中",f.service.progress(inside.peer,inside.message.number,inside.file.id,false).state);assertEquals("已暂停",f.service.progress(hiddenSearch.peer,hiddenSearch.message.number,hiddenSearch.file.id,false).state);assertNull(f.service.progress(hiddenState.peer,hiddenState.message.number,hiddenState.file.id,false));assertSame(queued,waiting(f.service).get(f.service.receivedFile(outsideQueue.peer,outsideQueue.message.number,outsideQueue.file).getName()));assertFalse(active.isPaused());assertEquals("接收中",f.service.progress(outsideActive.peer,outsideActive.message.number,outsideActive.file.id,false).state);
+            Button resume=findButton(f.menu(),"继续当前列表中的接收");assertNotNull(resume);assertTrue(resume.performClick());
+            settle(f.service);
+            assertEquals("排队中",f.service.progress(inside.peer,inside.message.number,inside.file.id,false).state);assertEquals("已暂停",f.service.progress(hiddenSearch.peer,hiddenSearch.message.number,hiddenSearch.file.id,false).state);assertNull(f.service.progress(hiddenState.peer,hiddenState.message.number,hiddenState.file.id,false));assertSame(queued,waiting(f.service).get(f.service.receivedFile(outsideQueue.peer,outsideQueue.message.number,outsideQueue.file).getName()));assertFalse(active.isPaused());assertEquals("接收中",f.service.progress(outsideActive.peer,outsideActive.message.number,outsideActive.file.id,false).state);
             waiting(f.service).remove(f.service.receivedFile(inside.peer,inside.message.number,inside.file).getName());f.state(inside,20,"已暂停",null);refresh(f.adapter());invoke(f.activity,"taskActions",new Class<?>[]{ChatStore.FileTask.class},inside);
-            resume=findButton(ShadowDialog.getLatestDialog().getWindow().getDecorView(),"继续当前列表中的接收");assertNotNull(resume);assertTrue(resume.performClick());assertEquals("排队中",f.service.progress(inside.peer,inside.message.number,inside.file.id,false).state);assertEquals("已暂停",f.service.progress(hiddenSearch.peer,hiddenSearch.message.number,hiddenSearch.file.id,false).state);assertSame(queued,waiting(f.service).get(f.service.receivedFile(outsideQueue.peer,outsideQueue.message.number,outsideQueue.file).getName()));assertFalse(active.isPaused());
+            UiTest.awaitFileQuery(f.activity);
+            resume=findButton(ShadowDialog.getLatestDialog().getWindow().getDecorView(),"继续当前列表中的接收");assertNotNull(resume);assertTrue(resume.performClick());
+            settle(f.service);
+            assertEquals("排队中",f.service.progress(inside.peer,inside.message.number,inside.file.id,false).state);assertEquals("已暂停",f.service.progress(hiddenSearch.peer,hiddenSearch.message.number,hiddenSearch.file.id,false).state);assertSame(queued,waiting(f.service).get(f.service.receivedFile(outsideQueue.peer,outsideQueue.message.number,outsideQueue.file).getName()));assertFalse(active.isPaused());
         }
     }
 
@@ -275,9 +358,13 @@ public final class TaskSourceTest {
             LanNode.Transfer active=new LanNode.Transfer();setActive(f.service,a,activeItem,active);enqueue(f.service,a,insideQueue);Object hidden=enqueue(f.service,a,hiddenSearch),outside=enqueue(f.service,b,outsideQueue);
             f.state(insideQueue,10,"排队中",null);f.state(hiddenSearch,10,"排队中",null);f.state(outsideQueue,10,"排队中",null);
             f.rows(activeItem,insideQueue,hiddenSearch,outsideQueue,hiddenState);f.pick("peer:"+a.id());f.search("match");findButton(f.dialog().getWindow().getDecorView(),"进行中").performClick();assertEquals(Arrays.asList("match-active.txt","match-queued.txt"),fileNames(f.adapter()));
-            Button pause=findButton(f.menu(),"暂停当前列表中的接收");assertNotNull(pause);assertTrue(pause.performClick());assertTrue(active.isPaused());assertEquals("已暂停",f.service.progress(insideQueue.peer,insideQueue.message.number,insideQueue.file.id,false).state);assertFalse(waiting(f.service).containsKey(f.service.receivedFile(insideQueue.peer,insideQueue.message.number,insideQueue.file).getName()));assertSame(hidden,waiting(f.service).get(f.service.receivedFile(hiddenSearch.peer,hiddenSearch.message.number,hiddenSearch.file).getName()));assertSame(outside,waiting(f.service).get(f.service.receivedFile(outsideQueue.peer,outsideQueue.message.number,outsideQueue.file).getName()));assertEquals("排队中",f.service.progress(outsideQueue.peer,outsideQueue.message.number,outsideQueue.file.id,false).state);assertNull(f.service.progress(hiddenState.peer,hiddenState.message.number,hiddenState.file.id,false));
+            Button pause=findButton(f.menu(),"暂停当前列表中的接收");assertNotNull(pause);assertTrue(pause.performClick());
+            settle(f.service);
+            assertTrue(active.isPaused());assertEquals("已暂停",f.service.progress(insideQueue.peer,insideQueue.message.number,insideQueue.file.id,false).state);assertFalse(waiting(f.service).containsKey(f.service.receivedFile(insideQueue.peer,insideQueue.message.number,insideQueue.file).getName()));assertSame(hidden,waiting(f.service).get(f.service.receivedFile(hiddenSearch.peer,hiddenSearch.message.number,hiddenSearch.file).getName()));assertSame(outside,waiting(f.service).get(f.service.receivedFile(outsideQueue.peer,outsideQueue.message.number,outsideQueue.file).getName()));assertEquals("排队中",f.service.progress(outsideQueue.peer,outsideQueue.message.number,outsideQueue.file.id,false).state);assertNull(f.service.progress(hiddenState.peer,hiddenState.message.number,hiddenState.file.id,false));
             LanNode.Transfer outsideActive=new LanNode.Transfer();setActive(f.service,b,outsideQueue,outsideActive);enqueue(f.service,a,insideQueue);f.state(insideQueue,10,"排队中",null);f.rows(insideQueue,outsideQueue);f.search("match");refresh(f.adapter());assertEquals(Collections.singletonList("match-queued.txt"),fileNames(f.adapter()));
-            pause=findButton(f.menu(),"暂停当前列表中的接收");assertTrue(pause.performClick());assertFalse("列表外活跃任务不能暂停",outsideActive.isPaused());assertEquals("接收中",f.service.progress(outsideQueue.peer,outsideQueue.message.number,outsideQueue.file.id,false).state);assertEquals("已暂停",f.service.progress(insideQueue.peer,insideQueue.message.number,insideQueue.file.id,false).state);
+            pause=findButton(f.menu(),"暂停当前列表中的接收");assertTrue(pause.performClick());
+            settle(f.service);
+            assertFalse("列表外活跃任务不能暂停",outsideActive.isPaused());assertEquals("接收中",f.service.progress(outsideQueue.peer,outsideQueue.message.number,outsideQueue.file.id,false).state);assertEquals("已暂停",f.service.progress(insideQueue.peer,insideQueue.message.number,insideQueue.file.id,false).state);
         }
     }
 

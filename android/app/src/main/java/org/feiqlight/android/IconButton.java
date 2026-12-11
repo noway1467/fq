@@ -56,6 +56,13 @@ final class IconButton extends View {
             canvas.drawRoundRect(2.5f,8.8f,13,15.2f,3.2f,3.2f,p);
             canvas.drawRoundRect(11,8.8f,21.5f,15.2f,3.2f,3.2f,p);
         }
+        else if (kind.equals("previousPage") || kind.equals("nextPage")) {
+            if (kind.equals("nextPage")) canvas.rotate(180, 12, 12);
+            path.moveTo(15, 6);
+            path.lineTo(9, 12);
+            path.lineTo(15, 18);
+            canvas.drawPath(path, p);
+        }
         else if(kind.equals("back")) {
             path.moveTo(12,4);
             path.lineTo(4,12);
@@ -108,4 +115,5 @@ final class IconButton extends View {
         canvas.restore();
     }
     @Override public boolean performClick() { super.performClick(); return true; }
+    @Override public CharSequence getAccessibilityClassName() { return android.widget.Button.class.getName(); }
 }

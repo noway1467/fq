@@ -20,6 +20,12 @@ final class TaskAdapter extends BaseAdapter {
     final TextView count;
     final EditText input;
     int filter;
+    int page;
+    final List<TaskPageQuery.Key> pageStarts = new ArrayList<>(Collections.singletonList(null));
+    boolean more;
+    boolean completeCatalog;
+    Map<String, Long> sources = Collections.emptyMap();
+    IconButton previous, next;
     private final MainActivity host;
     final LinearLayout sourceBar,sourceItems;
     final HorizontalScrollView sourceScroll;
@@ -36,6 +42,7 @@ final class TaskAdapter extends BaseAdapter {
     private final Runnable dayRefresh;
     private final Runnable deferredRefresh;
     private final Runnable storageRefresh;
+    private final Runnable searchRefresh = this::resetPage;
     TaskAdapter(MainActivity host,TextView count,EditText input,Dialog dialog,String sourceKey) {
         this.host=host;
         sourceBar=host.row();
@@ -73,10 +80,36 @@ final class TaskAdapter extends BaseAdapter {
         sourceItems.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol)showSelectedSource();});
     }
     void requestSearch() {
-        clockHandler.removeCallbacks(deferredRefresh);
-        refreshScheduled=true;
-        clockHandler.postDelayed(deferredRefresh,120);
+        clockHandler.removeCallbacks(searchRefresh);
+        clockHandler.postDelayed(searchRefresh,120);
     }
+    TaskPageQuery selection() { return new TaskPageQuery(selectedSource, input.getText().toString(), filter, page, pageStarts.get(page)); }
+    void turnPage(int delta) {
+        if (host.loadingTasks || delta < 0 && page == 0 || delta > 0 && (!more || all.isEmpty())) return;
+        if (delta > 0) {
+            while (pageStarts.size() > page + 1) pageStarts.remove(pageStarts.size() - 1);
+            pageStarts.add(new TaskPageQuery.Key(all.get(all.size() - 1)));
+        }
+        page += delta;
+        host.loadTaskRows();
+    }
+    void resetPage() {
+        page = 0;
+        pageStarts.clear(); pageStarts.add(null);
+        refresh();
+        if (!completeCatalog && host.taskAdapter == this && dialog.isShowing()) host.loadTaskRows();
+    }
+    void updatePaging() {
+        if (previous == null) return;
+        int visibility = page != 0 || more ? View.VISIBLE : View.GONE;
+        previous.setVisibility(visibility); next.setVisibility(visibility);
+        previous.setEnabled(page != 0); next.setEnabled(more);
+        previous.setColor(previous.isEnabled() ? host.BLUE : host.MUTED);
+        next.setColor(next.isEnabled() ? host.BLUE : host.MUTED);
+        previous.setAlpha(previous.isEnabled() ? 1f : .38f);
+        next.setAlpha(next.isEnabled() ? 1f : .38f);
+    }
+    void loadFailed() { summaryText = null; count.setText("传输记录刷新失败"); }
     void requestRefresh() {
         if(host.resumed&&!scrolling&&!refreshScheduled){
             refreshScheduled=true;
@@ -103,6 +136,7 @@ final class TaskAdapter extends BaseAdapter {
         clockHandler.postDelayed(dayRefresh,Math.max(1,midnight.getTimeInMillis()-now));
     }
     void stop() {
+        clockHandler.removeCallbacks(searchRefresh);
         openRequest++;
         refreshScheduled=false;
         clockHandler.removeCallbacks(dayRefresh);
@@ -119,7 +153,7 @@ final class TaskAdapter extends BaseAdapter {
         sourceScroll.scrollTo(x,0);
     }
     private void refreshSources() {
-        Map<String,Long> latest=new HashMap<>();
+        Map<String,Long> latest=new HashMap<>(this.sources);
         for(ChatStore.FileTask item:all) {
             String key=item.guestFile!=null?"guest":"peer:"+item.peer;
             latest.merge(key,Math.max(0,item.message.time),Math::max);
@@ -171,7 +205,7 @@ final class TaskAdapter extends BaseAdapter {
             name.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             pick.addView(name,new LinearLayout.LayoutParams(-1,-2));
             sourceItems.addView(pick,new LinearLayout.LayoutParams(host.dp(68),-2));
-            pick.setOnClickListener(v->{if(!selectedSource.equals(item.key)){selectedSource=item.key;refresh();}});
+            pick.setOnClickListener(v->{if(!selectedSource.equals(item.key)){selectedSource=item.key;resetPage();}});
         }
         sourceItems.post(()->{if(host.taskAdapter==this&&dialog.isShowing())showSelectedSource();});
     }
@@ -186,7 +220,8 @@ final class TaskAdapter extends BaseAdapter {
         clockHandler.removeCallbacks(deferredRefresh);
         refreshSources();
         long now=clock.getAsLong();
-        String query=input.getText().toString().trim().toLowerCase(Locale.ROOT);
+        TaskPageQuery selection = selection();
+        String query = selection.search;
         List<ChatStore.FileTask> next=new ArrayList<>();
         int completed=0;
         double total=0,done=0;
@@ -196,8 +231,7 @@ final class TaskAdapter extends BaseAdapter {
             String state=host.taskState(item);
             ChatStore.Conversation contact=host.conversation(item.peer);
             String name=item.guestFile!=null?"浏览器访客":contact==null?"已移除的设备":contact.displayName();
-            if(!(item.file.name+" "+name).toLowerCase(Locale.ROOT).contains(query)||filter==1&&!MainActivity.taskActive(state)||
-                    filter==2&&(MainActivity.taskActive(state)||MainActivity.taskComplete(state))||filter==3&&!MainActivity.taskComplete(state))continue;
+            if (!selection.matchesText(item, name) || !selection.matchesState(state)) continue;
             next.add(item);
             if(MainActivity.taskComplete(state))completed++;
             ChatService.FileProgress p=host.taskProgress(item);
@@ -212,8 +246,9 @@ final class TaskAdapter extends BaseAdapter {
                 .append(host.taskQuickActions(item,state,p,contact)).append('\0');
         }
         String signature=content.toString();int queued=host.service==null?0:host.service.queuedTransfers();
-        String summary=next.size()+" 个文件 · "+completed+" 个已完成"
-                +(total>0?" · "+MainActivity.size((long)done)+" / "+MainActivity.size((long)total):"")
+        boolean paged = page > 0 || more;
+        String summary=(paged ? "第 " + (page + 1) + " 页 · " : "") + next.size()+" 个文件 · "+completed+" 个已完成"
+                +(total>0?(paged ? "\n" : " · ")+MainActivity.size((long)done)+" / "+MainActivity.size((long)total):"")
                 +(queued>0?"\n另有 "+queued+" 项文件操作排队中":"");
         boolean rowsChanged=!signature.equals(contentSignature),summaryChanged=!summary.equals(summaryText);
         items=next;
