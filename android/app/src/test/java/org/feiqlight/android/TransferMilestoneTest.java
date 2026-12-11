@@ -89,11 +89,20 @@ public final class TransferMilestoneTest {
                     waitFor(service,()->service.storage.exists(destination)&&!service.busy());assertTrue("未注入真实断流",failed.get());assertArrayEquals(content,savedBytes(service,destination));assertTrue("断流后没有自动从真实断点恢复",resumedAt.get()>0);continue;
                 }
                 if(mode.equals("network-early")||mode.equals("network-queued")){
-                    if(mode.equals("network-queued"))service.receive(peer,message.number,message.files.get(1));
+                    if (mode.equals("network-queued")) {
+                        service.receive(peer, message.number, message.files.get(1));
+                        File queued = service.receivedFile(peer, message.number, message.files.get(1));
+                        assertEquals(ReceiveScheduler.Admission.CHECKING, service.waiting.get(queued.getName()).admission);
+                    }
                     service.getSharedPreferences("settings",0).edit().putBoolean(ReceivedStorage.AUTO_RETRY,true).commit();slow.set(false);
                     Field field=ChatService.class.getDeclaredField("receives");field.setAccessible(true);((ReceiveScheduler)field.get(service)).networkReset();service.scheduleAutoRetry();
                     waitFor(service,()->service.storage.exists(destination)&&!service.busy());assertArrayEquals(content,savedBytes(service,destination));assertTrue("抢先恢复时没有继续断点",resumedAt.get()>0);
-                    if(mode.equals("network-queued"))assertArrayEquals("手动排队项未随恢复接收",content,savedBytes(service,service.receivedFile(peer,message.number,message.files.get(1))));continue;
+                    if (mode.equals("network-queued")) {
+                        File queued = service.receivedFile(peer, message.number, message.files.get(1));
+                        waitFor(service, () -> service.storage.exists(queued) && !service.busy());
+                        assertArrayEquals("手动排队项未随恢复接收", content, savedBytes(service, queued));
+                    }
+                    continue;
                 }
                 if(mode.equals("network")){Field field=ChatService.class.getDeclaredField("receives");field.setAccessible(true);((ReceiveScheduler)field.get(service)).networkReset();}
                 else if(mode.equals("disconnect"))service.disconnect();else {controller.destroy();destroyed=true;}

@@ -172,9 +172,13 @@ final class ReceiveScheduler {
         }
     }
     void networkReset() {
-        for(ReceiveRequest request:waiting.values()){
-            FileProgress progress=service.progress(request.peer.id(),request.packet,request.file.id,false);
-            if(progress!=null&&"排队中".equals(progress.state))service.fileProgress(request.peer.id(),request.packet,request.file.id,false,progress.percent,"连接已断开",null);
+        for (ReceiveRequest request : waiting.values()) {
+            FileProgress progress = service.progress(request.peer.id(), request.packet, request.file.id, false);
+            // 手动接收从点击起就已入队，此时数据库核验或「排队中」的界面回调可能还在等待。
+            if (request.admission != Admission.AUTOMATIC || progress != null && "排队中".equals(progress.state)) {
+                service.fileProgress(request.peer.id(), request.packet, request.file.id, false,
+                        progress == null ? 0 : progress.percent, "连接已断开", null);
+            }
         }
         waiting.clear();
         for(ReceiveRequest request:service.activeReceives.values())if(request.task!=null&&!request.task.isCancelled()){
