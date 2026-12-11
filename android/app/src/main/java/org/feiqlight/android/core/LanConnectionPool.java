@@ -482,7 +482,7 @@ final class LanConnectionPool {
                         closing.add(item.connectingSocket);
                         item.connectingSocket = null;
                     }
-                    item.message.state = "设备信任已撤销，未确认送达";
+                    SendRetry.STOPPED.set(item.message, "设备信任已撤销，未确认送达");
                     LanNode.Message snapshot = item.message.copy();
                     notices.add(() -> node.listener.message(item.peer, snapshot, true));
                 }

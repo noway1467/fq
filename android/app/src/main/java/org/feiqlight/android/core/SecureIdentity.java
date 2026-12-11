@@ -60,7 +60,11 @@ public final class SecureIdentity {
         try(InputStream input=new FileInputStream(file)){MessageDigest sha=MessageDigest.getInstance("SHA-256");byte[] buffer=new byte[65536];int count;while((count=input.read(buffer))!=-1)sha.update(buffer,0,count);return hex(sha.digest());}
         catch(NoSuchAlgorithmException e){throw new IllegalStateException(e);}
     }
-    private static String hex(byte[] bytes){StringBuilder result=new StringBuilder();for(byte b:bytes)result.append(String.format(Locale.ROOT,"%02x",b&255));return result.toString();}
+    static String hex(byte[] bytes) {
+        StringBuilder result = new StringBuilder();
+        for (byte b : bytes) result.append(String.format(Locale.ROOT, "%02x", b & 255));
+        return result.toString();
+    }
     public static String pairCode(String first,String second){String[] values={first,second};Arrays.sort(values);String hash=hash(("Feiq pairing v1\n"+String.join("\n",values)).getBytes(StandardCharsets.US_ASCII));return (hash.substring(0,4)+" "+hash.substring(4,8)+" "+hash.substring(8,12)+" "+hash.substring(12,16)).toUpperCase(Locale.ROOT);}
     public synchronized String trustedFingerprint(String id){return id==null?null:trusted.getProperty(id);}
     public boolean isTrusted(String id,String value){return validFingerprint(value)&&value.equals(trustedFingerprint(id));}

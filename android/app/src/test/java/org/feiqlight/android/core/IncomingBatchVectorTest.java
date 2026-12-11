@@ -37,6 +37,20 @@ public final class IncomingBatchVectorTest {
     public void incomingBatchVectorsMatchCrossPlatformContract() throws Exception {
         String raw = new String(Files.readAllBytes(vectorsPath()), StandardCharsets.UTF_8);
         JSONObject root = new JSONObject(raw);
+        JSONArray retry = root.getJSONArray("retryPolicies");
+        for (int i = 0; i < retry.length(); i++) {
+            JSONObject test = retry.getJSONObject(i);
+            int code = test.getInt("code");
+            String label = test.getString("label");
+            boolean enabled = test.getBoolean("enabled");
+            boolean actual;
+            if (test.getString("kind").equals("receive")) actual = ReceiveRetry.persisted(code, label).eligible(enabled);
+            else {
+                SendRetry state = SendRetry.persisted(code, label);
+                actual = state == SendRetry.RETRYABLE || enabled && state == SendRetry.LEGACY_IDENTITY;
+            }
+            assertEquals(label, test.getBoolean("expected"), actual);
+        }
         assertEquals("向量版本", 1, root.getInt("version"));
 
         JSONArray transitions = root.getJSONArray("transitions");

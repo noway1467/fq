@@ -39,7 +39,7 @@ final class ChatPageResolver {
                 ChatStore.TransferState saved = savedStates.get(key);
                 if (saved != null) {
                     FileProgress existing = progress.get(key);
-                    FileProgress durable = new FileProgress(saved.percent, saved.state, null);
+                    FileProgress durable = saved.snapshot();
                     progress.put(key, IncomingOfferCompletion.displayProgress(message.outgoing, durable, existing));
                 }
                 if (message.outgoing) uri = storage.outgoingUri(message, index);

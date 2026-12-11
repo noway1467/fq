@@ -181,7 +181,7 @@ final class LanSecureSession {
                     synchronized(node.gate){
                         if(item.canceled||node.pending.get(item.message.number)!=item)return;
                         item.delivered=true;
-                        item.message.state="已送达";
+                        SendRetry.STOPPED.set(item.message, "已送达");
                         for(Offer offer:node.offers.values())if(offer.packet==item.message.number&&offer.peer.id().equals(item.peer.id()))offer.message=item.message;
                         node.pending.remove(item.message.number);
                     }
@@ -209,7 +209,8 @@ final class LanSecureSession {
             if(e instanceof SecureIdentity.TrustException){
                 synchronized(node.gate){
                     if(item.canceled||item.delivered||node.pending.get(item.message.number)!=item)return;
-                    node.pending.remove(item.message.number);item.message.state="设备身份核对未通过，未确认送达";
+                    node.pending.remove(item.message.number);
+                    SendRetry.STOPPED.set(item.message, "设备身份核对未通过，未确认送达");
                 }
                 node.listener.message(item.peer,item.message.copy(),true);
             }
@@ -293,7 +294,7 @@ final class LanSecureSession {
                                 synchronized(node.gate){
                                     if(!item.canceled&&node.pending.get(item.message.number)==item){
                                         item.delivered=true;
-                                        item.message.state="已送达";
+                                        SendRetry.STOPPED.set(item.message, "已送达");
                                         for(Offer offer:node.offers.values())if(offer.packet==item.message.number
                                             &&offer.peer.id().equals(item.peer.id()))offer.message=item.message;
                                         connecting=item.connectingSocket;

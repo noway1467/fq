@@ -64,10 +64,12 @@ public final class LanNode implements AutoCloseable {
         public String textRecipient;
 
         public boolean canRetry() {
-            return outgoing && (WAITING_TEXT.equals(state) || state.contains("未确认") || state.equals("发送失败"));
+            return outgoing && (SendRetry.of(this) == SendRetry.RETRYABLE || state.contains("未确认") || state.equals("发送失败"));
         }
         public long number, time, replyPacket;
         public String text, state, replySender, replyPreview;
+        SendRetry retry;
+        String retryLabel;
         public boolean outgoing, replyOutgoing;
         public List<Protocol.Attachment> files = new ArrayList<>();
         // 仅本机发送流程填写，绝不编码进网络报文。
@@ -79,7 +81,7 @@ public final class LanNode implements AutoCloseable {
             copy.number = number;
             copy.time = time;
             copy.text = text;
-            copy.state = state;
+            SendRetry.of(this).set(copy, state);
             copy.outgoing = outgoing;
             copy.files = new ArrayList<>(files);
             copy.localPaths = new ArrayList<>(localPaths);
@@ -639,7 +641,7 @@ public final class LanNode implements AutoCloseable {
     public void awaitSendSlot(Transfer task) throws IOException { offerStore.awaitSendSlot(task); }
     public void checkOfferCapacity(int count) throws IOException { offerStore.checkOfferCapacity(count); }
     public static void cancelStoredOffers(File root, String peerId, Collection<Long> packets) throws IOException {
-        LanOfferStore.cancelStoredOffers(root, peerId, packets);
+        StoredOffers.cancel(root, peerId, packets);
     }
     public void restoreOutgoingStates(Map<String, String> states) throws IOException { offerStore.restoreOutgoingStates(states); }
     public void replayCompletedOutgoingStates() { offerStore.replayCompletedOutgoingStates(); }
@@ -774,7 +776,7 @@ public final class LanNode implements AutoCloseable {
                 offers.clear();
                 releaseQueue.removeReleases(item -> true);
                 for (Pending item : pending.values()) {
-                    item.message.state = "已断开，未确认送达";
+                    SendRetry.RETRYABLE.set(item.message, "已断开，未确认送达");
                     listener.message(item.peer, item.message.copy(), true);
                 }
                 pending.clear();

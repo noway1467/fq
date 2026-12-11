@@ -6,6 +6,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.concurrent.atomic.AtomicLong;
 import org.feiqlight.android.core.LanNode;
 import org.feiqlight.android.core.SecureIdentity;
+import org.feiqlight.android.core.SendRetry;
 
 /** 普通文本提交以聊天库事务为界。网络节点可以在持久化之前或之后被重建。 */
 final class TextOutbox {
@@ -15,8 +16,8 @@ final class TextOutbox {
     TextOutbox(ChatService service) { this.service = service; }
 
     static boolean canStop(LanNode.Message message) {
-        return message.textRecipient != null && ("等待确认".equals(message.state) || message.canRetry()
-                && !LanNode.Message.STOPPED_TEXT.equals(message.state) && !message.state.contains("身份核对未通过"));
+        SendRetry retry = SendRetry.of(message);
+        return message.textRecipient != null && (retry == SendRetry.AWAITING_ACK || retry == SendRetry.RETRYABLE);
     }
 
     boolean trusted(LanNode.Peer peer) throws IOException {
@@ -35,7 +36,7 @@ final class TextOutbox {
         message.number = sequence.updateAndGet(previous -> Math.max(previous + 1, message.time * 1024));
         message.outgoing = true;
         message.text = text;
-        message.state = LanNode.Message.WAITING_TEXT;
+        SendRetry.RETRYABLE.set(message, LanNode.Message.WAITING_TEXT);
         message.textRecipient = peer.deviceId + "/" + peer.fingerprint;
         if (reply != null) {
             message.replyPacket = reply.number;

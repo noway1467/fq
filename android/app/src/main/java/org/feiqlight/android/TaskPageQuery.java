@@ -1,0 +1,122 @@
+package org.feiqlight.android;
+
+import java.io.File;
+import java.util.*;
+
+/** 文件任务的来源、筛选和页边界。后台查询和前台刷新使用同一匹配规则。 */
+final class TaskPageQuery {
+    static final int SIZE = 50;
+    static final class Key implements Comparable<Key> {
+        final long time, packet, messageId;
+        final int ordinal;
+        final String peer, guest;
+        Key(ChatStore.FileTask task) {
+            time = task.message.time; packet = task.message.number; messageId = task.messageId;
+            peer = task.peer; ordinal = task.ordinal; guest = task.guestFile == null ? "" : task.guestFile.getName();
+        }
+        public int compareTo(Key other) {
+            int order = Long.compare(other.time, time);
+            if (order == 0) order = Long.compare(other.packet, packet);
+            if (order == 0) order = peer.compareTo(other.peer);
+            if (order == 0) order = Long.compare(other.messageId, messageId);
+            if (order == 0) order = Integer.compare(ordinal, other.ordinal);
+            return order == 0 ? guest.compareTo(other.guest) : order;
+        }
+    }
+    static final Comparator<ChatStore.FileTask> ORDER = Comparator.comparing(Key::new);
+    final String source, search;
+    final int filter, page;
+    final Key after;
+
+    TaskPageQuery(String source, String search, int filter, int page) {
+        this(source, search, filter, page, null);
+    }
+    TaskPageQuery(String source, String search, int filter, int page, Key after) {
+        this.source = source;
+        this.search = search.trim().toLowerCase(Locale.ROOT);
+        this.filter = filter;
+        this.page = page;
+        this.after = after;
+    }
+
+    boolean same(TaskPageQuery other) {
+        return filter == other.filter && page == other.page && after == other.after
+                && source.equals(other.source) && search.equals(other.search);
+    }
+
+    boolean matchesText(ChatStore.FileTask task, String displayName) {
+        return search.isEmpty() || (task.file.name + " " + displayName).toLowerCase(Locale.ROOT).contains(search);
+    }
+
+    boolean matchesState(String state) {
+        switch (filter) {
+            case 1: return TransferTasksUi.taskActive(state);
+            case 2: return !TransferTasksUi.taskActive(state) && !TransferTasksUi.taskComplete(state);
+            case 3: return TransferTasksUi.taskComplete(state);
+            default: return true;
+        }
+    }
+
+    static final class Page {
+        final List<ChatStore.FileTask> rows = new ArrayList<>();
+        final Map<String, Long> sources;
+        int number;
+        boolean more;
+        Page(Map<String, Long> sources, int number) { this.sources = sources; this.number = number; }
+    }
+
+    Page read(ChatService service, ChatStore reader, List<ChatStore.FileTask> guests, Map<String, String> names,
+            Map<String, ChatService.FileProgress> progress, boolean all) {
+        Page result = new Page(reader.taskIndex.sources(), page);
+        for (ChatStore.FileTask guest : guests) result.sources.merge("guest", guest.message.time, Math::max);
+        String peer = source.startsWith("peer:") ? source.substring(5) : null;
+        if (peer != null) guests.clear();
+        guests.sort(ORDER);
+        // 搜索允许跨越文件名与设备名之间的空格；先用首词缩小数据库范围，再精确匹配完整输入。
+        String word = search.split(" ", 2)[0];
+        List<String> matchingPeers = new ArrayList<>();
+        if (!word.isEmpty()) for (String id : result.sources.keySet()) {
+            if (!id.startsWith("peer:")) continue;
+            String owner = id.substring(5);
+            if ((peer == null || peer.equals(owner)) && names.getOrDefault(owner, "已移除的设备").toLowerCase(Locale.ROOT).contains(word))
+                matchingPeers.add(owner);
+        }
+        Key cursor = all ? null : after;
+        int next = 0, guest = 0;
+        while (cursor != null && guest < guests.size() && new Key(guests.get(guest)).compareTo(cursor) <= 0) guest++;
+        boolean dbDone = "guest".equals(source);
+        List<ChatStore.FileTask> batch = Collections.emptyList();
+        while (!service.stopped) {
+            if (next == batch.size() && !dbDone) {
+                batch = reader.taskIndex.searchPage(peer, cursor, SIZE + 1, word, matchingPeers);
+                if (!batch.isEmpty()) cursor = new Key(batch.get(batch.size() - 1));
+                next = 0;
+                dbDone = batch.size() < SIZE + 1;
+            }
+            ChatStore.FileTask task = next < batch.size() ? batch.get(next) : null;
+            if (guest < guests.size() && (task == null || ORDER.compare(guests.get(guest), task) < 0)) task = guests.get(guest++);
+            else if (task != null) next++;
+            else break;
+            String name = task.guestFile == null ? names.getOrDefault(task.peer, "已移除的设备") : "浏览器访客";
+            if (!matchesText(task, name)) continue;
+            if (filter != 0) {
+                inspectStorage(service, task);
+                String key = ChatService.fileKey(task.peer, task.message.number, task.file.id, task.message.outgoing);
+                if (!matchesState(TransferTasksUi.taskState(task, TransferTasksUi.taskProgress(task, progress.get(key))))) continue;
+            }
+            if (!all && result.rows.size() == SIZE) { result.more = true; break; }
+            if (filter == 0) inspectStorage(service, task);
+            result.rows.add(task);
+        }
+        if (result.rows.isEmpty()) result.number = Math.max(0, page - 1);
+        return result;
+    }
+
+    private static void inspectStorage(ChatService service, ChatStore.FileTask task) {
+        if (task.message.outgoing) return;
+        File local = task.guestFile != null ? task.guestFile : service.receivedFile(task.peer, task.message.number, task.file);
+        task.openUri = service.storage.readableUri(local, task.file.name);
+        task.stored = task.openUri != null;
+        task.unavailable = !task.stored && service.storage.saved(local) != null;
+    }
+}

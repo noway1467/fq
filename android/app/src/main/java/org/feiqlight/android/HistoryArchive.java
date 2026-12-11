@@ -121,7 +121,11 @@ final class HistoryArchive {
                         for(int f=0;f<attached.length();f++){JSONObject file=attached.getJSONObject(f);files.add(new Protocol.Attachment(file.getInt("id"),file.getString("name"),file.getLong("size"),0));}
                         insert.clearBindings();insert.bindString(1,id);insert.bindLong(2,packet);insert.bindLong(3,outgoing?1:0);insert.bindLong(4,entry.getLong("time"));insert.bindString(5,entry.getString("text"));insert.bindString(6,Protocol.files(files));
                         insert.bindLong(7,entry.optLong("replyPacket"));insert.bindLong(8,entry.optBoolean("replyOutgoing")?1:0);insert.bindString(9,string(entry,"replySender"));insert.bindString(10,string(entry,"replyPreview"));insert.bindString(11,id);insert.bindLong(12,packet);insert.bindLong(13,outgoing?1:0);
-                        if(insert.executeInsert()<0)continue;added++;
+                        long rowId = insert.executeInsert();
+                        if (rowId < 0) continue;
+                        FileTaskIndex.insert(target, rowId, id, packet, outgoing, entry.getLong("time"), "已导入记录", files,
+                                java.util.Collections.emptyMap());
+                        added++;
                         for(Protocol.Attachment file:files)store.transfer(ChatService.fileKey(id,packet,file.id,outgoing),id,packet,0,"已导入记录");
                     }
                 }

@@ -24,24 +24,18 @@ final class ReceivedFilesManager {
     }
 
     void fileTasks(Consumer<List<ChatStore.FileTask>> result) {
+        fileTasks(new TaskPageQuery("", "", 0, 0), true, page -> result.accept(page.rows), () -> { });
+    }
+
+    void fileTasks(TaskPageQuery query, boolean all, Consumer<TaskPageQuery.Page> result, Runnable failed) {
         // 主线程保存进度对象身份；后台慢查询回来时以期间新发布的保存/删除结果为准。
         Map<String, ChatService.FileProgress> progressBefore = new HashMap<>(service.fileProgress);
-        if (service.stopped) return;
+        Map<String, String> names = new HashMap<>();
+        for (ChatStore.Conversation contact : service.conversations) names.put(contact.peer.id(), contact.displayName());
+        if (service.stopped) { failed.run(); return; }
         service.archive.execute(() -> {
             try {
-                List<ChatStore.FileTask> rows;
-                try (ChatStore reader = new ChatStore(service)) {
-                    if (service.stopped) return;
-                    rows = reader.fileTasks();
-                }
-                for (ChatStore.FileTask task : rows) {
-                    if (!task.message.outgoing) {
-                        File local = service.receivedFile(task.peer, task.message.number, task.file);
-                        task.openUri = service.storage.readableUri(local, task.file.name);
-                        task.stored = task.openUri != null;
-                        task.unavailable = !task.stored && service.storage.saved(local) != null;
-                    }
-                }
+                List<ChatStore.FileTask> guestTasks = new ArrayList<>();
                 SharedPreferences guests = service.getSharedPreferences(
                         "guest_received", ChatService.MODE_PRIVATE);
                 for (Map.Entry<String, ?> entry : guests.getAll().entrySet()) {
@@ -77,17 +71,16 @@ final class ReceivedFilesManager {
                     message.state = "已保存";
                     ChatStore.FileTask task = new ChatStore.FileTask("browser-guests", message, file);
                     task.guestFile = local;
-                    task.openUri = service.storage.readableUri(local, file.name);
-                    task.stored = task.openUri != null;
-                    task.unavailable = !task.stored && service.storage.saved(local) != null;
-                    rows.add(task);
+                    guestTasks.add(task);
                 }
-                rows.sort(Comparator.comparingLong((ChatStore.FileTask task) -> task.message.time).reversed()
-                        .thenComparing(Comparator.comparingLong((ChatStore.FileTask task) -> task.message.number).reversed())
-                        .thenComparing(task -> task.peer));
-                service.main.post(() -> {
-                    if (service.stopped) return;
-                    for (ChatStore.FileTask task : rows) {
+                TaskPageQuery.Page page;
+                try (ChatStore reader = new ChatStore(service)) {
+                    page = query.read(service, reader, guestTasks, names, progressBefore, all);
+                }
+                // 先越过已排入写线程的保存/删除，再让主线程合并期间已成功发布的状态。
+                boolean queued = service.queue(() -> service.main.post(() -> {
+                    if (service.stopped) { failed.run(); return; }
+                    for (ChatStore.FileTask task : page.rows) {
                         if (task.guestFile != null || task.message.outgoing) continue;
                         ChatService.FileProgress previous = service.progress(
                                 task.peer, task.message.number, task.file.id, false);
@@ -112,12 +105,15 @@ final class ReceivedFilesManager {
                         int percent = task.stored ? 100 : 0;
                         String state = task.stored ? IncomingBatchState.SAVED : IncomingBatchState.DELETED;
                         task.savedProgress = new ChatStore.TransferState(key, percent, state);
-                        service.fileProgress(task.peer, task.message.number, task.file.id, false, percent, state, null);
+                        service.transfers.receiveProgress(task.peer, task.message.number, task.file.id, percent,
+                                state, 0, null, ReceiveRetry.STOPPED);
                     }
-                    result.accept(rows);
-                });
+                    result.accept(page);
+                }));
+                if (!queued) service.main.post(failed);
             } catch (RuntimeException error) {
                 if (!service.stopped) service.fail(error);
+                service.main.post(failed);
             }
         });
     }
@@ -466,7 +462,7 @@ final class ReceivedFilesManager {
             service.storage.delete(local);
         } catch (IOException | RuntimeException failure) {
             if (local.isFile() || service.storage.saved(local) != null) {
-                if (!service.store.transfer(key, peer, packet, 100, "已保存")) {
+                if (!service.store.transfer(key, peer, packet, 100, "已保存", false, ReceiveRetry.STOPPED)) {
                     throw new IOException("文件仍保留，附件记录已变更，请刷新后重试", failure);
                 }
             }

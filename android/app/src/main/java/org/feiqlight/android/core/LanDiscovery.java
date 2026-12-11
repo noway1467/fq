@@ -132,7 +132,7 @@ final class LanDiscovery {
                         peer.nextSync = null;
                     }
                     for (LanNode.Pending item : node.pending.values()) {
-                        item.message.state = "网络已切换，未确认送达";
+                        SendRetry.RETRYABLE.set(item.message, "网络已切换，未确认送达");
                         node.listener.message(item.peer, item.message.copy(), true);
                     }
                     node.pending.clear();
@@ -543,7 +543,7 @@ final class LanDiscovery {
                     }
                     if (item.attempts >= 4) {
                         it.remove();
-                        item.message.state = "未确认送达，请检查网络后重发";
+                        SendRetry.RETRYABLE.set(item.message, "未确认送达，请检查网络后重发");
                         node.listener.message(item.peer, item.message.copy(), true);
                     }
                 }

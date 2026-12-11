@@ -80,6 +80,17 @@ final class TransferCoordinator {
     ChatService.FileProgress fileProgress(
             String peer, long packet, long file, boolean outgoing,
             int percent, String state, double bytesPerSecond, LanNode.Transfer task) {
+        return fileProgress(peer, packet, file, outgoing, percent, state, bytesPerSecond, task,
+                outgoing ? ReceiveRetry.STOPPED : ReceiveRetry.legacy(state));
+    }
+
+    ChatService.FileProgress receiveProgress(String peer, long packet, long file, int percent, String label,
+            double speed, LanNode.Transfer task, ReceiveRetry policy) {
+        return fileProgress(peer, packet, file, false, percent, label, speed, task, policy);
+    }
+
+    private ChatService.FileProgress fileProgress(String peer, long packet, long file, boolean outgoing,
+            int percent, String state, double bytesPerSecond, LanNode.Transfer task, ReceiveRetry policy) {
         String key = ChatService.fileKey(peer, packet, file, outgoing);
         ProgressWrite pending = progressWrites.get(key);
         ChatService.FileProgress previous = pending == null ? service.fileProgress.get(key) : pending.latest;
@@ -92,14 +103,15 @@ final class TransferCoordinator {
         }
         if (!IncomingOfferCompletion.canDisplayProgress(outgoing, previous == null ? null : previous.state, state)) return null;
         ChatService.FileProgress next = new ChatService.FileProgress(
-                Math.max(0, Math.min(100, percent)), state, bytesPerSecond, task);
+                Math.max(0, Math.min(100, percent)), state, bytesPerSecond, task, true, policy);
         if (outgoing && TransferStage.replay(state)) {
             service.replayProgress.put(key, next);
             notifyProgress();
             return next;
         }
         service.replayProgress.remove(key);
-        if (previous != null && previous.state.equals(state) && previous.percent / 10 == next.percent / 10) {
+        if (previous != null && previous.state.equals(state) && previous.retryPolicy == policy
+                && previous.percent / 10 == next.percent / 10) {
             if (pending == null) publishProgress(key, next);
             else pending.latest = next;
             return next;
@@ -112,7 +124,7 @@ final class TransferCoordinator {
             boolean accepted;
             ChatStore.TransferState retained = null;
             try {
-                accepted = service.store.transfer(key, peer, packet, next.percent, state, redownload);
+                accepted = service.store.transfer(key, peer, packet, next.percent, state, redownload, policy);
                 if (accepted && !outgoing && "已保存".equals(state)) service.rememberReceivedBefore(key, false);
                 if (!accepted) {
                     LanNode.Message row = service.store.findMessage(peer, packet, outgoing);
@@ -137,7 +149,7 @@ final class TransferCoordinator {
     }
 
     void restoreProgress(ChatStore.TransferState state) {
-        publishProgress(state.key, new ChatService.FileProgress(state.percent, state.state, null));
+        publishProgress(state.key, state.snapshot());
     }
 
     private void publishProgress(String key, ChatService.FileProgress progress) {
@@ -186,7 +198,7 @@ final class TransferCoordinator {
                         service.retrying.remove(peer + "/" + message.number);
                         boolean active = current != null && current.cancelOutgoing(peer, message.number, latest.state, false);
                         stopped = (active || !"等待确认".equals(latest.state))
-                                && service.store.changeTextState(peer, message.number, latest.state, "已取消发送");
+                                && service.store.changeTextState(peer, message.number, latest.state, "已取消发送", SendRetry.STOPPED);
                         service.publish();
                     }
                     boolean result = stopped;
@@ -204,7 +216,7 @@ final class TransferCoordinator {
                 if (canceled) {
                     LanNode.Message stored = service.store.findMessage(peer, message.number, true);
                     if (stored != null && !("已送达".equals(stored.state) || "已取消发送".equals(stored.state))) {
-                        stored.state = "已取消发送";
+                        SendRetry.STOPPED.set(stored, "已取消发送");
                         LanNode.Peer target = service.store.conversations().stream()
                                 .filter(item -> item.peer.id().equals(peer))
                                 .map(item -> item.peer)

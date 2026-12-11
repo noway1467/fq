@@ -83,19 +83,21 @@ public final class ChatService extends Service {
     }
 
     static final class FileProgress {
+        final ReceiveRetry retryPolicy;
         final int percent;
         final String state;
         final LanNode.Transfer task;
         Uri openUri;
         final double bytesPerSecond;
         final boolean live;
-        FileProgress(int percent, String state, LanNode.Transfer task) { this(percent, state, 0, task, false); }
+        FileProgress(int percent, String state, LanNode.Transfer task) { this(percent, state, 0, task, false, ReceiveRetry.legacy(state)); }
         FileProgress(int percent, String state, double bytesPerSecond, LanNode.Transfer task) {
-            this(percent, state, bytesPerSecond, task, true);
+            this(percent, state, bytesPerSecond, task, true, ReceiveRetry.legacy(state));
         }
-        private FileProgress(int percent, String state, double bytesPerSecond, LanNode.Transfer task, boolean live) {
+        FileProgress(int percent, String state, double bytesPerSecond, LanNode.Transfer task, boolean live, ReceiveRetry policy) {
             this.percent = percent;
             this.state = state;
+            this.retryPolicy = policy;
             this.bytesPerSecond = bytesPerSecond;
             this.task = task;
             this.live = live;
@@ -448,7 +450,7 @@ public final class ChatService extends Service {
                 List<ChatStore.TransferState> saved = store.transfers(null, 2000);
                 main.post(() -> {
                     for (ChatStore.TransferState item : saved) {
-                        fileProgress.putIfAbsent(item.key, new FileProgress(item.percent, item.state, null));
+                        fileProgress.putIfAbsent(item.key, item.snapshot());
                     }
                 });
                 directory("offers");

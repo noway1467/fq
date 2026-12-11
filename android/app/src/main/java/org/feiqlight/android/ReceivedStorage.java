@@ -21,6 +21,9 @@ final class ReceivedStorage {
     static final String TREE="receive_tree", AUTO="auto_receive";
     static final String AUTO_RETRY="auto_retry_transfers";
     static final String UNAVAILABLE="保存目录不可访问，请重新授权";
+    static final class UnavailableException extends IOException {
+        UnavailableException() { super(UNAVAILABLE); }
+    }
     static final String DEFAULT_FOLDER=Environment.DIRECTORY_DOWNLOADS+"/FeiQ";
     private static final Object creationGate=new Object();
     private final Context context;
@@ -30,8 +33,7 @@ final class ReceivedStorage {
     boolean automatic() { return settings().getBoolean(AUTO,true); }
     boolean autoRetry() { return settings().getBoolean(AUTO_RETRY,false); }
     static boolean autoRetryReceiveState(String state,boolean automatic) {
-        return state.startsWith("已恢复")||state.startsWith("接收失败")||state.equals("连接已断开")||state.equals("上次退出，未完成")||state.equals("上次退出 · 点击续传")||
-            automatic&&(state.startsWith("待接收")||state.equals("等待接收"));
+        return org.feiqlight.android.core.ReceiveRetry.legacy(state).eligible(automatic);
     }
     Uri tree() { String value=settings().getString(TREE,""); return value.isEmpty()?null:Uri.parse(value); }
     Uri saved(File file) { String value=locations().getString(file.getName(),""); return value.isEmpty()?null:Uri.parse(value); }

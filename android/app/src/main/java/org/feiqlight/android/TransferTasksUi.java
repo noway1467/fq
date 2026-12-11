@@ -270,15 +270,22 @@ final class TransferTasksUi {
     ChatService.FileProgress taskProgress(ChatStore.FileTask item) {
         ChatService.FileProgress live = a.service == null ? null
                 : a.service.progress(item.peer, item.message.number, item.file.id, item.message.outgoing);
+        return taskProgress(item, live);
+    }
+
+    static ChatService.FileProgress taskProgress(ChatStore.FileTask item, ChatService.FileProgress live) {
         ChatStore.TransferState saved = item.savedProgress;
-        ChatService.FileProgress snapshot = saved == null ? null : new ChatService.FileProgress(saved.percent, saved.state, null);
+        ChatService.FileProgress snapshot = saved == null ? null : saved.snapshot();
         return IncomingOfferCompletion.displayProgress(item.message.outgoing, snapshot, live);
     }
 
     String taskState(ChatStore.FileTask item) {
+        return taskState(item, taskProgress(item));
+    }
+
+    static String taskState(ChatStore.FileTask item, ChatService.FileProgress progress) {
         if (item.unavailable) return ReceivedStorage.UNAVAILABLE;
         if (item.guestFile != null) return item.stored ? "已保存" : "本机文件已删除";
-        ChatService.FileProgress progress = taskProgress(item);
         if (!item.message.outgoing) {
             if (progress != null && taskActive(progress.state)) return progress.state;
             if (progress != null && ChatService.wasStored(progress.state)) {

@@ -171,7 +171,9 @@ final class AutoRetryCoordinator {
                     || transport != current.transportEpoch()) {
                 return;
             }
-            List<ChatStore.FileTask> tasks = reader.fileTasks();
+            boolean automatic = service.storage.automatic();
+            List<ChatStore.FileTask> tasks = new ArrayList<>();
+            for (String id : peers.keySet()) tasks.addAll(reader.taskIndex.retry(id, automatic));
             tasks.sort(Comparator.comparingLong(task -> task.message.time));
             for (ChatStore.FileTask task : tasks) {
                 LanNode.Peer peer = peers.get(task.peer);
@@ -180,17 +182,14 @@ final class AutoRetryCoordinator {
                         || !SecureIdentity.validFingerprint(task.file.sha256)) {
                     continue;
                 }
-                String state = task.savedProgress == null ? "等待接收" : task.savedProgress.state;
-                if (!ReceivedStorage.autoRetryReceiveState(state, service.storage.automatic())) {
-                    continue;
-                }
+                ReceiveRetry policy = task.retryPolicy();
                 String token = recovery + ":" + generations.getOrDefault(peer.id(), 0L);
                 String key = ChatService.fileKey(task.peer, task.message.number, task.file.id, false);
                 if (!autoRetryReady(service.autoRetriedReceives, key, token)) continue;
                 File target = service.receivedFile(peer, task.message.number, task.file);
                 if (service.storage.exists(target) || service.storage.saved(target) != null) continue;
                 service.main.post(() -> enqueueAutoReceive(
-                        connection, current, transport, recovery, peer, task, state, key, token, target));
+                        connection, current, transport, recovery, peer, task, policy, key, token, target));
             }
             for (LanNode.Peer peer : peers.values()) {
                 String token = recovery + ":" + generations.getOrDefault(peer.id(), 0L);
@@ -233,7 +232,7 @@ final class AutoRetryCoordinator {
                         LanNode.Message latest = service.store.findMessage(peer.id(), message.number, true);
                         String sendKey = peer.id() + "/" + (latest == null ? message.number : latest.number);
                         if (latest == null
-                                || !Objects.equals(latest.state, message.state)
+                                || !Objects.equals(latest.state, message.state) || SendRetry.of(latest) != SendRetry.of(message)
                                 || (!latest.files.isEmpty() && filePreparation.availablePermits() == 0)
                                 || (latest.files.isEmpty() && current.hasPendingText(peer.id()))
                                 || !markAutoRetry(service.autoRetriedSends, sendKey, token)) {
@@ -262,7 +261,7 @@ final class AutoRetryCoordinator {
             long recovery,
             LanNode.Peer peer,
             ChatStore.FileTask task,
-            String initialState,
+            ReceiveRetry initialPolicy,
             String key,
             String token,
             File target) {
@@ -279,8 +278,8 @@ final class AutoRetryCoordinator {
         }
         ChatService.FileProgress progress = service.progress(
                 task.peer, task.message.number, task.file.id, false);
-        String latest = progress == null ? initialState : progress.state;
-        if (!ReceivedStorage.autoRetryReceiveState(latest, service.storage.automatic())) return;
+        ReceiveRetry latest = progress == null ? initialPolicy : progress.retryPolicy;
+        if (!latest.eligible(service.storage.automatic())) return;
         int limit = SendFiles.limit(
                 service.getSharedPreferences("settings", ChatService.MODE_PRIVATE),
                 "pending_file_limit",
@@ -298,7 +297,7 @@ final class AutoRetryCoordinator {
         int percent = progress != null
                 ? progress.percent
                 : task.savedProgress == null ? 0 : task.savedProgress.percent;
-        service.fileProgress(task.peer, task.message.number, task.file.id, false, percent, "排队中", null);
+        service.transfers.receiveProgress(task.peer, task.message.number, task.file.id, percent, "排队中", 0, null, ReceiveRetry.ACTIVE);
         service.drainReceives();
     }
 
@@ -312,7 +311,8 @@ final class AutoRetryCoordinator {
                 }
                 if (record.textRecipient != null && service.transfers.textOutbox.trusted(peer)) {
                     if (!record.textRecipient.equals(peer.deviceId + "/" + peer.fingerprint)) throw new IOException("原目标设备身份已变化");
-                    service.store.changeTextState(peer.id(), record.number, record.state, LanNode.Message.WAITING_TEXT);
+                    service.store.changeTextState(peer.id(), record.number, record.state,
+                            LanNode.Message.WAITING_TEXT, SendRetry.RETRYABLE);
                     synchronized (service.autoRetriedSends) { service.autoRetriedSends.remove(peer.id() + "/" + record.number); }
                     service.scheduleAutoRetry();
                     service.publish();
@@ -321,8 +321,8 @@ final class AutoRetryCoordinator {
                 }
                 LanNode current = service.requireNode();
                 if (LanNode.Message.STOPPED_TEXT.equals(record.state)) {
-                    service.store.changeTextState(peer.id(), record.number, record.state, "发送失败");
-                    record.state = "发送失败";
+                    service.store.changeTextState(peer.id(), record.number, record.state, "发送失败", SendRetry.RETRYABLE);
+                    SendRetry.RETRYABLE.set(record, "发送失败");
                 }
                 submitRetry(
                         peer,

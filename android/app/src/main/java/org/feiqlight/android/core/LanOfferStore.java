@@ -80,7 +80,13 @@ final class LanOfferStore {
                 if(selected.message!=null)selected.message.canceledFileIds.add(fileId);
                 if(delivery!=null)delivery.message.canceledFileIds.add(fileId);
                 sockets=new ArrayList<>(selected.activeSockets);selected.activeSockets.clear();selected.activeStreams.clear();
-                if(ended){delivery.canceled=true;node.pending.remove(packet);connecting=delivery.connectingSocket;delivery.connectingSocket=null;delivery.message.state="已取消发送";}
+                if (ended) {
+                    delivery.canceled = true;
+                    node.pending.remove(packet);
+                    connecting = delivery.connectingSocket;
+                    delivery.connectingSocket = null;
+                    SendRetry.STOPPED.set(delivery.message, "已取消发送");
+                }
             }
         }
         if(connecting!=null)LanNode.closeSocket(connecting);
@@ -150,7 +156,8 @@ final class LanOfferStore {
                 if(stateMessage==null&&offer.message!=null)stateMessage=offer.message;
                 if(notifyPeer==null)notifyPeer=offer.peer;
             }
-            updateState=wasPending||isUnconfirmedState(state)&&!"已送达".equals(state);if(updateState&&stateMessage!=null)stateMessage.state="已取消发送";
+            updateState = wasPending || isUnconfirmedState(state) && !"已送达".equals(state);
+            if (updateState && stateMessage != null) SendRetry.STOPPED.set(stateMessage, "已取消发送");
         }}
         if(connecting!=null)LanNode.closeSocket(connecting);
         for(Socket socket:sockets)LanNode.closeSocket(socket);
@@ -177,37 +184,6 @@ final class LanOfferStore {
             messages=new ArrayList<>(unique.entrySet());
         }
         for(Map.Entry<Long,String> entry:messages)cancelUndeliveredOutgoing(peerId,entry.getKey(),entry.getValue(),false);
-    }
-
-    String hashSource(Source source)throws IOException {
-        return hashSource(source,null);
-    }
-    String hashSource(Source source,Transfer task)throws IOException {
-        try(InputStream input=source.open(0)){return hashInput(input,source.size(),task);}
-    }
-    private String hashInput(InputStream input,long total,Transfer task)throws IOException {
-        if(task!=null)task.attachInput(input);
-        try {
-            java.security.MessageDigest hash=java.security.MessageDigest.getInstance("SHA-256");
-            byte[] buffer=new byte[262144];long read=0,started=System.nanoTime(),last=started;TransferRate rate=new TransferRate(0);
-            if(task!=null&&task.preparation!=null)task.preparation.update(0,0);
-            while(true) {
-                if(task!=null&&task.isCancelled())throw new IOException("已取消发送准备");
-                int count=input.read(buffer);if(count<0)break;
-                if(count>total-read)throw new IOException("来源文件在准备期间发生变化");
-                read+=count;hash.update(buffer,0,count);long now=System.nanoTime();rate.update(read,(now-started)/1000000.0);
-                if(task!=null&&task.preparation!=null&&(now-last>=TimeUnit.MILLISECONDS.toNanos(150)||read==total)){task.preparation.update((int)(read*100.0/Math.max(1,total)),rate.bytesPerSecond());last=now;}
-            }
-            if(read!=total)throw new IOException("来源文件在准备期间发生变化");
-            if(task!=null&&task.isCancelled())throw new IOException("已取消发送准备");
-            StringBuilder result=new StringBuilder();
-            for(byte b:hash.digest())result.append(String.format(Locale.ROOT,"%02x",b&255));
-            return result.toString();
-        }
-        catch(java.security.NoSuchAlgorithmException e){
-            throw new IllegalStateException(e);
-        }
-        finally {if(task!=null)task.detachInput(input);}
     }
 
     void awaitSendSlot(Transfer task)throws IOException {
@@ -330,10 +306,6 @@ final class LanOfferStore {
         }
     }
 
-    static void cancelStoredOffers(File root,String peerId,Collection<Long> packets)throws IOException {
-        StoredOffers.cancel(root,peerId,packets);
-    }
-
     void restoreOutgoingStates(Map<String,String> states)throws IOException {
         boolean restored=false;
         synchronized(StoredOffers.writer){synchronized(node.gate){
@@ -454,14 +426,14 @@ final class LanOfferStore {
         m.time=System.currentTimeMillis();
         m.outgoing=true;
         m.text="";
-        m.state="等待确认";
+        SendRetry.AWAITING_ACK.set(m, "等待确认");
         applyReply(m,peer,reply);
         Map<String,Offer> additions=new HashMap<>();
         for(Source source:sources){
             if(!Protocol.safeName(source.name())||source.size()<0)throw new IOException("文件元数据无效");
             int id=m.files.size();
             if(task!=null&&task.preparation!=null)task.preparation.stage("正在准备"+(sources.size()>1?"（"+(id+1)+"/"+sources.size()+"）":""));
-            String hash=hashSource(source,task);
+            String hash = SourceDigest.hash(source, task);
             Protocol.Attachment file=new Protocol.Attachment(id,source.name(),source.size(),source.modified()/1000);
             file.relativePath=source.relativePath();if(file.relativePath!=null&&!Protocol.safeRelativePath(file.relativePath))throw new IOException("文件夹相对路径无效");
             file.sha256=hash;
@@ -511,7 +483,8 @@ final class LanOfferStore {
             item.requireTrust = requireTrust || original.textRecipient != null;
         }
         node.sessions.requireSecurePeer(item.deviceId,item.fingerprint);
-        Message m=original.copy();m.state="等待确认";
+        Message m = original.copy();
+        SendRetry.AWAITING_ACK.set(m, "等待确认");
         synchronized(node.gate){for(Protocol.Attachment file:m.files){
             Offer canceled=canceledOffers.get(m.number+":"+file.id);
             if(canceled!=null&&canceled.peer.id().equals(peer.id()))m.canceledFileIds.add(file.id);
@@ -535,7 +508,7 @@ final class LanOfferStore {
                     offer.source=node.sourceResolver.resolve(origin.substring(4));
                     offer.size=offer.source.size();offer.modified=offer.source.modified();
                     reuse=reuse&&offer.size==existing.size&&offer.modified==existing.modified&&existing.source!=null&&existing.source.verifiedUnchanged();
-                    hash=reuse?existing.sha256:hashSource(offer.source);
+                    hash = reuse ? existing.sha256 : SourceDigest.hash(offer.source, null);
                 } else {
                     offer.file=new File(origin);
                     if(!offer.file.isFile())throw new IOException("文件不存在");
@@ -581,7 +554,12 @@ final class LanOfferStore {
             item.requireTrust = task != null && task.requireTrust || node.isPeerTrusted(peer);
         }
         node.sessions.requireSecurePeer(item.deviceId,item.fingerprint);
-        Message m=new Message(); m.number=node.sequence.incrementAndGet(); m.time=System.currentTimeMillis(); m.text=text; m.state="等待确认"; m.outgoing=true;
+        Message m = new Message();
+        m.number = node.sequence.incrementAndGet();
+        m.time = System.currentTimeMillis();
+        m.text = text;
+        m.outgoing = true;
+        SendRetry.AWAITING_ACK.set(m, "等待确认");
         applyReply(m,peer,reply);
         if(original!=null) { m.number=original.number;m.time=original.time; }
         Map<String,Offer> additions=new HashMap<>();
@@ -589,7 +567,7 @@ final class LanOfferStore {
             if (!file.isFile() || !Protocol.safeName(file.getName())) throw new IOException("文件不可读、名称不安全或过长");
             int id=m.files.size(); m.files.add(new Protocol.Attachment(id,file.getName(),file.length(),file.lastModified()/1000));
             if(task!=null&&task.preparation!=null)task.preparation.stage("正在准备"+(paths.size()>1?"（"+(id+1)+"/"+paths.size()+"）":""));
-            String hash;try(InputStream input=new FileInputStream(file)){hash=hashInput(input,file.length(),task);}m.files.get(id).sha256=hash;
+            try (InputStream input = new FileInputStream(file)) { m.files.get(id).sha256 = SourceDigest.hash(input, file.length(), task); }
             String relative=relatives.get(file.getCanonicalPath());
             if(relative!=null){
                 if(!Protocol.safeRelativePath(relative))throw new IOException("文件夹相对路径无效");
@@ -605,7 +583,10 @@ final class LanOfferStore {
             o.message=m;
             additions.put(m.number+":"+id,o);
             o.peer=peer; o.packet=m.number; o.id=id;
-            o.deviceId=item.deviceId;o.fingerprint=item.fingerprint;o.sha256=hash;o.verifiedSource=true;
+            o.deviceId = item.deviceId;
+            o.fingerprint = item.fingerprint;
+            o.sha256 = m.files.get(id).sha256;
+            o.verifiedSource = true;
         }
         byte[] bytes=Protocol.encode(m.number,node.login,node.host,Protocol.MESSAGE|Protocol.CHECK|Protocol.UTF8|(paths.isEmpty()?0:Protocol.FILE),text,
             paths.isEmpty()?null:Protocol.files(m.files),node.deviceId,null,node.security.fingerprint,m.replyOutgoing?node.deviceId:peer.deviceId,m.replyPacket);

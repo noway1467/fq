@@ -14,6 +14,7 @@ import static org.feiqlight.android.ChatService.wasStored;
 /** 等待队列由主线程调度，接收句柄仍由服务生命周期与实际工作线程共同收尾。 */
 final class ReceiveScheduler {
     enum Admission { AUTOMATIC, CHECKING, READY }
+    private interface ReceiveUpdate { void accept(int percent, String label, ReceiveRetry policy); }
     private final ChatService service;
     private final LinkedHashMap<String,ReceiveRequest> waiting;
     private final Map<String, PendingRejection> rejections = new HashMap<>();
@@ -92,7 +93,7 @@ final class ReceiveScheduler {
                 if (source == null || !service.receivedFileOperations.add(target)) return;
                 try {
                     String status = hadFile ? "本机文件已删除" : "已取消 · 点击重试";
-                    if (!service.store.transfer(key, peer, packet, 0, status)) return;
+                    if (!service.store.transfer(key, peer, packet, 0, status, false, ReceiveRetry.STOPPED)) return;
                     LanNode.discardPartial(source, packet, attachment, target);
                     if (hadFile) service.rememberReceivedBefore(key, false);
                     service.main.post(() -> {
@@ -120,7 +121,7 @@ final class ReceiveScheduler {
         } else if (p != null && p.task != null && TransferStage.active(p.state)) {
             p.task.pause();
         } else if (wasQueued || (p != null && TransferStage.active(p.state))) {
-            service.fileProgress(peer, packet, file, false, p == null ? 0 : p.percent, "已暂停", null);
+            service.transfers.receiveProgress(peer, packet, file, p == null ? 0 : p.percent, "已暂停", 0, null, ReceiveRetry.STOPPED);
         }
     }
     void pauseAllReceives() {
@@ -154,7 +155,8 @@ final class ReceiveScheduler {
         if(!service.storage.autoRetry())waiting.values().removeIf(request->{
             if(!request.autoRetry)return false;
             FileProgress progress=service.progress(request.peer.id(),request.packet,request.file.id,false);
-            service.fileProgress(request.peer.id(),request.packet,request.file.id,false,progress==null?0:progress.percent,"连接已断开",null);
+            service.transfers.receiveProgress(request.peer.id(), request.packet, request.file.id,
+                    progress == null ? 0 : progress.percent, "连接已断开", 0, null, ReceiveRetry.INTERRUPTED);
             return true;
         });
         while(service.activeReceives.size()<service.concurrentReceiveLimit()) {
@@ -176,8 +178,8 @@ final class ReceiveScheduler {
             FileProgress progress = service.progress(request.peer.id(), request.packet, request.file.id, false);
             // 手动接收从点击起就已入队，此时数据库核验或「排队中」的界面回调可能还在等待。
             if (request.admission != Admission.AUTOMATIC || progress != null && "排队中".equals(progress.state)) {
-                service.fileProgress(request.peer.id(), request.packet, request.file.id, false,
-                        progress == null ? 0 : progress.percent, "连接已断开", null);
+                service.transfers.receiveProgress(request.peer.id(), request.packet, request.file.id,
+                        progress == null ? 0 : progress.percent, "连接已断开", 0, null, ReceiveRetry.INTERRUPTED);
             }
         }
         waiting.clear();
@@ -185,7 +187,8 @@ final class ReceiveScheduler {
             // 系统断连保留断点，但不能伪装为用户暂停，否则自动恢复会永久跳过。
             request.connectionInterrupted=true;
             FileProgress progress=service.progress(request.peer.id(),request.packet,request.file.id,false);
-            service.fileProgress(request.peer.id(),request.packet,request.file.id,false,progress==null?0:progress.percent,"连接已断开",null);
+            service.transfers.receiveProgress(request.peer.id(), request.packet, request.file.id,
+                    progress == null ? 0 : progress.percent, "连接已断开", 0, null, ReceiveRetry.INTERRUPTED);
             request.task.pause();
         }
     }
@@ -261,7 +264,7 @@ final class ReceiveScheduler {
                         queued.admission = Admission.READY;
                         if (wasStored(saved.state)) service.rememberReceivedBefore(receiveKey, true);
                         int percent = before == null ? saved.percent : before.percent;
-                        service.fileProgress(peer.id(), packet, file.id, false, percent, "排队中", null);
+                        service.transfers.receiveProgress(peer.id(), packet, file.id, percent, "排队中", 0, null, ReceiveRetry.ACTIVE);
                     }
                     drain();
                 });
@@ -276,8 +279,11 @@ final class ReceiveScheduler {
             if(service.incomingOfferCanceled(peer.id(),packet,file.id))request.offerCanceled=true;
             if(autoRetry)task.requireTrustedPeer();
             if(request.offerCanceled||request.rejected)task.close();
-            java.util.function.BiConsumer<Integer,String> progress=(percent,state)->service.main.post(()->{
-                if(service.receiveCurrent(epoch)&&!request.offerCanceled&&!request.rejected&&(!request.connectionInterrupted||"连接已断开".equals(state)||"已保存".equals(state)))service.fileProgress(peer.id(),packet,file.id,false,percent,state,TransferStage.active(state)?task:null);
+            ReceiveUpdate progress = (percent, state, policy) -> service.main.post(() -> {
+                if (service.receiveCurrent(epoch) && !request.offerCanceled && !request.rejected
+                        && (!request.connectionInterrupted || policy == ReceiveRetry.INTERRUPTED || "已保存".equals(state)))
+                    service.transfers.receiveProgress(peer.id(), packet, file.id, percent, state, 0,
+                            policy == ReceiveRetry.ACTIVE ? task : null, policy);
             });
             int[] last = {before == null ? 0 : before.percent};
             try {
@@ -292,10 +298,10 @@ final class ReceiveScheduler {
             }
             if (wasStored(authState.state)) service.rememberReceivedBefore(receiveKey, true);
             if (before == null) last[0] = authState.percent;
-            progress.accept(last[0], "连接中 · 点击取消");
+            progress.accept(last[0], "连接中 · 点击取消", ReceiveRetry.ACTIVE);
             File dir=service.directory("received");
             if(!service.storage.exists(target)) {
-                if(service.storage.saved(target)!=null)throw new IOException(ReceivedStorage.UNAVAILABLE);
+                if (service.storage.saved(target) != null) throw new ReceivedStorage.UnavailableException();
                 long partial=LanNode.partialLength(peer,packet,file,target);
                 LanNode.requireSpace(dir,file.size-(partial<=file.size?partial:0));
                 service.requireNode().receiveFile(peer,packet,file,target,task,new LanNode.Progress() {
@@ -306,18 +312,21 @@ final class ReceiveScheduler {
                         if(verifying)return;
                         service.main.post(()->{
                             if(service.receiveCurrent(epoch)&&!request.offerCanceled
-                                &&!request.rejected&&!request.connectionInterrupted)service.fileProgress(peer.id(),packet,file.id,false,percent,"接收中 · 点击取消",bytesPerSecond,task);
+                                && !request.rejected && !request.connectionInterrupted)
+                                service.transfers.receiveProgress(peer.id(), packet, file.id, percent,
+                                        "接收中 · 点击取消", bytesPerSecond, task, ReceiveRetry.ACTIVE);
                         });
                     }
-                    @Override public void stage(String value) { verifying=true;last[0]=100;progress.accept(100,value); }
+                    @Override public void stage(String value) { verifying=true;last[0]=100;progress.accept(100,value,ReceiveRetry.ACTIVE); }
                 });
             }
-            progress.accept(100,"保存中 · 点击取消");
+            progress.accept(100, "保存中 · 点击取消", ReceiveRetry.ACTIVE);
             Uri exported=target.isFile()?service.storage.save(target,file.name,file.relativePath,task):service.storage.saved(target);
             Uri openUri=exported!=null?exported:ReceivedFileProvider.uri(service,target,file.name);
             service.main.post(()->{
                 if(!service.receiveCurrent(epoch)||request.offerCanceled||request.rejected)return;
-                FileProgress saved = service.fileProgress(peer.id(), packet, file.id, false, 100, "已保存", null);
+                FileProgress saved = service.transfers.receiveProgress(peer.id(), packet, file.id,
+                        100, "已保存", 0, null, ReceiveRetry.STOPPED);
                 if (saved != null) saved.openUri = openUri;
             });
             } catch(LanNode.OfferRevokedException e) {
@@ -327,14 +336,18 @@ final class ReceiveScheduler {
                 if(request.offerCanceled||request.rejected)return;
                 String failure="接收失败 · 点击续传："+e.getMessage();
                 if(e instanceof SecureIdentity.TrustException)failure="设备身份核对未通过";
-                else if(e instanceof SecurityException||ReceivedStorage.UNAVAILABLE.equals(e.getMessage()))failure=ReceivedStorage.UNAVAILABLE;
+                else if (e instanceof SecurityException || e instanceof ReceivedStorage.UnavailableException)
+                    failure = ReceivedStorage.UNAVAILABLE;
                 // 主动取消的终态由清理回调发布，不能在断点仍被占用时先显示可重试。
                 if (!request.cancelRequested) {
                     int percent = target.isFile() ? 100
                             : task.isPaused() ? last[0] : task.isCancelled() ? 0 : last[0];
                     String state = target.isFile() ? "已保存" : request.connectionInterrupted ? "连接已断开"
                             : task.isPaused() ? "已暂停" : task.isCancelled() ? "已取消 · 点击重试" : failure;
-                    progress.accept(percent, state);
+                    boolean retryable = !target.isFile() && (request.connectionInterrupted || !task.isPaused() && !task.isCancelled()
+                            && !(e instanceof SecureIdentity.TrustException) && !(e instanceof SecurityException)
+                            && !(e instanceof ReceivedStorage.UnavailableException));
+                    progress.accept(percent, state, retryable ? ReceiveRetry.INTERRUPTED : ReceiveRetry.STOPPED);
                 }
                 // 保存目录失败时内部完整文件已经是正式文件；网络中断仍只由附件卡片反馈。
                 if(!target.isFile()&&e instanceof IOException){service.diagnostics.record(Diagnostics.Event.TaskFailed);return;}
@@ -375,20 +388,23 @@ final class ReceiveScheduler {
                 if (request.offerCanceled) finishIncomingOffer(peer,packet,"对方已取消发送",null,file.id);
                 else if (request.cancelRequested) {
                     String status = saved ? "已保存" : wasBefore ? "本机文件已删除" : "已取消 · 点击重试";
-                    if (!service.store.transfer(receiveKey, peer.id(), packet, saved ? 100 : 0, status)) return;
+                    if (!service.store.transfer(receiveKey, peer.id(), packet, saved ? 100 : 0,
+                            status, false, ReceiveRetry.STOPPED)) return;
                 }
                 if (!saved) LanNode.discardPartial(peer, packet, file, target);
                 service.rememberReceivedBefore(receiveKey, false);
                 if(saved) {
                     // 拒绝或取消晚于落盘：文件已保留，被标记拦下的「已保存」终态在此补发，卡片不能停在「保存中」。
                     outcome = () -> {
-                        if (!service.stopped) service.fileProgress(peer.id(), packet, file.id, false, 100, "已保存", null);
+                        if (!service.stopped) service.transfers.receiveProgress(peer.id(), packet, file.id, 100,
+                                "已保存", 0, null, ReceiveRetry.STOPPED);
                     };
                 } else {
                     String ended = wasBefore ? "本机文件已删除"
                             : request.offerCanceled ? "对方已取消发送" : "已取消 · 点击重试";
                     outcome = () -> {
-                        if (!service.stopped) service.fileProgress(peer.id(), packet, file.id, false, 0, ended, null);
+                        if (!service.stopped) service.transfers.receiveProgress(peer.id(), packet, file.id, 0,
+                                ended, 0, null, ReceiveRetry.STOPPED);
                     };
                 }
             } catch (IOException e) { service.fail(e); }

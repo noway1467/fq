@@ -318,6 +318,7 @@ public final class FileFeaturesTest {
             if(id.equals(blockedQuery)){queryGate.countDown();try{if(!queryRelease.await(5,TimeUnit.SECONDS))throw new FileNotFoundException("查询超时");}catch(InterruptedException e){Thread.currentThread().interrupt();throw new FileNotFoundException("已取消查询");}}
             MatrixCursor cursor=new MatrixCursor(columns(p));
             if(!id.equals("root")&&!directories.contains(id)&&(!files.containsKey(id)||!files.get(id).isFile())) {
+                if (files.containsKey(id) && !files.get(id).isFile()) names.remove(id);
                 if(missingResponse==1)return cursor;if(missingResponse==2)return null;if(missingResponse==3)throw new IllegalArgumentException("文件已删除");throw new FileNotFoundException();
             }
             row(cursor,id);return cursor;
