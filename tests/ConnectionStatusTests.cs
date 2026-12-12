@@ -141,6 +141,77 @@ namespace FeiqLight.Tests
                 return 1;
             }
             Directory.CreateDirectory(root); Directory.CreateDirectory(previews);
+            Run("退出不等待忙碌发送锁，未确认消息落盘并释放连接", () => {
+                using (Pair pair = new Pair("shutdown-busy"))
+                using (var held = new ManualResetEventSlim())
+                using (var release = new ManualResetEventSlim())
+                {
+                    pair.Sender.Dispose();
+                    var listener = new TcpListener(IPAddress.Loopback, FreePort());
+                    listener.Start();
+                    Task blocker = null;
+                    try
+                    {
+                        var target = new Peer {
+                            Endpoint = (IPEndPoint)listener.LocalEndpoint, Login = pair.Back.Login,
+                            DeviceId = pair.Back.DeviceId, Fingerprint = pair.Back.Fingerprint
+                        };
+                        ChatRecord waiting = pair.Receiver.SendMessage(target, "退出前未确认的原消息 中文 / English", null);
+                        pair.Store.Append(waiting);
+                        Pump(listener.Pending, "待确认消息未进入真实连接");
+                        using (TcpClient stalled = listener.AcceptTcpClient())
+                        {
+                            blocker = Task.Run(() => {
+                                lock (Field(pair.Receiver, "sendGate")) { held.Set(); release.Wait(1700); }
+                            });
+                            Check(held.Wait(2000), "退出测试发送锁没有就绪");
+                            Stopwatch elapsed = Stopwatch.StartNew();
+                            pair.Main.ExitApplication();
+                            elapsed.Stop();
+                            Check(elapsed.ElapsedMilliseconds < 500 && !blocker.IsCompleted,
+                                "退出仍等待发送锁 " + elapsed.ElapsedMilliseconds + "ms");
+                            Check(pair.Main.IsDisposed && !pair.Receiver.NetworkAvailable && pair.Idle(),
+                                "退出未释放窗口或活跃连接");
+                            Check(pair.Receiver.PendingMessageCount == 0, "退出残留待确认消息");
+                            ChatRecord saved = new LocalStore(pair.Store.Root).History(target.Id, 10).Single();
+                            Check(saved.Packet == waiting.Packet && saved.Text == waiting.Text
+                                && saved.State == "已退出，未确认送达" && saved.DeliveryPolicy == SendRetry.Retryable,
+                                "退出没有保存原号消息及可重试状态");
+                            using (var rebound = new UdpClient(AddressFamily.InterNetwork))
+                                rebound.Client.Bind(new IPEndPoint(IPAddress.Loopback, pair.Receiver.Port));
+                            var reboundListener = new TcpListener(IPAddress.Loopback, pair.Receiver.Port);
+                            reboundListener.Start();
+                            reboundListener.Stop();
+                            pair.Receiver.Dispose();
+                            Console.WriteLine("METRIC 退出返回 " + elapsed.ElapsedMilliseconds
+                                + "ms；发送锁仍被占用；原号消息已落盘；UDP/TCP 端口可重新绑定");
+                        }
+                    }
+                    finally
+                    {
+                        release.Set();
+                        if (blocker != null) Check(blocker.Wait(2000), "退出测试发送锁未释放");
+                        listener.Stop();
+                    }
+                }
+            });
+            Run("发送锁空闲时退出仍通知旧端联系人", () => {
+                using (LanService node = Node(Path.Combine(root, "shutdown-notice"), "退出通知检查"))
+                using (var remote = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
+                {
+                    byte[] entry = Protocol.Encode(1, "legacy-exit", "loopback", Protocol.Entry | Protocol.Utf8,
+                        "旧端联系人", null);
+                    remote.Send(entry, entry.Length, new IPEndPoint(IPAddress.Loopback, node.Port));
+                    Pump(() => node.Peers.Count == 1 && remote.Available > 0, "旧端联系人未发现");
+                    IPEndPoint endpoint = new IPEndPoint(IPAddress.Any, 0);
+                    remote.Receive(ref endpoint);
+                    node.Dispose();
+                    Pump(() => remote.Available > 0, "空闲退出未发送离线通知");
+                    Packet exit;
+                    Check(Protocol.TryParse(remote.Receive(ref endpoint), out exit) && exit.Mode == Protocol.Exit
+                        && endpoint.Port == node.Port, "离线通知报文或源端口发生变化");
+                }
+            });
             Run("TLS 握手中断流不残留安全连接错误", () => {
                 using (Pair pair = new Pair("handshake-eof"))
                 {

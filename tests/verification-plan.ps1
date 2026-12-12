@@ -34,6 +34,14 @@ Case '共用终端和页面只选一次浏览器回归' {
     $plan = Get-VerificationPlan @('assets/tools/terminal.js', 'assets/tools/app.js', 'assets/tools/remote-input.js')
     Check ($plan.Browser.Count -eq 3 -and !$plan.WindowsSend.Count -and !$plan.AndroidTests.Count) '网页选择不准确'
 }
+Case '连接状态与退出回归有登记入口，同一套筛选只执行一次' {
+    $plan = Get-VerificationPlan @('src/LanService.cs', 'src/LanService.Transport.cs')
+    Check ($plan.WindowsConnection.Count -eq 1 -and $plan.WindowsConnection -contains '退出') '遗漏退出回归'
+    $plan = Get-VerificationPlan @('src/LanService.Transport.cs', 'tests/ConnectionStatusTests.cs',
+        'tests/connection-status.ps1')
+    Check ($plan.WindowsConnection.Count -eq 1 -and $plan.WindowsConnection -contains '*') '连接状态筛选未合并'
+    Check (!$plan.Unmapped.Count -and !$plan.AndroidTests.Count) '连接状态入口未登记或误选 Android 测试'
+}
 Case 'Android 远控保留超时及正常输入，整类包含的方法不重复选' {
     $plan = Get-VerificationPlan @('android/app/src/main/java/org/feiqlight/android/RemoteInputService.java',
         'android/app/src/test/java/org/feiqlight/android/Recheck128Test.java')

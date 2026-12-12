@@ -8,6 +8,8 @@
 
 普通文本恢复的记录模型见 [ChatRecord.cs](../src/ChatRecord.cs)，Android 的持久提交入口见 [TextOutbox.java](../android/app/src/main/java/org/feiqlight/android/TextOutbox.java)。Windows 会话剪贴板的模态确认和身份核验见 [ChatForm.ClipboardSync.cs](../src/ChatForm.ClipboardSync.cs)。
 
+Windows 的离线通知与发送接口约束共用 [LanService.Transport.cs](../src/LanService.Transport.cs)，退出收尾见 [LanService.cs](../src/LanService.cs)。定向回归使用 [connection-status.ps1](../tests/connection-status.ps1)，名称筛选规则见 [开发与验证](开发与验证.md)。
+
 | 内容 | 文档 |
 | --- | --- |
 | 功能与使用 | [项目 README](../README.md) |

@@ -215,11 +215,7 @@ namespace FeiqLight
         public void Dispose()
         {
             if (disposed) return;
-            if (udp != null)
-            {
-                foreach (Peer peer in Peers)
-                    try { Send(Encode(Protocol.Exit, Settings.Nickname, null), peer.Endpoint); } catch (Exception) { }
-            }
+            SendExitNotifications();
             lock(offerWriter){if(disposed)return;FlushOfferCompletions();lock(gate)disposed = true;}
             if (offerFlushTimer != null) offerFlushTimer.Dispose();
             if (Security != null) Security.CancelConfirmations();

@@ -56,17 +56,57 @@ namespace FeiqLight
 
         private void Send(byte[] bytes, IPEndPoint endpoint)
         {
-            if (disposed) throw new ObjectDisposedException("LanService");
-            if (LoopbackOnly && !IPAddress.IsLoopback(endpoint.Address)) throw new InvalidOperationException("回环测试模式不能连接局域网。");
-            lock(sendGate) {
-                if(!LoopbackOnly) {
-                    LanNetwork.Link route=LanNetwork.Route(links,endpoint.Address);
-                    if(route==null)throw new IOException("目标不在当前物理局域网内，请重新发现设备。");
-                    // 只约束本应用的发送接口，VPN 开启时仍优先使用物理局域网。
-                    udp.Client.SetSocketOption(SocketOptionLevel.IP,(SocketOptionName)31,IPAddress.HostToNetworkOrder(route.Index));
-                }
+            lock (sendGate)
+            {
+                ConfigureDatagramRoute(endpoint);
                 udp.Send(bytes, bytes.Length, endpoint);
             }
+        }
+
+        private void ConfigureDatagramRoute(IPEndPoint endpoint)
+        {
+            if (disposed) throw new ObjectDisposedException("LanService");
+            if (LoopbackOnly && !IPAddress.IsLoopback(endpoint.Address))
+                throw new InvalidOperationException("回环测试模式不能连接局域网。");
+            if (!LoopbackOnly)
+            {
+                LanNetwork.Link route = LanNetwork.Route(links, endpoint.Address);
+                if (route == null) throw new IOException("目标不在当前物理局域网内，请重新发现设备。");
+                // 只约束本应用的发送接口，VPN 开启时仍优先使用物理局域网。
+                udp.Client.SetSocketOption(SocketOptionLevel.IP, (SocketOptionName)31, IPAddress.HostToNetworkOrder(route.Index));
+            }
+        }
+
+        private void SendExitNotifications()
+        {
+            if (udp == null || !Monitor.TryEnter(sendGate)) return;
+            try
+            {
+                List<Peer> known;
+                if (!Monitor.TryEnter(gate)) return;
+                try { known = peers.Values.ToList(); }
+                finally { Monitor.Exit(gate); }
+                UdpClient sender = udp;
+                foreach (Peer peer in known)
+                {
+                    try
+                    {
+                        ConfigureDatagramRoute(peer.Endpoint);
+                        byte[] bytes = Encode(Protocol.Exit, Settings.Nickname, null);
+                        sender.BeginSend(bytes, bytes.Length, peer.Endpoint, result => {
+                            try { sender.EndSend(result); }
+                            catch (SocketException) { }
+                            catch (ObjectDisposedException) { }
+                        }, null);
+                    }
+                    catch (SocketException) { }
+                    catch (ObjectDisposedException) { }
+                    catch (IOException) { }
+                    catch (ArgumentException) { }
+                    catch (InvalidOperationException) { }
+                }
+            }
+            finally { Monitor.Exit(sendGate); }
         }
 
         private void AcceptLoop()

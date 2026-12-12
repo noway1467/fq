@@ -51,6 +51,7 @@ function Get-VerificationPlan([string[]]$Files) {
             WindowsTools = @('关闭终端唤醒', '终端等待桌面', '远控快捷键与远程终端', '移除过期远控', '锁屏或注销') },
         @{ Pattern = '^(src/RemoteDesktop|tests/ToolsTests\.Desktop)\.cs$'; DesktopInput = $true; Browser = @('interaction') },
         @{ Pattern = '^src/LanService\.cs$'; WindowsSend = @('工具回连额度'); Interop = $true },
+        @{ Pattern = '^src/LanService(\.Transport)?\.cs$'; WindowsConnection = @('退出') },
         @{ Pattern = '^src/HistoryBackup\.cs$'; WindowsReview = @('历史缺失时间') },
         @{ Pattern = '^src/UpdateChecks\.cs$'; WindowsReview = @('持久化更新记录') },
         @{ Pattern = '^assets/tools/(terminal\.js|app\.js|index\.html|app\.css)$'
@@ -108,6 +109,7 @@ function Get-VerificationPlan([string[]]$Files) {
             Interop = $true },
         @{ Pattern = '^tests/(Review128Tests\.cs|review128\.ps1)$'; WindowsReview = @('*') },
         @{ Pattern = '^tests/(Recheck128Tests\.cs|recheck128\.ps1)$'; WindowsRecheck = @('*') },
+        @{ Pattern = '^tests/(ConnectionStatusTests\.cs|connection-status\.ps1)$'; WindowsConnection = @('*') },
         @{ Pattern = '^tests/(SendPreparationRecoveryTests(\.History)?\.cs|send-preparation-recovery\.ps1)$'
             WindowsSend = @('*') },
         @{ Pattern = '^tests/(IncomingBatchVectorTests\.cs|incoming-batch-vectors\.json)$'
@@ -129,11 +131,12 @@ function Get-VerificationPlan([string[]]$Files) {
     )
     $plan = [ordered]@{
         Files = @($Files | Sort-Object -Unique)
-        WindowsReview = @(); WindowsRecheck = @(); WindowsSend = @(); AndroidTests = @(); Browser = @()
+        WindowsReview = @(); WindowsRecheck = @(); WindowsSend = @(); WindowsConnection = @(); AndroidTests = @(); Browser = @()
         Interop = $false; WindowsShare = $false; WindowsTools = @(); DesktopInput = $false
         PlanCheck = $false; ProtocolVectors = $false; WindowsTransfer = @(); Unmapped = @(); Documentation = @(); Reasons = @()
     }
-    $listKeys = @('WindowsReview', 'WindowsRecheck', 'WindowsSend', 'WindowsTools', 'WindowsTransfer', 'AndroidTests', 'Browser')
+    $listKeys = @('WindowsReview', 'WindowsRecheck', 'WindowsSend', 'WindowsConnection', 'WindowsTools',
+        'WindowsTransfer', 'AndroidTests', 'Browser')
     foreach ($file in $plan.Files) {
         if ($file -match '\.md$|^LICENSE$|^\.agents/') {
             $plan.Documentation += $file

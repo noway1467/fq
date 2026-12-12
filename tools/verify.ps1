@@ -79,7 +79,8 @@ function Invoke-SelectedRegressions($selection) {
     foreach ($entry in @(
         @('WindowsReview', 'review128', 'TestFilter'),
         @('WindowsRecheck', 'recheck128', 'Case'),
-        @('WindowsSend', 'send-preparation-recovery', 'TestFilter')
+        @('WindowsSend', 'send-preparation-recovery', 'TestFilter'),
+        @('WindowsConnection', 'connection-status', 'TestFilter')
     )) {
         $filters = @($selection.($entry[0]))
         if (!$filters.Count) { continue }
