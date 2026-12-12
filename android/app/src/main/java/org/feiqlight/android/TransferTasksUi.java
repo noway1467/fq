@@ -361,7 +361,8 @@ final class TransferTasksUi {
     String taskLabel(ChatStore.FileTask item, String state, ChatService.FileProgress progress) {
         int percent = taskComplete(state) ? 100
                 : progress == null || state.equals("本机文件已删除") ? 0 : progress.percent;
-        String label = TransferStage.showsPercent(state, percent) ? percent + "% · " + state : state;
+        String stage = progress == null ? state : progress.displayStage(state);
+        String label = TransferStage.showsPercent(state, percent) ? percent + "% · " + stage : stage;
         if (progress != null && progress.bytesPerSecond > 0 && TransferStage.movingBytes(state)) {
             double seconds = item.file.size * (1 - progress.percent / 100.0) / progress.bytesPerSecond;
             String remaining = seconds >= 60

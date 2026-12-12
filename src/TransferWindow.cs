@@ -44,7 +44,7 @@ namespace FeiqLight
             {
                 get
                 {
-                    string state = State;
+                    string state = File.ProgressStage(State);
                     if (File.BytesPerSecond > 0 && FileTransferState.MovingBytes(state))
                     {
                         double seconds = File.Size * (1 - DisplayPercent / 100.0) / File.BytesPerSecond;

@@ -310,6 +310,7 @@ final class ReceiveScheduler {
                 if (service.storage.saved(target) != null) throw new ReceivedStorage.UnavailableException();
                 long partial=LanNode.partialLength(peer,packet,file,target);
                 LanNode.requireSpace(dir,file.size-(partial<=file.size?partial:0));
+                task.retryOnStall = service.storage.autoRetry();
                 service.requireNode().receiveFile(peer,packet,file,target,task,new LanNode.Progress() {
                     private boolean verifying;
                     @Override public void update(int percent) { update(percent,0); }

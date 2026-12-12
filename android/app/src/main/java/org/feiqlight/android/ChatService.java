@@ -88,7 +88,11 @@ public final class ChatService extends Service {
         final String state;
         final LanNode.Transfer task;
         Uri openUri;
-        final double bytesPerSecond;
+        double bytesPerSecond;
+        boolean waitingForData;
+        String displayStage(String stage) {
+            return waitingForData && TransferStage.movingBytes(stage) ? stage + " · 等待数据" : stage;
+        }
         final boolean live;
         FileProgress(int percent, String state, LanNode.Transfer task) { this(percent, state, 0, task, false, ReceiveRetry.legacy(state)); }
         FileProgress(int percent, String state, double bytesPerSecond, LanNode.Transfer task) {

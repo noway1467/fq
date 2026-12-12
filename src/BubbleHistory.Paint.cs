@@ -503,7 +503,7 @@ namespace FeiqLight
             {
                 return prefix + Theme.SizeText((long)file.BytesPerSecond) + "/s · " + state;
             }
-            return prefix + state + " · " + Theme.SizeText(file.Size);
+            return prefix + file.ProgressStage(state) + " · " + Theme.SizeText(file.Size);
         }
 
         private static bool Receivable(ChatRecord record, FileTransferState file)

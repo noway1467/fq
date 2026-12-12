@@ -151,6 +151,7 @@ public final class LanNode implements AutoCloseable {
         private volatile Socket socket;
         private Closeable preparingInput;
         public Progress preparation;
+        public boolean retryOnStall;
         FileConnection parkedBatch;
         ConnectCancellation connecting;
         boolean requireTrust;

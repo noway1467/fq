@@ -250,6 +250,21 @@ namespace FeiqLight
             return notice;
         }
 
+        internal void WatchTransferRate(ChatRecord record, FileTransferState file)
+        {
+            if (file.BytesPerSecond <= 0 || !FileTransferState.MovingBytes(file.DisplayStatus())) return;
+            long sample = file.RateSample;
+            Task.Delay(3000).ContinueWith(completed => Ui(() =>
+            {
+                ChatRecord current;
+                if (!transferRecords.TryGetValue(TransferKey(record), out current) || current != record ||
+                    !file.ExpireRate(sample)) return;
+                NotifyTransfersChanged();
+                ChatForm chat;
+                if (chats.TryGetValue(record.PeerId, out chat) && !chat.IsDisposed) chat.Delivery(record);
+            }), TaskScheduler.Default);
+        }
+
         private void OnTransfer(ChatRecord record, int id, int percent, string statusText, double bytesPerSecond)
         {
             Ui(() =>
@@ -271,6 +286,7 @@ namespace FeiqLight
                 if (file.DisplayStatus() != statusText) InvalidateLocalFileCheck(file.LocalPath);
                 bool persistent = file.SetOutgoingProgress(percent, statusText, bytesPerSecond);
                 TrackTransfer(record);
+                WatchTransferRate(record, file);
                 if (persistent && (statusText != "发送中" || percent / 10 != previousPercent / 10)) TrySave(record);
                 ChatForm chat;
                 if (chats.TryGetValue(record.PeerId, out chat) && !chat.IsDisposed) chat.Delivery(record);

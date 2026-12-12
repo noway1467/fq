@@ -623,7 +623,32 @@ namespace FeiqLight
             ReceiveRetryCode = (int)policy;
         }
         public string LocalPath { get; set; }
-        [ScriptIgnore] public double BytesPerSecond { get; set; }
+        private double bytesPerSecond;
+        internal long RateSample { get; private set; }
+        private bool waitingForData;
+        [ScriptIgnore] public double BytesPerSecond
+        {
+            get { return bytesPerSecond; }
+            set
+            {
+                bytesPerSecond = value;
+                waitingForData = false;
+                RateSample++;
+            }
+        }
+
+        internal bool ExpireRate(long sample)
+        {
+            if (sample != RateSample || bytesPerSecond <= 0 || !MovingBytes(DisplayStatus())) return false;
+            bytesPerSecond = 0;
+            waitingForData = true;
+            return true;
+        }
+
+        internal string ProgressStage(string stage)
+        {
+            return waitingForData && MovingBytes(stage) ? stage + " · 等待数据" : stage;
+        }
         public string Error { get; set; }
         // 曾经保存过又删除本机文件；重新接收遇到邀请失效时据此恢复「本机文件已删除」，不改写成对方取消。
         public bool SavedBefore { get; set; }

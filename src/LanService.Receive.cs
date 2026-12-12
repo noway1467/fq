@@ -16,6 +16,7 @@ namespace FeiqLight
     public sealed partial class LanService
     {
         private const int BatchFileLimit = 64, BatchFileIdleMilliseconds = 1500, BatchRequestMilliseconds = 3000;
+        private const int RetryReadTimeoutMilliseconds = 12000;
         private sealed class FileConnection
         {
             internal TcpClient Client;
@@ -271,10 +272,13 @@ namespace FeiqLight
                         if(details!=null)details.Report(new TransferProgress(initialPercent,0));
                         byte[] buffer=new byte[65536];long received=offset;TransferRate rate=new TransferRate(offset);var timer=System.Diagnostics.Stopwatch.StartNew();
                         using(SHA256 sha=SHA256.Create()) {
+                        bool retryOnStall = Settings.AutoRetryTransfers && received < file.Size;
+                        int previousTimeout = stream.ReadTimeout;
+                        if (retryOnStall) stream.ReadTimeout = RetryReadTimeoutMilliseconds;
                         while(received<file.Size){
                             cancel.ThrowIfCancellationRequested();
                             int count=stream.Read(buffer,0,(int)Math.Min(buffer.Length,file.Size-received));
-                            if(count==0)throw new IOException("传输中断，已保留断点。");
+                            if (count == 0) throw new TransportUnavailableException("传输中断，已保留断点。");
                             output.Write(buffer,0,count);
                             if(offset==0)sha.TransformBlock(buffer,0,count,null,0);
                             received+=count;
@@ -286,6 +290,7 @@ namespace FeiqLight
                                 if(details!=null)details.Report(new TransferProgress(percent,rate.BytesPerSecond));
                             }
                         }
+                        if (retryOnStall) stream.ReadTimeout = previousTimeout;
                         output.Flush(true);if(details!=null)details.Report(new TransferProgress(100,0,"正在校验"));
                         if(offset>0) {
                             output.Position=0;int count;long checkedBytes=0;timer.Restart();

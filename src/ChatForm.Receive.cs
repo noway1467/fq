@@ -236,7 +236,10 @@ namespace FeiqLight
                     if (selected.OfferCanceled) return;
                     main.FileReceiveStatus("接收失败：" + selected.File.Name + " — " + error.GetBaseException().Message);
                     // 后台自动接收失败不能弹窗抢焦点，也不能无限重试同一个失败任务。
-                    if (!automatic) Error("接收失败", error.GetBaseException().Message);
+                    bool recoverable = network.Settings.AutoRetryTransfers &&
+                        (cause is System.Net.Sockets.SocketException || cause is LanService.TransportUnavailableException ||
+                            cause is EndOfStreamException) && network.Security.IsTrusted(peer.DeviceId, peer.Fingerprint);
+                    if (!automatic && !recoverable) Error("接收失败", cause.Message);
                 }
             }
             finally
@@ -411,6 +414,7 @@ namespace FeiqLight
             state.MarkCurrent();
             if (status == "已保存" || status.StartsWith("连接中")) state.Error = null;
             main.TrackTransfer(item.Record);
+            main.WatchTransferRate(item.Record, state);
             history.Delivery(item.Record);
         }
     }

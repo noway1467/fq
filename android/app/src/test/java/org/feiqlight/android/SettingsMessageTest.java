@@ -394,10 +394,33 @@ public final class SettingsMessageTest {
         try {
             LanNode.Peer peer=new LanNode.Peer(LanNode.endpoint("127.0.0.1:32425"),"rate","host","传输速率","");LanNode.Message message=new LanNode.Message();message.number=1;message.time=1;message.text="速率 English";message.outgoing=true;message.state="已送达";message.files=Collections.singletonList(new Protocol.Attachment(0,"长文件名 English.zip",104857600,0));service.incoming(peer,message,false);settle(service);invoke(activity,"open",new Class<?>[]{String.class},peer.id());settle(service);
             Class<?>[] signature={String.class,long.class,long.class,boolean.class,int.class,String.class,double.class,LanNode.Transfer.class};
-            invoke(service,"fileProgress",signature,peer.id(),1L,0L,true,42,"发送中",1572864.0,null);activity.transfersChanged();shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
+            invoke(service, "fileProgress", signature, peer.id(), 1L, 0L, true, 42, "发送中", 1572864.0, null);
+            settle(service);
+            assertEquals(1572864, service.progress(peer.id(), 1, 0, true).bytesPerSecond, 0);
             View container=(View)field(activity,"messages");assertTrue(views(container).stream().anyMatch(v->v instanceof TextView&&((TextView)v).getText().toString().contains("42% · 1.5 MB/s")));
             ScrollView scroll=(ScrollView)field(activity,"scroll");int previous=scroll.getScrollY();snapshot(activity.getWindow().getDecorView(),"android-transfer-rate");
-            invoke(service,"fileProgress",signature,peer.id(),1L,0L,true,100,"已发送（非保存确认）",0.0,null);activity.transfersChanged();shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));assertEquals(previous,scroll.getScrollY());assertFalse(views(container).stream().anyMatch(v->v instanceof TextView&&((TextView)v).getText().toString().contains("MB/s")));assertEquals(0,service.progress(peer.id(),1,0,true).bytesPerSecond,0);
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+            service.fileProgress(peer.id(), 1, 0, true, 42, "发送中", 524288, null);
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+            assertEquals(524288, service.progress(peer.id(), 1, 0, true).bytesPerSecond, 0);
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(2400));
+            ChatService.FileProgress stalled = service.progress(peer.id(), 1, 0, true);
+            assertEquals(0, stalled.bytesPerSecond, 0);
+            assertEquals(42, stalled.percent);
+            assertEquals("发送中", stalled.state);
+            assertTrue(views(container).stream().anyMatch(view -> view instanceof TextView &&
+                    ((TextView) view).getText().toString().contains("42% · 发送中 · 等待数据")));
+            snapshot(activity.getWindow().getDecorView(), "android-transfer-waiting");
+            service.fileProgress(peer.id(), 1, 0, true, 43, "发送中", 1048576, null);
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(250));
+            assertTrue(views(container).stream().anyMatch(view -> view instanceof TextView &&
+                    ((TextView) view).getText().toString().contains("43% · 1.0 MB/s")));
+            invoke(service, "fileProgress", signature, peer.id(), 1L, 0L, true, 100, "已发送（非保存确认）", 0.0, null);
+            settle(service);
+            assertEquals(previous, scroll.getScrollY());
+            assertFalse(views(container).stream().anyMatch(view -> view instanceof TextView &&
+                    ((TextView) view).getText().toString().contains("MB/s")));
+            assertEquals(0, service.progress(peer.id(), 1, 0, true).bytesPerSecond, 0);
         } finally {ac.pause().stop().destroy();sc.destroy();}
     }
     @Test public void contactAvatarOpensCenteredProfileAnd128PreviewWithLocalNickname() throws Exception {

@@ -403,8 +403,9 @@ namespace FeiqLight.Tests
                                             Sha256 = new string ('a', 64) }, out offset))
                                         {
                                             byte[] bytes = new byte[131072];
+                                            Thread.Sleep(320);
                                             stream.Write(bytes, 0, bytes.Length);
-                                            release.Wait(8000);
+                                            release.Wait(15000);
                                         }
                                     }
                                 }
@@ -536,6 +537,13 @@ namespace FeiqLight.Tests
                             Check(Field<Button>(window, "secondary").Text == "取消接收" && Field<Button>(window,
                                 "action").Text == "暂停接收", "活跃接收主次操作文案错误");
                             Console.WriteLine("DETAIL 传输窗口已选中活跃任务");
+                            Pump(() => active.BytesPerSecond > 0, "停流前未收到真实速度");
+                            Pump(() => BubbleHistory.FileProgressLabel(active).Contains("等待数据"), "停流后旧速率未失效");
+                            Tick(Field<System.Windows.Forms.Timer>(window, "timer"));
+                            string label = Field<string>(list.SelectedItem, "Fingerprint");
+                            Check(label.Contains("等待数据") && !label.Contains("剩余约") && active.BytesPerSecond == 0 &&
+                                active.Percent > 0 && active.RetryPolicy == ReceiveRetry.Active, "停流丢失进度或任务列表仍显示过时预计时间");
+                            SaveSnapshot(window, "transfer-waiting-" + (reject ? "dark" : "light"));
                             if (reject)
                             {
                                 RightClickTransfer(list, list.SelectedIndex);

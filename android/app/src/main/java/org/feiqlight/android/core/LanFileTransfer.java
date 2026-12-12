@@ -14,6 +14,7 @@ import org.feiqlight.android.core.LanNode.*;
 
 /** 直连与反向文件流、连接复用和断点提交。 */
 final class LanFileTransfer {
+    private static final int RETRY_READ_TIMEOUT_MS = 12000;
     private final LanNode node;
 
     LanFileTransfer(LanNode node) { this.node=node; }
@@ -300,9 +301,16 @@ final class LanFileTransfer {
                 if(progress!=null)progress.update((int)(offset*100.0/Math.max(1,file.size)),0);
                 byte[] buffer=new byte[65536];long received=offset;TransferRate rate=new TransferRate(offset);long startedAt=System.nanoTime();
                 java.security.MessageDigest sha;try{sha=java.security.MessageDigest.getInstance("SHA-256");}catch(java.security.NoSuchAlgorithmException e){throw new IllegalStateException(e);}
+                int previousTimeout = socket.getSoTimeout();
+                if (transfer.retryOnStall && received < file.size) socket.setSoTimeout(RETRY_READ_TIMEOUT_MS);
                 while(received<file.size){
                     if(transfer.isCancelled())throw new IOException("已取消传输");
-                    int count=socket.getInputStream().read(buffer,0,(int)Math.min(buffer.length,file.size-received));
+                    int count;
+                    try {
+                        count = socket.getInputStream().read(buffer, 0, (int) Math.min(buffer.length, file.size - received));
+                    } catch (SocketTimeoutException timeout) {
+                        throw new IOException("等待文件数据超时", timeout);
+                    }
                     if(count<0)throw new IOException("传输中断，已保留断点");
                     java.nio.ByteBuffer bytes=java.nio.ByteBuffer.wrap(buffer,0,count);
                     while(bytes.hasRemaining())output.write(bytes);
@@ -312,6 +320,7 @@ final class LanFileTransfer {
                     if(rate.update(received,(System.nanoTime()-startedAt)/1000000.0)
                         &&progress!=null)progress.update((int)(received*100.0/Math.max(1,file.size)),rate.bytesPerSecond());
                 }
+                if (transfer.retryOnStall && offset < file.size) socket.setSoTimeout(previousTimeout);
                 output.force(true);if(progress!=null)progress.stage("正在校验");
                 if(offset>0) {
                     output.position(0);java.nio.ByteBuffer bufferView=java.nio.ByteBuffer.wrap(buffer);int count;long checked=0,lastCheck=System.nanoTime();

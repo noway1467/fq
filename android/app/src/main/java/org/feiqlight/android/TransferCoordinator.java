@@ -106,6 +106,7 @@ final class TransferCoordinator {
                 Math.max(0, Math.min(100, percent)), state, bytesPerSecond, task, true, policy);
         if (outgoing && TransferStage.replay(state)) {
             service.replayProgress.put(key, next);
+            watchRate(service.replayProgress, key, next);
             notifyProgress();
             return next;
         }
@@ -154,10 +155,23 @@ final class TransferCoordinator {
 
     private void publishProgress(String key, ChatService.FileProgress progress) {
         service.fileProgress.remove(key);
-        if (progress != null) service.fileProgress.put(key, progress);
+        if (progress != null) {
+            service.fileProgress.put(key, progress);
+            watchRate(service.fileProgress, key, progress);
+        }
         while (service.fileProgress.size() > 2000) service.fileProgress.remove(service.fileProgress.keySet().iterator().next());
         notifyProgress();
         if (progress != null && "排队中".equals(progress.state)) service.drainReceives();
+    }
+
+    private void watchRate(Map<String, ChatService.FileProgress> samples, String key, ChatService.FileProgress sample) {
+        if (sample.bytesPerSecond <= 0 || !TransferStage.movingBytes(sample.state)) return;
+        service.main.postDelayed(() -> {
+            if (service.stopped || samples.get(key) != sample) return;
+            sample.bytesPerSecond = 0;
+            sample.waitingForData = true;
+            notifyProgress();
+        }, 3000);
     }
 
     private void notifyProgress() {

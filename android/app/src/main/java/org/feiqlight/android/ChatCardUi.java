@@ -100,6 +100,7 @@ final class ChatCardUi {
                         || state.contains("点击接收"));
         card.ended = !card.active && !card.receivable && (message.outgoing ? outgoingUnavailable : !saved);
         String prefix = TransferStage.showsPercent(state, percent) ? percent + "% · " : "";
+        if (progress != null) state = progress.displayStage(state);
         card.label = progress != null && progress.bytesPerSecond > 0 && TransferStage.movingBytes(state)
                 ? prefix + MainActivity.size((long) progress.bytesPerSecond) + "/s · " + state
                 : prefix + state + " · " + MainActivity.size(file.size);
