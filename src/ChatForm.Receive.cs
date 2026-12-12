@@ -14,9 +14,9 @@ namespace FeiqLight
         {
             if (!item.AutomaticPending || item.Cancellation != null) return false;
             if (item.Origin == ReceiveCoordinator.Source.Manual) return true;
-            return (item.Origin == ReceiveCoordinator.Source.AutoRetry
-                ? network.Settings.AutoRetryTransfers : network.Settings.AutoReceiveFiles)
-                && peer.Online && network.Security != null
+            if (item.AutoRetry && !network.Settings.AutoRetryTransfers) return false;
+            if (item.Origin == ReceiveCoordinator.Source.AutoReceive && !network.Settings.AutoReceiveFiles) return false;
+            return peer.Online && network.Security != null
                 && network.Security.IsTrusted(peer.DeviceId, peer.Fingerprint);
         }
         public bool HasAutomaticFile { get { return receivedFiles.Values.Any(CanStartAutomatic); } }
@@ -24,6 +24,11 @@ namespace FeiqLight
         {
             get { return receivedFiles.Values.Any(item => item.AutomaticPending
                 && item.Cancellation == null && item.Status == "排队中"); }
+        }
+        internal bool ReceiveScheduled(long packet, int fileId)
+        {
+            ReceivedFile item = FindReceived(packet, fileId);
+            return item != null && (item.AutomaticPending || item.Cancellation != null);
         }
         internal long ManualReceiveOrder
         {
@@ -36,13 +41,19 @@ namespace FeiqLight
             if (network.Settings.AutoRetryTransfers) return;
             foreach (ReceivedFile item in receivedFiles.Values)
             {
-                if (item.AutomaticPending && item.Origin == ReceiveCoordinator.Source.AutoRetry
-                    && item.Cancellation == null)
+                if (item.AutomaticPending && item.AutoRetry && item.Cancellation == null)
                 {
-                    item.AutomaticPending = false;
-                    QueueState(item, "连接已断开", ReceiveRetry.Interrupted);
+                    StopWaitingReceive(item);
                 }
             }
+        }
+        private void StopWaitingReceive(ReceivedFile item)
+        {
+            item.AutomaticPending = false;
+            if (item.Origin == ReceiveCoordinator.Source.AutoReceive)
+                QueueState(item, "待接收 · 点击接收", ReceiveRetry.Invitation);
+            else
+                QueueState(item, "连接已断开", ReceiveRetry.Interrupted);
         }
         public Task ReceiveNextAutomaticAsync()
         {
@@ -136,6 +147,7 @@ namespace FeiqLight
             selected.Status = "接收中";
             files.SelectedItem = selected;
             FileState(selected, null, "连接中 · 点击取消", policy: ReceiveRetry.Active);
+            QueueReceiveSnapshot(selected);
             try
             {
                 string receiveRoot = network.Settings.ReceiveFolder;
@@ -338,14 +350,16 @@ namespace FeiqLight
             {
                 if (item.OfferCanceled || item.Rejected || item.CancelRequested || item.PauseRequested
                     || !item.AutomaticPending && item.Cancellation == null) continue;
+                if (item.Cancellation == null)
+                {
+                    StopWaitingReceive(item);
+                    continue;
+                }
                 item.NetworkInterrupted = true;
                 item.AutomaticPending = false;
                 QueueState(item, "连接已断开", ReceiveRetry.Interrupted);
-                if (item.Cancellation != null)
-                {
-                    item.Cancellation.Cancel();
-                    main.Receives.CancelWaiting(ReceiveCoordinator.Key(peer.Id, item.Packet, item.File.Id));
-                }
+                item.Cancellation.Cancel();
+                main.Receives.CancelWaiting(ReceiveCoordinator.Key(peer.Id, item.Packet, item.File.Id));
             }
         }
         internal void PrepareForShutdown()

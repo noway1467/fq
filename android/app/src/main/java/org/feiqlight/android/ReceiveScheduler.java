@@ -140,12 +140,18 @@ final class ReceiveScheduler {
         service.changed();service.notifyTransfers.run();
     }
 
-    void enqueue(LanNode.Peer peer,LanNode.Message message) {
-        for(Protocol.Attachment file:message.files) {
-            if(service.incomingOfferCanceled(peer.id(),message.number,file.id))continue;
-            String key=service.receivedFile(peer,message.number,file).getName();
-            if(waiting.size()>=SendFiles.limit(service.getSharedPreferences("settings",Context.MODE_PRIVATE),"pending_file_limit",10000)) { service.showError("待接收文件已达设置上限，可调大上限后从传输任务继续"); break; }
-            waiting.putIfAbsent(key,new ReceiveRequest(peer,message.number,file));
+    void enqueue(LanNode.Peer peer, LanNode.Message message) {
+        for (Protocol.Attachment file : message.files) {
+            if (service.incomingOfferCanceled(peer.id(), message.number, file.id)) continue;
+            if (service.activeReceives.containsKey(fileKey(peer.id(), message.number, file.id, false))) continue;
+            String key = service.receivedFile(peer, message.number, file).getName();
+            if (waiting.containsKey(key)) continue;
+            if (waiting.size() >= SendFiles.limit(service.getSharedPreferences("settings", Context.MODE_PRIVATE),
+                    "pending_file_limit", 10000)) {
+                service.showError("待接收文件已达设置上限，可调大上限后从传输任务继续");
+                break;
+            }
+            waiting.put(key, new ReceiveRequest(peer, message.number, file));
         }
         drain();
     }
@@ -154,6 +160,7 @@ final class ReceiveScheduler {
         waiting.values().removeIf(r->service.incomingOfferCanceled(r.peer.id(),r.packet,r.file.id));
         if(!service.storage.autoRetry())waiting.values().removeIf(request->{
             if(!request.autoRetry)return false;
+            if (request.admission == Admission.AUTOMATIC) return true;
             FileProgress progress=service.progress(request.peer.id(),request.packet,request.file.id,false);
             service.transfers.receiveProgress(request.peer.id(), request.packet, request.file.id,
                     progress == null ? 0 : progress.percent, "连接已断开", 0, null, ReceiveRetry.INTERRUPTED);
@@ -164,9 +171,8 @@ final class ReceiveScheduler {
             if (rejecting(r.peer.id(), r.packet, r.file.id)) return false;
             if(service.receivedFileOperations.contains(service.receivedFile(r.peer,r.packet,r.file)))return false;
             if(r.autoRetry&&(!r.peer.online||!service.node.isPeerTrusted(r.peer)))return false;
-            FileProgress p=service.progress(r.peer.id(),r.packet,r.file.id,false);
             // 新增额度可立即认领手动项；工作线程在打开连接之前仍复核同一条数据库记录。
-            return r.admission != Admission.AUTOMATIC || service.storage.automatic() || p != null && p.state.equals("排队中");
+            return r.admission != Admission.AUTOMATIC || service.storage.automatic();
         }).findFirst().orElse(null);
         if(next==null)break;
         int before=waiting.size();receive(next.peer,next.packet,next.file,next.autoRetry);
@@ -177,7 +183,7 @@ final class ReceiveScheduler {
         for (ReceiveRequest request : waiting.values()) {
             FileProgress progress = service.progress(request.peer.id(), request.packet, request.file.id, false);
             // 手动接收从点击起就已入队，此时数据库核验或「排队中」的界面回调可能还在等待。
-            if (request.admission != Admission.AUTOMATIC || progress != null && "排队中".equals(progress.state)) {
+            if (request.admission != Admission.AUTOMATIC) {
                 service.transfers.receiveProgress(request.peer.id(), request.packet, request.file.id,
                         progress == null ? 0 : progress.percent, "连接已断开", 0, null, ReceiveRetry.INTERRUPTED);
             }

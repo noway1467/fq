@@ -30,16 +30,21 @@ namespace FeiqLight
         private ReceivedFile FindReceived(long packet,int fileId) { ReceivedFile item;receivedFiles.TryGetValue(packet+":"+fileId,out item);return item; }
         private void AddReceived(ReceivedFile item) { receivedFiles.Add(item.Packet+":"+item.File.Id,item);files.Items.Add(item); }
         private void RemoveReceived(ReceivedFile item) { receivedFiles.Remove(item.Packet+":"+item.File.Id);files.Items.Remove(item); }
-        private void QueueState(ReceivedFile item, string status, ReceiveRetry policy = ReceiveRetry.Active)
+        private void QueueState(ReceivedFile item, string status, ReceiveRetry policy)
         {
             item.Status=status;
             FileTransferState state=(item.Record.Transfers??new FileTransferState[0]).FirstOrDefault(file=>file.Id==item.File.Id);
             if(state==null)return;
             state.SetReceiveStatus(status, policy);
             state.MarkCurrent();
+            QueueReceiveSnapshot(item);
+        }
+        private void QueueReceiveSnapshot(ReceivedFile item)
+        {
             queuedChanges[item.Packet] = item.Record;
-            if(queueFlushPosted)return;
-            queueFlushPosted=true;main.Ui(FlushQueueChanges);
+            if (queueFlushPosted) return;
+            queueFlushPosted = true;
+            main.Ui(FlushQueueChanges);
         }
         private void FlushQueueChanges()
         {
@@ -222,6 +227,8 @@ namespace FeiqLight
                     if(files.Items.Count>=network.Settings.PendingFileLimit)break;
                     if(file.Status=="已拒绝"||file.Status=="对方已取消发送"||file.Status=="本机文件已删除"||file.Status=="已保存"||!String.IsNullOrEmpty(file.LocalPath)||!SecureIdentity.ValidFingerprint(file.Sha256))continue;
                     if (file.RetryPolicy == ReceiveRetry.Active) file.SetReceiveStatus("已恢复 · 点击续传", ReceiveRetry.Interrupted);
+                    else if (file.RetryPolicy == ReceiveRetry.Invitation && FileTransferState.ActiveStage(file.Status))
+                        file.SetReceiveStatus("待接收 · 点击接收", ReceiveRetry.Invitation);
                     file.MarkCurrent();
                     AddReceived(new ReceivedFile{Packet=record.Packet,Record=record,File=new Attachment{Id=file.Id,Name=file.Name,Size=file.Size,Modified=file.Modified,Sha256=file.Sha256,RelativePath=file.RelativePath},AutomaticPending=false,Status=file.Status});
                 }
@@ -493,10 +500,19 @@ namespace FeiqLight
                 if(!autoRetry){item.Origin=ReceiveCoordinator.Source.Manual;main.Receives.PromoteWaiting(ReceiveCoordinator.Key(peer.Id,item.Packet,item.File.Id));}
                 return;
             }
-            ReceiveCoordinator.Source origin=autoRetry?ReceiveCoordinator.Source.AutoRetry:ReceiveCoordinator.Source.Manual;
-            if(!item.AutomaticPending||item.QueueOrder==0||item.Origin!=origin)item.QueueOrder=++nextReceiveOrder;
-            item.AutoRetry=autoRetry;item.Origin=origin;
-            item.AutomaticPending=true;QueueState(item,"排队中");main.ScheduleReceives();
+            ReceiveCoordinator.Source origin = ReceiveCoordinator.Source.Manual;
+            if (autoRetry)
+            {
+                origin = state.RetryPolicy == ReceiveRetry.Invitation
+                    ? ReceiveCoordinator.Source.AutoReceive : ReceiveCoordinator.Source.AutoRetry;
+            }
+            if (!item.AutomaticPending || item.QueueOrder == 0 || item.Origin != origin) item.QueueOrder = ++nextReceiveOrder;
+            item.AutoRetry = autoRetry;
+            item.Origin = origin;
+            item.AutomaticPending = true;
+            ReceiveRetry policy = origin == ReceiveCoordinator.Source.AutoReceive ? ReceiveRetry.Invitation : ReceiveRetry.Active;
+            QueueState(item, "排队中", policy);
+            main.ScheduleReceives();
         }
         internal bool QueueAutoRetryTask(ChatRecord record, int fileId)
         {
@@ -517,12 +533,12 @@ namespace FeiqLight
                 if(restored!=null){
                     // 首次入站先落盘再创建聊天页，构造函数已经预加载了同一邀请。
                     restored.Record=message.Record;restored.AutomaticPending=true;restored.Origin=ReceiveCoordinator.Source.AutoReceive;restored.QueueOrder=++nextReceiveOrder;
-                    if(network.Settings.AutoReceiveFiles)QueueState(restored,"排队中");
+                    if (network.Settings.AutoReceiveFiles) QueueState(restored, "排队中", ReceiveRetry.Invitation);
                     continue;
                 }
                 if(files.Items.Count>=network.Settings.PendingFileLimit){fileStatus.Text="待接收文件已达设置上限，可在设置中调大";break;}
                 var item=new ReceivedFile{Packet=message.Record.Packet,File=file,Record=message.Record,QueueOrder=++nextReceiveOrder};AddReceived(item);
-                if(network.Settings.AutoReceiveFiles)QueueState(item,"排队中");
+                if (network.Settings.AutoReceiveFiles) QueueState(item, "排队中", ReceiveRetry.Invitation);
             }
             if (files.Items.Count > 0 && files.SelectedIndex < 0) files.SelectedIndex = 0;
             main.ScheduleReceives();

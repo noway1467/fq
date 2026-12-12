@@ -165,8 +165,10 @@ namespace FeiqLight
                         {
                             foreach (FileTransferState file in record.Transfers ?? new FileTransferState[0])
                             {
-                                if (!chats.ContainsKey(peer.Id) &&
-                                    file.RetryPolicy == ReceiveRetry.Active)
+                                ChatForm chat;
+                                if (chats.TryGetValue(peer.Id, out chat) && !chat.IsDisposed &&
+                                    chat.ReceiveScheduled(record.Packet, file.Id)) continue;
+                                if (file.RetryPolicy == ReceiveRetry.Active)
                                 {
                                     file.SetReceiveStatus("已恢复 · 点击续传", ReceiveRetry.Interrupted);
                                 }

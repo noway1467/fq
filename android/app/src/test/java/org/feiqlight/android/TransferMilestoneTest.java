@@ -267,8 +267,32 @@ public final class TransferMilestoneTest {
             Field waitingField=ChatService.class.getDeclaredField("waiting");waitingField.setAccessible(true);@SuppressWarnings("unchecked") LinkedHashMap<String,ChatService.ReceiveRequest> waiting=(LinkedHashMap<String,ChatService.ReceiveRequest>)waitingField.get(service);
             LanNode.Peer offline=new LanNode.Peer(LanNode.endpoint("127.0.0.1:32659"),"offline","test","离线","测试");offline.deviceId="e".repeat(32);offline.online=false;
             ChatService.ReceiveRequest blocked=new ChatService.ReceiveRequest(offline,1,next.files.get(0));blocked.autoRetry=true;waiting.clear();waiting.put("offline",blocked);
-            File manualNext=service.receivedFile(peer,next.number,next.files.get(0));waiting.put(manualNext.getName(),new ChatService.ReceiveRequest(peer,next.number,next.files.get(0)));service.fileProgress(peer.id(),next.number,0,false,0,"排队中",null);scheduler.drain();
-            waitFor(service,()->!service.busy()&&service.storage.exists(manualNext));assertTrue(waiting.containsKey("offline"));assertArrayEquals(content,savedBytes(service,manualNext));
+            File manualNext = service.receivedFile(peer, next.number, next.files.get(0));
+            ChatService.ReceiveRequest ready = new ChatService.ReceiveRequest(peer, next.number, next.files.get(0));
+            ready.admission = ReceiveScheduler.Admission.READY;
+            waiting.put(manualNext.getName(), ready);
+            service.fileProgress(peer.id(), next.number, 0, false, 0, "排队中", null);
+            scheduler.drain();
+            assertTrue(service.activeReceives.containsKey(ChatService.fileKey(peer.id(), next.number, 0, false)));
+            scheduler.enqueue(peer, next);
+            waitFor(service, () -> !service.busy() && service.storage.exists(manualNext));
+            assertEquals(Collections.singleton("offline"), waiting.keySet());
+            assertArrayEquals(content, savedBytes(service, manualNext));
+            LanNode.Message returning = sender.sendSources(sender.peers().get(0), Collections.singletonList(source));
+            File target = service.receivedFile(peer, returning.number, returning.files.get(0));
+            waitFor(service, () -> service.waiting.containsKey(target.getName()));
+            peer.online = false;
+            service.io.submit(service::publish).get(5, TimeUnit.SECONDS);
+            ChatService.ReceiveRequest retry = service.waiting.get(target.getName());
+            retry.autoRetry = true;
+            retry.admission = ReceiveScheduler.Admission.READY;
+            scheduler.drain();
+            assertFalse(service.busy());
+            peer.online = true;
+            service.io.submit(service::publish).get(5, TimeUnit.SECONDS);
+            waitFor(service, () -> !service.busy() && service.storage.exists(target));
+            assertArrayEquals(content, savedBytes(service, target));
+            assertEquals(Collections.singleton("offline"), waiting.keySet());
         }finally{controller.destroy();}
     }
     @Test public void rejectAndDeleteOneActiveAttachmentKeepSiblingAndPersist()throws Exception {
@@ -316,23 +340,26 @@ public final class TransferMilestoneTest {
             waitFor(service,()->service.store.findMessage(peer.id(),900,false)!=null&&service.progress(peer.id(),900,0,false)!=null);
             LanNode.Message saved=service.store.findMessage(peer.id(),900,false);assertEquals(2,saved.files.size());assertEquals("已收到",saved.state);
             assertEquals("对方已取消发送",service.progress(peer.id(),900,0,false).state);assertFalse(service.incomingOfferCanceled(peer.id(),900,1));
-            service.reject(peer, 900, 1);
-            waitFor(service, () -> service.progress(peer.id(), 900, 1, false) != null
-                    && "已拒绝".equals(service.progress(peer.id(), 900, 1, false).state));
-            service.receives.offerCanceled(peer, 900, 1);
-            try (ChatStore reopened = new ChatStore(service)) {
-                assertEquals("已拒绝", reopened.transfer(ChatService.fileKey(peer.id(), 900, 1, false)).state);
-            }
-            String savedKey = ChatService.fileKey(peer.id(), 900, 1, false);
-            service.fileProgress.remove(savedKey);
             List<String> errors = new ArrayList<>();
             service.observe(new ChatService.Observer() {
                 public void changed() { }
                 public void error(String text) { errors.add(text); }
             });
+            service.reject(peer, 900, 1);
+            waitFor(service, () -> service.progress(peer.id(), 900, 1, false) != null
+                    && "已拒绝".equals(service.progress(peer.id(), 900, 1, false).state));
+            service.receives.offerCanceled(peer, 900, 1);
+            waitFor(service, () -> !service.receives.rejecting(peer.id(), 900, 1));
+            assertEquals(errors.toString(), 1, errors.size());
+            assertTrue(errors.toString(), errors.get(0).contains("已本地拒收"));
+            try (ChatStore reopened = new ChatStore(service)) {
+                assertEquals("已拒绝", reopened.transfer(ChatService.fileKey(peer.id(), 900, 1, false)).state);
+            }
+            String savedKey = ChatService.fileKey(peer.id(), 900, 1, false);
+            service.fileProgress.remove(savedKey);
             service.deleteAttachmentRecord(peer, saved, 1);
             waitFor(service, () -> service.store.findMessage(peer.id(), 900, false).files.size() == 1);
-            assertTrue("已结束附件触发了离线拒收提示", errors.isEmpty());
+            assertEquals("删除已结束附件触发了重复提示：" + errors, 1, errors.size());
             service.store.getWritableDatabase().delete("transfer_states", "task=?",
                     new String[]{ChatService.fileKey(peer.id(), 900, 0, false)});
             List<Boolean> deleted = new ArrayList<>();
@@ -353,7 +380,7 @@ public final class TransferMilestoneTest {
             service.deleteAttachmentRecord(peer, older, 0);
             waitFor(service, () -> service.store.findMessage(peer.id(), 901, false) == null);
             assertArrayEquals(new byte[]{1, 2}, Files.readAllBytes(kept.toPath()));
-            assertTrue("旧的已保存附件重复发起拒收", errors.isEmpty());
+            assertEquals("旧的已保存附件重复发起拒收：" + errors, 1, errors.size());
             LanNode.Message refused = message.copy();
             refused.number = 902;
             service.store.message(peer, refused, false, true);
@@ -419,13 +446,26 @@ public final class TransferMilestoneTest {
             File data=new File(service.getFilesDir(),"auto-source.bin");byte[] content=new byte[1024*1024];new Random(29).nextBytes(content);Files.write(data.toPath(),content);
             AtomicBoolean slow=new AtomicBoolean(false);LanNode.Message message=sender.sendSources(sender.peers().get(0),Arrays.asList(source(data,slow),source(data,slow),source(data,slow)));
             waitFor(service,()->waitingRequests.size()==3);slow.set(true);
-            service.getSharedPreferences("settings",0).edit().putBoolean(ReceivedStorage.AUTO,true).commit();service.receiveSettingsChanged();
+            service.getSharedPreferences("settings", 0).edit().putBoolean(ReceivedStorage.AUTO, true)
+                    .putBoolean(ReceivedStorage.AUTO_RETRY, true).commit();
+            service.receiveSettingsChanged();
             File first=service.receivedFile(peer,message.number,message.files.get(0)),waiting=service.receivedFile(peer,message.number,message.files.get(1)),manual=service.receivedFile(peer,message.number,message.files.get(2));
             waitFor(service,()->service.activeReceives.size()==1&&LanNode.partialFile(peer,message.number,message.files.get(0),first).length()>0);
+            service.io.submit(() -> {}).get(5, TimeUnit.SECONDS);
+            service.archive.submit(() -> {}).get(5, TimeUnit.SECONDS);
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            assertEquals(ReceiveScheduler.Admission.AUTOMATIC, service.waiting.get(waiting.getName()).admission);
             service.getSharedPreferences("settings",0).edit().putBoolean(ReceivedStorage.AUTO,false).commit();service.receiveSettingsChanged();
             assertEquals("关闭开关不应中断在途任务",1,service.activeReceives.size());service.receive(peer,message.number,message.files.get(2));slow.set(false);
             waitFor(service,()->!service.busy()&&service.storage.exists(first)&&service.storage.exists(manual));
             assertFalse("关闭自动接收后启动了原等待项",service.storage.exists(waiting));assertEquals(1,waitingRequests.size());
+            service.receives.networkReset();
+            assertTrue(service.waiting.isEmpty());
+            service.io.submit(() -> {}).get(5, TimeUnit.SECONDS);
+            try (ChatStore reopened = new ChatStore(service)) {
+                assertTrue(reopened.taskIndex.retry(peer.id(), false).isEmpty());
+                assertEquals(1, reopened.taskIndex.retry(peer.id(), true).size());
+            }
             service.getSharedPreferences("settings",0).edit().putBoolean(ReceivedStorage.AUTO,true).commit();service.receiveSettingsChanged();
             waitFor(service,()->!service.busy()&&service.storage.exists(waiting));
             for(File file:new File[]{first,waiting,manual})assertArrayEquals(content,savedBytes(service,file));

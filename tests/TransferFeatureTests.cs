@@ -160,6 +160,7 @@ namespace FeiqLight.Tests
                 Run("传输任务：收发菜单及暂停断点清理", TransferOperationsRegression);
                 Run("删后重收失效与混合批次取消", ExpiredReReceiveRegression);
                 Run("历史删除提交后才清断点，清理失败不误报回滚", HistoryDeletionCommitRegression);
+                Run("切网与恢复排队区分新邀请和手动项", WaitingInvitationRecoveryRegression);
                 Console.WriteLine("TOTAL " + passed + " passed, " + failed + " failed");
                 return failed == 0 ? 0 : 1;
             }
@@ -339,6 +340,7 @@ namespace FeiqLight.Tests
             Run("多选删除：父目录缺失、中途占用继续其余文件并可重试、文件名含环境变量写法",BatchDeleteFailureRegression);
             Run("重新接收遇到失效邀请：恢复本机文件已删除、不改写接收历史并持久化",ExpiredReReceiveRegression);
             Run("历史删除提交后才清断点，清理失败不误报回滚", HistoryDeletionCommitRegression);
+            Run("切网与恢复排队区分新邀请和手动项", WaitingInvitationRecoveryRegression);
             Run("传输任务：默认选中、直接拒绝、暂停断点清理、右键和访客文件删除",TransferOperationsRegression);
             Run("传输任务真实停滞TCP：直接取消与活跃拒绝释放句柄、保留同批终态",ActiveTransferOperationsRegression);
             Run("正式落盘后拒收保留保存提示，仅通知同批实际拒收项", SavedDuringRejectionRegression);

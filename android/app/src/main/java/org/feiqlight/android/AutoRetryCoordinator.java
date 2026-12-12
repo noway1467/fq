@@ -27,6 +27,7 @@ final class AutoRetryCoordinator {
         scheduleAutoRetry();
     };
     private boolean autoRetryEnabled;
+    private boolean automaticReceiveEnabled;
     private final Semaphore filePreparation = new Semaphore(1);
 
     AutoRetryCoordinator(ChatService service) {
@@ -35,6 +36,7 @@ final class AutoRetryCoordinator {
 
     void init(boolean enabled) {
         autoRetryEnabled = enabled;
+        automaticReceiveEnabled = service.storage.automatic();
     }
 
     void onSettingsChanged(boolean enabled) {
@@ -45,8 +47,10 @@ final class AutoRetryCoordinator {
         if (enabled && !autoRetryEnabled) {
             networkRecoveryEpoch.incrementAndGet();
             service.queue(() -> service.store.stopWaitingTexts(null, LanNode.Message.STOPPED_TEXT));
-            scheduleAutoRetry();
         }
+        boolean automatic = service.storage.automatic();
+        if (enabled && (!autoRetryEnabled || automatic && !automaticReceiveEnabled)) scheduleAutoRetry();
+        automaticReceiveEnabled = automatic;
         autoRetryEnabled = enabled;
     }
 
@@ -80,7 +84,10 @@ final class AutoRetryCoordinator {
             }
         }
         lastOnlinePeers = onlinePeers;
-        if (newOnline) scheduleAutoRetry();
+        if (newOnline) {
+            service.main.post(service::drainReceives);
+            scheduleAutoRetry();
+        }
     }
 
     boolean autoRetryReady(LinkedHashMap<String, AutoRetryAttempt> tried, String key, String token) {
@@ -280,11 +287,14 @@ final class AutoRetryCoordinator {
                 task.peer, task.message.number, task.file.id, false);
         ReceiveRetry latest = progress == null ? initialPolicy : progress.retryPolicy;
         if (!latest.eligible(service.storage.automatic())) return;
+        ChatService.ReceiveRequest pending = service.waiting.get(target.getName());
+        if (pending != null && (pending.admission != ReceiveScheduler.Admission.AUTOMATIC
+                || latest == ReceiveRetry.INVITATION)) return;
         int limit = SendFiles.limit(
                 service.getSharedPreferences("settings", ChatService.MODE_PRIVATE),
                 "pending_file_limit",
                 10000);
-        if (service.waiting.size() >= limit) {
+        if (pending == null && service.waiting.size() >= limit) {
             retryAfterTask();
             return;
         }
@@ -292,12 +302,13 @@ final class AutoRetryCoordinator {
         ChatService.ReceiveRequest request = new ChatService.ReceiveRequest(
                 peer, task.message.number, task.file);
         request.autoRetry = true;
-        request.admission = ReceiveScheduler.Admission.READY;
         service.waiting.put(target.getName(), request);
-        int percent = progress != null
-                ? progress.percent
-                : task.savedProgress == null ? 0 : task.savedProgress.percent;
-        service.transfers.receiveProgress(task.peer, task.message.number, task.file.id, percent, "排队中", 0, null, ReceiveRetry.ACTIVE);
+        if (latest == ReceiveRetry.INTERRUPTED) {
+            request.admission = ReceiveScheduler.Admission.READY;
+            int percent = progress != null ? progress.percent : task.savedProgress.percent;
+            service.transfers.receiveProgress(task.peer, task.message.number, task.file.id, percent,
+                    "排队中", 0, null, ReceiveRetry.ACTIVE);
+        }
         service.drainReceives();
     }
 

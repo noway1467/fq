@@ -490,6 +490,10 @@ namespace FeiqLight
                     StopWaitingTexts(network.Peers.Select(p => p.Id).Concat(chats.Keys), ChatRecord.StoppedText);
                     foreach (ChatForm chat in chats.Values.ToArray()) chat.ResumeSendPreparations();
                 }
+                else if (next.AutoRetryTransfers && next.AutoReceiveFiles && !previous.AutoReceiveFiles)
+                {
+                    TriggerAutoRetry();
+                }
             }
             catch (Exception e)
             {

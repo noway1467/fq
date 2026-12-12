@@ -493,6 +493,10 @@ namespace FeiqLight.Tests
                             main.TransferAction(record, 0, false);
                             Pump(() => main.ReceivingTask(record, 0) && File.Exists(activePart) &&
                                 new FileInfo(activePart).Length > 0, "真实接收未形成非空活跃断点");
+                            var reopened = new LocalStore(store.Root).IncomingAttachments(peer.Id, record.Packet).Single();
+                            Check(reopened.Transfers[0].RetryPolicy == ReceiveRetry.Active &&
+                                reopened.Transfers[1].RetryPolicy == ReceiveRetry.Stopped,
+                                "开传后没有持久化进行中状态，或同批暂停项被误改");
                             Console.WriteLine("DETAIL 活跃断点已形成");
                             string disposable = Path.Combine(store.Root, "传输期间删除 中文 English.txt");
                             File.WriteAllText(disposable, "delete independently");

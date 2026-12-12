@@ -515,6 +515,47 @@ namespace FeiqLight.Tests
             }
         }
 
+        private static void WaitingInvitationRecoveryRegression()
+        {
+            var store = new LocalStore(Path.Combine(root, "invitation-recovery"));
+            var settings = new AppSettings { Notifications = false, AutoReceiveFiles = false, AutoRetryTransfers = true,
+                ReceiveFolder = Path.Combine(store.Root, "received") };
+            var peer = new Peer { Endpoint = new IPEndPoint(IPAddress.Loopback, FreePort()),
+                Login = "invitation", Host = "host", Nickname = "接收开关" };
+            using (var node = new LanService(settings, FreePort(), true, "invitation-recovery"))
+            using (var main = new MainForm(node, store))
+            {
+                main.ShowInTaskbar = false;
+                main.Show();
+                main.OpenChat(peer);
+                var record = new ChatRecord { PeerId = peer.Id, Packet = 101, State = "已收到", Text = "两件文件",
+                    Time = DateTime.Now, HasAttachments = true, Transfers = new[] { 0, 1 }.Select(id =>
+                        new FileTransferState { Id = id, Name = id + ".txt", Size = 1, Sha256 = new string('b', 64),
+                            Status = "待接收 · 点击接收" }).ToArray() };
+                store.Append(record);
+                main.TrackTransfer(record);
+                ChatForm chat = main.ActiveChat;
+                chat.Append(record);
+                var message = new IncomingMessage { Peer = peer, Record = record };
+                message.Files.AddRange(record.Transfers.Select(file => new Attachment {
+                    Id = file.Id, Name = file.Name, Size = file.Size, Sha256 = file.Sha256 }));
+                chat.AddAttachments(message);
+                chat.QueueTask(record, 1);
+                chat.NetworkInterrupted();
+                Application.DoEvents();
+                var files = new LocalStore(store.Root).IncomingAttachments(peer.Id).Single().Transfers;
+                Check(files[0].RetryPolicy == ReceiveRetry.Invitation && files[1].RetryPolicy == ReceiveRetry.Interrupted,
+                    "切网后未区分手动项与从未接收的邀请");
+                Check(!chat.QueueAutoRetryTask(record, 0), "自动接收关闭后仍恢复新邀请");
+                settings.AutoReceiveFiles = true;
+                Check(chat.QueueAutoRetryTask(record, 0), "重新开启后不能接管历史邀请");
+                settings.AutoReceiveFiles = false;
+                chat.NetworkInterrupted();
+                Check(record.Transfers[0].RetryPolicy == ReceiveRetry.Invitation, "再次切网把排队邀请变成了中断项");
+                main.ExitApplication();
+            }
+        }
+
         private static void ExpiredReReceiveRegression()
         {
             Theme.Configure(false, "blue");
