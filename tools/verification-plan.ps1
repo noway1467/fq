@@ -24,6 +24,10 @@ function Get-VerificationPlan([string[]]$Files) {
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(FileTaskIndex|HistoryArchive|TaskAdapter|TaskPageQuery)\.java$'
             AndroidTests = @("${android}FileTaskIndexTest", "${android}TaskSourceTest",
                 "${android}HistoryArchiveTest.encryptedSelectionImportIsAtomicDeduplicatedAndPreservesDeletion") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(HistoryArchive|HistoryMirror)\.java$'
+            AndroidTests = @("${android}HistoryArchiveTest.firstMigrationSchedulesMessagesWrittenDuringVerification",
+                "${android}HistoryArchiveTest.directoryMigrationVerifiesWritesAndKeepsOriginalOnFailure",
+                "${android}HistoryArchiveTest.slowMirrorKeepsOnlyOneQueuedSaveAndCloseIsIdempotent") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/IconButton\.java$'
             AndroidTests = @("${android}TaskSourceTest.pagesKeepTheOldestSearchMatchAndGuestAtThePageBoundary") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/core/(ReceiveRetry|SendRetry|LanOfferStore|SourceDigest)\.java$'
@@ -39,6 +43,14 @@ function Get-VerificationPlan([string[]]$Files) {
             WindowsSend = @('接收历史保存失败', '附件取消回执', '单一读出口') },
         @{ Pattern = '^src/(MainForm\.LocalFiles|LocalStore(\.History)?)\.cs$'; WindowsTransfer = @('local-files') },
         @{ Pattern = '^src/ChatForm\.Receive\.cs$'; WindowsSend = @('附件取消回执') },
+        @{ Pattern = '^src/(LanService\.Receive|Models|MainForm\.Transfers|ChatForm\.Receive|TransferWindow|BubbleHistory\.Paint)\.cs$'
+            WindowsTransfer = @('active-actions'); Interop = $true },
+        @{ Pattern = ('^android/app/src/main/java/org/feiqlight/android/' +
+                '(core/(LanFileTransfer|LanNode)|ReceiveScheduler|ChatService|TransferCoordinator|ChatCardUi|TransferTasksUi)\.java$')
+            AndroidTests = @("${android}core.TransferRateTest",
+                "${android}SettingsMessageTest.transferSpeedUpdatesCardAndClearsOnCompletionWithoutScrolling",
+                "${android}TransferMilestoneTest.connectionAndServiceInterruptionKeepRealPartials"); Interop = $true },
+        @{ Pattern = '^src/MainForm\.(Transfers|Menus)\.cs$'; WindowsTransfer = @('receive-menus') },
         @{ Pattern = '^(src/ToolsService(\.Requests)?|tests/ToolsTests(\.SharedFiles)?)\.cs$'; WindowsShare = $true },
         @{ Pattern = '^src/(LanService\.(Messages|Transport|Discovery|SecureSync)|SecureIdentity|Protocol|MessageText)\.cs$'
             WindowsSend = @('*'); Interop = $true },
@@ -81,6 +93,13 @@ function Get-VerificationPlan([string[]]$Files) {
             AndroidTests = @("${android}DownloadStorageTest", "${android}FileFeaturesTest.missingSavedFilesDiscardOnlyStaleLocations") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/ReceiveScheduler\.java$'
             AndroidTests = @("${android}TransferMilestoneTest.connectionAndServiceInterruptionKeepRealPartials") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(AutoRetryCoordinator|ReceiveScheduler)\.java$'
+            AndroidTests = @("${android}TransferMilestoneTest.disablingAutomaticReceiveKeepsWaitingButManualAndReenableStillWork",
+                "${android}TransferMilestoneTest.manualTakeoverSurvivesRetrySwitchAndOfflineAutomaticHeadDoesNotBlock",
+                "${android}TransferMilestoneTest.disablingRetryDropsOnlyAutomaticWaitingAndKeepsManualReceives") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(ReceivedFilesManager|ChatStore)\.java$'
+            AndroidTests = @("${android}ReceiveRejectionTest.failedHistoryDeletionPreservesPartialUntilRetryCommits",
+                "${android}FileFeaturesTest.deletePartialsAllHistory") },
         @{ Pattern = ('^android/app/src/main/java/org/feiqlight/android/' +
                 '(IncomingOfferCompletion|ReceivedFilesManager|ReceiveScheduler|ChatPageResolver|ChatCardUi|' +
                 'ChatMessageActionsUi|TransferTasksUi|CommitPublish)\.java$')
