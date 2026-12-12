@@ -19,7 +19,9 @@ namespace FeiqLight.Tests
 {
     internal static class ConnectionStatusTests
     {
-        private static string root, previews, filter;
+        private static string root, previews;
+        private static string[] filters;
+        private static readonly HashSet<string> matchedFilters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private static int passed, failed;
         private static void Check(bool condition, string message) { if (!condition) throw new Exception(message); }
         private static object Field(object owner, string name) { return owner.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic).GetValue(owner); }
@@ -108,7 +110,17 @@ namespace FeiqLight.Tests
         }
         private static void Run(string name, Action test)
         {
-            if (!String.IsNullOrEmpty(filter) && !name.Contains(filter)) return;
+            if (filters.Length > 0)
+            {
+                bool selected = false;
+                foreach (string keyword in filters)
+                {
+                    if (name.IndexOf(keyword, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    matchedFilters.Add(keyword);
+                    selected = true;
+                }
+                if (!selected) return;
+            }
             try { test(); passed++; Console.WriteLine("PASS " + name); }
             catch (Exception error) { failed++; Console.WriteLine("FAIL " + name + ": " + error); }
         }
@@ -120,7 +132,14 @@ namespace FeiqLight.Tests
             WindowsFormsSynchronizationContext.AutoInstall = false;
             SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
             root = Path.GetFullPath(args[0]); previews = Path.GetFullPath(args[1]);
-            filter = args.Length > 2 ? args[2] : "";
+            string filterText = args.Length > 2 ? args[2] : "";
+            filters = String.IsNullOrWhiteSpace(filterText) ? new string[0] : filterText.Split('|')
+                .Select(keyword => keyword.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (filters.Any(keyword => keyword.Length == 0))
+            {
+                Console.WriteLine("FAIL 测试筛选包含空关键词");
+                return 1;
+            }
             Directory.CreateDirectory(root); Directory.CreateDirectory(previews);
             Run("TLS 握手中断流不残留安全连接错误", () => {
                 using (Pair pair = new Pair("handshake-eof"))
@@ -267,8 +286,11 @@ namespace FeiqLight.Tests
                     }
                 }
             });
+            string[] missing = filters.Where(keyword => !matchedFilters.Contains(keyword)).ToArray();
+            foreach (string keyword in missing) Console.WriteLine("FAIL 测试筛选关键词未匹配：" + keyword);
+            if (passed + failed == 0) Console.WriteLine("FAIL 没有执行任何测试");
             Console.WriteLine("RESULT " + passed + " passed, " + failed + " failed");
-            return failed == 0 ? 0 : 1;
+            return failed == 0 && passed > 0 && missing.Length == 0 ? 0 : 1;
         }
     }
 }

@@ -17,5 +17,10 @@ $testSource = Join-Path $root 'tests\ConnectionStatusTests.cs'
 if($LASTEXITCODE -ne 0){throw '连接状态定向回归编译失败'}
 $data = Join-Path $temporary ('data-' + [Guid]::NewGuid().ToString('N'))
 Write-Output "DATA $data"
-& "$temporary/ConnectionStatusTests.exe" $data $output $TestFilter | Tee-Object -FilePath (Join-Path $output 'connection-status.log')
+$log = Join-Path $output 'connection-status.log'
+& "$temporary/ConnectionStatusTests.exe" $data $output $TestFilter | Tee-Object -FilePath $log
 if($LASTEXITCODE -ne 0){throw '连接状态定向回归失败'}
+$summary = @(Select-String -LiteralPath $log -Pattern '^RESULT ([0-9]+) passed, ([0-9]+) failed$')
+if($summary.Count -ne 1){throw '连接状态定向回归缺少唯一的测试汇总'}
+$counts = $summary[0].Matches[0].Groups
+if([int]$counts[1].Value -le 0 -or [int]$counts[2].Value -ne 0){throw '连接状态定向回归没有有效通过的测试'}
