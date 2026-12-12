@@ -245,10 +245,8 @@ final class ReceivedFilesManager {
                     LanNode.cancelStoredOffers(new File(service.getFilesDir(), "security"), peer, packets);
                 }
                 LanNode.Peer sender = service.store.findPeer(peer);
-                if (sender != null) {
-                    for (LanNode.Message message : incoming) deleteIncomingPartials(sender, message);
-                }
                 service.store.deleteMessages(peer, selected);
+                cleanDeletedHistoryPartials(sender, incoming);
                 Set<String> removed = new HashSet<>();
                 for (LanNode.Message message : selected) {
                     removed.add(peer + "/" + message.number + "/" + message.outgoing);
@@ -301,8 +299,10 @@ final class ReceivedFilesManager {
                     service.main.post(() -> done.accept(false));
                     return;
                 }
+                List<LanNode.Message> incoming = Collections.emptyList();
+                LanNode.Peer peer = null;
                 if (clear) {
-                    List<LanNode.Message> incoming = service.store.incomingAttachments(id);
+                    incoming = service.store.incomingAttachments(id);
                     if (hasWaitingInvitation(id, incoming)) {
                         service.showError("请先接收或拒绝待接收的文件，再清空记录");
                         service.main.post(() -> done.accept(false));
@@ -311,13 +311,11 @@ final class ReceivedFilesManager {
                     List<Long> packets = service.store.unconfirmedOutgoingPackets(id);
                     if (active != null) active.cancelUndeliveredOutgoingForPeer(id, packets);
                     else LanNode.cancelStoredOffers(new File(service.getFilesDir(), "security"), id, packets);
-                    LanNode.Peer peer = service.store.findPeer(id);
-                    if (peer != null) {
-                        for (LanNode.Message message : incoming) deleteIncomingPartials(peer, message);
-                    }
+                    peer = service.store.findPeer(id);
                 }
                 service.store.remove(id, clear, hide);
                 if (clear) {
+                    cleanDeletedHistoryPartials(peer, incoming);
                     service.retrying.removeIf(key -> key.startsWith(id + "/"));
                     synchronized (service.outgoingExists) {
                         service.outgoingExists.keySet().removeIf(key -> key.startsWith(id + "/"));
@@ -608,13 +606,20 @@ final class ReceivedFilesManager {
         }, () -> service.receivedFileOperations.remove(guestFile));
     }
 
-    private void deleteIncomingPartials(LanNode.Peer peer, LanNode.Message message) throws IOException {
-        if (message.outgoing) return;
-        for (Protocol.Attachment file : message.files) {
-            File target = service.receivedFile(peer, message.number, file);
-            if (!service.storage.exists(target)) {
-                LanNode.discardPartial(peer, message.number, file, target);
+    private void cleanDeletedHistoryPartials(LanNode.Peer peer, List<LanNode.Message> incoming) {
+        if (peer == null) return;
+        Exception failure = null;
+        for (LanNode.Message message : incoming) {
+            if (IncomingBatchState.IMPORTED.equals(message.state)) continue;
+            for (Protocol.Attachment file : message.files) {
+                File target = service.receivedFile(peer, message.number, file);
+                try {
+                    if (!target.isFile()) LanNode.discardPartial(peer, message.number, file, target);
+                } catch (IOException | SecurityException error) {
+                    if (failure == null) failure = error;
+                }
             }
         }
+        if (failure != null) service.showError("记录已删除，部分断点未能清理：" + failure.getMessage());
     }
 }

@@ -473,6 +473,48 @@ namespace FeiqLight.Tests
             Check(result.FailedCount == 0 && result.DeletedCount == 1 && !File.Exists(pathToKeep), "恢复后原登记不可重试");
         }
 
+        private static void HistoryDeletionCommitRegression()
+        {
+            var store = new LocalStore(Path.Combine(root, "history-deletion"));
+            var settings = new AppSettings { Notifications = false, AutoReceiveFiles = false,
+                ReceiveFolder = Path.Combine(store.Root, "received") };
+            var peer = new Peer { Endpoint = new IPEndPoint(IPAddress.Loopback, FreePort()),
+                Login = "history", Host = "host", Nickname = "旧记录" };
+            var file = new Attachment { Id = 1, Name = "中断.txt", Size = 1024, Sha256 = new string('a', 64) };
+            var record = new ChatRecord { Packet = 123, PeerId = peer.Id, State = "已收到", Text = "保留断点",
+                Time = DateTime.Now, HasAttachments = true, Transfers = new[] {
+                    new FileTransferState { Id = file.Id, Name = file.Name, Size = file.Size, Sha256 = file.Sha256,
+                        Status = "接收失败 · 点击续传" } } };
+            store.Append(record);
+            string path = Directory.GetFiles(store.Root, "history-*.jsonl").Single();
+            string part = LanService.PartialPath(peer, record.Packet, file, SendBatch.Destination(settings.ReceiveFolder, file));
+            byte[] bytes = { 1, 3, 5, 7 };
+            File.WriteAllBytes(part, bytes);
+            using (var node = new LanService(settings, FreePort(), true, "delete-history"))
+            using (var main = new MainForm(node, store))
+            {
+                main.ShowInTaskbar = false;
+                main.Show();
+                bool deleted = false;
+                Action remove = () => deleted = main.DeleteMessages(peer, new[] { record });
+                using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                {
+                    string notice = FinishDialogs(remove, "删除这条消息？", "删除");
+                    Check(!deleted && notice != null && notice.Contains("删除未完成"), "未报告历史写入失败");
+                }
+                Check(new LocalStore(store.Root).IncomingAttachments(peer.Id).Single().Packet == record.Packet &&
+                    File.ReadAllBytes(part).SequenceEqual(bytes), "历史回滚后消息或断点丢失");
+                using (new FileStream(part, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    string notice = FinishDialogs(remove, "删除这条消息？", "删除");
+                    Check(deleted && notice == null && Field<Label>(main, "status").Text.Contains("断点未能清理"),
+                        "历史已删除但断点占用，被错报为删除失败");
+                }
+                Check(!store.IncomingAttachments(peer.Id).Any(), "解除历史占用后没有提交删除");
+                main.ExitApplication();
+            }
+        }
+
         private static void ExpiredReReceiveRegression()
         {
             Theme.Configure(false, "blue");

@@ -219,6 +219,19 @@ namespace FeiqLight
             }
         }
 
+        private void CleanDeletedHistoryPartials(Peer peer, IEnumerable<ChatRecord> incoming)
+        {
+            string failure = null;
+            foreach (ChatRecord record in incoming)
+            {
+                try { DeleteIncomingPartials(peer, record); }
+                catch (IOException error) { failure = error.Message; }
+                catch (UnauthorizedAccessException error) { failure = error.Message; }
+                catch (ArgumentException error) { failure = error.Message; }
+            }
+            if (failure != null) FileReceiveStatus("记录已删除，部分断点未能清理：" + failure);
+        }
+
         internal string CancelIncomingOffer(Peer peer, ChatRecord record, bool cleanup, int? fileId = null, string cleanupFailure = null)
         {
             if (cleanup)
@@ -324,9 +337,9 @@ namespace FeiqLight
                         network.CancelUndeliveredOutgoing(peer.Id, record.Packet, record.State, false);
                     }
                 }
-                foreach (ChatRecord record in incoming) DeleteIncomingPartials(peer, record);
                 // 持久化成功后再更新界面，写入失败时仍保留原选区和消息。
                 store.DeleteRecords(peer.Id, records);
+                CleanDeletedHistoryPartials(peer, incoming);
                 foreach (ChatRecord record in records) transferRecords.Remove(TransferKey(record));
                 transferArchiveRevision++;
                 NotifyTransfersChanged();

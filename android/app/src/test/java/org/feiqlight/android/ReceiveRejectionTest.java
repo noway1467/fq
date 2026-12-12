@@ -119,6 +119,49 @@ public class ReceiveRejectionTest {
         assertTrue("等待接收任务收尾超时", done.getAsBoolean());
     }
 
+    @Test public void failedHistoryDeletionPreservesPartialUntilRetryCommits() throws Exception {
+        ServiceController<ChatService> controller = Robolectric.buildService(ChatService.class).create();
+        ChatService service = controller.get();
+        try {
+            settle(service);
+            LanNode.Peer peer = new LanNode.Peer(LanNode.endpoint("127.0.0.1:" + TestPorts.chat()),
+                    "history", "test", "历史联系人", "");
+            for (boolean clear : new boolean[]{false, true}) {
+                LanNode.Message message = interrupted(service, peer, clear ? 802 : 801);
+                Protocol.Attachment file = message.files.get(1);
+                File target = service.receivedFile(peer, message.number, file);
+                File part = LanNode.partialFile(peer, message.number, file, target);
+                byte[] bytes = Files.readAllBytes(part.toPath());
+                List<Boolean> results = new ArrayList<>();
+                Runnable delete = () -> {
+                    if (clear) service.removeConversation(peer.id(), true, false, results::add);
+                    else service.deleteMessages(peer.id(), Collections.singletonList(message), results::add);
+                };
+                service.io.submit(() -> service.store.getWritableDatabase().execSQL(
+                        "CREATE TRIGGER stop_delete BEFORE DELETE ON messages BEGIN SELECT RAISE(ABORT,'模拟写入失败'); END"))
+                        .get(5, TimeUnit.SECONDS);
+                delete.run();
+                waitFor(service, () -> !results.isEmpty());
+                assertEquals(Collections.singletonList(false), results);
+                try (ChatStore reader = new ChatStore(service)) {
+                    assertNotNull(reader.findMessage(peer.id(), message.number, false));
+                    assertArrayEquals(bytes, Files.readAllBytes(part.toPath()));
+                    service.io.submit(() -> service.store.getWritableDatabase().execSQL("DROP TRIGGER stop_delete"))
+                            .get(5, TimeUnit.SECONDS);
+                    delete.run();
+                    waitFor(service, () -> results.size() == 2);
+                    assertTrue(results.get(1));
+                    assertNull(reader.findMessage(peer.id(), message.number, false));
+                    assertFalse(part.exists());
+                    File saved = service.receivedFile(peer, message.number, message.files.get(0));
+                    assertArrayEquals(new byte[]{1, 2, 3}, Files.readAllBytes(saved.toPath()));
+                }
+            }
+        } finally {
+            controller.destroy();
+        }
+    }
+
     @Test public void wholeRejectionWaitsForEveryWriterAndCompletesOnce() throws Exception {
         ServiceController<ChatService> controller = Robolectric.buildService(ChatService.class).create();
         ChatService service = controller.get();

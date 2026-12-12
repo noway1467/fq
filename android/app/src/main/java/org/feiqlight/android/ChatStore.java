@@ -438,7 +438,10 @@ final class ChatStore extends SQLiteOpenHelper {
                 if(last.moveToFirst()){preview=last.getString(0);time=last.getLong(2);List<Protocol.Attachment> files=Protocol.parseStoredFiles(last.getString(1));if(preview.isEmpty()&&!files.isEmpty())preview="[文件] "+files.get(0).name;}
             }
             db.execSQL("UPDATE peers SET preview=?,time=? WHERE id=?",new Object[]{MessageText.normalizeLineBreaks(preview).replace('\n',' '),time,peer});db.setTransactionSuccessful();
-        } finally {db.endTransaction();historyChanged.run();}
+        } finally {
+            db.endTransaction();
+        }
+        historyChanged.run();
     }
     void read(String id) { getWritableDatabase().execSQL("UPDATE peers SET unread=0 WHERE id=?",new Object[]{id}); }
     void edit(String id,String note,boolean pinned) {
@@ -454,7 +457,10 @@ final class ChatStore extends SQLiteOpenHelper {
                 db.delete("messages","peer=?",new String[]{id});db.delete("transfer_states","peer=?",new String[]{id});db.execSQL("UPDATE peers SET preview='',time=0 WHERE id=?",new Object[]{id});
             }
             db.execSQL("UPDATE peers SET hidden=?,unread=0 WHERE id=?",new Object[]{hide?1:0,id});db.setTransactionSuccessful();
-        } finally {db.endTransaction();historyChanged.run();}
+        } finally {
+            db.endTransaction();
+        }
+        historyChanged.run();
     }
     List<Conversation> conversations() {
         return conversations(1000);

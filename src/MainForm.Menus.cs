@@ -275,8 +275,8 @@ namespace FeiqLight
                             InvalidateRetry(snapshot);
                         }
                         network.CancelUndeliveredOutgoingForPeer(peer.Id);
-                        foreach (ChatRecord record in incoming) DeleteIncomingPartials(peer, record);
                         store.ClearHistory(peer.Id);
+                        CleanDeletedHistoryPartials(peer, incoming);
                         string[] peerTransferKeys = transferRecords
                             .Where(item => item.Value.PeerId == peer.Id)
                             .Select(item => item.Key)
