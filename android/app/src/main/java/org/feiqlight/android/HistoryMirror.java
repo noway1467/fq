@@ -86,7 +86,14 @@ final class HistoryMirror implements AutoCloseable {
                 prefs().edit().putString("tree",previousTree).putString("current",current).putString("previous",older).putString("status",oldStatus).commit();throw new IOException("保存目录设置失败，原目录继续使用");
             }
             created=null;
-            synchronized(this){if(savingRevision==revision.get()){dirty=false;prefs().edit().putBoolean("dirty",false).apply();}}
+            synchronized (this) {
+                if (savingRevision == revision.get()) {
+                    dirty = false;
+                    prefs().edit().putBoolean("dirty", false).apply();
+                } else if (requested != null) {
+                    schedule();
+                }
+            }
             if(requested==null&&!older.isEmpty())try{DocumentsContract.deleteDocument(resolver,Uri.parse(older));}catch(IOException|RuntimeException failure){result+="；旧副本未能清理";prefs().edit().putString("status",result).apply();}
             if(done!=null){String message="已切换到所选文件夹并校验副本，原目录副本保留";service.main.post(()->done.accept(message));}
             return true;

@@ -14,21 +14,38 @@ import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 final class HistoryArchive {
+    private static final int MAX_CONTACTS = 2000;
+
     private HistoryArchive(){}
     static void writeStream(ChatStore store,OutputStream output)throws IOException {
+        List<ChatStore.Conversation> contacts = store.backupConversations();
+        checkContactCount(contacts.size());
         JsonWriter writer=new JsonWriter(new OutputStreamWriter(output,StandardCharsets.UTF_8));
         writer.beginObject().name("format").value(1).name("contacts").beginArray();
-        for(ChatStore.Conversation item:store.backupConversations()) {
-            LanNode.Peer peer=item.peer;writer.beginObject();
+        for (ChatStore.Conversation item : contacts) {
+            LanNode.Peer peer = item.peer;
+            checkContact(peer.id(), peer.name, item.note, peer.avatar);
+            writer.beginObject();
             writer.name("id").value(peer.id()).name("name").value(peer.name).name("note").value(item.note).name("avatar").value(peer.avatar)
                 .name("deviceId").value(peer.deviceId).name("endpoint").value(peer.endpoint.getAddress().getHostAddress()+":"+peer.endpoint.getPort())
                 .name("login").value(peer.login).name("host").value(peer.host).name("group").value(peer.group).name("messages").beginArray();
             try(Cursor rows=store.getReadableDatabase().rawQuery("SELECT packet,outgoing,time,text,files,reply_packet,reply_outgoing,reply_sender,reply_preview FROM messages WHERE peer=? ORDER BY time,id",new String[]{peer.id()})) {
-                while(rows.moveToNext()) {
-                    writer.beginObject().name("packet").value(rows.getLong(0)).name("outgoing").value(rows.getInt(1)!=0).name("time").value(rows.getLong(2))
-                        .name("text").value(rows.getString(3)).name("sender").value(rows.getInt(1)!=0?"我":peer.name).name("files").beginArray();
-                    for(Protocol.Attachment file:Protocol.parseStoredFiles(rows.getString(4)))writer.beginObject().name("id").value(file.id).name("name").value(file.name).name("size").value(file.size).endObject();
-                    writer.endArray().name("replyPacket").value(rows.getLong(5)).name("replyOutgoing").value(rows.getInt(6)!=0).name("replySender").value(rows.getString(7)).name("replyPreview").value(rows.getString(8)).endObject();
+                while (rows.moveToNext()) {
+                    long packet = rows.getLong(0), time = rows.getLong(2), reply = rows.getLong(5);
+                    boolean outgoing = rows.getInt(1) != 0;
+                    String text = rows.getString(3), sender = outgoing ? "我" : peer.name;
+                    String replySender = rows.getString(7), preview = rows.getString(8);
+                    List<Protocol.Attachment> files = Protocol.parseStoredFiles(rows.getString(4));
+                    checkMessage(packet, time, text, sender, reply, replySender, preview, files.size());
+                    writer.beginObject().name("packet").value(packet).name("outgoing").value(outgoing).name("time").value(time)
+                            .name("text").value(text).name("sender").value(sender).name("files").beginArray();
+                    for (Protocol.Attachment file : files) {
+                        checkFile(file.id, file.name, file.size);
+                        writer.beginObject().name("id").value(file.id).name("name").value(file.name)
+                                .name("size").value(file.size).endObject();
+                    }
+                    writer.endArray().name("replyPacket").value(reply).name("replyOutgoing").value(rows.getInt(6) != 0)
+                            .name("replySender").value(replySender).name("replyPreview").value(preview).endObject();
                 }
             }
             writer.endArray().endObject();
@@ -55,7 +72,10 @@ final class HistoryArchive {
                 else if(name.equals("contacts")) {
                     if(contactsRead)throw new IOException("备份联系人字段重复");contactsRead=true;reader.beginArray();
                     while(reader.hasNext()) {
-                        if(index>=2000)throw new IOException("单份备份最多 2000 个联系人");JSONObject metadata=new JSONObject();int count=0;boolean messagesRead=false;
+                        checkContactCount(index + 1);
+                        JSONObject metadata = new JSONObject();
+                        int count = 0;
+                        boolean messagesRead = false;
                         reader.beginObject();
                         while(reader.hasNext()) {
                             String field=reader.nextName();
@@ -143,22 +163,63 @@ final class HistoryArchive {
         return new JSONObject().put("id",peer.id()).put("name",peer.name).put("note",item.note).put("avatar",peer.avatar).put("deviceId",peer.deviceId)
             .put("endpoint",peer.endpoint.getAddress().getHostAddress()+":"+peer.endpoint.getPort()).put("login",peer.login).put("host",peer.host).put("group",peer.group);
     }
+    private static void checkContactCount(int count) throws IOException {
+        if (count > MAX_CONTACTS) throw new IOException("单份备份最多 " + MAX_CONTACTS + " 个联系人，请分批手动导出");
+    }
+
+    private static void checkContact(String id, String name, String note, String avatar) throws IOException {
+        if (id.isEmpty() || id.length() > 256 || id.indexOf(0) >= 0 || name != null && name.length() > 128
+                || note != null && note.length() > 64 || avatar != null && avatar.length() > 256000) {
+            throw new IOException("备份联系人信息无效或重复");
+        }
+    }
+
+    private static void checkMessage(long packet, long time, String text, String sender, long reply,
+            String replySender, String preview, int fileCount) throws IOException {
+        if (packet <= 0 || time < 0 || time > 253402214400000L || text == null
+                || text.length() > MessageText.INPUT_LIMIT || text.indexOf(0) >= 0) {
+            throw new IOException("备份消息内容、编号或时间无效");
+        }
+        if (sender != null && sender.length() > 128 || replySender != null && replySender.length() > 128
+                || preview != null && preview.length() > 512 || reply < 0) {
+            throw new IOException("备份引用信息无效");
+        }
+        if (fileCount > 20) throw new IOException("备份附件数量无效");
+    }
+
+    private static void checkFile(int id, String name, long size) throws IOException {
+        if (id < 0 || size < 0 || !Protocol.safeName(name)) throw new IOException("备份附件信息无效，请检查附件名或大小");
+    }
+
     static JSONObject validate(JSONObject bundle)throws IOException {
         try {
             if(bundle.getInt("format")!=1)throw new IOException("备份版本不支持");
-            JSONArray contacts=bundle.getJSONArray("contacts");if(contacts.length()>2000)throw new IOException("单份备份最多 2000 个联系人");
+            JSONArray contacts = bundle.getJSONArray("contacts");
+            checkContactCount(contacts.length());
             Set<String> ids=new HashSet<>();int count=0;
             for(int i=0;i<contacts.length();i++) {
                 JSONObject contact=contacts.getJSONObject(i);String id=contact.getString("id");
-                if(id.isEmpty()||id.length()>256||id.indexOf(0)>=0||!ids.add(id)||string(contact,"name").length()>128||string(contact,"note").length()>64||string(contact,"avatar").length()>256000)throw new IOException("备份联系人信息无效或重复");
+                checkContact(id, string(contact, "name"), string(contact, "note"), string(contact, "avatar"));
+                if (!ids.add(id)) throw new IOException("备份联系人信息无效或重复");
                 JSONArray messages=contact.getJSONArray("messages");count+=messages.length();if(count>100000)throw new IOException("单份备份最多 100000 条记录，请分联系人导出");
                 Set<String> messagesSeen=new HashSet<>();
                 for(int j=0;j<messages.length();j++) {
-                    JSONObject message=messages.getJSONObject(j);long packet=message.getLong("packet"),time=message.getLong("time");String text=message.getString("text");
-                    if(packet<=0||time<0||time>253402214400000L||text.length()>MessageText.INPUT_LIMIT||text.indexOf(0)>=0||!messagesSeen.add(packet+":"+message.getBoolean("outgoing")))throw new IOException("备份消息内容、编号或时间无效");
-                    if(string(message,"sender").length()>128||string(message,"replySender").length()>128||string(message,"replyPreview").length()>512||message.optLong("replyPacket")<0)throw new IOException("备份引用信息无效");
-                    JSONArray files=message.getJSONArray("files");if(files.length()>20)throw new IOException("备份附件数量无效");Set<Integer> filesSeen=new HashSet<>();
-                    for(int f=0;f<files.length();f++){JSONObject file=files.getJSONObject(f);int fileId=file.getInt("id");if(fileId<0||!filesSeen.add(fileId)||file.getLong("size")<0||!Protocol.safeName(file.getString("name")))throw new IOException("备份附件信息无效");}
+                    JSONObject message = messages.getJSONObject(j);
+                    long packet = message.getLong("packet");
+                    JSONArray files = message.getJSONArray("files");
+                    checkMessage(packet, message.getLong("time"), message.getString("text"), string(message, "sender"),
+                            message.optLong("replyPacket"), string(message, "replySender"), string(message, "replyPreview"),
+                            files.length());
+                    if (!messagesSeen.add(packet + ":" + message.getBoolean("outgoing"))) {
+                        throw new IOException("备份消息内容、编号或时间无效");
+                    }
+                    Set<Integer> filesSeen = new HashSet<>();
+                    for (int index = 0; index < files.length(); index++) {
+                        JSONObject file = files.getJSONObject(index);
+                        int fileId = file.getInt("id");
+                        if (!filesSeen.add(fileId)) throw new IOException("备份附件信息无效");
+                        checkFile(fileId, file.getString("name"), file.getLong("size"));
+                    }
                 }
             }
             return bundle;

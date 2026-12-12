@@ -140,6 +140,38 @@ public class HistoryArchiveTest {
             JSONObject broken=new JSONObject(exported.toString());broken.getJSONArray("contacts").getJSONObject(0).getJSONArray("messages").getJSONObject(0).put("time",-1);assertThrows(IOException.class,()->HistoryArchive.importSelected(store,broken,selected));assertEquals(1,store.history(first.id()).size());
         }
     }
+    @Test public void firstMigrationSchedulesMessagesWrittenDuringVerification() throws Exception {
+        ServiceController<ChatService> controller = Robolectric.buildService(ChatService.class).create();
+        ChatService service = controller.get();
+        FileFeaturesTest.Docs docs = FileFeaturesTest.provider(service);
+        Uri tree = DocumentsContract.buildTreeDocumentUri("feiq.documents", "root");
+        SharedPreferences prefs = service.getSharedPreferences("history_storage", 0);
+        LanNode.Peer peer = peer("first");
+        docs.openedGate = new CountDownLatch(1);
+        docs.releaseGate = new CountDownLatch(1);
+        try {
+            service.io.submit(() -> service.store.message(peer, message(1, "迁移前"), false, true)).get();
+            List<String> results = new CopyOnWriteArrayList<>();
+            service.historyMirror.migrate(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                    results::add);
+            assertTrue(docs.openedGate.await(5, TimeUnit.SECONDS));
+            service.io.submit(() -> service.store.message(peer, message(2, "校验中到达"), false, true)).get();
+            docs.releaseGate.countDown();
+            waitFor(() -> !results.isEmpty());
+            assertEquals(tree.toString(), service.historyMirror.location());
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(16));
+            waitFor(() -> !prefs.getBoolean("dirty", true));
+            File current = docs.files.get(DocumentsContract.getDocumentId(Uri.parse(prefs.getString("current", ""))));
+            try (HistoryArchive.Backup backup = HistoryArchive.readStream(service, new FileInputStream(current))) {
+                assertEquals(2, backup.contacts.getJSONObject(0).getLong("messageCount"));
+            }
+            assertEquals(2, docs.sequence);
+        } finally {
+            docs.releaseGate.countDown();
+            controller.destroy();
+        }
+    }
+
     @Test public void directoryMigrationVerifiesWritesAndKeepsOriginalOnFailure()throws Exception {
         ServiceController<ChatService> controller=Robolectric.buildService(ChatService.class).create();ChatService service=controller.get();FileFeaturesTest.Docs docs=FileFeaturesTest.provider(service);
         Uri tree=DocumentsContract.buildTreeDocumentUri("feiq.documents","root");int flags=Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
@@ -150,7 +182,20 @@ public class HistoryArchiveTest {
             docs.failOpen=true;service.historyMirror.migrate(tree,flags,results::add);waitFor(()->results.size()==2);assertEquals(current,service.getSharedPreferences("history_storage",0).getString("current",""));assertArrayEquals(before,Files.readAllBytes(original.toPath()));
             docs.failOpen=false;docs.reuse=true;service.historyMirror.migrate(tree,flags,results::add);waitFor(()->results.size()==3);assertTrue(results.get(2).contains("已有文件"));assertArrayEquals(before,Files.readAllBytes(original.toPath()));
             docs.reuse=false;docs.corruptRead=true;service.historyMirror.migrate(tree,flags,results::add);waitFor(()->results.size()==4);assertEquals(current,service.getSharedPreferences("history_storage",0).getString("current",""));assertArrayEquals(before,Files.readAllBytes(original.toPath()));
-            docs.corruptRead=false;service.historyMirror.useInternal(results::add);waitFor(()->results.size()==5);assertTrue(service.historyMirror.location().isEmpty());assertTrue(original.isFile());
+            docs.corruptRead = false;
+            LanNode.Message legacy = message(2, "旧版附件");
+            legacy.files.add(new Protocol.Attachment(1, "旧".repeat(88) + ".txt", 64, 1));
+            service.io.submit(() -> service.store.message(peer, legacy, false, true)).get();
+            service.historyMirror.migrate(tree, flags, results::add);
+            waitFor(() -> results.size() == 5);
+            assertTrue(results.get(4), results.get(4).contains("附件"));
+            assertEquals(current, service.getSharedPreferences("history_storage", 0).getString("current", ""));
+            assertArrayEquals(before, Files.readAllBytes(original.toPath()));
+            assertEquals(1, docs.files.size());
+            service.historyMirror.useInternal(results::add);
+            waitFor(() -> results.size() == 6);
+            assertTrue(service.historyMirror.location().isEmpty());
+            assertTrue(original.isFile());
         }finally{docs.failOpen=false;docs.corruptRead=false;docs.reuse=false;controller.destroy();}
     }
     private static List<View> views(View root){List<View> found=new ArrayList<>();found.add(root);if(root instanceof ViewGroup)for(int i=0;i<((ViewGroup)root).getChildCount();i++)found.addAll(views(((ViewGroup)root).getChildAt(i)));return found;}
