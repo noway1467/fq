@@ -54,6 +54,15 @@ public final class TaskSourceTest {
         }
         void show()throws Exception {settle(service);invoke(activity,"showTasks",new Class<?>[0]);settle(service);}
         void show(String key)throws Exception {settle(service);invoke(activity,"showTasks",new Class<?>[]{String.class},key);settle(service);}
+        void awaitPages() throws Exception {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (activity.loadingTasks && System.nanoTime() < deadline) {
+                service.archive.submit(() -> {}).get(5, TimeUnit.SECONDS);
+                io.submit(() -> {}).get(5, TimeUnit.SECONDS);
+                Shadows.shadowOf(Looper.getMainLooper()).idle();
+            }
+            assertFalse("翻页请求未结束", activity.loadingTasks);
+        }
         Dialog dialog()throws Exception {return (Dialog)field(activity,"tasksDialog");}
         BaseAdapter adapter()throws Exception {return (BaseAdapter)field(activity,"taskAdapter");}
         LinearLayout sources()throws Exception {return (LinearLayout)field(adapter(),"sourceItems");}
@@ -115,6 +124,59 @@ public final class TaskSourceTest {
         }
     }
 
+    @Test public void rapidPageClicksDuringReloadUseEachPageBoundary() throws Exception {
+        try (Fixture fixture = new Fixture()) {
+            LanNode.Peer sender = peer("rapid", "连续翻页");
+            fixture.contacts(sender);
+            fixture.io.submit(() -> {
+                for (int packet = 6; packet > 0; packet--) {
+                    LanNode.Message batch = file(sender.id(), packet, packet + "-0.txt", packet).message;
+                    for (int index = 1; index < 20; index++) {
+                        batch.files.add(new Protocol.Attachment(index, packet + "-" + index + ".txt", 1, 1));
+                    }
+                    fixture.store.message(sender, batch, false, false);
+                }
+            }).get(5, TimeUnit.SECONDS);
+            fixture.show();
+            TaskAdapter tasks = (TaskAdapter) fixture.adapter();
+            assertEquals("6-0.txt", tasks.items.get(0).file.name);
+            fixture.activity.loadTaskRows();
+            assertTrue(fixture.activity.loadingTasks);
+            tasks.next.performClick();
+            assertTrue(tasks.previous.isEnabled());
+            tasks.next.performClick();
+            fixture.awaitPages();
+            assertEquals("连点两次应到第三页", "1-0.txt", tasks.items.get(0).file.name);
+            assertEquals(20, tasks.getCount());
+            assertTrue(tasks.count.getText().toString().startsWith("第 3 页"));
+            assertFalse(tasks.next.isEnabled());
+            tasks.previous.performClick();
+            tasks.previous.performClick();
+            fixture.awaitPages();
+            assertEquals("6-0.txt", tasks.items.get(0).file.name);
+            assertFalse(tasks.previous.isEnabled());
+            tasks.next.performClick();
+            tasks.next.performClick();
+            tasks.previous.performClick();
+            fixture.awaitPages();
+            assertEquals("4-10.txt", tasks.items.get(0).file.name);
+            assertTrue(tasks.count.getText().toString().startsWith("第 2 页"));
+            tasks.next.performClick();
+            tasks.next.performClick();
+            fixture.awaitPages();
+            assertEquals("超过末页时停在最后一页", "1-0.txt", tasks.items.get(0).file.name);
+            assertFalse(tasks.next.isEnabled());
+            tasks.previous.performClick();
+            tasks.previous.performClick();
+            findButton(fixture.dialog().getWindow().getDecorView(), "已完成").performClick();
+            fixture.awaitPages();
+            assertEquals(0, tasks.getCount());
+            assertEquals(View.GONE, tasks.previous.getVisibility());
+            assertEquals(View.GONE, tasks.next.getVisibility());
+            assertEquals("当前筛选下没有传输任务", tasks.empty.getText());
+        }
+    }
+
     @Test public void pagesKeepTheOldestSearchMatchAndGuestAtThePageBoundary() throws Exception {
         try (Fixture f = new Fixture()) {
             LanNode.Peer sender = peer("pages", "长历史设备");
@@ -138,11 +200,22 @@ public final class TaskSourceTest {
             assertEquals(dp(f.activity, 48), tasks.next.getHeight());
             assertTrue(tasks.next.getLeft() - tasks.previous.getRight() >= dp(f.activity, 12));
             preview(decor, "transfer-page-first.png");
-            assertTrue(tasks.next.performClick()); settle(f.service);
-            assertEquals(6, tasks.getCount());
+            ListView list = (ListView) findDescription(decor, "传输任务列表");
+            list.setSelection(12);
+            measure(decor, 786, 1500);
+            assertTrue(list.getFirstVisiblePosition() > 0);
+            list.fling(2200);
+            assertTrue(tasks.scrolling);
+            assertTrue(tasks.next.performClick());
+            f.awaitPages();
+            assertEquals("主动翻页不能等下一次滑动才更新列表", 6, tasks.getCount());
+            assertFalse(tasks.scrolling);
             assertFalse(tasks.next.isEnabled());
             assertTrue(tasks.previous.isEnabled());
             measure(decor, 786, 1500);
+            assertEquals(0, list.getFirstVisiblePosition());
+            TextView first = list.getChildAt(0).findViewWithTag("task-name");
+            assertEquals("中文 English 50.txt", first.getText().toString());
             preview(decor, "transfer-page-last.png");
             assertEquals(50, tasks.items.get(0).file.id);
             assertNotNull(tasks.items.get(5).guestFile);

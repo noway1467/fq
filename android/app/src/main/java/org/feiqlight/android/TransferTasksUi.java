@@ -117,7 +117,7 @@ final class TransferTasksUi {
         controls.addView(paging);
 
         FrameLayout area = new FrameLayout(a);
-        ListView rows = new ListView(a);
+        ListView rows = tasks.rows;
         rows.setDivider(null);
         rows.setAdapter(tasks);
         rows.setContentDescription("传输任务列表");
@@ -134,8 +134,10 @@ final class TransferTasksUi {
             public void onScroll(AbsListView view, int first, int visible, int total) { }
 
             public void onScrollStateChanged(AbsListView view, int state) {
-                tasks.scrolling = state != SCROLL_STATE_IDLE;
-                if (!tasks.scrolling) tasks.refresh();
+                boolean moving = state != SCROLL_STATE_IDLE;
+                if (tasks.scrolling == moving) return;
+                tasks.scrolling = moving;
+                if (!moving) tasks.refresh();
             }
         });
         rows.setOnItemClickListener((parent, view, position, id) -> taskActions(tasks.items.get(position)));
@@ -250,8 +252,8 @@ final class TransferTasksUi {
                     picks.get(j).setBackground(a.shape(
                             j == index ? a.accentSoftColor() : a.SURFACE, MainActivity.CONTROL_RADIUS));
                 }
-                tasks.refresh();
                 if (changed) tasks.resetPage();
+                else tasks.refresh();
             });
         }
         picks.get(0).performClick();
@@ -269,37 +271,32 @@ final class TransferTasksUi {
         TaskPageQuery selected = expected.selection();
         TaskPageQuery query = expected.completeCatalog ? new TaskPageQuery("", "", 0, 0) : selected;
         a.loadingTasks = true;
+        a.reloadTasksPending = false;
         source.receivedFiles.fileTasks(query, false, page -> {
             if (a.taskAdapter != expected) return;
             a.loadingTasks = false;
-            if (a.isDestroyed()) return;
+            if (a.isDestroyed() || !a.resumed || !expected.dialog.isShowing()) return;
             if (source == a.service && (expected.completeCatalog || selected.same(expected.selection()))) {
-                expected.completeCatalog = page.sources.isEmpty() || query.source.isEmpty() && query.search.isEmpty()
-                        && query.filter == 0 && query.page == 0 && !page.more;
-                if (!expected.completeCatalog && !query.same(expected.selection())) { loadTaskRows(); return; }
                 if (page.number < query.page) {
-                    expected.page = page.number;
+                    expected.retreatTo(page.number);
                     loadTaskRows();
                     return;
                 }
-                expected.all = page.rows;
-                expected.sources = page.sources;
-                expected.more = page.more;
-                expected.updatePaging();
-                expected.times.clear();
-                if (!expected.scrolling && a.resumed) expected.refresh();
-                expected.scheduleStorageRefresh();
+                expected.completeCatalog = page.sources.isEmpty() || query.source.isEmpty() && query.search.isEmpty()
+                        && query.filter == 0 && query.page == 0 && !page.more;
+                if (!expected.completeCatalog && !query.same(expected.selection())) {
+                    loadTaskRows();
+                    return;
+                }
+                expected.applyPage(page);
             }
-            if (a.reloadTasksPending && a.tasksDialog != null && a.tasksDialog.isShowing()) {
-                a.reloadTasksPending = false;
-                loadTaskRows();
-            }
+            if (a.reloadTasksPending || expected.turningPage()) loadTaskRows();
         }, () -> {
-            if (a.taskAdapter == expected) {
-                a.loadingTasks = false;
-                expected.loadFailed();
-                if (a.reloadTasksPending) { a.reloadTasksPending = false; loadTaskRows(); }
-            }
+            if (a.taskAdapter != expected) return;
+            a.loadingTasks = false;
+            if (a.isDestroyed() || !a.resumed || !expected.dialog.isShowing()) return;
+            if (source == a.service && selected.same(expected.selection())) expected.loadFailed();
+            if (a.reloadTasksPending || expected.turningPage()) loadTaskRows();
         });
     }
 

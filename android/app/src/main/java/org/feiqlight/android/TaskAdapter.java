@@ -19,9 +19,11 @@ final class TaskAdapter extends BaseAdapter {
     List<ChatStore.FileTask> all=new ArrayList<>(),items=new ArrayList<>();
     final TextView count;
     final EditText input;
+    final ListView rows;
     int filter;
     int page;
-    final List<TaskPageQuery.Key> pageStarts = new ArrayList<>(Collections.singletonList(null));
+    private int targetPage;
+    private final List<TaskPageQuery.Key> pageStarts = new ArrayList<>(Collections.singletonList(null));
     boolean more;
     boolean completeCatalog;
     Map<String, Long> sources = Collections.emptyMap();
@@ -45,6 +47,7 @@ final class TaskAdapter extends BaseAdapter {
     private final Runnable searchRefresh = this::resetPage;
     TaskAdapter(MainActivity host,TextView count,EditText input,Dialog dialog,String sourceKey) {
         this.host=host;
+        rows = new ListView(host);
         sourceBar=host.row();
         sourceItems=host.row();
         sourceScroll=new HorizontalScrollView(host);
@@ -83,33 +86,73 @@ final class TaskAdapter extends BaseAdapter {
         clockHandler.removeCallbacks(searchRefresh);
         clockHandler.postDelayed(searchRefresh,120);
     }
-    TaskPageQuery selection() { return new TaskPageQuery(selectedSource, input.getText().toString(), filter, page, pageStarts.get(page)); }
+    TaskPageQuery selection() {
+        int number = Math.min(targetPage, pageStarts.size() - 1);
+        return new TaskPageQuery(selectedSource, input.getText().toString(), filter, number, pageStarts.get(number));
+    }
+    boolean turningPage() {
+        return targetPage != page;
+    }
     void turnPage(int delta) {
-        if (host.loadingTasks || delta < 0 && page == 0 || delta > 0 && (!more || all.isEmpty())) return;
-        if (delta > 0) {
-            while (pageStarts.size() > page + 1) pageStarts.remove(pageStarts.size() - 1);
-            pageStarts.add(new TaskPageQuery.Key(all.get(all.size() - 1)));
-        }
-        page += delta;
-        host.loadTaskRows();
+        if (delta < 0 && targetPage == 0) return;
+        if (delta > 0 && !more && targetPage >= page) return;
+        targetPage += delta;
+        updatePaging();
+        if (!host.loadingTasks) host.loadTaskRows();
     }
     void resetPage() {
         page = 0;
-        pageStarts.clear(); pageStarts.add(null);
-        refresh();
+        targetPage = 0;
+        pageStarts.clear();
+        pageStarts.add(null);
+        more = false;
+        updatePaging();
+        showFromTop();
         if (!completeCatalog && host.taskAdapter == this && dialog.isShowing()) host.loadTaskRows();
     }
-    void updatePaging() {
-        if (previous == null) return;
+    private void showFromTop() {
+        if (scrolling) {
+            scrolling = false;
+            rows.smoothScrollBy(0, 0);
+        }
+        refresh();
+        rows.setSelection(0);
+    }
+    void applyPage(TaskPageQuery.Page result) {
+        boolean moved = page != result.number;
+        page = result.number;
+        all = result.rows;
+        sources = result.sources;
+        more = result.more;
+        pageStarts.subList(page + 1, pageStarts.size()).clear();
+        if (more) pageStarts.add(new TaskPageQuery.Key(all.get(all.size() - 1)));
+        else targetPage = page;
+        times.clear();
+        updatePaging();
+        if (moved) showFromTop();
+        else if (!scrolling) refresh();
+        scheduleStorageRefresh();
+    }
+    void retreatTo(int number) {
+        targetPage = number;
+        updatePaging();
+    }
+    private void updatePaging() {
         int visibility = page != 0 || more ? View.VISIBLE : View.GONE;
-        previous.setVisibility(visibility); next.setVisibility(visibility);
-        previous.setEnabled(page != 0); next.setEnabled(more);
+        previous.setVisibility(visibility);
+        next.setVisibility(visibility);
+        previous.setEnabled(targetPage > 0);
+        next.setEnabled(more || targetPage < page);
         previous.setColor(previous.isEnabled() ? host.BLUE : host.MUTED);
         next.setColor(next.isEnabled() ? host.BLUE : host.MUTED);
         previous.setAlpha(previous.isEnabled() ? 1f : .38f);
         next.setAlpha(next.isEnabled() ? 1f : .38f);
     }
-    void loadFailed() { summaryText = null; count.setText("传输记录刷新失败"); }
+    void loadFailed() {
+        retreatTo(page);
+        summaryText = null;
+        count.setText("传输记录刷新失败");
+    }
     void requestRefresh() {
         if(host.resumed&&!scrolling&&!refreshScheduled){
             refreshScheduled=true;
@@ -136,6 +179,7 @@ final class TaskAdapter extends BaseAdapter {
         clockHandler.postDelayed(dayRefresh,Math.max(1,midnight.getTimeInMillis()-now));
     }
     void stop() {
+        scrolling = false;
         clockHandler.removeCallbacks(searchRefresh);
         openRequest++;
         refreshScheduled=false;
