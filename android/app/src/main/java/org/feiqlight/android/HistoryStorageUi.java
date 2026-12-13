@@ -221,7 +221,12 @@ final class HistoryStorageUi {
             try (InputStream raw = host.getContentResolver().openInputStream(uri)) {
                 if (raw == null) throw new IOException("无法打开备份文件");
                 byte[] header = new byte[8];
-                new DataInputStream(raw).readFully(header);
+                int offset = 0;
+                while (offset < header.length) {
+                    int count = raw.read(header, offset, header.length - offset);
+                    if (count < 0) return false;
+                    offset += count;
+                }
                 return HistoryCipher.protectedHeader(header);
             }
         }, locked -> {
@@ -235,6 +240,7 @@ final class HistoryStorageUi {
         load(() -> HistoryArchive.readStream(host, host.getContentResolver().openInputStream(uri), password), bundle -> {
             pendingImport = bundle;
             select(bundle.contacts, true, selected -> {
+                if (pendingImport == bundle) pendingImport = null;
                 if (!current(source)) {
                     bundle.close();
                     return;

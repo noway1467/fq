@@ -141,8 +141,15 @@ namespace FeiqLight
             {
                 if (!ValidPassword(password)) throw new IOException(PasswordHint);
                 byte[] utf8 = new UTF8Encoding(false, true).GetBytes(password);
-                using (var kdf = new Rfc2898DeriveBytes(utf8, salt, 220000, HashAlgorithmName.SHA512))
-                    return kdf.GetBytes(64);
+                try
+                {
+                    using (var kdf = new Rfc2898DeriveBytes(utf8, salt, 220000, HashAlgorithmName.SHA512))
+                        return kdf.GetBytes(64);
+                }
+                finally
+                {
+                    Array.Clear(utf8, 0, utf8.Length);
+                }
             }
             byte[] master;
             using (var sha = SHA512.Create()) master = sha.ComputeHash(Encoding.UTF8.GetBytes(FormatKey));
