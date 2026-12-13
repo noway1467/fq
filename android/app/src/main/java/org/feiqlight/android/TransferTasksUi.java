@@ -270,6 +270,7 @@ final class TransferTasksUi {
         TaskAdapter expected = a.taskAdapter;
         ChatService source = a.service;
         TaskPageQuery selected = expected.selection();
+        long generation = expected.selectionGeneration;
         TaskPageQuery query = expected.completeCatalog ? new TaskPageQuery("", "", 0, 0) : selected;
         a.loadingTasks = true;
         a.reloadTasksPending = false;
@@ -277,7 +278,8 @@ final class TransferTasksUi {
             if (a.taskAdapter != expected) return;
             a.loadingTasks = false;
             if (a.isDestroyed() || !a.resumed || !expected.dialog.isShowing()) return;
-            if (source == a.service && (expected.completeCatalog || selected.same(expected.selection()))) {
+            if (source == a.service && generation == expected.selectionGeneration
+                    && (expected.completeCatalog || selected.same(expected.selection()))) {
                 if (page.number < query.page) {
                     expected.retreatTo(page.number);
                     loadTaskRows();
@@ -296,7 +298,8 @@ final class TransferTasksUi {
             if (a.taskAdapter != expected) return;
             a.loadingTasks = false;
             if (a.isDestroyed() || !a.resumed || !expected.dialog.isShowing()) return;
-            if (source == a.service && selected.same(expected.selection())) expected.loadFailed();
+            if (source == a.service && generation == expected.selectionGeneration
+                    && selected.same(expected.selection())) expected.loadFailed();
             if (a.reloadTasksPending || expected.turningPage()) loadTaskRows();
         });
     }
@@ -533,12 +536,14 @@ final class TransferTasksUi {
         ChatService source = a.service;
         if (expected == null || source == null) return;
         TaskPageQuery query = expected.selection();
+        long generation = expected.selectionGeneration;
         if (expected.page == 0 && !expected.more && !a.loadingTasks) {
             action.accept(new ArrayList<>(expected.items));
             return;
         }
         source.receivedFiles.fileTasks(query, true, result -> {
-            if (a.service == source && a.taskAdapter == expected && query.same(expected.selection())) {
+            if (a.service == source && a.taskAdapter == expected && generation == expected.selectionGeneration
+                    && query.same(expected.selection())) {
                 result.rows.removeIf(item -> !query.matchesState(taskState(item)));
                 action.accept(result.rows);
             }

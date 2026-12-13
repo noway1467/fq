@@ -23,6 +23,9 @@ final class TaskAdapter extends BaseAdapter {
     int filter;
     int page;
     private int targetPage;
+    long selectionGeneration;
+    private List<TaskSource> orderedSources;
+    private List<ChatStore.FileTask> loadedRows;
     private final List<TaskPageQuery.Key> pageStarts = new ArrayList<>(Collections.singletonList(null));
     boolean more;
     boolean completeCatalog;
@@ -83,6 +86,7 @@ final class TaskAdapter extends BaseAdapter {
         sourceItems.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol)showSelectedSource();});
     }
     void requestSearch() {
+        selectionGeneration++;
         clockHandler.removeCallbacks(searchRefresh);
         clockHandler.postDelayed(searchRefresh,120);
     }
@@ -101,6 +105,7 @@ final class TaskAdapter extends BaseAdapter {
         if (!host.loadingTasks) host.loadTaskRows();
     }
     void resetPage() {
+        selectionGeneration++;
         page = 0;
         targetPage = 0;
         pageStarts.clear();
@@ -122,6 +127,8 @@ final class TaskAdapter extends BaseAdapter {
         boolean moved = page != result.number;
         page = result.number;
         all = result.rows;
+        loadedRows = all;
+        orderedSources = result.orderedSources;
         sources = result.sources;
         more = result.more;
         pageStarts.subList(page + 1, pageStarts.size()).clear();
@@ -179,6 +186,7 @@ final class TaskAdapter extends BaseAdapter {
         clockHandler.postDelayed(dayRefresh,Math.max(1,midnight.getTimeInMillis()-now));
     }
     void stop() {
+        selectionGeneration++;
         scrolling = false;
         clockHandler.removeCallbacks(searchRefresh);
         openRequest++;
@@ -197,15 +205,26 @@ final class TaskAdapter extends BaseAdapter {
         sourceScroll.scrollTo(x,0);
     }
     private void refreshSources() {
-        Map<String,Long> latest=new HashMap<>(this.sources);
-        for(ChatStore.FileTask item:all) {
-            String key=item.guestFile!=null?"guest":"peer:"+item.peer;
-            latest.merge(key,Math.max(0,item.message.time),Math::max);
+        List<TaskSource> sources;
+        boolean present;
+        if (all == loadedRows && orderedSources != null) {
+            sources = new ArrayList<>(orderedSources);
+            present = this.sources.containsKey(selectedSource);
+        } else {
+            Map<String, Long> latest = new HashMap<>(this.sources);
+            Map<String, String> names = new HashMap<>(), avatars = new HashMap<>();
+            for (ChatStore.FileTask item : all) {
+                String key = item.guestFile != null ? "guest" : "peer:" + item.peer;
+                latest.merge(key, Math.max(0, item.message.time), Math::max);
+                ChatStore.Conversation contact = host.conversation(item.peer);
+                if (contact == null) continue;
+                names.put(item.peer, contact.displayName());
+                avatars.put(item.peer, contact.peer.avatar);
+            }
+            sources = TaskSource.sorted(latest, names, avatars);
+            present = latest.containsKey(selectedSource);
         }
-        List<TaskSource> sources=new ArrayList<>();
-        for(Map.Entry<String,Long> entry:latest.entrySet())sources.add(source(entry.getKey(),entry.getValue()));
-        sources.sort(Comparator.comparingLong((TaskSource item)->item.time).reversed().thenComparing(item->item.name).thenComparing(item->item.key));
-        if(!selectedSource.isEmpty()&&!latest.containsKey(selectedSource))sources.add(0,source(selectedSource,0));
+        if (!selectedSource.isEmpty() && !present) sources.add(0, source(selectedSource, 0));
         sources.add(0,new TaskSource("","全部",null,0));
         StringBuilder signature=new StringBuilder(selectedSource);
         for(TaskSource item:sources)signature.append('\0').append(item.key).append('\0').append(item.name).append('\0').append(item.avatar);

@@ -60,6 +60,7 @@ final class TaskPageQuery {
     static final class Page {
         final List<ChatStore.FileTask> rows = new ArrayList<>();
         final Map<String, Long> sources;
+        List<TaskSource> orderedSources;
         int number;
         boolean more;
         Page(Map<String, Long> sources, int number) { this.sources = sources; this.number = number; }

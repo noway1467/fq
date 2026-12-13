@@ -31,7 +31,11 @@ final class ReceivedFilesManager {
         // 主线程保存进度对象身份；后台慢查询回来时以期间新发布的保存/删除结果为准。
         Map<String, ChatService.FileProgress> progressBefore = new HashMap<>(service.fileProgress);
         Map<String, String> names = new HashMap<>();
-        for (ChatStore.Conversation contact : service.conversations) names.put(contact.peer.id(), contact.displayName());
+        Map<String, String> avatars = new HashMap<>();
+        for (ChatStore.Conversation contact : service.conversations) {
+            names.put(contact.peer.id(), contact.displayName());
+            avatars.put(contact.peer.id(), contact.peer.avatar);
+        }
         if (service.stopped) { failed.run(); return; }
         service.archive.execute(() -> {
             try {
@@ -76,6 +80,7 @@ final class ReceivedFilesManager {
                 TaskPageQuery.Page page;
                 try (ChatStore reader = new ChatStore(service)) {
                     page = query.read(service, reader, guestTasks, names, progressBefore, all);
+                    if (!all) page.orderedSources = TaskSource.sorted(page.sources, names, avatars);
                 }
                 // 先越过已排入写线程的保存/删除，再让主线程合并期间已成功发布的状态。
                 boolean queued = service.queue(() -> service.main.post(() -> {

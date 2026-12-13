@@ -190,6 +190,72 @@ public final class TaskSourceTest {
         }
     }
 
+    @Test public void indexedPagesAndAdapterWith5020Attachments() throws Exception {
+        try (Fixture fixture = new Fixture()) {
+            LanNode.Peer sender = peer("bench", "分页 English");
+            fixture.contacts(sender);
+            fixture.io.submit(() -> {
+                android.database.sqlite.SQLiteDatabase db = fixture.store.getWritableDatabase();
+                db.beginTransaction();
+                try {
+                    for (int packet = 1; packet <= 251; packet++) {
+                        LanNode.Message message = file(sender.id(), packet, packet + "-0.txt", packet).message;
+                        message.outgoing = true;
+                        for (int i = 1; i < 20; i++) {
+                            message.files.add(new Protocol.Attachment(i, packet + "-" + i + ".txt", 1000, 1));
+                        }
+                        assertTrue(fixture.store.message(sender, message, false, false));
+                    }
+                    db.setTransactionSuccessful();
+                } finally {
+                    db.endTransaction();
+                }
+            }).get(60, TimeUnit.SECONDS);
+            long[] times = new long[3];
+            TaskPageQuery.Page first = fixture.service.archive.submit(() -> {
+                assertNotSame(Looper.getMainLooper().getThread(), Thread.currentThread());
+                try (ChatStore reader = new ChatStore(fixture.service)) {
+                    Map<String, String> names = Collections.singletonMap(sender.id(), sender.name);
+                    long start = System.nanoTime();
+                    TaskPageQuery.Page page = new TaskPageQuery("", "", 0, 0).read(fixture.service, reader,
+                            new ArrayList<>(), names, Collections.emptyMap(), false);
+                    page.orderedSources = TaskSource.sorted(page.sources, names, Collections.emptyMap());
+                    times[0] = System.nanoTime() - start;
+                    assertTrue(page.more);
+                    assertEquals(50, page.rows.size());
+                    TaskPageQuery.Key last = new TaskPageQuery.Key(page.rows.get(49));
+                    int count = page.rows.size();
+                    for (int index = 1; index <= 100; index++) {
+                        start = System.nanoTime();
+                        List<ChatStore.FileTask> rows = reader.taskIndex.page(null, last, 50);
+                        times[1] = System.nanoTime() - start;
+                        count += rows.size();
+                        last = new TaskPageQuery.Key(rows.get(rows.size() - 1));
+                    }
+                    assertEquals(5020, count);
+                    assertEquals(1, last.packet);
+                    assertEquals(19, last.ordinal);
+                    start = System.nanoTime();
+                    List<ChatStore.FileTask> results = reader.taskIndex.searchPage(null, null, 50,
+                            "251-19.txt", Collections.emptyList());
+                    times[2] = System.nanoTime() - start;
+                    assertEquals(1, results.size());
+                    return page;
+                }
+            }).get(60, TimeUnit.SECONDS);
+            fixture.show();
+            TaskAdapter adapter = (TaskAdapter) fixture.adapter();
+            assertSame(Looper.getMainLooper().getThread(), Thread.currentThread());
+            long start = System.nanoTime();
+            adapter.applyPage(first);
+            long apply = System.nanoTime() - start;
+            assertEquals(50, adapter.getCount());
+            assertEquals("251-0.txt", adapter.items.get(0).file.name);
+            System.out.printf(Locale.ROOT, "METRIC files=5020 first_ms=%.3f deep_ms=%.3f search_ms=%.3f apply_ms=%.3f%n",
+                    times[0] / 1e6, times[1] / 1e6, times[2] / 1e6, apply / 1e6);
+        }
+    }
+
     @Test public void pagesKeepTheOldestSearchMatchAndGuestAtThePageBoundary() throws Exception {
         try (Fixture f = new Fixture()) {
             LanNode.Peer sender = peer("pages", "长历史设备");
