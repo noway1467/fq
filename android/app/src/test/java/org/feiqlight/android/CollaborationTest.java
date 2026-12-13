@@ -124,12 +124,16 @@ public class CollaborationTest {
     @Test public void versionNineMigrationPreservesMessagesAndReplyFields()throws Exception {
         Context context=RuntimeEnvironment.getApplication();File path=context.getDatabasePath("chat.db");path.getParentFile().mkdirs();
         try(SQLiteDatabase old=SQLiteDatabase.openOrCreateDatabase(path,null)) {
+            // 第 9 版已有逐附件状态表，第 13 版升级需从它回填重试策略。
+            old.execSQL("CREATE TABLE transfer_states(task TEXT PRIMARY KEY, peer TEXT NOT NULL, packet INTEGER NOT NULL, "
+                    + "percent INTEGER NOT NULL, state TEXT NOT NULL, time INTEGER NOT NULL)");
             old.execSQL("CREATE TABLE messages(id INTEGER PRIMARY KEY,peer TEXT,packet INTEGER,outgoing INTEGER,time INTEGER,text TEXT,state TEXT,files TEXT,local_files TEXT DEFAULT '[]')");
             old.execSQL("INSERT INTO messages(peer,packet,outgoing,time,text,state,files) VALUES('peer',7,0,1,'旧消息','已收到','')");old.setVersion(9);
         }
         try(ChatStore store=new ChatStore(context)){
             LanNode.Message original=store.findMessage("peer",7,false);assertEquals("旧消息",original.text);assertEquals(0,original.replyPacket);
-            assertEquals(12,store.getReadableDatabase().getVersion());
+            assertEquals(13, store.getReadableDatabase().getVersion());
+            assertTrue(store.taskIndex.page(null, null, 50).isEmpty());
             assertNull(original.textRecipient);
             store.getWritableDatabase().execSQL("UPDATE messages SET reply_packet=7,reply_outgoing=1,reply_sender='我',reply_preview='原摘要' WHERE packet=7");
             store.incomingCancellation("peer:8:0");

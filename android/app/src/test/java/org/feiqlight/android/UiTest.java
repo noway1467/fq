@@ -257,7 +257,7 @@ public final class UiTest extends UiTestSupport {
         Map<String,String> names=new HashMap<>();
         try(ChatStore store=new ChatStore(context)) {
             List<ChatStore.Conversation> all = store.conversations();
-            assertEquals(12, store.getReadableDatabase().getVersion());
+            assertEquals(13, store.getReadableDatabase().getVersion());
             assertEquals(2, all.stream().map(ChatStore.Conversation::displayName).distinct().count());
             for(ChatStore.Conversation c:all) {assertTrue(c.number>0);names.put(c.peer.id(),c.displayName());assertEquals("历史 #"+c.number,store.history(c.peer.id()).get(0).text);store.peer(c.peer);}
             assertTrue(all.get(0).hidden);assertTrue(all.get(0).pinned);
@@ -299,6 +299,7 @@ public final class UiTest extends UiTestSupport {
             progress.invoke(service,peer.id(),88L,0L,true,47,"发送中",null);progress.invoke(service,peer.id(),88L,1L,true,0,"等待对方接收",null);
             LanNode.Transfer task=new LanNode.Transfer();Field active=ChatService.class.getDeclaredField("transfer");active.setAccessible(true);active.set(service,task);
             progress.invoke(service,peer.id(),88L,0L,false,26,"接收中 · 点击取消",task);
+            settle(service);
             List<LanNode.Message> rows=new ArrayList<>(Arrays.asList(sent,received));invoke(activity,"renderMessages",List.class,rows);
             View root=(View)field(activity,"root");measure(root,786,1704,true);activity.transfersChanged();shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300));
             LinearLayout messages=(LinearLayout)field(activity,"messages");List<FileBadge> bars=new ArrayList<>();for(View v:descendants(messages))if(v instanceof FileBadge)bars.add((FileBadge)v);
@@ -309,8 +310,8 @@ public final class UiTest extends UiTestSupport {
             float density=activity.getResources().getDisplayMetrics().density;
             assertTrue("发送气泡留白过大",bubbles.get(0).getHeight()<260*density);assertTrue("接收气泡留白过大",bubbles.get(1).getHeight()<150*density);
             for(int i=0;i<16;i++){LanNode.Message m=new LanNode.Message();m.number=100+i;m.time=sent.time;m.text="用于检查阅读位置的旧消息";m.state="已收到";rows.add(m);}
-            invoke(activity,"renderMessages",List.class,rows);measure(root,786,1704,true);ScrollView scroll=(ScrollView)field(activity,"scroll");scroll.scrollTo(0,150);int y=scroll.getScrollY();View first=messages.getChildAt(1);
-            progress.invoke(service,peer.id(),88L,0L,true,83,"发送中",null);activity.transfersChanged();assertSame(first,messages.getChildAt(1));assertEquals(y,scroll.getScrollY());assertEquals(26,service.progress(peer.id(),88,0,false).percent);
+            invoke(activity,"renderMessages",List.class,rows);measure(root,786,1704,true);shadowOf(Looper.getMainLooper()).idle();ScrollView scroll=(ScrollView)field(activity,"scroll");scroll.scrollTo(0,150);int y=scroll.getScrollY();View first=messages.getChildAt(1);
+            progress.invoke(service,peer.id(),88L,0L,true,83,"发送中",null);settle(service);activity.transfersChanged();assertSame(first,messages.getChildAt(1));assertEquals(y,scroll.getScrollY());assertEquals(26,service.progress(peer.id(),88,0,false).percent);
             service.cancelFile("other-peer",88,0);assertFalse(task.isCancelled());service.cancelFile(peer.id(),88,0);assertTrue(task.isCancelled());active.set(service,null);
             TextView common=(TextView)field(activity,"transferStatus");assertEquals(View.GONE,common.getVisibility());
         } finally {ac.pause().stop().destroy();sc.destroy();}
@@ -375,6 +376,7 @@ public final class UiTest extends UiTestSupport {
                 int[] percents={0,42,100,100,27,100,100},rings={-1,42,100,-1,27,100,-1};
                 for(int phase=0;phase<phases.length;phase++) {
                     progress.invoke(service,peer.id(),rows.get(0).number,0L,true,percents[phase],phases[phase],phase==1?1572864.0:0.0,null);
+                    settle(service);
                     activity.transfersChanged();shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400));measure(root,786,1704,true);
                     final String prefix=percents[phase]+"% · ";
                     TextView badge=(TextView)descendants(frame).stream().filter(v->v instanceof TextView&&((TextView)v).getText().toString().startsWith(prefix)).findFirst().orElseThrow(()->new AssertionError("媒体卡没有百分比："+prefix));
@@ -384,6 +386,7 @@ public final class UiTest extends UiTestSupport {
                 }
                 for(String late:new String[]{"发送中","文件已删除或不可用","设备信任已撤销，已停止发送"}){
                     progress.invoke(service,peer.id(),rows.get(0).number,0L,true,20,late,0.0,null);
+                    settle(service);
                     assertEquals("对方已校验保存",service.progress(peer.id(),rows.get(0).number,0,true).state);
                 }
                 View stamp=descendants(frames.get(0)).stream().filter(v->"消息操作：复制、转发、引用、删除、删除文件、多选".contentEquals(v.getContentDescription()==null?"":v.getContentDescription())).findFirst().get();assertTrue(stamp.performClick());PopupWindow popup=(PopupWindow)field(activity,"messageActionPopup");assertTrue(popup.isShowing());popup.dismiss();
@@ -677,7 +680,7 @@ public final class UiTest extends UiTestSupport {
             assertEquals("升级前消息", store.history(contact.peer.id()).get(0).text);
             assertFalse(contact.pinned);
             assertFalse(contact.hidden);
-            assertEquals(12, store.getReadableDatabase().getVersion());
+            assertEquals(13, store.getReadableDatabase().getVersion());
             store.edit(contact.peer.id(), "升级后备注", true);
             assertEquals("升级后备注", store.conversations().get(0).displayName());
         }

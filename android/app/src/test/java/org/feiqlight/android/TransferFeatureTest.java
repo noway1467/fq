@@ -405,15 +405,43 @@ public final class TransferFeatureTest {
         try(GuestTransfer server=new GuestTransfer(flaky,Collections.emptyList(),true,true)) {
             server.received=notifications::incrementAndGet;String id=post(server,"/api/prepare",new JSONObject().put("name","record.txt").put("size",bytes.length)).json().getString("id");
             assertEquals(200,request(server,"/api/chunk?id="+id+"&offset=0",server.token,"POST",bytes,null).code);
-            assertEquals(500,post(server,"/api/finish?id="+id,new JSONObject()).code);long firstFinishAt=System.currentTimeMillis();
-            File target=new File(application.getFilesDir(),"received/"+id);assertFalse(target.exists());android.net.Uri saved=storage.existingSaved(target);assertNotNull(saved);File document=docs.files.get(android.provider.DocumentsContract.getDocumentId(saved));assertArrayEquals(bytes,Files.readAllBytes(document.toPath()));
-            SharedPreferences records=application.getSharedPreferences("guest_received",0);assertFalse(records.contains(id));assertFalse(records.contains("meta:"+id));
-            assertFalse("记录未写入时不应报告完成",request(server,"/api/upload-status?id="+id,server.token,"GET",null,null).json().getBoolean("complete"));
-            assertEquals(409,post(server,"/api/cancel?id="+id,new JSONObject()).code);assertEquals(409,request(server,"/api/chunk?id="+id+"&offset=0",server.token,"POST",new byte[]{9},null).code);
-            assertFalse(new File(target.getParentFile(),".fq-guest-"+id+".part").exists());storage.useDefault();Thread.sleep(20);
-            assertEquals("完成重试没有补写接收记录",200,post(server,"/api/finish?id="+id,new JSONObject()).code);
-            JSONObject metadata=new JSONObject(records.getString("meta:"+id,""));assertEquals("record.txt",records.getString(id,""));assertEquals(bytes.length,metadata.getLong("size"));assertTrue(metadata.getLong("time")>0&&metadata.getLong("time")<=firstFinishAt);
-            assertEquals(200,post(server,"/api/finish?id="+id,new JSONObject()).code);assertEquals(1,notifications.get());assertFalse(target.exists());assertArrayEquals(bytes,Files.readAllBytes(document.toPath()));assertEquals("补写记录不应重新保存第二份文件",1,docs.files.size());assertEquals(saved,storage.existingSaved(target));
+            assertEquals(500, post(server, "/api/finish?id=" + id, new JSONObject()).code);
+            long firstFinishAt = System.currentTimeMillis();
+            File target = new File(application.getFilesDir(), "received/" + id);
+            // 先登记记录再导出系统目录：记录写入失败时完整文件保留在私有区，不提前落外部目录。
+            assertTrue(target.exists());
+            assertArrayEquals(bytes, Files.readAllBytes(target.toPath()));
+            assertNull(storage.existingSaved(target));
+            assertTrue(docs.files.isEmpty());
+            SharedPreferences records = application.getSharedPreferences("guest_received", 0);
+            assertFalse(records.contains(id));
+            assertFalse(records.contains("meta:" + id));
+            assertFalse("记录未写入时不应报告完成",
+                    request(server, "/api/upload-status?id=" + id, server.token, "GET", null, null)
+                            .json().getBoolean("complete"));
+            assertEquals(409, post(server, "/api/cancel?id=" + id, new JSONObject()).code);
+            assertEquals(409, request(server, "/api/chunk?id=" + id + "&offset=0", server.token,
+                    "POST", new byte[]{9}, null).code);
+            assertFalse(new File(target.getParentFile(), ".fq-guest-" + id + ".part").exists());
+            Thread.sleep(20);
+            assertEquals("完成重试没有补写接收记录", 200,
+                    post(server, "/api/finish?id=" + id, new JSONObject()).code);
+            JSONObject metadata = new JSONObject(records.getString("meta:" + id, ""));
+            assertEquals("record.txt", records.getString(id, ""));
+            assertEquals(bytes.length, metadata.getLong("size"));
+            assertTrue(metadata.getLong("time") > 0 && metadata.getLong("time") <= firstFinishAt);
+            assertFalse(target.exists());
+            android.net.Uri saved = storage.existingSaved(target);
+            assertNotNull(saved);
+            File document = docs.files.get(android.provider.DocumentsContract.getDocumentId(saved));
+            assertArrayEquals(bytes, Files.readAllBytes(document.toPath()));
+            storage.useDefault();
+            assertEquals(200, post(server, "/api/finish?id=" + id, new JSONObject()).code);
+            assertEquals(1, notifications.get());
+            assertFalse(target.exists());
+            assertArrayEquals(bytes, Files.readAllBytes(document.toPath()));
+            assertEquals("补写记录不应重新保存第二份文件", 1, docs.files.size());
+            assertEquals(saved, storage.existingSaved(target));
         }
     }
     @Test public void guestMetadataSurvivesCleanup()throws Exception {
@@ -842,7 +870,14 @@ public final class TransferFeatureTest {
                 waitUntil(service,()->!service.busy()&&!part.exists()&&service.progress(peer.id(),slow.message.number,slow.file.id,false).state.startsWith("已取消"));
                 findButton(taskRow(activity,slow),"继续接收").performClick();waitUntil(service,()->part.length()>0&&service.busy());
                 LanNode.Message queuedMessage=sender.sendMessage(target,"排队文件",Collections.singletonList(original));waitUntil(service,()->((ChatStore)uncheckedField(service,"store")).findMessage(peer.id(),queuedMessage.number,false)!=null);
-                ChatStore.FileTask queued=fileTasks(service).stream().filter(item->item.message.number==queuedMessage.number).findFirst().orElseThrow();findButton(taskRow(activity,queued),"接收").performClick();assertEquals("排队中",service.progress(peer.id(),queued.message.number,queued.file.id,false).state);assertNotNull(findButton(taskRow(activity,queued),"暂停排队"));
+                ChatStore.FileTask queued = fileTasks(service).stream()
+                        .filter(item -> item.message.number == queuedMessage.number)
+                        .findFirst().orElseThrow();
+                findButton(taskRow(activity, queued), "接收").performClick();
+                settle(service);
+                assertEquals("排队中",
+                        service.progress(peer.id(), queued.message.number, queued.file.id, false).state);
+                assertNotNull(findButton(taskRow(activity, queued), "暂停排队"));
                 findDescription(((Dialog)field(activity,"tasksDialog")).getWindow().getDecorView(),"传输任务操作").performClick();menu=ShadowDialog.getLatestDialog().getWindow().getDecorView();assertNotNull(findButton(menu,"继续当前列表中的接收"));assertNotNull(findButton(menu,"暂停当前列表中的接收"));assertNull(findButton(menu,"取消排队发送任务"));findButton(menu,"暂停当前列表中的接收").performClick();
                 waitUntil(service,()->!service.busy()&&"已暂停".equals(service.progress(peer.id(),slow.message.number,slow.file.id,false).state));assertEquals("已暂停",service.progress(peer.id(),queued.message.number,queued.file.id,false).state);assertTrue(((Map<?,?>)field(service,"waiting")).isEmpty());assertTrue(part.isFile());
                 findDescription(((Dialog)field(activity,"tasksDialog")).getWindow().getDecorView(),"传输任务操作").performClick();findButton(ShadowDialog.getLatestDialog().getWindow().getDecorView(),"继续当前列表中的接收").performClick();

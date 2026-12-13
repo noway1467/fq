@@ -66,9 +66,19 @@ public final class SecureFeaturesTest {
     }
     @Test public void versionEightUpgradeAddsTransfersWithoutReplacingMessages()throws Exception{
         Context context=RuntimeEnvironment.getApplication();
-        try(ChatStore store=new ChatStore(context)){android.database.sqlite.SQLiteDatabase db=store.getWritableDatabase();db.execSQL("DROP TABLE transfer_states");db.execSQL("DROP TABLE incoming_cancellations");db.execSQL("DROP TABLE deleted_attachments");db.execSQL("DROP TABLE messages");db.execSQL("CREATE TABLE messages(id INTEGER PRIMARY KEY,peer TEXT,packet INTEGER,outgoing INTEGER,time INTEGER,text TEXT,state TEXT,files TEXT,local_files TEXT DEFAULT '[]',UNIQUE(peer,packet,outgoing))");db.setVersion(8);db.execSQL("INSERT INTO messages(peer,packet,outgoing,time,text,state,files) VALUES('saved',1,0,1,'保留历史','已收到','')");}
+        // 直接构造第 8 版数据库（含第 7 版已创建的 deleted_messages），避免残留新版附件索引表与触发器。
+        try (android.database.sqlite.SQLiteDatabase db = context.openOrCreateDatabase("chat.db", 0, null)) {
+            db.execSQL("CREATE TABLE messages(id INTEGER PRIMARY KEY,peer TEXT,packet INTEGER,outgoing INTEGER,"
+                    + "time INTEGER,text TEXT,state TEXT,files TEXT,local_files TEXT DEFAULT '[]',"
+                    + "UNIQUE(peer,packet,outgoing))");
+            db.execSQL("CREATE TABLE deleted_messages(peer TEXT NOT NULL, packet INTEGER NOT NULL, "
+                    + "outgoing INTEGER NOT NULL, PRIMARY KEY(peer,packet,outgoing))");
+            db.setVersion(8);
+            db.execSQL("INSERT INTO messages(peer,packet,outgoing,time,text,state,files) "
+                    + "VALUES('saved',1,0,1,'保留历史','已收到','')");
+        }
         try (ChatStore store = new ChatStore(context)) {
-            assertEquals(12, store.getReadableDatabase().getVersion());
+            assertEquals(13, store.getReadableDatabase().getVersion());
             LanNode.Message original = store.history("saved").get(0);
             assertEquals("保留历史", original.text);
             assertNull(original.textRecipient);
