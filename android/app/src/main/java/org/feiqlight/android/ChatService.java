@@ -480,43 +480,7 @@ public final class ChatService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if (intent != null && "stop".equals(intent.getAction())) {
-            disconnect();
-            return START_NOT_STICKY;
-        }
-        SharedPreferences prefs = getSharedPreferences("settings", MODE_PRIVATE);
-        BackgroundRuntime background = BackgroundRuntime.get(this);
-        if (intent != null && BackgroundRuntime.START.equals(intent.getAction()) && !background.accepts(intent)) {
-            if (node == null && !connecting) stopSelf(startId);
-            return START_NOT_STICKY;
-        }
-        if (intent == null && background.enabled() && !background.allowed()) {
-            stopSelf(startId);
-            return START_NOT_STICKY;
-        }
-        if (stopped || (intent != null && "restore".equals(intent.getAction()) && !shouldRestoreConnection(this))) {
-            if (node == null && !connecting) stopSelf(startId);
-            return START_NOT_STICKY;
-        }
-        boolean keepBackground = prefs.getBoolean("keep_background", true)
-                || clipboardSync.anyEnabled() || background.allowed();
-        if (node != null || connecting) return keepBackground ? START_STICKY : START_NOT_STICKY;
-        if (intent == null && (!keepBackground || !prefs.getBoolean("connection_enabled", false))) {
-            stopSelf(startId);
-            return START_NOT_STICKY;
-        }
-        // 系统回收后可恢复用户仍开启的连接；手动断开后不能被粘性服务重新拉起。
-        try {
-            background.explicitConnectionStarted();
-            startForeground(1, connections.notification("connection", "局域网连接", "正在连接…", true));
-            connections.connect();
-        } catch (IOException | RuntimeException error) {
-            fail(error);
-            stopForeground(STOP_FOREGROUND_REMOVE);
-            stopSelf();
-            return START_NOT_STICKY;
-        }
-        return keepBackground ? START_STICKY : START_NOT_STICKY;
+        return connections.startCommand(intent, startId);
     }
 
     void incoming(LanNode.Peer peer, LanNode.Message message, boolean update) {

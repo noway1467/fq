@@ -21,6 +21,48 @@ final class ServiceConnectionHost {
         this.service = service;
     }
 
+    int startCommand(Intent intent, int startId) {
+        if (intent != null && "stop".equals(intent.getAction())) {
+            service.disconnect();
+            return Service.START_NOT_STICKY;
+        }
+        SharedPreferences prefs = service.getSharedPreferences("settings", Context.MODE_PRIVATE);
+        BackgroundRuntime background = BackgroundRuntime.get(service);
+        if (intent != null && BackgroundRuntime.START.equals(intent.getAction()) && !background.accepts(intent)) {
+            if (service.node == null && !service.connecting) service.stopSelf(startId);
+            return Service.START_NOT_STICKY;
+        }
+        if (intent == null && background.enabled() && !background.allowed()) {
+            service.stopSelf(startId);
+            return Service.START_NOT_STICKY;
+        }
+        if (service.stopped || (intent != null && "restore".equals(intent.getAction())
+                && !ChatService.shouldRestoreConnection(service))) {
+            if (service.node == null && !service.connecting) service.stopSelf(startId);
+            return Service.START_NOT_STICKY;
+        }
+        boolean keepBackground = prefs.getBoolean("keep_background", true)
+                || service.clipboardSync.anyEnabled() || background.allowed();
+        int mode = keepBackground ? Service.START_STICKY : Service.START_NOT_STICKY;
+        if (service.node != null || service.connecting) return mode;
+        if (intent == null && (!keepBackground || !prefs.getBoolean("connection_enabled", false))) {
+            service.stopSelf(startId);
+            return Service.START_NOT_STICKY;
+        }
+        // 系统回收后可恢复用户仍开启的连接，手动断开后不能被粘性服务重新拉起。
+        try {
+            background.explicitConnectionStarted();
+            service.startForeground(1, notification("connection", "局域网连接", "正在连接…", true));
+            connect();
+        } catch (IOException | RuntimeException error) {
+            service.fail(error);
+            service.stopForeground(Service.STOP_FOREGROUND_REMOVE);
+            service.stopSelf();
+            return Service.START_NOT_STICKY;
+        }
+        return mode;
+    }
+
     void receiveSettingsChanged() {
         LanNode current = service.node;
         if (current != null) {

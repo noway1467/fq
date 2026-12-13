@@ -155,6 +155,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
     final ChatCardUi cardUi = new ChatCardUi(this);
     final HistoryStorageUi historyStorageUi = new HistoryStorageUi(this);
     final ChatMessageListUi messageListUi = new ChatMessageListUi(this);
+    private final ChatPageLoader pageLoader = new ChatPageLoader(this);
     final ChatMessageActionsUi messageActionsUi = new ChatMessageActionsUi(this);
     final NavigationMenusUi navigationMenusUi = new NavigationMenusUi(this);
     final TransferTasksUi transferTasksUi = new TransferTasksUi(this);
@@ -570,81 +571,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         }
     }
 
-    private void renderChatHeaderAndLoad() {
-        String rawSaved = drafts.read(selected);
-        String saved = MessageText.normalizeLineBreaks(rawSaved);
-        if (!saved.equals(rawSaved)) drafts.save(selected, saved);
-        if (editor != null && !editor.getText().toString().equals(saved)) {
-            editorSavedText = saved;
-            editor.setText(saved);
-        }
-        ChatStore.Conversation item = conversation(selected);
-        title.setText(item == null ? "聊天" : item.displayName());
-        if (chatAvatar != null) {
-            bindAvatar(chatAvatar, selected, item == null ? "?" : item.displayName(),
-                    item != null && item.peer.online, item == null ? null : item.peer.avatar);
-        }
-        subtitle.setText(item == null ? "正在读取会话…" : (item.peer.online ? "在线" : "离线"));
-        if (item != null) title.setContentDescription(item.displayName() + " · " + item.peer.id());
-        if (service == null) return;
-
-        String transferLabel = service.transferStatus();
-        transferStatus.setText(transferLabel.isEmpty() ? ""
-                : transferLabel + (service.busy.get() ? " · 点击取消" : " · 点击关闭"));
-        transferStatus.setVisibility(
-                transferLabel.isEmpty() || !service.preparing(selected).isEmpty()
-                        ? View.GONE : View.VISIBLE);
-        if (chatLoading) {
-            chatReloadPending = true;
-            return;
-        }
-        String request = selected;
-        LinearLayout target = messages;
-        ChatService source = service;
-        long version = ++historyRequestVersion;
-        long load = ++chatLoadGeneration;
-        chatLoading = true;
-        // 同一联系人也可能已切出再切回；同时校验页面实例和请求版本，不能只比较 ID。
-        // 只拒绝已应用结果之前的回调，不因还有更新请求排队而让当前页面一直空白。
-        if (forceLatest) {
-            archiveAnchor = null;
-            pendingMessageLocation = null;
-        }
-        LanNode.Message anchor = archiveAnchor;
-        returnToLatest.setVisibility(anchor == null ? View.GONE : View.VISIBLE);
-        source.chatPage(request, anchor, () -> load == chatLoadGeneration && !isDestroyed(), found -> {
-            chatLoading = false;
-            if (!visible || isDestroyed() || isFinishing()
-                    || tasksDialog != null && tasksDialog.isShowing()
-                    || historyDialog != null && historyDialog.isShowing()
-                    || service != source || !selected.equals(request)
-                    || messages != target || anchor != archiveAnchor
-                    || version < historyAppliedVersion) {
-                if (chatReloadPending) {
-                    chatReloadPending = false;
-                    changed();
-                }
-                return;
-            }
-            historyAppliedVersion = version;
-            if (anchor != null && found.rows.isEmpty()) {
-                archiveAnchor = null;
-                pendingMessageLocation = null;
-                error("这条消息已删除");
-                changed();
-                return;
-            }
-            messageListUi.renderChatPage(found);
-            if (chatReloadPending) {
-                chatReloadPending = false;
-                changed();
-            }
-        }, failure -> {
-            chatLoading = false;
-            chatReloadPending = false;
-            error(failure);
-        });
-    }
+    private void renderChatHeaderAndLoad() { pageLoader.load(); }
 
     @Override public void transfersChanged() {
         if (taskAdapter != null && tasksDialog != null && tasksDialog.isShowing()) {
