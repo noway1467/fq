@@ -21,17 +21,18 @@ function Get-VerificationPlan([string[]]$Files) {
     $rules = @(
         @{ Pattern = '^src/(LocalStore\.(AttachmentIndex|ReceivedRecovery)|FileStamp|HistoryCompaction|HistoryStorage|Models)\.cs$'
             WindowsTransfer = @('local-files'); WindowsSend = @('单一读出口', '跨端共用入站批次', '普通文本') },
-        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(FileTaskIndex|HistoryArchive|TaskAdapter|TaskPageQuery)\.java$'
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(FileTaskIndex|HistoryArchive|TaskAdapter|TaskPageQuery|TaskSource|core/HistoryCipher)\.java$'
             AndroidTests = @("${android}FileTaskIndexTest", "${android}TaskSourceTest",
-                "${android}HistoryArchiveTest.encryptedSelectionImportIsAtomicDeduplicatedAndPreservesDeletion") },
+                "${android}HistoryArchiveTest") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(HistoryArchive|HistoryMirror)\.java$'
             AndroidTests = @("${android}HistoryArchiveTest.firstMigrationSchedulesMessagesWrittenDuringVerification",
                 "${android}HistoryArchiveTest.directoryMigrationVerifiesWritesAndKeepsOriginalOnFailure",
                 "${android}HistoryArchiveTest.slowMirrorKeepsOnlyOneQueuedSaveAndCloseIsIdempotent") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/IconButton\.java$'
             AndroidTests = @("${android}TaskSourceTest.pagesKeepTheOldestSearchMatchAndGuestAtThePageBoundary") },
-        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/core/(ReceiveRetry|SendRetry|LanOfferStore|SourceDigest)\.java$'
-            AndroidTests = @("${android}core.IncomingBatchVectorTest", "${android}FileTaskIndexTest",
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/core/(ReceiveRetry|SendRetry|LanOfferStore|SourceDigest|TransferRate)\.java$'
+            AndroidTests = @("${android}core.IncomingBatchVectorTest", "${android}core.TransferRateTest",
+                "${android}FileTaskIndexTest",
                 "${android}TransferMilestoneTest.failureAfterOnlineScanRetriesTextAndFileWithoutAnotherPresenceEvent"); Interop = $true },
         @{ Pattern = '^tests/(android-interop|partial-interop|network-pressure|small-file-transfer|small-file-bench|whole-offer-cancel)\.ps1$'
             Interop = $true; PlanCheck = $true },
@@ -43,10 +44,10 @@ function Get-VerificationPlan([string[]]$Files) {
             WindowsSend = @('接收历史保存失败', '附件取消回执', '单一读出口') },
         @{ Pattern = '^src/(MainForm\.LocalFiles|LocalStore(\.History)?)\.cs$'; WindowsTransfer = @('local-files') },
         @{ Pattern = '^src/ChatForm\.Receive\.cs$'; WindowsSend = @('附件取消回执') },
-        @{ Pattern = '^src/(LanService\.Receive|Models|MainForm\.Transfers|ChatForm\.Receive|TransferWindow|BubbleHistory\.Paint)\.cs$'
+        @{ Pattern = '^src/(LanService\.Receive|Models|MainForm\.Transfers|ChatForm\.Receive|TransferWindow|BubbleHistory(\.(Paint|Media))?)\.cs$'
             WindowsTransfer = @('active-actions'); Interop = $true },
         @{ Pattern = ('^android/app/src/main/java/org/feiqlight/android/' +
-                '(core/(LanFileTransfer|LanNode)|ReceiveScheduler|ChatService|TransferCoordinator|ChatCardUi|TransferTasksUi)\.java$')
+                '(core/(LanFileTransfer|LanNode)|ReceiveScheduler|ChatService|TransferCoordinator|ChatCardUi|TransferTasksUi|ResumeProgress)\.java$')
             AndroidTests = @("${android}core.TransferRateTest",
                 "${android}SettingsMessageTest.transferSpeedUpdatesCardAndClearsOnCompletionWithoutScrolling",
                 "${android}TransferMilestoneTest.connectionAndServiceInterruptionKeepRealPartials"); Interop = $true },
@@ -64,7 +65,8 @@ function Get-VerificationPlan([string[]]$Files) {
         @{ Pattern = '^(src/RemoteDesktop|tests/ToolsTests\.Desktop)\.cs$'; DesktopInput = $true; Browser = @('interaction') },
         @{ Pattern = '^src/LanService\.cs$'; WindowsSend = @('工具回连额度'); Interop = $true },
         @{ Pattern = '^src/LanService(\.Transport)?\.cs$'; WindowsConnection = @('退出') },
-        @{ Pattern = '^src/HistoryBackup\.cs$'; WindowsReview = @('历史缺失时间') },
+        @{ Pattern = '^src/History(Backup|StorageDialog)\.cs$'; WindowsReview = @('历史缺失时间') },
+        @{ Pattern = '^src/SettingsDialog\.cs$'; WindowsSend = @('自动重试开关') },
         @{ Pattern = '^src/UpdateChecks\.cs$'; WindowsReview = @('持久化更新记录') },
         @{ Pattern = '^assets/tools/(terminal\.js|app\.js|index\.html|app\.css)$'
             Browser = @('interaction', 'terminal-errors', 'terminal-lifecycle') },
@@ -72,7 +74,7 @@ function Get-VerificationPlan([string[]]$Files) {
         @{ Pattern = ('^android/app/src/main/java/org/feiqlight/android/' +
                 '(SendPreparation.+|SendDocumentBatch|TextOutbox|AutoRetryCoordinator|TransferCoordinator|ChatService|ChatStore)\.java$')
             AndroidTests = @("${android}SendPreparationRecoveryTest") },
-        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(MainPagesUi|ChatMessageListUi|ChatInput)\.java$'
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(MainActivity|MainPagesUi|ChatMessageListUi|ChatPageLoader|ChatInput)\.java$'
             AndroidTests = @("${android}SendPreparationRecoveryTest.waitingCardRendersAndCancelsInBothThemes",
                 "${android}KeyboardInputTest") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/RemoteInputService\.java$'
