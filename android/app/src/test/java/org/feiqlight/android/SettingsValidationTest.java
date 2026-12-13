@@ -209,8 +209,20 @@ public final class SettingsValidationTest {
                     for(View view:views(decor.findViewWithTag("settings-page:0")))if(view instanceof EditText)assertNull(((EditText)view).getError());
                     assertEquals(3,prefs.getInt("concurrent_receive_limit",3));
                 }
-                limit.setText("6");save.performClick();assertFalse(dialog.isShowing());assertEquals(6,prefs.getInt("concurrent_receive_limit",3));
-                prefs.edit().putInt("concurrent_receive_limit",3).commit();
+                limit.setText("6");
+                EditText speed = (EditText) views(decor).stream().filter(view ->
+                        "下载总限速（KiB/s，0 不限速）".equals(view.getContentDescription())).findFirst().orElseThrow();
+                assertEquals("0", speed.getText().toString());
+                speed.setText("1048577");
+                save.performClick();
+                assertTrue(dialog.isShowing());
+                assertEquals(0, ServiceConnectionHost.downloadLimit(prefs));
+                speed.setText("512");
+                save.performClick();
+                assertFalse(dialog.isShowing());
+                assertEquals(6, prefs.getInt("concurrent_receive_limit", 3));
+                assertEquals(512, ServiceConnectionHost.downloadLimit(prefs));
+                prefs.edit().putInt("concurrent_receive_limit", 3).remove("download_limit_kib").commit();
             } finally {
                 if(dialog!=null&&dialog.isShowing())dialog.dismiss();activity.destroy();service.destroy();
             }

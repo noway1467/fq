@@ -150,8 +150,18 @@ public static class AndroidInteropHost
                     long prefix = Math.Min(8L * 1024 * 1024, size / 2);
                     using (FileStream output = File.Create(LanService.PartialPath(message.Peer, message.Record.Packet, message.Files[0], path))) { for (long left = prefix; left > 0;) { int count = (int)Math.Min(left, bytes.Length); output.Write(bytes, 0, count); left -= count; } }
                     RateProgress progress=new RateProgress();
+                    bool capped = size < 64L * 1024 * 1024;
+                    if (capped) node.Settings.DownloadLimitKiB = 1024;
+                    var download = System.Diagnostics.Stopwatch.StartNew();
                     await node.ReceiveFileAsync(message.Peer, message.Record.Packet, message.Files[0], path, null, CancellationToken.None, false, size>64L*1024*1024?progress:null);
-                    if(size>64L*1024*1024) {if(!progress.Observed)throw new Exception("Windows 接收缺少实际速率");Console.WriteLine("WINDOWS_RATE PASS: 接收报告正速率，非零断点续传");}
+                    node.Settings.DownloadLimitKiB = 0;
+                    if (capped && download.ElapsedMilliseconds < 1450) throw new Exception("Windows 限速未生效");
+                    Console.WriteLine("WINDOWS_DOWNLOAD_MS=" + download.ElapsedMilliseconds);
+                    if (size > 64L * 1024 * 1024)
+                    {
+                        if (!progress.Observed) throw new Exception("Windows 接收缺少实际速率");
+                        Console.WriteLine("WINDOWS_RATE PASS: 接收报告正速率，非零断点续传");
+                    }
                     using (var hash = System.Security.Cryptography.SHA256.Create())
                     using (FileStream expected = File.OpenRead(source))
                     using (FileStream actual = File.OpenRead(path))

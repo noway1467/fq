@@ -18,6 +18,41 @@ final class LanFileTransfer {
     private final LanNode node;
 
     LanFileTransfer(LanNode node) { this.node=node; }
+    private final Object downloadGate = new Object();
+    volatile int downloadLimitKiB;
+    private long downloadDeadline;
+    private int downloadRate, downloadEpoch;
+
+    // 同一节点的下载共用时间预算。退出锁后再等待，切网和取消最多等待一个检查周期。
+    private void paceDownload(int bytes, int epoch, Transfer task) throws IOException {
+        int rate = downloadLimitKiB;
+        if (rate == 0) return;
+        long deadline;
+        synchronized (downloadGate) {
+            long now = System.nanoTime();
+            if (downloadRate != rate || downloadEpoch != epoch) {
+                downloadDeadline = now;
+                downloadRate = rate;
+                downloadEpoch = epoch;
+            }
+            long cost = (long) Math.ceil(bytes * 1_000_000_000.0 / (rate * 1024L));
+            deadline = Math.max(now - 20_000_000L, downloadDeadline) + cost;
+            downloadDeadline = deadline;
+            if (deadline - now < 10_000_000L) return;
+        }
+        while (downloadLimitKiB == rate) {
+            if (task.isCancelled()) throw new IOException("已取消传输");
+            if (epoch != node.transportEpoch()) throw new IOException("网络已变化，请重新接收");
+            long remaining = deadline - System.nanoTime();
+            if (remaining <= 0) return;
+            try {
+                TimeUnit.NANOSECONDS.sleep(Math.min(50_000_000L, remaining));
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                throw new InterruptedIOException("已中断接收");
+            }
+        }
+    }
 
     FileConnection createFileConnection(Socket raw,SSLSocket tls,Peer peer) {
         FileConnection channel=new FileConnection();channel.raw=raw;channel.tls=tls;channel.deviceId=peer.deviceId;channel.fingerprint=peer.fingerprint;
@@ -307,11 +342,14 @@ final class LanFileTransfer {
                     if(transfer.isCancelled())throw new IOException("已取消传输");
                     int count;
                     try {
-                        count = socket.getInputStream().read(buffer, 0, (int) Math.min(buffer.length, file.size - received));
+                        int limit = downloadLimitKiB;
+                        int chunk = limit == 0 ? buffer.length : Math.min(buffer.length, limit * 64);
+                        count = socket.getInputStream().read(buffer, 0, (int) Math.min(chunk, file.size - received));
                     } catch (SocketTimeoutException timeout) {
                         throw new IOException("等待文件数据超时", timeout);
                     }
                     if(count<0)throw new IOException("传输中断，已保留断点");
+                    paceDownload(count, receiveEpoch, transfer);
                     java.nio.ByteBuffer bytes=java.nio.ByteBuffer.wrap(buffer,0,count);
                     while(bytes.hasRemaining())output.write(bytes);
                     if(offset==0)sha.update(buffer,0,count);

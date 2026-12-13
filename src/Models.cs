@@ -36,6 +36,13 @@ namespace FeiqLight
             set { pendingFileLimit = value >= MinFileLimit && value <= MaxFileLimit ? value : 10000; }
         }
         private int concurrentReceiveLimit = 3;
+        internal const int MaxDownloadKiB = 1048576;
+        private int downloadLimitKiB;
+        public int DownloadLimitKiB
+        {
+            get { return downloadLimitKiB; }
+            set { downloadLimitKiB = value >= 0 && value <= MaxDownloadKiB ? value : 0; }
+        }
         public int ConcurrentReceiveLimit
         {
             get { return concurrentReceiveLimit; }
@@ -546,42 +553,6 @@ namespace FeiqLight
         internal int Misses;
         internal TimeSpan? NextSync;
         public override string ToString() { return Nickname; }
-    }
-
-    public sealed class TransferProgress
-    {
-        public readonly int Percent;
-        public readonly double BytesPerSecond;
-        public readonly string Stage;
-
-        public TransferProgress(int percent, double bytesPerSecond, string stage = null)
-        {
-            Percent = percent;
-            BytesPerSecond = bytesPerSecond;
-            Stage = stage;
-        }
-    }
-
-    internal sealed class TransferRate
-    {
-        private long previousBytes;
-        private double previousTime;
-        public double BytesPerSecond { get; private set; }
-
-        internal TransferRate(long offset)
-        {
-            previousBytes = offset;
-        }
-
-        internal bool Update(long bytes, double milliseconds)
-        {
-            double elapsed = milliseconds - previousTime;
-            if (elapsed < 250) return false;
-            BytesPerSecond = (bytes - previousBytes) * 1000.0 / elapsed;
-            previousBytes = bytes;
-            previousTime = milliseconds;
-            return true;
-        }
     }
 
     public sealed class FileTransferState

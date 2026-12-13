@@ -354,6 +354,7 @@ public final class LanNode implements AutoCloseable {
     final List<PendingDownload> pendingDownloads = new ArrayList<>();
     final List<FileConnection> idleFileConnections = new ArrayList<>();
     volatile int concurrentReceiveLimit = 3;
+    public void setDownloadLimitKiB(int value) { fileTransfer.downloadLimitKiB = TransferRate.normalizedLimit(value); }
     LongConsumer verificationRead;
     ToLongFunction<File> receiveAvailableSpace = LanFileTransfer::availableSpace;
     final Map<File, Long> receiveReservations = new HashMap<>();

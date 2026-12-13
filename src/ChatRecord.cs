@@ -27,6 +27,42 @@ namespace FeiqLight
         }
     }
 
+    public sealed class TransferProgress
+    {
+        public readonly int Percent;
+        public readonly double BytesPerSecond;
+        public readonly string Stage;
+
+        public TransferProgress(int percent, double bytesPerSecond, string stage = null)
+        {
+            Percent = percent;
+            BytesPerSecond = bytesPerSecond;
+            Stage = stage;
+        }
+    }
+
+    internal sealed class TransferRate
+    {
+        private long previousBytes;
+        private double previousTime;
+        public double BytesPerSecond { get; private set; }
+
+        internal TransferRate(long offset)
+        {
+            previousBytes = offset;
+        }
+
+        internal bool Update(long bytes, double milliseconds)
+        {
+            double elapsed = milliseconds - previousTime;
+            if (elapsed < 250) return false;
+            BytesPerSecond = (bytes - previousBytes) * 1000.0 / elapsed;
+            previousBytes = bytes;
+            previousTime = milliseconds;
+            return true;
+        }
+    }
+
     public sealed class ChatRecord
     {
         internal const string WaitingText = "等待上线自动发送";

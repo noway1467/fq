@@ -41,7 +41,16 @@ try {
     # PowerShell 5.1 必须在进程退出前保留句柄，否则已退出进程的 ExitCode 可能为 null，误判真实互通失败。
     $null=$process.Handle
     $ready=$false
-    for($i=0;$i -lt 100;$i++) { if ((Test-Path -LiteralPath "$logs\windows.log") -and ((Get-Content -LiteralPath "$logs\windows.log" -Raw) -match 'READY')) { $ready=$true; break }; if($process.HasExited) { break }; Start-Sleep -Milliseconds 50 }
+    # 口令包的密钥派生也在就绪前执行，慢机与并行构建时应留足启动时间。
+    for ($i = 0; $i -lt 600; $i++) {
+        if ((Test-Path -LiteralPath "$logs\windows.log") -and
+            ((Get-Content -LiteralPath "$logs\windows.log" -Raw) -match 'READY')) {
+            $ready = $true
+            break
+        }
+        if ($process.HasExited) { break }
+        Start-Sleep -Milliseconds 50
+    }
     if(!$ready) { throw '桌面测试节点未就绪' }
     & $java '-Dfile.encoding=UTF-8' -cp $out AndroidInterop $b $a $temp $size | Tee-Object -FilePath "$logs/android.log"
     if ($LASTEXITCODE -ne 0) { throw '安卓与 Windows 互通失败' }

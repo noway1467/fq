@@ -24,9 +24,7 @@ final class ServiceConnectionHost {
     void receiveSettingsChanged() {
         LanNode current = service.node;
         if (current != null) {
-            current.setConcurrentReceiveLimit(service.concurrentReceiveLimit());
-            current.setPendingFileLimit(SendFiles.limit(service.getSharedPreferences("settings", Context.MODE_PRIVATE),
-                    "pending_file_limit", 10000));
+            applyLimits(current, service.getSharedPreferences("settings", Context.MODE_PRIVATE));
         }
         service.autoRetry.onSettingsChanged(service.storage.autoRetry());
         if (!service.storage.autoRetry()) {
@@ -362,13 +360,20 @@ final class ServiceConnectionHost {
         service.scheduleAutoRetry();
     }
 
-    static void applyProfile(LanNode target, SharedPreferences prefs) {
+    static int downloadLimit(SharedPreferences prefs) {
+        return TransferRate.normalizedLimit(prefs.getInt("download_limit_kib", 0));
+    }
+    private static void applyLimits(LanNode target, SharedPreferences prefs) {
         target.setConcurrentReceiveLimit(ChatService.concurrentReceiveLimit(prefs));
+        target.setDownloadLimitKiB(downloadLimit(prefs));
+        target.setPendingFileLimit(SendFiles.limit(prefs, "pending_file_limit", 10000));
+    }
+    static void applyProfile(LanNode target, SharedPreferences prefs) {
+        applyLimits(target, prefs);
         String avatar = Protocol.normalizeAvatar(prefs.getString("avatar", "default"));
         target.setAvatar(avatar == null ? "default" : avatar);
         target.nickname = prefs.getString("name", Build.MODEL);
         target.group = prefs.getString("group", "我的局域网");
-        target.setPendingFileLimit(SendFiles.limit(prefs, "pending_file_limit", 10000));
     }
 
     void updateNetworkStatus(boolean available, String reason) {

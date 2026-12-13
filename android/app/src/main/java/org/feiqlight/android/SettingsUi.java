@@ -2,6 +2,7 @@ package org.feiqlight.android;
 
 import android.Manifest;
 import org.feiqlight.android.core.LanNode;
+import org.feiqlight.android.core.TransferRate;
 import android.app.Dialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
@@ -311,6 +312,15 @@ final class SettingsUi {
             settingsError(dialog, filesSettings.concurrentLimit, "同时接收文件数须为 1–6 的整数");
             return;
         }
+        int speed;
+        try {
+            speed = filesSettings.downloadLimit == null ? ServiceConnectionHost.downloadLimit(prefs)
+                    : Integer.parseInt(filesSettings.downloadLimit.getText().toString().trim());
+            if (speed != TransferRate.normalizedLimit(speed)) throw new NumberFormatException();
+        } catch (NumberFormatException invalid) {
+            settingsError(dialog, filesSettings.downloadLimit, "下载总限速须为 0–1048576 的整数");
+            return;
+        }
         View color = appearance.accent == null ? null
                 : appearance.accent.findViewById(appearance.accent.getCheckedRadioButtonId());
         String accentKey = color == null ? initialAccent : color.getTag().toString();
@@ -340,6 +350,7 @@ final class SettingsUi {
                 || !n.equals(prefs.getString("name", Build.MODEL))
                 || !g.equals(prefs.getString("group", "我的局域网"));
         boolean receiveChanged = concurrentCount != ChatService.concurrentReceiveLimit(prefs)
+                || speed != ServiceConnectionHost.downloadLimit(prefs)
                 || pendingCount != SendFiles.limit(prefs, "pending_file_limit", 10000)
                 || nextAutomatic != a.receivedStorage.automatic()
                 || nextAutoRetry != a.receivedStorage.autoRetry();
@@ -349,6 +360,7 @@ final class SettingsUi {
                 .putInt("batch_file_limit", batchCount)
                 .putInt("pending_file_limit", pendingCount)
                 .putInt("concurrent_receive_limit", concurrentCount)
+                .putInt("download_limit_kib", speed)
                 .putString("avatar", avatarValue)
                 .putString("name", n)
                 .putString("group", g)
@@ -370,7 +382,7 @@ final class SettingsUi {
             // commit 失败仍已改动 SharedPreferences 内存；恢复本次键，防止自动开关暗中生效。
             SharedPreferences.Editor rollback = prefs.edit();
             String[] keys = {
-                "batch_file_limit", "pending_file_limit", "concurrent_receive_limit",
+                "batch_file_limit", "pending_file_limit", "concurrent_receive_limit", "download_limit_kib",
                 "avatar", "name", "group", "port", "auto_connect", "keep_background", "diagnostics",
                 ReceivedStorage.AUTO, ReceivedStorage.AUTO_RETRY, UpdateUi.SETTING,
                 "follow_system_theme", "dark_mode", "accent", "chat_font_size", "chat_background", "background_image"
@@ -415,6 +427,7 @@ final class SettingsUi {
         EditText batchLimit;
         EditText pendingLimit;
         EditText concurrentLimit;
+        EditText downloadLimit;
         Switch automatic;
         Switch autoRetry;
 
@@ -432,6 +445,9 @@ final class SettingsUi {
                     box, "同时接收文件数（1–6）",
                     Integer.toString(ChatService.concurrentReceiveLimit(prefs)));
             concurrentLimit.setInputType(InputType.TYPE_CLASS_NUMBER);
+            downloadLimit = a.fileActionsUi.formField(box, "下载总限速（KiB/s，0 不限速）",
+                    Integer.toString(ServiceConnectionHost.downloadLimit(prefs)));
+            downloadLimit.setInputType(InputType.TYPE_CLASS_NUMBER);
             batchLimit.setInputType(InputType.TYPE_CLASS_NUMBER);
             pendingLimit.setInputType(InputType.TYPE_CLASS_NUMBER);
             automatic = settingSwitch("自动接收文件", a.receivedStorage.automatic());

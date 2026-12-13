@@ -17,6 +17,41 @@ namespace FeiqLight
     {
         private const int BatchFileLimit = 64, BatchFileIdleMilliseconds = 1500, BatchRequestMilliseconds = 3000;
         private const int RetryReadTimeoutMilliseconds = 12000;
+        private readonly object downloadGate = new object();
+        private long downloadDeadline;
+        private int downloadRate, downloadEpoch;
+
+        // 每个槽只预订一小段时间，避免低速时某个文件长时间独占总额度。等待不持有网络锁。
+        private void PaceDownload(int bytes, int epoch, CancellationToken cancel)
+        {
+            int rate = Settings.DownloadLimitKiB;
+            if (rate == 0) return;
+            long deadline;
+            long frequency = System.Diagnostics.Stopwatch.Frequency;
+            lock (downloadGate)
+            {
+                long now = System.Diagnostics.Stopwatch.GetTimestamp();
+                if (downloadRate != rate || downloadEpoch != epoch)
+                {
+                    downloadDeadline = now;
+                    downloadRate = rate;
+                    downloadEpoch = epoch;
+                }
+                long cost = (long)Math.Ceiling(bytes * (double)frequency / (rate * 1024L));
+                deadline = Math.Max(now - frequency / 50, downloadDeadline) + cost;
+                downloadDeadline = deadline;
+                if (deadline - now < frequency / 100) return;
+            }
+            while (Settings.DownloadLimitKiB == rate)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if (epoch != TransportEpoch) throw new TransportUnavailableException("网络已变化，请重新接收。");
+                long remaining = deadline - System.Diagnostics.Stopwatch.GetTimestamp();
+                if (remaining <= 0) return;
+                int delay = (int)Math.Min(50, Math.Ceiling(remaining * 1000.0 / frequency));
+                if (cancel.WaitHandle.WaitOne(delay)) cancel.ThrowIfCancellationRequested();
+            }
+        }
         private sealed class FileConnection
         {
             internal TcpClient Client;
@@ -277,8 +312,11 @@ namespace FeiqLight
                         if (retryOnStall) stream.ReadTimeout = RetryReadTimeoutMilliseconds;
                         while(received<file.Size){
                             cancel.ThrowIfCancellationRequested();
-                            int count=stream.Read(buffer,0,(int)Math.Min(buffer.Length,file.Size-received));
+                            int rateLimit = Settings.DownloadLimitKiB;
+                            int chunk = rateLimit == 0 ? buffer.Length : Math.Min(buffer.Length, rateLimit * 64);
+                            int count = stream.Read(buffer, 0, (int)Math.Min(chunk, file.Size - received));
                             if (count == 0) throw new TransportUnavailableException("传输中断，已保留断点。");
+                            PaceDownload(count, receiveEpoch, cancel);
                             output.Write(buffer,0,count);
                             if(offset==0)sha.TransformBlock(buffer,0,count,null,0);
                             received+=count;

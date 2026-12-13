@@ -102,14 +102,23 @@ public final class AndroidInterop {
             try(OutputStream out=new FileOutputStream(LanNode.partialFile(peer,reply.number,reply.files.get(0),destination))) { for(long left=prefix;left>0;) {int count=(int)Math.min(left,bytes.length);out.write(bytes,0,count);left-=count;} }
             java.util.concurrent.atomic.AtomicReference<Exception> syncError=new java.util.concurrent.atomic.AtomicReference<>();
             LanNode.Peer syncedPeer=peer;Thread frequentSync=new Thread(()->{try{for(int i=0;i<8;i++){sync(node,syncedPeer);Thread.sleep(50);}}catch(Exception error){syncError.set(error);}},"interop-sync");frequentSync.start();
-            node.receiveFile(peer,reply.number,reply.files.get(0),destination,new LanNode.Transfer(),new LanNode.Progress() {
+            boolean capped = size < 64L * 1024 * 1024;
+            if (capped) node.setDownloadLimitKiB(1024);
+            long download = System.nanoTime();
+            node.receiveFile(peer, reply.number, reply.files.get(0), destination,
+                    new LanNode.Transfer(), new LanNode.Progress() {
                 public void update(int percent) { update(percent,0); }
                 public void update(int percent,double rate) {
                     if(rate>0)incomingRate.set(true);
                     if(size>64L*1024*1024)try {Thread.sleep(8);}catch(InterruptedException error){Thread.currentThread().interrupt();throw new IllegalStateException(error);}
                 }
             });
-            frequentSync.join(10000);if(frequentSync.isAlive())throw new AssertionError("高频同步线程未退出");
+            node.setDownloadLimitKiB(0);
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - download);
+            if (capped && elapsedMs < 1450) throw new AssertionError("Android 限速未生效");
+            System.out.println("ANDROID_DOWNLOAD_MS=" + elapsedMs);
+            frequentSync.join(10000);
+            if (frequentSync.isAlive()) throw new AssertionError("高频同步线程未退出");
             if(syncError.get()!=null)throw syncError.get();
             if(destination.length()!=size||!Arrays.equals(hash(source),hash(destination))) throw new AssertionError("Windows→Android 文件不一致");
             if(size>64L*1024*1024) {if(!outgoingRate.get()||!incomingRate.get())throw new AssertionError("Android 双向传输缺少实际速率");System.out.println("ANDROID_RATE PASS: 收发两端均报告正速率，非零断点续传");}
