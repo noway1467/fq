@@ -1,7 +1,7 @@
 param([string]$TemporaryDirectory)
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
-$out = if($TemporaryDirectory){[IO.Path]::GetFullPath($TemporaryDirectory)}else{Join-Path $projectRoot 'build/tmp/commit-audit'}
+$out = if($TemporaryDirectory){[IO.Path]::GetFullPath($TemporaryDirectory)}else{Join-Path $projectRoot 'build/tmp/ca'}
 if(!$out.StartsWith([IO.Path]::GetFullPath((Join-Path $projectRoot 'build/tmp')).TrimEnd('\','/')+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw '临时目录必须位于项目 build/tmp 内'}
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 $env:TEMP=$out; $env:TMP=$out; $env:TMPDIR=$out
@@ -12,9 +12,10 @@ $arguments += @("/resource:$projectRoot/src/emoji-atlas.png,FeiqLight.EmojiAtlas
 $arguments += @("/resource:$projectRoot/assets/avatars/atlas.png,FeiqLight.Avatars.png","/resource:$projectRoot/assets/avatars/catalog.txt,FeiqLight.Avatars.txt")
 foreach ($asset in @('index.html','app.css','app.js','terminal.js','remote-input.js')) { $arguments += "/resource:$projectRoot/assets/tools/$asset,FeiqLight.Tools.$asset" }
 $auditSource = Join-Path $projectRoot 'tests\CommitAuditTests.cs'
-& $compiler @arguments @sources "$PSScriptRoot\LoopbackPorts.cs" $auditSource
+& $compiler @arguments @sources "$PSScriptRoot\LoopbackPorts.cs" $auditSource "$PSScriptRoot\CommitAuditTests.Support.cs"
 if ($LASTEXITCODE -ne 0) { throw '提交审计定向回归编译失败' }
-$data = if($TemporaryDirectory){Join-Path $out ('data-' + [Guid]::NewGuid().ToString('N'))}else{Join-Path $projectRoot ('build/test-data/commit-audit-' + [Guid]::NewGuid().ToString('N'))}
+# 历史迁移目录、附件草稿名均含固定摘要，隔离目录需为 .NET Framework 的 MAX_PATH 留出余量。
+$data = Join-Path $out ([Guid]::NewGuid().ToString('N').Substring(0, 8))
 Write-Output "DATA $data"
 & "$out/CommitAuditTests.exe" $data
 if ($LASTEXITCODE -ne 0) { throw '提交审计定向回归失败' }

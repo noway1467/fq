@@ -15,72 +15,10 @@ using System.Windows.Forms;
 
 namespace FeiqLight.Tests
 {
-    internal static class CommitAuditTests
+    internal static partial class CommitAuditTests
     {
         private static string root;
         private static int passed, failed;
-        private static void Check(bool value, string reason) { if(!value) throw new Exception(reason); }
-        private static object PrivateField(object target, string name) { return target.GetType().GetField(name, BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).GetValue(target); }
-        private static System.Collections.Generic.IEnumerable<Control> All(Control parent)
-        {
-            foreach(Control child in parent.Controls) { yield return child; foreach(Control item in All(child)) yield return item; }
-        }
-        private static Button Button(Control parent, string text) { return All(parent).OfType<Button>().Single(b => b.Text.TrimStart('✓', ' ') == text); }
-        private static void Appearance(SettingsDialog dialog) { All(dialog).OfType<Button>().Single(b => b.AccessibleName == "设置标签：外观").PerformClick(); Application.DoEvents(); }
-        private static AppSettings Settings(string name) { return new AppSettings { Nickname = name, Notifications = false, AutoReceiveFiles = false, ReceiveFolder = Path.Combine(root, "received") }; }
-        private static void Await(Task task, int timeoutMs = 5000)
-        {
-            Stopwatch clock=Stopwatch.StartNew();
-            while(!task.IsCompleted && clock.ElapsedMilliseconds<timeoutMs) { Application.DoEvents(); Thread.Sleep(5); }
-            Check(task.IsCompleted,"异步操作没有结束");task.GetAwaiter().GetResult();Application.DoEvents();
-        }
-        private static int FreePort()
-        {
-            return LoopbackPorts.Chat();
-        }
-        private static void Pump(Func<bool> done, string reason, int timeoutMs = 8000)
-        {
-            Stopwatch clock = Stopwatch.StartNew();
-            while (!done() && clock.ElapsedMilliseconds < timeoutMs) { Application.DoEvents(); Thread.Sleep(15); }
-            Check(done(), reason);
-        }
-        private static bool DeleteWithConfirm(MainForm main, Peer peer, ChatRecord[] records)
-        {
-            bool confirmed = false;
-            using (System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 20 })
-            {
-                timer.Tick += delegate {
-                    ConfirmDialog confirm = Application.OpenForms.OfType<ConfirmDialog>().FirstOrDefault();
-                    if (confirm != null && !confirmed) { confirmed = true; Button(confirm, "删除").PerformClick(); }
-                    NoticeDialog notice = Application.OpenForms.OfType<NoticeDialog>().FirstOrDefault();
-                    if (notice != null) { Console.WriteLine("DETAIL 删除提示：" + notice.Text + " " + String.Join(" ", All(notice).OfType<TextBoxBase>().Select(box => box.Text))); Button(notice, "确定").PerformClick(); }
-                };
-                timer.Start();
-                bool result = main.DeleteMessages(peer, records);
-                return result && confirmed;
-            }
-        }
-        private static bool DeleteBlockedByNotice(MainForm main, Peer peer, ChatRecord[] records)
-        {
-            bool noticed = false;
-            using (System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer { Interval = 20 })
-            {
-                timer.Tick += delegate {
-                    NoticeDialog notice = Application.OpenForms.OfType<NoticeDialog>().FirstOrDefault();
-                    if (notice != null) { noticed = true; timer.Stop(); Button(notice, "确定").PerformClick(); }
-                    ConfirmDialog confirm = Application.OpenForms.OfType<ConfirmDialog>().FirstOrDefault();
-                    if (confirm != null) { timer.Stop(); Button(confirm, "取消").PerformClick(); }
-                };
-                timer.Start();
-                bool deleted = main.DeleteMessages(peer, records);
-                return !deleted && noticed;
-            }
-        }
-        private static void Run(string name, Action test)
-        {
-            try { test(); passed++; Console.WriteLine("PASS " + name); }
-            catch(Exception error) { failed++; Console.WriteLine("FAIL " + name + ": " + error); }
-        }
         private static object Field(object value, string name) { return value.GetType().GetField(name, BindingFlags.Instance | BindingFlags.NonPublic | BindingFlags.Public).GetValue(value); }
         private static Task Receive(ChatForm chat, long packet, int fileId)
         {
@@ -189,7 +127,7 @@ namespace FeiqLight.Tests
                     Await(canceled, 10000); Await(download, 15000);
                     Console.WriteLine("DETAIL TLS 中途取消偏移=" + canceled.Result);
                     Pump(() => !File.Exists(part) && pair.Main.ActiveChat.PendingFileCount == 0 && pair.Stored(record.Packet).Transfers[1].Status == "对方已取消发送", "中途取消没有收敛");
-                    Check(pair.Stored(record.Packet).State == "对方已取消发送", "消息仍提示续传");
+                    Check(pair.Stored(record.Packet).State == "已接收 1 / 2 · 对方已取消发送 1", "部分取消丢失已保存项");
                     string footer = ((Label)Field(pair.Main, "status")).Text;
                     Console.WriteLine("DETAIL 取消完成主窗口提示=" + footer);
                     Check(!footer.Contains("接收失败") && !footer.Contains("保留断点"), "取消后主窗口仍提示接收失败或保留断点：" + footer);
@@ -268,7 +206,9 @@ namespace FeiqLight.Tests
                         ChatRecord result = store.IncomingAttachments(peer.Id, record.Packet).Single();
                         Check(!File.Exists(emptyPart) && !File.Exists(keepPart) && !Directory.Exists(Path.GetDirectoryName(emptyPart)), "拒绝后残留断点或空子目录");
                         Check(Directory.Exists(settings.ReceiveFolder) && File.Exists(Path.Combine(keptDirectory, "保留.txt")) && File.Exists(saved), "拒绝误删非空目录或已保存文件");
-                        Check(result.State == record.State && result.Transfers[1].Status == "已拒绝" && result.Transfers[0].Status == "已保存" && main.ActiveChat.PendingFileCount == 0, "拒收未本地持久化或覆盖同批已保存记录");
+                        Check(result.State == "已接收 1 / 3 · 已拒绝 2" && result.Transfers[0].Status == "已保存"
+                            && result.Transfers.Skip(1).All(item => item.Status == "已拒绝")
+                            && main.ActiveChat.PendingFileCount == 0, "拒收未本地持久化或覆盖同批已保存记录");
                         main.ExitApplication();
                     }
                 }
@@ -301,7 +241,18 @@ namespace FeiqLight.Tests
                     ChatRecord record = pair.Send(small, large); Await(Receive(pair.Main.ActiveChat, record.Packet, 0)); string saved = pair.Stored(record.Packet).Transfers[0].LocalPath, part = Partial(pair.Receiver, pair.Back, record, 1); File.WriteAllBytes(part, new byte[128]);
                     MethodInfo handle=typeof(LanService).GetMethod("Handle",BindingFlags.Instance|BindingFlags.NonPublic);
                     foreach(string fingerprint in new[]{pair.Sender.Security.Fingerprint,null})handle.Invoke(pair.Receiver,new object[]{new Packet{Command=Protocol.ReleaseFiles,Body="cancel:"+record.Packet,DeviceId=pair.Sender.Settings.DeviceId,Fingerprint=fingerprint},pair.Back.Endpoint,false});
-                    string wrongPin=new string('c',64);handle.Invoke(pair.Receiver,new object[]{new Packet{Command=Protocol.ReleaseFiles,Body="cancel:"+record.Packet,DeviceId=pair.Sender.Settings.DeviceId,Fingerprint=wrongPin},pair.Back.Endpoint,true});
+                    string wrongPin = new string('c', 64);
+                    var untrustedNotice = new Packet { Command = Protocol.ReleaseFiles, Body = "cancel:" + record.Packet,
+                        DeviceId = pair.Sender.Settings.DeviceId, Fingerprint = wrongPin };
+                    try
+                    {
+                        handle.Invoke(pair.Receiver, new object[] { untrustedNotice, pair.Back.Endpoint, true });
+                        throw new Exception("错误身份的取消通知没有被拒绝");
+                    }
+                    catch (TargetInvocationException denied)
+                    {
+                        if (!(denied.InnerException is IOException)) throw;
+                    }
                     Check(!pair.Receiver.Security.IsTrusted(pair.Sender.Settings.DeviceId,wrongPin)&&pair.Receiver.Security.IsTrusted(pair.Sender.Settings.DeviceId,pair.Sender.Security.Fingerprint),"原配对发生变化");
                     Check(File.Exists(part) && pair.Stored(record.Packet).Transfers[1].Status != "对方已取消发送", "冒用证书篡改了状态");
                     pair.Main.ActiveChat.Dispose(); Check(pair.Sender.CancelOutgoing(pair.Target.Id, record.Packet, "已送达", true), "后台会话取消失败");
@@ -378,9 +329,17 @@ namespace FeiqLight.Tests
                 string repeated=String.Concat(Enumerable.Repeat("聊天记录 中文 English 😀\n",100));
                 store.Append(new ChatRecord{PeerId=first.Id,Packet=101,Time=DateTime.Now,Text=repeated,Sender="甲",State="已收到"});store.Append(new ChatRecord{PeerId=second.Id,Packet=202,Time=DateTime.Now,Text="另一会话",Sender="乙",State="已收到"});store.SaveDraft(first.Id,"未发送草稿");
                 string draftId=Guid.NewGuid().ToString("N");store.SavePreparationDraft(first.Id,draftId,new ChatRecord{PeerId=first.Id,Text="待发配文",LocalFiles=new[]{Path.Combine(root,"source.bin")}});
-                string original=store.HistoryRoot;store.BeforeHistorySwitch=path=>{throw new IOException("注入切换失败");};bool rejectedMigration=false;try{store.MigrateHistory(Path.Combine(root,"history-failed"));}catch(IOException){rejectedMigration=true;}
-                Check(rejectedMigration&&store.HistoryRoot==original&&new LocalStore(store.Root).History(first.Id,10).Count==1,"失败迁移改了生效目录或损失记录");store.BeforeHistorySwitch=null;
-                string next=store.MigrateHistory(Path.Combine(root,"history-moved"));store.Append(new ChatRecord{PeerId=first.Id,Packet=102,Time=DateTime.Now,Text="迁移后新记录",State="已收到"});
+                string original = store.HistoryRoot;
+                store.BeforeHistorySwitch = path => { throw new IOException("注入切换失败"); };
+                bool rejectedMigration = false;
+                try { store.MigrateHistory(Path.Combine(root, "f")); }
+                catch (IOException error) { rejectedMigration = error.Message == "注入切换失败"; }
+                Check(rejectedMigration && store.HistoryRoot == original
+                    && new LocalStore(store.Root).History(first.Id, 10).Count == 1, "失败迁移改了生效目录或损失记录");
+                store.BeforeHistorySwitch = null;
+                string next = store.MigrateHistory(Path.Combine(root, "m"));
+                store.Append(new ChatRecord { PeerId = first.Id, Packet = 102,
+                    Time = DateTime.Now, Text = "迁移后新记录", State = "已收到" });
                 var reopened=new LocalStore(store.Root);Check(reopened.HistoryRoot==next&&reopened.History(first.Id,10).Count==2&&reopened.LoadDraft(first.Id)=="未发送草稿"&&Directory.GetFiles(original,"history-*.jsonl").Length==2,"迁移丢失新记录、草稿或原副本");
                 Check(reopened.LoadPreparationDrafts(first.Id)[draftId].Text=="待发配文","迁移丢失未发送附件配文");reopened.SavePreparationDraft(first.Id,draftId,null);Check(reopened.LoadPreparationDrafts(first.Id).Count==0,"提交未清理准备草稿");
                 HistoryBackup.Bundle bundle=store.ExportHistory(new[]{first,second});byte[] encoded=HistoryBackup.Encode(bundle);Check(encoded.Length<Encoding.UTF8.GetByteCount(repeated)&&!Encoding.UTF8.GetString(encoded).Contains("English"),"备份未压缩或泄露正文");
@@ -569,10 +528,14 @@ namespace FeiqLight.Tests
                             timer.Tick += delegate { ConfirmDialog dialog = Application.OpenForms.OfType<ConfirmDialog>().FirstOrDefault(); if (dialog != null && !confirmed) { confirmed = true; Button(dialog, "取消发送").PerformClick(); } };
                             timer.Start(); cancel.PerformClick(); history.ContextMenuStrip.Close();
                         }
-                        Check(confirmed && record.State == "已取消发送", "未经过确认或取消未即时更新状态");
+                        Check(confirmed, "未经过确认");
+                        Pump(() => record.State == "已取消发送", "异步取消提交后没有更新状态");
                         Pump(() => store.History(peer.Id, 10).Single().State == "已取消发送", "取消状态未持久化");
                         Check(!sender.CanCancelOutgoing(peer.Id, record.Packet), "取消后仍在待重试队列");
-                        Task lateFailure = Task.Run(() => typeof(LanService).GetMethod("Complete", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(sender, new object[] { record, "发送失败，未确认送达" }));
+                        MethodInfo complete = typeof(LanService).GetMethod("Complete",
+                            BindingFlags.Instance | BindingFlags.NonPublic);
+                        Task lateFailure = Task.Run(() => complete.Invoke(sender,
+                            new object[] { record, "发送失败，未确认送达", SendRetry.Retryable }));
                         Await(lateFailure); Check(record.State == "已取消发送", "晚到失败改写了取消终态");
                         byte[] ack = Protocol.Encode(1, peer.Login, peer.Host, Protocol.ReceiveMessage, record.Packet.ToString(), null);
                         offline.Send(ack, ack.Length, new IPEndPoint(IPAddress.Loopback, sender.Port));
@@ -666,8 +629,7 @@ namespace FeiqLight.Tests
                     Check(record.State=="已取消发送","取消后消息状态未变为已取消发送："+record.State);
                     Check(!sender.CanCancelOutgoing(target.Id,record.Packet),"取消后仍显示可取消");
                     Check(File.Exists(source),"取消发送误删本机原文件");
-                    string offersJson=File.ReadAllText(Path.Combine(senderSec,"transfer-offers.json"),Encoding.UTF8);
-                    Check(!offersJson.Contains("\"Packet\":"+record.Packet),"持久化 transfer-offers.json 未撤销报价");
+                    CheckWithdrawnOffers(senderSec, record.Packet);
                     int receivedCount=0;
                     using(LanService receiver=new LanService(receiverSettings,receiverPort,true,"cancel-receiver")) {
                         receiver.ConfigureSecurity(receiverSec,(name,code)=>true);
@@ -738,8 +700,7 @@ namespace FeiqLight.Tests
                     rOff2.State="未确认送达，请检查网络后重发";
                     Check(DeleteWithConfirm(main,target,new[]{rOff2}),"离线未确认送达带文件消息未能直接删除");
                     Check(!sender.CanCancelOutgoing(target.Id,rOff2.Packet),"删除未确认送达消息后报价未撤销");
-                    string offersJson=File.ReadAllText(Path.Combine(senderSec,"transfer-offers.json"),Encoding.UTF8);
-                    Check(!offersJson.Contains("\"Packet\":"+rOff1.Packet)&&!offersJson.Contains("\"Packet\":"+rOff2.Packet),"直接删除离线消息后 transfer-offers.json 仍残留报价");
+                    CheckWithdrawnOffers(senderSec, rOff1.Packet, rOff2.Packet);
                     int offlineReceived=0;
                     using(LanService receiver=new LanService(receiverSettings,receiverPort,true,"del-receiver")) {
                         receiver.ConfigureSecurity(receiverSec,(name,code)=>true);
