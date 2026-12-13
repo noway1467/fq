@@ -5,6 +5,12 @@ public enum ReceiveRetry {
     STOPPED(0), INVITATION(1), INTERRUPTED(2), ACTIVE(3);
 
     public final int code;
+    public static final int MAX_ATTEMPTS = 4;
+    public static int delayMillis(int attempt) {
+        if (attempt == 1) return 2000;
+        if (attempt == 2) return 5000;
+        return 15000;
+    }
     ReceiveRetry(int code) { this.code = code; }
 
     public boolean eligible(boolean automatic) { return this == INTERRUPTED || automatic && this == INVITATION; }

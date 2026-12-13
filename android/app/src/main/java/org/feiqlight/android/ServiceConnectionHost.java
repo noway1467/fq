@@ -425,6 +425,7 @@ final class ServiceConnectionHost {
     }
 
     void disconnect() {
+        service.autoRetry.onNetworkReset();
         service.transfers.dismissOutcome();
         service.screenshotSync.suspend();
         service.shizukuClipboard.suspend();

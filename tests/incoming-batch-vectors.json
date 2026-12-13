@@ -1,5 +1,18 @@
 {
   "version": 1,
+  "history": {
+    "export": "导出聊天记录",
+    "protectedExport": "口令加密导出",
+    "import": "导入聊天记录",
+    "merge": "导入会合并新记录，保留本机记录和删除标记。附件文件需另行保存。",
+    "password": "口令需为 8～128 位，不能全为空白。遗忘后无法恢复。",
+    "invalid": "口令错误或备份损坏，原记录未更改"
+  },
+  "recovery": {
+    "maxAttempts": 4,
+    "delaysMs": [2000, 5000, 15000],
+    "limits": [[-1,0,3], [0,0,3], [1,1,1], [6,6,6], [7,7,3], [1048576,1048576,3], [1048577,0,3]]
+  },
   "retryPolicies": [
     { "kind":"receive", "code":1, "label":"新文件", "enabled":false, "expected":false },
     { "kind":"receive", "code":1, "label":"新文件", "enabled":true, "expected":true },

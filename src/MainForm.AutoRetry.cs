@@ -12,7 +12,7 @@ namespace FeiqLight
         {
             internal string Token;
             internal int Count;
-            internal DateTime Next;
+            internal long Next;
         }
 
         private long networkRecoveryEpoch;
@@ -28,6 +28,7 @@ namespace FeiqLight
         private bool autoRetryAgain;
         private readonly SemaphoreSlim retryPreparationSlots = new SemaphoreSlim(2, 2);
         private readonly System.Windows.Forms.Timer autoRetryTimer = new System.Windows.Forms.Timer { Interval = 2000 };
+        private long retryDeadline;
         private readonly Dictionary<string, ChatRecord> retrySnapshots = new Dictionary<string, ChatRecord>();
 
         internal void RestoreCompletedOutgoingHistory()
@@ -81,9 +82,10 @@ namespace FeiqLight
         {
             AutoRetryAttempt previous;
             if (!tried.TryGetValue(key, out previous) || previous.Token != token) return true;
-            if (previous.Count >= 4) return false;
-            if (DateTime.UtcNow >= previous.Next) return true;
-            ScheduleAutoRetry();
+            if (previous.Count >= ReceiveRetryPolicy.MaxAttempts) return false;
+            long remaining = previous.Next - RetryMilliseconds();
+            if (remaining <= 0) return true;
+            ScheduleRetryAfter((int)remaining);
             return false;
         }
 
@@ -101,17 +103,28 @@ namespace FeiqLight
                 previous = new AutoRetryAttempt { Token = token };
             }
             previous.Count++;
-            previous.Next = DateTime.UtcNow.AddSeconds(previous.Count == 1 ? 2 : previous.Count == 2 ? 5 : 15);
+            previous.Next = RetryMilliseconds() + ReceiveRetryPolicy.DelayMilliseconds(previous.Count);
             tried[key] = previous;
         }
 
         internal void ScheduleAutoRetry()
         {
-            // 上线回调可能早于旧任务失败；收尾后再扫，真正启动前不消耗尝试次数。
-            if (!IsDisposed && !exiting && started && network.Settings.AutoRetryTransfers && !autoRetryTimer.Enabled)
-            {
-                autoRetryTimer.Start();
-            }
+            ScheduleRetryAfter(ReceiveRetryPolicy.DelayMilliseconds(1));
+        }
+
+        private static long RetryMilliseconds()
+        {
+            return (long)(System.Diagnostics.Stopwatch.GetTimestamp() * 1000.0 / System.Diagnostics.Stopwatch.Frequency);
+        }
+
+        private void ScheduleRetryAfter(int delay)
+        {
+            if (IsDisposed || exiting || !started || !network.Settings.AutoRetryTransfers) return;
+            long deadline = RetryMilliseconds() + delay;
+            if (autoRetryTimer.Enabled && retryDeadline <= deadline) return;
+            retryDeadline = deadline;
+            autoRetryTimer.Interval = Math.Max(1, delay);
+            autoRetryTimer.Start();
         }
 
         internal async void TriggerAutoRetry()
@@ -231,7 +244,7 @@ namespace FeiqLight
                 if (autoRetryAgain && !IsDisposed)
                 {
                     autoRetryAgain = false;
-                    TriggerAutoRetry();
+                    ScheduleAutoRetry();
                 }
             }
         }
@@ -303,7 +316,7 @@ namespace FeiqLight
                 if (autoRetriedSends.TryGetValue(peer.Id + "/" + record.Packet, out previous))
                 {
                     previous.Count = 0;
-                    previous.Next = DateTime.MinValue;
+                    previous.Next = 0;
                 }
                 ScheduleAutoRetry();
                 return true;

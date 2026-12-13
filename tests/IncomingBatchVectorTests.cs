@@ -53,6 +53,25 @@ namespace FeiqLight.Tests
             string raw = File.ReadAllText(LocateVectors(), new UTF8Encoding(false, true));
             var root = Map(Json.DeserializeObject(raw));
             ExpectEqual(1, IntValue(root, "version"), "向量版本");
+            var history = Map(root["history"]);
+            ExpectEqual(history["export"], HistoryBackup.ExportLabel, "导出");
+            ExpectEqual(history["protectedExport"], HistoryBackup.ProtectedLabel, "口令保护");
+            ExpectEqual(history["import"], HistoryBackup.ImportLabel, "恢复");
+            ExpectEqual(history["merge"], HistoryBackup.MergeHint, "合并范围");
+            ExpectEqual(history["password"], HistoryBackup.PasswordHint, "口令规则");
+            ExpectEqual(history["invalid"], HistoryBackup.InvalidBackup, "损坏提示");
+            var recovery = Map(root["recovery"]);
+            ExpectEqual(recovery["maxAttempts"], ReceiveRetryPolicy.MaxAttempts, "恢复上限");
+            int attempt = 0;
+            foreach (object delay in (object[])recovery["delaysMs"])
+                ExpectEqual(delay, ReceiveRetryPolicy.DelayMilliseconds(++attempt), "恢复间隔");
+            foreach (object[] limit in (object[])recovery["limits"])
+            {
+                var settings = new AppSettings { DownloadLimitKiB = (int)limit[0], ConcurrentReceiveLimit = (int)limit[0] };
+                var restored = Json.Deserialize<AppSettings>(Json.Serialize(settings));
+                ExpectEqual(limit[1], restored.DownloadLimitKiB, "下载限速");
+                ExpectEqual(limit[2], restored.ConcurrentReceiveLimit, "接收并发");
+            }
             foreach (object entry in (object[])root["retryPolicies"])
             {
                 var test = Map(entry);

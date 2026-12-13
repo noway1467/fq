@@ -25,6 +25,35 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=35)
 public class HistoryArchiveTest {
+    @Test public void backupAndRecoveryContractMatchesWindows() throws Exception {
+        java.nio.file.Path dir = new File("").getAbsoluteFile().toPath();
+        while (dir != null && !Files.isRegularFile(dir.resolve("tests/incoming-batch-vectors.json"))) {
+            dir = dir.getParent();
+        }
+        assertNotNull(dir);
+        byte[] raw = Files.readAllBytes(dir.resolve("tests/incoming-batch-vectors.json"));
+        JSONObject root = new JSONObject(new String(raw, java.nio.charset.StandardCharsets.UTF_8));
+        JSONObject history = root.getJSONObject("history");
+        assertEquals(history.getString("export"), HistoryStorageUi.EXPORT_LABEL);
+        assertEquals(history.getString("protectedExport"), HistoryStorageUi.PROTECTED_LABEL);
+        assertEquals(history.getString("import"), HistoryStorageUi.IMPORT_LABEL);
+        assertEquals(history.getString("merge"), HistoryStorageUi.MERGE_HINT);
+        assertEquals(history.getString("password"), HistoryCipher.PASSWORD_HINT);
+        assertEquals(history.getString("invalid"), HistoryCipher.INVALID_BACKUP);
+        JSONObject recovery = root.getJSONObject("recovery");
+        assertEquals(recovery.getInt("maxAttempts"), ReceiveRetry.MAX_ATTEMPTS);
+        JSONArray delays = recovery.getJSONArray("delaysMs");
+        for (int i = 0; i < delays.length(); i++) assertEquals(delays.getInt(i), ReceiveRetry.delayMillis(i + 1));
+        SharedPreferences prefs = RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0);
+        JSONArray limits = recovery.getJSONArray("limits");
+        for (int i = 0; i < limits.length(); i++) {
+            JSONArray limit = limits.getJSONArray(i);
+            prefs.edit().putInt("download_limit_kib", limit.getInt(0))
+                    .putInt("concurrent_receive_limit", limit.getInt(0)).commit();
+            assertEquals(limit.getInt(1), ServiceConnectionHost.downloadLimit(prefs));
+            assertEquals(limit.getInt(2), ChatService.concurrentReceiveLimit(prefs));
+        }
+    }
     @Test public void protectedArchiveRejectsWrongPasswordAndRollsBackFailedMerge() throws Exception {
         Context context = RuntimeEnvironment.getApplication();
         LanNode.Peer peer = peer("first");

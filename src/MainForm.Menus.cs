@@ -486,6 +486,8 @@ namespace FeiqLight
                 }
                 else if (previous.AutoRetryTransfers && !next.AutoRetryTransfers)
                 {
+                    autoRetryTimer.Stop();
+                    autoRetryAgain = false;
                     networkRecoveryEpoch++;
                     StopWaitingTexts(network.Peers.Select(p => p.Id).Concat(chats.Keys), ChatRecord.StoppedText);
                     foreach (ChatForm chat in chats.Values.ToArray()) chat.ResumeSendPreparations();

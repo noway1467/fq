@@ -12,6 +12,14 @@ namespace FeiqLight
 
     internal static class ReceiveRetryPolicy
     {
+        internal const int MaxAttempts = 4;
+        internal static int DelayMilliseconds(int attempt)
+        {
+            if (attempt == 1) return 2000;
+            if (attempt == 2) return 5000;
+            return 15000;
+        }
+
         internal static ReceiveRetry Legacy(string text)
         {
             text = text ?? "";

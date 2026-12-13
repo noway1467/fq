@@ -178,6 +178,8 @@ namespace FeiqLight
             if (current != null && !current.IsDisposed) current.NetworkReset();
             Ui(() =>
             {
+                autoRetryTimer.Stop();
+                autoRetryAgain = false;
                 networkRecoveryEpoch++;
                 lastOnlinePeers.Clear();
                 foreach (ChatForm chat in chats.Values.ToArray()) if (!chat.IsDisposed) chat.NetworkInterrupted();

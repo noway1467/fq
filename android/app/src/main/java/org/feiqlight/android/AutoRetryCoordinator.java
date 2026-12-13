@@ -21,11 +21,9 @@ final class AutoRetryCoordinator {
     private Set<String> lastOnlinePeers = new HashSet<>();
     private final AtomicBoolean autoRetryQueued = new AtomicBoolean();
     private final AtomicBoolean autoRetryAgain = new AtomicBoolean();
-    private final AtomicBoolean autoRetryDelayed = new AtomicBoolean();
-    private final Runnable delayedAutoRetry = () -> {
-        autoRetryDelayed.set(false);
-        scheduleAutoRetry();
-    };
+    private long deadline;
+    private Runnable delayedAutoRetry;
+    private boolean closed;
     private boolean autoRetryEnabled;
     private boolean automaticReceiveEnabled;
     private final Semaphore filePreparation = new Semaphore(1);
@@ -41,6 +39,7 @@ final class AutoRetryCoordinator {
 
     void onSettingsChanged(boolean enabled) {
         if (!enabled && autoRetryEnabled) {
+            cancelDelay();
             networkRecoveryEpoch.incrementAndGet();
             service.queue(() -> stopWaitingTexts(null, LanNode.Message.STOPPED_TEXT));
         }
@@ -62,6 +61,7 @@ final class AutoRetryCoordinator {
     }
 
     void onNetworkReset() {
+        cancelDelay();
         networkRecoveryEpoch.incrementAndGet();
     }
 
@@ -94,9 +94,10 @@ final class AutoRetryCoordinator {
         synchronized (tried) {
             AutoRetryAttempt previous = tried.get(key);
             if (previous == null || !token.equals(previous.token)) return true;
-            if (previous.count >= 4) return false;
-            if (SystemClock.elapsedRealtime() >= previous.next) return true;
-            retryAfterTask();
+            if (previous.count >= ReceiveRetry.MAX_ATTEMPTS) return false;
+            long remaining = previous.next - SystemClock.elapsedRealtime();
+            if (remaining <= 0) return true;
+            scheduleAfter(remaining);
             return false;
         }
     }
@@ -106,7 +107,7 @@ final class AutoRetryCoordinator {
             AutoRetryAttempt previous = tried.get(key);
             if (previous != null
                     && token.equals(previous.token)
-                    && (previous.count >= 4 || SystemClock.elapsedRealtime() < previous.next)) {
+                    && (previous.count >= ReceiveRetry.MAX_ATTEMPTS || SystemClock.elapsedRealtime() < previous.next)) {
                 return false;
             }
             if (previous == null && tried.size() >= 4096) {
@@ -116,8 +117,7 @@ final class AutoRetryCoordinator {
                 previous = new AutoRetryAttempt(token);
             }
             previous.count++;
-            long delay = previous.count == 1 ? 2000 : previous.count == 2 ? 5000 : 15000;
-            previous.next = SystemClock.elapsedRealtime() + delay;
+            previous.next = SystemClock.elapsedRealtime() + ReceiveRetry.delayMillis(previous.count);
             tried.put(key, previous);
             return true;
         }
@@ -125,11 +125,31 @@ final class AutoRetryCoordinator {
 
     void retryAfterTask() {
         // 恢复通知与失败落盘没有先后保证；任务释放资源后补扫，并合并密集通知。
-        if (!service.stopped
-                && service.storage.autoRetry()
-                && autoRetryDelayed.compareAndSet(false, true)) {
-            service.main.postDelayed(delayedAutoRetry, 2000);
-        }
+        scheduleAfter(ReceiveRetry.delayMillis(1));
+    }
+
+    private synchronized void scheduleAfter(long delay) {
+        if (closed || service.stopped || !service.storage.autoRetry()) return;
+        long next = SystemClock.elapsedRealtime() + delay;
+        if (delayedAutoRetry != null && deadline <= next) return;
+        if (delayedAutoRetry != null) service.main.removeCallbacks(delayedAutoRetry);
+        deadline = next;
+        delayedAutoRetry = new Runnable() {
+            @Override public void run() {
+                synchronized (AutoRetryCoordinator.this) {
+                    if (delayedAutoRetry != this) return;
+                    delayedAutoRetry = null;
+                }
+                scheduleAutoRetry();
+            }
+        };
+        if (!service.main.postDelayed(delayedAutoRetry, delay)) delayedAutoRetry = null;
+    }
+
+    private synchronized void cancelDelay() {
+        if (delayedAutoRetry != null) service.main.removeCallbacks(delayedAutoRetry);
+        delayedAutoRetry = null;
+        autoRetryAgain.set(false);
     }
 
     void scheduleAutoRetry() {
@@ -139,7 +159,7 @@ final class AutoRetryCoordinator {
             return;
         }
         long connection = service.connectionEpoch();
-        service.queue(() -> {
+        boolean accepted = service.queue(() -> {
             LanNode current = service.node;
             if (!service.currentConnection(connection)
                     || current == null
@@ -163,6 +183,7 @@ final class AutoRetryCoordinator {
                 autoRetryQueued.set(false);
             }
         });
+        if (!accepted) autoRetryQueued.set(false);
     }
 
     private void runAutoRetryScan(
@@ -411,7 +432,8 @@ final class AutoRetryCoordinator {
         }
     }
 
-    void close() {
-        service.main.removeCallbacks(delayedAutoRetry);
+    synchronized void close() {
+        closed = true;
+        cancelDelay();
     }
 }
