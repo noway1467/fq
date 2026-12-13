@@ -358,7 +358,36 @@ namespace FeiqLight.Tests
                         Check(window.SelectedSourceId == "", "按下尚未松开就切换了来源");
                         StripMouse(strip, "OnMouseMove", MouseButtons.Left, click.X + 1, click.Y); StripMouse(strip, "OnMouseUp", MouseButtons.Left, click.X + 1, click.Y);
                         Check(window.SelectedSourceId == first.Id && list.Items.Count == 1 && (strip.AccessibilityObject.GetSelected().State & AccessibleStates.Selected) != 0, "来源点按、单选状态或列表切换错误");
-                        using (Graphics graphics = list.CreateGraphics()) Check(TextRenderer.MeasureText(graphics, first.DisplayName, Theme.Small).Width > list.Width, "长联系人夹具不足以覆盖行内时间被挤掉的边界");
+                        using (Graphics graphics = list.CreateGraphics())
+                        {
+                            Check(
+                                TextRenderer.MeasureText(graphics, first.DisplayName, Theme.Small).Width > list.Width,
+                                "长联系人夹具不足以覆盖行内时间被挤掉的边界");
+                            float scale = graphics.DpiX / 96F;
+                            string sizeText = Field<string>(list.Items[0], "SizeText");
+                            string timeText = Field<string>(list.Items[0], "TimeText");
+                            var measureFlags = TextFormatFlags.NoPrefix |
+                                TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
+                            int sizeWidth = TextRenderer.MeasureText(
+                                graphics, sizeText, Theme.Section, Size.Empty, measureFlags).Width;
+                            int timeWidth = TextRenderer.MeasureText(
+                                graphics, timeText, Theme.Body, Size.Empty, measureFlags).Width;
+                            Rectangle rowRect = list.GetItemRectangle(0);
+                            TransferWindow.RowLayout layout = TransferWindow.LayoutRow(
+                                rowRect, scale, sizeWidth, timeWidth, timeText.Length > 0);
+                            Check(
+                                layout.SizeBounds.Width >= sizeWidth && layout.TimeBounds.Width >= timeWidth,
+                                "右侧大小或日期宽度不足被截断");
+                            Check(
+                                layout.SizeBounds.Right == rowRect.Right - (int)(20 * scale) &&
+                                layout.TimeBounds.Right == layout.SizeBounds.Right,
+                                "大小和日期未右对齐到行右侧空白区");
+                            Check(
+                                !layout.NameBounds.IntersectsWith(layout.SizeBounds) &&
+                                !layout.PeerBounds.IntersectsWith(layout.SizeBounds) &&
+                                !layout.StatusBounds.IntersectsWith(layout.TimeBounds),
+                                "左侧文字与右侧大小日期重叠");
+                        }
                         Check(Field<string>(list.Items[0], "MetaSuffix").EndsWith(TransferWindow.FormatTime(recordTime, DateTime.Now)), "行内时间尾部没有保留完整往年日期");
                         Field<TextBox>(window, "query").Text = "资料"; Field<TextBox>(window, "query").Focus(); Application.DoEvents();
                         var body = Field<BufferedLayoutTable>(window, "body");

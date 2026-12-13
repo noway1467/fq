@@ -141,6 +141,12 @@ namespace FeiqLight.Tests
                     Check(status.Text.Contains("20 / 21") && status.Text.Contains("请勿整批重发"), "部分成功的批次没有明确说明已提交的数量");
                     foreach (bool revoke in new[]{false,true})
                     {
+                        if (!target.Online)
+                        {
+                            // 上一轮 ResetNetwork 会清除在线状态，撤信回归需先让对端重新上线再拖入文件。
+                            sender.Probe(new IPEndPoint(IPAddress.Loopback, receiver.Port));
+                            Pump(() => target.Online, "切网后接收节点未重新上线");
+                        }
                         hashing.Reset(); resume.Reset(); waitingPath = first; main.OpenChat(target);
                         try
                         {
@@ -1602,6 +1608,25 @@ namespace FeiqLight.Tests
                 MessageLayout layout=new MessageLayout("xx ABCabc 😊\nabc",Theme.Body,45,"abc");Check(String.Join("",layout.Runs.Where(r=>r.Highlight).Select(r=>r.Text))=="ABCabcabc","换行或大小写高亮不完整");Check(new MessageLayout("😊😊",Theme.Body,100,"😊").Runs.All(r=>r.Highlight),"表情未高亮");
                 try {foreach(bool dark in new[]{false,true}) {Theme.Change(dark,"blue");using(HistoryDialog dialog=new HistoryDialog(store,peer)) {
                     dialog.Show();Application.DoEvents();TextBox input=Find<TextBox>(dialog,"搜索聊天记录");BubbleHistory body=Find<BubbleHistory>(dialog,"聊天记录");input.Text="关键词";body.Refresh();
+                    foreach (int width in new[] { dialog.ClientSize.Width, dialog.MinimumSize.Width })
+                    {
+                        dialog.ClientSize = new Size(width, dialog.ClientSize.Height);
+                        Application.DoEvents();
+                        Button[] tabs = new[] { "全部记录", "图片 / 视频", "文件", "链接" }
+                            .Select(name => Find<Button>(dialog, name))
+                            .ToArray();
+                        FlowLayoutPanel tabBar = (FlowLayoutPanel)tabs[0].Parent;
+                        bool tabsOk = tabs.All(tab =>
+                            tab.Visible &&
+                            tab.Width == tabs[0].Width &&
+                            tab.Height == tabs[0].Height &&
+                            tabBar.ClientRectangle.Contains(tab.Bounds));
+                        Check(tabsOk,
+                            "聊天记录分类按钮尺寸或边界异常：bar=" + tabBar.ClientRectangle +
+                            ", tabs=" + String.Join(",", tabs.Select(tab => tab.Bounds.ToString())));
+                        int trailing = tabBar.ClientSize.Width - tabs[tabs.Length - 1].Right;
+                        Check(trailing <= 1, "聊天记录分类按钮右侧留有多余空白：剩余=" + trailing);
+                    }
                     Check(body.HighlightText=="关键词"&&Find<Label>(dialog,"聊天记录搜索结果").Text.Contains("2 条"),"搜索数量或高亮未绑定");Check(dialog.Padding.Left>=6&&dialog.Text.Contains(peer.DisplayName)&&(bool)typeof(ModernWindow).GetField("secondaryWindow",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(dialog),"记录窗口缺少缩放区域或独立边框");
                     Render(dialog,"preview-history-highlight-"+(dark?"dark":"light"));input.Text="摘要尾部";body.Refresh();Check(body.Text.Contains("摘要尾部"),"摘要外结果消失");
                     var layouts=(List<MessageLayout>)typeof(BubbleHistory).GetField("textLayouts",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(body);Check(layouts.Single().Runs.Any(r=>r.Highlight),"摘要外命中未展示高亮");input.Text="不存在";Check(Find<Label>(dialog,"聊天记录搜索结果").Text.Contains("0 条"),"空结果未提示");dialog.Close();

@@ -18,6 +18,8 @@ namespace FeiqLight
             internal string Peer;
             internal string Meta;
             internal string MetaSuffix;
+            internal string SizeText;
+            internal string TimeText;
             internal string Fingerprint;
             internal bool LocalMissing;
             internal string Key { get { return Record.PeerId + "/" + Record.Packet + "/" + Record.Outgoing + "/" + File.Id; } }
@@ -234,10 +236,16 @@ namespace FeiqLight
             // 文件状态会在原对象上变化，因此缓存字符串快照，而不是对比共享对象的当前字段。
             foreach (Item row in rows)
             {
-                string time=FormatTime(row.Record.Time,now);
-                row.MetaSuffix=" · "+Theme.SizeText(row.File.Size)+(time.Length>0?" · "+time:"");
-                row.Meta=(row.Record.Outgoing?"发送给 ":"来自 ")+row.Peer+row.MetaSuffix;
-                row.Fingerprint = String.Join("\0", new[] { row.Key, row.File.Name, row.File.Size.ToString(), row.Peer, row.Meta, row.LocalMissing ? "1" : "0", row.State, row.StatusText, row.File.LocalPath, row.File.Error });
+                string sizeText = Theme.SizeText(row.File.Size);
+                string time = FormatTime(row.Record.Time, now);
+                row.SizeText = sizeText;
+                row.TimeText = time;
+                row.MetaSuffix = " · " + sizeText + (time.Length > 0 ? " · " + time : "");
+                row.Meta = (row.Record.Outgoing ? "发送给 " : "来自 ") + row.Peer + row.MetaSuffix;
+                row.Fingerprint = String.Join("\0", new[] {
+                    row.Key, row.File.Name, row.File.Size.ToString(), row.Peer, row.Meta,
+                    row.LocalMissing ? "1" : "0", row.State, row.StatusText, row.File.LocalPath, row.File.Error
+                });
             }
             string next=String.Join("|",rows.Select(i=>i.Key));
             if(signature!=next) {
@@ -249,7 +257,15 @@ namespace FeiqLight
             {
                 Item item = (Item)list.Items[i];
                 if (item.Fingerprint == rows[i].Fingerprint) continue;
-                item.Record = rows[i].Record; item.File = rows[i].File; item.LocalMissing = rows[i].LocalMissing; item.Peer = rows[i].Peer; item.Meta = rows[i].Meta; item.MetaSuffix = rows[i].MetaSuffix; item.Fingerprint = rows[i].Fingerprint;
+                item.Record = rows[i].Record;
+                item.File = rows[i].File;
+                item.LocalMissing = rows[i].LocalMissing;
+                item.Peer = rows[i].Peer;
+                item.Meta = rows[i].Meta;
+                item.MetaSuffix = rows[i].MetaSuffix;
+                item.SizeText = rows[i].SizeText;
+                item.TimeText = rows[i].TimeText;
+                item.Fingerprint = rows[i].Fingerprint;
                 list.Invalidate(list.GetItemRectangle(i));
             }
             if(list.Items.Count>0&&list.SelectedIndex<0)list.SelectedIndex=0;
@@ -263,49 +279,156 @@ namespace FeiqLight
             timer.Enabled = Visible && WindowState != FormWindowState.Minimized && rows.Any(row => row.Active);
             UpdateActions();
         }
-        private void DrawItem(object sender,DrawItemEventArgs e)
+        internal struct RowLayout
         {
-            if(e.Index<0||e.Index>=list.Items.Count)return;Item item=(Item)list.Items[e.Index];Graphics g=e.Graphics;float s=g.DpiX/96F;
-            bool selected=(e.State&DrawItemState.Selected)!=0;
+            internal int Left;
+            internal int FullWidth;
+            internal Rectangle NameBounds;
+            internal Rectangle PeerBounds;
+            internal Rectangle StatusBounds;
+            internal Rectangle SizeBounds;
+            internal Rectangle TimeBounds;
+        }
+        internal static RowLayout LayoutRow(
+            Rectangle bounds,
+            float scale,
+            int sizeWidth,
+            int timeWidth,
+            bool hasTime)
+        {
+            int x = bounds.Left + (int)(12 * scale);
+            int y = bounds.Top + (int)(12 * scale);
+            int icon = (int)(42 * scale);
+            int left = x + icon + (int)(14 * scale);
+            int fullWidth = Math.Max(0, bounds.Right - left - (int)(20 * scale));
+            int rawMetaWidth = Math.Max(Math.Max(0, sizeWidth), hasTime ? Math.Max(0, timeWidth) : 0);
+            int metaGap = rawMetaWidth > 0 ? (int)(16 * scale) : 0;
+            int minLeft = Math.Min(fullWidth / 2, (int)(140 * scale));
+            int maxMetaWidth = Math.Max(0, fullWidth - minLeft - metaGap);
+            int metaWidth = Math.Min(rawMetaWidth, maxMetaWidth);
+            int textWidth = metaWidth > 0 ? Math.Max(0, fullWidth - metaWidth - metaGap) : fullWidth;
+            int metaLeft = left + fullWidth - metaWidth;
+            int sizeTop = y + (int)((hasTime ? 10 : 22) * scale);
+            return new RowLayout
+            {
+                Left = left,
+                FullWidth = fullWidth,
+                NameBounds = new Rectangle(left, y, textWidth, (int)(24 * scale)),
+                PeerBounds = new Rectangle(left, y + (int)(26 * scale), textWidth, (int)(20 * scale)),
+                StatusBounds = new Rectangle(left, y + (int)(48 * scale), textWidth, (int)(20 * scale)),
+                SizeBounds = metaWidth > 0
+                    ? new Rectangle(metaLeft, sizeTop, metaWidth, (int)(24 * scale))
+                    : Rectangle.Empty,
+                TimeBounds = metaWidth > 0 && hasTime
+                    ? new Rectangle(metaLeft, y + (int)(36 * scale), metaWidth, (int)(22 * scale))
+                    : Rectangle.Empty
+            };
+        }
+        private void DrawItem(object sender, DrawItemEventArgs e)
+        {
+            if (e.Index < 0 || e.Index >= list.Items.Count) return;
+            Item item = (Item)list.Items[e.Index];
+            Graphics g = e.Graphics;
+            float s = g.DpiX / 96F;
+            bool selected = (e.State & DrawItemState.Selected) != 0;
             // 必须先在默认无抗锯齿模式下填满整行背景，否则 GDI+ 抗锯齿会将边缘 1px 与未擦除的黑色底色混合成灰黑边框。
             g.SmoothingMode = SmoothingMode.Default;
-            using(var clear=new SolidBrush(Theme.Surface))g.FillRectangle(clear,e.Bounds);
+            using (var clear = new SolidBrush(Theme.Surface)) g.FillRectangle(clear, e.Bounds);
             g.SmoothingMode = SmoothingMode.AntiAlias;
-            if(selected)
+            if (selected)
             {
-                RectangleF card=new RectangleF(e.Bounds.Left+2F*s,e.Bounds.Top+2F*s,Math.Max(4F,e.Bounds.Width-12F*s),Math.Max(4F,e.Bounds.Height-4F*s));
-                using(var path=Theme.RoundedF(card,10F*s))using(var brush=new SolidBrush(Theme.Sky))g.FillPath(brush,path);
+                RectangleF card = new RectangleF(
+                    e.Bounds.Left + 2F * s,
+                    e.Bounds.Top + 2F * s,
+                    Math.Max(4F, e.Bounds.Width - 12F * s),
+                    Math.Max(4F, e.Bounds.Height - 4F * s));
+                using (var path = Theme.RoundedF(card, 10F * s))
+                using (var brush = new SolidBrush(Theme.Sky)) g.FillPath(brush, path);
             }
-            int x=e.Bounds.Left+(int)(12*s),y=e.Bounds.Top+(int)(12*s),icon=(int)(42*s),left=x+icon+(int)(14*s),width=e.Bounds.Right-left-(int)(20*s);
-            bool dimmed=item.Ended&&!item.Complete;
-            Theme.DrawFileBadge(g,new Rectangle(x,e.Bounds.Top+(e.Bounds.Height-icon)/2-(item.Ended?0:(int)(3*s)),icon,icon),item.File.Name,dimmed,item.Active,item.DisplayPercent);
-            var flags=TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine|TextFormatFlags.EndEllipsis|TextFormatFlags.VerticalCenter;
-            TextRenderer.DrawText(g,item.File.Name,Theme.Strong,new Rectangle(left,y,width,(int)(24*s)),selected?Theme.OnPrimaryContainer:Theme.Ink,flags);
-            // 给大小和时间保留完整尾部，超长联系人名称单独省略，避免日期随整行省略消失。
-            string metaPrefix=(item.Record.Outgoing?"发送给 ":"来自 ")+item.Peer;
-            var metaFlags=flags|TextFormatFlags.NoPadding;
-            var measureFlags=TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine|TextFormatFlags.NoPadding;
-            int metaLeft=left+(int)(2*s),metaWidth=Math.Max(0,width-(int)(2*s));
-            int suffixWidth=Math.Min(metaWidth,TextRenderer.MeasureText(g,item.MetaSuffix,Theme.Small,Size.Empty,measureFlags).Width);
-            int prefixWidth=Math.Min(Math.Max(0,metaWidth-suffixWidth),TextRenderer.MeasureText(g,metaPrefix,Theme.Small,Size.Empty,measureFlags).Width);
-            if(prefixWidth>0)TextRenderer.DrawText(g,metaPrefix,Theme.Small,new Rectangle(metaLeft,y+(int)(26*s),prefixWidth,(int)(20*s)),Theme.Muted,metaFlags);
-            TextRenderer.DrawText(g,item.MetaSuffix,Theme.Small,new Rectangle(metaLeft+prefixWidth,y+(int)(26*s),suffixWidth,(int)(20*s)),Theme.Muted,measureFlags|TextFormatFlags.VerticalCenter);
-            Color statusColor=item.Complete?Theme.Online:item.Active?Theme.Blue:item.State.Contains("失败")||item.State.Contains("拒绝")||item.State.Contains("取消")||item.State.Contains("删除")||item.State.Contains("不可用")?Theme.Danger:Theme.Muted;
-            TextRenderer.DrawText(g,item.StatusText,Theme.Small,new Rectangle(left,y+(int)(48*s),width,(int)(20*s)),statusColor,flags);
-            if(!item.Ended) {
-                float barH=Math.Max(3F,4F*s);
-                RectangleF bar=new RectangleF(left,e.Bounds.Bottom-barH-8F*s,Math.Max(4F,width),barH);
-                using(var track=Theme.RoundedF(bar,barH/2F))using(var brush=new SolidBrush(Theme.Line))g.FillPath(brush,track);
-                float fillW=(float)(bar.Width*item.DisplayPercent/100.0);
-                if(fillW>=1F){
-                    RectangleF doneBar=new RectangleF(bar.X,bar.Y,Math.Max(barH,fillW),barH);
-                    using(var done=Theme.RoundedF(doneBar,barH/2F))using(var brush=new SolidBrush(Theme.Blue))g.FillPath(brush,done);
+            int x = e.Bounds.Left + (int)(12 * s);
+            int icon = (int)(42 * s);
+            bool dimmed = item.Ended && !item.Complete;
+            Theme.DrawFileBadge(
+                g,
+                new Rectangle(x, e.Bounds.Top + (e.Bounds.Height - icon) / 2 - (item.Ended ? 0 : (int)(3 * s)), icon, icon),
+                item.File.Name,
+                dimmed,
+                item.Active,
+                item.DisplayPercent);
+            string sizeText = item.SizeText ?? Theme.SizeText(item.File.Size);
+            string timeText = item.TimeText ?? "";
+            bool hasTime = timeText.Length > 0;
+            var measureFlags = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding;
+            int sizeWidth = TextRenderer.MeasureText(g, sizeText, Theme.Section, Size.Empty, measureFlags).Width;
+            int timeWidth = hasTime
+                ? TextRenderer.MeasureText(g, timeText, Theme.Body, Size.Empty, measureFlags).Width
+                : 0;
+            RowLayout row = LayoutRow(e.Bounds, s, sizeWidth, timeWidth, hasTime);
+            var flags = TextFormatFlags.NoPrefix
+                | TextFormatFlags.SingleLine
+                | TextFormatFlags.EndEllipsis
+                | TextFormatFlags.VerticalCenter;
+            if (row.NameBounds.Width > 0)
+            {
+                TextRenderer.DrawText(
+                    g,
+                    item.File.Name,
+                    Theme.Strong,
+                    row.NameBounds,
+                    selected ? Theme.OnPrimaryContainer : Theme.Ink,
+                    flags);
+                string metaPrefix = (item.Record.Outgoing ? "发送给 " : "来自 ") + item.Peer;
+                TextRenderer.DrawText(g, metaPrefix, Theme.Small, row.PeerBounds, Theme.Muted, flags);
+                Color statusColor = item.Complete
+                    ? Theme.Online
+                    : item.Active
+                        ? Theme.Blue
+                        : item.State.Contains("失败")
+                            || item.State.Contains("拒绝")
+                            || item.State.Contains("取消")
+                            || item.State.Contains("删除")
+                            || item.State.Contains("不可用")
+                            ? Theme.Danger
+                            : Theme.Muted;
+                TextRenderer.DrawText(g, item.StatusText, Theme.Small, row.StatusBounds, statusColor, flags);
+            }
+            // 大小与日期固定排在右侧空白区并放大字号，避免被超长文件名或联系人名称挤占。
+            var rightFlags = flags | TextFormatFlags.Right | TextFormatFlags.NoPadding;
+            if (row.SizeBounds.Width > 0)
+            {
+                TextRenderer.DrawText(
+                    g,
+                    sizeText,
+                    Theme.Section,
+                    row.SizeBounds,
+                    selected ? Theme.OnPrimaryContainer : Theme.Ink,
+                    rightFlags);
+            }
+            if (row.TimeBounds.Width > 0)
+            {
+                TextRenderer.DrawText(g, timeText, Theme.Body, row.TimeBounds, Theme.Muted, rightFlags);
+            }
+            if (!item.Ended && row.FullWidth > 0)
+            {
+                float barH = Math.Max(3F, 4F * s);
+                RectangleF bar = new RectangleF(row.Left, e.Bounds.Bottom - barH - 8F * s, Math.Max(4F, row.FullWidth), barH);
+                using (var track = Theme.RoundedF(bar, barH / 2F))
+                using (var brush = new SolidBrush(Theme.Line)) g.FillPath(brush, track);
+                float fillW = (float)(bar.Width * item.DisplayPercent / 100.0);
+                if (fillW >= 1F)
+                {
+                    RectangleF doneBar = new RectangleF(bar.X, bar.Y, Math.Max(barH, fillW), barH);
+                    using (var done = Theme.RoundedF(doneBar, barH / 2F))
+                    using (var brush = new SolidBrush(Theme.Blue)) g.FillPath(brush, done);
                 }
             }
-            if(!selected&&e.Index<list.Items.Count-1)
+            if (!selected && e.Index < list.Items.Count - 1)
             {
                 g.SmoothingMode = SmoothingMode.Default;
-                using(var sep=new Pen(Theme.Line))g.DrawLine(sep,left,e.Bounds.Bottom-1,e.Bounds.Right-(int)(18*s),e.Bounds.Bottom-1);
+                using (var sep = new Pen(Theme.Line))
+                {
+                    g.DrawLine(sep, row.Left, e.Bounds.Bottom - 1, e.Bounds.Right - (int)(18 * s), e.Bounds.Bottom - 1);
+                }
             }
         }
         private void UpdateActions()

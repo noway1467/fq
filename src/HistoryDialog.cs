@@ -67,7 +67,7 @@ namespace FeiqLight
                 Padding = Padding.Empty
             };
             searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 270));
+            searchRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 204));
             searchRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             top.Controls.Add(searchRow);
             searchRow.BringToFront();
@@ -123,7 +123,7 @@ namespace FeiqLight
             var categoryTabs = new FlowLayoutPanel
             {
                 Dock = DockStyle.Fill,
-                Padding = new Padding(12, 2, 0, 2),
+                Padding = new Padding(12, 1, 0, 1),
                 Margin = Padding.Empty,
                 BackColor = Theme.Surface,
                 WrapContents = false
@@ -173,19 +173,57 @@ namespace FeiqLight
                     page = 0;
                     render();
                 }, false);
-                tab.Margin = new Padding(0, 0, 4, 0);
+                tab.Size = new Size(42, 42);
+                tab.Margin = new Padding(0, 0, index < names.Length - 1 ? 8 : 0, 0);
                 tips.SetToolTip(tab, names[index]);
                 categoryTabs.Controls.Add(tab);
             }
             EventHandler fitSearch = delegate
             {
-                int buttonsWidth = categoryTabs.Padding.Horizontal +
-                    categoryTabs.Controls.Cast<Control>().Sum(button => button.Width + button.Margin.Horizontal);
-                float width = Math.Max(buttonsWidth, searchRow.ClientSize.Width * .3F);
-                if (Math.Abs(searchRow.ColumnStyles[1].Width - width) > .5F)
+                float scale = DeviceDpi / 96F;
+                if (searchRow.IsHandleCreated)
                 {
-                    searchRow.ColumnStyles[1].Width = width;
+                    using (Graphics graphics = searchRow.CreateGraphics()) scale = graphics.DpiX / 96F;
                 }
+                int rowHeight = searchRow.ClientSize.Height;
+                int desiredSide = (int)Math.Round(42 * scale);
+                int maxSide = rowHeight > 2 ? rowHeight - 2 : Math.Max(1, rowHeight);
+                int buttonSide = rowHeight > 0 ? Math.Min(desiredSide, maxSide) : desiredSide;
+                int topPad = rowHeight > buttonSide ? (rowHeight - buttonSide) / 2 : 0;
+                int bottomPad = rowHeight > buttonSide ? Math.Max(0, rowHeight - buttonSide - topPad) : 0;
+                int leadingGap = Math.Max(10, (int)Math.Round(buttonSide * 12F / 42F));
+                int buttonGap = Math.Max(6, (int)Math.Round(buttonSide * 8F / 42F));
+                var expectedPadding = new Padding(leadingGap, topPad, 0, bottomPad);
+                bool changed = false;
+                if (categoryTabs.Padding != expectedPadding)
+                {
+                    categoryTabs.Padding = expectedPadding;
+                    changed = true;
+                }
+                int count = categoryTabs.Controls.Count;
+                for (int i = 0; i < count; i++)
+                {
+                    Control tab = categoryTabs.Controls[i];
+                    if (tab.Width != buttonSide || tab.Height != buttonSide)
+                    {
+                        tab.Size = new Size(buttonSide, buttonSide);
+                        changed = true;
+                    }
+                    var margin = new Padding(0, 0, i < count - 1 ? buttonGap : 0, 0);
+                    if (tab.Margin != margin)
+                    {
+                        tab.Margin = margin;
+                        changed = true;
+                    }
+                }
+                // 右列精确贴合分类按钮总宽，消除最右侧多余留白并让搜索框占满剩余空间。
+                int buttonsWidth = leadingGap + count * buttonSide + Math.Max(0, count - 1) * buttonGap;
+                if (Math.Abs(searchRow.ColumnStyles[1].Width - buttonsWidth) > .5F)
+                {
+                    searchRow.ColumnStyles[1].Width = buttonsWidth;
+                    searchRow.PerformLayout();
+                }
+                if (changed) categoryTabs.PerformLayout();
             };
             searchRow.SizeChanged += fitSearch;
             Shown += fitSearch;
