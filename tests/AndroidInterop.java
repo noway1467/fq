@@ -18,6 +18,19 @@ public final class AndroidInterop {
         String historyText=new String(history,java.nio.charset.StandardCharsets.UTF_8);
         if(!historyText.contains("跨端压缩加密")||!historyText.contains("English"))throw new AssertionError("Windows→Android 加密历史不兼容");
         Files.write(root.resolve("android-history.fqh"),HistoryCipher.encode(history));
+        String password = "跨端恢复🔑 test 42";
+        byte[] locked = Files.readAllBytes(root.resolve("windows-protected.fqh"));
+        if (!Arrays.equals(history, HistoryCipher.decode(locked, password))) throw new AssertionError("口令备份正文不一致");
+        Files.write(root.resolve("android-protected.fqh"), HistoryCipher.encode(history, password));
+        locked[48] ^= 1;
+        for (byte[] invalid : new byte[][]{locked, Arrays.copyOf(locked, locked.length - 1)}) {
+            try {
+                HistoryCipher.decode(invalid, password);
+                throw new AssertionError("损坏或截断的口令备份通过了校验");
+            } catch (IOException expected) {
+                if (expected.getMessage() == null) throw expected;
+            }
+        }
         BlockingQueue<LanNode.Message> incoming=new LinkedBlockingQueue<>(), updates=new LinkedBlockingQueue<>();
         java.util.concurrent.atomic.AtomicBoolean outgoingRate=new java.util.concurrent.atomic.AtomicBoolean(),incomingRate=new java.util.concurrent.atomic.AtomicBoolean();
         LanNode.Listener listener=new LanNode.Listener() {

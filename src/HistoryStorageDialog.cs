@@ -59,6 +59,47 @@ namespace FeiqLight
     }
     internal sealed class HistoryStorageDialog : ModernWindow
     {
+        private string AskPassword(bool creating)
+        {
+            using (var dialog = new ModernWindow())
+            {
+                dialog.Text = creating ? "设置备份口令" : "输入备份口令";
+                dialog.StartPosition = FormStartPosition.CenterParent;
+                dialog.MinimumSize = Size.Empty;
+                dialog.ResizeWindow = false;
+                dialog.ClientSize = new Size(480, creating ? 292 : 240);
+                var fields = new FlowLayoutPanel {
+                    Dock = DockStyle.Fill, Padding = new Padding(24, 12, 24, 0), BackColor = Theme.Surface
+                };
+                var hint = Theme.Label(HistoryBackup.PasswordHint, Theme.Small, Theme.Muted);
+                hint.AutoSize = false;
+                hint.Size = new Size(420, 36);
+                fields.Controls.Add(hint);
+                Func<string, TextBox> field = label => new TextBox {
+                    AccessibleName = label, UseSystemPasswordChar = true, Font = Theme.Body,
+                    BackColor = Theme.SurfaceContainerLow, ForeColor = Theme.Ink, Width = 414,
+                    Margin = new Padding(3, 6, 3, 10)
+                };
+                TextBox password = field("备份口令"), confirm = field("再次输入口令");
+                fields.Controls.Add(password);
+                if (creating) fields.Controls.Add(confirm);
+                else confirm.Dispose();
+                dialog.Surface.Controls.Add(fields);
+                Button ok = Theme.Button(creating ? "加密导出" : "校验备份", delegate {
+                    if (!HistoryBackup.ValidPassword(password.Text)) hint.Text = HistoryBackup.PasswordHint;
+                    else if (creating && password.Text != confirm.Text) hint.Text = "两次口令不一致，请重新输入。";
+                    else dialog.DialogResult = DialogResult.OK;
+                    hint.ForeColor = Theme.Blue;
+                }, true);
+                Button cancel = Theme.Button("取消", delegate { dialog.DialogResult = DialogResult.Cancel; }, false);
+                DialogLayout.Actions(dialog, ok, cancel);
+                fields.BringToFront();
+                dialog.AcceptButton = ok;
+                dialog.CancelButton = cancel;
+                return dialog.ShowDialog(this) == DialogResult.OK ? password.Text : null;
+            }
+        }
+
         private bool busy;
         internal HistoryStorageDialog(LocalStore store,LanService network,Action imported) {
             Text="聊天记录管理";ClientSize=new Size(620,380);MinimumSize=new Size(540,360);StartPosition=FormStartPosition.CenterParent;
@@ -67,31 +108,76 @@ namespace FeiqLight
             body.Controls.Add(Theme.Label("聊天记录保存位置",Theme.Section,Theme.Ink),0,0);
             var path=Theme.Label(store.HistoryRoot,Theme.Body,Theme.Muted);path.Dock=DockStyle.Fill;path.AutoEllipsis=true;path.AccessibleName="聊天记录目录";body.Controls.Add(path,0,1);
             var moveRow=new FlowLayoutPanel{Dock=DockStyle.Fill};Button move=Theme.Button("选择文件夹并迁移",null,false);move.Width=184;moveRow.Controls.Add(move);body.Controls.Add(moveRow,0,2);
-            var hint=Theme.Label("备份包含文字和附件记录，附件文件需另行保存。",Theme.Small,Theme.Muted);hint.Dock=DockStyle.Fill;body.Controls.Add(hint,0,3);
-            var actions=new FlowLayoutPanel{Dock=DockStyle.Fill};Button export=Theme.Button("导出聊天记录",null,true),import=Theme.Button("导入聊天记录",null,false);export.Width=import.Width=158;export.Margin=new Padding(0,4,12,4);actions.Controls.Add(export);actions.Controls.Add(import);body.Controls.Add(actions,0,4);
+            var hint = Theme.Label(HistoryBackup.MergeHint, Theme.Small, Theme.Muted);
+            hint.Dock = DockStyle.Fill;
+            body.Controls.Add(hint, 0, 3);
+            var actions = new FlowLayoutPanel { Dock = DockStyle.Fill };
+            Button export = Theme.Button(HistoryBackup.ExportLabel, null, false);
+            Button locked = Theme.Button(HistoryBackup.ProtectedLabel, null, true);
+            Button import = Theme.Button(HistoryBackup.ImportLabel, null, false);
+            foreach (Button action in new[] { export, locked, import })
+            {
+                action.Width = 146;
+                action.Margin = new Padding(0, 4, 10, 4);
+                actions.Controls.Add(action);
+            }
+            body.Controls.Add(actions, 0, 4);
             var status=Theme.Label("",Theme.Small,Theme.Muted);status.Dock=DockStyle.Fill;status.AccessibleName="聊天记录操作结果";body.Controls.Add(status,0,5);Surface.Controls.Add(body);
-            Func<string,Func<Task>,Task> run=async (label,job)=>{busy=true;move.Enabled=export.Enabled=import.Enabled=false;status.Text=label;try{await job();}catch(Exception error){status.Text="操作未完成："+error.Message;}finally{busy=false;if(!IsDisposed)move.Enabled=export.Enabled=import.Enabled=true;}};
+            Func<string, Func<Task>, Task> run = async (label, job) => {
+                busy = true;
+                move.Enabled = actions.Enabled = false;
+                status.Text = label;
+                try { await job(); }
+                catch (Exception error) { status.Text = "操作未完成：" + error.Message; }
+                finally
+                {
+                    busy = false;
+                    if (!IsDisposed) move.Enabled = actions.Enabled = true;
+                }
+            };
             move.Click+=async delegate {
                 using(var picker=new FolderBrowserDialog{Description="选择聊天记录保存文件夹；迁移后原副本保留",SelectedPath=store.HistoryRoot}) {
                     if(picker.ShowDialog(this)!=DialogResult.OK)return;string destination=picker.SelectedPath;
                     await run("正在复制并校验聊天记录…",async ()=>{string old=store.HistoryRoot;string next=await Task.Run(()=>store.MigrateHistory(destination));path.Text=next;status.Text="已迁移并切换保存位置。原副本保留在："+old;});
                 }
             };
-            export.Click+=async delegate {
+            EventHandler save = async (sender, args) => {
                 Peer[] peers=network.Peers.ToArray();
                 using(var choose=new HistoryContactsDialog(peers.Select(HistoryBackup.FromPeer).ToArray(),false)) {
                     if(choose.ShowDialog(this)!=DialogResult.OK)return;ISet<string> selected=choose.Selected;
+                    string password = sender == locked ? AskPassword(true) : null;
+                    if (sender == locked && password == null) return;
                     using(var picker=new SaveFileDialog{Filter="飞Q聊天备份 (*.fqh)|*.fqh",FileName="飞Q聊天记录-"+DateTime.Now.ToString("yyyyMMdd-HHmm")+".fqh",AddExtension=true,DefaultExt="fqh"}) {
                         if(picker.ShowDialog(this)!=DialogResult.OK)return;string target=picker.FileName;
-                        await run("正在压缩并加密…",async ()=>{byte[] bytes=await Task.Run(()=>{HistoryBackup.Bundle bundle=store.ExportHistory(peers.Where(peer=>selected.Contains(peer.Id)));if(!bundle.contacts.Any(contact=>contact.messages.Length>0))throw new IOException("所选联系人没有可导出的聊天记录。");return HistoryBackup.Encode(bundle);});await Task.Run(()=>SecureIdentity.AtomicBytes(target,bytes));status.Text="已导出 "+selected.Count+" 个联系人 · "+Theme.SizeText(bytes.Length);});
+                        await run("正在压缩并加密…", async () => {
+                            int length = await Task.Run(() => {
+                                var bundle = store.ExportHistory(peers.Where(peer => selected.Contains(peer.Id)));
+                                if (!bundle.contacts.Any(contact => contact.messages.Length > 0))
+                                    throw new IOException("所选联系人没有可导出的聊天记录。");
+                                byte[] bytes = HistoryBackup.Encode(bundle, password);
+                                SecureIdentity.AtomicBytes(target, bytes);
+                                return bytes.Length;
+                            });
+                            status.Text = "已导出 " + selected.Count + " 个联系人 · " + Theme.SizeText(length);
+                        });
                     }
                 }
             };
+            export.Click += save;
+            locked.Click += save;
             import.Click+=async delegate {
                 using(var picker=new OpenFileDialog{Filter="飞Q聊天备份 (*.fqh)|*.fqh",CheckFileExists=true}) {
                     if(picker.ShowDialog(this)!=DialogResult.OK)return;string source=picker.FileName;
                     await run("正在校验备份…",async ()=>{
-                        HistoryBackup.Bundle bundle=await Task.Run(()=>HistoryBackup.Decode(HistoryBackup.ReadFile(source)));
+                        byte[] bytes = await Task.Run(() => HistoryBackup.ReadFile(source));
+                        bool needsPassword = HistoryBackup.Protected(bytes);
+                        string password = needsPassword ? AskPassword(false) : null;
+                        if (needsPassword && password == null)
+                        {
+                            status.Text = "已取消导入";
+                            return;
+                        }
+                        var bundle = await Task.Run(() => HistoryBackup.Decode(bytes, password));
                         if(!bundle.contacts.Any(contact=>contact.messages.Length>0)){status.Text="备份中没有可导入的聊天记录。";return;}
                         using(var choose=new HistoryContactsDialog(bundle.contacts,true)){if(choose.ShowDialog(this)!=DialogResult.OK){status.Text="已取消导入";return;}ISet<string> selected=choose.Selected;
                             status.Text="正在合并记录…";int added=await Task.Run(()=>store.ImportHistory(bundle,selected));imported();path.Text=store.HistoryRoot;status.Text=added==0?"没有新增记录，重复或已删除的记录已跳过。":"已导入 "+added+" 条记录，重复或已删除记录已跳过。";

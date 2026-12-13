@@ -13,8 +13,28 @@ public final class HistoryCipher {
     public static final int MAX_FILE=64*1024*1024,MAX_PLAIN=128*1024*1024;
     public static final long MAX_STREAM_FILE=512L*1024*1024,MAX_STREAM_PLAIN=2L*1024*1024*1024;
     private static final byte[] MAGIC="FQHIST01".getBytes(StandardCharsets.US_ASCII);
+    private static final byte[] PROTECTED = "FQHIST02".getBytes(StandardCharsets.US_ASCII);
+    public static final String PASSWORD_HINT = "口令需为 8～128 位，不能全为空白。遗忘后无法恢复。";
+    public static final String INVALID_BACKUP = "口令错误或备份损坏，原记录未更改";
     private static final String FORMAT_KEY="FeiQ portable history format 1 / application-managed encryption";
     private HistoryCipher(){}
+    public static boolean protectedHeader(byte[] header) {
+        return Arrays.equals(PROTECTED, Arrays.copyOf(header, 8));
+    }
+    public static boolean validPassword(String password) {
+        if (password == null || password.length() < 8 || password.length() > 128) return false;
+        return password.chars().anyMatch(c -> !Character.isSpaceChar(c) && (c < 9 || c > 13) && c != 0x85);
+    }
+    private static byte[] keys(byte[] salt, String password) throws GeneralSecurityException, IOException {
+        if (password == null) return keys(salt);
+        if (!validPassword(password)) throw new IOException(PASSWORD_HINT);
+        PBEKeySpec spec = new PBEKeySpec(password.toCharArray(), salt, 220000, 512);
+        try {
+            return SecretKeyFactory.getInstance("PBKDF2WithHmacSHA512").generateSecret(spec).getEncoded();
+        } finally {
+            spec.clearPassword();
+        }
+    }
     private static byte[] keys(byte[] salt)throws GeneralSecurityException {
         byte[] master=MessageDigest.getInstance("SHA-512").digest(FORMAT_KEY.getBytes(StandardCharsets.UTF_8));
         Mac mac=Mac.getInstance("HmacSHA512");mac.init(new SecretKeySpec(master,"HmacSHA512"));return mac.doFinal(salt);
@@ -80,22 +100,44 @@ public final class HistoryCipher {
         }catch(GeneralSecurityException error){throw new IOException("备份解密失败，原记录未更改",error);}
     }
     public static byte[] encode(byte[] plain)throws IOException {
+        return encode(plain, null);
+    }
+    public static byte[] encode(byte[] plain, String password) throws IOException {
         if(plain.length>MAX_PLAIN)throw new IOException("记录超过单份备份限制，请分联系人导出");
         try {
             ByteArrayOutputStream zipped=new ByteArrayOutputStream();try(GZIPOutputStream gzip=new GZIPOutputStream(zipped)){gzip.write(plain);}
-            SecureRandom random=new SecureRandom();byte[] salt=new byte[16],iv=new byte[16];random.nextBytes(salt);random.nextBytes(iv);byte[] key=keys(salt);
+            SecureRandom random = new SecureRandom();
+            byte[] salt = new byte[16], iv = new byte[16];
+            random.nextBytes(salt);
+            random.nextBytes(iv);
+            byte[] key = keys(salt, password);
             Cipher cipher=Cipher.getInstance("AES/CBC/PKCS5Padding");cipher.init(Cipher.ENCRYPT_MODE,new SecretKeySpec(key,0,32,"AES"),new IvParameterSpec(iv));
             byte[] encrypted=cipher.doFinal(zipped.toByteArray());if(encrypted.length+72>MAX_FILE)throw new IOException("备份超过 64 MiB，请分联系人导出");
-            ByteArrayOutputStream output=new ByteArrayOutputStream();output.write(MAGIC);output.write(salt);output.write(iv);output.write(encrypted);
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            output.write(password == null ? MAGIC : PROTECTED);
+            output.write(salt);
+            output.write(iv);
+            output.write(encrypted);
             Mac mac=Mac.getInstance("HmacSHA256");mac.init(new SecretKeySpec(key,32,32,"HmacSHA256"));output.write(mac.doFinal(output.toByteArray()));return output.toByteArray();
         }catch(GeneralSecurityException error){throw new IOException("系统无法加密备份",error);}
     }
     public static byte[] decode(byte[] bytes)throws IOException {
-        if(bytes.length<88||bytes.length>MAX_FILE||(bytes.length-72)%16!=0||!Arrays.equals(MAGIC,Arrays.copyOf(bytes,8)))throw new IOException("不是有效的飞Q聊天备份");
+        return decode(bytes, null);
+    }
+    public static byte[] decode(byte[] bytes, String password) throws IOException {
+        boolean locked = protectedHeader(bytes);
+        if (bytes.length < 88 || bytes.length > MAX_FILE || (bytes.length - 72) % 16 != 0
+                || (!locked && !Arrays.equals(MAGIC, Arrays.copyOf(bytes, 8)))) {
+            throw new IOException("不是有效的飞Q聊天备份");
+        }
+        if (locked != (password != null)) throw new IOException(INVALID_BACKUP);
         try {
-            byte[] key=keys(Arrays.copyOfRange(bytes,8,24));int body=bytes.length-32;
+            byte[] key = keys(Arrays.copyOfRange(bytes, 8, 24), password);
+            int body = bytes.length - 32;
             Mac mac=Mac.getInstance("HmacSHA256");mac.init(new SecretKeySpec(key,32,32,"HmacSHA256"));mac.update(bytes,0,body);
-            if(!MessageDigest.isEqual(mac.doFinal(),Arrays.copyOfRange(bytes,body,bytes.length)))throw new IOException("备份校验失败：文件损坏或被修改，原记录未更改");
+            if (!MessageDigest.isEqual(mac.doFinal(), Arrays.copyOfRange(bytes, body, bytes.length))) {
+                throw new IOException(locked ? INVALID_BACKUP : "备份校验失败：文件损坏或被修改，原记录未更改");
+            }
             Cipher cipher=Cipher.getInstance("AES/CBC/PKCS5Padding");cipher.init(Cipher.DECRYPT_MODE,new SecretKeySpec(key,0,32,"AES"),new IvParameterSpec(bytes,24,16));
             byte[] zipped=cipher.doFinal(bytes,40,body-40);
             try(GZIPInputStream input=new GZIPInputStream(new ByteArrayInputStream(zipped));ByteArrayOutputStream output=new ByteArrayOutputStream()) {

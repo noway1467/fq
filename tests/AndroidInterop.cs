@@ -30,6 +30,15 @@ public static class AndroidInteropHost
         string source = Path.Combine(args[1], "Windows资料😀.bin");
         var historyBundle=new HistoryBackup.Bundle{contacts=new[]{new HistoryBackup.Contact{id="device:"+new string('3',32),name="历史 中文😀",avatar="builtin:5",messages=new[]{new HistoryBackup.Entry{packet=71,time=1700000000000L,text="跨端压缩加密\nEnglish 😀",files=new[]{new HistoryBackup.FileEntry{id=7,name="附件.txt",size=23}}}}}}};
         File.WriteAllBytes(Path.Combine(args[1],"windows-history.fqh"),HistoryBackup.Encode(historyBundle));
+        const string passphrase = "跨端恢复🔑 test 42";
+        byte[] locked = HistoryBackup.Encode(historyBundle, passphrase);
+        File.WriteAllBytes(Path.Combine(args[1], "windows-protected.fqh"), locked);
+        foreach (string wrong in new[] { null, "", "short", "        ", "incorrect password" })
+        {
+            try { HistoryBackup.Decode(locked, wrong); }
+            catch (IOException) { continue; }
+            throw new Exception("无效口令打开了受保护备份");
+        }
         string avatarImage;
         using(var image = new System.Drawing.Bitmap(128,128)) using(var graphics = System.Drawing.Graphics.FromImage(image)) using(var encoded = new MemoryStream()) {
             graphics.Clear(System.Drawing.Color.Coral);image.Save(encoded,System.Drawing.Imaging.ImageFormat.Jpeg);File.WriteAllBytes(Path.Combine(args[1],"avatar.jpg"),encoded.ToArray());avatarImage="image:"+Convert.ToBase64String(encoded.ToArray());
@@ -115,6 +124,22 @@ public static class AndroidInteropHost
                         HistoryBackup.Bundle restored=HistoryBackup.Decode(HistoryBackup.ReadFile(Path.Combine(args[1],"android-history.fqh")));
                         if(restored.contacts[0].messages[0].text!="跨端压缩加密\nEnglish 😀"||restored.contacts[0].messages[0].files[0].id!=7)throw new Exception("Android→Windows 加密历史格式不兼容");
                         Console.WriteLine("HISTORY_BACKUP_INTEROP PASS: 双向免密码压缩加密备份，中文、Emoji与附件编号一致");
+                        byte[] archive = HistoryBackup.ReadFile(Path.Combine(args[1], "android-protected.fqh"));
+                        var merged = HistoryBackup.Decode(archive, passphrase);
+                        var store = new LocalStore(Path.Combine(args[1], "restore"));
+                        string contact = merged.contacts.Single().id;
+                        var selected = new System.Collections.Generic.HashSet<string> { contact };
+                        store.Append(new ChatRecord { PeerId = contact, Packet = 72, Text = "本机", Time = DateTime.UtcNow });
+                        store.BeforeHistorySwitch = destination => { throw new IOException("模拟指针写入失败"); };
+                        try { store.ImportHistory(merged, selected); }
+                        catch (IOException failure) { if (failure.Message != "模拟指针写入失败") throw; }
+                        if (new LocalStore(store.Root).History(contact, 10).Single().Text != "本机")
+                            throw new Exception("失败导入污染本机历史");
+                        store.BeforeHistorySwitch = null;
+                        if (store.ImportHistory(merged, selected) != 1 || store.ImportHistory(merged, selected) != 0
+                            || new LocalStore(store.Root).History(contact, 10).Count != 2)
+                            throw new Exception("增量合并或重试失败");
+                        Console.WriteLine("PROTECTED_HISTORY PASS 双向口令备份、写失败、冷读与重复合并");
                         if (!received) throw new Exception("尚未收到安卓文件");
                         if(savedConfirmation==0||unexpectedInterruption!=0)throw new Exception("高频同步时保存确认丢失或误报中断");
                         if(size>64L*1024*1024&&Interlocked.CompareExchange(ref outgoingRate,0,0)==0)throw new Exception("Windows 发送缺少实际速率");

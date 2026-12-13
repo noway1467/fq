@@ -15,6 +15,23 @@ namespace FeiqLight
         internal const int MaxFileBytes=64*1024*1024,MaxPlainBytes=128*1024*1024,MaxMessages=100000;
         private const string FormatKey="FeiQ portable history format 1 / application-managed encryption";
         private static readonly byte[] Magic=Encoding.ASCII.GetBytes("FQHIST01");
+        private static readonly byte[] ProtectedMagic = Encoding.ASCII.GetBytes("FQHIST02");
+        internal const string ExportLabel = "导出聊天记录";
+        internal const string ProtectedLabel = "口令加密导出";
+        internal const string ImportLabel = "导入聊天记录";
+        internal const string MergeHint = "导入会合并新记录，保留本机记录和删除标记。附件文件需另行保存。";
+        internal const string PasswordHint = "口令需为 8～128 位，不能全为空白。遗忘后无法恢复。";
+        internal const string InvalidBackup = "口令错误或备份损坏，原记录未更改";
+
+        internal static bool Protected(byte[] bytes)
+        {
+            return bytes != null && bytes.Take(8).SequenceEqual(ProtectedMagic);
+        }
+
+        internal static bool ValidPassword(string password)
+        {
+            return !String.IsNullOrWhiteSpace(password) && password.Length >= 8 && password.Length <= 128;
+        }
         internal sealed class Bundle { public int format=1; public Contact[] contacts=new Contact[0]; }
         internal sealed class Contact {
             public string id,name,note,avatar,deviceId,endpoint,login,host,group;
@@ -79,25 +96,32 @@ namespace FeiqLight
                 }
             }
         }
-        internal static byte[] Encode(Bundle bundle) {
+        internal static byte[] Encode(Bundle bundle, string password = null) {
             Validate(bundle);
             byte[] plain=new UTF8Encoding(false,true).GetBytes(new JavaScriptSerializer{MaxJsonLength=MaxPlainBytes}.Serialize(bundle));
             if(plain.Length>MaxPlainBytes)throw new IOException("记录超过单份备份大小限制，请分联系人导出。");
             byte[] compressed;
             using(var buffer=new MemoryStream()){using(var gzip=new GZipStream(buffer,CompressionMode.Compress,true))gzip.Write(plain,0,plain.Length);compressed=buffer.ToArray();}
             byte[] salt=new byte[16],iv=new byte[16];using(var rng=RandomNumberGenerator.Create()){rng.GetBytes(salt);rng.GetBytes(iv);}
-            byte[] keys=Keys(salt),cipher;
+            byte[] keys = Keys(salt, password), cipher;
             using(var aes=Aes.Create()){aes.Key=keys.Take(32).ToArray();aes.IV=iv;aes.Mode=CipherMode.CBC;aes.Padding=PaddingMode.PKCS7;using(var encrypt=aes.CreateEncryptor())cipher=encrypt.TransformFinalBlock(compressed,0,compressed.Length);}
-            byte[] body=Magic.Concat(salt).Concat(iv).Concat(cipher).ToArray();
+            byte[] header = password == null ? Magic : ProtectedMagic;
+            byte[] body = header.Concat(salt).Concat(iv).Concat(cipher).ToArray();
             if(body.Length+32>MaxFileBytes)throw new IOException("备份超过 64 MiB，请分联系人导出。");
             using(var mac=new HMACSHA256(keys.Skip(32).ToArray()))return body.Concat(mac.ComputeHash(body)).ToArray();
         }
-        internal static Bundle Decode(byte[] bytes) {
-            if(bytes==null||bytes.Length<88||bytes.Length>MaxFileBytes||!bytes.Take(8).SequenceEqual(Magic)||(bytes.Length-72)%16!=0)throw new IOException("不是有效的飞Q聊天备份。");
-            byte[] keys=Keys(bytes.Skip(8).Take(16).ToArray());int bodyLength=bytes.Length-32;byte[] expected;
+        internal static Bundle Decode(byte[] bytes, string password = null) {
+            if (bytes == null || bytes.Length < 88 || bytes.Length > MaxFileBytes || (bytes.Length - 72) % 16 != 0)
+                throw new IOException("不是有效的飞Q聊天备份。");
+            bool locked = Protected(bytes);
+            if (!locked && !bytes.Take(8).SequenceEqual(Magic)) throw new IOException("不是有效的飞Q聊天备份。");
+            if (locked != (password != null)) throw new IOException(InvalidBackup);
+            byte[] keys = Keys(bytes.Skip(8).Take(16).ToArray(), password);
+            int bodyLength = bytes.Length - 32;
+            byte[] expected;
             using(var mac=new HMACSHA256(keys.Skip(32).ToArray()))expected=mac.ComputeHash(bytes,0,bodyLength);
             int difference=0;for(int i=0;i<32;i++)difference|=expected[i]^bytes[bodyLength+i];
-            if(difference!=0)throw new IOException("备份校验失败：文件损坏或被修改，原记录未更改。");
+            if (difference != 0) throw new IOException(locked ? InvalidBackup : "备份校验失败：文件损坏或被修改，原记录未更改。");
             try {
                 byte[] compressed;
                 using(var aes=Aes.Create()){aes.Key=keys.Take(32).ToArray();aes.IV=bytes.Skip(24).Take(16).ToArray();aes.Mode=CipherMode.CBC;aes.Padding=PaddingMode.PKCS7;using(var decrypt=aes.CreateDecryptor())compressed=decrypt.TransformFinalBlock(bytes,40,bodyLength-40);}
@@ -111,6 +135,18 @@ namespace FeiqLight
         internal static byte[] ReadFile(string path) {
             using(var input=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)){if(input.Length>MaxFileBytes)throw new IOException("备份文件超过 64 MiB。");byte[] bytes=new byte[(int)input.Length];int offset=0,read;while(offset<bytes.Length&&(read=input.Read(bytes,offset,bytes.Length-offset))>0)offset+=read;if(offset!=bytes.Length)throw new IOException("备份读取不完整。");return bytes;}
         }
-        private static byte[] Keys(byte[] salt){byte[] master;using(var sha=SHA512.Create())master=sha.ComputeHash(Encoding.UTF8.GetBytes(FormatKey));using(var mac=new HMACSHA512(master))return mac.ComputeHash(salt);}
+        private static byte[] Keys(byte[] salt, string password)
+        {
+            if (password != null)
+            {
+                if (!ValidPassword(password)) throw new IOException(PasswordHint);
+                byte[] utf8 = new UTF8Encoding(false, true).GetBytes(password);
+                using (var kdf = new Rfc2898DeriveBytes(utf8, salt, 220000, HashAlgorithmName.SHA512))
+                    return kdf.GetBytes(64);
+            }
+            byte[] master;
+            using (var sha = SHA512.Create()) master = sha.ComputeHash(Encoding.UTF8.GetBytes(FormatKey));
+            using (var mac = new HMACSHA512(master)) return mac.ComputeHash(salt);
+        }
     }
 }

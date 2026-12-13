@@ -13,7 +13,11 @@ import java.util.*;
 import java.util.function.Consumer;
 
 final class HistoryStorageUi {
-    static final int EXPORT=61,IMPORT=62,DIRECTORY=63;
+    static final int EXPORT = 61, IMPORT = 62, DIRECTORY = 63, PROTECTED_EXPORT = 64;
+    static final String EXPORT_LABEL = "导出聊天记录";
+    static final String PROTECTED_LABEL = "口令加密导出";
+    static final String IMPORT_LABEL = "导入聊天记录";
+    static final String MERGE_HINT = "导入会合并新记录，保留本机记录和删除标记。附件文件需另行保存。";
     private final MainActivity host;
     private ArrayList<String> exportIds;
     private TextView location,status;
@@ -29,17 +33,87 @@ final class HistoryStorageUi {
         ChatService service=host.service;if(service==null){host.error("连接服务尚未就绪");return;}
         LinearLayout box=host.column();location=host.text(service.historyMirror.location().isEmpty()?"应用内保存":Uri.decode(service.historyMirror.location()),13,host.MUTED);box.addView(location);
         box.addView(host.text("所选文件夹自动保存加密副本，迁移后原副本保留。",13,host.MUTED));
-        Button choose=host.button("选择保存文件夹并迁移",false),reset=host.button("使用应用内保存",false),export=host.button("导出聊天记录",true),importButton=host.button("导入聊天记录",false);
-        for(Button button:new Button[]{choose,reset,export,importButton}){LinearLayout.LayoutParams slot=new LinearLayout.LayoutParams(-1,-2);slot.topMargin=host.dp(10);box.addView(button,slot);}
-        box.addView(host.text("备份包含文字和附件记录，附件文件需另行保存。",12,host.MUTED));
+        Button choose = host.button("选择保存文件夹并迁移", false), reset = host.button("使用应用内保存", false);
+        Button export = host.button(EXPORT_LABEL, false), locked = host.button(PROTECTED_LABEL, true);
+        Button importButton = host.button(IMPORT_LABEL, false);
+        for (Button button : new Button[]{choose, reset, export, locked, importButton}) {
+            LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(-1, -2);
+            slot.topMargin = host.dp(10);
+            box.addView(button, slot);
+        }
+        box.addView(host.text(MERGE_HINT, 12, host.MUTED));
         status=host.text(service.historyMirror.status(),13,host.MUTED);status.setContentDescription("聊天记录操作结果");box.addView(status);
         host.sheet("聊天记录管理",box,null,null);
         choose.setOnClickListener(v->launch(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION|Intent.FLAG_GRANT_PREFIX_URI_PERMISSION),DIRECTORY));
         reset.setOnClickListener(v->{if(busy)return;busy=true;service.historyMirror.useInternal(text->{busy=false;if(current(service)){location.setText(service.historyMirror.location().isEmpty()?"应用内保存":Uri.decode(service.historyMirror.location()));result(text);}});});
-        export.setOnClickListener(v->load(()->{
-            JSONArray contacts=new JSONArray();try(ChatStore store=new ChatStore(host)){for(ChatStore.Conversation item:store.backupConversations())contacts.put(HistoryArchive.contact(item).put("messages",new JSONArray()));}return contacts;
-        },contacts->select(contacts,false,selected->{exportIds=new ArrayList<>(selected);launch(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/octet-stream").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"飞Q聊天记录-"+System.currentTimeMillis()+".fqh"),EXPORT);})));
+        export.setOnClickListener(v -> chooseExport(EXPORT));
+        locked.setOnClickListener(v -> chooseExport(PROTECTED_EXPORT));
         importButton.setOnClickListener(v->launch(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),IMPORT));
+    }
+    private void chooseExport(int request) {
+        load(() -> {
+            JSONArray contacts = new JSONArray();
+            try (ChatStore store = new ChatStore(host)) {
+                for (ChatStore.Conversation item : store.backupConversations()) {
+                    contacts.put(HistoryArchive.contact(item).put("messages", new JSONArray()));
+                }
+            }
+            return contacts;
+        }, contacts -> select(contacts, false, selected -> {
+            exportIds = new ArrayList<>(selected);
+            launch(new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/octet-stream")
+                    .addCategory(Intent.CATEGORY_OPENABLE)
+                    .putExtra(Intent.EXTRA_TITLE, "飞Q聊天记录-" + System.currentTimeMillis() + ".fqh"), request);
+        }));
+    }
+    private EditText passwordField(LinearLayout box, String label) {
+        EditText field = new EditText(host);
+        field.setHint(label);
+        field.setTextColor(host.INK);
+        field.setHintTextColor(host.MUTED);
+        field.setSingleLine();
+        field.setSaveEnabled(false);
+        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        field.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        box.addView(field, new LinearLayout.LayoutParams(-1, -2));
+        return field;
+    }
+    private void askPassword(boolean creating, Consumer<String> accept) {
+        LinearLayout box = host.column();
+        box.addView(host.text(HistoryCipher.PASSWORD_HINT, 13, host.MUTED));
+        EditText first = passwordField(box, "备份口令");
+        EditText second = creating ? passwordField(box, "再次输入口令") : null;
+        host.sheet(creating ? "设置备份口令" : "输入备份口令", box, creating ? "加密导出" : "校验备份", dialog -> {
+            String password = first.getText().toString();
+            if (!HistoryCipher.validPassword(password)) {
+                first.setError(HistoryCipher.PASSWORD_HINT);
+                return;
+            }
+            if (second != null && !password.contentEquals(second.getText())) {
+                second.setError("两次口令不一致，请重新输入。");
+                return;
+            }
+            dialog.dismiss();
+            accept.accept(password);
+        });
+    }
+    private void export(Uri uri, Set<String> selected, String password) {
+        load(() -> {
+            byte[] bytes;
+            try (ChatStore store = new ChatStore(host)) {
+                JSONObject bundle = HistoryArchive.export(store, selected);
+                if (HistoryArchive.contactsWithMessages(bundle.getJSONArray("contacts")).length() == 0) {
+                    throw new IOException("所选联系人没有可导出的聊天记录");
+                }
+                bytes = HistoryArchive.encode(bundle, password);
+            }
+            try (OutputStream output = host.getContentResolver().openOutputStream(uri, "wt")) {
+                if (output == null) throw new IOException("无法创建备份文件");
+                output.write(bytes);
+                output.flush();
+            }
+            return bytes.length;
+        }, length -> result("已导出 " + selected.size() + " 个联系人 · " + length + " 字节"));
     }
     private void launch(Intent intent, int request) {
         if (busy) {
@@ -123,17 +197,73 @@ final class HistoryStorageUi {
         });
     }
     boolean result(int request,int code,Intent data) {
-        if(request!=EXPORT&&request!=IMPORT&&request!=DIRECTORY)return false;
-        if(code!=Activity.RESULT_OK||data==null||data.getData()==null){if(request==EXPORT)exportIds=null;return true;}
+        boolean exporting = request == EXPORT || request == PROTECTED_EXPORT;
+        if (!exporting && request != IMPORT && request != DIRECTORY) return false;
+        if (code != Activity.RESULT_OK || data == null || data.getData() == null) {
+            if (exporting) exportIds = null;
+            return true;
+        }
         Uri uri=data.getData();ChatService source=host.service;if(source==null){host.error("服务已断开，请重新操作");return true;}
         if(request==DIRECTORY){busy=true;source.historyMirror.migrate(uri,data.getFlags(),text->{busy=false;if(current(source)){if(location!=null)location.setText(source.historyMirror.location().isEmpty()?"应用内保存":Uri.decode(source.historyMirror.location()));result(text);}});return true;}
-        if(request==EXPORT){if(exportIds==null){result("联系人选择已失效，请重新导出");return true;}Set<String> selected=new HashSet<>(exportIds);exportIds=null;
-            load(()->{byte[] bytes;try(ChatStore store=new ChatStore(host)){JSONObject bundle=HistoryArchive.export(store,selected);if(HistoryArchive.contactsWithMessages(bundle.getJSONArray("contacts")).length()==0)throw new IOException("所选联系人没有可导出的聊天记录");bytes=HistoryArchive.encode(bundle);}try(OutputStream output=host.getContentResolver().openOutputStream(uri,"wt")){if(output==null)throw new IOException("无法创建备份文件");output.write(bytes);output.flush();}return bytes.length;},length->result("已导出 "+selected.size()+" 个联系人 · "+length+" 字节"));return true;
+        if (exporting) {
+            if (exportIds == null) {
+                result("联系人选择已失效，请重新导出");
+                return true;
+            }
+            Set<String> selected = new HashSet<>(exportIds);
+            exportIds = null;
+            if (request == PROTECTED_EXPORT) askPassword(true, password -> export(uri, selected, password));
+            else export(uri, selected, null);
+            return true;
         }
         close();
-        load(()->HistoryArchive.readStream(host,host.getContentResolver().openInputStream(uri)),bundle->{pendingImport=bundle;select(bundle.contacts,true,selected->{
-            pendingImport=null;busy=true;if(status!=null)status.setText("正在合并记录…");boolean accepted=source.queue(()->{try{int added=HistoryArchive.importSelected(source.store,bundle,selected,()->!source.stopped);source.publish();source.historyMirror.changed();source.main.post(()->{busy=false;if(current(source))result(added==0?"没有新增记录，重复或已删除的记录已跳过":"已导入 "+added+" 条记录，重复或已删除记录已跳过");});}catch(Exception error){source.main.post(()->{busy=false;if(current(source))result("导入未完成："+error.getMessage());});}finally{bundle.close();}});
-            if(!accepted){bundle.close();busy=false;result("服务已停止，请重新导入");}
-        });});return true;
+        load(() -> {
+            try (InputStream raw = host.getContentResolver().openInputStream(uri)) {
+                if (raw == null) throw new IOException("无法打开备份文件");
+                byte[] header = new byte[8];
+                new DataInputStream(raw).readFully(header);
+                return HistoryCipher.protectedHeader(header);
+            }
+        }, locked -> {
+            if (locked) askPassword(false, password -> importBackup(source, uri, password));
+            else importBackup(source, uri, null);
+        });
+        return true;
+    }
+    private void importBackup(ChatService source, Uri uri, String password) {
+        if (!current(source)) return;
+        load(() -> HistoryArchive.readStream(host, host.getContentResolver().openInputStream(uri), password), bundle -> {
+            pendingImport = bundle;
+            select(bundle.contacts, true, selected -> {
+                if (!current(source)) {
+                    bundle.close();
+                    return;
+                }
+                busy = true;
+                if (status != null) status.setText("正在合并记录…");
+                boolean accepted = source.queue(() -> {
+                    try (HistoryArchive.Backup staged = bundle) {
+                        int added = HistoryArchive.importSelected(source.store, staged, selected, () -> !source.stopped);
+                        source.publish();
+                        source.historyMirror.changed();
+                        source.main.post(() -> {
+                            busy = false;
+                            if (current(source)) result(added == 0 ? "没有新增记录，重复或已删除的记录已跳过"
+                                    : "已导入 " + added + " 条记录，重复或已删除记录已跳过");
+                        });
+                    } catch (Exception error) {
+                        source.main.post(() -> {
+                            busy = false;
+                            if (current(source)) result("导入未完成：" + error.getMessage());
+                        });
+                    }
+                });
+                if (!accepted) {
+                    bundle.close();
+                    busy = false;
+                    result("服务已停止，请重新导入");
+                }
+            });
+        });
     }
 }

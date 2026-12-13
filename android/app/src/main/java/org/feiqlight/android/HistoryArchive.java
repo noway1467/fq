@@ -62,9 +62,27 @@ final class HistoryArchive {
         public void close(){database.close();SQLiteDatabase.deleteDatabase(path);}
     }
     static Backup readStream(Context context,InputStream encrypted)throws IOException {
-        Backup backup=new Backup(context);boolean complete=false;backup.database.beginTransaction();
+        return readStream(context, encrypted, null);
+    }
+    static Backup readStream(Context context, InputStream encrypted, String password) throws IOException {
+        if (encrypted == null) throw new IOException("无法打开备份文件");
+        Backup backup = null;
+        try (InputStream raw = encrypted) {
+            backup = new Backup(context);
+            try (InputStream plain = password == null ? HistoryCipher.decodeStream(raw)
+                    : new ByteArrayInputStream(HistoryCipher.decode(HistoryCipher.read(raw), password))) {
+                stage(backup, plain);
+            }
+            return backup;
+        } catch (IOException | RuntimeException | Error error) {
+            if (backup != null) backup.close();
+            throw error;
+        }
+    }
+    private static void stage(Backup backup, InputStream plain) throws IOException {
+        backup.database.beginTransaction();
         try {
-        try(InputStream raw=encrypted;InputStream plain=HistoryCipher.decodeStream(raw);JsonReader reader=new JsonReader(new InputStreamReader(plain,StandardCharsets.UTF_8))) {
+        try (JsonReader reader = new JsonReader(new InputStreamReader(plain, StandardCharsets.UTF_8))) {
             int format=0,index=0;boolean contactsRead=false;reader.beginObject();
             while(reader.hasNext()) {
                 String name=reader.nextName();
@@ -100,9 +118,9 @@ final class HistoryArchive {
             }
             reader.endObject();if(format!=1||!contactsRead||reader.peek()!=JsonToken.END_DOCUMENT)throw new IOException("备份格式无效");
         }
-            backup.database.setTransactionSuccessful();complete=true;return backup;
+            backup.database.setTransactionSuccessful();
         }catch(JSONException|RuntimeException error){throw new IOException("备份内容无效，原记录未更改",error);}
-        finally{backup.database.endTransaction();if(!complete)backup.close();}
+        finally { backup.database.endTransaction(); }
     }
     private static Object readValue(JsonReader reader,int depth)throws IOException,JSONException {
         if(depth>8)throw new IOException("备份嵌套层级过深");
@@ -229,7 +247,10 @@ final class HistoryArchive {
         try{return validate(new JSONObject(new String(HistoryCipher.decode(encrypted),StandardCharsets.UTF_8)));}
         catch(JSONException error){throw new IOException("备份内容格式无效",error);}
     }
-    static byte[] encode(JSONObject bundle)throws IOException {return HistoryCipher.encode(validate(bundle).toString().getBytes(StandardCharsets.UTF_8));}
+    static byte[] encode(JSONObject bundle) throws IOException { return encode(bundle, null); }
+    static byte[] encode(JSONObject bundle, String password) throws IOException {
+        return HistoryCipher.encode(validate(bundle).toString().getBytes(StandardCharsets.UTF_8), password);
+    }
     static JSONArray contactsWithMessages(JSONArray contacts)throws JSONException {
         JSONArray result=new JSONArray();
         for(int i=0;i<contacts.length();i++){JSONObject contact=contacts.getJSONObject(i);if(contact.optLong("messageCount",contact.getJSONArray("messages").length())>0)result.put(contact);}

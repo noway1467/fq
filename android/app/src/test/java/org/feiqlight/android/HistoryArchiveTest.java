@@ -25,6 +25,38 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=35)
 public class HistoryArchiveTest {
+    @Test public void protectedArchiveRejectsWrongPasswordAndRollsBackFailedMerge() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        LanNode.Peer peer = peer("first");
+        String password = "跨端恢复🔑 test 42";
+        byte[] bytes;
+        try (ChatStore store = new ChatStore(context)) {
+            store.message(peer, message(1, "备份记录"), false, true);
+            store.message(peer, message(2, "第二条"), false, true);
+            JSONObject bundle = HistoryArchive.export(store, null);
+            bytes = HistoryArchive.encode(bundle, password);
+            assertThrows(IOException.class, () -> HistoryArchive.encode(bundle, "        "));
+            assertThrows(IOException.class, () -> HistoryArchive.encode(bundle, "short"));
+        }
+        assertTrue(context.deleteDatabase("chat.db"));
+        Set<String> selected = Collections.singleton(peer.id());
+        try (ChatStore store = new ChatStore(context)) {
+            store.message(peer, message(3, "本机"), false, true);
+            assertThrows(IOException.class, () -> HistoryArchive.readStream(context,
+                    new ByteArrayInputStream(bytes), "incorrect password"));
+            try (HistoryArchive.Backup backup = HistoryArchive.readStream(context,
+                    new ByteArrayInputStream(bytes), password)) {
+                store.getWritableDatabase().execSQL("CREATE TRIGGER fail_merge BEFORE INSERT ON messages "
+                        + "WHEN NEW.packet=2 BEGIN SELECT RAISE(ABORT, 'injected'); END");
+                assertThrows(IOException.class, () -> HistoryArchive.importSelected(store, backup, selected));
+                assertEquals(1, store.history(peer.id()).size());
+                assertEquals("本机", store.findMessage(peer.id(), 3, false).text);
+                store.getWritableDatabase().execSQL("DROP TRIGGER fail_merge");
+                assertEquals(2, HistoryArchive.importSelected(store, backup, selected));
+                assertEquals(0, HistoryArchive.importSelected(store, backup, selected));
+            }
+        }
+    }
     @Test public void importRejectedAfterServiceStopCleansStagingAndResetsUi()throws Exception {
         Context context=RuntimeEnvironment.getApplication();context.getSharedPreferences("settings",0).edit().putBoolean("auto_connect",false).putBoolean("connection_enabled",false).commit();
         ServiceController<ChatService> sc=Robolectric.buildService(ChatService.class).create();ChatService service=sc.get();
