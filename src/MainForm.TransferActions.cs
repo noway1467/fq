@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -6,6 +8,69 @@ namespace FeiqLight
 {
     public sealed partial class MainForm
     {
+        private readonly Dictionary<string, FileTransferState> resumeItems =
+            new Dictionary<string, FileTransferState>();
+        private bool collectingResumes;
+        private bool resumeRefreshPosted;
+
+        // 任务窗口在同一菜单事件内逐项调用 TransferAction，下一条 UI 消息到达时批次已经完整。
+        private void CollectResume(ChatRecord record, int fileId, bool scheduled)
+        {
+            if (transferWindow == null || transferWindow.IsDisposed) return;
+            if (!collectingResumes)
+            {
+                resumeItems.Clear();
+                collectingResumes = true;
+                Ui(() => {
+                    collectingResumes = false;
+                    RefreshResumeSummary();
+                });
+            }
+            string key = ReceiveCoordinator.Key(record.PeerId, record.Packet, fileId);
+            resumeItems[key] = scheduled && record.Transfers != null
+                ? record.Transfers.FirstOrDefault(file => file.Id == fileId) : null;
+        }
+
+        private void UpdateResumeProgress(ChatRecord record)
+        {
+            if (resumeItems.Count < 2 || record.Outgoing) return;
+            foreach (var file in record.Transfers ?? new FileTransferState[0])
+            {
+                string key = ReceiveCoordinator.Key(record.PeerId, record.Packet, file.Id);
+                if (!resumeItems.ContainsKey(key)) continue;
+                resumeItems[key] = file;
+                if (collectingResumes || resumeRefreshPosted) continue;
+                resumeRefreshPosted = true;
+                Ui(() => {
+                    resumeRefreshPosted = false;
+                    RefreshResumeSummary();
+                });
+            }
+        }
+
+        private void RefreshResumeSummary()
+        {
+            if (transferWindow == null || transferWindow.IsDisposed || collectingResumes) return;
+            string summary = ResumeSummary(resumeItems.Values);
+            transferWindow.Text = summary.Length == 0 ? "传输任务" : "传输任务 · " + summary;
+        }
+
+        internal static string ResumeSummary(ICollection<FileTransferState> items)
+        {
+            if (items.Count < 2) return "";
+            int saved = 0, failed = 0, stopped = 0;
+            foreach (var file in items)
+            {
+                if (file == null) failed++;
+                else if (file.Status == IncomingBatchState.Saved) saved++;
+                else if (file.RetryPolicy == ReceiveRetry.Active || file.Status == "排队中") continue;
+                else if (file.RetryPolicy == ReceiveRetry.Interrupted || file.Error != null) failed++;
+                else stopped++;
+            }
+            return "本次接收 " + saved + " / " + items.Count + (failed > 0 ? " · 失败 " + failed : "")
+                + (stopped > 0 ? " · 已停止 " + stopped : "");
+        }
+
         internal bool CanCancelTransfer(ChatRecord record, int fileId)
         {
             return record.Outgoing && network.CanCancelOutgoingFile(record.PeerId, record.Packet, fileId);

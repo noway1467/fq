@@ -32,6 +32,19 @@ import static org.junit.Assert.*;
 @Config(sdk=35,qualifiers="w393dp-h750dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public final class TaskSourceTest {
+    @Test public void resumeSummaryKeepsMixedResultsAcrossPages() {
+        ResumeProgress batch = new ResumeProgress();
+        for (int i = 0; i < 5001; i++) batch.add("file" + i, i != 4);
+        batch.update("file0", new ChatService.FileProgress(100, "已保存", null));
+        batch.update("file1", new ChatService.FileProgress(10, "接收中", null));
+        batch.update("file2", new ChatService.FileProgress(0, "已拒绝", null));
+        batch.update("file5000", new ChatService.FileProgress(25, "连接已断开", null));
+        assertEquals("本次接收 1 / 5001 · 失败 2 · 已停止 1", batch.summary());
+        batch.update("file5000", new ChatService.FileProgress(100, "已保存", null));
+        assertEquals("本次接收 2 / 5001 · 失败 1 · 已停止 1", batch.summary());
+        batch.clear();
+        assertEquals("", batch.summary());
+    }
     private static final class Fixture implements AutoCloseable {
         final ServiceController<ChatService> serviceController;
         final ActivityController<MainActivity> activityController;

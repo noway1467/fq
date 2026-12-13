@@ -26,6 +26,7 @@ namespace FeiqLight
         internal void TrackTransfer(ChatRecord record)
         {
             store.FilterDeletedAttachments(record);
+            UpdateResumeProgress(record);
             if (!record.Deleted && record.Transfers != null && record.Transfers.Length > 0)
             {
                 transferRecords[TransferKey(record)] = record;
@@ -76,11 +77,29 @@ namespace FeiqLight
             if (!chats.TryGetValue(record.PeerId, out chat) || chat.IsDisposed)
             {
                 Peer peer = TransferPeer(record.PeerId);
-                if (peer == null) throw new IOException("联系人已移除，请重新添加后继续。");
+                if (peer == null)
+                {
+                    if (!pause) CollectResume(record, fileId, false);
+                    FileReceiveStatus("联系人已移除，请重新添加后继续。");
+                    return;
+                }
                 chat = GetOrCreateChat(peer);
             }
             if (pause) chat.PauseTask(record, fileId);
-            else chat.QueueTask(record, fileId);
+            else
+            {
+                try
+                {
+                    chat.QueueTask(record, fileId);
+                    CollectResume(CurrentTransferRecord(record), fileId, chat.ReceiveScheduled(record.Packet, fileId));
+                }
+                catch (Exception failure)
+                {
+                    if (!(failure is IOException || failure is UnauthorizedAccessException)) throw;
+                    CollectResume(record, fileId, false);
+                    FileReceiveStatus("接收未完成：" + failure.Message);
+                }
+            }
         }
 
         internal Task CancelReceiveTask(ChatRecord record, int fileId)
@@ -112,7 +131,11 @@ namespace FeiqLight
 
         internal void OpenTransfers(string sourceId = null)
         {
-            if (transferWindow == null || transferWindow.IsDisposed) transferWindow = new TransferWindow(this);
+            if (transferWindow == null || transferWindow.IsDisposed)
+            {
+                transferWindow = new TransferWindow(this);
+                transferWindow.Disposed += delegate { resumeItems.Clear(); };
+            }
             if (sourceId != null) transferWindow.SelectSource(sourceId);
             ShowOrActivate(transferWindow, null, transferWindow.RestoreMaximized
                 ? FormWindowState.Maximized : FormWindowState.Normal);

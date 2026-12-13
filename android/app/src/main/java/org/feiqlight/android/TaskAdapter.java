@@ -291,9 +291,11 @@ final class TaskAdapter extends BaseAdapter {
         }
         String signature=content.toString();int queued=host.service==null?0:host.service.queuedTransfers();
         boolean paged = page > 0 || more;
+        String batch = host.service == null ? "" : host.service.transfers.resumed.summary();
         String summary=(paged ? "第 " + (page + 1) + " 页 · " : "") + next.size()+" 个文件 · "+completed+" 个已完成"
                 +(total>0?(paged ? "\n" : " · ")+MainActivity.size((long)done)+" / "+MainActivity.size((long)total):"")
-                +(queued>0?"\n另有 "+queued+" 项文件操作排队中":"");
+                +(queued>0?"\n另有 "+queued+" 项文件操作排队中":"")
+                + (batch.isEmpty() ? "" : "\n" + batch);
         boolean rowsChanged=!signature.equals(contentSignature),summaryChanged=!summary.equals(summaryText);
         items=next;
         String emptyText=!query.isEmpty()?"没有匹配的文件或设备":!selectedSource.isEmpty()||

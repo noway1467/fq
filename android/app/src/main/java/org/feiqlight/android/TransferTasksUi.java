@@ -153,6 +153,7 @@ final class TransferTasksUi {
             tasks.stop();
             if (a.selectionOwner == input) a.finishSelection();
             if (a.tasksDialog == dialog) {
+                if (a.service != null) a.service.transfers.resumed.clear();
                 a.tasksDialog = null;
                 a.taskAdapter = null;
                 a.loadingTasks = false;
@@ -512,13 +513,18 @@ final class TransferTasksUi {
         if (source == null || a.taskAdapter == null) return;
         a.taskAdapter.refresh();
         currentReceives(rows -> {
+            ResumeProgress batch = source.transfers.resumed;
+            batch.clear();
             for (ChatStore.FileTask item : rows) {
                 ChatStore.Conversation contact = a.conversation(item.peer);
                 String state = taskState(item);
-                if (item.guestFile == null && contact != null && !item.message.outgoing && !taskEnded(state) && !taskActive(state)) {
-                    source.receive(contact.peer, item.message.number, item.file);
-                }
+                if (item.guestFile != null || item.message.outgoing || taskEnded(state) || taskActive(state)) continue;
+                String key = ChatService.fileKey(item.peer, item.message.number, item.file.id, false);
+                if (contact != null) source.receive(contact.peer, item.message.number, item.file);
+                File target = source.receivedFile(item.peer, item.message.number, item.file);
+                batch.add(key, source.activeReceives.containsKey(key) || source.waiting.containsKey(target.getName()));
             }
+            a.taskAdapter.requestRefresh();
         });
     }
 
@@ -536,7 +542,9 @@ final class TransferTasksUi {
                 result.rows.removeIf(item -> !query.matchesState(taskState(item)));
                 action.accept(result.rows);
             }
-        }, () -> { });
+        }, () -> {
+            if (a.service == source && a.taskAdapter == expected) a.error("读取批量接收任务失败，请重试");
+        });
     }
 
     static String taskTime(long time, long now) {

@@ -19,6 +19,12 @@ namespace FeiqLight.Tests
     {
         private static void PauseResume()
         {
+            var mixed = new[] {
+                new FileTransferState { Status = "已保存" }, new FileTransferState { Status = "接收中" },
+                new FileTransferState { Status = "已拒绝" }, new FileTransferState { Status = "连接已断开" }, null
+            };
+            if (MainForm.ResumeSummary(mixed) != "本次接收 1 / 5 · 失败 2 · 已停止 1")
+                throw new Exception("批量续传混合状态汇总错误");
             byte[] content = new byte[4 * 1024 * 1024];
             new Random(17).NextBytes(content);
             TcpListener listener = new TcpListener(IPAddress.Loopback, 0);

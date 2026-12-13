@@ -258,7 +258,13 @@ final class ReceiveScheduler {
                 ChatStore.TransferState saved;
                 try { saved = service.store.incomingFile(peer.id(), packet, file.id); }
                 catch (RuntimeException error) {
-                    service.main.post(() -> waiting.remove(target.getName(), queued));
+                    service.main.post(() -> {
+                        if (waiting.remove(target.getName(), queued)) {
+                            service.transfers.resumed.update(receiveKey, null);
+                            service.changed();
+                            drain();
+                        }
+                    });
                     throw error;
                 }
                 service.main.post(() -> {
@@ -266,6 +272,7 @@ final class ReceiveScheduler {
                     if (saved == null || IncomingOfferCompletion.blockedReceive(saved.state)) {
                         waiting.remove(target.getName());
                         if (saved != null) service.transfers.restoreProgress(saved);
+                        else service.transfers.resumed.update(receiveKey, null);
                     } else {
                         queued.admission = Admission.READY;
                         if (wasStored(saved.state)) service.rememberReceivedBefore(receiveKey, true);

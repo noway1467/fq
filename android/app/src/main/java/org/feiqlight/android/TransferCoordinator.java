@@ -22,6 +22,7 @@ import org.feiqlight.android.core.*;
 /** 负责消息入站、文本发送、传输任务调度、进度推送、流拷贝与历史查询。 */
 final class TransferCoordinator {
     private final ChatService service;
+    final ResumeProgress resumed = new ResumeProgress();
     final TextOutbox textOutbox;
     private final Map<String, AtomicReference<Runnable>> outgoingSamples = new HashMap<>();
 
@@ -154,6 +155,7 @@ final class TransferCoordinator {
     }
 
     private void publishProgress(String key, ChatService.FileProgress progress) {
+        resumed.update(key, progress);
         service.fileProgress.remove(key);
         if (progress != null) {
             service.fileProgress.put(key, progress);
