@@ -67,7 +67,12 @@ function Get-VerificationPlan([string[]]$Files) {
         @{ Pattern = '^src/LanService\.cs$'; WindowsSend = @('工具回连额度'); Interop = $true },
         @{ Pattern = '^src/LanService(\.Transport)?\.cs$'; WindowsConnection = @('退出') },
         @{ Pattern = '^src/History(Backup|StorageDialog)\.cs$'; WindowsReview = @('历史缺失时间') },
-        @{ Pattern = '^src/SettingsDialog\.cs$'; WindowsSend = @('自动重试开关') },
+        @{ Pattern = '^src/SettingsDialog(\.Controls)?\.cs$'; WindowsSend = @('自动重试开关') },
+        @{ Pattern = '^src/BubbleHistory\.Layout\.cs$'; WindowsRecheck = @('草稿') },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/MenuIcon\.java$'
+            AndroidTests = @("${android}SettingsValidationTest.invalidConcurrencySelectsItsOwnPageAndKeepsOtherFieldsClear") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/NavigationMenusUi\.java$'
+            AndroidTests = @("${android}Recheck128Test.hiddenOnlineContactsStayOutOfForwardAndSystemShare") },
         @{ Pattern = '^src/UpdateChecks\.cs$'; WindowsReview = @('持久化更新记录') },
         @{ Pattern = '^assets/tools/(terminal\.js|app\.js|index\.html|app\.css)$'
             Browser = @('interaction', 'terminal-errors', 'terminal-lifecycle') },
