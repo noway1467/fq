@@ -65,7 +65,7 @@ final class TransferTasksUi {
         IconButton back = new IconButton(a, "back", "返回", a.MUTED);
         header.addView(back, new LinearLayout.LayoutParams(a.dp(48), a.dp(48)));
         back.setOnClickListener(v -> dialog.dismiss());
-        TextView caption = a.text("传输任务", 20, a.INK);
+        TextView caption = a.text("传输任务", 18, a.INK);
         caption.setTypeface(null, Typeface.BOLD);
         caption.setSingleLine();
         caption.setEllipsize(TextUtils.TruncateAt.END);
@@ -89,11 +89,11 @@ final class TransferTasksUi {
 
         EditText input = buildTaskSearchInput();
         LinearLayout.LayoutParams ip = new LinearLayout.LayoutParams(-1, -2);
-        ip.setMargins(a.dp(16), a.dp(2), a.dp(16), a.dp(4));
+        ip.setMargins(a.dp(16), a.dp(4), a.dp(16), a.dp(6));
         controls.addView(input, ip);
 
         TextView count = a.text("正在读取传输记录…", 12, a.MUTED);
-        count.setPadding(a.dp(8), a.dp(4), a.dp(4), a.dp(6));
+        count.setPadding(0, a.dp(9), 0, a.dp(7));
         TaskAdapter tasks = new TaskAdapter(a, count, input, dialog, sourceKey);
         a.taskAdapter = tasks;
         controls.addView(tasks.sourceBar, 0);
@@ -102,7 +102,7 @@ final class TransferTasksUi {
         controls.addView(filters);
         LinearLayout paging = a.row();
         paging.setGravity(Gravity.CENTER_VERTICAL);
-        paging.setPadding(a.dp(12), 0, a.dp(12), a.dp(2));
+        paging.setPadding(a.dp(16), 0, a.dp(16), 0);
         paging.addView(count, a.weight());
         tasks.previous = new IconButton(a, "previousPage", "上一页", a.BLUE);
         tasks.next = new IconButton(a, "nextPage", "下一页", a.BLUE);
@@ -228,12 +228,13 @@ final class TransferTasksUi {
 
     private LinearLayout buildFilterBar(TaskAdapter tasks) {
         LinearLayout filters = a.row();
-        filters.setPadding(a.dp(12), 0, a.dp(12), 0);
+        filters.setPadding(a.dp(16), 0, a.dp(16), 0);
         String[] names = {"全部", "进行中", "待处理", "已完成"};
         List<Button> picks = new ArrayList<>();
         for (int i = 0; i < names.length; i++) {
             final int index = i;
             Button pick = a.button(names[i], false);
+            pick.setTextSize(13);
             pick.setMinWidth(0);
             pick.setMinimumWidth(0);
             pick.setMinHeight(a.dp(36));
@@ -446,15 +447,13 @@ final class TransferTasksUi {
     }
 
     Drawable taskButtonBackground(boolean danger) {
-        int fill = danger
-                ? MainActivity.blendColor(0xffd24e54, a.SURFACE, a.isDarkTheme() ? .22f : .10f)
-                : a.outgoingColor();
+        int fill = danger ? a.SURFACE : a.accentSoftColor();
         GradientDrawable bg = a.shape(fill, 8);
         return new RippleDrawable(ColorStateList.valueOf(a.accentSoftColor()), bg, null);
     }
 
     int taskButtonInk(boolean danger) {
-        return danger ? (a.isDarkTheme() ? 0xffffa0a5 : 0xffb42330) : a.outgoingMeta();
+        return danger ? (a.isDarkTheme() ? 0xffffa0a5 : 0xffb42330) : a.BLUE;
     }
 
     Button taskButton(LinearLayout row) {

@@ -175,7 +175,15 @@ namespace FeiqLight
             return local.ToString(format, CultureInfo.InvariantCulture);
         }
         private void UpdateTabs() { tabs.Active=filter;for(int i=0;i<filters.Length;i++)filters[i].Active=i==filter; }
-        private void ApplyColors() { list.BackColor=empty.BackColor=Theme.Surface;list.ForeColor=Theme.Ink;summary.ForeColor=detail.ForeColor=empty.ForeColor=Theme.Muted;using(Graphics g=list.CreateGraphics())list.ItemHeight=(int)(100*g.DpiX/96F);LayoutSections();list.Invalidate(); }
+        private void ApplyColors()
+        {
+            list.BackColor = empty.BackColor = Theme.Surface;
+            list.ForeColor = Theme.Ink;
+            summary.ForeColor = detail.ForeColor = empty.ForeColor = Theme.Muted;
+            using (Graphics g = list.CreateGraphics()) list.ItemHeight = (int)(92 * g.DpiX / 96F);
+            LayoutSections();
+            list.Invalidate();
+        }
         private void LayoutSections()
         {
             if(body==null||!body.IsHandleCreated)return;
@@ -298,7 +306,7 @@ namespace FeiqLight
             bool hasTime)
         {
             int x = bounds.Left + (int)(12 * scale);
-            int y = bounds.Top + (int)(12 * scale);
+            int y = bounds.Top + (int)(8 * scale);
             int icon = (int)(42 * scale);
             int left = x + icon + (int)(14 * scale);
             int fullWidth = Math.Max(0, bounds.Right - left - (int)(20 * scale));
@@ -315,7 +323,7 @@ namespace FeiqLight
                 Left = left,
                 FullWidth = fullWidth,
                 NameBounds = new Rectangle(left, y, textWidth, (int)(24 * scale)),
-                PeerBounds = new Rectangle(left, y + (int)(26 * scale), textWidth, (int)(20 * scale)),
+                PeerBounds = new Rectangle(left, y + (int)(25 * scale), textWidth, (int)(20 * scale)),
                 StatusBounds = new Rectangle(left, y + (int)(48 * scale), textWidth, (int)(20 * scale)),
                 SizeBounds = metaWidth > 0
                     ? new Rectangle(metaLeft, sizeTop, metaWidth, (int)(24 * scale))
@@ -371,13 +379,23 @@ namespace FeiqLight
                 | TextFormatFlags.VerticalCenter;
             if (row.NameBounds.Width > 0)
             {
-                TextRenderer.DrawText(
-                    g,
-                    item.File.Name,
-                    Theme.Strong,
-                    row.NameBounds,
-                    selected ? Theme.OnPrimaryContainer : Theme.Ink,
-                    flags);
+                string name = item.File.Name;
+                Color nameInk = selected ? Theme.OnPrimaryContainer : Theme.Ink;
+                Rectangle nameArea = row.NameBounds;
+                int dot = name.LastIndexOf('.');
+                if (dot > 0 && TextRenderer.MeasureText(g, name, Theme.Strong, Size.Empty, measureFlags).Width > nameArea.Width)
+                {
+                    string suffix = name.Substring(dot);
+                    int suffixWidth = TextRenderer.MeasureText(g, suffix, Theme.Strong, Size.Empty, measureFlags).Width;
+                    if (suffixWidth < nameArea.Width / 2)
+                    {
+                        nameArea.Width -= suffixWidth;
+                        var tail = new Rectangle(nameArea.Right, nameArea.Top, suffixWidth, nameArea.Height);
+                        TextRenderer.DrawText(g, suffix, Theme.Strong, tail, nameInk, measureFlags | TextFormatFlags.VerticalCenter);
+                        name = name.Substring(0, dot);
+                    }
+                }
+                TextRenderer.DrawText(g, name, Theme.Strong, nameArea, nameInk, flags | TextFormatFlags.NoPadding);
                 string metaPrefix = (item.Record.Outgoing ? "发送给 " : "来自 ") + item.Peer;
                 TextRenderer.DrawText(g, metaPrefix, Theme.Small, row.PeerBounds, Theme.Muted, flags);
                 Color statusColor = item.Complete
@@ -409,7 +427,7 @@ namespace FeiqLight
             {
                 TextRenderer.DrawText(g, timeText, Theme.Body, row.TimeBounds, Theme.Muted, rightFlags);
             }
-            if (!item.Ended && row.FullWidth > 0)
+            if (!item.Ended && (item.DisplayPercent > 0 || item.Active) && row.FullWidth > 0)
             {
                 float barH = Math.Max(3F, 4F * s);
                 RectangleF bar = new RectangleF(row.Left, e.Bounds.Bottom - barH - 8F * s, Math.Max(4F, row.FullWidth), barH);
