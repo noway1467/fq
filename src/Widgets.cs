@@ -44,8 +44,19 @@ namespace FeiqLight
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
-            if ((e.KeyCode == Keys.Left || e.KeyCode == Keys.Right) && WidthRequested != null) { WidthRequested(Left + (e.KeyCode == Keys.Left ? -1 : 1) * (int)Math.Round(8 * DeviceDpi / 96F)); e.Handled = e.SuppressKeyPress = true; }
-            else if (e.KeyCode == Keys.Home && ResetRequested != null) { ResetRequested(); e.Handled = e.SuppressKeyPress = true; }
+            if ((e.KeyCode == Keys.Left || e.KeyCode == Keys.Right) && WidthRequested != null)
+            {
+                ModernWindow window = FindForm() as ModernWindow;
+                float scale = window != null ? window.WindowScale : DeviceDpi / 96F;
+                int step = (int)Math.Round(8 * scale);
+                WidthRequested(Left + (e.KeyCode == Keys.Left ? -step : step));
+                e.Handled = e.SuppressKeyPress = true;
+            }
+            else if (e.KeyCode == Keys.Home && ResetRequested != null)
+            {
+                ResetRequested();
+                e.Handled = e.SuppressKeyPress = true;
+            }
         }
         protected override void OnMouseEnter(EventArgs e) { hover = true; base.OnMouseEnter(e); Invalidate(); }
         protected override void OnMouseLeave(EventArgs e) { hover = false; base.OnMouseLeave(e); Invalidate(); }

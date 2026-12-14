@@ -22,10 +22,18 @@ namespace FeiqLight.Tests
         private static Peer Peer() { return new Peer { Endpoint=new IPEndPoint(IPAddress.Loopback,24781),Login="resize-peer",Nickname="中文 English 很长的联系人名字",Online=true }; }
         private static LanService Node(LocalStore store) { return new LanService(new AppSettings {AutoReceiveFiles=false,Notifications=false,CloseToTray=false,ReceiveFolder=Path.Combine(store.Root,"received")},24780,true,"resize-layout"); }
         private static void Render(MainForm main, string name) { using(Bitmap image=new Bitmap(main.Width,main.Height)) { main.DrawToBitmap(image,new Rectangle(Point.Empty,image.Size));image.Save(Path.Combine(output,name+".png"),ImageFormat.Png); } }
+        private static ConversationList Contacts(MainForm main)
+        {
+            return All(main).OfType<ConversationList>().Single(c => c.AccessibleName != "全局聊天记录搜索");
+        }
+        private static int Scaled(MainForm main, int logical)
+        {
+            return (int)Math.Round(logical * main.WindowScale);
+        }
         private static void Fill(MainForm main)
         {
             Peer peer=Peer();main.OpenChat(peer);
-            All(main).OfType<ConversationList>().Single().SetItems(new[] {
+            Contacts(main).SetItems(new[] {
                 new ConversationList.Item {Peer=peer,Preview="你：很长的中文预览 English preview 😀",Unread=123,Time=DateTime.Now},
                 new ConversationList.Item {Peer=new Peer {Endpoint=new IPEndPoint(IPAddress.Loopback,24782),Login="english",Nickname="English long contact name",Pinned=true},Preview="离线联系人 · 历史消息",Time=DateTime.Now}
             });
@@ -36,10 +44,13 @@ namespace FeiqLight.Tests
         }
         private static void DragSidebar(MainForm main, int width)
         {
-            Control divider=All(main).Single(c=>c.AccessibleName=="调整联系人栏宽度");
-            Point start=divider.PointToScreen(new Point(divider.Width/2,divider.Height/2));
-            Point end=new Point(start.X+width-divider.Left,start.Y);
-            Mouse(divider,0x201,start);Mouse(divider,0x200,end);Mouse(divider,0x202,end);
+            Control divider = All(main).Single(c => c.AccessibleName == "调整联系人栏宽度");
+            int target = Scaled(main, width);
+            Point start = divider.PointToScreen(new Point(divider.Width / 2, divider.Height / 2));
+            Point end = new Point(start.X + target - divider.Left, start.Y);
+            Mouse(divider, 0x201, start);
+            Mouse(divider, 0x200, end);
+            Mouse(divider, 0x202, end);
         }
         [STAThread] public static int Main(string[] args)
         {
@@ -94,21 +105,38 @@ namespace FeiqLight.Tests
                 Run("联系人栏："+(theme?"深色":"浅色")+"拖动、窄栏、布局与键盘",()=>{
                     Theme.Configure(theme,"blue");LocalStore store=new LocalStore(Path.Combine(root,"sidebar-"+theme));
                     using(LanService node=Node(store)) using(MainForm main=new MainForm(node,store)) {
-                        main.Show();Fill(main);Application.DoEvents();
+                        main.Show();
+                        main.Size = new Size(Scaled(main, 1120), Scaled(main, 760));
+                        Fill(main);
+                        Application.DoEvents();
                         Control divider=All(main).Single(c=>c.AccessibleName=="调整联系人栏宽度");
-                        foreach(int width in new[]{200,240,336,480}) {
-                            DragSidebar(main,width);Check(Math.Abs(divider.Left-width)<=1,"拖动宽度不准确："+divider.Left);
+                        foreach (int width in new[] { 200, 240, 336, 480 })
+                        {
+                            DragSidebar(main, width);
+                            int expected = Scaled(main, width);
+                            Check(Math.Abs(divider.Left - expected) <= 1 && node.Settings.SidebarWidth == width,
+                                "拖动宽度不准确：" + divider.Left + "/" + node.Settings.SidebarWidth);
                             TabStrip tabs=All(main).OfType<TabStrip>().Single();Check(tabs.Controls.Cast<Control>().All(c=>tabs.ClientRectangle.Contains(c.Bounds)),"筛选标签超出联系人栏");
                             ChatEditor editor=All(main).OfType<ChatEditor>().Single();Check(editor.Width>100&&editor.Text=="第一行草稿\nSecond line English","输入框空间不足或草稿改变");
                             Render(main,"sidebar-"+theme+"-"+width);
                         }
                         DragSidebar(main,-100);Check(node.Settings.SidebarWidth==200,"未限制最小宽度");DragSidebar(main,10000);Check(node.Settings.SidebarWidth==480,"未限制最大宽度");
                         main.Size=main.MinimumSize;Application.DoEvents();Check(main.Width==720&&main.Height==520,"小窗口尺寸未开放");Check(main.ActiveChat.Width>=420,"联系人栏挤占聊天区");Render(main,"minimum-"+theme);
-                        main.Size=new Size(1120,760);Application.DoEvents();Check(divider.Left==480&&node.Settings.SidebarWidth==480,"临时缩窗覆盖偏好宽度");
-                        SendMessage(divider.Handle,0x100,new IntPtr((int)Keys.Home),IntPtr.Zero);Check(node.Settings.SidebarWidth==336,"Home 未恢复默认宽度");
-                        SendMessage(divider.Handle,0x100,new IntPtr((int)Keys.Left),IntPtr.Zero);Check(node.Settings.SidebarWidth==328,"方向键未调整宽度");
+                        main.Size = new Size(Scaled(main, 1120), Scaled(main, 760));
+                        Application.DoEvents();
+                        Check(divider.Left == Scaled(main, 480) && node.Settings.SidebarWidth == 480, "临时缩窗覆盖偏好宽度");
+                        SendMessage(divider.Handle, 0x100, new IntPtr((int)Keys.Home), IntPtr.Zero);
+                        Check(node.Settings.SidebarWidth == 336 && divider.Left == Scaled(main, 336), "Home 未恢复默认宽度");
+                        SendMessage(divider.Handle, 0x100, new IntPtr((int)Keys.Left), IntPtr.Zero);
+                        Check(node.Settings.SidebarWidth == 328 && divider.Left == Scaled(main, 328), "左方向键未调整宽度");
+                        SendMessage(divider.Handle, 0x100, new IntPtr((int)Keys.Right), IntPtr.Zero);
+                        Check(node.Settings.SidebarWidth == 336 && divider.Left == Scaled(main, 336), "右方向键未调整宽度");
                         main.WindowState=FormWindowState.Maximized;Application.DoEvents();Render(main,"maximized-"+theme);
-                        main.WindowState=FormWindowState.Normal;All(main).OfType<ConversationList>().Single().SetItems(new ConversationList.Item[0]);DragSidebar(main,200);Render(main,"empty-"+theme);main.ExitApplication();
+                        main.WindowState = FormWindowState.Normal;
+                        Contacts(main).SetItems(new ConversationList.Item[0]);
+                        DragSidebar(main, 200);
+                        Render(main, "empty-" + theme);
+                        main.ExitApplication();
                     }
                 });
             }
@@ -125,11 +153,21 @@ namespace FeiqLight.Tests
                 }
                 AppSettings restored=store.LoadSettings();Check(restored.SidebarWidth==248,"退出未保存宽度");
                 using(LanService node=new LanService(restored,24780,true,"restore")) using(MainForm main=new MainForm(node,store)) {
-                    main.Show();Application.DoEvents();Check(All(main).Single(c=>c.AccessibleName=="调整联系人栏宽度").Left==248,"重启未恢复宽度");main.ExitApplication();
+                    main.Show();
+                    Application.DoEvents();
+                    Check(All(main).Single(c => c.AccessibleName == "调整联系人栏宽度").Left == Scaled(main, 248), "重启未恢复宽度");
+                    main.ExitApplication();
                 }
                 foreach(int invalid in new[]{0,-1,Int32.MaxValue}) using(LanService node=Node(store)) {
                     node.Settings.SidebarWidth=invalid;
-                    using(MainForm main=new MainForm(node,store)) {main.Show();Application.DoEvents();int width=All(main).Single(c=>c.AccessibleName=="调整联系人栏宽度").Left;Check(width>=200&&width<=480,"异常配置未约束");main.ExitApplication();}
+                    using(MainForm main=new MainForm(node,store))
+                    {
+                        main.Show();
+                        Application.DoEvents();
+                        int width = All(main).Single(c => c.AccessibleName == "调整联系人栏宽度").Left;
+                        Check(width >= Scaled(main, 200) && width <= Scaled(main, 480), "异常配置未约束");
+                        main.ExitApplication();
+                    }
                 }
             });
             Console.WriteLine("RESIZE LAYOUT: "+passed+" passed, "+failed+" failed");return failed==0?0:1;
