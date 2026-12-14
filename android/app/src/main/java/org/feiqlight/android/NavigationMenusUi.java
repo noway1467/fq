@@ -257,16 +257,23 @@ final class NavigationMenusUi {
     }
 
     private void hiddenConversations() {
+        ChatService source = a.service;
+        if (source == null) return;
         LinearLayout box = a.column();
         Dialog dialog = a.sheet("已移除的联系人", box, null, null);
-        if (a.service == null) return;
-        if (a.service.hiddenConversations().isEmpty()) {
+        List<ChatStore.Conversation> hidden = source.hiddenConversations();
+        if (hidden.isEmpty()) {
             box.addView(a.text("没有已移除的联系人", 14, a.MUTED));
         }
-        for (ChatStore.Conversation c : a.service.hiddenConversations()) {
-            a.fileActionsUi.fileAction(box, dialog, "恢复 · " + c.displayName(), () -> {
-                if (a.service != null) a.service.removeConversation(c.peer.id(), false, false, success -> { });
+        for (ChatStore.Conversation c : hidden) {
+            LinearLayout item = a.conversationChoice(c, c.peer.online);
+            item.setContentDescription("恢复联系人 " + c.displayName() + "，" + c.peer.endpoint.getAddress().getHostAddress());
+            item.addView(a.text("恢复", 14, a.BLUE), new LinearLayout.LayoutParams(-2, -2));
+            item.setOnClickListener(v -> {
+                dialog.dismiss();
+                if (a.service == source) source.removeConversation(c.peer.id(), false, false, success -> { });
             });
+            box.addView(item, new LinearLayout.LayoutParams(-1, -2));
         }
     }
 

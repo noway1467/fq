@@ -255,6 +255,18 @@ public final class Recheck128Test extends UiTestSupport {
             assertFalse(labels.contains("已隐藏"));
             assertFalse(labels.contains("离线"));
             share.dismiss();
+            var removed = NavigationMenusUi.class.getDeclaredMethod("hiddenConversations");
+            removed.setAccessible(true);
+            removed.invoke(activity.navigationMenusUi);
+            var restore = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            var row = descendants(restore.getWindow().getDecorView()).stream()
+                    .filter(view -> "恢复联系人 已隐藏，127.0.0.1".equals(view.getContentDescription()))
+                    .findFirst().orElseThrow();
+            assertTrue(descendants(row).stream().anyMatch(view -> view.getBackground() instanceof AvatarDrawable));
+            assertTrue(descendants(row).stream().anyMatch(view -> view instanceof android.widget.TextView
+                    && "127.0.0.1:32425".contentEquals(((android.widget.TextView) view).getText())));
+            assertTrue(row.performClick());
+            assertFalse(restore.isShowing());
         } finally {
             service.node = null;
             sc.destroy();
