@@ -117,6 +117,10 @@ final class FileActionsUi {
     }
 
     EditText formField(LinearLayout parent, String label, String value) {
+        return formField(parent, label, value, null);
+    }
+
+    EditText formField(LinearLayout parent, String label, String value, View suffix) {
         TextView title = a.text(label, 12, a.MUTED);
         title.setPadding(a.dp(4), a.dp(10), 0, a.dp(7));
         parent.addView(title);
@@ -127,10 +131,21 @@ final class FileActionsUi {
         field.setTextColor(a.INK);
         field.setText(value);
         field.setPadding(a.dp(15), a.dp(10), a.dp(15), a.dp(10));
-        field.setBackground(a.shape(a.PALE, MainActivity.CONTROL_RADIUS));
         field.setMinHeight(a.dp(48));
         field.setContentDescription(label);
-        parent.addView(field, new LinearLayout.LayoutParams(-1, -2));
+        if (suffix == null) {
+            field.setBackground(a.shape(a.PALE, MainActivity.CONTROL_RADIUS));
+            parent.addView(field, new LinearLayout.LayoutParams(-1, -2));
+        } else {
+            LinearLayout row = a.row();
+            row.setBackground(a.shape(a.PALE, MainActivity.CONTROL_RADIUS));
+            row.setGravity(Gravity.CENTER_VERTICAL);
+            row.setPadding(0, 0, a.dp(5), 0);
+            field.setBackground(null);
+            row.addView(field, new LinearLayout.LayoutParams(0, -2, 1));
+            row.addView(suffix, new LinearLayout.LayoutParams(-2, -2));
+            parent.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        }
         return field;
     }
 

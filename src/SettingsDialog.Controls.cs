@@ -420,6 +420,51 @@ namespace FeiqLight
             Height = Math.Min(Height, Screen.FromControl(this).WorkingArea.Height - 24);
         }
 
+        private void AddSpeedUnit(TextBox field, int initialUnit, Action<int> select)
+        {
+            var box = (RoundedInput)field.Parent;
+            var unit = (RoundedButton)Theme.Button("", null, false);
+            unit.AccessibleName = "下载限速单位";
+            unit.Glyph = "chevron-down";
+            unit.ShowLabel = true;
+            unit.Font = Theme.Small;
+            unit.PlainHover = true;
+            unit.Radius = 0;
+            unit.Anchor = AnchorStyles.Right | AnchorStyles.Top;
+            unit.SetBounds(box.Width - 120, 7, 112, box.Height - 14);
+            box.Padding = new Padding(box.Padding.Left, box.Padding.Top, 128, box.Padding.Bottom);
+            box.Controls.Add(unit);
+            box.Enter += delegate { body.ScrollControlIntoView(box); };
+            var menu = Theme.Menu(116);
+            var kb = new ToolStripMenuItem("KB/s");
+            var mb = new ToolStripMenuItem("MB/s");
+            menu.Items.AddRange(new ToolStripItem[] { kb, mb });
+            Action<int> choose = factor =>
+            {
+                select(factor);
+                kb.Checked = factor == 1;
+                mb.Checked = factor == 1024;
+                unit.Text = kb.Checked ? kb.Text : mb.Text;
+            };
+            kb.Click += delegate { choose(1); };
+            mb.Click += delegate { choose(1024); };
+            choose(initialUnit);
+            unit.Click += delegate { menu.Show(unit, new Point(unit.Width, unit.Height), ToolStripDropDownDirection.BelowLeft); };
+            Action recolor = delegate
+            {
+                unit.BackColor = Theme.Dark ? Theme.Canvas : Theme.SurfaceContainerLow;
+                unit.ForeColor = Theme.Muted;
+                unit.HoverFore = Theme.Blue;
+            };
+            recolor();
+            Theme.Changed += recolor;
+            unit.Disposed += delegate
+            {
+                Theme.Changed -= recolor;
+                menu.Dispose();
+            };
+        }
+
         private TextBox Input(string title, string value, int y, int max)
         {
             Label label = Theme.Label(title, Theme.Small, Theme.Muted);

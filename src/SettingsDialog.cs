@@ -250,7 +250,10 @@ namespace FeiqLight
             TextBox batchLimit = Input("单批文件上限（100–50000）", current.BatchFileLimit.ToString(), 521, 5);
             TextBox pendingLimit = Input("待处理文件上限（100–50000）", current.PendingFileLimit.ToString(), 580, 5);
             TextBox concurrentLimit = Input("同时接收文件数（1–6）", current.ConcurrentReceiveLimit.ToString(), 620, 1);
-            TextBox downloadLimit = Input("下载总限速（KiB/s，0 不限速）", current.DownloadLimitKiB.ToString(), 660, 8);
+            int speedUnit = current.DownloadLimitKiB > 0 && current.DownloadLimitKiB % 1024 == 0 ? 1024 : 1;
+            TextBox downloadLimit = Input("下载总限速（0 不限速）",
+                (current.DownloadLimitKiB / speedUnit).ToString(CultureInfo.InvariantCulture), 660, 8);
+            AddSpeedUnit(downloadLimit, speedUnit, unit => speedUnit = unit);
             TextBox folder = Input("文件保存文件夹", current.ReceiveFolder ?? AppSettings.DefaultReceiveFolder, 404, 240);
             folder.Parent.Width = 350;
             Button browse = Theme.Button("选择文件夹", delegate
@@ -534,9 +537,9 @@ namespace FeiqLight
                 }
                 int selectedSpeed;
                 if (!Int32.TryParse(downloadLimit.Text.Trim(), NumberStyles.None,
-                    CultureInfo.InvariantCulture, out selectedSpeed) || selectedSpeed > AppSettings.MaxDownloadKiB)
+                    CultureInfo.InvariantCulture, out selectedSpeed) || selectedSpeed > AppSettings.MaxDownloadKiB / speedUnit)
                 {
-                    error.Text = "下载总限速须为 0–1048576 的整数";
+                    error.Text = speedUnit == 1 ? "请输入 0–1048576 的整数（KB/s）" : "请输入 0–1024 的整数（MB/s）";
                     SelectTab(2);
                     downloadLimit.Focus();
                     return;
@@ -577,7 +580,7 @@ namespace FeiqLight
                         BatchFileLimit = selectedBatch,
                         PendingFileLimit = selectedPending,
                         ConcurrentReceiveLimit = selectedConcurrent,
-                        DownloadLimitKiB = selectedSpeed,
+                        DownloadLimitKiB = selectedSpeed * speedUnit,
                         MainWindowHotkey = (int)mainHotkey,
                         AllowLanClipboardPush = current.AllowLanClipboardPush
                     };

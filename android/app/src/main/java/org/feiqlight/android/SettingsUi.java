@@ -31,6 +31,7 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
@@ -315,10 +316,12 @@ final class SettingsUi {
         int speed;
         try {
             speed = filesSettings.downloadLimit == null ? ServiceConnectionHost.downloadLimit(prefs)
-                    : Integer.parseInt(filesSettings.downloadLimit.getText().toString().trim());
+                    : Math.multiplyExact(Integer.parseInt(filesSettings.downloadLimit.getText().toString().trim()),
+                            filesSettings.speedUnit);
             if (speed != TransferRate.normalizedLimit(speed)) throw new NumberFormatException();
-        } catch (NumberFormatException invalid) {
-            settingsError(dialog, filesSettings.downloadLimit, "下载总限速须为 0–1048576 的整数");
+        } catch (NumberFormatException | ArithmeticException invalid) {
+            settingsError(dialog, filesSettings.downloadLimit, filesSettings.speedUnit == 1
+                    ? "请输入 0–1048576 的整数（KB/s）" : "请输入 0–1024 的整数（MB/s）");
             return;
         }
         View color = appearance.accent == null ? null
@@ -428,11 +431,46 @@ final class SettingsUi {
         EditText pendingLimit;
         EditText concurrentLimit;
         EditText downloadLimit;
+        int speedUnit;
         Switch automatic;
         Switch autoRetry;
 
         FileSettings(SharedPreferences prefs) {
             this.prefs = prefs;
+        }
+
+        private Button speedSelector() {
+            Button unit = a.button(speedUnit == 1 ? "KB/s" : "MB/s", false);
+            unit.setContentDescription("下载限速单位");
+            unit.setTextSize(12);
+            unit.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
+            unit.setSingleLine();
+            unit.setTextColor(a.MUTED);
+            unit.setMinHeight(a.dp(38));
+            unit.setMinimumHeight(a.dp(38));
+            unit.setPadding(a.dp(12), a.dp(6), a.dp(12), a.dp(6));
+            unit.setBackground(new RippleDrawable(ColorStateList.valueOf(a.accentSoftColor()),
+                    null, a.shape(Color.WHITE, 6)));
+            MenuIcon arrow = new MenuIcon(a, "chevron-down", a.MUTED);
+            arrow.setBounds(0, 0, a.dp(18), a.dp(18));
+            unit.setCompoundDrawables(arrow, null, null, null);
+            unit.setCompoundDrawablePadding(a.dp(4));
+            unit.setOnClickListener(v -> {
+                int style = a.isDarkTheme() ? android.R.style.Theme_Material : android.R.style.Theme_Material_Light;
+                PopupMenu menu = new PopupMenu(new android.view.ContextThemeWrapper(a, style), unit, Gravity.END);
+                menu.getMenu().add(1, 1, 0, "KB/s");
+                menu.getMenu().add(1, 1024, 1, "MB/s");
+                menu.getMenu().setGroupCheckable(1, true, true);
+                menu.getMenu().findItem(speedUnit).setChecked(true);
+                menu.setOnMenuItemClickListener(item -> {
+                    speedUnit = item.getItemId();
+                    unit.setText(item.getTitle());
+                    downloadLimit.setError(null);
+                    return true;
+                });
+                menu.show();
+            });
+            return unit;
         }
 
         void build(LinearLayout box) {
@@ -445,8 +483,10 @@ final class SettingsUi {
                     box, "同时接收文件数（1–6）",
                     Integer.toString(ChatService.concurrentReceiveLimit(prefs)));
             concurrentLimit.setInputType(InputType.TYPE_CLASS_NUMBER);
-            downloadLimit = a.fileActionsUi.formField(box, "下载总限速（KiB/s，0 不限速）",
-                    Integer.toString(ServiceConnectionHost.downloadLimit(prefs)));
+            int speed = ServiceConnectionHost.downloadLimit(prefs);
+            speedUnit = speed > 0 && speed % 1024 == 0 ? 1024 : 1;
+            downloadLimit = a.fileActionsUi.formField(box, "下载总限速（0 不限速）",
+                    Integer.toString(speed / speedUnit), speedSelector());
             downloadLimit.setInputType(InputType.TYPE_CLASS_NUMBER);
             batchLimit.setInputType(InputType.TYPE_CLASS_NUMBER);
             pendingLimit.setInputType(InputType.TYPE_CLASS_NUMBER);

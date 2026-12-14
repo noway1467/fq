@@ -211,17 +211,37 @@ public final class SettingsValidationTest {
                 }
                 limit.setText("6");
                 EditText speed = (EditText) views(decor).stream().filter(view ->
-                        "下载总限速（KiB/s，0 不限速）".equals(view.getContentDescription())).findFirst().orElseThrow();
+                        "下载总限速（0 不限速）".equals(view.getContentDescription())).findFirst().orElseThrow();
                 assertEquals("0", speed.getText().toString());
                 speed.setText("1048577");
                 save.performClick();
                 assertTrue(dialog.isShowing());
                 assertEquals(0, ServiceConnectionHost.downloadLimit(prefs));
-                speed.setText("512");
+                Button unit = (Button) views(decor).stream().filter(view ->
+                        "下载限速单位".equals(view.getContentDescription())).findFirst().orElseThrow();
+                assertEquals("KB/s", unit.getText().toString());
+                unit.performClick();
+                var menu = org.robolectric.shadows.ShadowPopupMenu.getLatestPopupMenu();
+                assertTrue(menu.getMenu().performIdentifierAction(1024, 0));
+                assertEquals("MB/s", unit.getText().toString());
+                speed.setText("1025");
+                save.performClick();
+                assertTrue(dialog.isShowing());
+                assertEquals(0, ServiceConnectionHost.downloadLimit(prefs));
+                speed.setText("2");
                 save.performClick();
                 assertFalse(dialog.isShowing());
                 assertEquals(6, prefs.getInt("concurrent_receive_limit", 3));
-                assertEquals(512, ServiceConnectionHost.downloadLimit(prefs));
+                assertEquals(2048, ServiceConnectionHost.downloadLimit(prefs));
+                settings.invoke(activity.get());
+                dialog = ShadowDialog.getLatestDialog();
+                decor = dialog.getWindow().getDecorView();
+                decor.findViewWithTag("settings-tab:2").performClick();
+                assertTrue(views(decor).stream().anyMatch(view -> view instanceof Button
+                        && "MB/s".contentEquals(((Button)view).getText())));
+                assertTrue(views(decor).stream().anyMatch(view -> view instanceof EditText
+                        && "下载总限速（0 不限速）".equals(view.getContentDescription())
+                        && "2".contentEquals(((EditText)view).getText())));
                 prefs.edit().putInt("concurrent_receive_limit", 3).remove("download_limit_kib").commit();
             } finally {
                 if(dialog!=null&&dialog.isShowing())dialog.dismiss();activity.destroy();service.destroy();
