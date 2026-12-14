@@ -51,7 +51,7 @@ final class TaskPageQuery {
     boolean matchesState(String state) {
         switch (filter) {
             case 1: return TransferTasksUi.taskActive(state);
-            case 2: return !TransferTasksUi.taskActive(state) && !TransferTasksUi.taskComplete(state);
+            case 2: return !TransferTasksUi.taskActive(state) && !TransferTasksUi.taskEnded(state);
             case 3: return TransferTasksUi.taskComplete(state);
             default: return true;
         }

@@ -153,6 +153,20 @@ namespace FeiqLight.Tests
                 Check(list.Items.Count == 1 && Field<ChatRecord>(list.Items[0], "Record").PeerId == "browser-guests", "访客来源不能叠加状态和搜索");
                 Field<TextBox>(window, "query").Clear(); window.SelectSource("");
                 Check(list.Items.Count == 2 && Field<Label>(window, "summary").Text.StartsWith("2 个文件 · 2 个已完成"), "全部来源没有保留状态筛选或统计当前列表");
+                main.TrackTransfer(new ChatRecord {
+                    PeerId = "filter:a", Sender = "甲设备", Packet = 7, Time = DateTime.Now,
+                    Transfers = new[] {
+                        new FileTransferState { Id = 0, Name = "拒绝.pdf", Status = "已拒绝" },
+                        new FileTransferState { Id = 1, Name = "取消.png", Status = "对方已取消发送" },
+                        new FileTransferState { Id = 2, Name = "保留.zip", Status = "等待接收" }
+                    }
+                });
+                window.SelectSource("filter:a");
+                Field<RoundedButton[]>(window, "filters")[2].PerformClick();
+                string[] pending = list.Items.Cast<object>().Select(row => Field<FileTransferState>(row, "File").Name).ToArray();
+                Check(pending.SequenceEqual(new[] { "保留.zip", "other.txt" }), "待处理列表错误：" + String.Join(", ", pending));
+                Field<RoundedButton[]>(window, "filters")[0].PerformClick();
+                Check(list.Items.Count == 6, "切回全部应保留拒绝和取消记录");
                 window.Close(); main.ExitApplication();
             }
         }

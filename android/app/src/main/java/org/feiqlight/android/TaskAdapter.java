@@ -47,7 +47,7 @@ final class TaskAdapter extends BaseAdapter {
     private final Runnable dayRefresh;
     private final Runnable deferredRefresh;
     private final Runnable storageRefresh;
-    private final Runnable searchRefresh = this::resetPage;
+    private Runnable searchRefresh;
     TaskAdapter(MainActivity host,TextView count,EditText input,Dialog dialog,String sourceKey) {
         this.host=host;
         rows = new ListView(host);
@@ -87,8 +87,14 @@ final class TaskAdapter extends BaseAdapter {
     }
     void requestSearch() {
         selectionGeneration++;
-        clockHandler.removeCallbacks(searchRefresh);
-        clockHandler.postDelayed(searchRefresh,120);
+        if (searchRefresh == null) searchRefresh = this::resetPage;
+        else clockHandler.removeCallbacks(searchRefresh);
+        clockHandler.postDelayed(searchRefresh, 120);
+    }
+    void refreshForBatch() {
+        // 批量操作不能沿用上一次搜索的分页边界，也不能被尚未执行的防抖回调作废。
+        if (searchRefresh != null) resetPage();
+        else refresh();
     }
     TaskPageQuery selection() {
         int number = Math.min(targetPage, pageStarts.size() - 1);
@@ -105,6 +111,10 @@ final class TaskAdapter extends BaseAdapter {
         if (!host.loadingTasks) host.loadTaskRows();
     }
     void resetPage() {
+        if (searchRefresh != null) {
+            clockHandler.removeCallbacks(searchRefresh);
+            searchRefresh = null;
+        }
         selectionGeneration++;
         page = 0;
         targetPage = 0;
@@ -188,7 +198,7 @@ final class TaskAdapter extends BaseAdapter {
     void stop() {
         selectionGeneration++;
         scrolling = false;
-        clockHandler.removeCallbacks(searchRefresh);
+        if (searchRefresh != null) clockHandler.removeCallbacks(searchRefresh);
         openRequest++;
         refreshScheduled=false;
         clockHandler.removeCallbacks(dayRefresh);

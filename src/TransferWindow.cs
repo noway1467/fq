@@ -231,7 +231,8 @@ namespace FeiqLight
             lastListDate=now.Date;
             var rows=records.SelectMany(r=>(r.Transfers??new FileTransferState[0]).Select(f=>new Item{Record=r,File=f,LocalMissing=main.IsLocalFileMissing(f.LocalPath),Peer=main.TransferPeer(r.PeerId)==null?r.Sender:main.TransferPeer(r.PeerId).DisplayName}))
                 .Where(i=>selectedSourceId.Length==0||i.Record.PeerId==selectedSourceId)
-                .Where(i=>filter==0||filter==1&&i.Active||filter==2&&!i.Complete&&!i.Active||filter==3&&i.Complete)
+                .Where(i => filter == 0 || filter == 1 && i.Active
+                    || filter == 2 && !i.Active && !i.Ended || filter == 3 && i.Complete)
                 .Where(i=>(i.File.Name+" "+i.Peer).IndexOf(query.Text.Trim(),StringComparison.OrdinalIgnoreCase)>=0).ToArray();
             // 文件状态会在原对象上变化，因此缓存字符串快照，而不是对比共享对象的当前字段。
             foreach (Item row in rows)

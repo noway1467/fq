@@ -35,6 +35,7 @@ import java.util.Date;
 import java.util.GregorianCalendar;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.BooleanSupplier;
 import org.feiqlight.android.core.LanNode;
 import org.feiqlight.android.core.Protocol;
 import org.feiqlight.android.core.TransferStage;
@@ -192,10 +193,7 @@ final class TransferTasksUi {
         Dialog menu = a.sheet("传输任务操作", options, null, null);
         a.fileActionsUi.fileAction(options, menu, "继续当前列表中的接收", this::continueCurrentReceives);
         a.fileActionsUi.fileAction(options, menu, "暂停当前列表中的接收", () -> {
-            if (a.service == source && a.taskAdapter != null) {
-                a.taskAdapter.refresh();
-                currentReceives(source::pauseReceives);
-            }
+            if (a.service == source) currentReceives(source::pauseReceives);
         });
         int queued = source.queuedTransfers();
         if (queued > 0) {
@@ -514,7 +512,6 @@ final class TransferTasksUi {
     void continueCurrentReceives() {
         ChatService source = a.service;
         if (source == null || a.taskAdapter == null) return;
-        a.taskAdapter.refresh();
         currentReceives(rows -> {
             ResumeProgress batch = source.transfers.resumed;
             batch.clear();
@@ -535,20 +532,21 @@ final class TransferTasksUi {
         TaskAdapter expected = a.taskAdapter;
         ChatService source = a.service;
         if (expected == null || source == null) return;
+        expected.refreshForBatch();
         TaskPageQuery query = expected.selection();
         long generation = expected.selectionGeneration;
-        if (expected.page == 0 && !expected.more && !a.loadingTasks) {
+        if (expected.completeCatalog && !a.loadingTasks) {
             action.accept(new ArrayList<>(expected.items));
             return;
         }
+        BooleanSupplier current = () -> a.service == source && a.taskAdapter == expected && expected.dialog.isShowing()
+                && generation == expected.selectionGeneration && query.same(expected.selection());
         source.receivedFiles.fileTasks(query, true, result -> {
-            if (a.service == source && a.taskAdapter == expected && generation == expected.selectionGeneration
-                    && query.same(expected.selection())) {
-                result.rows.removeIf(item -> !query.matchesState(taskState(item)));
-                action.accept(result.rows);
-            }
+            if (!current.getAsBoolean()) return;
+            result.rows.removeIf(item -> !query.matchesState(taskState(item)));
+            action.accept(result.rows);
         }, () -> {
-            if (a.service == source && a.taskAdapter == expected) a.error("读取批量接收任务失败，请重试");
+            if (current.getAsBoolean()) a.error("读取批量接收任务失败，请重试");
         });
     }
 

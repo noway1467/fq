@@ -344,6 +344,50 @@ public final class TaskSourceTest {
         }
     }
 
+    @Test public void clearingSingleMatchThenPausingIncludesOtherPages() throws Exception {
+        try (Fixture f = new Fixture()) {
+            LanNode.Peer a = peer("search-a", "A"), b = peer("search-b", "B");
+            f.contacts(a, b);
+            LanNode.Message batch = file(a.id(), 41, "first.txt", 100).message;
+            for (int i = 1; i < 55; i++) batch.files.add(new Protocol.Attachment(i, "资料" + i + ".pdf", 1, 1));
+            ChatStore.FileTask outside = file(b.id(), 42, "other.png", 110);
+            f.io.submit(() -> {
+                f.store.message(a, batch, false, false);
+                f.store.message(b, outside.message, false, false);
+            }).get(5, TimeUnit.SECONDS);
+            for (int id : new int[]{0, 54}) {
+                ChatStore.FileTask row = new ChatStore.FileTask(a.id(), batch, batch.files.get(id));
+                enqueue(f.service, a, row);
+                f.state(row, 10, "排队中", null);
+            }
+            enqueue(f.service, b, outside);
+            f.state(outside, 10, "排队中", null);
+            f.show("peer:" + a.id());
+            // 固定住批量读取，确保改搜索词发生在点击之后、结果返回之前。
+            CountDownLatch release = new CountDownLatch(1);
+            Future<Boolean> barrier = f.service.archive.submit(() -> release.await(5, TimeUnit.SECONDS));
+            try {
+                assertTrue(findButton(f.menu(), "暂停当前列表中的接收").performClick());
+                f.input().setText("first");
+            } finally {
+                release.countDown();
+            }
+            assertTrue(barrier.get(5, TimeUnit.SECONDS));
+            settle(f.service);
+            f.awaitPages();
+            assertEquals("过期的暂停操作不能影响新搜索", "排队中", f.service.progress(a.id(), 41, 0, false).state);
+            assertEquals("排队中", f.service.progress(a.id(), 41, 54, false).state);
+            assertEquals(Collections.singletonList("first.txt"), fileNames(f.adapter()));
+            f.input().setText("");
+            assertTrue(findButton(f.menu(), "暂停当前列表中的接收").performClick());
+            settle(f.service);
+            f.awaitPages();
+            assertEquals("已暂停", f.service.progress(a.id(), 41, 0, false).state);
+            assertEquals("清空搜索后也要暂停第二页", "已暂停", f.service.progress(a.id(), 41, 54, false).state);
+            assertEquals("排队中", f.service.progress(b.id(), 42, 0, false).state);
+        }
+    }
+
     @Test public void chatMenuAndNoArgumentChooseTheirOwnDefaultAndKeepToggleBehavior()throws Exception {
         try(Fixture f=new Fixture()) {
             LanNode.Peer peer=peer("a","没有文件记录的联系人");f.contacts(peer);
@@ -437,12 +481,24 @@ public final class TaskSourceTest {
         try(Fixture f=new Fixture()) {
             LanNode.Peer a=peer("a","设备 Alpha"),b=peer("b","设备 Beta");f.contacts(a,b);f.show();
             ChatStore.FileTask pending=file(a.id(),1,"common-pending.txt",100),active=file(a.id(),2,"common-active.txt",100),saved=file(a.id(),3,"common-saved.txt",100),other=file(b.id(),4,"common-other.txt",100),unmatched=file(a.id(),5,"another.txt",100);saved.message.state="已保存";Files.write(f.service.receivedFile(saved.peer,saved.message.number,saved.file).toPath(),new byte[]{1});f.state(active,25,"接收中",new LanNode.Transfer());
-            f.rows(pending,active,saved,other,unmatched);f.pick("peer:"+a.id());f.search(" COMMON ");assertEquals(3,f.adapter().getCount());View stableSource=f.sources().getChildAt(0);
+            ChatStore.FileTask rejected = file(a.id(), 6, "common-拒绝.pdf", 100);
+            ChatStore.FileTask canceled = file(a.id(), 7, "common-取消.png", 100);
+            f.state(rejected, 0, "已拒绝", null);
+            f.state(canceled, 0, "对方已取消发送", null);
+            f.rows(pending, active, saved, other, unmatched, rejected, canceled);
+            f.pick("peer:" + a.id());
+            f.search(" COMMON ");
+            assertEquals(5, f.adapter().getCount());
+            View stableSource = f.sources().getChildAt(0);
             findButton(f.dialog().getWindow().getDecorView(),"进行中").performClick();assertEquals(Collections.singletonList("common-active.txt"),fileNames(f.adapter()));assertSame(stableSource,f.sources().getChildAt(0));
             findButton(f.dialog().getWindow().getDecorView(),"待处理").performClick();assertEquals(Collections.singletonList("common-pending.txt"),fileNames(f.adapter()));
             f.pick("peer:"+b.id());assertEquals(View.VISIBLE,f.input().getVisibility());assertEquals(" COMMON ",f.input().getText().toString());assertEquals(Collections.singletonList("common-other.txt"),fileNames(f.adapter()));
             f.pick("peer:"+a.id());findButton(f.dialog().getWindow().getDecorView(),"已完成").performClick();assertEquals(Collections.singletonList("common-saved.txt"),fileNames(f.adapter()));assertTrue(((TextView)field(f.adapter(),"count")).getText().toString().startsWith("1 个文件 · 1 个已完成"));
-            findButton(f.dialog().getWindow().getDecorView(),"全部").performClick();f.pick("");f.search("设备 Alpha");assertEquals(4,f.adapter().getCount());assertFalse(fileNames(f.adapter()).contains("common-other.txt"));
+            findButton(f.dialog().getWindow().getDecorView(), "全部").performClick();
+            f.pick("");
+            f.search("设备 Alpha");
+            assertEquals(6, f.adapter().getCount());
+            assertFalse(fileNames(f.adapter()).contains("common-other.txt"));
         }
     }
 
