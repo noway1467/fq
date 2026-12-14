@@ -457,7 +457,7 @@ public final class UiSettingsFlowTest extends UiTestSupport {
                 activity.getSharedPreferences("settings",0).edit().putBoolean("dark_mode",dark).putString("accent",accent).apply();apply.invoke(activity);
                 assertEquals(windows.get(accent+"-"+dark)[0],field(activity,"BLUE"));assertEquals(windows.get(accent+"-"+dark)[1],field(activity,"SURFACE"));
                 assertEquals(blend.invoke(null,(Integer)field(activity,"BLUE"),(Integer)field(activity,"SURFACE"),dark?.30f:.17f),field(activity,"BUBBLE"));
-                assertEquals(blend.invoke(null,(Integer)field(activity,"BLUE"),(Integer)field(activity,"SURFACE"),dark?.42f:.15f),field(activity,"OUTGOING"));
+                assertEquals(blend.invoke(null,(Integer)field(activity,"BLUE"),(Integer)field(activity,dark?"LINE":"SURFACE"),dark?.29f:.15f),field(activity,"OUTGOING"));
             }
             activity.getSharedPreferences("settings",0).edit().putBoolean("dark_mode",false).putString("accent","blue").apply();apply.invoke(activity);
             LanNode.Message message=new LanNode.Message();message.text="原文 😊\n不要改写";LanNode.Peer peer=new LanNode.Peer(LanNode.endpoint("127.0.0.1:32425"),"ui","host","来源","测试");

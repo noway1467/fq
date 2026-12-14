@@ -88,7 +88,8 @@ public final class GuestLifetimeTest {
     private static void invoke(Object target,String name)throws Exception {Method method=target.getClass().getDeclaredMethod(name);method.setAccessible(true);method.invoke(target);}
     private static List<View> views(View parent){List<View> result=new ArrayList<>();result.add(parent);if(parent instanceof ViewGroup)for(int i=0;i<((ViewGroup)parent).getChildCount();i++)result.addAll(views(((ViewGroup)parent).getChildAt(i)));return result;}
     private static Button button(Dialog dialog,String caption){return (Button)views(dialog.getWindow().getDecorView()).stream().filter(v->v instanceof Button&&caption.contentEquals(((Button)v).getText())).findFirst().orElseThrow();}
-    private static EditText input(Dialog dialog){return (EditText)views(dialog.getWindow().getDecorView()).stream().filter(v->"链接有效期（分钟）".contentEquals(v.getContentDescription()==null?"":v.getContentDescription())).findFirst().orElseThrow();}
+    private static EditText input(Dialog dialog){return (EditText)views(dialog.getWindow().getDecorView()).stream().filter(v->"链接有效期".contentEquals(v.getContentDescription()==null?"":v.getContentDescription())).findFirst().orElseThrow();}
+    private static Button unitButton(Dialog dialog){return (Button)views(dialog.getWindow().getDecorView()).stream().filter(v->"链接有效期单位".contentEquals(v.getContentDescription()==null?"":v.getContentDescription())).findFirst().orElseThrow();}
     private static void settle(ChatService service)throws Exception {for(int i=0;i<3;i++){((ExecutorService)field(service,"io")).submit(()->{}).get(5,TimeUnit.SECONDS);Shadows.shadowOf(Looper.getMainLooper()).idle();}}
     private static HttpURLConnection request(GuestTransfer server,String token)throws Exception {HttpURLConnection connection=(HttpURLConnection)new URL("http://127.0.0.1:"+server.port()+"/api/guest").openConnection(java.net.Proxy.NO_PROXY);connection.setConnectTimeout(3000);connection.setReadTimeout(3000);connection.setRequestProperty("X-FQ-Guest",token);return connection;}
     private static void postText(GuestTransfer server,String text)throws Exception {
@@ -106,12 +107,77 @@ public final class GuestLifetimeTest {
     @Test public void preferencesAndActualHttpLifetime()throws Exception {
         Context context=RuntimeEnvironment.getApplication();SharedPreferences prefs=context.getSharedPreferences("settings",0);prefs.edit().clear().commit();
         assertEquals(60,GuestTransfer.lifetimeMinutes(context));
-        for(int invalid:new int[]{-1,0,1441,Integer.MAX_VALUE}){prefs.edit().putInt(GuestTransfer.LIFETIME_KEY,invalid).commit();assertEquals(60,GuestTransfer.lifetimeMinutes(context));}
+        assertEquals(GuestTransfer.UNIT_MINUTES,GuestTransfer.lifetimeUnit(context));
+        assertFalse(GuestTransfer.allowUpload(context));
+        assertFalse(GuestTransfer.allowText(context));
+        for(int invalid:new int[]{-1,0,GuestTransfer.MAX_LIFETIME_MINUTES+1,Integer.MAX_VALUE}){prefs.edit().putInt(GuestTransfer.LIFETIME_KEY,invalid).commit();assertEquals(60,GuestTransfer.lifetimeMinutes(context));}
         prefs.edit().putString(GuestTransfer.LIFETIME_KEY,"bad").commit();assertEquals(60,GuestTransfer.lifetimeMinutes(context));prefs.edit().remove(GuestTransfer.LIFETIME_KEY).commit();
-        for(String invalid:new String[]{"","0","1441","-1","1.5","abc","999999999999"}) {
-            try{GuestTransfer.saveLifetime(context,invalid);fail("接受非法有效期 "+invalid);}catch(IllegalArgumentException expected){assertTrue(expected.getMessage().contains("1–1440"));}
+        for(String invalid:new String[]{"","0","-1","1.5","abc","999999999999"}) {
+            try{GuestTransfer.saveLifetime(context,invalid);fail("接受非法有效期 "+invalid);}catch(IllegalArgumentException expected){assertTrue(expected.getMessage().contains("整数"));}
             assertEquals(60,GuestTransfer.lifetimeMinutes(context));
         }
+        // 验证分钟、小时、天数、不过期与开关持久化
+        GuestTransfer.saveConfig(context,"2",GuestTransfer.UNIT_HOURS,true,true);
+        assertEquals(120,GuestTransfer.lifetimeMinutes(context));
+        assertEquals(GuestTransfer.UNIT_HOURS,GuestTransfer.lifetimeUnit(context));
+        assertEquals("2",GuestTransfer.lifetimeDisplayValue(context));
+        assertTrue(GuestTransfer.allowUpload(context));
+        assertTrue(GuestTransfer.allowText(context));
+        GuestTransfer.saveLifetime(context,"60",GuestTransfer.UNIT_DAYS);
+        assertEquals(60*1440,GuestTransfer.lifetimeMinutes(context));
+        assertEquals(GuestTransfer.UNIT_DAYS,GuestTransfer.lifetimeUnit(context));
+        assertEquals("60",GuestTransfer.lifetimeDisplayValue(context));
+        try(GuestTransfer longServer=new GuestTransfer(context,Collections.emptyList(),true,true,true)) {
+            assertTrue(longServer.active());assertFalse(longServer.neverExpires);assertEquals(60*1440,longServer.remainingMinutes());
+        }
+        GuestTransfer.saveLifetime(context,"",GuestTransfer.UNIT_NEVER);
+        assertEquals(0,GuestTransfer.lifetimeMinutes(context));
+        assertEquals(GuestTransfer.UNIT_NEVER,GuestTransfer.lifetimeUnit(context));
+        try(GuestTransfer neverServer=new GuestTransfer(context,Collections.emptyList(),true,true,true)) {
+            assertTrue(neverServer.active());assertTrue(neverServer.neverExpires);assertEquals(-1L,neverServer.remainingMinutes());
+            HttpURLConnection connection=request(neverServer,neverServer.token);assertEquals(200,connection.getResponseCode());
+            String body;try(InputStream stream=connection.getInputStream()){body=new String(stream.readAllBytes(),java.nio.charset.StandardCharsets.UTF_8);}connection.disconnect();
+            JSONObject json=new JSONObject(body);
+            assertTrue(json.getBoolean("neverExpires"));assertTrue(json.isNull("until"));assertTrue(json.isNull("remainingMilliseconds"));
+        }
+        // 写盘失败故障注入：commit() 失败必须回滚内存键，恢复后重投成功
+        Context failingContext=new ContextWrapper(context) {
+            @Override public SharedPreferences getSharedPreferences(String name,int mode) {
+                SharedPreferences real=super.getSharedPreferences(name,mode);
+                return new SharedPreferences() {
+                    public Map<String,?> getAll(){return real.getAll();}
+                    public String getString(String k,String d){return real.getString(k,d);}
+                    public Set<String> getStringSet(String k,Set<String> d){return real.getStringSet(k,d);}
+                    public int getInt(String k,int d){return real.getInt(k,d);}
+                    public long getLong(String k,long d){return real.getLong(k,d);}
+                    public float getFloat(String k,float d){return real.getFloat(k,d);}
+                    public boolean getBoolean(String k,boolean d){return real.getBoolean(k,d);}
+                    public boolean contains(String k){return real.contains(k);}
+                    public void registerOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l){}
+                    public void unregisterOnSharedPreferenceChangeListener(OnSharedPreferenceChangeListener l){}
+                    public Editor edit() {
+                        Editor inner=real.edit();
+                        return new Editor() {
+                            public Editor putString(String k,String v){inner.putString(k,v);return this;}
+                            public Editor putStringSet(String k,Set<String> v){inner.putStringSet(k,v);return this;}
+                            public Editor putInt(String k,int v){inner.putInt(k,v);return this;}
+                            public Editor putLong(String k,long v){inner.putLong(k,v);return this;}
+                            public Editor putFloat(String k,float v){inner.putFloat(k,v);return this;}
+                            public Editor putBoolean(String k,boolean v){inner.putBoolean(k,v);return this;}
+                            public Editor remove(String k){inner.remove(k);return this;}
+                            public Editor clear(){inner.clear();return this;}
+                            public void apply(){inner.apply();}
+                            public boolean commit(){inner.commit();return false;}
+                        };
+                    }
+                };
+            }
+        };
+        try{GuestTransfer.saveConfig(failingContext,"15",GuestTransfer.UNIT_MINUTES,false,false);fail("写失败未抛异常");}catch(IOException expected){}
+        assertEquals(0,GuestTransfer.lifetimeMinutes(context));
+        assertEquals(GuestTransfer.UNIT_NEVER,GuestTransfer.lifetimeUnit(context));
+        assertTrue(GuestTransfer.allowUpload(context));
+        assertTrue(GuestTransfer.allowText(context));
         String oldToken=null;
         for(int minutes:new int[]{1,60,120,1440}) {
             GuestTransfer.saveLifetime(context,Integer.toString(minutes));prefs.edit().putBoolean("notifications",false).commit();assertEquals(minutes,GuestTransfer.lifetimeMinutes(context.createPackageContext(context.getPackageName(),0)));
@@ -137,14 +203,22 @@ public final class GuestLifetimeTest {
             int port=TestPorts.chat();
             try(LanNode node=new LanNode(port,true,"guest-ui","host","测试","",quiet);ActivityController<MainActivity> ac=Robolectric.buildActivity(MainActivity.class).setup()) {
                 settle(service);node.start();set(service,"node",node);MainActivity activity=ac.get();invoke(activity,"showGuest");Dialog dialog=ShadowDialog.getLatestDialog();
-                EditText input=input(dialog);assertEquals("60",input.getText().toString());input.setText("1441");button(dialog,"保存有效期").performClick();assertNotNull(input.getError());assertEquals(60,GuestTransfer.lifetimeMinutes(context));
-                Switch allowText=(Switch)views(dialog.getWindow().getDecorView()).stream().filter(v->v instanceof Switch&&"允许文本互传".contentEquals(((Switch)v).getText())).findFirst().orElseThrow();assertFalse(allowText.isChecked());
+                EditText input=input(dialog);assertEquals("60",input.getText().toString());
+                Button unitBtn=unitButton(dialog);assertEquals("分钟",unitBtn.getText().toString());
+                input.setText("0");button(dialog,"保存有效期").performClick();assertNotNull(input.getError());assertEquals(60,GuestTransfer.lifetimeMinutes(context));
+                Switch receive=(Switch)views(dialog.getWindow().getDecorView()).stream().filter(v->v instanceof Switch&&"允许对方向我发送文件".contentEquals(((Switch)v).getText())).findFirst().orElseThrow();
+                Switch allowText=(Switch)views(dialog.getWindow().getDecorView()).stream().filter(v->v instanceof Switch&&"允许文本互传".contentEquals(((Switch)v).getText())).findFirst().orElseThrow();
+                assertFalse(receive.isChecked());assertFalse(allowText.isChecked());
+                receive.setChecked(true);allowText.setChecked(true);
+                assertTrue(GuestTransfer.allowUpload(context));assertTrue(GuestTransfer.allowText(context));
                 input.setText("120");button(dialog,"保存有效期").performClick();assertNull(input.getError());assertEquals(120,GuestTransfer.lifetimeMinutes(context));
                 screenshot(dialog,"android-guest-settings-"+(dark?"dark":"light"));
                 Button folderButton=button(dialog,"添加文件夹");assertTrue(folderButton.getWidth()>0);assertTrue(folderButton.getRight()<=((View)folderButton.getParent()).getWidth());
                 dialog.dismiss();
-                invoke(activity,"settings");Dialog settings=ShadowDialog.getLatestDialog();button(settings,"保存").performClick();settle(service);assertEquals(120,GuestTransfer.lifetimeMinutes(context));if(settings.isShowing())settings.dismiss();
-                invoke(activity,"showGuest");dialog=ShadowDialog.getLatestDialog();assertEquals("120",input(dialog).getText().toString());dialog.dismiss();
+                invoke(activity,"settings");Dialog settings=ShadowDialog.getLatestDialog();button(settings,"保存").performClick();settle(service);assertEquals(120,GuestTransfer.lifetimeMinutes(context));assertTrue(GuestTransfer.allowUpload(context));assertTrue(GuestTransfer.allowText(context));if(settings.isShowing())settings.dismiss();
+                invoke(activity,"showGuest");dialog=ShadowDialog.getLatestDialog();assertEquals("120",input(dialog).getText().toString());
+                Switch reopenedText=(Switch)views(dialog.getWindow().getDecorView()).stream().filter(v->v instanceof Switch&&"允许文本互传".contentEquals(((Switch)v).getText())).findFirst().orElseThrow();
+                assertTrue(reopenedText.isChecked());dialog.dismiss();
                 try(GuestTransfer server=new GuestTransfer(context,Collections.emptyList(),true,true,true)) {
                     set(service,"guestTransfer",server);invoke(activity,"showGuest");dialog=ShadowDialog.getLatestDialog();screenshot(dialog,"android-guest-active-"+(dark?"dark":"light"));
                     Button receivedFiles=button(dialog,"查看已接收文件"),textTransfer=button(dialog,"文本互传");

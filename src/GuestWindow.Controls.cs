@@ -133,13 +133,25 @@ namespace FeiqLight
                 AccessibleRole = AccessibleRole.ComboBox;
             }
 
-            internal void SetItems(string[] next)
+            internal void SetItems(string[] next) { SetItemsWithPreferred(next, null); }
+
+            internal void SetItemsWithPreferred(string[] next, string preferred)
             {
                 string previous = SelectedItem;
                 items.Clear();
                 if (next != null) items.AddRange(next);
                 selectedIndex = previous != null ? items.IndexOf(previous) : -1;
+                if (selectedIndex < 0 && !string.IsNullOrEmpty(preferred)) selectedIndex = items.IndexOf(preferred);
                 if (selectedIndex < 0 && items.Count > 0) selectedIndex = 0;
+                Text = SelectedItem ?? "";
+                Invalidate();
+            }
+
+            internal void RestoreItem(string value)
+            {
+                int index = string.IsNullOrEmpty(value) ? (items.Count > 0 ? 0 : -1) : items.IndexOf(value);
+                if (index < 0 && items.Count > 0) index = 0;
+                selectedIndex = index;
                 Text = SelectedItem ?? "";
                 Invalidate();
             }
@@ -505,6 +517,123 @@ namespace FeiqLight
                         e.Bounds.Bottom - 1);
                 }
             }
+        }
+
+        private void ConfigureLifetimeUnit()
+        {
+            lifetimeUnitButton = (RoundedButton)Theme.Button("", null, false);
+            lifetimeUnitButton.AccessibleName = "链接有效期单位";
+            lifetimeUnitButton.Glyph = "chevron-down";
+            lifetimeUnitButton.ShowLabel = true;
+            lifetimeUnitButton.Font = Theme.Small;
+            lifetimeUnitButton.PlainHover = true;
+            lifetimeUnitButton.Radius = 0;
+            lifetimeField.Controls.Add(lifetimeUnitButton);
+            lifetimeUnitMenu = Theme.Menu(108);
+            string[] units =
+            {
+                AppSettings.GuestUnitMinutes,
+                AppSettings.GuestUnitHours,
+                AppSettings.GuestUnitDays,
+                AppSettings.GuestUnitNever
+            };
+            foreach (string unit in units)
+            {
+                string currentUnit = unit;
+                var item = new ToolStripMenuItem(GuestTransfer.UnitLabel(unit)) { Tag = currentUnit };
+                item.Click += delegate
+                {
+                    SelectLifetimeUnit(currentUnit, true);
+                };
+                lifetimeUnitMenu.Items.Add(item);
+            }
+            lifetimeUnitButton.Click += delegate
+            {
+                if (!lifetimeUnitButton.Enabled) return;
+                lifetimeUnitMenu.Show(
+                    lifetimeUnitButton,
+                    new Point(lifetimeUnitButton.Width, lifetimeUnitButton.Height),
+                    ToolStripDropDownDirection.BelowLeft);
+            };
+            SelectLifetimeUnit(network.Settings.GuestLifetimeUnit, false);
+        }
+
+        private void SelectLifetimeUnit(string unit, bool userAction)
+        {
+            string normalized = AppSettings.NormalizeGuestLifetimeUnit(unit);
+            if (normalized.Length == 0) normalized = AppSettings.GuestUnitMinutes;
+            bool wasNever = lifetimeUnit == AppSettings.GuestUnitNever;
+            bool isNever = normalized == AppSettings.GuestUnitNever;
+            if (!wasNever && isNever)
+            {
+                string current = (lifetime.Text ?? "").Trim();
+                if (current.Length > 0 && current != "不限时长") lastFiniteLifetimeText = current;
+            }
+            lifetimeUnit = normalized;
+            foreach (ToolStripMenuItem item in lifetimeUnitMenu.Items.OfType<ToolStripMenuItem>())
+            {
+                item.Checked = (item.Tag as string) == normalized;
+            }
+            lifetimeUnitButton.Text = GuestTransfer.UnitLabel(normalized);
+            lifetime.ReadOnly = isNever;
+            lifetime.TabStop = !isNever;
+            if (isNever)
+            {
+                lifetime.Text = "不限时长";
+            }
+            else if (wasNever || lifetime.Text == "不限时长")
+            {
+                lifetime.Text = !string.IsNullOrEmpty(lastFiniteLifetimeText)
+                    ? lastFiniteLifetimeText
+                    : normalized == AppSettings.GuestUnitMinutes ? "60" : "1";
+                if (userAction)
+                {
+                    lifetime.Focus();
+                    lifetime.SelectAll();
+                }
+            }
+            ApplyLifetimeColors();
+            LayoutLifetimeUnitButton(CurrentDpiScale());
+        }
+
+        private int MeasureLifetimeUnitWidth(float scale)
+        {
+            int textW = TextRenderer.MeasureText(
+                "不过期", Theme.Small, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width;
+            return Math.Max((int)Math.Round(90 * scale), textW + (int)Math.Round(48 * scale));
+        }
+
+        private void LayoutLifetimeUnitButton(float scale)
+        {
+            if (lifetimeUnitButton == null || lifetimeField.Width <= 0 || lifetimeField.Height <= 0) return;
+            int unitW = Math.Min(MeasureLifetimeUnitWidth(scale), Math.Max(48, lifetimeField.Width - (int)Math.Round(52 * scale)));
+            int insetY = Math.Max(3, (int)Math.Round(3 * scale));
+            int insetR = Math.Max(4, (int)Math.Round(4 * scale));
+            lifetimeUnitButton.SetBounds(
+                lifetimeField.Width - insetR - unitW,
+                insetY,
+                unitW,
+                Math.Max(18, lifetimeField.Height - insetY * 2));
+            lifetimeField.Padding = new Padding(
+                (int)Math.Round(10 * scale), 0, unitW + insetR + (int)Math.Round(4 * scale), 0);
+            lifetimeField.PerformLayout();
+        }
+
+        private void ApplyLifetimeColors()
+        {
+            bool active = session != null && session.Active;
+            bool mutedText = active || lifetimeUnit == AppSettings.GuestUnitNever;
+            lifetimeField.BackColor = Theme.Canvas;
+            lifetime.BackColor = Theme.Ice;
+            lifetime.ForeColor = mutedText ? Theme.Muted : Theme.Ink;
+            if (lifetimeUnitButton != null)
+            {
+                lifetimeUnitButton.BackColor = Theme.Ice;
+                lifetimeUnitButton.ForeColor = active ? Theme.Muted : Theme.Ink;
+                lifetimeUnitButton.HoverFore = Theme.Blue;
+                lifetimeUnitButton.Invalidate();
+            }
+            lifetimeField.Invalidate();
         }
     }
 }

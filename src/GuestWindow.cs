@@ -35,9 +35,14 @@ namespace FeiqLight
         private readonly ToggleSwitch allowText = new ToggleSwitch { Text = "允许文本互传", AccessibleName = "允许文本互传", Checked = false };
         private readonly Label netTitle = Theme.Label("局域网地址", Theme.Section, Theme.Ink);
         private readonly AddressPicker addressPicker;
-        private readonly Label lifetimeTitle = Theme.Label("链接有效期（分钟，1–1440）", Theme.Small, Theme.Muted);
+        private readonly Label lifetimeTitle = Theme.Label("链接有效期", Theme.Small, Theme.Muted);
         private readonly RoundedInput lifetimeField = new RoundedInput();
         private readonly TextBox lifetime;
+        private RoundedButton lifetimeUnitButton;
+        private ContextMenuStrip lifetimeUnitMenu;
+        private string lifetimeUnit = AppSettings.GuestUnitMinutes;
+        private string lastFiniteLifetimeText = "60";
+        private bool loadingConfig;
         private readonly Button saveLifetime;
         private readonly Panel footerBar = new BufferedCanvas();
         private readonly Label state = Theme.Label("就绪", Theme.Small, Theme.Muted);
@@ -59,22 +64,44 @@ namespace FeiqLight
         internal GuestWindow(MainForm main, LanService network)
         {
             lifetime = lifetimeField.Input;
-            lifetime.MaxLength = 8; lifetime.AccessibleName = "链接有效期（分钟）";
+            lifetime.MaxLength = 9;
+            lifetime.AccessibleName = "链接有效期";
             this.main = main;
             this.network = network;
-            lifetime.Text = network.Settings.GuestLifetimeMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            loadingConfig = true;
+            upload.Checked = network.Settings.GuestAllowUpload;
+            allowText.Checked = network.Settings.GuestAllowText;
+            lastFiniteLifetimeText = GuestTransfer.DisplayLifetimeValue(network.Settings);
+            lifetime.Text = network.Settings.GuestLifetimeUnit == AppSettings.GuestUnitNever
+                ? "不过期"
+                : lastFiniteLifetimeText;
+            ConfigureLifetimeUnit();
             saveLifetime = Theme.Button("保存有效期", delegate {
-                try { SaveLifetime(); SetState("有效期已保存，下次开启时使用；重启不会恢复旧链接", false); }
-                catch (Exception error) { SetState(error.Message, true); lifetime.Focus(); }
+                try
+                {
+                    SaveLifetime();
+                    SetState("配置已保存，下次开启时使用；重启不会恢复旧链接", false);
+                }
+                catch (Exception error)
+                {
+                    SetState(error.Message, true);
+                    if (!lifetime.ReadOnly) lifetime.Focus();
+                }
             }, false);
-            tips.SetToolTip(lifetime, "默认 60 分钟，最多 24 小时。只保存时长，不恢复旧链接。");
+            tips.SetToolTip(lifetime, "自定义时长或选择不过期；仅保存配置，重启不恢复旧链接。");
             Text = "临时浏览器传输";
             ClientSize = new Size(920, 620);
             MinimumSize = new Size(680, 580);
             UseSecondaryChrome();
 
             addressPicker = new AddressPicker(monoFont);
-            addressPicker.SelectedIndexChanged += delegate { UpdateLinkPreview(); };
+            addressPicker.SelectedIndexChanged += delegate
+            {
+                UpdateLinkPreview();
+                PersistOptions();
+            };
+            upload.CheckedChanged += delegate { PersistOptions(); };
+            allowText.CheckedChanged += delegate { PersistOptions(); };
 
             // 顶栏直接落在 Canvas 背景上，不用线条硬隔断。
             headerHint.AutoEllipsis = true;
@@ -204,6 +231,7 @@ namespace FeiqLight
             timer.Start();
 
             ReloadAddresses();
+            loadingConfig = false;
             ApplyColors();
             UpdateActions();
             Relayout();
@@ -394,11 +422,12 @@ namespace FeiqLight
                 addressPicker.Bounds = new Rectangle(pickerX, rowTop, refreshIp.Left - (int)Math.Round(4 * s) - pickerX, pickerH);
             }
             int lifetimeTop = Math.Max(addressPicker.Bottom, linkBlock.Bottom) + (int)(8 * s);
-            int buttonWidth = (int)(110 * s), inputWidth = (int)(72 * s), inputGap = (int)(10 * s);
+            int buttonWidth = (int)(110 * s), inputGap = (int)(10 * s);
+            int inputWidth = Math.Max((int)Math.Round(164 * s), MeasureLifetimeUnitWidth(s) + (int)Math.Round(72 * s));
             saveLifetime.Bounds = new Rectangle(pw - buttonWidth, lifetimeTop, buttonWidth, (int)(32 * s));
-            lifetimeField.Padding = new Padding((int)(10 * s), 0, (int)(10 * s), 0);
             lifetimeField.Bounds = new Rectangle(saveLifetime.Left - inputGap - inputWidth, lifetimeTop, inputWidth, saveLifetime.Height);
-            lifetimeTitle.Bounds = new Rectangle(0, lifetimeTop + (int)(5 * s), lifetimeField.Left - inputGap, (int)(24 * s));
+            LayoutLifetimeUnitButton(s);
+            lifetimeTitle.Bounds = new Rectangle(0, lifetimeTop + (int)(5 * s), Math.Max(40, lifetimeField.Left - inputGap), (int)(24 * s));
         }
 
         private void LayoutLifetime(int width, int top, float scale)
@@ -406,16 +435,8 @@ namespace FeiqLight
             lifetimeTitle.Bounds = new Rectangle(0, top + (int)(6 * scale), width, (int)(20 * scale));
             int buttonWidth = (int)(110 * scale), gap = (int)(10 * scale);
             saveLifetime.Bounds = new Rectangle(width - buttonWidth, lifetimeTitle.Bottom + (int)(2 * scale), buttonWidth, (int)(32 * scale));
-            lifetimeField.Padding = new Padding((int)(10 * scale), 0, (int)(10 * scale), 0);
-            lifetimeField.Bounds = new Rectangle(0, saveLifetime.Top, Math.Max(40, width - buttonWidth - gap), saveLifetime.Height);
-        }
-
-        private void SaveLifetime()
-        {
-            int minutes;
-            if (!Int32.TryParse(lifetime.Text.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out minutes) || minutes < 1 || minutes > AppSettings.MaxGuestLifetimeMinutes)
-                throw new ArgumentException("请输入 1–1440 的整数分钟数（最多 24 小时）。");
-            main.SaveGuestLifetime(minutes);
+            lifetimeField.Bounds = new Rectangle(0, saveLifetime.Top, Math.Max(120, width - buttonWidth - gap), saveLifetime.Height);
+            LayoutLifetimeUnitButton(scale);
         }
 
         private static void StyleToolbarIcon(Button button, bool accentTonal)
@@ -479,10 +500,7 @@ namespace FeiqLight
             netTitle.ForeColor = Theme.Ink;
             lifetimeTitle.BackColor = Theme.Canvas;
             lifetimeTitle.ForeColor = Theme.Muted;
-            lifetimeField.BackColor = Theme.Canvas;
-            lifetime.BackColor = Theme.Ice;
-            lifetime.ForeColor = lifetimeField.Enabled ? Theme.Ink : Theme.Muted;
-            lifetimeField.Invalidate();
+            ApplyLifetimeColors();
             StyleActionButton(saveLifetime, 0, 8);
 
             linkBlock.BackColor = Theme.Canvas;
@@ -528,8 +546,10 @@ namespace FeiqLight
             bool active = session != null && session.Active;
             if (active)
             {
-                int left = (int)Math.Ceiling(session.RemainingMilliseconds / 60000.0);
-                statusChip.Set("开放中 · 剩余 " + left + " 分钟", true);
+                string label = session.NeverExpires
+                    ? "开放中 · 不过期"
+                    : "开放中 · " + GuestTransfer.FormatRemaining(session.RemainingMilliseconds, true);
+                statusChip.Set(label, true);
             }
             else statusChip.Set("未开启", false);
         }
@@ -550,7 +570,10 @@ namespace FeiqLight
             string[] items = network.LoopbackOnly
                 ? new[] { "127.0.0.1" }
                 : LanNetwork.Scan().Select(l => l.Address.ToString()).Distinct().ToArray();
-            addressPicker.SetItems(items);
+            bool previousLoading = loadingConfig;
+            loadingConfig = true;
+            try { addressPicker.SetItemsWithPreferred(items, network.Settings.GuestPreferredAddress); }
+            finally { loadingConfig = previousLoading; }
             UpdateLinkPreview();
         }
 
@@ -634,9 +657,11 @@ namespace FeiqLight
 
         private string StateText()
         {
-            int left = (int)Math.Ceiling(session.RemainingMilliseconds / 60000.0);
             int received = session.SavedFiles.Length;
-            return "剩余约 " + left + " 分钟 · 已接收 " + received + " 个文件";
+            string timeText = session.NeverExpires
+                ? "不过期（手动结束前有效）"
+                : GuestTransfer.FormatRemaining(session.RemainingMilliseconds, false);
+            return timeText + " · 已接收 " + received + " 个文件";
         }
 
         private void SetState(string text, bool error)
@@ -733,8 +758,8 @@ namespace FeiqLight
             upload.Enabled = allowText.Enabled = !active;
             textTransfer.Enabled = active && session.AllowText;
             lifetimeField.Enabled = saveLifetime.Enabled = !active;
-            lifetime.ForeColor = active ? Theme.Muted : Theme.Ink;
-            lifetimeField.Invalidate();
+            if (lifetimeUnitButton != null) lifetimeUnitButton.Enabled = !active;
+            ApplyLifetimeColors();
             refreshIp.Enabled = !active;
             addressPicker.Enabled = !active;
             copy.Enabled = qr.Enabled = active;
@@ -757,6 +782,7 @@ namespace FeiqLight
                 timer.Stop(); timer.Dispose();
                 copyReset.Stop(); copyReset.Dispose();
                 tips.Dispose();
+                if (lifetimeUnitMenu != null) lifetimeUnitMenu.Dispose();
                 monoFont.Dispose();
                 if(textWindow!=null){textWindow.ClearAndClose();textWindow=null;}
                 if (session != null) {GuestTransfer current=session;session=null;current.RequestEnd(GuestTransfer.StopReason.Manual);System.Threading.Tasks.Task.Run(()=>current.Dispose());}

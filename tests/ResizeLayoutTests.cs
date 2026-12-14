@@ -126,11 +126,12 @@ namespace FeiqLight.Tests
                         Application.DoEvents();
                         Check(divider.Left == Scaled(main, 480) && node.Settings.SidebarWidth == 480, "临时缩窗覆盖偏好宽度");
                         SendMessage(divider.Handle, 0x100, new IntPtr((int)Keys.Home), IntPtr.Zero);
-                        Check(node.Settings.SidebarWidth == 336 && divider.Left == Scaled(main, 336), "Home 未恢复默认宽度");
+                        int def = AppSettings.DefaultSidebarWidth;
+                        Check(node.Settings.SidebarWidth == def && divider.Left == Scaled(main, def), "Home 未恢复默认宽度");
                         SendMessage(divider.Handle, 0x100, new IntPtr((int)Keys.Left), IntPtr.Zero);
-                        Check(node.Settings.SidebarWidth == 328 && divider.Left == Scaled(main, 328), "左方向键未调整宽度");
+                        Check(node.Settings.SidebarWidth == def - 8 && divider.Left == Scaled(main, def - 8), "左方向键未调整宽度");
                         SendMessage(divider.Handle, 0x100, new IntPtr((int)Keys.Right), IntPtr.Zero);
-                        Check(node.Settings.SidebarWidth == 336 && divider.Left == Scaled(main, 336), "右方向键未调整宽度");
+                        Check(node.Settings.SidebarWidth == def && divider.Left == Scaled(main, def), "右方向键未调整宽度");
                         main.WindowState=FormWindowState.Maximized;Application.DoEvents();Render(main,"maximized-"+theme);
                         main.WindowState = FormWindowState.Normal;
                         Contacts(main).SetItems(new ConversationList.Item[0]);
@@ -142,7 +143,7 @@ namespace FeiqLight.Tests
             }
             Run("联系人宽度：旧配置、异常值、重启和设置保存",()=>{
                 Theme.Configure(false,"blue");LocalStore store=new LocalStore(Path.Combine(root,"restore"));
-                File.WriteAllText(Path.Combine(store.Root,"settings.json"),"{\"Nickname\":\"旧配置\"}");Check(store.LoadSettings().SidebarWidth==336,"旧配置默认值错误");
+                File.WriteAllText(Path.Combine(store.Root,"settings.json"),"{\"Nickname\":\"旧配置\"}");Check(store.LoadSettings().SidebarWidth==AppSettings.DefaultSidebarWidth,"旧配置默认值错误");
                 using(LanService node=Node(store)) using(MainForm main=new MainForm(node,store)) {
                     main.Show();Application.DoEvents();DragSidebar(main,248);
                     using(Timer save=new Timer {Interval=40}) {

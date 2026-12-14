@@ -137,7 +137,7 @@ namespace FeiqLight
                 Margin = Padding.Empty,
                 BackColor = Theme.Surface
             };
-            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 336));
+            layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, AppSettings.DefaultSidebarWidth));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 8));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -163,7 +163,10 @@ namespace FeiqLight
             chatHost.Margin = Padding.Empty;
             layout.Controls.Add(chatHost, 2, 0);
             sidebarDivider.WidthRequested += SetSidebarWidth;
-            sidebarDivider.ResetRequested += delegate { SetSidebarWidth((int)Math.Round(336 * WindowScale)); };
+            sidebarDivider.ResetRequested += delegate
+            {
+                SetSidebarWidth((int)Math.Round(AppSettings.DefaultSidebarWidth * WindowScale));
+            };
             layout.SizeChanged += delegate { ApplySidebarWidth(); };
 
             var top = new BufferedLayoutTable

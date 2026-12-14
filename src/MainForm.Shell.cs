@@ -537,7 +537,9 @@ namespace FeiqLight
         private void ApplySidebarWidth()
         {
             float scale = WindowScale;
-            int requested = network.Settings.SidebarWidth > 0 ? network.Settings.SidebarWidth : 336;
+            int requested = network.Settings.SidebarWidth > 0
+                ? network.Settings.SidebarWidth
+                : AppSettings.DefaultSidebarWidth;
             int minimum = (int)Math.Round(200 * scale);
             int maximum = Math.Max(
                 minimum,

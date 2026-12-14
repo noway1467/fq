@@ -424,8 +424,11 @@
       if (!/^[a-f0-9]{64}$/.test(token)) throw new Error('链接不完整，请使用对方复制的完整链接或二维码');
       const data = await api('/api/guest');
       if (ended) return;
-      const remaining = Number.isFinite(data.remainingMilliseconds) ? data.remainingMilliseconds : Date.parse(data.until) - Date.now();
-      expires = performance.now() + Math.max(0, remaining);
+      const neverExpires = data.neverExpires === true;
+      if (!neverExpires) {
+        const remaining = Number.isFinite(data.remainingMilliseconds) ? data.remainingMilliseconds : Date.parse(data.until) - Date.now();
+        expires = performance.now() + Math.max(0, remaining);
+      }
       requestIds=data.requestIds===true;folders=data.folders===true;
       $('choose-folder').hidden=!folders||!('webkitdirectory' in $('folder-picker'));
       if (Number.isSafeInteger(data.limit) && data.limit > 0) uploadLimit = data.limit;
@@ -451,15 +454,30 @@
       textEnabled = data.text === true;
       $('text-transfer').hidden = !textEnabled;
       if (textEnabled) { pollTexts(); textPollTimer = setInterval(pollTexts, 1000); }
-      const tick = () => {
-        if (ended) return;
-        const seconds = Math.max(0, Math.ceil((expires - performance.now()) / 1000));
-        $('session').textContent = seconds ? '连接已就绪 · ' + Math.floor(seconds / 60) + '分' + String(seconds % 60).padStart(2, '0') + '秒后结束' : '本次临时传输已到期结束';
-        if (!seconds && !ended) {
-          endSession('本次临时传输已到期结束');
+      const formatRemaining = seconds => {
+        if (seconds >= 86400) {
+          const days = Math.floor(seconds / 86400), hours = Math.floor((seconds % 86400) / 3600);
+          return hours ? days + '天' + hours + '小时后结束' : days + '天后结束';
         }
+        if (seconds >= 3600) {
+          const hours = Math.floor(seconds / 3600), mins = Math.floor((seconds % 3600) / 60);
+          return mins ? hours + '小时' + mins + '分后结束' : hours + '小时后结束';
+        }
+        return Math.floor(seconds / 60) + '分' + String(seconds % 60).padStart(2, '0') + '秒后结束';
       };
-      tick(); sessionTimer = setInterval(tick, 1000);
+      if (neverExpires) {
+        $('session').textContent = '连接已就绪 · 不过期（手动结束前有效）';
+      } else {
+        const tick = () => {
+          if (ended) return;
+          const seconds = Math.max(0, Math.ceil((expires - performance.now()) / 1000));
+          $('session').textContent = seconds ? '连接已就绪 · ' + formatRemaining(seconds) : '本次临时传输已到期结束';
+          if (!seconds && !ended) {
+            endSession('本次临时传输已到期结束');
+          }
+        };
+        tick(); sessionTimer = setInterval(tick, 1000);
+      }
       if (!ended && location.hash.endsWith('&qr')) {
         $('qr-panel').hidden = false;
         $('qr-toggle').setAttribute('aria-expanded', 'true');

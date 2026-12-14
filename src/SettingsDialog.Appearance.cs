@@ -105,7 +105,7 @@ namespace FeiqLight
                 using (GraphicsPath frame = Theme.RoundedF(rect, r))
                 {
                     PaintPreviewBackdrop(g, frame, rect, hex, dark.Checked, backgroundMode, scale);
-                    using (var font = new Font(Theme.Body.FontFamily, messageSize))
+                    using (var font = Theme.UiFont(messageSize))
                     {
                         Rectangle left;
                         Rectangle right;
@@ -124,7 +124,7 @@ namespace FeiqLight
                         {
                             g.FillPath(b, path);
                         }
-                        Color outFill = Theme.Blend(blue, surface, dark.Checked ? .42F : .15F);
+                        Color outFill = Theme.OutgoingFor(blue, surface, Theme.Hex(hex[5]), dark.Checked);
                         using (GraphicsPath path = Theme.Rounded(right, 10))
                         using (var b = new SolidBrush(outFill))
                         {

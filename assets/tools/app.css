@@ -630,8 +630,44 @@ button.file-open{display:block;max-width:100%;min-height:0;padding:0;border:0;bo
     width:min(var(--remote-panel-width,280px),calc(100% - 16px));
   }
 }
-.phone-buttons{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}.phone-target .pointer-controls,.phone-target .shortcuts,.phone-target .type-buttons [data-key]{display:none}.phone-target .remote-controls{flex-direction:column;gap:8px}.phone-target .typing-controls{display:flex}.phone-target .type-buttons{grid-template-columns:1fr}.phone-target .typing-controls textarea{min-height:80px}.phone-target #keyboard{display:none}.phone-target #control-panel{display:flex}.phone-target #phone-controls{flex:0}
-.phone-target #control-panel,.phone-target .remote-controls{gap:4px}.phone-target .typing-controls textarea{min-height:64px;height:64px}.phone-target .type-buttons{grid-template-columns:repeat(2,minmax(0,1fr))}.phone-target.typing-mode #phone-controls{display:none}
-.phone-target .typing-controls{min-height:116px}
 .pointer-pads{display:flex;flex:1;min-height:0;gap:4px}#wheel-pad{width:48px;flex-shrink:0;display:flex;flex-direction:column;align-items:center;justify-content:space-between;padding:4px;background:var(--container);color:var(--muted);border:1px solid var(--line);border-radius:var(--radius);font-size:12px;touch-action:none;user-select:none;cursor:ns-resize}#wheel-pad:hover,#wheel-pad.scrolling{background:var(--selected);color:var(--ink)}
-.desktop-keys{min-width:0;flex-shrink:0}.clipboard-buttons,.modifiers,.chord-entry{display:flex;gap:4px;min-width:0}.clipboard-buttons button,.modifiers button{flex:1;min-width:0;padding:4px}.clipboard-buttons:has(button:not([hidden])){min-height:38px}#chord-controls{margin-top:6px}.chord-entry{margin-top:4px}.chord-entry input{flex:1;width:0;padding:4px 8px}.chord-entry button{padding:4px 8px}.shortcuts [data-chord="ctrl+shift+escape"]{grid-column:span 2}.phone-target .desktop-keys{display:none}.layout-stacked .desktop-keys{min-height:0;overflow:auto}
+.desktop-keys{min-width:0;flex-shrink:0}.clipboard-buttons,.modifiers,.chord-entry{display:flex;gap:4px;min-width:0}.clipboard-buttons button,.modifiers button{flex:1;min-width:0;padding:4px}.clipboard-buttons:has(button:not([hidden])){min-height:38px}#chord-controls{margin-top:6px}.chord-entry{margin-top:4px}.chord-entry input{flex:1;width:0;padding:4px 8px}.chord-entry button{padding:4px 8px}.shortcuts [data-chord="ctrl+shift+escape"]{grid-column:span 2}.layout-stacked .desktop-keys{min-height:0;overflow:auto}
+.typing-actions{display:contents}
+.phone-buttons{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+.phone-target .pointer-controls,.phone-target .shortcuts,.phone-target .type-buttons [data-key],.phone-target #keyboard,.phone-target .desktop-keys{display:none}
+.phone-target #control-panel{display:flex;padding:10px;gap:8px;background:var(--container)}
+.phone-target .remote-toolbar{display:flex;flex-wrap:wrap;gap:6px;flex-shrink:0}
+.phone-target .remote-toolbar>button{flex:1 1 0;min-width:0;min-height:36px;padding:6px 8px;border-radius:10px;font-size:13px;background:var(--surface);border-color:var(--line)}
+.phone-target .remote-toolbar>#remote-disconnect{color:var(--error);background:color-mix(in srgb,var(--error) 10%,var(--surface));border-color:color-mix(in srgb,var(--error) 28%,var(--line));font-weight:600}
+.phone-target .remote-toolbar>#remote-disconnect:hover{background:color-mix(in srgb,var(--error) 16%,var(--surface))}
+.phone-target .remote-controls{flex-direction:column;gap:8px;min-height:0;flex:1}
+.phone-target #phone-controls{flex:0 0 auto}
+.phone-target .phone-buttons{display:flex;padding:3px;gap:2px;background:var(--surface);border:1px solid var(--line);border-radius:12px}
+.phone-target .phone-buttons button{flex:1 1 auto;display:inline-flex;align-items:center;justify-content:center;gap:4px;min-height:36px;padding:6px 6px;border:0;border-radius:9px;background:transparent;color:var(--ink);font-size:13px;font-weight:500;white-space:nowrap}
+.phone-target .phone-buttons button:hover,.phone-target .phone-buttons button:active{background:var(--selected);color:var(--primary)}
+.phone-target .phone-buttons svg{width:15px;height:15px;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;flex-shrink:0}
+.phone-target .typing-controls{display:flex;flex:1;min-height:0;padding:8px;gap:8px;background:var(--surface);border:1px solid var(--line);border-radius:12px;transition:border-color .16s ease,box-shadow .16s ease}
+.phone-target .typing-controls:focus-within{border-color:var(--primary);box-shadow:0 0 0 2px var(--primary-soft)}
+.phone-target .typing-controls textarea{flex:1 1 56px;min-height:52px;height:auto;padding:8px 10px;border-radius:9px;border:1px solid transparent;background:var(--container);font-size:14px;line-height:1.4;outline:none}
+.phone-target .typing-controls textarea:focus{background:var(--container);border-color:transparent;box-shadow:none}
+.phone-target .typing-actions{display:flex;flex-wrap:wrap;gap:6px;flex-shrink:0}
+.phone-target .type-buttons,.phone-target .clipboard-buttons{display:contents}
+.phone-target .clipboard-buttons:has(button:not([hidden])){min-height:0}
+.phone-target .typing-actions button{min-height:36px;padding:6px 10px;border-radius:9px;font-size:13px;min-width:0;white-space:nowrap}
+.phone-target #type-text{flex:1.2 1 82px;font-weight:600}
+.phone-target #phone-enter{flex:0.8 1 54px;background:var(--container)}
+.phone-target #clipboard-send{flex:1.2 1 92px;background:var(--container)}
+@media(orientation:portrait){
+  .phone-target #remote{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) auto}
+  .phone-target.controls-hidden #remote{grid-template-rows:1fr}
+  .phone-target #control-panel{padding:8px 10px calc(8px + env(safe-area-inset-bottom,0px));gap:7px;max-height:min(calc(var(--view-height,100dvh) * 0.48),260px)}
+  .phone-target .remote-controls{flex:0 0 auto;gap:7px}
+  .phone-target .typing-controls{flex:0 0 auto;padding:7px;gap:7px}
+  .phone-target .typing-controls textarea{flex:none;min-height:48px;height:52px}
+}
+@media(orientation:portrait) and (max-height:540px){
+  .phone-target.typing-mode #phone-controls{display:none}
+  .phone-target.typing-mode #remote{grid-template-rows:minmax(0,1fr) auto}
+  .phone-target.typing-mode #control-panel{padding:6px 8px calc(6px + env(safe-area-inset-bottom,0px));gap:6px;max-height:200px}
+  .phone-target.typing-mode .typing-controls textarea{min-height:44px;height:48px}
+}

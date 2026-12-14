@@ -77,18 +77,47 @@ namespace FeiqLight
             }
         }
 
-        internal void SaveGuestLifetime(int minutes)
+        internal void SaveGuestLifetime(int minutes, string unit = AppSettings.GuestUnitMinutes)
         {
-            if (minutes < 1 || minutes > AppSettings.MaxGuestLifetimeMinutes)
+            SaveGuestConfig(
+                minutes,
+                unit,
+                network.Settings.GuestAllowUpload,
+                network.Settings.GuestAllowText,
+                network.Settings.GuestPreferredAddress);
+        }
+
+        internal void SaveGuestConfig(
+            int minutes, string unit, bool allowUpload, bool allowText, string preferredAddress)
+        {
+            string normalizedUnit = AppSettings.NormalizeGuestLifetimeUnit(unit);
+            if (normalizedUnit.Length == 0) throw new ArgumentException("请选择有效的链接有效期单位。");
+            if (normalizedUnit == AppSettings.GuestUnitNever)
             {
-                throw new ArgumentException("请输入 1–1440 的整数分钟数（最多 24 小时）。");
+                minutes = 0;
             }
-            int previous = network.Settings.GuestLifetimeMinutes;
-            network.Settings.GuestLifetimeMinutes = minutes;
+            else if (minutes < 1 || minutes > AppSettings.MaxGuestLifetimeMinutes)
+            {
+                throw new ArgumentException("请输入 1–" + AppSettings.MaxGuestLifetimeMinutes + " 的整数分钟数。");
+            }
+            int prevMinutes = network.Settings.GuestLifetimeMinutes;
+            string prevUnit = network.Settings.GuestLifetimeUnit;
+            bool prevUpload = network.Settings.GuestAllowUpload;
+            bool prevText = network.Settings.GuestAllowText;
+            string prevAddress = network.Settings.GuestPreferredAddress;
+            network.Settings.GuestLifetimeUnit = normalizedUnit;
+            if (normalizedUnit != AppSettings.GuestUnitNever) network.Settings.GuestLifetimeMinutes = minutes;
+            network.Settings.GuestAllowUpload = allowUpload;
+            network.Settings.GuestAllowText = allowText;
+            network.Settings.GuestPreferredAddress = preferredAddress ?? "";
             try { store.SaveSettings(network.Settings); }
             catch
             {
-                network.Settings.GuestLifetimeMinutes = previous;
+                network.Settings.GuestLifetimeUnit = prevUnit;
+                if (prevUnit != AppSettings.GuestUnitNever) network.Settings.GuestLifetimeMinutes = prevMinutes;
+                network.Settings.GuestAllowUpload = prevUpload;
+                network.Settings.GuestAllowText = prevText;
+                network.Settings.GuestPreferredAddress = prevAddress;
                 throw;
             }
         }
@@ -440,7 +469,14 @@ namespace FeiqLight
             next.GuestWindow = previous.GuestWindow;
             next.HistoryWindow = previous.HistoryWindow;
             next.ClipboardSyncPeers = previous.ClipboardSyncPeers;
-            next.GuestLifetimeMinutes = previous.GuestLifetimeMinutes;
+            next.GuestLifetimeUnit = previous.GuestLifetimeUnit;
+            if (previous.GuestLifetimeUnit != AppSettings.GuestUnitNever)
+            {
+                next.GuestLifetimeMinutes = previous.GuestLifetimeMinutes;
+            }
+            next.GuestAllowUpload = previous.GuestAllowUpload;
+            next.GuestAllowText = previous.GuestAllowText;
+            next.GuestPreferredAddress = previous.GuestPreferredAddress;
             next.SidebarWidth = previous.SidebarWidth;
             next.KnownPeers = previous.KnownPeers;
             next.Conversations = previous.Conversations;

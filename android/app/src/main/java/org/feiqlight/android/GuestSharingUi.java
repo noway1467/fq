@@ -97,9 +97,10 @@ final class GuestSharingUi {
         card.setPadding(a.dp(14), a.dp(12), a.dp(14), a.dp(12));
 
         LinearLayout topRow = a.row();
-        long leftMinutes = running ? active.remainingMinutes() : 0;
-        TextView badge = a.text(running ? "开放中 · 剩余约 " + leftMinutes + " 分钟" : "未开启",
-                12, running ? a.ONLINE : a.MUTED);
+        String badgeText = !running ? "未开启"
+                : active.neverExpires ? "开放中 · 不过期"
+                : "开放中 · " + GuestTransfer.formatRemaining(active.remainingMinutes());
+        TextView badge = a.text(badgeText, 12, running ? a.ONLINE : a.MUTED);
         badge.setTypeface(null, Typeface.BOLD);
         badge.setPadding(a.dp(10), a.dp(4), a.dp(10), a.dp(4));
         badge.setBackground(a.shape(
@@ -224,7 +225,9 @@ final class GuestSharingUi {
                     a.error("本次临时传输已结束，请重新开启生成新链接");
                     return;
                 }
-                badge.setText(String.format(Locale.ROOT, "开放中 · 剩余约 %d 分钟", active.remainingMinutes()));
+                badge.setText(active.neverExpires
+                        ? "开放中 · 不过期"
+                        : "开放中 · " + GuestTransfer.formatRemaining(active.remainingMinutes()));
                 countdownHandler.postDelayed(this, 1000);
             }
         };

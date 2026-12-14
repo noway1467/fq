@@ -8,7 +8,7 @@ namespace FeiqLight
 {
     public sealed partial class SettingsDialog
     {
-        private readonly Font titleFont = new Font(Theme.Body.FontFamily, 15F, FontStyle.Bold);
+        private readonly Font titleFont = Theme.UiFont(15F, FontStyle.Bold);
         private readonly string[] tabNames = { "通用", "外观", "文件", "诊断", "关于" };
         private readonly string[] tabSubtitles =
         {

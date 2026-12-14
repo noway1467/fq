@@ -42,6 +42,7 @@ import org.feiqlight.android.core.Protocol;
 
 /** 负责主界面顶栏、多选栏、会话列表页、聊天骨架/输入区与 onActivityResult 调度。 */
 final class MainPagesUi {
+    static final int COMPOSER_MAX_LINES = 7;
     private final MainActivity a;
 
     MainPagesUi(MainActivity activity) {
@@ -509,16 +510,27 @@ final class MainPagesUi {
                 super.onMeasure(width, height);
                 if (a.editor != null && a.editor.getParent() == this) {
                     int padding = a.editor.getCompoundPaddingTop() + a.editor.getCompoundPaddingBottom();
-                    // Emoji 和字体回退会增高实际行框；用本次排版的前三行，避免截掉第三行文字。
+                    int baseLineHeight = Math.max(1, a.editor.getLineHeight());
                     Layout layout = a.editor.getLayout();
-                    int textHeight = layout == null
-                            ? a.editor.getLineHeight() * 3
-                            : layout.getLineBottom(Math.min(3, layout.getLineCount()) - 1);
+                    int textHeight;
+                    if (layout != null && layout.getLineCount() >= COMPOSER_MAX_LINES) {
+                        // Emoji 和字体回退会增高实际行框；达到上限行数时按实际排版截取，避免截掉末行文字。
+                        textHeight = layout.getLineBottom(COMPOSER_MAX_LINES - 1);
+                    } else {
+                        // 未达上限前按上限行数预留最大高度，避免 1 行时锁死 maxHeight 导致直接输入不增高。
+                        int perLine = baseLineHeight;
+                        if (layout != null && layout.getLineCount() > 0) {
+                            for (int i = 0; i < layout.getLineCount(); i++) {
+                                perLine = Math.max(perLine, layout.getLineBottom(i) - layout.getLineTop(i));
+                            }
+                        }
+                        textHeight = perLine * COMPOSER_MAX_LINES;
+                    }
                     int natural = textHeight + padding;
                     int budget = View.MeasureSpec.getMode(height) == View.MeasureSpec.UNSPECIFIED
                             ? natural
                             : View.MeasureSpec.getSize(height) - getPaddingTop() - getPaddingBottom() - a.dp(48);
-                    int limit = Math.min(natural, Math.max(a.editor.getLineHeight() + padding, budget));
+                    int limit = Math.min(natural, Math.max(baseLineHeight + padding, budget));
                     if (a.editor.getMaxHeight() != limit) {
                         a.editor.setMaxHeight(limit);
                         super.onMeasure(width, height);
@@ -527,7 +539,7 @@ final class MainPagesUi {
             }
         };
         composer.setOrientation(LinearLayout.HORIZONTAL);
-        composer.setGravity(Gravity.CENTER_VERTICAL);
+        composer.setGravity(Gravity.BOTTOM);
         composer.setPadding(a.dp(4), a.dp(8), a.dp(8), a.dp(8));
         composer.setBackgroundColor(a.SURFACE);
         a.body.addView(composer);
@@ -559,7 +571,9 @@ final class MainPagesUi {
         a.editor.setPadding(a.dp(16), a.dp(12), a.dp(16), a.dp(12));
         a.editor.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE
                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES);
-        a.editor.setMaxLines(3);
+        a.editor.setMaxLines(COMPOSER_MAX_LINES);
+        a.editor.setVerticalScrollBarEnabled(true);
+        a.themeScrollbar(a.editor);
         a.editor.setMinHeight(a.dp(48));
         a.editor.setFilters(new InputFilter[]{
             (source, start, end, dest, dstart, dend) -> {
@@ -585,6 +599,7 @@ final class MainPagesUi {
         a.editorSavedText = normalizedDraft;
         a.editor.setText(a.editorSavedText);
         composer.addView(a.editor, a.weight());
+        final int[] lastLines = {1};
         a.editor.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int count, int after) { }
 
@@ -593,7 +608,14 @@ final class MainPagesUi {
                 a.messageActionsUi.updateSendFeedback();
             }
 
-            public void afterTextChanged(Editable value) { }
+            public void afterTextChanged(Editable value) {
+                Layout layout = a.editor == null ? null : a.editor.getLayout();
+                int lines = layout == null ? -1 : layout.getLineCount();
+                if (a.editor != null && (lines < 0 || lines != lastLines[0] || lines >= COMPOSER_MAX_LINES)) {
+                    if (lines > 0) lastLines[0] = lines;
+                    a.editor.requestLayout();
+                }
+            }
         });
 
         a.sendButton = new IconButton(a, "send", "发送消息", Color.WHITE);

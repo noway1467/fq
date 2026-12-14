@@ -48,18 +48,53 @@ namespace FeiqLight
             get { return concurrentReceiveLimit; }
             set { concurrentReceiveLimit = value >= 1 && value <= 6 ? value : 3; }
         }
-        public const int DefaultGuestLifetimeMinutes = 60;
-        public const int MaxGuestLifetimeMinutes = 1440;
+        public const int DefaultGuestLifetimeMinutes = 60, MaxGuestLifetimeDays = 36500;
+        public const int MaxGuestLifetimeHours = MaxGuestLifetimeDays * 24;
+        public const int MaxGuestLifetimeMinutes = MaxGuestLifetimeDays * 1440;
+        public const string GuestUnitMinutes = "minutes", GuestUnitHours = "hours";
+        public const string GuestUnitDays = "days", GuestUnitNever = "never";
         private int guestLifetimeMinutes = DefaultGuestLifetimeMinutes;
+        private string guestLifetimeUnit = GuestUnitMinutes;
         public int GuestLifetimeMinutes
         {
-            get { return guestLifetimeMinutes; }
+            get
+            {
+                return guestLifetimeUnit == GuestUnitNever ? 0
+                    : guestLifetimeMinutes >= 1 && guestLifetimeMinutes <= MaxGuestLifetimeMinutes
+                        ? guestLifetimeMinutes : DefaultGuestLifetimeMinutes;
+            }
             set
             {
+                if (value == 0) { guestLifetimeMinutes = 0; return; }
                 guestLifetimeMinutes = value >= 1 && value <= MaxGuestLifetimeMinutes
-                    ? value
-                    : DefaultGuestLifetimeMinutes;
+                    ? value : DefaultGuestLifetimeMinutes;
+                if (guestLifetimeUnit == GuestUnitNever) guestLifetimeUnit = GuestUnitMinutes;
             }
+        }
+        public string GuestLifetimeUnit
+        {
+            get
+            {
+                if (guestLifetimeUnit == GuestUnitNever) return GuestUnitNever;
+                int m = GuestLifetimeMinutes;
+                if (guestLifetimeUnit == GuestUnitDays && m % 1440 == 0) return GuestUnitDays;
+                if (guestLifetimeUnit == GuestUnitHours && m % 60 == 0) return GuestUnitHours;
+                return GuestUnitMinutes;
+            }
+            set
+            {
+                string unit = NormalizeGuestLifetimeUnit(value);
+                guestLifetimeUnit = unit.Length == 0 ? GuestUnitMinutes : unit;
+                if (guestLifetimeUnit == GuestUnitNever) guestLifetimeMinutes = 0;
+            }
+        }
+        public bool GuestAllowUpload { get; set; }
+        public bool GuestAllowText { get; set; }
+        public string GuestPreferredAddress { get; set; }
+        public static string NormalizeGuestLifetimeUnit(string value)
+        {
+            return value == GuestUnitMinutes || value == GuestUnitHours ||
+                value == GuestUnitDays || value == GuestUnitNever ? value : "";
         }
         public string DeviceId { get; set; }
         public string Avatar { get; set; }
@@ -88,6 +123,7 @@ namespace FeiqLight
         public WindowPlacement TransferWindow { get; set; }
         public WindowPlacement GuestWindow { get; set; }
         public WindowPlacement HistoryWindow { get; set; }
+        public const int DefaultSidebarWidth = 240;
         public int SidebarWidth { get; set; }
         public string[] KnownPeers { get; set; }
         public SavedConversation[] Conversations { get; set; }
@@ -120,10 +156,11 @@ namespace FeiqLight
             ChatFontSize = 10;
             ChatBackground = "orbits";
             BackgroundImage = "";
+            GuestPreferredAddress = "";
             KnownPeers = new string[0];
             ClipboardSyncPeers = new string[0];
             Conversations = new SavedConversation[0];
-            SidebarWidth = 336;
+            SidebarWidth = DefaultSidebarWidth;
         }
 
         public static IPEndPoint ParseKnownPeer(string value)

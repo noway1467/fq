@@ -440,21 +440,7 @@ final class SettingsUi {
         }
 
         private Button speedSelector() {
-            Button unit = a.button(speedUnit == 1 ? "KB/s" : "MB/s", false);
-            unit.setContentDescription("下载限速单位");
-            unit.setTextSize(12);
-            unit.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
-            unit.setSingleLine();
-            unit.setTextColor(a.MUTED);
-            unit.setMinHeight(a.dp(38));
-            unit.setMinimumHeight(a.dp(38));
-            unit.setPadding(a.dp(12), a.dp(6), a.dp(12), a.dp(6));
-            unit.setBackground(new RippleDrawable(ColorStateList.valueOf(a.accentSoftColor()),
-                    null, a.shape(Color.WHITE, 6)));
-            MenuIcon arrow = new MenuIcon(a, "chevron-down", a.MUTED);
-            arrow.setBounds(0, 0, a.dp(18), a.dp(18));
-            unit.setCompoundDrawables(arrow, null, null, null);
-            unit.setCompoundDrawablePadding(a.dp(4));
+            Button unit = a.viewsUi.unitSelector(speedUnit == 1 ? "KB/s" : "MB/s", "下载限速单位");
             unit.setOnClickListener(v -> {
                 int style = a.isDarkTheme() ? android.R.style.Theme_Material : android.R.style.Theme_Material_Light;
                 PopupMenu menu = new PopupMenu(new android.view.ContextThemeWrapper(a, style), unit, Gravity.END);

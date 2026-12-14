@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
 using System.Linq;
@@ -15,6 +16,16 @@ namespace FeiqLight.Tests
         private static void Check(bool value,string message) {if(!value)throw new Exception(message);}
         private static T Field<T>(object value,string name) {return (T)value.GetType().GetField(name,BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public).GetValue(value);}
         private static void Click(GuestWindow window,string field) {Field<Button>(window,field).PerformClick();Application.DoEvents();}
+        private static void WaitUntil(Func<bool> condition,string message)
+        {
+            var deadline=DateTime.UtcNow.AddSeconds(5);
+            while(!condition()){if(DateTime.UtcNow>deadline)throw new Exception(message);Application.DoEvents();System.Threading.Thread.Sleep(15);}
+        }
+        private static void SelectUnit(GuestWindow window,string unit)
+        {
+            typeof(GuestWindow).GetMethod("SelectLifetimeUnit",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(window,new object[]{unit,true});
+            Application.DoEvents();
+        }
         private static int FreePort() {var listener=new TcpListener(IPAddress.Loopback,0);listener.Start();int port=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();return port;}
         private static string Get(GuestTransfer server,string token)
         {
@@ -33,12 +44,16 @@ namespace FeiqLight.Tests
                 string root=Path.GetFullPath(args[0]),output=Path.GetFullPath(args[1]);Directory.CreateDirectory(root);Directory.CreateDirectory(output);
                 var store=new LocalStore(Path.Combine(root,"settings"));
                 File.WriteAllText(Path.Combine(store.Root,"settings.json"),"{\"Nickname\":\"旧设置\",\"SettingsRevision\":1}",new UTF8Encoding(false));
-                Check(store.LoadSettings().GuestLifetimeMinutes==60,"旧设置缺键未默认1小时");
-                foreach(int invalid in new[]{0,-1,1441,Int32.MaxValue}) {
+                AppSettings legacy=store.LoadSettings();
+                Check(legacy.GuestLifetimeMinutes==60&&legacy.GuestLifetimeUnit==AppSettings.GuestUnitMinutes&&!legacy.GuestAllowUpload&&!legacy.GuestAllowText,"旧设置缺键未回退默认配置");
+                foreach(int invalid in new[]{0,-1,AppSettings.MaxGuestLifetimeMinutes+1,Int32.MaxValue}) {
                     File.WriteAllText(Path.Combine(store.Root,"settings.json"),"{\"Nickname\":\"旧设置\",\"GuestLifetimeMinutes\":"+invalid+"}",new UTF8Encoding(false));
-                    Check(store.LoadSettings().GuestLifetimeMinutes==60,"非法持久值没有回退默认");
+                    Check(store.LoadSettings().GuestLifetimeMinutes==60,"非法持久值没有回退默认："+invalid);
                 }
-                Console.WriteLine("PASS 旧设置缺键及非法值回退 60 分钟");
+                File.WriteAllText(Path.Combine(store.Root,"settings.json"),"{\"Nickname\":\"不过期\",\"GuestLifetimeUnit\":\"never\",\"GuestLifetimeMinutes\":0,\"GuestAllowUpload\":true,\"GuestAllowText\":true}",new UTF8Encoding(false));
+                AppSettings neverSaved=store.LoadSettings();
+                Check(neverSaved.GuestLifetimeMinutes==0&&neverSaved.GuestLifetimeUnit==AppSettings.GuestUnitNever&&neverSaved.GuestAllowUpload&&neverSaved.GuestAllowText,"不过期或开关配置未读出");
+                Console.WriteLine("PASS 旧设置缺键、非法值回退及不过期配置反序列化");
                 foreach(bool dark in new[]{false,true}) {
                     Theme.Configure(dark,"blue");
                     var settings=new AppSettings{CloseToTray=false,Notifications=false,DarkMode=dark,ReceiveFolder=Path.Combine(root,"received"),GuestLifetimeMinutes=60};store.SaveSettings(settings);
@@ -47,8 +62,10 @@ namespace FeiqLight.Tests
                     using(var window=new GuestWindow(main,node)) {
                         main.Show();window.Show();Application.DoEvents();var input=Field<TextBox>(window,"lifetime");
                         Control defaultSave=Field<Button>(window,"saveLifetime");Check(defaultSave.Parent.ClientRectangle.Contains(defaultSave.Bounds),"默认窗口有效期按钮越界");
+                        RoundedButton unitButton=Field<RoundedButton>(window,"lifetimeUnitButton");
+                        Check(unitButton!=null&&unitButton.Visible&&unitButton.Text=="分钟"&&unitButton.Parent==input.Parent,"有效期单位下拉未嵌入输入框");
                         Check(input.Text=="60","UI 默认值");
-                        Check(!Field<ToggleSwitch>(window,"allowText").Checked,"文本互传不是默认关闭");
+                        Check(!Field<ToggleSwitch>(window,"upload").Checked&&!Field<ToggleSwitch>(window,"allowText").Checked,"访客开关不是默认关闭");
                         Check(input.BorderStyle==BorderStyle.None&&input.Parent is RoundedInput,"有效期仍使用原生方框");
                         Check(input.Parent.Top==defaultSave.Top&&input.Parent.Height==defaultSave.Height,"有效期与按钮未对齐");
                         input.Focus();Application.DoEvents();Snapshot(window,Path.Combine(output,"guest-lifetime-focused-"+(dark?"dark":"light")+".png"));
@@ -56,38 +73,63 @@ namespace FeiqLight.Tests
                         typeof(GuestWindow).GetMethod("AddFiles",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(window,new object[]{new[]{folder}});
                         Check(Field<ListBox>(window,"files").Items.Count==1,"文件夹入口未展开文件");
                         Check(Field<Button>(window,"chooseFolder").Visible,"文件夹按钮不可见");
-                        foreach(string invalid in new[]{"","0","1441","-1","1.5","abc","99999999"}) {
+                        foreach(string invalid in new[]{"","0","-1","1.5","abc","999999999"}) {
                             input.Text=invalid;Click(window,"saveLifetime");
-                            Check(store.LoadSettings().GuestLifetimeMinutes==60,"非法 UI 输入被保存");
-                            Check(Field<Label>(window,"state").Text.Contains("1–1440"),"缺少范围错误提示");
+                            Check(store.LoadSettings().GuestLifetimeMinutes==60,"非法 UI 输入被保存："+invalid);
+                            Check(Field<Label>(window,"state").Text.Contains("整数"),"缺少范围错误提示");
                         }
-                        input.Text="120";Click(window,"saveLifetime");Check(store.LoadSettings().GuestLifetimeMinutes==120,"有效期没有持久保存");
+                        SelectUnit(window,AppSettings.GuestUnitHours);
+                        input.Text="2";Click(window,"saveLifetime");
+                        Check(store.LoadSettings().GuestLifetimeMinutes==120&&store.LoadSettings().GuestLifetimeUnit==AppSettings.GuestUnitHours,"小时单位有效期没有持久保存");
                         using(var timer=new Timer{Interval=30}) {
                             timer.Tick+=delegate {var dialog=Application.OpenForms.OfType<SettingsDialog>().FirstOrDefault();if(dialog!=null){timer.Stop();((Button)dialog.AcceptButton).PerformClick();}};
                             timer.Start();main.OpenSettings();
                         }
-                        Check(node.Settings.GuestLifetimeMinutes==120&&store.LoadSettings().GuestLifetimeMinutes==120,"保存普通设置覆盖有效期");
+                        Check(node.Settings.GuestLifetimeMinutes==120&&node.Settings.GuestLifetimeUnit==AppSettings.GuestUnitHours&&store.LoadSettings().GuestLifetimeMinutes==120,"保存普通设置覆盖有效期或单位");
                         Field<ToggleSwitch>(window,"upload").Checked=true;
                         Field<ToggleSwitch>(window,"allowText").Checked=true;
+                        Application.DoEvents();
+                        Check(store.LoadSettings().GuestAllowUpload&&store.LoadSettings().GuestAllowText,"切换开关未立即持久化");
+                        // 故障注入：锁定 settings.json 时写盘失败，回滚内存与开关；解锁后恢复重投成功。
+                        string settingsPath=Path.Combine(store.Root,"settings.json");
+                        using(new FileStream(settingsPath,FileMode.Open,FileAccess.Read,FileShare.None)) {
+                            Field<ToggleSwitch>(window,"allowText").Checked=false;
+                            Application.DoEvents();
+                            Check(Field<ToggleSwitch>(window,"allowText").Checked&&node.Settings.GuestAllowText,"写盘失败未回滚文本开关");
+                        }
+                        Field<ToggleSwitch>(window,"allowText").Checked=false;Application.DoEvents();
+                        Check(!Field<ToggleSwitch>(window,"allowText").Checked&&!store.LoadSettings().GuestAllowText,"解锁后切换开关保存失败");
+                        Field<ToggleSwitch>(window,"allowText").Checked=true;Application.DoEvents();
                         Click(window,"start");var session=Field<GuestTransfer>(window,"session");
-                        Check(session!=null&&session.Active,"创建链接失败");
+                        Check(session!=null&&session.Active&&!session.NeverExpires,"创建链接失败");
                         Check((session.Until-DateTime.UtcNow).TotalMinutes>119.8&&(session.Until-DateTime.UtcNow).TotalMinutes<=120,"链接没有使用设置值");
-                        Check(!input.Enabled&&!Field<Button>(window,"saveLifetime").Enabled,"当前会话允许修改有效期");
+                        Check(!input.Enabled&&!unitButton.Enabled&&!Field<Button>(window,"saveLifetime").Enabled,"当前会话允许修改有效期");
                         Check(Get(session,session.Token).Contains(session.Until.ToString("o")),"网页到期时间与会话不同");
-                        var data=new System.Web.Script.Serialization.JavaScriptSerializer().DeserializeObject(Get(session,session.Token)) as System.Collections.Generic.Dictionary<string,object>;
-                        Check(Convert.ToInt64(data["remainingMilliseconds"])>119*60000L,"网页没有服务端剩余时长");
+                        var data=new System.Web.Script.Serialization.JavaScriptSerializer().DeserializeObject(Get(session,session.Token)) as Dictionary<string,object>;
+                        Check(Convert.ToInt64(data["remainingMilliseconds"])>119*60000L&&!(bool)data["neverExpires"],"网页没有服务端剩余时长");
                         Check(Get(session,session.Token).Contains("relativePath"),"窗口到服务端丢失目录路径");
                         try{Get(session,new string('0',64));throw new Exception("接受无效令牌");}catch(WebException e){Check(((HttpWebResponse)e.Response).StatusCode==HttpStatusCode.Forbidden,"令牌错误状态");e.Response.Close();}
                         string suffix=dark?"dark":"light";
                         Snapshot(window,Path.Combine(output,"guest-active-"+suffix+".png"));
                         window.Size=window.MinimumSize;Application.DoEvents();Control save=Field<Button>(window,"saveLifetime");
                         Check(save.Parent.ClientRectangle.Contains(save.Bounds),"最小窗口有效期按钮越界："+save.Bounds+" parent="+save.Parent.ClientRectangle+" window="+window.Size);
+                        Check(input.Parent.ClientRectangle.Contains(unitButton.Bounds),"最小窗口单位选择按钮越界");
                         Button[] actions=new[]{"choose","chooseFolder","removeBtn","clearBtn"}.Select(name=>Field<Button>(window,name)).ToArray();
                         for(int i=0;i<actions.Length;i++){Check(actions[i].Parent.ClientRectangle.Contains(actions[i].Bounds),"文件工具栏越界");for(int j=i+1;j<actions.Length;j++)Check(!actions[i].Bounds.IntersectsWith(actions[j].Bounds),"文件工具栏重叠");}
                         Snapshot(window,Path.Combine(output,"guest-min-"+suffix+".png"));
-                        window.Stop();Check(!session.Active,"主动关闭未失效");
-                        Check(!Field<ToggleSwitch>(window,"allowText").Checked,"结束会话未复位文本互传权限");
-                        Field<ToggleSwitch>(window,"allowText").Checked=true;
+                        window.Stop();WaitUntil(()=>Field<GuestTransfer>(window,"session")==null,"主动关闭未完成清理");Check(!session.Active,"主动关闭未失效");
+                        Check(Field<ToggleSwitch>(window,"allowText").Checked&&Field<ToggleSwitch>(window,"upload").Checked,"结束会话清空了已持久化的访客开关");
+                        // 不过期模式：输入框只读禁用、开启会话永不过期并正确返回 JSON
+                        SelectUnit(window,AppSettings.GuestUnitNever);
+                        Check(input.ReadOnly&&unitButton.Text=="不过期","不过期模式未切换为只读");
+                        Click(window,"start");session=Field<GuestTransfer>(window,"session");
+                        Check(session!=null&&session.Active&&session.NeverExpires&&session.RemainingMilliseconds==-1,"不过期会话创建失败");
+                        var neverData=new System.Web.Script.Serialization.JavaScriptSerializer().DeserializeObject(Get(session,session.Token)) as Dictionary<string,object>;
+                        Check((bool)neverData["neverExpires"]&&neverData["until"]==null&&neverData["remainingMilliseconds"]==null,"不过期网页 JSON 字段错误");
+                        Check(Field<Label>(window,"state").Text.Contains("不过期"),"不过期状态文案未显示");
+                        window.Stop();WaitUntil(()=>Field<GuestTransfer>(window,"session")==null,"不过期会话关闭未完成清理");Check(!session.Active,"不过期会话无法手动关闭");
+                        // 切回分钟并验证到期清文本与自动结束
+                        SelectUnit(window,AppSettings.GuestUnitMinutes);
                         input.Text="1";Click(window,"start");session=Field<GuestTransfer>(window,"session");
                         Check(session!=null&&session.Active,"重新开启失败："+Field<Label>(window,"state").Text);
                         session.PublishText("到期后必须清空的文本");Click(window,"textTransfer");
@@ -99,20 +141,26 @@ namespace FeiqLight.Tests
                         Application.DoEvents();Check(session.Texts(true).Length==0&&!textWindow.Visible&&textDraft.Text.Length==0,"到期没有清空文本队列、小窗和草稿");
                         try{Get(session,session.Token);throw new Exception("到期链接仍授权");}catch(WebException e){Check(((HttpWebResponse)e.Response).StatusCode==HttpStatusCode.Gone,"到期状态");e.Response.Close();}
                         typeof(Timer).GetMethod("OnTick",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(Field<Timer>(window,"timer"),new object[]{EventArgs.Empty});
-                        Check(Field<GuestTransfer>(window,"session")==null&&Field<Label>(window,"state").Text.Contains("到期"),"界面没有结束并提示到期");
-                        input.Text="1440";Click(window,"saveLifetime");
+                        WaitUntil(()=>Field<GuestTransfer>(window,"session")==null,"到期后界面未完成清理");
+                        Check(Field<Label>(window,"state").Text.Contains("到期"),"界面没有结束并提示到期");
+                        SelectUnit(window,AppSettings.GuestUnitDays);
+                        input.Text="60";Click(window,"saveLifetime");
                         Snapshot(window,Path.Combine(output,"guest-ended-"+suffix+".png"));
                         window.Close();main.ExitApplication();
                     }
-                    Check(store.LoadSettings().GuestLifetimeMinutes==1440,"重读设置丢失有效期");
-                    using(var node=new LanService(store.LoadSettings(),FreePort(),true,"guest-restart"))using(var main=new MainForm(node,store))using(var window=new GuestWindow(main,node)) {
-                        Check(Field<TextBox>(window,"lifetime").Text=="1440"&&Field<GuestTransfer>(window,"session")==null,"重启未恢复设置或自动恢复链接");main.ExitApplication();
+                    AppSettings reloaded=store.LoadSettings();
+                    Check(reloaded.GuestLifetimeMinutes==60*1440&&reloaded.GuestLifetimeUnit==AppSettings.GuestUnitDays&&reloaded.GuestAllowUpload&&reloaded.GuestAllowText,"重读设置丢失天数或访客开关");
+                    using(var node=new LanService(reloaded,FreePort(),true,"guest-restart"))using(var main=new MainForm(node,store))using(var window=new GuestWindow(main,node)) {
+                        Check(Field<TextBox>(window,"lifetime").Text=="60"&&Field<RoundedButton>(window,"lifetimeUnitButton").Text=="天数"&&Field<ToggleSwitch>(window,"upload").Checked&&Field<ToggleSwitch>(window,"allowText").Checked&&Field<GuestTransfer>(window,"session")==null,"重启未恢复访客配置或误恢复旧链接");
+                        main.ExitApplication();
                     }
-                    Console.WriteLine("PASS "+(dark?"深色":"浅色")+" UI 输入/保存其他设置/创建/授权/倒计时/到期/关闭/重启及截图");
+                    Console.WriteLine("PASS "+(dark?"深色":"浅色")+" UI 多单位/不过期/配置持久化/写失败回滚/重启及截图");
                 }
-                using(var server=new GuestTransfer(new string[0],Path.Combine(root,"received"),true,true,1440))Check((server.Until-DateTime.UtcNow).TotalMinutes>1439.8,"上限时长错误");
-                try{using(var server=new GuestTransfer(new string[0],Path.Combine(root,"received"),true,true,1441)){}throw new Exception("构造器允许超限");}catch(ArgumentException){}
-                Console.WriteLine("PASS 24 小时上限与构造器拒绝超限\nTOTAL 4 passed, 0 failed");return 0;
+                // 超过 49.7 天（.NET Timer 原生上限）的长时长和不过期均可正常创建
+                using(var longServer=new GuestTransfer(new string[0],Path.Combine(root,"received"),true,true,60*1440))Check(longServer.Active&&!longServer.NeverExpires&&(longServer.Until-DateTime.UtcNow).TotalDays>59.9,"60天长时长创建失败");
+                using(var neverServer=new GuestTransfer(new string[0],Path.Combine(root,"received"),true,true,0))Check(neverServer.Active&&neverServer.NeverExpires,"不过期构造器失败");
+                try{using(var server=new GuestTransfer(new string[0],Path.Combine(root,"received"),true,true,AppSettings.MaxGuestLifetimeMinutes+1)){}throw new Exception("构造器允许超限");}catch(ArgumentException){}
+                Console.WriteLine("PASS 长时长分段定时、不过期构造与超限拒绝\nTOTAL 4 passed, 0 failed");return 0;
             }catch(Exception error){Console.Error.WriteLine(error);return 1;}
         }
     }

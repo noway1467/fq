@@ -36,11 +36,11 @@ public final class UiTest extends UiTestSupport {
                 original.files.add(new Protocol.Attachment(0,"photo.jpg",42,1));
                 LanNode.Message reply=new LanNode.Message();reply.number=20;reply.time=2;reply.text="引用回复正文";reply.state="已收到";reply.replyPacket=19;reply.replyPreview="原消息摘要";reply.replySender="联系人";
                 service.io.submit(()->{service.store.message(peer,original,false,false);service.store.message(peer,reply,false,false);service.publish();}).get();settle(service);
-                invoke(activity,"open",String.class,peer.id());settle(service);EditText editor=(EditText)field(activity,"editor");editor.setText("保留草稿 😀\nEnglish\n第三行\n第四行\n第五行");
+                invoke(activity,"open",String.class,peer.id());settle(service);EditText editor=(EditText)field(activity,"editor");editor.setText("保留草稿 😀\nEnglish\n第三行\n第四行\n第五行\n第六行\n第七行\n第八行");
                 service.setReply(peer.id(),original);settle(service);screenshot(activity,"android-collaboration-"+(dark?"dark":"light"));
-                int thirdLineBottom=editor.getLayout().getLineBottom(2),padding=editor.getCompoundPaddingTop()+editor.getCompoundPaddingBottom();
-                assertTrue("Emoji 字体使第三行被截断",editor.getHeight()-padding>=thirdLineBottom);
-                assertTrue("输入区超过三行实际高度",editor.getHeight()<=thirdLineBottom+padding);assertTrue(editor.getText().toString().endsWith("第五行"));
+                int seventhLineBottom=editor.getLayout().getLineBottom(6),padding=editor.getCompoundPaddingTop()+editor.getCompoundPaddingBottom();
+                assertTrue("Emoji 字体使第七行被截断",editor.getHeight()-padding>=seventhLineBottom);
+                assertTrue("输入区超过七行实际高度",editor.getHeight()<=seventhLineBottom+padding);assertTrue(editor.getText().toString().endsWith("第八行"));
                 assertTrue(editor.getText().toString().startsWith("保留草稿"));assertEquals(View.VISIBLE,((View)field(activity,"replyBar")).getVisibility());
                 ChatStore.Conversation contact=service.conversations().stream().filter(c->c.peer.id().equals(peer.id())).findFirst().get();
                 ConversationBrowser browser=new ConversationBrowser(activity,contact,message->{});browser.show();settle(service);View decor=browser.getWindow().getDecorView();measure(decor,786,1440,true);

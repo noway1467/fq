@@ -13,8 +13,8 @@ namespace FeiqLight
 {
     internal static class DialogLayout
     {
-        private static readonly Font ProseFont = new Font("Microsoft YaHei UI", 9.5F);
-        private static readonly Font EmphasisFont = new Font("Microsoft YaHei UI", 9.5F, FontStyle.Bold);
+        private static readonly Font ProseFont = Theme.UiFont(9.5F);
+        private static readonly Font EmphasisFont = Theme.UiFont(9.5F, FontStyle.Bold);
         private static readonly Font MonoFont = new Font("Consolas", 9F);
 
         [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -416,7 +416,7 @@ namespace FeiqLight
     {
         public const string RepositoryUrl = "https://github.com/noway1467/fq";
         private readonly Bitmap logo = Theme.AppLogo(160);
-        private readonly Font titleFont = new Font(Theme.Body.FontFamily, 16F, FontStyle.Bold);
+        private readonly Font titleFont = Theme.UiFont(16F, FontStyle.Bold);
 
         public AboutDialog()
         {

@@ -3,6 +3,7 @@ package org.feiqlight.android;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Rect;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
@@ -77,6 +78,10 @@ final class MainActivityViews {
                 (int) (Color.blue(front) * amount + Color.blue(back) * (1 - amount)));
     }
 
+    static int outgoingFor(int[] p, boolean dark) {
+        return dark ? blend(p[0], p[5], .29f) : blend(p[0], p[1], .15f);
+    }
+
     int dp(float n) { return Math.round(n * a.getResources().getDisplayMetrics().density); }
 
     GradientDrawable shape(int color, int radius) {
@@ -135,6 +140,29 @@ final class MainActivityViews {
         button.setMinHeight(dp(48));
         button.setPadding(dp(16), dp(10), dp(16), dp(10));
         return button;
+    }
+
+    Button unitSelector(String label, String description) {
+        Button unit = button(label, false);
+        unit.setContentDescription(description);
+        unit.setTextSize(13);
+        unit.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
+        unit.setMaxLines(1);
+        unit.setHorizontallyScrolling(false);
+        unit.setGravity(Gravity.CENTER_VERTICAL);
+        unit.setTextColor(a.MUTED);
+        unit.setMinWidth(0);
+        unit.setMinimumWidth(0);
+        unit.setMinHeight(dp(38));
+        unit.setMinimumHeight(dp(38));
+        unit.setPadding(dp(10), dp(6), dp(8), dp(6));
+        unit.setBackground(new RippleDrawable(
+                ColorStateList.valueOf(a.accentSoftColor()), null, shape(Color.WHITE, 6)));
+        MenuIcon arrow = new MenuIcon(a, "chevron-down", a.MUTED);
+        arrow.setBounds(0, 0, dp(16), dp(16));
+        unit.setCompoundDrawables(null, null, arrow, null);
+        unit.setCompoundDrawablePadding(dp(2));
+        return unit;
     }
 
     void dismissSelectionOutside(MotionEvent event) {

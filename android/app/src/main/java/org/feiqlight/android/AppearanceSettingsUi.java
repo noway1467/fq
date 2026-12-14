@@ -125,7 +125,7 @@ final class AppearanceSettingsUi {
                 preview.setBackground(a.shape(MainActivity.wallFor(p), MainActivity.CONTROL_RADIUS));
                 sampleIn.setBackground(a.shape(p[1], MainActivity.CONTROL_RADIUS));
                 sampleOut.setBackground(a.shape(
-                        MainActivity.blendColor(p[0], p[1], dark.isChecked() ? .42f : .15f),
+                        MainActivity.outgoingFor(p, dark.isChecked()),
                         MainActivity.CONTROL_RADIUS));
                 sampleIn.setTextColor(p[2]);
                 sampleOut.setTextColor(p[2]);

@@ -38,6 +38,7 @@ import android.view.MenuItem;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
@@ -130,7 +131,6 @@ public final class MainActivity extends Activity implements ChatService.Observer
     TaskAdapter taskAdapter;
     boolean loadingTasks, reloadTasksPending;
     final List<Uri> guestFiles = new ArrayList<>();
-    boolean guestUpload, guestText;
     private OnBackInvokedCallback backCallback;
     ConversationAdapter adapter;
     final ExecutorService avatarLoader = Executors.newSingleThreadExecutor();
@@ -224,7 +224,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         WALL = wall(p);
         // BUBBLE 用于选中与按压底色（Windows Sky），OUTGOING 为发出气泡（Windows Outgoing）。
         BUBBLE = blend(BLUE, SURFACE, DARK ? .30f : .17f);
-        OUTGOING = blend(BLUE, SURFACE, DARK ? .42f : .15f);
+        OUTGOING = outgoingFor(p, DARK);
         ONLINE = DARK ? 0xff58c468 : 0xff3cb34f;
         SystemBars.apply(getWindow(), SURFACE, DARK);
     }
@@ -232,13 +232,16 @@ public final class MainActivity extends Activity implements ChatService.Observer
     static int[] paletteFor(String accent, boolean dark) { return palette(accent, dark); }
     static int wallFor(int[] p) { return wall(p); }
     static int blendColor(int front, int back, float amount) { return blend(front, back, amount); }
+    static int outgoingFor(int[] p, boolean dark) { return MainActivityViews.outgoingFor(p, dark); }
 
     private static int[] palette(String accent, boolean dark) { return MainActivityViews.palette(accent, dark); }
     private static int wall(int[] p) { return MainActivityViews.wall(p); }
     private static int blend(int front, int back, float amount) { return MainActivityViews.blend(front, back, amount); }
 
     // 气泡元信息、日期胶囊与气泡投影：与 Windows OutgoingMeta、ServiceFill 及气泡阴影同一换算。
-    int outgoingMeta() { return DARK ? blend(BLUE, INK, .38f) : blend(BLUE, INK, .62f); }
+    int outgoingMeta() {
+        return DARK ? blend(blend(BLUE, INK, .45f), OUTGOING, .76f) : blend(BLUE, INK, .62f);
+    }
     int serviceFill() { return (blend(Color.BLACK, WALL, DARK ? .45f : .42f) & 0xffffff) | ((DARK ? 150 : 165) << 24); }
     int bubbleShadow() { return DARK ? 0x46000000 : (blend(Color.BLACK, BLUE, .7f) & 0xffffff) | (26 << 24); }
 
@@ -447,6 +450,19 @@ public final class MainActivity extends Activity implements ChatService.Observer
     }
 
     void dismissSelectionOutside(MotionEvent event) { viewsUi.dismissSelectionOutside(event); }
+    void hideKeyboard() {
+        View current = getCurrentFocus();
+        View target = current != null ? current : editor;
+        if (target == null) return;
+        InputMethodManager imm = getSystemService(InputMethodManager.class);
+        if (imm != null && target.getWindowToken() != null) {
+            imm.hideSoftInputFromWindow(target.getWindowToken(), 0);
+        }
+        if (editor != null && (current == editor || editor.hasFocus())) {
+            if (scroll != null && scroll.isFocusableInTouchMode()) scroll.requestFocus();
+            else editor.clearFocus();
+        }
+    }
     void finishSelection() { viewsUi.finishSelection(); }
     void closeMessagePopup() { viewsUi.closeMessagePopup(); }
     void trackSelection(TextView owner, ActionMode mode) { viewsUi.trackSelection(owner, mode); }

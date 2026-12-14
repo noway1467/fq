@@ -68,7 +68,7 @@ namespace FeiqLight
             int size=Math.Max(9,Math.Min(18,network.Settings.ChatFontSize));
             // Control.Font 会忽略值相同的赋值；只有字号真正改变时才替换并释放旧字体，避免控件仍引用已释放对象。
             if(chatFont==null||chatFont.Size!=size) {
-                Font old=chatFont;chatFont=new Font(Theme.Body.FontFamily,size);
+                Font old=chatFont;chatFont=Theme.UiFont(size);
                 editor.Font=chatFont;history.Font=chatFont;if(old!=null)old.Dispose();
             }
             ResizeComposer();
@@ -211,7 +211,12 @@ namespace FeiqLight
             editor.Resize += delegate { ResizeComposer(); };
             attachButton = Theme.IconButton("paperclip", "发送文件", SelectFiles, false); attachButton.Anchor = AnchorStyles.Left; attachButton.Margin = Padding.Empty; compose.Controls.Add(attachButton, 1, 0);
             sendHint.Dock = DockStyle.Fill; sendHint.TextAlign = ContentAlignment.MiddleRight; sendHint.Margin = new Padding(0, 0, 10, 0); sendHint.TabStop = false; sendHint.MouseDown += delegate { editor.Focus(); }; compose.Controls.Add(sendHint, 2, 0);
-            sendButton = Theme.IconButton("send-right", "发送消息", delegate { SendMessage(); }, true); sendButton.Anchor = AnchorStyles.Right; sendButton.Margin = Padding.Empty; ((RoundedButton)sendButton).Radius = 24; compose.Controls.Add(sendButton, 3, 0);
+            sendButton = Theme.IconButton("send-right", "发送消息", delegate { SendMessage(); }, false);
+            sendButton.Anchor = AnchorStyles.Right;
+            sendButton.Margin = Padding.Empty;
+            ((RoundedButton)sendButton).PlainHover = true;
+            ((RoundedButton)sendButton).Radius = 12;
+            compose.Controls.Add(sendButton, 3, 0);
             headTips.SetToolTip(emojiButton, "表情"); headTips.SetToolTip(attachButton, "添加待发送文件"); headTips.SetToolTip(sendButton, "Enter 发送，Shift+Enter 换行");
             compose.TabIndex = 1; emojiButton.TabIndex = 0; attachButton.TabIndex = 1; sendButton.TabIndex = 2;
             inputShell.Controls.Add(editor); inputShell.Controls.Add(compose); root.Controls.Add(inputShell, 0, 3);
@@ -259,21 +264,29 @@ namespace FeiqLight
         {
             if (record != null && (record.Deleted || record.PeerId != peer.Id)) return;
             replyTarget = record == null ? null : record.Snapshot();
+            inputShell.SuspendLayout();
             replyBar.Visible = replyTarget != null;
             replyLabel.Text = replyTarget == null ? "" : replyTarget.Sender + " · " + replyTarget.ReplySummary();
+            inputShell.ResumeLayout(false);
             ResizeComposer();
+            inputShell.PerformLayout();
             if (main.ActiveChat == this) editor.Focus();
             if (editorPreparationDraft != null) SaveDraft();
         }
+        private const int ComposerMaxLines = 7;
         private float composeScale;
         private void ApplyComposerColors()
         {
-            replyBar.BackColor=Theme.SurfaceContainerLow;replyLabel.ForeColor=Theme.Ink;
+            replyBar.BackColor = Theme.SurfaceContainerLow;
+            replyLabel.ForeColor = Theme.Ink;
             root.BackColor = inputShell.BackColor = Theme.Dark ? Theme.Surface : Theme.SurfaceContainerLow;
-            inputShell.Fill = editor.BackColor = compose.BackColor = emojiButton.BackColor = attachButton.BackColor = Theme.Dark ? Theme.Ice : Theme.Surface;
+            inputShell.Fill = editor.BackColor = compose.BackColor = emojiButton.BackColor = attachButton.BackColor =
+                sendButton.BackColor = Theme.Dark ? Theme.Ice : Theme.Surface;
             emojiButton.ForeColor = attachButton.ForeColor = sendHint.ForeColor = Theme.Muted;
-            sendButton.BackColor = Theme.Dark ? Theme.Blend(Theme.Muted, Theme.Surface, .52F) : Theme.Blend(Theme.Ink, Theme.Muted, .65F);
-            sendButton.ForeColor = Color.White;
+            sendButton.ForeColor = Theme.Dark ? Theme.Blend(Color.White, Theme.Blue, .20F) : Theme.Blue;
+            ((RoundedButton)sendButton).HoverFore = Theme.Dark
+                ? Theme.Blend(Color.White, Theme.Blue, .38F)
+                : Theme.Blend(Color.Black, Theme.Blue, .14F);
             UpdateComposerBorder();
         }
         private void UpdateComposerBorder()
@@ -301,15 +314,24 @@ namespace FeiqLight
                     sendHint.Margin = new Padding(0, 0, (int)Math.Round(10 * scale), 0);
                 }
                 sendHint.Visible = compose.ClientSize.Width - compose.ColumnStyles[0].Width - compose.ColumnStyles[1].Width - compose.ColumnStyles[3].Width >= (int)Math.Ceiling(80 * scale) + sendHint.Margin.Horizontal;
-                int lines=Math.Max(1,editor.GetLineFromCharIndex(editor.TextLength)+1);
+                int lines = Math.Max(1, editor.GetLineFromCharIndex(editor.TextLength) + 1);
                 // Font.Height 不包含 RichEdit 实际 DPI/字体回退的行高；高度不足会让每次输入先滚走首行再被拉回。
-                int contentHeight=editor.ContentHeight;
-                if(lines>3)contentHeight=editor.GetPositionFromCharIndex(editor.GetFirstCharIndexFromLine(3)).Y-editor.GetPositionFromCharIndex(0).Y;
-                int chrome = compose.Height + inputShell.Margin.Vertical + inputShell.Padding.Vertical+(replyBar.Visible?replyBar.Height:0);
+                int contentHeight = editor.ContentHeight;
                 int singleLine = Math.Max(editor.Font.Height + (int)Math.Ceiling(4 * scale), (int)Math.Round(26 * scale));
+                if (lines > ComposerMaxLines)
+                {
+                    int limitIndex = editor.GetFirstCharIndexFromLine(ComposerMaxLines);
+                    int firstIndex = editor.GetFirstCharIndexFromLine(0);
+                    int measured = limitIndex >= 0 && firstIndex >= 0
+                        ? editor.GetPositionFromCharIndex(limitIndex).Y - editor.GetPositionFromCharIndex(firstIndex).Y
+                        : 0;
+                    contentHeight = measured > 0 ? measured : Math.Min(contentHeight, singleLine * ComposerMaxLines);
+                }
+                int chrome = compose.Height + inputShell.Margin.Vertical + inputShell.Padding.Vertical +
+                    (replyBar.Visible ? replyBar.Height : 0);
                 int historyReserve = (int)Math.Round(110 * scale);
                 int roomForText = ClientSize.Height - head.Height - (int)root.RowStyles[2].Height - historyReserve - chrome;
-                int textLimit = Math.Max(singleLine, Math.Min(ClientSize.Height / 3, roomForText));
+                int textLimit = Math.Max(singleLine, Math.Min(ClientSize.Height / 2, roomForText));
                 float nextHeight = chrome + Math.Min(textLimit, Math.Max(singleLine, contentHeight));
                 // 调整窗口时 RichEdit 会同时触发尺寸和正文高度通知，行高未变时沿用父容器本轮布局。
                 if (Math.Abs(root.RowStyles[3].Height - nextHeight) > .5F)

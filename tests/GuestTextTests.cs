@@ -166,10 +166,11 @@ namespace FeiqLight.Tests
                                 Tick(Field<System.Windows.Forms.Timer>(window,"timer"));
                             }
                             Pump(()=>Field<GuestTransfer>(window,"session")==null,"终止后访客会话未完成清理："+reason);
-                            Check(!Field<ToggleSwitch>(window,"allowText").Checked,"终止后文本开关未重置："+reason);
+                            Check(Field<ToggleSwitch>(window,"allowText").Checked,"终止后未保留持久化的文本开关偏好："+reason);
+                            Field<ToggleSwitch>(window,"allowText").Checked=false;
                             Field<Button>(window,"start").PerformClick();GuestTransfer next=Field<GuestTransfer>(window,"session");
-                            Check(next!=null&&!next.AllowText,"下一次会话继承文本权限："+reason);
-                            Check(Request(next.Port,"/api/text",next.Token).Code==403&&Json(next,"/api/text",new{text="禁止继承"}).Code==403,"下一次会话文本API未拒绝："+reason);
+                            Check(next!=null&&!next.AllowText,"关闭开关后下一次会话仍允许文本："+reason);
+                            Check(Request(next.Port,"/api/text",next.Token).Code==403&&Json(next,"/api/text",new{text="禁止继承"}).Code==403,"关闭开关后下一次会话文本API未拒绝："+reason);
                             window.Stop();Pump(()=>Field<GuestTransfer>(window,"session")==null,"复测结束后访客会话未完成清理："+reason);
                         }
                         window.Close();main.ExitApplication();

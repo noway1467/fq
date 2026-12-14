@@ -159,7 +159,7 @@ namespace FeiqLight
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics;
-            Color back = ParentBack();
+            Color back = PlainHover && Radius == 0 ? BackColor : ParentBack();
             g.Clear(back);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             float scale = g.DpiX / 96F;

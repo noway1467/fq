@@ -41,20 +41,160 @@ final class GuestTransfer implements AutoCloseable {
     static final int TEXT_BYTE_LIMIT=4096,TEXT_COUNT_LIMIT=64,TEXT_SESSION_BYTE_LIMIT=128*1024,TEXT_INTERVAL_MILLISECONDS=250;
     static final long UPLOAD_QUOTA=100L*1024*1024*1024;
     static final int UPLOAD_FILE_LIMIT=1000, UPLOAD_TASK_LIMIT=4096;
-    static final int DEFAULT_LIFETIME_MINUTES=60, MAX_LIFETIME_MINUTES=1440;
-    static final String LIFETIME_KEY="guest_lifetime_minutes";
-    static int lifetimeMinutes(Context context) {
-        int minutes;
-        try { minutes=context.getSharedPreferences("settings",Context.MODE_PRIVATE).getInt(LIFETIME_KEY,DEFAULT_LIFETIME_MINUTES); }
-        catch(ClassCastException e) { return DEFAULT_LIFETIME_MINUTES; }
-        return minutes>=1&&minutes<=MAX_LIFETIME_MINUTES?minutes:DEFAULT_LIFETIME_MINUTES;
+    static final int DEFAULT_LIFETIME_MINUTES = 60;
+    static final int MAX_LIFETIME_DAYS = 36500;
+    static final int MAX_LIFETIME_HOURS = MAX_LIFETIME_DAYS * 24;
+    static final int MAX_LIFETIME_MINUTES = MAX_LIFETIME_DAYS * 1440;
+    static final String UNIT_MINUTES = "minutes", UNIT_HOURS = "hours", UNIT_DAYS = "days", UNIT_NEVER = "never";
+    static final String LIFETIME_KEY = "guest_lifetime_minutes", LIFETIME_UNIT_KEY = "guest_lifetime_unit";
+    static final String ALLOW_UPLOAD_KEY = "guest_allow_upload", ALLOW_TEXT_KEY = "guest_allow_text";
+
+    static String normalizeUnit(String unit) {
+        if (UNIT_MINUTES.equals(unit) || UNIT_HOURS.equals(unit)
+                || UNIT_DAYS.equals(unit) || UNIT_NEVER.equals(unit)) {
+            return unit;
+        }
+        return "";
     }
-    static void saveLifetime(Context context,String value)throws IOException {
+
+    static String unitLabel(String unit) {
+        String normalized = normalizeUnit(unit);
+        if (UNIT_HOURS.equals(normalized)) return "小时";
+        if (UNIT_DAYS.equals(normalized)) return "天数";
+        if (UNIT_NEVER.equals(normalized)) return "不过期";
+        return "分钟";
+    }
+
+    static int parseLifetimeMinutes(String value, String unit) {
+        String normalized = normalizeUnit(unit);
+        if (normalized.isEmpty()) throw new IllegalArgumentException("请选择有效的链接有效期单位");
+        if (UNIT_NEVER.equals(normalized)) return 0;
+        int max = UNIT_DAYS.equals(normalized) ? MAX_LIFETIME_DAYS
+                : UNIT_HOURS.equals(normalized) ? MAX_LIFETIME_HOURS : MAX_LIFETIME_MINUTES;
+        int factor = UNIT_DAYS.equals(normalized) ? 1440 : UNIT_HOURS.equals(normalized) ? 60 : 1;
+        String label = UNIT_DAYS.equals(normalized) ? "天数" : UNIT_HOURS.equals(normalized) ? "小时数" : "分钟数";
+        String trimmed = value == null ? "" : value.trim();
+        long parsed;
+        try {
+            if (!trimmed.matches("[0-9]+")) throw new NumberFormatException();
+            parsed = Long.parseLong(trimmed);
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("请输入 1–" + max + " 的整数" + label);
+        }
+        if (parsed < 1 || parsed > max) {
+            throw new IllegalArgumentException("请输入 1–" + max + " 的整数" + label);
+        }
+        return (int) (parsed * factor);
+    }
+
+    private static String rawUnit(android.content.SharedPreferences prefs) {
+        try { return normalizeUnit(prefs.getString(LIFETIME_UNIT_KEY, "")); }
+        catch (ClassCastException e) { return ""; }
+    }
+
+    static int lifetimeMinutes(Context context) {
+        android.content.SharedPreferences prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE);
+        if (UNIT_NEVER.equals(rawUnit(prefs))) return 0;
         int minutes;
-        try { if(!value.trim().matches("[0-9]+"))throw new NumberFormatException(); minutes=Integer.parseInt(value.trim()); }
-        catch(NumberFormatException e) { throw new IllegalArgumentException("请输入 1–1440 的整数分钟数（最多 24 小时）"); }
-        if(minutes<1||minutes>MAX_LIFETIME_MINUTES)throw new IllegalArgumentException("请输入 1–1440 的整数分钟数（最多 24 小时）");
-        if(!context.getSharedPreferences("settings",Context.MODE_PRIVATE).edit().putInt(LIFETIME_KEY,minutes).commit())throw new IOException("有效期保存失败，请重试");
+        try { minutes = prefs.getInt(LIFETIME_KEY, DEFAULT_LIFETIME_MINUTES); }
+        catch (ClassCastException e) { return DEFAULT_LIFETIME_MINUTES; }
+        return minutes >= 1 && minutes <= MAX_LIFETIME_MINUTES ? minutes : DEFAULT_LIFETIME_MINUTES;
+    }
+
+    static String lifetimeUnit(Context context) {
+        android.content.SharedPreferences prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE);
+        String unit = rawUnit(prefs);
+        if (UNIT_NEVER.equals(unit)) return UNIT_NEVER;
+        int minutes = lifetimeMinutes(context);
+        if (UNIT_DAYS.equals(unit) && minutes % 1440 == 0) return UNIT_DAYS;
+        if (UNIT_HOURS.equals(unit) && minutes % 60 == 0) return UNIT_HOURS;
+        return UNIT_MINUTES;
+    }
+
+    static String lifetimeDisplayValue(Context context) {
+        String unit = lifetimeUnit(context);
+        if (UNIT_NEVER.equals(unit)) return "";
+        int minutes = lifetimeMinutes(context);
+        int value = UNIT_DAYS.equals(unit) ? minutes / 1440 : UNIT_HOURS.equals(unit) ? minutes / 60 : minutes;
+        return Integer.toString(value);
+    }
+
+    static boolean allowUpload(Context context) {
+        try { return context.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean(ALLOW_UPLOAD_KEY, false); }
+        catch (ClassCastException e) { return false; }
+    }
+
+    static boolean allowText(Context context) {
+        try { return context.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean(ALLOW_TEXT_KEY, false); }
+        catch (ClassCastException e) { return false; }
+    }
+
+    private static void commitSettings(
+            android.content.SharedPreferences prefs,
+            String[] keys,
+            java.util.function.Consumer<android.content.SharedPreferences.Editor> write,
+            String failureMessage) throws IOException {
+        Map<String, ?> previous = prefs.getAll();
+        android.content.SharedPreferences.Editor editor = prefs.edit();
+        write.accept(editor);
+        if (editor.commit()) return;
+        android.content.SharedPreferences.Editor rollback = prefs.edit();
+        for (String key : keys) {
+            Object old = previous.get(key);
+            if (old == null) rollback.remove(key);
+            else if (old instanceof Boolean) rollback.putBoolean(key, (Boolean) old);
+            else if (old instanceof Integer) rollback.putInt(key, (Integer) old);
+            else rollback.putString(key, old.toString());
+        }
+        rollback.commit();
+        throw new IOException(failureMessage);
+    }
+
+    static void saveLifetime(Context context, String value) throws IOException {
+        saveLifetime(context, value, UNIT_MINUTES);
+    }
+
+    static void saveLifetime(Context context, String value, String unit) throws IOException {
+        int minutes = parseLifetimeMinutes(value, unit);
+        String normalized = normalizeUnit(unit);
+        commitSettings(
+                context.getSharedPreferences("settings", Context.MODE_PRIVATE),
+                new String[]{LIFETIME_KEY, LIFETIME_UNIT_KEY},
+                e -> e.putInt(LIFETIME_KEY, minutes).putString(LIFETIME_UNIT_KEY, normalized),
+                "有效期保存失败，请重试");
+    }
+
+    static void saveOptions(Context context, boolean allowUpload, boolean allowText) throws IOException {
+        commitSettings(
+                context.getSharedPreferences("settings", Context.MODE_PRIVATE),
+                new String[]{ALLOW_UPLOAD_KEY, ALLOW_TEXT_KEY},
+                e -> e.putBoolean(ALLOW_UPLOAD_KEY, allowUpload).putBoolean(ALLOW_TEXT_KEY, allowText),
+                "临时传输配置保存失败，请重试");
+    }
+
+    static void saveConfig(Context context, String value, String unit, boolean allowUpload, boolean allowText)
+            throws IOException {
+        int minutes = parseLifetimeMinutes(value, unit);
+        String normalized = normalizeUnit(unit);
+        commitSettings(
+                context.getSharedPreferences("settings", Context.MODE_PRIVATE),
+                new String[]{LIFETIME_KEY, LIFETIME_UNIT_KEY, ALLOW_UPLOAD_KEY, ALLOW_TEXT_KEY},
+                e -> e.putInt(LIFETIME_KEY, minutes)
+                        .putString(LIFETIME_UNIT_KEY, normalized)
+                        .putBoolean(ALLOW_UPLOAD_KEY, allowUpload)
+                        .putBoolean(ALLOW_TEXT_KEY, allowText),
+                "临时传输配置保存失败，请重试");
+    }
+
+    static String formatRemaining(long minutes) {
+        long clamped = Math.max(0L, minutes);
+        if (clamped <= 120) return "剩余约 " + clamped + " 分钟";
+        if (clamped < 1440) {
+            long hours = clamped / 60, rem = clamped % 60;
+            return "剩余约 " + hours + " 小时" + (rem > 0 ? " " + rem + " 分钟" : "");
+        }
+        long days = clamped / 1440, remHours = (clamped % 1440) / 60;
+        return "剩余约 " + days + " 天" + (remHours > 0 ? " " + remHours + " 小时" : "");
     }
     private final Context context;
     private final Map<String,Download> downloads=new LinkedHashMap<>();
@@ -81,7 +221,8 @@ final class GuestTransfer implements AutoCloseable {
     private boolean archiveBusy;
     private InputStream archiveInput;
     private volatile CancellationSignal archiveCancellation;
-    final String token=SharedFiles.random(32);
+    final String token = SharedFiles.random(32);
+    final boolean neverExpires;
     final long until;
     private final long deadline;
     volatile String cleanupError="";
@@ -130,19 +271,35 @@ final class GuestTransfer implements AutoCloseable {
             }
         }
         if(downloads.isEmpty()&&!allowUpload&&!allowText)throw new IOException("请先选择文件、开启接收或允许文本互传");
-        int minutes=lifetimeMinutes(context);
-        until=System.currentTimeMillis()+TimeUnit.MINUTES.toMillis(minutes);
-        deadline=System.nanoTime()+TimeUnit.MINUTES.toNanos(minutes);
-        http=new ToolsHttp(0,loopback,this::handle,null,loopback?null:binding,1048576);
-        expiry.scheduleWithFixedDelay(()->{
-            List<Upload> current;synchronized(this){current=new ArrayList<>(uploads.values());}
-            for(Upload upload:current)synchronized(upload){if(upload.output!=null&&System.nanoTime()-upload.touched>TimeUnit.SECONDS.toNanos(5))try{closeUpload(upload,true);}catch(IOException error){warning.accept("上传缓冲写入失败："+error.getMessage());}}
-        },1,1,TimeUnit.SECONDS);
-        expiry.schedule(this::close,minutes,TimeUnit.MINUTES);
+        int minutes = lifetimeMinutes(context);
+        neverExpires = minutes == 0;
+        until = neverExpires ? 0L : System.currentTimeMillis() + (long) minutes * 60_000L;
+        deadline = neverExpires ? Long.MAX_VALUE : System.nanoTime() + (long) minutes * 60_000_000_000L;
+        http = new ToolsHttp(0, loopback, this::handle, null, loopback ? null : binding, 1048576);
+        expiry.scheduleWithFixedDelay(() -> {
+            List<Upload> current;
+            synchronized (this) { current = new ArrayList<>(uploads.values()); }
+            for (Upload upload : current) {
+                synchronized (upload) {
+                    if (upload.output != null && System.nanoTime() - upload.touched > TimeUnit.SECONDS.toNanos(5)) {
+                        try { closeUpload(upload, true); }
+                        catch (IOException error) { warning.accept("上传缓冲写入失败：" + error.getMessage()); }
+                    }
+                }
+            }
+        }, 1, 1, TimeUnit.SECONDS);
+        if (!neverExpires) expiry.schedule(this::close, minutes, TimeUnit.MINUTES);
     }
-    int port(){return http.port();}
-    boolean active(){boolean active=!closed&&!stopping&&System.nanoTime()<deadline;if(!active)clearTexts();return active;}
-    long remainingMinutes(){return Math.max(0,(long)Math.ceil((deadline-System.nanoTime())/60000000000.0));}
+    int port() { return http.port(); }
+    boolean active() {
+        boolean active = !closed && !stopping && (neverExpires || deadline - System.nanoTime() > 0);
+        if (!active) clearTexts();
+        return active;
+    }
+    long remainingMinutes() {
+        if (neverExpires) return -1L;
+        return Math.max(0, (long) Math.ceil((deadline - System.nanoTime()) / 60000000000.0));
+    }
     String url(String address){return "http://"+address+":"+port()+"/#"+token;}
     private void check()throws ToolsHttp.Failure{if(!active())throw new ToolsHttp.Failure(410,"临时传输已结束，请让对方重新开启","sessionEnded");}
     private void authorize(ToolsHttp.Request request)throws IOException {
@@ -166,7 +323,24 @@ final class GuestTransfer implements AutoCloseable {
             }
             JSONObject archive=new JSONObject().put("enabled",true).put("maxEntries",StoreZipWriter.MAX_ENTRIES).put("maxBytes",StoreZipWriter.MAX_BYTES);
             JSONObject textLimits=new JSONObject().put("maxBytes",TEXT_BYTE_LIMIT).put("maxEntries",TEXT_COUNT_LIMIT).put("maxTotalBytes",TEXT_SESSION_BYTE_LIMIT).put("intervalMilliseconds",TEXT_INTERVAL_MILLISECONDS);
-            response.json(new JSONObject().put("files",list).put("directories",folders).put("archive",archive).put("upload",allowUpload).put("text",allowText).put("textLimits",textLimits).put("requestIds",true).put("folders",true).put("until",java.time.Instant.ofEpochMilli(until).toString()).put("remainingMilliseconds",Math.max(0,TimeUnit.NANOSECONDS.toMillis(deadline-System.nanoTime()))).put("limit",UPLOAD_QUOTA).put("countLimit",UPLOAD_FILE_LIMIT).toString(),"");return;
+            response.json(new JSONObject()
+                    .put("files", list)
+                    .put("directories", folders)
+                    .put("archive", archive)
+                    .put("upload", allowUpload)
+                    .put("text", allowText)
+                    .put("textLimits", textLimits)
+                    .put("requestIds", true)
+                    .put("folders", true)
+                    .put("neverExpires", neverExpires)
+                    .put("until", neverExpires ? JSONObject.NULL : java.time.Instant.ofEpochMilli(until).toString())
+                    .put("remainingMilliseconds", neverExpires
+                            ? JSONObject.NULL
+                            : Math.max(0L, TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime())))
+                    .put("limit", UPLOAD_QUOTA)
+                    .put("countLimit", UPLOAD_FILE_LIMIT)
+                    .toString(), "");
+            return;
         }
         if((request.method.equals("GET")||request.method.equals("HEAD"))&&request.path.equals("/file")){send(request,response);return;}
         if(request.method.equals("GET")&&request.path.equals("/archive")){archive(request,response);return;}

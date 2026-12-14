@@ -82,14 +82,24 @@ namespace FeiqLight.Tests
             });
             foreach(bool dark in new[]{false,true}) foreach(int size in new[]{9,10,14,18}) {
                 bool theme=dark;int fontSize=size;
-                Run("输入："+(theme?"深色":"浅色")+" / "+fontSize+"pt 两到五行逐字输入与高度上限",()=>{
+                Run("输入："+(theme?"深色":"浅色")+" / "+fontSize+"pt 两到八行逐字输入、7行上限与发送按钮样式",()=>{
                     Theme.Configure(theme,"blue");LocalStore store=new LocalStore(Path.Combine(root,"input-"+theme+fontSize));
+                    if(theme) {
+                        double metaLum=0.299*Theme.OutgoingMeta.R+0.587*Theme.OutgoingMeta.G+0.114*Theme.OutgoingMeta.B;
+                        Color checkColor=Theme.Blend(Color.White,Theme.Blue,.40F);
+                        double checkLum=0.299*checkColor.R+0.587*checkColor.G+0.114*checkColor.B;
+                        Check(checkLum>metaLum+10,"夜间模式对钩亮度未显著高于时间文字");
+                    }
                     using(LanService node=Node(store)) using(MainForm main=new MainForm(node,store)) {
                         node.Settings.ChatFontSize=fontSize;main.Show();main.OpenChat(Peer());Application.DoEvents();
                         ChatEditor editor=All(main.ActiveChat).OfType<ChatEditor>().Single();editor.Focus();
+                        RoundedButton send=All(main.ActiveChat).OfType<RoundedButton>().Single(b=>b.AccessibleName=="发送消息");
+                        Check(send.PlainHover&&send.BackColor.ToArgb()==editor.BackColor.ToArgb(),"发送按钮应无背景且纯色图标");
+                        Check(send.ForeColor.B>send.ForeColor.R,"经典蓝主题下发送按钮应为蓝色");
                         Check(editor.ForeColor.ToArgb()==Theme.Ink.ToArgb(),"输入正文颜色未应用当前主题");
                         int contentHeight=0;editor.ContentsResized+=delegate(object sender,ContentsResizedEventArgs e){contentHeight=e.NewRectangle.Height;};
-                        for(int lines=2;lines<=5;lines++) {
+                        int heightAt7=0;
+                        for(int lines=2;lines<=8;lines++) {
                             editor.Text="第 1 行 English"; editor.Select(editor.TextLength, 0);
                             for (int line = 2; line <= lines; line++) { ShiftEnter(editor); editor.SelectedText = "第 " + line + " 行 English"; }
                             Check(editor.Text == String.Join("\n", Enumerable.Range(1, lines).Select(n => "第 " + n + " 行 English")), "Shift+Enter 的实际输入与段落文本不一致");
@@ -97,11 +107,13 @@ namespace FeiqLight.Tests
                             Point first=editor.GetPositionFromCharIndex(0),last=editor.GetPositionFromCharIndex(editor.TextLength-1);
                             Console.WriteLine("METRIC font="+fontSize+" lines="+lines+" editor="+editor.ClientSize+" fontHeight="+editor.Font.Height+" content="+contentHeight+" first="+first+" last="+last);
                             Render(main,"input-"+theme+fontSize+"-"+lines);
+                            if(lines==7)heightAt7=editor.Height;
                             bool capped=contentHeight>editor.ClientSize.Height;
+                            if(lines==8)Check(capped&&Math.Abs(editor.Height-heightAt7)<=2,"第8行未稳定在7行高度上限："+editor.Height+" vs "+heightAt7);
                             if(capped) {
                                 float scale; using(Graphics graphics=editor.CreateGraphics())scale=Math.Max(editor.DeviceDpi,graphics.DpiX)/96F;
                                 BubbleHistory history=All(main.ActiveChat).OfType<BubbleHistory>().Single();
-                                Check(editor.Height>=main.ActiveChat.ClientSize.Height/3-1 || history.Height<=Math.Ceiling(110*scale)+1,"正文尚未到高度上限且仍有聊天空间就发生裁切");
+                                Check(lines>7 || editor.Height>=main.ActiveChat.ClientSize.Height/2-1 || history.Height<=Math.Ceiling(110*scale)+1,"正文尚未到7行上限且仍有聊天空间就发生裁切");
                                 Check(last.Y>=0&&last.Y<editor.ClientSize.Height,"高度受限后不能到达末行");
                                 continue;
                             }
@@ -134,6 +146,17 @@ namespace FeiqLight.Tests
                 AppSettings restored=store.LoadSettings();Check(restored.Window.Width==saved.Width&&restored.Window.Height==saved.Height,"缩放尺寸未保存");
                 using(LanService node=new LanService(restored,24790,true,"window-input")) using(MainForm main=new MainForm(node,store)) {
                     main.Show();main.OpenChat(peer);Application.DoEvents();Check(main.Size==saved.Size,"重启尺寸未恢复");Check(All(main.ActiveChat).OfType<ChatEditor>().Single().Text=="首行\n第二行","重启多行草稿未恢复");main.ExitApplication();
+                }
+            });
+            Run("系统字体：界面共享字体跟随 SystemFonts.MessageBoxFont",()=>{
+                using(Font sys=SystemFonts.MessageBoxFont ?? SystemFonts.DefaultFont)
+                {
+                    Check(Theme.Body.FontFamily.Name==sys.FontFamily.Name,
+                        "Theme.Body 未跟随系统字体："+Theme.Body.FontFamily.Name+" != "+sys.FontFamily.Name);
+                    using(Font sample=Theme.UiFont(11F,FontStyle.Bold))
+                    {
+                        Check(sample.FontFamily.Name==sys.FontFamily.Name,"Theme.UiFont 未跟随系统字体");
+                    }
                 }
             });
             Console.WriteLine("WINDOW INPUT: "+passed+" passed, "+failed+" failed");return failed==0?0:1;

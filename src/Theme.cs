@@ -73,7 +73,7 @@ namespace FeiqLight
             WallpaperColors=new[]{Hex(palette[6]),Hex(palette[7]),Hex(palette[8]),Hex(palette[9])};
             Wallpaper=Color.FromArgb((WallpaperColors[0].R+WallpaperColors[1].R+WallpaperColors[2].R+WallpaperColors[3].R)/4,(WallpaperColors[0].G+WallpaperColors[1].G+WallpaperColors[2].G+WallpaperColors[3].G)/4,(WallpaperColors[0].B+WallpaperColors[1].B+WallpaperColors[2].B+WallpaperColors[3].B)/4);
             Sky=Blend(Blue,Surface,dark?.30F:.17F);
-            Outgoing=Blend(Blue,Surface,dark?.42F:.15F);
+            Outgoing=OutgoingFor(Blue,Surface,Line,dark);
             Hover=Blend(Ink,Surface,dark?.08F:.05F);
             Danger=dark?Color.FromArgb(255,110,110):Color.FromArgb(225,62,62);
             ScrollThumb=dark?Color.FromArgb(200,210,220):Color.FromArgb(40,50,60);
@@ -91,8 +91,15 @@ namespace FeiqLight
         {
             return Color.FromArgb((int)(foreground.R*amount+background.R*(1-amount)),(int)(foreground.G*amount+background.G*(1-amount)),(int)(foreground.B*amount+background.B*(1-amount)));
         }
-        // 发出气泡上的时间与状态：与强调色同色系，深浅主题都保持可读。
-        public static Color OutgoingMeta { get { return Dark?Blend(Blue,Ink,.38F):Blend(Blue,Ink,.62F); } }
+        internal static Color OutgoingFor(Color blue, Color surface, Color line, bool dark)
+        {
+            return dark ? Blend(blue, line, .29F) : Blend(blue, surface, .15F);
+        }
+        // 发出气泡上的时间与状态：与强调色同色系，夜间克制明度让对钩更清晰。
+        public static Color OutgoingMeta
+        {
+            get { return Dark ? Blend(Blend(Blue, Ink, .45F), Outgoing, .76F) : Blend(Blue, Ink, .62F); }
+        }
         public static Color Link { get { return Dark?Blend(Color.White,Blue,.28F):Blue; } }
         // 日期胶囊等服务提示：取壁纸平均色压暗，浅底深底都能衬白字。
         public static Color ServiceFill { get { return Color.FromArgb(Dark?150:165,Blend(Color.Black,Wallpaper,Dark?.45F:.42F)); } }
@@ -139,11 +146,37 @@ namespace FeiqLight
         }
         public static readonly Color Green = Color.FromArgb(73, 167, 107);
         public static Color SearchHighlight { get { return Blend(Color.FromArgb(244,185,42),Surface,Dark?.42F:.48F); } }
-        public static readonly Font Body = new Font("Microsoft YaHei UI", 9F);
-        public static readonly Font Title = new Font("Microsoft YaHei UI", 12F, FontStyle.Bold);
-        public static readonly Font Section = new Font("Microsoft YaHei UI", 9F, FontStyle.Bold);
-        public static readonly Font Strong = new Font("Microsoft YaHei UI", 10F, FontStyle.Bold);
-        public static readonly Font Small = new Font("Microsoft YaHei UI", 8F);
+        private static readonly FontFamily SystemUiFamily = ResolveSystemFontFamily();
+        private static FontFamily ResolveSystemFontFamily()
+        {
+            Font system = SystemFonts.MessageBoxFont ?? SystemFonts.DefaultFont;
+            if (system != null)
+            {
+                try { return new FontFamily(system.FontFamily.Name); }
+                catch (ArgumentException) { }
+                finally { system.Dispose(); }
+            }
+            return FontFamily.GenericSansSerif;
+        }
+        public static Font UiFont(
+            float size, FontStyle style = FontStyle.Regular, GraphicsUnit unit = GraphicsUnit.Point)
+        {
+            try
+            {
+                if (SystemUiFamily.IsStyleAvailable(style)) return new Font(SystemUiFamily, size, style, unit);
+                if (SystemUiFamily.IsStyleAvailable(FontStyle.Regular))
+                {
+                    return new Font(SystemUiFamily, size, FontStyle.Regular, unit);
+                }
+            }
+            catch (ArgumentException) { }
+            return new Font(FontFamily.GenericSansSerif, size, FontStyle.Regular, unit);
+        }
+        public static readonly Font Body = UiFont(9F);
+        public static readonly Font Title = UiFont(12F, FontStyle.Bold);
+        public static readonly Font Section = UiFont(9F, FontStyle.Bold);
+        public static readonly Font Strong = UiFont(10F, FontStyle.Bold);
+        public static readonly Font Small = UiFont(8F);
         public static readonly Icon AppIcon = MakeIcon();
         // 托盘按系统小图标尺寸从同一 ICO 取图（100% 为 16、125% 为 20），不让 Shell 把 32 像素图标缩小发虚。
         public static readonly Icon TrayIcon = new Icon(AppIcon, SystemInformation.SmallIconSize);
@@ -398,7 +431,19 @@ namespace FeiqLight
                     case "alert": using (GraphicsPath tri = new GraphicsPath()) { tri.AddLines(new[] { new PointF(12, 3.8F), new PointF(20.6F, 19.2F), new PointF(3.4F, 19.2F) }); tri.CloseFigure(); g.DrawPath(p, tri); } g.DrawLine(p, 12, 9.2F, 12, 13.6F); g.FillEllipse(b, 10.9F, 15.6F, 2.2F, 2.2F); break;
                     case "shield": using (GraphicsPath sh = new GraphicsPath()) { sh.AddLines(new[] { new PointF(12, 3.2F), new PointF(19.2F, 6.2F), new PointF(19.2F, 11.8F) }); sh.AddBezier(19.2F, 11.8F, 19.2F, 16.2F, 16F, 19.2F, 12, 20.8F); sh.AddBezier(12, 20.8F, 8, 19.2F, 4.8F, 16.2F, 4.8F, 11.8F); sh.AddLines(new[] { new PointF(4.8F, 11.8F), new PointF(4.8F, 6.2F), new PointF(12, 3.2F) }); sh.CloseFigure(); g.DrawPath(p, sh); } g.DrawLines(p, new[] { new PointF(8.8F, 12.2F), new PointF(11.1F, 14.5F), new PointF(15.6F, 9.8F) }); break;
                     case "error": g.FillEllipse(b, 2.5F, 2.5F, 19, 19); using (Pen white = new Pen(Color.White, 2.2F) { StartCap = LineCap.Round, EndCap = LineCap.Round }) g.DrawLine(white, 12, 7, 12, 13); using (SolidBrush white = new SolidBrush(Color.White)) g.FillEllipse(white, 10.8F, 15.4F, 2.4F, 2.4F); break;
-                    case "check": g.DrawLines(p, new[] { new PointF(5, 12.5F), new PointF(10, 17.5F), new PointF(19, 7) }); break;
+                    case "check":
+                        using (Pen bold = new Pen(color, 2.4F)
+                        {
+                            StartCap = LineCap.Round,
+                            EndCap = LineCap.Round,
+                            LineJoin = LineJoin.Round
+                        })
+                        {
+                            g.DrawLines(
+                                bold,
+                                new[] { new PointF(4.8F, 12.6F), new PointF(9.8F, 17.6F), new PointF(19.2F, 6.8F) });
+                        }
+                        break;
                     case "chevron-down": g.DrawLines(p, new[] { new PointF(6, 9.5F), new PointF(12, 15.5F), new PointF(18, 9.5F) }); break;
                     case "chevron-right": g.DrawLines(p, new[] { new PointF(9.5F, 6), new PointF(15.5F, 12), new PointF(9.5F, 18) }); break;
                     case "play": using (GraphicsPath tri = new GraphicsPath()) { tri.AddPolygon(new[] { new PointF(8.5F, 5.5F), new PointF(19, 12), new PointF(8.5F, 18.5F) }); g.FillPath(b, tri); using (Pen join = new Pen(color, 1.6F) { LineJoin = LineJoin.Round }) g.DrawPath(join, tri); } break;
@@ -603,7 +648,7 @@ namespace FeiqLight
                 g.SmoothingMode = SmoothingMode.AntiAlias;
                 using (SolidBrush b = new SolidBrush(AvatarColor(name))) g.FillEllipse(b, 1, 1, size - 2, size - 2);
                 string initial = String.IsNullOrEmpty(name) ? "?" : System.Globalization.StringInfo.GetNextTextElement(name);
-                using (Font font = new Font(Body.FontFamily, size * .38F, FontStyle.Bold, GraphicsUnit.Pixel))
+                using (Font font = UiFont(size * .38F, FontStyle.Bold, GraphicsUnit.Pixel))
                 using (SolidBrush brush = new SolidBrush(Color.White))
                 using (StringFormat format = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
                     g.DrawString(initial, font, brush, new RectangleF(0, 0, size, size), format);

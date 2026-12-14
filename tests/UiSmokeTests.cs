@@ -1513,12 +1513,12 @@ namespace FeiqLight.Tests
                         node.ConfigureSecurity(folder,(name,code)=>true);node.Start();main.Show();main.NetworkStarted();
                         Peer peer=new Peer{DeviceId=new string('a',32),Nickname="长联系人 中文 English",Endpoint=new IPEndPoint(IPAddress.Loopback,Port()),Fingerprint=new string('b',64)};
                         var record=new ChatRecord{PeerId=peer.Id,Packet=19,Text="原消息 中文 English https://example.com/a(b)",Sender="联系人",Time=DateTime.Now,State="已收到"};store.Append(record);
-                        main.OpenChat(peer);ChatForm chat=main.ActiveChat;RichTextBox editor=Find<RichTextBox>(chat,"消息输入框");editor.Text="未发草稿\n第二行\n第三行\n第四行\n第五行";
+                        main.OpenChat(peer);ChatForm chat=main.ActiveChat;RichTextBox editor=Find<RichTextBox>(chat,"消息输入框");editor.Text="未发草稿\n第二行\n第三行\n第四行\n第五行\n第六行\n第七行\n第八行";
                         typeof(ChatForm).GetMethod("SetReply",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(chat,new object[]{record});Application.DoEvents();
                         Control shell=editor.Parent;Control compose=(Control)typeof(ChatForm).GetField("compose",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(chat);
                         Check(compose.Bottom==shell.ClientSize.Height-shell.Padding.Bottom,"引用条切换后输入卡片没有重新布局");
-                        int threeLines=editor.GetPositionFromCharIndex(editor.GetFirstCharIndexFromLine(3)).Y-editor.GetPositionFromCharIndex(0).Y;
-                        Check(editor.Height<=threeLines+2&&editor.Text.EndsWith("第五行"),"输入区未限制三行或截断草稿");
+                        int sevenLines=editor.GetPositionFromCharIndex(editor.GetFirstCharIndexFromLine(7)).Y-editor.GetPositionFromCharIndex(0).Y;
+                        Check(editor.Height<=sevenLines+2&&editor.Text.EndsWith("第八行"),"输入区未限制七行或截断草稿");
                         Check(editor.Text.StartsWith("未发草稿")&&All(chat).Any(c=>c.Visible&&c.AccessibleName=="引用回复预览"),"引用条未显示或清空草稿");Render(main,"preview-collaboration-"+(dark?"dark":"light"));
                         Find<Button>(chat,"取消引用回复").PerformClick();Check(editor.Text.StartsWith("未发草稿"),"取消引用清空了草稿");
                         using(var qr=new ConnectionCodeDialog("feiq://pair/v1?id="+new string('a',32)+"&fp="+new string('b',64)+"&ep=192.168.1.8:2425")){qr.Show(main);Application.DoEvents();Render(qr,"preview-connection-code-"+(dark?"dark":"light"));qr.Close();}

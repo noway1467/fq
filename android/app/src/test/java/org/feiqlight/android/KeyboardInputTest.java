@@ -1,18 +1,31 @@
 package org.feiqlight.android;
 
 import android.content.ClipDescription;
+import android.content.ComponentName;
+import android.content.Context;
+import android.content.Intent;
 import android.net.Uri;
+import android.os.Looper;
+import android.os.SystemClock;
 import android.text.InputFilter;
+import android.view.MotionEvent;
+import android.view.View;
 import android.view.inputmethod.*;
+import android.widget.EditText;
+import org.feiqlight.android.core.LanNode;
 import org.junit.*;
 import org.junit.runner.RunWith;
 import org.robolectric.*;
+import org.robolectric.android.controller.ActivityController;
+import org.robolectric.android.controller.ServiceController;
 import org.robolectric.annotation.*;
+import org.robolectric.shadows.ShadowInputMethodManager;
+import java.lang.reflect.Field;
 import java.util.*;
 import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class)
-@Config(sdk=35,shadows=KeyboardInputTest.PermissionShadow.class)
+@Config(sdk=35,qualifiers="w393dp-h800dp-xhdpi",shadows=KeyboardInputTest.PermissionShadow.class)
 public final class KeyboardInputTest {
     @Implements(InputContentInfo.class)
     public static class PermissionShadow {
@@ -67,5 +80,82 @@ public final class KeyboardInputTest {
         assertEquals(0,PermissionShadow.requests);
         assertFalse(connection.commitContent(image("content","image/png"),1,null));assertEquals(1,PermissionShadow.requests);assertEquals(1,PermissionShadow.releases);
         PermissionShadow.denied=true;assertFalse(connection.commitContent(image("content","image/png"),1,null));assertEquals(2,PermissionShadow.requests);assertEquals(2,PermissionShadow.releases);
+    }
+
+    @Test public void composerGrowsLiveUpToSevenLinesAndChatTapHidesKeyboard() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        context.getSharedPreferences("settings", Context.MODE_PRIVATE).edit()
+                .clear().putBoolean("auto_connect", false).putBoolean("connection_enabled", false).commit();
+        ServiceController<ChatService> sc = Robolectric.buildService(ChatService.class).create();
+        ChatService service = sc.get();
+        Shadows.shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(
+                new ComponentName(service, ChatService.class), service.onBind(new Intent()));
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity activity = controller.get();
+            LanNode.Peer peer = new LanNode.Peer(LanNode.endpoint("127.0.0.1:32425"), "input-peer", "host", "输入测试", "");
+            LanNode.Message msg = new LanNode.Message();
+            msg.number = 1;
+            msg.time = 1;
+            msg.text = "你好";
+            msg.state = "已收到";
+            service.io.submit(() -> { service.store.message(peer, msg, false, false); service.publish(); }).get();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            activity.open(peer.id());
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            View root = activity.root;
+            EditText editor = activity.editor;
+            assertNotNull(editor);
+            int width = 786;
+            int height = 1200;
+            Runnable layoutPass = () -> {
+                root.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+                root.layout(0, 0, width, height);
+            };
+            // 先按空输入框完成首次排版，再直接连续输入多行，确保不会锁死在 1 行高度。
+            layoutPass.run();
+            int h1 = editor.getHeight();
+            editor.setText("第1行\n第2行");
+            layoutPass.run();
+            int h2 = editor.getHeight();
+            assertTrue("直接输入到第2行应实时增高: h1=" + h1 + " h2=" + h2, h2 > h1);
+
+            editor.setText("1\n2\n3\n4\n5\n6\n7");
+            layoutPass.run();
+            int h7 = editor.getHeight();
+            assertTrue("应能展开到7行且明显高于4行以内旧上限: h2=" + h2 + " h7=" + h7, h7 > h2 * 2);
+
+            editor.setText("1\n2\n3\n4\n5\n6\n7\n8\n9");
+            layoutPass.run();
+            int h9 = editor.getHeight();
+            assertTrue("超过7行后高度应收敛在7行上限: h7=" + h7 + " h9=" + h9, Math.abs(h9 - h7) <= 4);
+
+            // 验证轻点聊天区收起软键盘，滑动聊天区不误收。
+            editor.requestFocus();
+            assertTrue(editor.hasFocus());
+            InputMethodManager realImm = context.getSystemService(InputMethodManager.class);
+            ShadowInputMethodManager imm = Shadows.shadowOf(realImm);
+            realImm.showSoftInput(editor, 0);
+            assertTrue(imm.isSoftInputVisible());
+            long now = SystemClock.uptimeMillis();
+            MotionEvent dragDown = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN, 200f, 300f, 0);
+            MotionEvent dragMove = MotionEvent.obtain(now, now + 20, MotionEvent.ACTION_MOVE, 200f, 180f, 0);
+            MotionEvent dragUp = MotionEvent.obtain(now, now + 40, MotionEvent.ACTION_UP, 200f, 180f, 0);
+            activity.scroll.dispatchTouchEvent(dragDown);
+            activity.scroll.dispatchTouchEvent(dragMove);
+            activity.scroll.dispatchTouchEvent(dragUp);
+            dragDown.recycle(); dragMove.recycle(); dragUp.recycle();
+            assertTrue("滑动聊天记录不应误收起键盘", editor.hasFocus() && imm.isSoftInputVisible());
+
+            MotionEvent tapDown = MotionEvent.obtain(now + 100, now + 100, MotionEvent.ACTION_DOWN, 200f, 300f, 0);
+            MotionEvent tapUp = MotionEvent.obtain(now + 100, now + 120, MotionEvent.ACTION_UP, 202f, 301f, 0);
+            activity.scroll.dispatchTouchEvent(tapDown);
+            activity.scroll.dispatchTouchEvent(tapUp);
+            tapDown.recycle(); tapUp.recycle();
+            assertFalse("点击聊天区域后输入框应失焦", editor.hasFocus());
+            assertFalse("点击聊天区域后软键盘应收起", imm.isSoftInputVisible());
+        } finally {
+            sc.destroy();
+        }
     }
 }

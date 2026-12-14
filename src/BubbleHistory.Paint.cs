@@ -480,7 +480,7 @@ namespace FeiqLight
             else
             {
                 Color iconColor = glyph == "check" && !onScrim
-                    ? (Theme.Dark ? Theme.Blend(Color.White, Theme.Blue, .55F) : Theme.Blue)
+                    ? (Theme.Dark ? Theme.Blend(Color.White, Theme.Blue, .40F) : Theme.Blue)
                     : meta;
                 Theme.Glyph(g, glyph, icon, iconColor);
             }

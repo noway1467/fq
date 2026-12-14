@@ -49,9 +49,34 @@ namespace FeiqLight
                 ? "网络已切换，本次临时传输已结束" : ended.EndReason == GuestTransfer.StopReason.Expired
                 ? "本次临时传输已到期结束" : "临时传输已结束，完整文件已保留";
             SetState(ended.CleanupError ?? message, ended.CleanupError != null);
-            allowText.Checked = false;
             ReloadAddresses();
             UpdateActions();
+        }
+
+        private void PersistOptions()
+        {
+            if (loadingConfig || session != null) return;
+            try
+            {
+                main.SaveGuestConfig(
+                    network.Settings.GuestLifetimeMinutes,
+                    network.Settings.GuestLifetimeUnit,
+                    upload.Checked,
+                    allowText.Checked,
+                    addressPicker.SelectedItem ?? network.Settings.GuestPreferredAddress);
+            }
+            catch (Exception error)
+            {
+                loadingConfig = true;
+                try
+                {
+                    upload.Checked = network.Settings.GuestAllowUpload;
+                    allowText.Checked = network.Settings.GuestAllowText;
+                    addressPicker.RestoreItem(network.Settings.GuestPreferredAddress);
+                }
+                finally { loadingConfig = false; }
+                SetState("临时传输配置保存失败：" + error.Message, true);
+            }
         }
         private void OpenText()
         {
@@ -128,6 +153,17 @@ namespace FeiqLight
             if (!windowLoaded || placement == null || !placementPending || main.IsDisposed || main.Disposing) return;
             main.SaveGuestWindowPlacement(placement);
             placementPending = false;
+        }
+
+        private void SaveLifetime()
+        {
+            int minutes = GuestTransfer.ParseLifetime(lifetime.Text, lifetimeUnit);
+            main.SaveGuestConfig(
+                minutes,
+                lifetimeUnit,
+                upload.Checked,
+                allowText.Checked,
+                addressPicker.SelectedItem ?? network.Settings.GuestPreferredAddress);
         }
 
         protected override void OnFormClosing(FormClosingEventArgs e)

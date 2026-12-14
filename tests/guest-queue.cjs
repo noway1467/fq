@@ -49,7 +49,7 @@ function browser(minutes = 60, legacy = false, options = {}) {
   let cancelPrepare=options.cancelPrepare;
   let savingStatus=0;
   const fetch = async (url, init) => {
-    if (url === '/api/guest') return response({ files: options.files || [], directories: options.directories || [], archive: options.archive || {enabled:true}, text: options.text === true, upload: true, until: new Date(until).toISOString(), ...(legacy?{}:{remainingMilliseconds:minutes*60000,limit:100*1024**3,countLimit:1000,requestIds:true,folders:true}) });
+    if (url === '/api/guest') return response({ files: options.files || [], directories: options.directories || [], archive: options.archive || {enabled:true}, text: options.text === true, upload: true, ...(options.neverExpires?{neverExpires:true,until:null,remainingMilliseconds:null}:{until: new Date(until).toISOString(), ...(legacy?{}:{remainingMilliseconds:minutes*60000})}), ...(legacy?{}:{limit:100*1024**3,countLimit:1000,requestIds:true,folders:true}) });
     if (url.startsWith('/api/text?')) {
       if(failTextPoll){failTextPoll=false;return {ok:false,status:503,json:async()=>({error:'暂时不可用'})};}
       if(options.delayTextPoll)return new Promise(resolve=>resolveTextPoll=value=>resolve(response(value)));
@@ -177,11 +177,11 @@ async function run(name, test) {
   const legacy=browser(60,true);
   try { await tick();legacy.add(Array.from({length:101},(_,i)=>file('old-'+i,0)));await tick();assert.equal(legacy.rows().length,0);assert.ok(legacy.element('upload-quota').textContent.includes('100 个'));pass('旧服务端缺少数量字段时保留100个和10GiB兼容上限'); }
   finally { await legacy.dispose(); }
-  for (const minutes of [1, 60, 1440]) {
+  for (const [minutes, label] of [[1, '1分00秒后结束'], [60, '1小时后结束'], [1440, '1天后结束']]) {
     const page = browser(minutes);
     try {
       await tick();
-      assert.ok(page.element('session').textContent.includes(minutes + '分00秒后结束'));
+      assert.ok(page.element('session').textContent.includes(label), page.element('session').textContent);
       page.add([file('正在上传.bin', 20)]); await tick();
       page.expire(); await tick();
       assert.ok(page.element('session').textContent.includes('已到期'));
@@ -194,6 +194,14 @@ async function run(name, test) {
       pass('浏览器 ' + minutes + ' 分钟倒计时、到期关闭及上传终态');
     } finally { await page.dispose(); }
   }
+  const endless = browser(0, false, { neverExpires: true });
+  try {
+    await tick();
+    assert.ok(endless.element('session').textContent.includes('不过期'), endless.element('session').textContent);
+    endless.expire(); await tick();
+    assert.notEqual(endless.element('picker').disabled, true);
+    pass('浏览器不过期链接不触发倒计时到期');
+  } finally { await endless.dispose(); }
   const racing=browser(60,false,{delayPrepare:true,failCancel:true});
   try{
     await tick();racing.add([file('准备中.bin',60*1024**3)]);await tick();await racing.cancelRow(racing.rows()[0]);await tick();

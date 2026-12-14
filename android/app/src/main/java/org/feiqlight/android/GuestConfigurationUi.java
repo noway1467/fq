@@ -3,21 +3,24 @@ package org.feiqlight.android;
 import android.app.Dialog;
 import android.content.Intent;
 import android.content.res.ColorStateList;
+import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.text.InputType;
+import android.view.Gravity;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.PopupMenu;
 import android.widget.Switch;
 import android.widget.TextView;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 临时传输的选择、有效期与启动反馈，异步结果只更新当前窗口。 */
+/** 临时传输的选择、配置持久化、有效期与启动反馈，异步结果只更新当前窗口。 */
 final class GuestConfigurationUi {
     private final MainActivity a;
 
@@ -95,33 +98,63 @@ final class GuestConfigurationUi {
         uploadBg.setStroke(a.dp(1), a.LINE);
         uploadCard.setBackground(uploadBg);
         uploadCard.setPadding(a.dp(14), a.dp(4), a.dp(14), a.dp(8));
-        Switch receive = a.settingsUi.settingSwitch("允许对方向我发送文件", a.guestUpload);
+        boolean[] restoringSwitch = {false};
+        Switch receive = a.settingsUi.settingSwitch("允许对方向我发送文件", GuestTransfer.allowUpload(a));
         uploadCard.addView(receive);
-        receive.setOnCheckedChangeListener((button, checked) -> a.guestUpload = checked);
-        Switch allowText = a.settingsUi.settingSwitch("允许文本互传", a.guestText);
+        Switch allowText = a.settingsUi.settingSwitch("允许文本互传", GuestTransfer.allowText(a));
         allowText.setContentDescription("允许文本互传");
-        allowText.setOnCheckedChangeListener((button, checked) -> a.guestText = checked);
         uploadCard.addView(allowText);
+        Runnable persistSwitches = () -> {
+            if (restoringSwitch[0]) return;
+            try {
+                GuestTransfer.saveOptions(a, receive.isChecked(), allowText.isChecked());
+            } catch (IOException error) {
+                restoringSwitch[0] = true;
+                try {
+                    receive.setChecked(GuestTransfer.allowUpload(a));
+                    allowText.setChecked(GuestTransfer.allowText(a));
+                } finally {
+                    restoringSwitch[0] = false;
+                }
+                a.error(error.getMessage());
+            }
+        };
+        receive.setOnCheckedChangeListener((button, checked) -> persistSwitches.run());
+        allowText.setOnCheckedChangeListener((button, checked) -> persistSwitches.run());
         box.addView(uploadCard, new LinearLayout.LayoutParams(-1, -2));
 
-        TextView lifetimeLabel = a.text("链接有效期（分钟，1–1440）", 12, a.MUTED);
+        TextView lifetimeLabel = a.text("链接有效期", 12, a.MUTED);
         lifetimeLabel.setPadding(a.dp(4), a.dp(10), 0, a.dp(6));
         box.addView(lifetimeLabel);
         LinearLayout lifetimeRow = a.row();
+        String[] selectedUnit = {GuestTransfer.lifetimeUnit(a)};
+        String[] lastFinite = {GuestTransfer.lifetimeDisplayValue(a)};
+
+        LinearLayout lifetimeBox = a.row();
+        lifetimeBox.setBackground(a.shape(a.PALE, MainActivity.CONTROL_RADIUS));
+        lifetimeBox.setGravity(Gravity.CENTER_VERTICAL);
+        lifetimeBox.setPadding(0, 0, a.dp(4), 0);
+
         EditText lifetime = new EditText(a);
         a.fileActionsUi.configureInput(lifetime);
         lifetime.setSingleLine();
         lifetime.setTextSize(15);
         lifetime.setTextColor(a.INK);
-        lifetime.setText(String.valueOf(GuestTransfer.lifetimeMinutes(a)));
-        lifetime.setPadding(a.dp(14), a.dp(8), a.dp(14), a.dp(8));
-        lifetime.setBackground(a.shape(a.PALE, MainActivity.CONTROL_RADIUS));
+        lifetime.setHintTextColor(a.MUTED);
+        lifetime.setPadding(a.dp(14), a.dp(8), a.dp(8), a.dp(8));
+        lifetime.setBackground(null);
         lifetime.setMinHeight(a.dp(42));
-        lifetime.setContentDescription("链接有效期（分钟）");
+        lifetime.setContentDescription("链接有效期");
         lifetime.setInputType(InputType.TYPE_CLASS_NUMBER);
+
+        Button unitButton = buildLifetimeUnitSelector(lifetime, selectedUnit, lastFinite);
+        applyLifetimeMode(lifetime, unitButton, selectedUnit[0], lastFinite, false);
+
+        lifetimeBox.addView(lifetime, new LinearLayout.LayoutParams(0, -2, 1));
+        lifetimeBox.addView(unitButton, new LinearLayout.LayoutParams(-2, -2));
         LinearLayout.LayoutParams lpInput = a.weight();
         lpInput.rightMargin = a.dp(8);
-        lifetimeRow.addView(lifetime, lpInput);
+        lifetimeRow.addView(lifetimeBox, lpInput);
 
         Button saveLifetime = a.button("保存有效期", false);
         saveLifetime.setTextSize(14);
@@ -134,7 +167,9 @@ final class GuestConfigurationUi {
         saveBg.setStroke(a.dp(1), a.LINE);
         saveLifetime.setBackground(new RippleDrawable(ColorStateList.valueOf(a.accentSoftColor()), saveBg, null));
         saveLifetime.setOnClickListener(v -> {
-            if (saveGuestLifetime(lifetime)) a.error("有效期已保存，下次开启时使用");
+            if (saveGuestConfig(lifetime, selectedUnit[0], receive.isChecked(), allowText.isChecked())) {
+                a.error("配置已保存，下次开启时使用");
+            }
         });
         lifetimeRow.addView(saveLifetime, new LinearLayout.LayoutParams(-2, -2));
         box.addView(lifetimeRow, new LinearLayout.LayoutParams(-1, -2));
@@ -142,7 +177,7 @@ final class GuestConfigurationUi {
         boolean[] starting = {false};
         Dialog dialog = a.sheet("临时浏览器传输", box, "开启临时传输", d -> {
             if (starting[0]) return;
-            if (!saveGuestLifetime(lifetime)) return;
+            if (!saveGuestConfig(lifetime, selectedUnit[0], receive.isChecked(), allowText.isChecked())) return;
             starting[0] = true;
             Button primary = d.getWindow().getDecorView().findViewWithTag("sheet-primary");
             primary.setEnabled(false);
@@ -154,7 +189,6 @@ final class GuestConfigurationUi {
                     new ArrayList<>(a.guestFiles), receive.isChecked(), allowText.isChecked(),
                     success -> {
                         starting[0] = false;
-                        if (success) a.guestText = false;
                         if (a.isDestroyed() || a.isFinishing() || a.service != source || !d.isShowing()) return;
                         primary.setEnabled(true);
                         primary.setText("开启临时传输");
@@ -204,16 +238,71 @@ final class GuestConfigurationUi {
         }
     }
 
-    private boolean saveGuestLifetime(EditText input) {
-        try {
-            GuestTransfer.saveLifetime(a, input.getText().toString());
-            input.setError(null);
-            return true;
-        } catch (IllegalArgumentException | IOException e) {
-            input.setError(e.getMessage());
-            input.requestFocus();
-            return false;
+    private Button buildLifetimeUnitSelector(EditText lifetime, String[] selectedUnit, String[] lastFinite) {
+        Button unit = a.viewsUi.unitSelector(GuestTransfer.unitLabel(selectedUnit[0]), "链接有效期单位");
+        String[] units = {
+            GuestTransfer.UNIT_MINUTES,
+            GuestTransfer.UNIT_HOURS,
+            GuestTransfer.UNIT_DAYS,
+            GuestTransfer.UNIT_NEVER
+        };
+        unit.setOnClickListener(v -> {
+            int style = a.isDarkTheme() ? android.R.style.Theme_Material : android.R.style.Theme_Material_Light;
+            PopupMenu menu = new PopupMenu(new android.view.ContextThemeWrapper(a, style), unit, Gravity.END);
+            for (int i = 0; i < units.length; i++) {
+                menu.getMenu().add(1, i, i, GuestTransfer.unitLabel(units[i]));
+            }
+            menu.getMenu().setGroupCheckable(1, true, true);
+            for (int i = 0; i < units.length; i++) {
+                if (units[i].equals(selectedUnit[0])) menu.getMenu().findItem(i).setChecked(true);
+            }
+            menu.setOnMenuItemClickListener(item -> {
+                String next = units[item.getItemId()];
+                applyLifetimeMode(lifetime, unit, next, lastFinite, true);
+                selectedUnit[0] = next;
+                return true;
+            });
+            menu.show();
+        });
+        return unit;
+    }
+
+    private void applyLifetimeMode(
+            EditText lifetime, Button unitButton, String nextUnit, String[] lastFinite, boolean fromSwitch) {
+        boolean never = GuestTransfer.UNIT_NEVER.equals(nextUnit);
+        if (fromSwitch && never) {
+            String current = lifetime.getText().toString().trim();
+            if (!current.isEmpty()) lastFinite[0] = current;
+        }
+        unitButton.setText(GuestTransfer.unitLabel(nextUnit));
+        lifetime.setError(null);
+        lifetime.setEnabled(!never);
+        if (never) {
+            lifetime.setText("");
+            lifetime.setHint("不过期");
+        } else {
+            lifetime.setHint("输入时长");
+            if (!fromSwitch || lifetime.getText().toString().trim().isEmpty()) {
+                lifetime.setText(lastFinite[0] != null && !lastFinite[0].isEmpty()
+                        ? lastFinite[0]
+                        : GuestTransfer.UNIT_MINUTES.equals(nextUnit) ? "60" : "1");
+            }
         }
     }
 
+    private boolean saveGuestConfig(EditText input, String unit, boolean allowUpload, boolean allowText) {
+        try {
+            GuestTransfer.saveConfig(a, input.getText().toString(), unit, allowUpload, allowText);
+            input.setError(null);
+            return true;
+        } catch (IllegalArgumentException | IOException e) {
+            if (!GuestTransfer.UNIT_NEVER.equals(unit)) {
+                input.setError(e.getMessage());
+                input.requestFocus();
+            } else {
+                a.error(e.getMessage());
+            }
+            return false;
+        }
+    }
 }

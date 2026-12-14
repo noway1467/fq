@@ -75,11 +75,29 @@ namespace FeiqLight
         private volatile bool stopping;
         internal const long UploadQuota=100L*1024*1024*1024;
         internal const int UploadFileLimit=1000, UploadTaskLimit=4096;
+        private const long MaxTimerMilliseconds = 24L * 24 * 60 * 60 * 1000;
         internal readonly string Token;
         internal readonly DateTime Until;
+        internal readonly bool NeverExpires;
         internal int Port { get { return http.Port; } }
-        internal long RemainingMilliseconds { get { return closed||stopping ? 0 : Math.Max(0, lifetimeMilliseconds - lifetime.ElapsedMilliseconds); } }
-        internal bool Active { get { bool active=RemainingMilliseconds>0;if(!active)ClearTexts();return active; } }
+        internal long RemainingMilliseconds
+        {
+            get
+            {
+                if (closed || stopping) return 0;
+                if (NeverExpires) return -1;
+                return Math.Max(0, lifetimeMilliseconds - lifetime.ElapsedMilliseconds);
+            }
+        }
+        internal bool Active
+        {
+            get
+            {
+                bool active = !closed && !stopping && (NeverExpires || RemainingMilliseconds > 0);
+                if (!active) ClearTexts();
+                return active;
+            }
+        }
         internal string[] SavedFiles { get { lock(gate)return uploads.Values.Where(u=>u.Saved!=null).Select(u=>u.Saved).ToArray(); } }
         internal string CleanupError { get; private set; }
         internal enum StopReason { Manual, Network, Expired }
@@ -90,7 +108,11 @@ namespace FeiqLight
             : this(files.Any()?SendBatch.Expand(files,StoreZipStream.MaxEntries):new List<SendBatch.Item>(),destination,allowUpload,loopback,lifetimeMinutes,allowText) { }
         internal GuestTransfer(IEnumerable<SendBatch.Item> files,string destination,bool allowUpload,bool loopback=false,int lifetimeMinutes=AppSettings.DefaultGuestLifetimeMinutes,bool allowText=false)
         {
-            if(lifetimeMinutes<1||lifetimeMinutes>AppSettings.MaxGuestLifetimeMinutes)throw new ArgumentException("请输入 1–1440 的整数分钟数（最多 24 小时）。");
+            if (lifetimeMinutes < 0 || lifetimeMinutes > AppSettings.MaxGuestLifetimeMinutes)
+            {
+                throw new ArgumentException(
+                    "请输入 0（不过期）或 1–" + AppSettings.MaxGuestLifetimeMinutes + " 的整数分钟数。");
+            }
             this.destination=ReceiveStorage.Folder(destination);this.allowUpload=allowUpload;AllowText=allowText;
             if(allowUpload)ReceiveStorage.ValidateWritable(this.destination);
             Token=ToolsService.RandomToken(32);
@@ -125,15 +147,93 @@ namespace FeiqLight
                 }
             }
             if(downloads.Count==0&&!allowUpload&&!allowText)throw new IOException("请先选择文件、开启接收或允许文本互传。");
-            Until=DateTime.UtcNow.AddMinutes(lifetimeMinutes);
-            lifetimeMilliseconds=lifetimeMinutes*60000L;lifetime.Restart();
-            http=new ToolsHttp(0,loopback,Handle,null,1048576);
-            expiry=new Timer(_=>End(StopReason.Expired),null,TimeSpan.FromMinutes(lifetimeMinutes),Timeout.InfiniteTimeSpan);
+            NeverExpires = lifetimeMinutes == 0;
+            Until = NeverExpires ? default(DateTime) : DateTime.UtcNow.AddMinutes(lifetimeMinutes);
+            lifetimeMilliseconds = NeverExpires ? 0L : lifetimeMinutes * 60000L;
+            lifetime.Restart();
+            http = new ToolsHttp(0, loopback, Handle, null, 1048576);
+            if (!NeverExpires)
+            {
+                expiry = new Timer(OnExpiryTick, null, NextTimerDue(lifetimeMilliseconds), Timeout.Infinite);
+            }
             uploadIdle=new Timer(_=>{
                 Upload[] current;lock(gate)current=uploads.Values.ToArray();
                 foreach(Upload upload in current)if(Monitor.TryEnter(upload))try{if(upload.Output!=null&&lifetime.ElapsedMilliseconds-upload.Touched>=5000)CloseUpload(upload,true);}
                     catch(IOException error){CleanupError="上传缓冲写入失败："+error.Message;}finally{Monitor.Exit(upload);}
             },null,1000,1000);
+        }
+        internal static int ParseLifetime(string text, string unit)
+        {
+            string normalized = AppSettings.NormalizeGuestLifetimeUnit(unit);
+            if (normalized.Length == 0) throw new ArgumentException("请选择有效的链接有效期单位。");
+            if (normalized == AppSettings.GuestUnitNever) return 0;
+            int max = normalized == AppSettings.GuestUnitDays ? AppSettings.MaxGuestLifetimeDays
+                : normalized == AppSettings.GuestUnitHours ? AppSettings.MaxGuestLifetimeHours
+                : AppSettings.MaxGuestLifetimeMinutes;
+            int factor = normalized == AppSettings.GuestUnitDays ? 1440
+                : normalized == AppSettings.GuestUnitHours ? 60 : 1;
+            string label = normalized == AppSettings.GuestUnitDays ? "天数"
+                : normalized == AppSettings.GuestUnitHours ? "小时数" : "分钟数";
+            long parsed;
+            string trimmed = (text ?? "").Trim();
+            if (trimmed.Length == 0 ||
+                !Int64.TryParse(trimmed, System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out parsed) ||
+                parsed < 1 || parsed > max)
+            {
+                throw new ArgumentException("请输入 1–" + max + " 的整数" + label + "。");
+            }
+            return (int)(parsed * factor);
+        }
+        internal static string DisplayLifetimeValue(AppSettings settings)
+        {
+            string unit = settings.GuestLifetimeUnit;
+            if (unit == AppSettings.GuestUnitNever) return "";
+            int minutes = settings.GuestLifetimeMinutes;
+            int value = unit == AppSettings.GuestUnitDays ? minutes / 1440
+                : unit == AppSettings.GuestUnitHours ? minutes / 60 : minutes;
+            return value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
+        internal static string UnitLabel(string unit)
+        {
+            switch (AppSettings.NormalizeGuestLifetimeUnit(unit))
+            {
+                case AppSettings.GuestUnitHours: return "小时";
+                case AppSettings.GuestUnitDays: return "天数";
+                case AppSettings.GuestUnitNever: return "不过期";
+                default: return "分钟";
+            }
+        }
+        internal static string FormatRemaining(long remainingMilliseconds, bool compact)
+        {
+            long minutes = Math.Max(0L, (long)Math.Ceiling(remainingMilliseconds / 60000.0));
+            if (minutes <= 120) return (compact ? "剩余 " : "剩余约 ") + minutes + " 分钟";
+            if (minutes < 1440)
+            {
+                long hours = minutes / 60, rem = minutes % 60;
+                return (compact ? "剩余 " : "剩余约 ") + hours + " 小时" + (rem > 0 ? " " + rem + " 分钟" : "");
+            }
+            long days = minutes / 1440, remHours = (minutes % 1440) / 60;
+            return (compact ? "剩余 " : "剩余约 ") + days + " 天" + (remHours > 0 ? " " + remHours + " 小时" : "");
+        }
+        private static int NextTimerDue(long remaining)
+        {
+            return (int)Math.Max(1L, Math.Min(MaxTimerMilliseconds, remaining));
+        }
+        private void OnExpiryTick(object state)
+        {
+            long remaining = RemainingMilliseconds;
+            if (remaining <= 0)
+            {
+                End(StopReason.Expired);
+                return;
+            }
+            lock (gate)
+            {
+                if (closed || stopping || expiry == null) return;
+                try { expiry.Change(NextTimerDue(remaining), Timeout.Infinite); }
+                catch (ObjectDisposedException) { }
+            }
         }
         internal string Url(string address) { return "http://"+address+":"+Port+"/#"+Token; }
         private void Check() { if(!Active)throw new ToolsHttp.HttpError(410,"临时传输已结束，请让对方重新开启。","sessionEnded"); }
@@ -160,7 +260,9 @@ namespace FeiqLight
                     directories=directories.Values.Select(d=>new{id=d.Id,name=d.Name,relativePath=d.Path,count=d.Files.Count,size=d.Files.Sum(f=>f.Size)}),
                     archive=new{enabled=true,maxEntries=StoreZipStream.MaxEntries,maxBytes=StoreZipStream.MaxBytes},upload=allowUpload,text=AllowText,
                     textLimits=new{maxBytes=TextByteLimit,maxEntries=TextCountLimit,maxTotalBytes=TextSessionByteLimit,intervalMilliseconds=TextIntervalMilliseconds},requestIds=true,folders=true,
-                    until=Until.ToString("o"),remainingMilliseconds=RemainingMilliseconds,limit=UploadQuota,countLimit=UploadFileLimit
+                    until=NeverExpires?(string)null:Until.ToString("o"),
+                    remainingMilliseconds=NeverExpires?(long?)null:RemainingMilliseconds,
+                    neverExpires=NeverExpires,limit=UploadQuota,countLimit=UploadFileLimit
                 };
                 // 最多两个目录入口对应一个文件，长路径及 JSON 转义均计入有界清单预算。
                 response.Bytes(Encoding.UTF8.GetBytes(new JavaScriptSerializer{MaxJsonLength=StoreZipStream.MaxEntries*32768}.Serialize(status)),"application/json; charset=utf-8");return;
