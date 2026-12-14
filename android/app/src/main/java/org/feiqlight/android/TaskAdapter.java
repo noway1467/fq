@@ -111,6 +111,10 @@ final class TaskAdapter extends BaseAdapter {
         if (!host.loadingTasks) host.loadTaskRows();
     }
     void resetPage() {
+        resetPage(!completeCatalog);
+    }
+
+    private void resetPage(boolean reload) {
         if (searchRefresh != null) {
             clockHandler.removeCallbacks(searchRefresh);
             searchRefresh = null;
@@ -123,7 +127,7 @@ final class TaskAdapter extends BaseAdapter {
         more = false;
         updatePaging();
         showFromTop();
-        if (!completeCatalog && host.taskAdapter == this && dialog.isShowing()) host.loadTaskRows();
+        if (reload && host.taskAdapter == this && dialog.isShowing()) host.loadTaskRows();
     }
     private void showFromTop() {
         if (scrolling) {
@@ -195,9 +199,19 @@ final class TaskAdapter extends BaseAdapter {
         midnight.set(Calendar.MILLISECOND,0);
         clockHandler.postDelayed(dayRefresh,Math.max(1,midnight.getTimeInMillis()-now));
     }
+    void resume() {
+        times.clear();
+        scheduleDayRefresh();
+        if (searchRefresh != null) {
+            resetPage(false);
+        }
+        host.loadTaskRows();
+    }
+
     void stop() {
         selectionGeneration++;
         scrolling = false;
+        // 保留 searchRefresh 标记以便回到前台时落实尚未执行的搜索并复位分页。
         if (searchRefresh != null) clockHandler.removeCallbacks(searchRefresh);
         openRequest++;
         refreshScheduled=false;

@@ -539,7 +539,7 @@ final class TransferTasksUi {
             return;
         }
         BooleanSupplier current = () -> a.service == source && a.taskAdapter == expected && expected.dialog.isShowing()
-                && generation == expected.selectionGeneration && query.same(expected.selection());
+                && generation == expected.selectionGeneration && query.sameFilter(expected.selection());
         source.receivedFiles.fileTasks(query, true, result -> {
             if (!current.getAsBoolean()) return;
             result.rows.removeIf(item -> !query.matchesState(taskState(item)));

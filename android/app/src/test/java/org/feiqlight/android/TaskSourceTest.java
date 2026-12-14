@@ -388,6 +388,96 @@ public final class TaskSourceTest {
         }
     }
 
+    @Test public void pageTurnDuringBulkPauseStillPausesAllMatchingPages() throws Exception {
+        try (Fixture f = new Fixture()) {
+            LanNode.Peer a = peer("turn-a", "A"), b = peer("turn-b", "B");
+            f.contacts(a, b);
+            LanNode.Message batch = file(a.id(), 51, "first.txt", 100).message;
+            for (int i = 1; i < 55; i++) batch.files.add(new Protocol.Attachment(i, "文件" + i + ".pdf", 1, 1));
+            ChatStore.FileTask outside = file(b.id(), 52, "other.png", 110);
+            f.io.submit(() -> {
+                f.store.message(a, batch, false, false);
+                f.store.message(b, outside.message, false, false);
+            }).get(5, TimeUnit.SECONDS);
+            for (int id : new int[]{0, 54}) {
+                ChatStore.FileTask row = new ChatStore.FileTask(a.id(), batch, batch.files.get(id));
+                enqueue(f.service, a, row);
+                f.state(row, 10, "排队中", null);
+            }
+            enqueue(f.service, b, outside);
+            f.state(outside, 10, "排队中", null);
+            f.show("peer:" + a.id());
+            TaskAdapter tasks = (TaskAdapter) f.adapter();
+            CountDownLatch release = new CountDownLatch(1);
+            Future<Boolean> barrier = f.service.archive.submit(() -> release.await(5, TimeUnit.SECONDS));
+            try {
+                assertTrue(findButton(f.menu(), "暂停当前列表中的接收").performClick());
+                assertTrue(tasks.next.performClick());
+            } finally {
+                release.countDown();
+            }
+            assertTrue(barrier.get(5, TimeUnit.SECONDS));
+            settle(f.service);
+            f.awaitPages();
+            assertEquals("翻页不应作废同筛选的批量暂停", "已暂停", f.service.progress(a.id(), 51, 0, false).state);
+            assertEquals("翻页后末页排队项也应暂停", "已暂停", f.service.progress(a.id(), 51, 54, false).state);
+            assertEquals("排队中", f.service.progress(b.id(), 52, 0, false).state);
+            assertEquals(1, tasks.page);
+            assertEquals(5, tasks.getCount());
+
+            // 对比：读取期间切换来源仍应作废旧批量请求。
+            ChatStore.FileTask first = new ChatStore.FileTask(a.id(), batch, batch.files.get(0));
+            enqueue(f.service, a, first);
+            f.state(first, 10, "排队中", null);
+            CountDownLatch switchRelease = new CountDownLatch(1);
+            Future<Boolean> switchBarrier = f.service.archive.submit(() -> switchRelease.await(5, TimeUnit.SECONDS));
+            try {
+                assertTrue(findButton(f.menu(), "暂停当前列表中的接收").performClick());
+                f.pick("peer:" + b.id());
+            } finally {
+                switchRelease.countDown();
+            }
+            assertTrue(switchBarrier.get(5, TimeUnit.SECONDS));
+            settle(f.service);
+            f.awaitPages();
+            assertEquals("切换来源后旧批量暂停必须作废", "排队中", f.service.progress(a.id(), 51, 0, false).state);
+        }
+    }
+
+    @Test public void backgroundBeforeSearchDelayAppliesPendingSearchFromFirstPageOnResume() throws Exception {
+        try (Fixture f = new Fixture()) {
+            LanNode.Peer a = peer("bg-a", "A");
+            f.contacts(a);
+            LanNode.Message batch = file(a.id(), 61, "match-first.txt", 100).message;
+            for (int i = 1; i < 54; i++) batch.files.add(new Protocol.Attachment(i, "普通" + i + ".txt", 1, 1));
+            batch.files.add(new Protocol.Attachment(54, "match-last.txt", 1, 1));
+            f.io.submit(() -> f.store.message(a, batch, false, false)).get(5, TimeUnit.SECONDS);
+            f.show("peer:" + a.id());
+            TaskAdapter tasks = (TaskAdapter) f.adapter();
+            assertTrue(tasks.next.performClick());
+            settle(f.service);
+            f.awaitPages();
+            assertEquals(1, tasks.page);
+            assertEquals(5, tasks.getCount());
+
+            // 未修改搜索词直接切后台并回到前台时，应保留当前页码。
+            f.activityController.pause();
+            f.activityController.resume();
+            settle(f.service);
+            f.awaitPages();
+            assertEquals(1, tasks.page);
+            assertEquals(5, tasks.getCount());
+
+            // 第 2 页输入搜索词后 120ms 内切后台再回来，应回到第 1 页并包含首页匹配。
+            f.input().setText("match");
+            f.activityController.pause().stop().start().resume();
+            settle(f.service);
+            f.awaitPages();
+            assertEquals(0, tasks.page);
+            assertEquals(Arrays.asList("match-first.txt", "match-last.txt"), fileNames(tasks));
+        }
+    }
+
     @Test public void chatMenuAndNoArgumentChooseTheirOwnDefaultAndKeepToggleBehavior()throws Exception {
         try(Fixture f=new Fixture()) {
             LanNode.Peer peer=peer("a","没有文件记录的联系人");f.contacts(peer);

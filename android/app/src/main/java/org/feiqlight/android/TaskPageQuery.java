@@ -40,8 +40,11 @@ final class TaskPageQuery {
     }
 
     boolean same(TaskPageQuery other) {
-        return filter == other.filter && page == other.page && after == other.after
-                && source.equals(other.source) && search.equals(other.search);
+        return sameFilter(other) && page == other.page && after == other.after;
+    }
+
+    boolean sameFilter(TaskPageQuery other) {
+        return filter == other.filter && source.equals(other.source) && search.equals(other.search);
     }
 
     boolean matchesText(ChatStore.FileTask task, String displayName) {

@@ -332,11 +332,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         connectionRestore.resumed();
         if (service != null) service.clipboardInbox.copyPending(getIntent());
         restoreConnection();
-        if (taskAdapter != null) {
-            taskAdapter.times.clear();
-            taskAdapter.scheduleDayRefresh();
-            loadTaskRows();
-        }
+        if (taskAdapter != null) taskAdapter.resume();
     }
 
     @Override protected void onPause() {
