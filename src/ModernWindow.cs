@@ -310,16 +310,21 @@ namespace FeiqLight
             }
         }
 
-        private int ResizeBorder
+        private float windowScale;
+        internal float WindowScale
         {
             get
             {
-                using (Graphics graphics = Graphics.FromHwnd(IsHandleCreated ? Handle : IntPtr.Zero))
+                if (windowScale == 0)
                 {
-                    return Math.Max(6, (int)Math.Ceiling(6 * graphics.DpiX / 96F));
+                    using (Graphics graphics = Graphics.FromHwnd(IsHandleCreated ? Handle : IntPtr.Zero))
+                        windowScale = graphics.DpiX / 96F;
                 }
+                return windowScale;
             }
         }
+
+        private int ResizeBorder { get { return Math.Max(6, (int)Math.Ceiling(6 * WindowScale)); } }
 
         private void UpdateResizePadding()
         {
@@ -413,6 +418,7 @@ namespace FeiqLight
         // 避免遮挡/恢复时原生编辑器与滚动控件的呈现被同一合成周期牵制。
         protected override void OnHandleCreated(EventArgs e)
         {
+            windowScale = 0;
             base.OnHandleCreated(e);
             UpdateResizePadding();
             Theme.WindowShadow(Handle);
@@ -507,16 +513,20 @@ namespace FeiqLight
         {
             pendingResizePoint = point;
             resizePending = true;
-            if (Motion.Now - resizeFrameAt >= 16)
+            double remaining = 16 - (Motion.Now - resizeFrameAt);
+            if (remaining <= 0)
             {
                 ApplyPendingResize();
                 return;
             }
             if (resizeTimer == null)
             {
-                resizeTimer = new Timer { Interval = 15 };
+                resizeTimer = new Timer();
                 resizeTimer.Tick += delegate { ApplyPendingResize(); };
             }
+            // 已排定的帧只更新目标坐标，避免连续输入不断重启计时器。
+            if (resizeTimer.Enabled) return;
+            resizeTimer.Interval = Math.Max(1, Math.Min(16, (int)Math.Ceiling(remaining)));
             resizeTimer.Start();
         }
 
@@ -525,8 +535,10 @@ namespace FeiqLight
             if (resizeTimer != null) resizeTimer.Stop();
             if (!resizePending || manualResize == ResizeEdges.None) return;
             resizePending = false;
+            // 布局与绘制本身也占用一帧的时间，慢帧结束后只留出合并后续鼠标消息的间隔。
+            double start = Motion.Now;
             ResizeTo(pendingResizePoint);
-            resizeFrameAt = Motion.Now;
+            resizeFrameAt = Math.Max(start, Motion.Now - 14);
         }
 
         private void CancelPendingResize()
@@ -567,9 +579,29 @@ namespace FeiqLight
             base.OnMouseDown(e);
         }
 
-        // 拖动边框期间临时给顶层窗口加 WS_EX_COMPOSITED：子控件移动不再把旧像素直接拷到屏幕上、等父容器稍后补画，
-        // 整窗按自底向上顺序画进离屏缓冲后一次呈现，发送键不会出现半截残影，输入框描边也不会被尚未重画的区域盖住。
-        // 只在拖动期间启用，松手、丢失捕获、失活、隐藏或改变窗口状态时立即撤销，常态仍不改变原生编辑器与输入法的呈现方式。
+        // 首次显示与拖动期间临时使用 WS_EX_COMPOSITED，避免子控件逐个露出；常态保留原生编辑器的绘制方式。
+        protected void ShowComposed()
+        {
+            int style = GetWindowLong(Handle, -20);
+            bool added = (style & 0x02000000) == 0;
+            if (added) SetWindowLong(Handle, -20, style | 0x02000000);
+            try
+            {
+                base.SetVisibleCore(true);
+                RedrawLayout(this);
+            }
+            finally
+            {
+                if (added && IsHandleCreated && !composedResize) RemoveComposition();
+            }
+        }
+
+        private void RemoveComposition()
+        {
+            SetWindowLong(Handle, -20, GetWindowLong(Handle, -20) & ~0x02000000);
+            SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020);
+        }
+
         private void ComposeWhileResizing(bool enable)
         {
             if (!IsHandleCreated || composedResize == enable) return;
@@ -577,11 +609,8 @@ namespace FeiqLight
             // 已有的合成位不归本次缩放所有，收尾时不能撤销它。
             if (enable && (style & 0x02000000) != 0) return;
             composedResize = enable;
-            SetWindowLong(Handle, -20, enable ? style | 0x02000000 : style & ~0x02000000);
-            if (!enable)
-            {
-                SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020);
-            }
+            if (enable) SetWindowLong(Handle, -20, style | 0x02000000);
+            else RemoveComposition();
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -654,6 +683,7 @@ namespace FeiqLight
 
         protected override void WndProc(ref Message m)
         {
+            if (m.Msg == 0x02e0 || m.Msg == 0x007e) windowScale = 0;
             if (m.Msg == 0x031e) Theme.WindowShadow(Handle);
             // Cursor 属性会被子控件继承；缩放光标只设置当前指针，且只接管本窗口自己的客户区。
             if (m.Msg == 0x0020 && m.WParam == Handle && (m.LParam.ToInt64() & 0xFFFF) == 1)

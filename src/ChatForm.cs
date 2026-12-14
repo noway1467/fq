@@ -286,7 +286,7 @@ namespace FeiqLight
             if(resizingComposer || IsDisposed || Disposing || editor.IsDisposed || editor.Disposing || editor.IsComposing || root==null || root.RowStyles.Count<4 || !editor.IsHandleCreated)return;
             resizingComposer=true;
             try {
-                float scale; using (Graphics g = editor.CreateGraphics()) scale = Math.Max(DeviceDpi, g.DpiX) / 96F;
+                float scale = Math.Max(DeviceDpi / 96F, main.WindowScale);
                 if (Math.Abs(composeScale - scale) > .01F)
                 {
                     composeScale = scale;
@@ -311,9 +311,12 @@ namespace FeiqLight
                 int roomForText = ClientSize.Height - head.Height - (int)root.RowStyles[2].Height - historyReserve - chrome;
                 int textLimit = Math.Max(singleLine, Math.Min(ClientSize.Height / 3, roomForText));
                 float nextHeight = chrome + Math.Min(textLimit, Math.Max(singleLine, contentHeight));
-                if(Math.Abs(root.RowStyles[3].Height-nextHeight)>.5F) root.RowStyles[3].Height=nextHeight;
-                // 引用条改变上方 Dock 区域时，父行与输入卡片须在同一轮重新排版。
-                root.PerformLayout();inputShell.PerformLayout();
+                // 调整窗口时 RichEdit 会同时触发尺寸和正文高度通知，行高未变时沿用父容器本轮布局。
+                if (Math.Abs(root.RowStyles[3].Height - nextHeight) > .5F)
+                {
+                    root.RowStyles[3].Height = nextHeight;
+                    inputShell.PerformLayout();
+                }
             } finally {resizingComposer=false;}
         }
         public void SaveDraft()

@@ -507,7 +507,14 @@ namespace FeiqLight
                 if (!IsHandleCreated) CreateHandle();
                 value = false;
             }
-            base.SetVisibleCore(value);
+            if (!value || windowLoaded)
+            {
+                base.SetVisibleCore(value);
+                return;
+            }
+            // 首次显示期间把标题、侧栏和聊天区合成一帧，托盘静默启动不触发绘制。
+            if (!IsHandleCreated) CreateHandle();
+            ShowComposed();
         }
 
         private void TrackWindowPlacement(object sender, EventArgs e)
@@ -527,20 +534,9 @@ namespace FeiqLight
             windowSaveTimer.Start();
         }
 
-        private float SidebarScale
-        {
-            get
-            {
-                using (Graphics dc = Graphics.FromHwnd(IsHandleCreated ? Handle : IntPtr.Zero))
-                {
-                    return dc.DpiX / 96F;
-                }
-            }
-        }
-
         private void ApplySidebarWidth()
         {
-            float scale = SidebarScale;
+            float scale = WindowScale;
             int requested = network.Settings.SidebarWidth > 0 ? network.Settings.SidebarWidth : 336;
             int minimum = (int)Math.Round(200 * scale);
             int maximum = Math.Max(
@@ -553,8 +549,8 @@ namespace FeiqLight
 
         private void SetSidebarWidth(int width)
         {
-            int maximum = Math.Max(200, Math.Min(480, (int)(layout.ClientSize.Width / SidebarScale) - 428));
-            network.Settings.SidebarWidth = Math.Max(200, Math.Min(maximum, (int)Math.Round(width / SidebarScale)));
+            int maximum = Math.Max(200, Math.Min(480, (int)(layout.ClientSize.Width / WindowScale) - 428));
+            network.Settings.SidebarWidth = Math.Max(200, Math.Min(maximum, (int)Math.Round(width / WindowScale)));
             ApplySidebarWidth();
             ModernWindow.RedrawLayout(layout);
             windowSaveTimer.Stop();

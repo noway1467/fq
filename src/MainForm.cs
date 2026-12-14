@@ -141,9 +141,10 @@ namespace FeiqLight
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 8));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            layout.SuspendLayout();
             Surface.Controls.Add(layout);
 
-            var sidebar = new TableLayoutPanel
+            var sidebar = new BufferedLayoutTable
             {
                 Dock = DockStyle.Fill,
                 RowCount = 4,
@@ -156,15 +157,16 @@ namespace FeiqLight
             sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
             sidebar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             sidebar.RowStyles.Add(new RowStyle(SizeType.Absolute, 50));
+            sidebar.SuspendLayout();
             layout.Controls.Add(sidebar, 0, 0);
             layout.Controls.Add(sidebarDivider, 1, 0);
             chatHost.Margin = Padding.Empty;
             layout.Controls.Add(chatHost, 2, 0);
             sidebarDivider.WidthRequested += SetSidebarWidth;
-            sidebarDivider.ResetRequested += delegate { SetSidebarWidth((int)Math.Round(336 * SidebarScale)); };
+            sidebarDivider.ResetRequested += delegate { SetSidebarWidth((int)Math.Round(336 * WindowScale)); };
             layout.SizeChanged += delegate { ApplySidebarWidth(); };
 
-            var top = new TableLayoutPanel
+            var top = new BufferedLayoutTable
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 3,
@@ -177,6 +179,7 @@ namespace FeiqLight
             top.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             top.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 42));
             top.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            top.SuspendLayout();
             Button menu = Theme.IconButton("menu", "菜单", ShowMenu, false);
             menu.Dock = DockStyle.Fill;
             menu.Margin = Padding.Empty;
@@ -188,9 +191,12 @@ namespace FeiqLight
             query.Placeholder = "搜索联系人或消息";
             search.TextChanged += delegate { RefreshPeers(); };
             top.Controls.Add(query, 1, 0);
+            int lastSidebarWidth = -1;
             sidebar.SizeChanged += delegate
             {
-                float scale = SidebarScale;
+                if (sidebar.Width == lastSidebarWidth) return;
+                lastSidebarWidth = sidebar.Width;
+                float scale = WindowScale;
                 bool compact = sidebar.Width < 280 * scale;
                 Func<int, int> pixel = value => (int)Math.Round(value * scale);
                 top.Padding = new Padding(
@@ -287,6 +293,9 @@ namespace FeiqLight
                 homeTips.SetToolTip(button, button.AccessibleName);
             }
             chatHost.Controls.Add(homeHeader);
+            layout.ResumeLayout(true);
+            sidebar.ResumeLayout(true);
+            top.ResumeLayout(true);
 
             tray = new NotifyIcon { Icon = Theme.TrayIcon, Text = "飞Q", Visible = true };
             ContextMenuStrip trayMenu = Theme.Menu(120);

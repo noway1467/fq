@@ -14,7 +14,16 @@ namespace FeiqLight
     // 同向、五分钟内的连续消息合为一组：组内圆角收窄，只有最后一条带尾角；跨天插入日期胶囊。
     public sealed partial class BubbleHistory : SmoothScrollView
     {
-        private sealed class Measure { internal string Key, ContentKey; internal MessageLayout Layout; internal Size TextSize; internal Size[] Media; internal bool Solo; internal int TextMax, ContentWidth, Width, Height,ReplyHeight; }
+        private sealed class Measure
+        {
+            internal string Key, ContentKey;
+            internal MessageLayout Layout;
+            internal Size TextSize;
+            internal Size[] Media;
+            internal bool Solo;
+            internal int TextMax, ContentWidth, Width, Height, ReplyHeight;
+            internal int StampWidth;
+        }
         private sealed class Item { internal string DateLabel; internal Rectangle DateBounds; internal bool First, Last; internal Measure M; }
         private readonly List<ChatRecord> records = new List<ChatRecord>();
         private readonly List<Rectangle> bounds = new List<Rectangle>();

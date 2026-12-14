@@ -164,6 +164,7 @@ namespace FeiqLight
             if (measures.TryGetValue(r, out m) && m.Key == key) return m;
             MessageLayout previous = m != null && m.ContentKey == contentKey ? m.Layout : null;
             m = new Measure { Key = key, ContentKey = contentKey, TextMax = Math.Max(Dp(40), maxBubble - PadX * 2) };
+            m.StampWidth = stamp;
             m.Solo = r.ReplyPacket == 0 && display.Length == 0 && paths.Length == 1 && paths[0] != null;
             m.ReplyHeight = r.ReplyPacket > 0 ? Theme.Small.Height * 2 + Dp(16) : 0;
             int inset = m.Solo ? Dp(3) : PadX;
@@ -271,9 +272,15 @@ namespace FeiqLight
                 }
                 item.First = i == 0 || item.DateLabel != null || !Continues(records[i - 1], r);
                 Measure m;
-                if (!resizing || arrangedBubbleWidth != maxBubble || !measures.TryGetValue(r, out m))
+                if (!resizing || !measures.TryGetValue(r, out m))
                 {
                     m = MeasureRecord(r, maxBubble);
+                }
+                else if (arrangedBubbleWidth != maxBubble)
+                {
+                    // 仅尺寸变化时，普通消息的正文、时间和引用高度不变。文件与媒体仍需按实际宽度测量。
+                    if (m.Layout == null || m.Media.Length != 0) m = MeasureRecord(r, maxBubble);
+                    else ResizeText(m, maxBubble);
                 }
                 next[r] = m;
                 item.M = m;
@@ -340,6 +347,24 @@ namespace FeiqLight
             }
             AutoScrollMinSize = new Size(0, y + pad);
             UpdateJump();
+        }
+
+        private void ResizeText(Measure m, int maxBubble)
+        {
+            int textMax = Math.Max(Dp(40), maxBubble - PadX * 2);
+            if (textMax == m.TextMax) return;
+            if (textMax > m.TextMax || m.Layout.Width > textMax)
+            {
+                m.Layout = m.Layout.Reflow(textMax);
+                m.Height += m.Layout.Height - m.TextSize.Height;
+                m.TextSize = new Size(m.Layout.Width, m.Layout.Height);
+            }
+            m.Key = null;
+            m.TextMax = textMax;
+            int content = Math.Max(m.TextSize.Width, m.StampWidth);
+            if (m.ReplyHeight > 0) content = Math.Max(content, Dp(220));
+            m.ContentWidth = Math.Min(Math.Max(content, Dp(24)), textMax);
+            m.Width = m.ContentWidth + PadX * 2;
         }
 
         // 尾角与主体使用同一轮廓，选中描边不会在接缝处穿过气泡。
