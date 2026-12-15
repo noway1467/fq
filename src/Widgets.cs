@@ -192,13 +192,25 @@ namespace FeiqLight
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics; float scale = g.DpiX / 96F; g.SmoothingMode = SmoothingMode.AntiAlias;
-            Rectangle area = new Rectangle(Point.Empty, Size);
-            if (Selected) using (GraphicsPath path = Theme.RoundedF(new RectangleF(1, 1, Width - 2, Height - 2), 8 * scale)) using (SolidBrush b = new SolidBrush(Theme.Hover)) g.FillPath(b, path);
+            if (Selected || Checked)
+            {
+                using (GraphicsPath path = Theme.RoundedF(new RectangleF(1, 1, Width - 2, Height - 2), 8 * scale))
+                using (var brush = new SolidBrush(Checked ? Theme.Sky : Theme.Hover)) g.FillPath(brush, path);
+            }
             int avatar = (int)(42 * scale), halo = Theme.AvatarHalo(avatar), left = (int)(12 * scale), top = (Height - avatar) / 2;
             g.DrawImageUnscaled(Theme.CachedAvatar(avatar, Identity, false, Avatar), left - halo, top - halo);
             int textLeft = left + avatar + (int)(12 * scale);
-            TextRenderer.DrawText(g, Text, Theme.Strong, new Rectangle(textLeft, top + (int)(1 * scale), Math.Max(1, Width - textLeft - (int)(10 * scale)), (int)(22 * scale)), Theme.Ink, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
-            TextRenderer.DrawText(g, Detail, Theme.Small, new Rectangle(textLeft, top + (int)(23 * scale), Math.Max(1, Width - textLeft - (int)(10 * scale)), (int)(18 * scale)), Theme.Muted, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+            int width = Math.Max(1, Width - textLeft - (int)((Checked ? 44 : 10) * scale));
+            const TextFormatFlags flags = TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
+            TextRenderer.DrawText(g, Text, Theme.Strong,
+                new Rectangle(textLeft, top + (int)scale, width, (int)(22 * scale)), Theme.Ink, flags);
+            TextRenderer.DrawText(g, Detail, Theme.Small,
+                new Rectangle(textLeft, top + (int)(23 * scale), width, (int)(18 * scale)), Theme.Muted, flags);
+            if (Checked)
+            {
+                int edge = (int)(20 * scale);
+                Theme.Glyph(g, "check", new Rectangle(Width - (int)(34 * scale), (Height - edge) / 2, edge, edge), Theme.Blue);
+            }
         }
     }
     // 聊天输入框：空内容时绘制提示语；RichEdit 不支持系统 cue banner。

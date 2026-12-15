@@ -10,11 +10,15 @@ import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.Spinner;
 import android.widget.TextView;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.function.Supplier;
 
 /** Android 聊天记录与已接收文件按条件筛选预览及分级清理弹窗。 */
@@ -45,12 +49,9 @@ final class HistoryCleanupUi {
         previewVersion++;
         List<ChatStore.Conversation> conversations = new ArrayList<>(source.conversations());
         List<String> peerLabels = new ArrayList<>();
-        List<String> peerIds = new ArrayList<>();
         peerLabels.add("全部联系人");
-        peerIds.add("");
         for (ChatStore.Conversation c : conversations) {
             peerLabels.add(c.displayName());
-            peerIds.add(c.peer.id());
         }
 
         String[] dateLabels = {"全部日期", "7 天前", "30 天前", "90 天前", "180 天前"};
@@ -61,15 +62,15 @@ final class HistoryCleanupUi {
         };
 
         LinearLayout box = host.column();
-        Spinner peerSpinner = buildSpinner(box, "联系人", peerLabels.toArray(new String[0]));
+        Spinner peerSpinner = buildSpinner(box, "联系人", peerLabels.toArray(new String[0]), conversations);
 
         LinearLayout filterRow = host.row();
         LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
         rowLp.topMargin = host.dp(8);
         LinearLayout dateCol = host.column();
         LinearLayout sizeCol = host.column();
-        Spinner dateSpinner = buildSpinner(dateCol, "日期范围", dateLabels);
-        Spinner sizeSpinner = buildSpinner(sizeCol, "附件大小", sizeLabels);
+        Spinner dateSpinner = buildSpinner(dateCol, "日期范围", dateLabels, null);
+        Spinner sizeSpinner = buildSpinner(sizeCol, "附件大小", sizeLabels, null);
         LinearLayout.LayoutParams leftCol = new LinearLayout.LayoutParams(0, -2, 1f);
         leftCol.rightMargin = host.dp(8);
         filterRow.addView(dateCol, leftCol);
@@ -124,26 +125,29 @@ final class HistoryCleanupUi {
         cancel.setOnClickListener(v -> dialog.dismiss());
 
         Runnable refreshPreview = () -> {
-            if (host.service != source || !dialog.isShowing()) return;
-            if (source.stopped) {
+            if (currentDialog != dialog || !dialog.isShowing()) return;
+            int version = ++previewVersion;
+            currentPreview = null;
+            applyActionState(deleteRecords, false);
+            applyActionState(deleteFiles, false);
+            if (host.service != source || source.stopped) {
                 previewText.setText("文件服务已停止，请重新连接后清理");
                 return;
             }
-            int version = ++previewVersion;
-            int peerIdx = Math.max(0, Math.min(peerIds.size() - 1, peerSpinner.getSelectedItemPosition()));
+            int peerIdx = Math.max(0, peerSpinner.getSelectedItemPosition());
             int dateIdx = Math.max(0, Math.min(dateDays.length - 1, dateSpinner.getSelectedItemPosition()));
             int sizeIdx = Math.max(0, Math.min(sizeThresholds.length - 1, sizeSpinner.getSelectedItemPosition()));
             HistoryCleanup.Filter filter = new HistoryCleanup.Filter();
-            filter.peerId = peerIds.get(peerIdx);
+            filter.peerId = peerIdx == 0 ? "" : conversations.get(peerIdx - 1).peer.id();
             if (dateDays[dateIdx] > 0) {
-                filter.beforeMillis = System.currentTimeMillis() - dateDays[dateIdx] * 86400_000L;
+                ZoneId zone = ZoneId.systemDefault();
+                filter.beforeMillis = LocalDate.now(zone).minusDays(dateDays[dateIdx])
+                        .atStartOfDay(zone).toInstant().toEpochMilli();
             }
             filter.minAttachmentBytes = sizeThresholds[sizeIdx];
             String peerLabel = peerLabels.get(peerIdx);
             previewText.setText("正在统计命中范围…");
-            applyActionState(deleteRecords, false);
-            applyActionState(deleteFiles, false);
-            source.archive.execute(() -> {
+            Runnable load = () -> {
                 try (ChatStore reader = new ChatStore(host)) {
                     HistoryCleanup.Preview result = HistoryCleanup.preview(source, reader, filter, peerLabel);
                     source.main.post(() -> {
@@ -159,7 +163,12 @@ final class HistoryCleanupUi {
                         previewText.setText("预览失败：" + error.getMessage());
                     });
                 }
-            });
+            };
+            try {
+                source.archive.execute(load);
+            } catch (RejectedExecutionException stopped) {
+                previewText.setText("文件服务已停止，请重新连接后清理");
+            }
         };
 
         AdapterView.OnItemSelectedListener onPick = new AdapterView.OnItemSelectedListener() {
@@ -252,19 +261,37 @@ final class HistoryCleanupUi {
         }
     }
 
-    private Spinner buildSpinner(LinearLayout box, String label, String[] items) {
+    private Spinner buildSpinner(LinearLayout box, String label, String[] items,
+            List<ChatStore.Conversation> contacts) {
         TextView title = host.text(label, 12, host.MUTED);
         title.setTypeface(null, Typeface.BOLD);
         box.addView(title);
         FrameLayout shell = new FrameLayout(host);
         shell.setBackground(host.shape(host.PALE, 10));
-        Spinner spinner = new Spinner(host);
+        Spinner spinner = new Spinner(host, Spinner.MODE_DROPDOWN);
         spinner.setContentDescription("清理筛选" + label);
         spinner.setBackground(null);
+        spinner.setPopupBackgroundDrawable(host.shape(host.SURFACE, 12));
+        spinner.setDropDownWidth(ViewGroup.LayoutParams.MATCH_PARENT);
         spinner.setPadding(host.dp(12), host.dp(8), host.dp(28), host.dp(8));
         ArrayAdapter<String> adapter = new ArrayAdapter<String>(host, android.R.layout.simple_spinner_item, items) {
             @Override public View getView(int position, View convertView, ViewGroup parent) {
-                TextView tv = (TextView) super.getView(position, convertView, parent);
+                if (contacts != null && position > 0) {
+                    ChatStore.Conversation contact = contacts.get(position - 1);
+                    LinearLayout row = host.row();
+                    row.setGravity(Gravity.CENTER_VERTICAL);
+                    TextView avatar = host.text("", 14, host.INK);
+                    host.bindAvatar(avatar, contact.peer.id(), contact.displayName(), contact.peer.online, contact.peer.avatar);
+                    row.addView(avatar, new LinearLayout.LayoutParams(host.dp(40), host.dp(40)));
+                    TextView name = host.text(contact.displayName(), 14, host.INK);
+                    name.setSingleLine();
+                    name.setEllipsize(contact.duplicateName ? android.text.TextUtils.TruncateAt.MIDDLE
+                            : android.text.TextUtils.TruncateAt.END);
+                    name.setPadding(host.dp(6), 0, 0, 0);
+                    row.addView(name, host.weight());
+                    return row;
+                }
+                TextView tv = (TextView) super.getView(position, convertView instanceof TextView ? convertView : null, parent);
                 tv.setTextColor(host.INK);
                 tv.setTextSize(14);
                 tv.setSingleLine(false);
@@ -273,21 +300,30 @@ final class HistoryCleanupUi {
                 return tv;
             }
             @Override public View getDropDownView(int position, View convertView, ViewGroup parent) {
-                TextView tv = (TextView) super.getDropDownView(position, convertView, parent);
-                tv.setTextColor(host.INK);
-                tv.setBackgroundColor(host.SURFACE);
-                tv.setTextSize(14);
-                tv.setSingleLine(false);
-                tv.setMaxLines(2);
-                tv.setPadding(host.dp(14), host.dp(12), host.dp(14), host.dp(12));
-                return tv;
+                boolean selected = position == spinner.getSelectedItemPosition();
+                LinearLayout row;
+                if (contacts != null && position > 0) {
+                    ChatStore.Conversation contact = contacts.get(position - 1);
+                    row = host.conversationChoice(contact, contact.peer.online);
+                    row.setFocusable(false);
+                } else {
+                    row = host.row();
+                    row.setPadding(host.dp(14), host.dp(12), host.dp(10), host.dp(12));
+                    row.addView(host.text(items[position], 14, host.INK), host.weight());
+                }
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setBackground(host.shape(selected ? host.accentSoftColor() : host.SURFACE, MainActivity.CONTROL_RADIUS));
+                TextView mark = host.text(selected ? "✓" : "", 18, host.BLUE);
+                mark.setGravity(Gravity.CENTER);
+                row.addView(mark, new LinearLayout.LayoutParams(host.dp(28), host.dp(24)));
+                return row;
             }
         };
-        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         spinner.setAdapter(adapter);
         shell.addView(spinner, new FrameLayout.LayoutParams(-1, -2));
 
-        TextView chevron = host.text("▾", 14, host.MUTED);
+        ImageView chevron = new ImageView(host);
+        chevron.setImageDrawable(new MenuIcon(host, "chevron-down", host.MUTED));
         FrameLayout.LayoutParams arrowLp = new FrameLayout.LayoutParams(-2, -2, Gravity.END | Gravity.CENTER_VERTICAL);
         arrowLp.rightMargin = host.dp(12);
         shell.addView(chevron, arrowLp);

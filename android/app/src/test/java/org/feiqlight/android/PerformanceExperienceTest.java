@@ -549,15 +549,29 @@ public class PerformanceExperienceTest {
                     android.widget.Spinner peerSpin = (android.widget.Spinner) findByDescription(
                             d.getWindow().getDecorView(), "清理筛选联系人");
                     assertNotNull(peerSpin);
-                    if (peerSpin.getCount() > 1) {
-                        peerSpin.setSelection(1);
-                        waitForCleanupPreview(service, d, longPeerName);
-                    }
+                    assertEquals(2, peerSpin.getCount());
+                    peerSpin.setSelection(1);
+                    waitForCleanupPreview(service, d, longPeerName);
+                    assertEquals(longPeerId, a.historyStorageUi.cleanupUi.currentPreview().filter.peerId);
+                    ViewGroup contact = (ViewGroup) peerSpin.getAdapter().getDropDownView(1, null, peerSpin);
+                    assertTrue(contact.getChildAt(0).getBackground() instanceof AvatarDrawable);
+                    assertEquals("✓", ((TextView) contact.getChildAt(contact.getChildCount() - 1)).getText());
+                    android.widget.Spinner dates = (android.widget.Spinner) findByDescription(
+                            d.getWindow().getDecorView(), "清理筛选日期范围");
+                    dates.setSelection(1);
+                    java.time.ZoneId zone = java.time.ZoneId.systemDefault();
+                    java.time.LocalDate cutoff = java.time.LocalDate.now(zone).minusDays(7);
+                    waitForCleanupPreview(service, d, cutoff + " 之前");
+                    assertEquals(cutoff.atStartOfDay(zone).toInstant().toEpochMilli(),
+                            a.historyStorageUi.cleanupUi.currentPreview().filter.beforeMillis.longValue());
                     TextView previewView = (TextView) findByDescription(d.getWindow().getDecorView(), "清理预览");
                     assertNotNull(previewView);
                     assertTrue(previewView.getText().toString().contains("命中聊天记录：2 条可删除"));
                     assertTrue(previewView.getText().toString().contains(longPeerName));
                     saveDialogScreenshot(d, "android-cleanup-" + (dark ? "dark" : "light") + ".png");
+                    peerSpin.setSelection(0);
+                    waitForCleanupPreview(service, d, "全部联系人");
+                    assertEquals("", a.historyStorageUi.cleanupUi.currentPreview().filter.peerId);
                     Button cancelBtn = findButtonByText(d.getWindow().getDecorView(), "取消");
                     assertNotNull(cancelBtn);
                     cancelBtn.performClick();

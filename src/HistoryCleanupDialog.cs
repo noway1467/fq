@@ -23,16 +23,19 @@ namespace FeiqLight
             private readonly List<Choice<T>> items = new List<Choice<T>>();
             private int selectedIndex = -1;
             private bool hovered;
+            private ContextMenuStrip menu;
 
             internal event EventHandler SelectedIndexChanged;
 
             internal PickerButton(string accessibleName)
             {
                 AccessibleName = accessibleName;
+                AccessibleRole = AccessibleRole.ComboBox;
                 Dock = DockStyle.Fill;
                 Cursor = Cursors.Hand;
                 TabStop = true;
-                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
+                SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
+                    ControlStyles.UserPaint | ControlStyles.ResizeRedraw, true);
                 Font = Theme.Body;
                 Margin = new Padding(0, 4, 0, 4);
                 MouseEnter += delegate { hovered = true; Invalidate(); };
@@ -75,6 +78,7 @@ namespace FeiqLight
                 {
                     if (value < 0 || value >= items.Count || value == selectedIndex) return;
                     selectedIndex = value;
+                    Text = SelectedItem.Label;
                     Invalidate();
                     if (SelectedIndexChanged != null) SelectedIndexChanged(this, EventArgs.Empty);
                 }
@@ -83,28 +87,45 @@ namespace FeiqLight
             private void ShowPopup()
             {
                 if (items.Count == 0) return;
-                var menu = new ContextMenuStrip
+                if (menu == null) CreatePopup();
+                for (int i = 0; i < items.Count; i++)
                 {
-                    ShowImageMargin = false,
-                    Font = Theme.Body,
-                    BackColor = Theme.SurfaceContainerHigh,
-                    ForeColor = Theme.Ink,
-                    Renderer = new PopupRenderer()
-                };
+                    ((ToolStripMenuItem)menu.Items[i]).Checked = i == selectedIndex;
+                }
+                menu.MinimumSize = new Size(Width, 0);
+                menu.Show(this, new Point(0, Height + 2));
+            }
+
+            private void CreatePopup()
+            {
+                menu = Theme.Menu();
                 for (int i = 0; i < items.Count; i++)
                 {
                     int idx = i;
-                    var item = new ToolStripMenuItem(items[i].Label)
-                    {
-                        BackColor = Theme.SurfaceContainerHigh,
-                        ForeColor = i == selectedIndex ? Theme.Blue : Theme.Ink
-                    };
+                    Peer peer = items[i].Value as Peer;
+                    ToolStripMenuItem item = peer == null
+                        ? new ToolStripMenuItem(items[i].Label)
+                        : new ProfileMenuItem
+                        {
+                            Text = items[i].Label,
+                            Identity = peer.Id,
+                            Avatar = peer.Avatar,
+                            Detail = Convert.ToString(peer.Endpoint)
+                        };
                     item.Click += delegate { SelectedIndex = idx; };
                     menu.Items.Add(item);
                 }
-                menu.MinimumSize = new Size(Width, 0);
-                menu.Closed += delegate { menu.Dispose(); };
-                menu.Show(this, new Point(0, Height + 2));
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                // Closed 触发后 WinForms 仍会访问菜单句柄。
+                if (disposing && menu != null)
+                {
+                    menu.Dispose();
+                    menu = null;
+                }
+                base.Dispose(disposing);
             }
 
             protected override void OnPaint(PaintEventArgs e)
@@ -122,11 +143,23 @@ namespace FeiqLight
                     g.FillPath(brush, path);
                     g.DrawPath(pen, path);
                 }
-                string label = SelectedItem == null ? "" : SelectedItem.Label;
-                var textRect = new Rectangle(12, 0, Math.Max(1, Width - 38), Height);
+                int left = 12;
+                if (typeof(T) == typeof(Peer) && SelectedItem != null)
+                {
+                    Peer peer = SelectedItem.Value as Peer;
+                    int edge = Height - 8;
+                    if (peer == null) Theme.Glyph(g, "people", new Rectangle(left, 6, edge - 4, edge - 4), Theme.Blue);
+                    else
+                    {
+                        int halo = Theme.AvatarHalo(edge);
+                        g.DrawImageUnscaled(Theme.CachedAvatar(edge, peer.Id, false, peer.Avatar), left - halo, 4 - halo);
+                    }
+                    left += edge + 8;
+                }
+                var textRect = new Rectangle(left, 0, Math.Max(1, Width - left - 28), Height);
                 TextRenderer.DrawText(
-                    g, label, Font, textRect, Theme.Ink,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                    g, Text, Font, textRect, Theme.Ink, TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter |
+                    TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
                 int cx = Width - 18;
                 int cy = Height / 2;
                 using (var pen = new Pen(Theme.Muted, 1.5f))
@@ -136,33 +169,10 @@ namespace FeiqLight
             }
         }
 
-        private sealed class PopupRenderer : ToolStripProfessionalRenderer
-        {
-            protected override void OnRenderToolStripBackground(ToolStripRenderEventArgs e)
-            {
-                using (var brush = new SolidBrush(Theme.SurfaceContainerHigh)) e.Graphics.FillRectangle(brush, e.AffectedBounds);
-            }
-            protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e)
-            {
-                using (var pen = new Pen(Theme.OutlineVariant))
-                {
-                    e.Graphics.DrawRectangle(pen, 0, 0, e.AffectedBounds.Width - 1, e.AffectedBounds.Height - 1);
-                }
-            }
-            protected override void OnRenderMenuItemBackground(ToolStripItemRenderEventArgs e)
-            {
-                Color fill = e.Item.Selected ? Theme.Sky : Theme.SurfaceContainerHigh;
-                using (var brush = new SolidBrush(fill))
-                {
-                    e.Graphics.FillRectangle(brush, new Rectangle(Point.Empty, e.Item.Size));
-                }
-            }
-        }
-
         private readonly LocalStore store;
         private readonly LanService network;
         private readonly MainForm main;
-        private readonly PickerButton<string> peerPicker = new PickerButton<string>("清理筛选联系人");
+        private readonly PickerButton<Peer> peerPicker = new PickerButton<Peer>("清理筛选联系人");
         private readonly PickerButton<int> datePicker = new PickerButton<int>("清理筛选日期");
         private readonly PickerButton<long> sizePicker = new PickerButton<long>("清理筛选附件大小");
         private readonly Label previewLabel = Theme.Label("正在统计命中范围…", Theme.Body, Theme.Ink);
@@ -202,10 +212,10 @@ namespace FeiqLight
             body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             body.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
 
-            peerPicker.Add("全部联系人", "");
+            peerPicker.Add("全部联系人", null);
             foreach (Peer peer in network.Peers.OrderBy(p => p.DisplayName, StringComparer.OrdinalIgnoreCase))
             {
-                peerPicker.Add(peer.DisplayName, peer.Id);
+                peerPicker.Add(peer.DisplayName, peer);
             }
             peerPicker.SelectedIndex = 0;
 
@@ -304,14 +314,14 @@ namespace FeiqLight
 
         private HistoryCleanupFilter BuildFilter(out string peerLabel)
         {
-            Choice<string> peerChoice = peerPicker.SelectedItem;
+            Choice<Peer> peerChoice = peerPicker.SelectedItem;
             Choice<int> dateChoice = datePicker.SelectedItem;
             Choice<long> sizeChoice = sizePicker.SelectedItem;
             peerLabel = peerChoice == null ? "全部联系人" : peerChoice.Label;
             int days = dateChoice == null ? 0 : dateChoice.Value;
             return new HistoryCleanupFilter
             {
-                PeerId = peerChoice == null ? "" : peerChoice.Value,
+                PeerId = peerChoice.Value == null ? "" : peerChoice.Value.Id,
                 BeforeLocal = days > 0 ? DateTime.Now.Date.AddDays(-days) : (DateTime?)null,
                 MinAttachmentBytes = sizeChoice == null ? 0 : sizeChoice.Value
             };

@@ -15,7 +15,7 @@ using FeiqLight.Tests;
 
 namespace FeiqLight
 {
-    internal static class PerformanceExperienceTests
+    internal static partial class PerformanceExperienceTests
     {
         private static int passed;
 
@@ -859,6 +859,12 @@ namespace FeiqLight
             using (var network = new LanService(settings, LoopbackPorts.Chat(), true, "ui-test"))
             using (var main = new MainForm(network, store))
             {
+                var peers = GetField<Dictionary<string, Peer>>(network, "peers");
+                Peer first = MakePeer("cleanup-a", "Design Studio · 设计组", 54301);
+                first.Avatar = "builtin:6";
+                peers.Add(first.Id, first);
+                peers.Add("cleanup-b", MakePeer("cleanup-b", "研发测试长名字联系人_AlphaBravoCharlie_2026_中文混合范围核验", 54302));
+                peers.Add("cleanup-c", MakePeer("cleanup-c", "财务部", 54303));
                 foreach (bool dark in new[] { false, true })
                 {
                     Theme.Change(dark, "blue");
@@ -870,24 +876,7 @@ namespace FeiqLight
                         Pump(40);
                         Check(dialog.ClientSize.Width >= 560 && dialog.ClientSize.Height >= 500, "UI: 设置页尺寸异常");
                     }
-                    using (var cleanup = new HistoryCleanupDialog(store, network, main))
-                    {
-                        cleanup.Show();
-                        Pump(80);
-                        Check(cleanup.CurrentPreview != null, "UI: 清理弹窗未生成预览");
-                        Check(cleanup.ClientSize.Width >= 500 && cleanup.ClientSize.Height >= 400, "UI: 清理弹窗尺寸异常");
-                        string captureDir = Environment.GetEnvironmentVariable("FEIQ_UI_CAPTURE_DIR");
-                        if (!String.IsNullOrEmpty(captureDir))
-                        {
-                            Directory.CreateDirectory(captureDir);
-                            using (var bmp = new Bitmap(cleanup.Width, cleanup.Height))
-                            {
-                                cleanup.DrawToBitmap(bmp, new Rectangle(0, 0, bmp.Width, bmp.Height));
-                                bmp.Save(Path.Combine(captureDir, "windows-cleanup-" + (dark ? "dark" : "light") + ".png"),
-                                    System.Drawing.Imaging.ImageFormat.Png);
-                            }
-                        }
-                    }
+                    CheckCleanupEntry(main, dark);
                     using (var about = new SettingsDialog(
                         settings, store.Root, network.Port, false, false, SettingsPage.About,
                         null, null, null, null, main.ConnectionDetailsText))

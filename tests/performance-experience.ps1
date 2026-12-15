@@ -41,6 +41,7 @@ $argsList = @(
     '/r:System.Web.Extensions.dll', '/r:System.Windows.Forms.dll', '/r:System.IO.Compression.dll'
 ) + $resources + $sources + @(
     (Join-Path $PSScriptRoot 'LoopbackPorts.cs'),
+    (Join-Path $PSScriptRoot 'PerformanceExperienceTests.CleanupUi.cs'),
     (Join-Path $PSScriptRoot 'PerformanceExperienceTests.cs')
 )
 

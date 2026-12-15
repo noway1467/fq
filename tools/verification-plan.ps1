@@ -169,12 +169,14 @@ function Get-VerificationPlan([string[]]$Files) {
         @{ Pattern = '^src/HistoryCleanup\.cs$'
             WindowsPerformance = @('U3'); WindowsTransfer = @('local-files') },
         @{ Pattern = '^src/HistoryCleanupDialog\.cs$'; WindowsPerformance = @('U3', 'UI') },
+        @{ Pattern = '^src/Widgets\.cs$'; WindowsPerformance = @('UI'); WindowsTransfer = @('sources') },
         @{ Pattern = '^src/(SettingsDialog\.About|UpdatePrompt)\.cs$'
             WindowsPerformance = @('U4', 'UI'); WindowsReview = @('持久化更新记录') },
         @{ Pattern = '^tests/AutomaticUpdateTests\.cs$'
             WindowsReview = @('持久化更新记录'); WindowsPerformance = @('U4') },
         @{ Pattern = '^tests/performance-experience\.ps1$'; WindowsPerformance = @('*'); PlanCheck = $true },
         @{ Pattern = '^tests/PerformanceExperienceTests\.cs$'; WindowsPerformance = @('*') },
+        @{ Pattern = '^tests/PerformanceExperienceTests\.CleanupUi\.cs$'; WindowsPerformance = @('UI') },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/ChatRow\.java$'
             AndroidTests = @("${android}PerformanceExperienceTest.p3CoalescesDuplicateProgressAndRefreshesOnlyVisibleCardsAndTerminal",
                 "${android}SettingsMessageTest.transferSpeedUpdatesCardAndClearsOnCompletionWithoutScrolling") },
