@@ -559,6 +559,7 @@ namespace FeiqLight
             settings.CloseToTray = false;
             settings.AutoCheckUpdates = false;
             settings.AutoReceiveFiles = false;
+            settings.ReceiveFolder = Path.Combine(dataDir, "received");
 
             Peer peerA = MakePeer("peer-u2-a", "联系人A", 54331);
             Peer peerB = MakePeer("peer-u2-b", "联系人B", 54332);
@@ -649,6 +650,35 @@ namespace FeiqLight
                     win.SelectSource(peerB.Id);
                     int retryB = win.RetryFailedCurrentScope();
                     Check(retryB == 1 && !win.IsBatchBusy, "U2: 切页二次重试失败");
+
+                    network.ConfigureSecurity(store.Root, (name, code) => true);
+                    network.Security.EnsureTrusted(peerA.DeviceId, peerA.Fingerprint, peerA.DisplayName);
+                    settings.AutoRetryTransfers = true;
+                    main.OpenChat(peerA);
+                    ChatForm chat = main.ActiveChat;
+                    Check(chat.ForwardContent("", new[] { savedPath }) && chat.HasPreparingSends, "未进入离线发送准备");
+                    win.SelectSource(peerA.Id);
+                    GetField<TextBox>(win, "query").Text = "saved-a.txt";
+                    GetField<RoundedButton[]>(win, "filters")[3].PerformClick();
+                    Check(GetField<ListBox>(win, "list").Items.Count == 1, "已完成筛选应只显示一项");
+                    Check(win.CancelCurrentScopeAsync(false).Result == 0 && chat.HasPreparingSends,
+                        "已完成筛选错误取消了聊天页的发送准备");
+                    Check(File.Exists(savedPath), "批量取消删除了本机来源");
+                    GetField<RoundedButton[]>(win, "filters")[0].PerformClick();
+                    GetField<TextBox>(win, "query").Text = "failed-a.bin";
+                    using (var timer = new System.Windows.Forms.Timer { Interval = 30 })
+                    {
+                        timer.Tick += delegate {
+                            var confirm = Application.OpenForms.OfType<ConfirmDialog>().FirstOrDefault();
+                            if (confirm == null) return;
+                            timer.Stop();
+                            GetField<TextBox>(win, "query").Text = "saved-a.txt";
+                            confirm.AcceptButton.PerformClick();
+                        };
+                        timer.Start();
+                        var stale = win.CancelCurrentScopeAsync();
+                        Check(!timer.Enabled && stale.Result == 0 && chat.HasPreparingSends, "旧筛选确认仍被执行");
+                    }
                 }
                 main.ExitApplication();
             }

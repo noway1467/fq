@@ -66,7 +66,6 @@ namespace FeiqLight
 
         private bool HasCancelableInScope()
         {
-            if (main.PendingPreparationCount(selectedSourceId) > 0) return true;
             foreach (Item item in CurrentScopeItems())
             {
                 if (IsCancelableIncoming(item)) return true;
@@ -171,33 +170,31 @@ namespace FeiqLight
             {
                 SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
             }
+            int generation = batchGeneration;
             Item[] snapshot = CurrentScopeItems();
             Item[] incomingTargets = snapshot.Where(IsCancelableIncoming).ToArray();
             Item[] outgoingTargets = snapshot
                 .Where(i => i.Record.Outgoing && !i.Complete && !i.Ended &&
                     main.CanCancelTransfer(i.Record, i.File.Id))
                 .ToArray();
-            string scopeSource = selectedSourceId;
-            int preparingTargets = main.PendingPreparationCount(scopeSource);
-            int total = incomingTargets.Length + outgoingTargets.Length + preparingTargets;
+            int total = incomingTargets.Length + outgoingTargets.Length;
             if (total == 0) return 0;
             if (requireConfirm)
             {
                 string detail = "将取消当前筛选范围内 " + total + " 项未完成任务"
                     + "（接收 " + incomingTargets.Length + " 项、已发邀请 " + outgoingTargets.Length
-                    + " 项、准备中 " + preparingTargets + " 批）。\n"
+                    + " 项）。\n"
                     + "已保存、已拒绝及其他会话的任务不受影响，本机原文件保留。";
                 using (var confirm = new ConfirmDialog("取消当前范围未完成任务？", detail, "取消任务", true))
                 {
                     if (confirm.ShowDialog(this) != DialogResult.OK) return 0;
                 }
             }
-            int generation = batchGeneration;
+            if (IsDisposed || generation != batchGeneration) return 0;
             batchOperationPending = true;
             int canceled = 0;
             try
             {
-                if (preparingTargets > 0) canceled += main.CancelPreparingSendsForScope(scopeSource);
                 foreach (Item item in incomingTargets)
                 {
                     if (IsDisposed || generation != batchGeneration) break;

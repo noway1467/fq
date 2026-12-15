@@ -105,10 +105,20 @@ namespace FeiqLight
             sources.SourceSelected += SelectSource; body.Controls.Add(sources, 0, 0);
             search = new SearchBox { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 8), Placeholder = "搜索文件或设备" };
             query = search.Input; query.AccessibleName = "搜索传输任务";
-            query.TextChanged += delegate { RefreshRows(); }; body.Controls.Add(search, 0, 1);
+            query.TextChanged += delegate {
+                batchGeneration++;
+                RefreshRows();
+            };
+            body.Controls.Add(search, 0, 1);
             string[] labels = { "全部", "进行中", "待处理", "已完成" }; filters = new RoundedButton[labels.Length];
             for (int i = 0; i < labels.Length; i++) {
-                int selected = i; filters[i] = (RoundedButton)Theme.Button(labels[i], delegate { filter = selected; UpdateTabs(); RefreshRows(); }, false);
+                int selected = i;
+                filters[i] = (RoundedButton)Theme.Button(labels[i], delegate {
+                    if (filter != selected) batchGeneration++;
+                    filter = selected;
+                    UpdateTabs();
+                    RefreshRows();
+                }, false);
                 filters[i].Size = new Size(100, 40); filters[i].Margin = Padding.Empty; tabs.Add(filters[i]);
             }
             body.Controls.Add(tabs, 0, 2); summary.Dock = DockStyle.Fill; summary.AutoEllipsis = true; body.Controls.Add(summary, 0, 3);

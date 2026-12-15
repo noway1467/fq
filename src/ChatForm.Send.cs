@@ -128,24 +128,6 @@ namespace FeiqLight
             catch (Exception error) { Error("取消发送失败", error.Message); }
         }
         internal void RetryRecord(ChatRecord previous) { RetryMessage(previous); }
-        internal int PreparingSendCount
-        {
-            get
-            {
-                return sendQueue.Count(entry => entry.Title != null && !entry.Cancellation.IsCancellationRequested);
-            }
-        }
-        internal int CancelPreparingSends()
-        {
-            int count = 0;
-            foreach (QueuedSend entry in sendQueue.ToArray())
-            {
-                if (entry.Title == null || entry.Cancellation.IsCancellationRequested) continue;
-                CancelPreparingSend(entry);
-                count++;
-            }
-            return count;
-        }
         private void RetryMessage(ChatRecord previous)
         {
             if (!previous.CanRetryManually) return;

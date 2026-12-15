@@ -135,9 +135,6 @@ final class TransferBatchActions {
         TaskAdapter adapter = a.taskAdapter;
         if (busy || source == null || adapter == null) return;
         busy = true;
-        TaskPageQuery scope = adapter.selection();
-        String scopePeer = scope.source.startsWith("peer:") ? scope.source.substring(5) : "";
-        boolean includePreparations = !"guest".equals(scope.source);
         ui.currentScopeTasks(rows -> {
             if (a.service != source) {
                 busy = false;
@@ -157,15 +154,7 @@ final class TransferBatchActions {
                     outgoingTargets.add(item);
                 }
             }
-            List<SendPreparationQueue.Preparation> prepTargets = new ArrayList<>();
-            if (includePreparations) {
-                for (SendPreparationQueue.Preparation prep : source.preparations.preparing) {
-                    if (prep.canceled) continue;
-                    if (!scopePeer.isEmpty() && !scopePeer.equals(prep.peer)) continue;
-                    prepTargets.add(prep);
-                }
-            }
-            int total = incomingTargets.size() + outgoingTargets.size() + prepTargets.size();
+            int total = incomingTargets.size() + outgoingTargets.size();
             if (total == 0) {
                 busy = false;
                 a.error("当前范围内没有可取消的未完成任务");
@@ -174,9 +163,6 @@ final class TransferBatchActions {
             Runnable execute = () -> {
                 try {
                     if (a.service != source) return;
-                    for (SendPreparationQueue.Preparation prep : prepTargets) {
-                        source.preparations.cancel(prep.id);
-                    }
                     for (ChatStore.FileTask item : incomingTargets) {
                         source.cancelFile(item.peer, item.message.number, item.file.id);
                     }
@@ -194,12 +180,14 @@ final class TransferBatchActions {
                 return;
             }
             busy = false;
+            long generation = adapter.selectionGeneration;
             String detail = "将取消当前筛选范围内 " + total + " 项未完成任务"
                     + "（接收 " + incomingTargets.size() + " 项、已发邀请 " + outgoingTargets.size()
-                    + " 项、准备中 " + prepTargets.size() + " 批）。\n"
+                    + " 项）。\n"
                     + "已保存、已拒绝及其他会话的任务不受影响，本机原文件保留。";
             a.fileActionsUi.confirm("取消当前范围未完成任务？", detail, "取消任务", () -> {
-                if (busy || a.service != source) return;
+                if (busy || a.service != source || a.taskAdapter != adapter || !adapter.dialog.isShowing()
+                        || adapter.selectionGeneration != generation) return;
                 busy = true;
                 execute.run();
             });

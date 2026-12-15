@@ -81,25 +81,6 @@ namespace FeiqLight
             return Task.Run(() => network.CancelOutgoingFile(record.PeerId, record.Packet, fileId, record.State, true));
         }
 
-        internal int PendingPreparationCount(string peerId)
-        {
-            return chats.Values
-                .Where(chat => !chat.IsDisposed && (String.IsNullOrEmpty(peerId) || chat.PeerId == peerId))
-                .Sum(chat => chat.PreparingSendCount);
-        }
-
-        internal int CancelPreparingSendsForScope(string peerId)
-        {
-            int canceled = 0;
-            foreach (ChatForm chat in chats.Values.ToArray())
-            {
-                if (chat.IsDisposed) continue;
-                if (!String.IsNullOrEmpty(peerId) && chat.PeerId != peerId) continue;
-                canceled += chat.CancelPreparingSends();
-            }
-            return canceled;
-        }
-
         internal bool RetryOutgoingRecordFromTasks(ChatRecord record)
         {
             if (record == null || !record.Outgoing || !record.CanRetryManually) return false;
