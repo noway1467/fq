@@ -117,6 +117,12 @@ namespace FeiqLight
 
     internal static class HistoryCleanupEngine
     {
+        internal sealed class RemovedBatch
+        {
+            internal ChatRecord[] Records;
+            internal ChatRecord LastRemaining;
+        }
+
         internal static HistoryCleanupPreview Preview(
             LocalStore store,
             IEnumerable<string> peerIds,
@@ -163,7 +169,8 @@ namespace FeiqLight
                     apply: false,
                     inUse: isFileBusy,
                     registeredOnly: true,
-                    reviewedPaths: preview.ReviewedReceivedPaths);
+                    reviewedPaths: preview.ReviewedReceivedPaths,
+                    minimumBytes: preview.Filter.MinAttachmentBytes);
                 preview.DeletableReceivedFileCount = dryRun.DeletedCount;
                 preview.ProtectedUnauthorizedFiles = dryRun.FailedCount;
                 long totalBytes = 0;
@@ -226,27 +233,34 @@ namespace FeiqLight
         internal static int DeleteMatchedRecords(
             LocalStore store,
             HistoryCleanupPreview preview,
-            Func<ChatRecord, bool> isRecordBusy)
+            Func<ChatRecord, bool> isRecordBusy,
+            List<RemovedBatch> committed = null)
         {
             if (preview == null || preview.DeletableRecords.Count == 0) return 0;
             int deleted = 0;
             foreach (IGrouping<string, ChatRecord> group in preview.DeletableRecords.GroupBy(r => r.PeerId))
             {
                 // 确认执行前重读最新历史，防止预览之后开始发送或变成在途的记录被误删。
-                var latestByKey = store.ReadPeerHistory(group.Key)
-                    .Where(r => r != null && !r.Deleted)
-                    .GroupBy(RecordKey)
-                    .ToDictionary(g => g.Key, g => g.Last(), StringComparer.Ordinal);
+                var history = store.ReadPeerHistory(group.Key);
+                var latestByKey = history.ToDictionary(RecordKey, StringComparer.Ordinal);
                 var safe = new List<ChatRecord>();
                 foreach (ChatRecord planned in group)
                 {
                     ChatRecord latest;
                     if (!latestByKey.TryGetValue(RecordKey(planned), out latest)) continue;
-                    if (IsRecordBusyCore(latest, isRecordBusy)) continue;
+                    if (!preview.Filter.Matches(latest) || IsRecordBusyCore(latest, isRecordBusy)) continue;
                     safe.Add(latest);
+                    latestByKey.Remove(RecordKey(latest));
                 }
                 if (safe.Count == 0) continue;
                 store.DeleteRecords(group.Key, safe);
+                if (committed != null)
+                {
+                    committed.Add(new RemovedBatch {
+                        Records = safe.ToArray(),
+                        LastRemaining = history.LastOrDefault(row => latestByKey.ContainsKey(RecordKey(row)))
+                    });
+                }
                 deleted += safe.Count;
             }
             return deleted;
@@ -255,7 +269,8 @@ namespace FeiqLight
         internal static ReceivedFilesDeletionResult DeleteMatchedReceivedFiles(
             LocalStore store,
             HistoryCleanupPreview preview,
-            Func<ChatRecord, FileTransferState, bool> isFileBusy)
+            Func<ChatRecord, FileTransferState, bool> isFileBusy,
+            Action<ChatRecord, string> committed = null)
         {
             if (preview == null || preview.ReceivedFileRecords.Count == 0 || preview.DeletableReceivedFileCount == 0)
             {
@@ -305,7 +320,9 @@ namespace FeiqLight
                     apply: true,
                     inUse: isFileBusy,
                     registeredOnly: true,
-                    reviewedPaths: allowedReviewed);
+                    reviewedPaths: allowedReviewed,
+                    minimumBytes: preview.Filter.MinAttachmentBytes,
+                    committed: committed);
             result.FailedCount += changedIdentityCount;
             return result;
         }

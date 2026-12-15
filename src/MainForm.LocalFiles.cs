@@ -317,24 +317,60 @@ namespace FeiqLight
                 FileTransferState.ActiveStage(file.DisplayStatus());
         }
 
-        internal void NotifyCleanupChanged(IEnumerable<string> peerIds)
+        internal void NotifyCleanupChanged(List<HistoryCleanupEngine.RemovedBatch> removed)
         {
+            if (IsDisposed || Disposing || removed.Count == 0) return;
             transferArchiveRevision++;
-            foreach (string id in peerIds)
+            foreach (var batch in removed)
             {
+                ChatRecord[] records = batch.Records;
+                string id = records[0].PeerId;
+                foreach (ChatRecord record in records) transferRecords.Remove(TransferKey(record));
                 ChatForm chat;
-                if (chats.TryGetValue(id, out chat) && !chat.IsDisposed) chat.RefreshHistory();
+                if (chats.TryGetValue(id, out chat) && !chat.IsDisposed) chat.RemoveMessages(records);
+                DateTime previewTime;
+                // JSONL 只保留毫秒。清理期间若已收到更新的消息，保留新预览。
+                if (times.TryGetValue(id, out previewTime) &&
+                    !records.Any(row => row.Time.Ticks / TimeSpan.TicksPerMillisecond ==
+                        previewTime.Ticks / TimeSpan.TicksPerMillisecond)) continue;
+                ChatRecord last = batch.LastRemaining;
+                if (last == null)
+                {
+                    previews.Remove(id);
+                    times.Remove(id);
+                    recent.Remove(id);
+                }
+                else
+                {
+                    previews[id] = (last.Outgoing ? "你：" : "") + last.Text;
+                    times[id] = last.Time;
+                }
             }
+            fingerprint = null;
             NotifyTransfersChanged();
             RefreshPeers();
         }
 
-        internal void NotifyCleanupFilesChanged(IEnumerable<string> paths)
+        internal void NotifyCleanupFilesChanged(Dictionary<ChatRecord, List<string>> changed)
         {
-            string[] list = paths.Where(p => !String.IsNullOrEmpty(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            foreach (string path in list) SetLocalFileMissing(path, !File.Exists(path));
-            NotifyLocalFilesChanged(list);
-            NotifyTransfersChanged();
+            if (IsDisposed || Disposing || changed.Count == 0) return;
+            transferArchiveRevision++;
+            var missing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in changed)
+            {
+                ChatRecord current = CurrentTransferRecord(entry.Key);
+                foreach (string path in entry.Value)
+                {
+                    if (File.Exists(path)) continue;
+                    LocalStore.MarkReceivedPathDeleted(current, path);
+                    UpdateLocalFileMissing(path, true);
+                    missing.Add(path);
+                }
+                TrackTransfer(current);
+                ChatForm chat;
+                if (chats.TryGetValue(current.PeerId, out chat) && !chat.IsDisposed) chat.Delivery(current);
+            }
+            NotifyLocalFilesChanged(missing.ToArray());
         }
     }
 }

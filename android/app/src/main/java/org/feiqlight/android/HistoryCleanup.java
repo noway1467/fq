@@ -152,12 +152,14 @@ final class HistoryCleanup {
                     continue;
                 }
                 for (Protocol.Attachment file : message.files) {
+                    if (active.minAttachmentBytes > 1 && file.size < active.minAttachmentBytes) continue;
                     File local = service.receivedFile(peerId, message.number, file);
                     if (!seenFiles.add(local)) continue;
                     try {
                         String version = service.storage.cleanupVersion(local);
                         if (version != null) {
                             long bytes = service.storage.bytes(local);
+                            if (active.minAttachmentBytes > 1 && bytes < active.minAttachmentBytes) continue;
                             preview.receivedTargets.add(new ReceivedTarget(
                                     peerId, message.number, file, local, version, bytes));
                             preview.deletableReceivedBytes += bytes;

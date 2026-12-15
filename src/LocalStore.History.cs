@@ -29,11 +29,10 @@ namespace FeiqLight
                 if (pendingDeletions.Values.Any(item => SameReceivedPath(item.Path, fullPath)))
                     throw new IOException("此附件的保存记录仍待恢复，请检查目录连接和写入权限后重试。");
                 LoadReceivedFiles();
-                var remaining = registered.Where(p => !SameReceivedPath(p, fullPath)).ToArray();
                 ChatRecord next = record.Snapshot();
-                MarkReceivedFileDeleted(next, fullPath, remaining, retryFileId);
+                MarkReceivedPathDeleted(next, fullPath, retryFileId);
                 CommitReceivedDeletion(record, next, fullPath, removeFromDisk);
-                MarkReceivedFileDeleted(record, fullPath, remaining, retryFileId);
+                MarkReceivedPathDeleted(record, fullPath, retryFileId);
             }
         }
 
@@ -50,8 +49,9 @@ namespace FeiqLight
                 String.Equals(Path.GetFullPath(path), fullPath, StringComparison.OrdinalIgnoreCase);
         }
 
-        private static void MarkReceivedFileDeleted(ChatRecord record, string path, string[] remaining, int? retryFileId)
+        internal static void MarkReceivedPathDeleted(ChatRecord record, string path, int? retryFileId = null)
         {
+            string[] remaining = ReceivedPaths(record).Where(p => !SameReceivedPath(p, path)).ToArray();
             record.LocalFiles = remaining;
             foreach (var file in record.Transfers ?? new FileTransferState[0])
             {
@@ -85,7 +85,9 @@ namespace FeiqLight
             bool apply = true,
             Func<ChatRecord, FileTransferState, bool> inUse = null,
             bool registeredOnly = false,
-            Dictionary<string, bool> reviewedPaths = null)
+            Dictionary<string, bool> reviewedPaths = null,
+            long minimumBytes = 0,
+            Action<ChatRecord, string> committed = null)
         {
             var result = new ReceivedFilesDeletionResult();
             var handledPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -152,12 +154,18 @@ namespace FeiqLight
                             catch (FileNotFoundException) { }
                             catch (DirectoryNotFoundException) { }
                             catch (DriveNotFoundException) { }
+                            // 1 表示“仅含附件”，零字节文件也在范围内。旧记录可能只有本机路径。
+                            if (minimumBytes > 1 && (!exists || new FileInfo(fullPath).Length < minimumBytes)) continue;
                             if (apply && reviewedPaths != null && !existedAtPreview && exists)
                             {
                                 throw new IOException("确认前此路径没有文件，现有文件已保留。");
                             }
                             if (registeredOnly && exists) ValidateReceivedFile(fullPath);
-                            if (apply) DeleteReceivedFile(record, fullPath, exists);
+                            if (apply)
+                            {
+                                DeleteReceivedFile(record, fullPath, exists);
+                                if (committed != null) committed(record, fullPath);
+                            }
                             else if (reviewedPaths != null) reviewedPaths[fullPath] = exists;
                         }
                         catch (Exception error)
@@ -193,6 +201,7 @@ namespace FeiqLight
                             else result.SkippedDeletedCount++;
                         }
                     }
+                    if (minimumBytes > 1) continue;
                     var corrections = new List<FileTransferState>();
                     bool correctLegacy = false;
                     var unlinked = files

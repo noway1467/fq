@@ -367,6 +367,7 @@ namespace FeiqLight
         private async Task ConfirmAndDeleteRecordsAsync()
         {
             if (busy || currentPreview == null || currentPreview.DeletableRecords.Count == 0) return;
+            HistoryCleanupPreview snapshot = currentPreview;
             string detail = "范围：" + currentPreview.ScopeText
                 + "\n将删除 " + currentPreview.DeletableRecords.Count + " 条本机聊天记录。"
                 + "\n已接收文件与发送原件保留；在途任务已自动保护。此操作无法撤销。";
@@ -380,11 +381,19 @@ namespace FeiqLight
             ApplyDangerButtonState(deleteFilesButton, false);
             try
             {
-                HistoryCleanupPreview snapshot = currentPreview;
-                int deleted = await Task.Run(() =>
-                    HistoryCleanupEngine.DeleteMatchedRecords(store, snapshot, IsRecordBusy));
-                if (IsDisposed) return;
-                if (main != null) main.NotifyCleanupChanged(snapshot.DeletableRecords.Select(r => r.PeerId).Distinct());
+                var removed = new List<HistoryCleanupEngine.RemovedBatch>();
+                int deleted;
+                try
+                {
+                    deleted = await Task.Run(() => HistoryCleanupEngine.DeleteMatchedRecords(
+                        store, snapshot, IsRecordBusy, removed));
+                }
+                finally
+                {
+                    // 各会话分别提交，后续失败或弹窗关闭时仍需发布已经落盘的结果。
+                    if (main != null) main.NotifyCleanupChanged(removed);
+                }
+                if (IsDisposed || Disposing || !Visible) return;
                 using (var done = new NoticeDialog("聊天记录已清理", "已删除 " + deleted + " 条聊天记录，已接收文件与原件保留。"))
                 {
                     done.ShowDialog(this);
@@ -411,6 +420,7 @@ namespace FeiqLight
         private async Task ConfirmAndDeleteFilesAsync()
         {
             if (busy || currentPreview == null || currentPreview.DeletableReceivedFileCount == 0) return;
+            HistoryCleanupPreview snapshot = currentPreview;
             string detail = "范围：" + currentPreview.ScopeText
                 + "\n将删除 " + currentPreview.DeletableReceivedFileCount + " 个本机已接收文件（"
                 + Theme.SizeText(currentPreview.DeletableReceivedBytes) + "）。"
@@ -425,11 +435,22 @@ namespace FeiqLight
             ApplyDangerButtonState(deleteFilesButton, false);
             try
             {
-                HistoryCleanupPreview snapshot = currentPreview;
-                ReceivedFilesDeletionResult result = await Task.Run(() =>
-                    HistoryCleanupEngine.DeleteMatchedReceivedFiles(store, snapshot, IsFileBusy));
-                if (IsDisposed) return;
-                if (main != null) main.NotifyCleanupFilesChanged(snapshot.ReviewedReceivedPaths.Keys);
+                var changed = new Dictionary<ChatRecord, List<string>>();
+                ReceivedFilesDeletionResult result;
+                try
+                {
+                    result = await Task.Run(() => HistoryCleanupEngine.DeleteMatchedReceivedFiles(
+                        store, snapshot, IsFileBusy, (record, path) => {
+                            List<string> paths;
+                            if (!changed.TryGetValue(record, out paths)) changed.Add(record, paths = new List<string>());
+                            paths.Add(path);
+                        }));
+                }
+                finally
+                {
+                    if (main != null) main.NotifyCleanupFilesChanged(changed);
+                }
+                if (IsDisposed || Disposing || !Visible) return;
                 string summary = "已删除 " + result.DeletedCount + " 个本机接收文件。"
                     + (result.SkippedBusyCount > 0 ? "\n已跳过 " + result.SkippedBusyCount + " 个在途文件。" : "")
                     + (result.FailedCount > 0 ? "\n已保留 " + result.FailedCount + " 个未授权、已修改或被占用的文件。" : "");

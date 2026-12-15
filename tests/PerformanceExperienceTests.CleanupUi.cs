@@ -5,13 +5,263 @@ using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 
 namespace FeiqLight
 {
     internal static partial class PerformanceExperienceTests
     {
+        private static void TestU3FilteredHistoryCleanup(string root)
+        {
+            string dataDir = NewDir(root, "u3");
+            string origDir = NewDir(root, "u3-orig");
+            string recvDir = NewDir(root, "u3-recv");
+            string unauthDir = NewDir(root, "u3-unauth");
+
+            var store = new LocalStore(dataDir);
+            string peerA = "peer-u3-a";
+            string peerB = "peer-u3-b";
+            string sha = new string('d', 64);
+
+            // 同名发送原件 vs 已接收文件
+            string originalFile = Path.Combine(origDir, "report.bin");
+            string receivedLarge = Path.Combine(recvDir, "report.bin");
+            string receivedSmall = Path.Combine(recvDir, "small.bin");
+            string receivedPeerB = Path.Combine(recvDir, "peerb.bin");
+            string unauthorizedFile = Path.Combine(unauthDir, "unregistered.bin");
+            File.WriteAllBytes(originalFile, new byte[2 * 1024 * 1024]);
+            string sibling = Path.Combine(recvDir, "同批-small.bin");
+            byte[] siblingBytes = Enumerable.Repeat((byte)42, 42).ToArray();
+            File.WriteAllBytes(sibling, siblingBytes);
+            File.WriteAllBytes(receivedLarge, new byte[2 * 1024 * 1024]);
+            File.WriteAllBytes(receivedSmall, new byte[512]);
+            File.WriteAllBytes(receivedPeerB, new byte[2 * 1024 * 1024]);
+            File.WriteAllBytes(unauthorizedFile, new byte[2 * 1024 * 1024]);
+
+            DateTime oldDate = DateTime.Now.AddDays(-60);
+            DateTime recentDate = DateTime.Now.AddDays(-1);
+
+            // A: 旧大接收文件 (命中!)
+            store.Append(new ChatRecord
+            {
+                PeerId = peerA, Packet = 1, Outgoing = false, Sender = "A", Text = "[文件] report.bin",
+                Time = oldDate, HasAttachments = true, LocalFiles = new[] { receivedLarge, sibling },
+                Transfers = new[]
+                {
+                    new FileTransferState { Id = 0, Name = "report.bin", Size = 2 * 1024 * 1024, Sha256 = sha,
+                        Status = "已保存", Percent = 100, LocalPath = receivedLarge, ReceiveRetryCode = (int)ReceiveRetry.Stopped },
+                    new FileTransferState { Id = 1, Name = "同批-small.bin", Size = 42, Sha256 = sha,
+                        Status = "已保存", Percent = 100, LocalPath = sibling, ReceiveRetryCode = (int)ReceiveRetry.Stopped }
+                }
+            });
+            // A: 旧大发送记录 (原件必须保护!)
+            store.Append(new ChatRecord
+            {
+                PeerId = peerA, Packet = 2, Outgoing = true, Sender = "我", Text = "[文件] report.bin",
+                Time = oldDate, HasAttachments = true, State = "已送达", LocalFiles = new[] { originalFile },
+                Transfers = new[] { new FileTransferState { Id = 0, Name = "report.bin", Size = 2 * 1024 * 1024, Sha256 = sha,
+                    Status = "对方已校验保存", Percent = 100, LocalPath = originalFile } }
+            });
+            // A: 旧小接收文件 (不满足 >= 1 MiB 筛选!)
+            store.Append(new ChatRecord
+            {
+                PeerId = peerA, Packet = 3, Outgoing = false, Sender = "A", Text = "[文件] small.bin",
+                Time = oldDate, HasAttachments = true, LocalFiles = new[] { receivedSmall },
+                Transfers = new[] { new FileTransferState { Id = 0, Name = "small.bin", Size = 512, Sha256 = sha,
+                    Status = "已保存", Percent = 100, LocalPath = receivedSmall,
+                    ReceiveRetryCode = (int)ReceiveRetry.Stopped } }
+            });
+            // A: 新大接收记录在途 (不满足日期且在途!) + 旧大在途记录 (满足日期但必须保护!)
+            store.Append(new ChatRecord
+            {
+                PeerId = peerA, Packet = 4, Outgoing = false, Sender = "A", Text = "[文件] inflight.bin",
+                Time = oldDate, HasAttachments = true,
+                Transfers = new[] { new FileTransferState { Id = 0, Name = "inflight.bin", Size = 2 * 1024 * 1024, Sha256 = sha,
+                    Status = "接收中", Percent = 35,
+                    ReceiveRetryCode = (int)ReceiveRetry.Active } }
+            });
+            // A: 未登记目录文件 (伪造未登记路径，验证 registeredOnly 保护!)
+            // 先写记录再删 received-files.json 中的条目模拟未授权/外部文件
+            store.Append(new ChatRecord
+            {
+                PeerId = peerA, Packet = 5, Outgoing = false, Sender = "A", Text = "[文件] unregistered.bin",
+                Time = oldDate, HasAttachments = true, LocalFiles = new[] { unauthorizedFile },
+                Transfers = new[] { new FileTransferState { Id = 0, Name = "unregistered.bin", Size = 3 * 1024 * 1024, Sha256 = sha,
+                    Status = "已保存", Percent = 100, LocalPath = unauthorizedFile,
+                    ReceiveRetryCode = (int)ReceiveRetry.Stopped } }
+            });
+            // B: 旧大接收文件 (联系人筛选为 A，必须不受影响!)
+            store.Append(new ChatRecord
+            {
+                PeerId = peerB, Packet = 10, Outgoing = false, Sender = "B", Text = "[文件] peerb.bin",
+                Time = oldDate, HasAttachments = true, LocalFiles = new[] { receivedPeerB },
+                Transfers = new[] { new FileTransferState { Id = 0, Name = "peerb.bin", Size = 2 * 1024 * 1024, Sha256 = sha,
+                    Status = "已保存", Percent = 100, LocalPath = receivedPeerB,
+                    ReceiveRetryCode = (int)ReceiveRetry.Stopped } }
+            });
+            // A: 近期大文本记录 (不满足 30 天前)
+            store.Append(new ChatRecord
+            {
+                PeerId = peerA, Packet = 6, Outgoing = false, Sender = "A", Text = "近期消息", Time = recentDate, State = "已收到"
+            });
+
+            var filter = new HistoryCleanupFilter
+            {
+                PeerId = peerA,
+                BeforeLocal = DateTime.Now.Date.AddDays(-30),
+                MinAttachmentBytes = 1L * 1024 * 1024
+            };
+            // 预览前记录文件长度验证「取消无写入」
+            long historyLenBefore = Directory.GetFiles(dataDir, "history-*.jsonl").Sum(p => new FileInfo(p).Length);
+            HistoryCleanupPreview preview = HistoryCleanupEngine.Preview(
+                store, new[] { peerA, peerB }, filter, "联系人A", r => false, (r, f) => false);
+            long historyLenAfterPreview = Directory.GetFiles(dataDir, "history-*.jsonl").Sum(p => new FileInfo(p).Length);
+
+            Check(historyLenBefore == historyLenAfterPreview, "U3: 预览产生了写入副作用");
+            // 文件登记长度不符时保护文件，聊天记录仍可单独删除。
+            Check(preview.DeletableRecords.Count == 3, "U3: 预览命中可删除记录应为 3，实际=" + preview.DeletableRecords.Count);
+            Check(preview.ProtectedBusyRecords.Count == 1, "U3: 在途记录应受保护，实际=" + preview.ProtectedBusyRecords.Count);
+            Check(preview.ProtectedOriginalFiles == 1, "U3: 发送原件应被标记受保护，实际=" + preview.ProtectedOriginalFiles);
+            Check(preview.DeletableReceivedFileCount == 1,
+                "U3: 预览命中已登记接收文件应为 1，实际=" + preview.DeletableReceivedFileCount + " | " + preview.SummaryText());
+            Check(preview.DeletableReceivedBytes == 2 * 1024 * 1024 && !preview.ReviewedReceivedPaths.ContainsKey(sibling),
+                "U3: 同批小文件进入了大文件清理预览");
+            Check(preview.ProtectedUnauthorizedFiles == 1, "U3: 长度不符/未登记文件应受保护，实际=" + preview.ProtectedUnauthorizedFiles);
+
+            // 1) 分别确认：仅清理接收文件 -> 只删 receivedLarge，原件/未授权/B/所有历史记录保留
+            ReceivedFilesDeletionResult fileRes = HistoryCleanupEngine.DeleteMatchedReceivedFiles(store, preview, (r, f) => false);
+            Check(fileRes.DeletedCount == 1, "U3: 实际删除接收文件数应为 1，实际=" + fileRes.DeletedCount);
+            Check(!File.Exists(receivedLarge), "U3: 命中接收文件未被删除");
+            Check(File.Exists(originalFile), "U3: 同名发送原件被误删！");
+            var kept = new LocalStore(dataDir).IncomingAttachments(peerA, 1).Single();
+            Check(File.ReadAllBytes(sibling).SequenceEqual(siblingBytes) && kept.GetLocalFiles().Single() == sibling &&
+                kept.Transfers.Single(file => file.Id == 1).Status == "已保存", "U3: 同批小文件或保存状态丢失");
+            Check(File.Exists(receivedSmall), "U3: 小文件被误删");
+            Check(File.Exists(receivedPeerB), "U3: 其他联系人 B 文件被误删");
+            Check(File.Exists(unauthorizedFile), "U3: 未登记/不匹配文件被误删");
+            Check(store.ReadPeerHistory(peerA).Count == 6, "U3: 清理接收文件不应删除聊天记录");
+
+            // 2) 分别确认：删除聊天记录 -> 只删命中的 3 条，保护在途 #4、小文件 #3、近期 #6、以及联系人 B
+            int deletedRecords = HistoryCleanupEngine.DeleteMatchedRecords(store, preview, r => false);
+            Check(deletedRecords == 3, "U3: 实际删除记录数应为 3，实际=" + deletedRecords);
+            var remainingA = store.ReadPeerHistory(peerA);
+            Check(remainingA.Count == 3 && remainingA.Any(r => r.Packet == 4) &&
+                remainingA.Any(r => r.Packet == 3) && remainingA.Any(r => r.Packet == 6),
+                "U3: 在途、小文件或近期记录未正确保留");
+            Check(store.ReadPeerHistory(peerB).Count == 1, "U3: 联系人 B 记录受影响");
+            Check(File.Exists(originalFile), "U3: 删除记录后发送原件被误删");
+
+            // 3) 审查补强：预览后文本变为 AwaitingAck 不应删除；预览后文件身份变化保留新文件
+            string replacedFile = Path.Combine(recvDir, "changed-after-preview.bin");
+            File.WriteAllBytes(replacedFile, new byte[2 * 1024 * 1024]);
+            store.Append(new ChatRecord
+            {
+                PeerId = peerA, Packet = 7, Outgoing = false, Sender = "A", Text = "[文件] changed-after-preview.bin",
+                Time = oldDate, HasAttachments = true, LocalFiles = new[] { replacedFile },
+                Transfers = new[] { new FileTransferState { Id = 0, Name = "changed-after-preview.bin",
+                    Size = 2 * 1024 * 1024, Sha256 = sha,
+                    Status = "已保存", Percent = 100, LocalPath = replacedFile,
+                    ReceiveRetryCode = (int)ReceiveRetry.Stopped } }
+            });
+            var lateText = new ChatRecord
+            {
+                PeerId = peerA, Packet = 8, Outgoing = true, Sender = "我", Text = "预览后重发文本",
+                Time = oldDate, State = "已送达", SendRetryCode = (int)SendRetry.Stopped
+            };
+            store.Append(lateText);
+            var recheckFilter = new HistoryCleanupFilter { PeerId = peerA, BeforeLocal = DateTime.Now.Date.AddDays(-30) };
+            HistoryCleanupPreview recheckPreview = HistoryCleanupEngine.Preview(
+                store, new[] { peerA }, recheckFilter, "联系人A", r => false, (r, f) => false);
+            Check(recheckPreview.DeletableReceivedFileCount >= 1, "U3: 预览应包含 changed-after-preview.bin");
+            Check(recheckPreview.DeletableRecords.Any(r => r.Packet == 8), "U3: 预览应包含 Packet 8");
+
+            // 预览之后：修改文件内容(身份变化) & 将 Packet 8 切为等待确认
+            byte[] newBytes = Encoding.UTF8.GetBytes("NEW-CONTENT-AFTER-PREVIEW");
+            File.WriteAllBytes(replacedFile, newBytes);
+            lateText.SetDelivery("等待确认", SendRetry.AwaitingAck);
+            store.Append(lateText);
+
+            var changedRes = HistoryCleanupEngine.DeleteMatchedReceivedFiles(store, recheckPreview, (r, f) => false);
+            Check(changedRes.FailedCount >= 1 && File.Exists(replacedFile) && File.ReadAllBytes(replacedFile).SequenceEqual(newBytes),
+                "U3: 预览后身份已变化的新文件必须被保留");
+            HistoryCleanupEngine.DeleteMatchedRecords(store, recheckPreview, r => false);
+            ChatRecord survivingLate = store.ReadPeerHistory(peerA).FirstOrDefault(r => r.Packet == 8);
+            Check(survivingLate != null && survivingLate.DeliveryPolicy == SendRetry.AwaitingAck,
+                "U3: 预览之后变为等待确认的记录不应被删除");
+            CheckClosedCleanup(root);
+            Pass("U3 Windows 同批大小筛选、清理保护和提前关窗后的会话与任务刷新");
+        }
+
+        private static void CheckClosedCleanup(string root)
+        {
+            var store = new LocalStore(NewDir(root, "closed-cleanup"));
+            var settings = new AppSettings { AutoCheckUpdates = false, CloseToTray = false, AutoReceiveFiles = false };
+            var peer = MakePeer("cleanup-close", "关窗测试", 54311);
+            string path = Path.Combine(store.Root, "saved.txt");
+            File.WriteAllBytes(path, new byte[] { 1, 2, 3 });
+            var record = new ChatRecord {
+                PeerId = peer.Id, Packet = 73, Time = DateTime.Now, Sender = peer.DisplayName, Text = "清理测试",
+                State = "已保存", LocalFiles = new[] { path }, HasAttachments = true,
+                Transfers = new[] { new FileTransferState { Id = 0, Size = 3, LocalPath = path,
+                    Name = "saved.txt", Status = "已保存", Percent = 100 } }
+            };
+            store.Append(record);
+            using (var network = new LanService(settings, FeiqLight.Tests.LoopbackPorts.Chat(), true, "cleanup"))
+            using (var main = new MainForm(network, store))
+            {
+                GetField<Dictionary<string, Peer>>(network, "peers").Add(peer.Id, peer);
+                main.Show();
+                main.OpenChat(peer);
+                main.OpenTransfers();
+                var tasks = GetField<TransferWindow>(main, "transferWindow");
+                var rows = GetField<ListBox>(tasks, "list");
+                var history = GetField<BubbleHistory>(main.ActiveChat, "history");
+                Check(WaitUntil(() => rows.Items.Count == 1 && history.Records.Length == 1), "清理前任务未显示");
+                CloseDuringCleanup(main, store, network, "ConfirmAndDeleteFilesAsync");
+                Check(!File.Exists(path), "已确认的文件清理没有完成");
+                bool fileRefreshed = history.Records.Single().Transfers[0].Status == IncomingBatchState.Deleted &&
+                    main.TransferRecords.Single().Transfers[0].Status == IncomingBatchState.Deleted;
+                CloseDuringCleanup(main, store, network, "ConfirmAndDeleteRecordsAsync");
+                Check(store.ReadPeerHistory(peer.Id).Count == 0, "已确认的记录清理没有完成");
+                bool rowsRefreshed = WaitUntil(() => history.Records.Length == 0 && rows.Items.Count == 0);
+                Console.WriteLine("关窗后文件状态刷新=" + fileRefreshed + "，消息与任务移除=" + rowsRefreshed);
+                Check(fileRefreshed && rowsRefreshed, "清理已落盘，但聊天或任务仍显示旧内容");
+                main.ExitApplication();
+            }
+        }
+
+        private static void CloseDuringCleanup(MainForm main, LocalStore store, LanService network, string method)
+        {
+            using (var dialog = new HistoryCleanupDialog(store, network, main))
+            using (var timer = new System.Windows.Forms.Timer { Interval = 30 })
+            {
+                dialog.Show(main);
+                Check(WaitUntil(() => dialog.CurrentPreview != null), "清理预览没有返回");
+                timer.Tick += delegate {
+                    var confirm = Application.OpenForms.OfType<ConfirmDialog>().FirstOrDefault();
+                    if (confirm == null) return;
+                    timer.Stop();
+                    confirm.AcceptButton.PerformClick();
+                };
+                Task operation;
+                // 保持存储锁直到窗口释放，确保后台提交一定发生在关窗之后。
+                lock (GetField<object>(store, "gate"))
+                {
+                    timer.Start();
+                    operation = (Task)typeof(HistoryCleanupDialog).GetMethod(method,
+                        BindingFlags.Instance | BindingFlags.NonPublic).Invoke(dialog, null);
+                    Check(!operation.IsCompleted && !timer.Enabled, "未进入已确认的后台清理阶段");
+                    GetField<Button>(dialog, "closeButton").PerformClick();
+                    Check(dialog.IsDisposed, "清理窗口未释放");
+                }
+                Check(WaitUntil(() => operation.IsCompleted), "关窗后清理回调未结束");
+                operation.GetAwaiter().GetResult();
+            }
+        }
+
         private delegate bool WindowVisitor(IntPtr window, IntPtr state);
 
         [DllImport("user32.dll")]

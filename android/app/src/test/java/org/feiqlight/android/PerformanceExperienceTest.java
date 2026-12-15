@@ -306,11 +306,20 @@ public class PerformanceExperienceTest {
             mRecvLarge.number = 1; mRecvLarge.outgoing = false; mRecvLarge.time = oldTime;
             mRecvLarge.text = "[文件] report.bin"; mRecvLarge.state = "已保存";
             mRecvLarge.files.add(attLarge);
+            Protocol.Attachment sibling = new Protocol.Attachment(1, "同批-small.bin", 42, 1);
+            sibling.sha256 = sha;
+            mRecvLarge.files.add(sibling);
             service.store.message(pa, mRecvLarge, false, true);
+            String siblingKey = ChatService.fileKey(peerA, 1, 1, false);
+            service.store.transfer(siblingKey, peerA, 1, 100, "已保存", false, ReceiveRetry.STOPPED);
             service.store.transfer(ChatService.fileKey(peerA, 1, 0, false), peerA, 1, 100, "已保存", false, ReceiveRetry.STOPPED);
             File receivedLarge = service.receivedFile(peerA, 1, attLarge);
             receivedLarge.getParentFile().mkdirs();
             Files.write(receivedLarge.toPath(), new byte[2 * 1024 * 1024]);
+            File smallSibling = service.receivedFile(peerA, 1, sibling);
+            byte[] siblingBytes = new byte[42];
+            java.util.Arrays.fill(siblingBytes, (byte) 42);
+            Files.write(smallSibling.toPath(), siblingBytes);
 
             // A: 旧大发送记录 (原件必须保护)
             LanNode.Message mOutgoing = new LanNode.Message();
@@ -368,6 +377,8 @@ public class PerformanceExperienceTest {
             assertEquals("在途记录 #4 应受保护", 1, preview.protectedBusyRecords);
             assertEquals("发送原件应标记受保护", 1, preview.protectedOriginalFiles);
             assertEquals("命中可清理本机接收文件应为 1 个", 1, preview.receivedTargets.size());
+            assertEquals(receivedLarge, preview.receivedTargets.get(0).local);
+            assertEquals(2 * 1024 * 1024, preview.deletableReceivedBytes);
             // 预览不产生任何写入副作用
             assertTrue(receivedLarge.exists());
             assertEquals(5, service.store.allMessagesForPeer(peerA).size());
@@ -388,6 +399,8 @@ public class PerformanceExperienceTest {
             HistoryCleanup.FilesCleanupResult fRes = HistoryCleanup.deleteMatchedReceivedFiles(service, preview);
             assertEquals(1, fRes.deleted);
             assertFalse("命中的接收文件应被清理", receivedLarge.exists());
+            assertArrayEquals(siblingBytes, Files.readAllBytes(smallSibling.toPath()));
+            assertEquals("已保存", service.store.transfer(siblingKey).state);
             assertTrue("同名发送原件必须保留", originalFile.exists());
             assertTrue("其他联系人 B 的接收文件必须保留", receivedB.exists());
             assertEquals("清理接收文件不应删除聊天记录", 5, service.store.allMessagesForPeer(peerA).size());
