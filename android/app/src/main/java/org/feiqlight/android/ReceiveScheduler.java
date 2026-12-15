@@ -18,6 +18,7 @@ final class ReceiveScheduler {
     private final ChatService service;
     private final LinkedHashMap<String,ReceiveRequest> waiting;
     private final Map<String, PendingRejection> rejections = new HashMap<>();
+    final RejectionOutbox outbox;
 
     private static final class PendingRejection {
         final LanNode.Peer peer;
@@ -51,7 +52,8 @@ final class ReceiveScheduler {
     }
 
     ReceiveScheduler(ChatService service,LinkedHashMap<String,ReceiveRequest> waiting) {
-        this.service=service;
+        this.service = service;
+        outbox = new RejectionOutbox(service);
         this.waiting=waiting;
     }
 
@@ -536,26 +538,12 @@ final class ReceiveScheduler {
 
     private void notifyRejection(PendingRejection operation, IncomingBatchState.BatchOutcome batch) {
         if (batch == null || batch.refusedCount == 0 || service.stopped) return;
-        List<Integer> refused = new ArrayList<>();
         for (IncomingBatchState.ItemOutcome item : batch.items) {
             if ((operation.fileId == null || operation.fileId == item.id) && IncomingOfferCompletion.REFUSED.equals(item.nextState)) {
-                refused.add(item.id);
+                outbox.notifyRejection(operation.peer, operation.packet);
+                return;
             }
         }
-        if (refused.isEmpty()) return;
-        LanNode current = service.node;
-        if (current == null || service.disconnecting) {
-            service.showError("已本地拒收并清理未完成文件；连接后请重新同步拒收通知");
-            return;
-        }
-        try {
-            if (operation.fileId == null && refused.size() == batch.items.size()) current.reject(operation.peer, operation.packet);
-            else for (int id : refused) current.reject(operation.peer, operation.packet, id);
-        } catch (IOException error) {
-            service.showError("已本地拒收；通知无法排队：" + error.getMessage());
-            return;
-        }
-        if (!current.networkAvailable()) service.showError("已本地拒收，待网络恢复后自动同步给对方");
     }
     void offerCanceled(LanNode.Peer peer, long packet) { offerCanceled(peer, packet, null); }
     void offerCanceled(LanNode.Peer peer, long packet, Integer fileId) {

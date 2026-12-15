@@ -43,7 +43,7 @@ final class ChatStore extends SQLiteOpenHelper {
     }
     private static String displayBase(String name,String note) {return note==null||note.trim().isEmpty()?(name==null?"":name):note;}
     final FileTaskIndex taskIndex = new FileTaskIndex(this);
-    ChatStore(Context context) { super(context,"chat.db",null,13); }
+    ChatStore(Context context) { super(context,"chat.db",null,14); }
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE peers (id TEXT PRIMARY KEY, endpoint TEXT, login TEXT, host TEXT, name TEXT, grp TEXT, preview TEXT DEFAULT '', time INTEGER DEFAULT 0, unread INTEGER DEFAULT 0, utf8 INTEGER DEFAULT 0, note TEXT DEFAULT '', pinned INTEGER DEFAULT 0, hidden INTEGER DEFAULT 0, conversation_number INTEGER NOT NULL DEFAULT 0)");
         db.execSQL("CREATE TABLE messages (id INTEGER PRIMARY KEY, peer TEXT, packet INTEGER, outgoing INTEGER, time INTEGER, text TEXT, state TEXT, files TEXT, local_files TEXT DEFAULT '[]', UNIQUE(peer,packet,outgoing))");
@@ -59,6 +59,7 @@ final class ChatStore extends SQLiteOpenHelper {
         db.execSQL("ALTER TABLE messages ADD COLUMN text_recipient TEXT");
         FileTaskIndex.create(db);
         createSendRetry(db);
+        RejectionOutbox.create(db);
     }
     @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion) {
         if(oldVersion<2) db.execSQL("ALTER TABLE peers ADD COLUMN utf8 INTEGER DEFAULT 0");
@@ -78,6 +79,7 @@ final class ChatStore extends SQLiteOpenHelper {
             FileTaskIndex.create(db);
             createSendRetry(db);
         }
+        if (oldVersion < 14 && newVersion >= 14) RejectionOutbox.create(db);
     }
     private static void createSendRetry(SQLiteDatabase db) {
         db.execSQL("ALTER TABLE messages ADD COLUMN send_retry INTEGER NOT NULL DEFAULT 0");

@@ -692,9 +692,13 @@ public final class LanNode implements AutoCloseable {
     private void retryReleases() { releaseQueue.retryReleases(); }
     public void reject(Peer peer, long packet) throws IOException { reject(peer, packet, null); }
     public void reject(Peer peer, long packet, Integer fileId) throws IOException {
+        reject(peer, packet, fileId, null);
+    }
+    public void reject(Peer peer, long packet, Integer fileId, Runnable confirmed) throws IOException {
         if (fileId != null && fileId < 0) throw new IllegalArgumentException("附件编号无效");
         requireSecurePeer(peer);
-        queueRelease(peer, fileId == null ? Long.toString(packet) : "reject:" + packet + ":" + fileId);
+        String body = fileId == null ? Long.toString(packet) : "reject:" + packet + ":" + fileId;
+        releaseQueue.queueRelease(peer, body, confirmed);
     }
     public boolean offering(String peer, long packet, long file) { return offerStore.offering(peer, packet, file); }
     public void revokeOffers() throws IOException { offerStore.revokeOffers(); }

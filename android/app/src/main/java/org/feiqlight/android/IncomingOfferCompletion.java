@@ -157,6 +157,9 @@ final class IncomingOfferCompletion {
         try {
             if (cancellationKey != null) service.store.incomingCancellation(cancellationKey);
             for (Runnable write : writes) write.run();
+            if (REFUSED.equals(state) && batch != null) {
+                RejectionOutbox.record(db, peer, packet, fileId, batch, service.activeReceives.keySet());
+            }
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
         if (message != null) after.add(service::publish);

@@ -17,6 +17,7 @@ final class LanReleaseQueue {
     static final class PendingRelease {
         String key, deviceId, fingerprint, body;
         Peer peerHint;
+        Runnable confirmed;
         long createdAt, lastAttempt;
         int attempts;
         boolean done;
@@ -49,12 +50,20 @@ final class LanReleaseQueue {
     }
 
     void queueRelease(Peer peer,String body) {
+        queueRelease(peer, body, null);
+    }
+
+    void queueRelease(Peer peer, String body, Runnable confirmed) {
         PendingRelease item;Peer target;
         synchronized(node.gate) {
             if(node.closed||node.security==null||!node.security.isTrusted(peer.deviceId,peer.fingerprint))return;
             removeReleases(value->System.nanoTime()-value.createdAt>=TimeUnit.MINUTES.toNanos(10));
             String key=peer.deviceId+":"+peer.fingerprint+":"+body;
-            if(node.pendingReleases.containsKey(key))return;
+            PendingRelease pending = node.pendingReleases.get(key);
+            if (pending != null) {
+                if (confirmed != null) pending.confirmed = confirmed;
+                return;
+            }
             if(node.pendingReleases.size()>=1024) {
                 PendingRelease stored=node.pendingReleases.values().stream().filter(value->value.body.startsWith("stored:")).findFirst().orElse(null);
                 if(stored==null&&body.startsWith("stored:"))return;
@@ -62,6 +71,7 @@ final class LanReleaseQueue {
             }
             item=new PendingRelease();item.key=key;item.deviceId=peer.deviceId;item.fingerprint=peer.fingerprint;item.body=body;item.createdAt=System.nanoTime();
             if(peer.endpoint!=null)item.peerHint=new Peer(peer.endpoint,peer.login,peer.host,peer.name,peer.group);
+            item.confirmed = confirmed;
             node.pendingReleases.put(key,item);target=releaseTarget(item,true);
         }
         if(target!=null)attemptRelease(item,target);
@@ -110,7 +120,7 @@ final class LanReleaseQueue {
                 }
                 SecureIdentity.writeText(tls.getOutputStream(),"M\n"+node.port);SecureIdentity.writeFrame(tls.getOutputStream(),node.encode(Protocol.RELEASE,body,null));
                 if(!"OK".equals(SecureIdentity.readText(tls.getInputStream(),16)))throw new IOException("文件通知未送达");
-                if(item!=null)removeReleases(value->value==item);
+                if (item != null) confirm(item);
                 node.upsertPeer(remote,peer.endpoint,true);
             }
         } finally {
@@ -118,6 +128,11 @@ final class LanReleaseQueue {
             if(claimed)item.transmitting.set(false);
             if(raw!=null){LanNode.closeSocket(raw);node.releaseConnection(raw);}
         }
+    }
+
+    private void confirm(PendingRelease item) {
+        removeReleases(value -> value == item);
+        if (item.confirmed != null) item.confirmed.run();
     }
 
     void syncReleases(SSLSocket socket,String deviceId,String fingerprint)throws IOException {
@@ -131,7 +146,7 @@ final class LanReleaseQueue {
             try {
                 SecureIdentity.writeText(socket.getOutputStream(),"M");SecureIdentity.writeFrame(socket.getOutputStream(),node.encode(Protocol.RELEASE,item.body,null));
                 if(!"OK".equals(SecureIdentity.readText(socket.getInputStream(),16)))throw new IOException("文件通知同步未确认");
-                removeReleases(value->value==item);
+                confirm(item);
             } finally {item.transmitting.set(false);}
         }
     }

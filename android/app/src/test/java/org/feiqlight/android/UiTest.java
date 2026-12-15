@@ -257,7 +257,7 @@ public final class UiTest extends UiTestSupport {
         Map<String,String> names=new HashMap<>();
         try(ChatStore store=new ChatStore(context)) {
             List<ChatStore.Conversation> all = store.conversations();
-            assertEquals(13, store.getReadableDatabase().getVersion());
+            assertEquals(14, store.getReadableDatabase().getVersion());
             assertEquals(2, all.stream().map(ChatStore.Conversation::displayName).distinct().count());
             for(ChatStore.Conversation c:all) {assertTrue(c.number>0);names.put(c.peer.id(),c.displayName());assertEquals("历史 #"+c.number,store.history(c.peer.id()).get(0).text);store.peer(c.peer);}
             assertTrue(all.get(0).hidden);assertTrue(all.get(0).pinned);
@@ -680,7 +680,7 @@ public final class UiTest extends UiTestSupport {
             assertEquals("升级前消息", store.history(contact.peer.id()).get(0).text);
             assertFalse(contact.pinned);
             assertFalse(contact.hidden);
-            assertEquals(13, store.getReadableDatabase().getVersion());
+            assertEquals(14, store.getReadableDatabase().getVersion());
             store.edit(contact.peer.id(), "升级后备注", true);
             assertEquals("升级后备注", store.conversations().get(0).displayName());
         }

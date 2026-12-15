@@ -78,7 +78,7 @@ public final class SecureFeaturesTest {
                     + "VALUES('saved',1,0,1,'保留历史','已收到','')");
         }
         try (ChatStore store = new ChatStore(context)) {
-            assertEquals(13, store.getReadableDatabase().getVersion());
+            assertEquals(14, store.getReadableDatabase().getVersion());
             LanNode.Message original = store.history("saved").get(0);
             assertEquals("保留历史", original.text);
             assertNull(original.textRecipient);

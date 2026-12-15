@@ -180,7 +180,10 @@ final class GuestToolsHost {
                 service.autoRetry.stopWaitingTexts(peer.id(), "设备信任已撤销，已停止发送");
                 LanNode current = service.node;
                 String revoked = current == null ? AppIdentity.get(service).forget(peer.deviceId) : current.forgetSecurity(peer);
-                if (revoked != null) new ToolsPairings(service).forgetFingerprint(revoked);
+                if (revoked != null) {
+                    RejectionOutbox.forget(service.store, revoked);
+                    new ToolsPairings(service).forgetFingerprint(revoked);
+                }
                 service.main.post(() -> {
                     service.preparations.cancelPeer(peer.id());
                     synchronized (gateways) {
