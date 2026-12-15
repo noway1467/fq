@@ -175,10 +175,16 @@ final class TaskAdapter extends BaseAdapter {
         count.setText("传输记录刷新失败");
     }
     void requestRefresh() {
-        if(host.resumed&&!scrolling&&!refreshScheduled){
-            refreshScheduled=true;
-            clockHandler.postDelayed(deferredRefresh,200);
+        if (host.resumed && !scrolling && !refreshScheduled) {
+            refreshScheduled = true;
+            clockHandler.postDelayed(deferredRefresh, 200);
         }
+    }
+    void requestImmediateRefresh() {
+        if (!host.resumed || scrolling) return;
+        clockHandler.removeCallbacks(deferredRefresh);
+        refreshScheduled = false;
+        refresh();
     }
     void scheduleStorageRefresh() {
         clockHandler.removeCallbacks(storageRefresh);

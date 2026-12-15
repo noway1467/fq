@@ -33,6 +33,7 @@ namespace FeiqLight
             this.retryAllowed = retryAllowed ?? (() => true);
         }
         internal int ActiveCount { get { return active.Count; } }
+        internal int ScheduledCount { get { return active.Count + waiting.Count; } }
         internal bool IsActive(string key) { return active.ContainsKey(key); }
         internal static string Key(string peer, long packet, int file) { return peer + ":" + packet + ":" + file; }
         internal Task Enqueue(string key, Func<Task> run, bool manual)

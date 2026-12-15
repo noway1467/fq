@@ -59,7 +59,11 @@ namespace FeiqLight
                 if (file.Id == retryFileId) file.SavedBefore = true;
                 MarkFileDeleted(file);
             }
-            if ((record.Transfers == null || record.Transfers.Length == 0) && remaining.Length == 0)
+            if (record.Transfers != null && record.Transfers.Length > 0)
+            {
+                record.State = ChatRecord.ReceivedBatchStatus(record.Transfers);
+            }
+            else if (remaining.Length == 0)
             {
                 record.HasAttachments = true;
                 record.State = "本机文件已删除";
@@ -244,83 +248,6 @@ namespace FeiqLight
             return result;
         }
 
-        private void LoadReceivedFiles()
-        {
-            if (receivedFiles != null) return;
-            string path = Path.Combine(Root, "received-files.json");
-            var loaded = new Dictionary<string, ReceivedFileRegistration>(StringComparer.OrdinalIgnoreCase);
-            if (File.Exists(path))
-            {
-                ReceivedFileRegistration[] entries;
-                try
-                {
-                    entries = json.Deserialize<ReceivedFileRegistration[]>(
-                        File.ReadAllText(path, Encoding.UTF8));
-                }
-                catch (Exception error)
-                {
-                    if (!(error is ArgumentException || error is InvalidOperationException)) throw;
-                    throw new IOException("接收文件登记无法读取，原记录已保留，未清理文件。", error);
-                }
-                if (entries == null) throw new IOException("接收文件登记为空或损坏，未清理文件。");
-                foreach (ReceivedFileRegistration entry in entries)
-                {
-                    if (entry == null || String.IsNullOrEmpty(entry.Path) ||
-                        !Path.IsPathRooted(entry.Path) || String.IsNullOrEmpty(entry.PeerId))
-                    {
-                        throw new IOException("接收文件登记无效，原记录已保留，未清理文件。");
-                    }
-                    loaded[Path.GetFullPath(entry.Path)] = entry;
-                }
-            }
-            receivedFiles = loaded;
-        }
-
-        private void SaveReceivedFiles(Dictionary<string, ReceivedFileRegistration> next)
-        {
-            string serialized = json.Serialize(next.Values.ToArray());
-            SecureIdentity.AtomicBytes(
-                Path.Combine(Root, "received-files.json"),
-                Encoding.UTF8.GetBytes(serialized));
-            receivedFiles = next;
-        }
-
-        private void RegisterReceivedFiles(ChatRecord record)
-        {
-            if (record.Outgoing || record.Deleted || !record.HasReceivedAttachments) return;
-            string[] paths = record.GetLocalFiles()
-                .Concat((record.Transfers ?? new FileTransferState[0])
-                    .Where(f => f.Status == "已保存" && !String.IsNullOrEmpty(f.LocalPath))
-                    .Select(f => f.LocalPath))
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToArray();
-            if (paths.Length == 0) return;
-            LoadReceivedFiles();
-            Dictionary<string, ReceivedFileRegistration> next = null;
-            foreach (string path in paths)
-            {
-                if (!Path.IsPathRooted(path)) continue;
-                string fullPath = Path.GetFullPath(path);
-                if ((next ?? receivedFiles).ContainsKey(fullPath) || !File.Exists(fullPath)) continue;
-                var info = new FileInfo(fullPath);
-                FileTransferState transfer = (record.Transfers ?? new FileTransferState[0])
-                    .FirstOrDefault(f =>
-                        String.Equals(f.LocalPath, path, StringComparison.OrdinalIgnoreCase));
-                // 升级导入旧记录时，长度已不符的同名文件不能认作原接收文件。
-                if (transfer != null && transfer.Size != info.Length) continue;
-                if (next == null) next = new Dictionary<string, ReceivedFileRegistration>(receivedFiles, receivedFiles.Comparer);
-                next.Add(fullPath, new ReceivedFileRegistration
-                {
-                    Path = fullPath,
-                    PeerId = record.PeerId,
-                    Packet = record.Packet,
-                    Length = info.Length,
-                    WriteUtcTicks = info.LastWriteTimeUtc.Ticks
-                });
-            }
-            if (next != null) SaveReceivedFiles(next);
-        }
-
         private HashSet<string> CancellationSnapshot()
         {
             if (cancellationKeys == null) IncomingCancellations();
@@ -403,26 +330,6 @@ namespace FeiqLight
             }
         }
 
-        private void ValidateReceivedFile(string path)
-        {
-            LoadReceivedFiles();
-            ReceivedFileRegistration entry;
-            if (!receivedFiles.TryGetValue(path, out entry))
-            {
-                throw new IOException("未找到可靠的接收文件登记，已保留。");
-            }
-            if (ReceiveStorage.LinkedDirectory(Path.GetDirectoryName(path)) ||
-                (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
-            {
-                throw new IOException("保存路径已变为链接，已保留。");
-            }
-            var info = new FileInfo(path);
-            if (info.Length != entry.Length || info.LastWriteTimeUtc.Ticks != entry.WriteUtcTicks)
-            {
-                throw new IOException("文件在接收后已被修改或替换，已保留。");
-            }
-        }
-
         private static string RecordKey(ChatRecord record)
         {
             return record.Outgoing + ":" + record.Packet;
@@ -470,6 +377,9 @@ namespace FeiqLight
             return IndexedAttachments(peerId, packet, incomingOnly, includeUnconfirmed, false);
         }
 
+        internal const long LargeHistoryBytes = 256 * 1024;
+        internal Action<string> HistoryScanHook = null;
+
         private sealed class RecentHistory
         {
             internal long Offset;
@@ -483,6 +393,18 @@ namespace FeiqLight
             internal RecentHistory(int capacity)
             {
                 Capacity = capacity;
+            }
+
+            internal RecentHistory Clone()
+            {
+                var copy = new RecentHistory(Capacity) { Offset = Offset };
+                foreach (ChatRecord item in Rows)
+                {
+                    copy.latest.Add(RecordKey(item), copy.Rows.AddLast(item));
+                }
+                copy.olderIncoming.UnionWith(olderIncoming);
+                copy.olderOutgoing.UnionWith(olderOutgoing);
+                return copy;
             }
 
             internal void Apply(ChatRecord item)
@@ -503,53 +425,113 @@ namespace FeiqLight
                 latest.Remove(RecordKey(oldest));
                 Rows.RemoveFirst();
             }
+
+            internal void Remove(ChatRecord item)
+            {
+                string key = RecordKey(item);
+                LinkedListNode<ChatRecord> existing;
+                if (latest.TryGetValue(key, out existing))
+                {
+                    Rows.Remove(existing);
+                    latest.Remove(key);
+                }
+                (item.Outgoing ? olderOutgoing : olderIncoming).Add(item.Packet);
+            }
+        }
+
+        internal bool HasWarmHistory(string peerId, int limit)
+        {
+            lock (gate)
+            {
+                RecentHistory history;
+                var info = new FileInfo(HistoryPath(peerId));
+                return info.Exists &&
+                    largeHistories.TryGetValue(peerId, out history) &&
+                    history.Capacity >= limit &&
+                    history.Offset <= info.Length &&
+                    info.Length - history.Offset <= LargeHistoryBytes;
+            }
+        }
+
+        internal bool ShouldLoadHistoryAsync(string peerId, int limit)
+        {
+            return LargeHistory(peerId) && !HasWarmHistory(peerId, limit);
         }
 
         public List<ChatRecord> History(string peerId, int limit)
         {
+            return History(peerId, limit, CancellationToken.None);
+        }
+
+        internal List<ChatRecord> History(string peerId, int limit, CancellationToken cancel)
+        {
+            if (limit < 1 || limit > 10000) throw new ArgumentOutOfRangeException("limit");
+            FileStream stream;
+            RecentHistory history;
+            HashSet<string> deleted;
+            bool large;
+            bool fromStart = false;
+            int revision;
             lock (gate)
             {
                 RecoverReceivedDeletion(peerId);
-                if (limit < 1 || limit > 10000) throw new ArgumentOutOfRangeException("limit");
                 string path = HistoryPath(peerId);
                 if (!File.Exists(path)) return new List<ChatRecord>();
-                HashSet<string> deleted = DeletedKeys(peerId);
-                RecentHistory history;
-                using (var stream = new FileStream(
-                    path,
-                    FileMode.Open,
-                    FileAccess.Read,
-                    FileShare.ReadWrite))
-                using (var reader = new StreamReader(stream, Encoding.UTF8))
+                revision = replyRevision;
+                stream = new ArchiveStream(path);
+                large = stream.Length > LargeHistoryBytes;
+                RecentHistory cached;
+                if (large && largeHistories.TryGetValue(peerId, out cached) &&
+                    cached.Offset <= stream.Length && cached.Capacity >= limit)
                 {
-                    bool large = stream.Length > 4 * 1024 * 1024;
-                    if (!large || !largeHistories.TryGetValue(peerId, out history) ||
-                        history.Offset > stream.Length || history.Capacity < limit)
+                    history = cached.Clone();
+                    deleted = new HashSet<string>(DeletedKeys(peerId));
+                }
+                else
+                {
+                    history = new RecentHistory(large ? Math.Max(500, limit) : limit);
+                    deleted = new HashSet<string>();
+                    fromStart = true;
+                }
+            }
+            int lines = 0;
+            long scannedLength;
+            using (stream)
+            using (var reader = new StreamReader(stream, Encoding.UTF8))
+            {
+                Action<string> hook = HistoryScanHook;
+                if (hook != null) hook(peerId);
+                cancel.ThrowIfCancellationRequested();
+                var parser = new JavaScriptSerializer { MaxJsonLength = 16 * 1024 * 1024 };
+                stream.Position = history.Offset;
+                string line;
+                while ((line = reader.ReadLine()) != null)
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    lines++;
+                    ChatRecord item;
+                    try { item = parser.Deserialize<ChatRecord>(line); }
+                    catch (ArgumentException) { continue; }
+                    catch (InvalidOperationException) { continue; }
+                    if (item == null || item.PeerId != peerId || item.Text == null) continue;
+                    string key = RecordKey(item);
+                    if (item.Deleted)
                     {
-                        history = new RecentHistory(large ? Math.Max(500, limit) : limit);
+                        deleted.Add(key);
+                        history.Remove(item);
+                        continue;
                     }
-                    // 大历史首次建索引，以后只读新追加的快照。正文仅保留最近页，较早消息只保留编号。
-                    stream.Position = history.Offset;
-                    string line;
-                    int lines = 0;
-                    while ((line = reader.ReadLine()) != null)
-                    {
-                        lines++;
-                        try
-                        {
-                            ChatRecord item = json.Deserialize<ChatRecord>(line);
-                            if (item == null || item.PeerId != peerId || item.Text == null ||
-                                item.Deleted || deleted.Contains(RecordKey(item)))
-                            {
-                                continue;
-                            }
-                            history.Apply(item);
-                        }
-                        catch (ArgumentException) { }
-                        catch (InvalidOperationException) { }
-                    }
-                    history.Offset = stream.Position;
-                    ScheduleHistoryCompaction(peerId, stream.Length, lines);
+                    if (deleted.Contains(key)) continue;
+                    history.Apply(item);
+                }
+                history.Offset = stream.Position;
+                scannedLength = stream.Length;
+            }
+            lock (gate)
+            {
+                cancel.ThrowIfCancellationRequested();
+                if (replyRevision == revision)
+                {
                     if (large)
                     {
                         if (largeHistories.Count >= 4 && !largeHistories.ContainsKey(peerId))
@@ -558,9 +540,17 @@ namespace FeiqLight
                         }
                         largeHistories[peerId] = history;
                     }
+                    if (fromStart && !deletedRecords.ContainsKey(peerId))
+                    {
+                        if (deletedRecords.Count >= 32) deletedRecords.Clear();
+                        deletedRecords[peerId] = deleted;
+                    }
+                    ScheduleHistoryCompaction(peerId, scannedLength, lines);
                 }
-                var result = history.Rows
-                    .Skip(Math.Max(0, history.Rows.Count - limit))
+                HashSet<string> currentDeleted = replyRevision == revision ? deleted : DeletedKeys(peerId);
+                var visible = history.Rows.Where(item => !currentDeleted.Contains(RecordKey(item))).ToList();
+                var result = visible
+                    .Skip(Math.Max(0, visible.Count - limit))
                     .Select(item => item.Snapshot())
                     .ToList();
                 // 只恢复不属于当前进程的等待记录；仍在重试的消息不能被误判为失败。
@@ -609,7 +599,7 @@ namespace FeiqLight
         internal bool LargeHistory(string peerId)
         {
             var file = new FileInfo(HistoryPath(peerId));
-            return file.Exists && file.Length > 256 * 1024;
+            return file.Exists && file.Length > LargeHistoryBytes;
         }
 
         internal sealed class ArchivePage

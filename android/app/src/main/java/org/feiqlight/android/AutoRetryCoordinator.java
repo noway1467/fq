@@ -27,6 +27,9 @@ final class AutoRetryCoordinator {
     private boolean autoRetryEnabled;
     private boolean automaticReceiveEnabled;
     private final Semaphore filePreparation = new Semaphore(1);
+    private static final int RETRY_PAGE_SIZE = 64;
+    private final Map<String, FileTaskIndex.RetryCursor> peerReceiveCursors = new HashMap<>();
+    private final Map<String, ChatStore.OutgoingCursor> peerSendCursors = new HashMap<>();
 
     AutoRetryCoordinator(ChatService service) {
         this.service = service;
@@ -41,10 +44,12 @@ final class AutoRetryCoordinator {
         if (!enabled && autoRetryEnabled) {
             cancelDelay();
             networkRecoveryEpoch.incrementAndGet();
+            clearCursors();
             service.queue(() -> stopWaitingTexts(null, LanNode.Message.STOPPED_TEXT));
         }
         if (enabled && !autoRetryEnabled) {
             networkRecoveryEpoch.incrementAndGet();
+            clearCursors();
             service.queue(() -> service.store.stopWaitingTexts(null, LanNode.Message.STOPPED_TEXT));
         }
         boolean automatic = service.storage.automatic();
@@ -63,11 +68,21 @@ final class AutoRetryCoordinator {
     void onNetworkReset() {
         cancelDelay();
         networkRecoveryEpoch.incrementAndGet();
+        clearCursors();
         synchronized (service.autoRetriedReceives) {
             service.autoRetriedReceives.clear();
         }
         synchronized (service.autoRetriedSends) {
             service.autoRetriedSends.clear();
+        }
+    }
+
+    private void clearCursors() {
+        synchronized (peerReceiveCursors) {
+            peerReceiveCursors.clear();
+        }
+        synchronized (peerSendCursors) {
+            peerSendCursors.clear();
         }
     }
 
@@ -204,86 +219,238 @@ final class AutoRetryCoordinator {
                 return;
             }
             boolean automatic = service.storage.automatic();
-            List<ChatStore.FileTask> tasks = new ArrayList<>();
-            for (String id : peers.keySet()) tasks.addAll(reader.taskIndex.retry(id, automatic));
-            tasks.sort(Comparator.comparingLong(task -> task.message.time));
-            for (ChatStore.FileTask task : tasks) {
-                LanNode.Peer peer = peers.get(task.peer);
-                if (peer == null
-                        || task.message.outgoing
-                        || !SecureIdentity.validFingerprint(task.file.sha256)) {
-                    continue;
+            int pendingLimit = SendFiles.limit(
+                    service.getSharedPreferences("settings", ChatService.MODE_PRIVATE),
+                    "pending_file_limit",
+                    10000);
+            int concurrency = Math.max(1, service.concurrentReceiveLimit());
+            int receiveBudget = Math.max(1, Math.min(pendingLimit, Math.max(8, concurrency * 4)));
+            boolean deferred = false;
+            for (LanNode.Peer peer : peers.values()) {
+                if (!scanValid(connection, current, transport, recovery) || !peer.online) break;
+                if (receiveBudget <= 0) {
+                    deferred = true;
+                    break;
                 }
-                ReceiveRetry policy = task.retryPolicy();
                 String token = recovery + ":" + generations.getOrDefault(peer.id(), 0L);
-                String key = ChatService.fileKey(task.peer, task.message.number, task.file.id, false);
-                if (!autoRetryReady(service.autoRetriedReceives, key, token)) continue;
-                File target = service.receivedFile(peer, task.message.number, task.file);
-                if (service.storage.exists(target) || service.storage.saved(target) != null) continue;
-                service.main.post(() -> enqueueAutoReceive(
-                        connection, current, transport, recovery, peer, task, policy, key, token, target));
+                receiveBudget = scanReceivePages(
+                        reader, connection, current, transport, recovery, peer, automatic, token, receiveBudget);
+                if (receiveBudget <= 0) deferred = true;
             }
             for (LanNode.Peer peer : peers.values()) {
+                if (!scanValid(connection, current, transport, recovery) || !peer.online) break;
+                if (current.pendingMessageCount() + service.retrying.size() >= 64) {
+                    deferred = true;
+                    break;
+                }
                 String token = recovery + ":" + generations.getOrDefault(peer.id(), 0L);
-                java.util.function.Predicate<LanNode.Message> eligible = candidate -> {
-                    String key = peer.id() + "/" + candidate.number;
-                    return !service.retrying.contains(key) && autoRetryReady(service.autoRetriedSends, key, token);
-                };
-                List<LanNode.Message> candidates = new ArrayList<>();
-                if (!current.hasPendingText(peer.id())) candidates.addAll(reader.unconfirmedOutgoingMessages(peer.id(), 1,
-                        message -> message.files.isEmpty() && (message.textRecipient == null ||
-                                message.textRecipient.equals(peer.deviceId + "/" + peer.fingerprint)) && eligible.test(message), true));
-                if (filePreparation.availablePermits() > 0) candidates.addAll(reader.unconfirmedOutgoingMessages(peer.id(), 1,
-                        message -> !message.files.isEmpty() && eligible.test(message), true));
-                for (LanNode.Message message : candidates) {
-                    if (!service.currentConnection(connection)
-                            || service.node != current
-                            || transport != current.transportEpoch()
-                            || recovery != networkRecoveryEpoch.get()
-                            || !service.storage.autoRetry()
-                            || !peer.online) {
-                        break;
-                    }
-                    if (current.pendingMessageCount() + service.retrying.size() >= 64) {
-                        retryAfterTask();
-                        break;
-                    }
-                    service.queue(() -> {
-                        if (!service.currentConnection(connection)
-                                || service.node != current
-                                || transport != current.transportEpoch()
-                                || recovery != networkRecoveryEpoch.get()
-                                || !service.storage.autoRetry()
-                                || !peer.online) {
-                            return;
-                        }
-                        if (current.pendingMessageCount() + service.retrying.size() >= 64) {
-                            retryAfterTask();
-                            return;
-                        }
-                        LanNode.Message latest = service.store.findMessage(peer.id(), message.number, true);
-                        String sendKey = peer.id() + "/" + (latest == null ? message.number : latest.number);
-                        if (latest == null
-                                || !Objects.equals(latest.state, message.state) || SendRetry.of(latest) != SendRetry.of(message)
-                                || (!latest.files.isEmpty() && filePreparation.availablePermits() == 0)
-                                || (latest.files.isEmpty() && current.hasPendingText(peer.id()))
-                                || !markAutoRetry(service.autoRetriedSends, sendKey, token)) {
-                            return;
-                        }
-                        BooleanSupplier valid = () -> service.currentConnection(connection)
-                                && peer.online
-                                && recovery == networkRecoveryEpoch.get()
-                                && service.storage.autoRetry();
-                        submitRetry(peer, latest, current, transport, true, valid, null);
-                    });
+                if (scanSendPages(reader, connection, current, transport, recovery, peer, token)) {
+                    deferred = true;
                 }
             }
+            if (deferred) retryAfterTask();
         } catch (RuntimeException error) {
             if (!service.stopped) service.fail(error);
         } finally {
             autoRetryQueued.set(false);
             if (autoRetryAgain.getAndSet(false)) retryAfterTask();
         }
+    }
+
+    private boolean scanValid(long connection, LanNode current, int transport, long recovery) {
+        return service.currentConnection(connection)
+                && service.node == current
+                && transport == current.transportEpoch()
+                && recovery == networkRecoveryEpoch.get()
+                && service.storage.autoRetry();
+    }
+
+    private int scanReceivePages(
+            ChatStore reader,
+            long connection,
+            LanNode current,
+            int transport,
+            long recovery,
+            LanNode.Peer peer,
+            boolean automatic,
+            String token,
+            int budget) {
+        FileTaskIndex.RetryCursor startCursor;
+        synchronized (peerReceiveCursors) {
+            startCursor = peerReceiveCursors.get(peer.id());
+        }
+        FileTaskIndex.RetryCursor cursor = startCursor;
+        boolean wrapped = cursor == null;
+        while (budget > 0 && scanValid(connection, current, transport, recovery) && peer.online) {
+            List<ChatStore.FileTask> page = reader.taskIndex.retryPage(peer.id(), automatic, cursor, RETRY_PAGE_SIZE);
+            if (page.isEmpty()) {
+                if (!wrapped) {
+                    cursor = null;
+                    wrapped = true;
+                    synchronized (peerReceiveCursors) { peerReceiveCursors.remove(peer.id()); }
+                    continue;
+                }
+                synchronized (peerReceiveCursors) { peerReceiveCursors.remove(peer.id()); }
+                break;
+            }
+            boolean hitStart = false;
+            boolean exhaustedBudget = false;
+            for (ChatStore.FileTask task : page) {
+                if (!scanValid(connection, current, transport, recovery) || !peer.online) break;
+                if (wrapped && startCursor != null && startCursor.compareTo(task) < 0) {
+                    hitStart = true;
+                    break;
+                }
+                cursor = new FileTaskIndex.RetryCursor(task.message.time, task.messageId, task.ordinal);
+                if (task.message.outgoing || !SecureIdentity.validFingerprint(task.file.sha256)) continue;
+                String key = ChatService.fileKey(task.peer, task.message.number, task.file.id, false);
+                if (service.activeReceives.containsKey(key)) continue;
+                if (!autoRetryReady(service.autoRetriedReceives, key, token)) continue;
+                File target = service.receivedFile(peer, task.message.number, task.file);
+                if (service.storage.exists(target) || service.storage.saved(target) != null) continue;
+                ReceiveRetry policy = task.retryPolicy();
+                service.main.post(() -> enqueueAutoReceive(
+                        connection, current, transport, recovery, peer, task, policy, key, token, target));
+                budget--;
+                if (budget <= 0) {
+                    exhaustedBudget = true;
+                    break;
+                }
+            }
+            if (exhaustedBudget) {
+                synchronized (peerReceiveCursors) { peerReceiveCursors.put(peer.id(), cursor); }
+                break;
+            }
+            if (hitStart) {
+                synchronized (peerReceiveCursors) { peerReceiveCursors.remove(peer.id()); }
+                break;
+            }
+            if (page.size() >= RETRY_PAGE_SIZE) {
+                synchronized (peerReceiveCursors) { peerReceiveCursors.put(peer.id(), cursor); }
+                continue;
+            }
+            if (!wrapped) {
+                cursor = null;
+                wrapped = true;
+                synchronized (peerReceiveCursors) { peerReceiveCursors.remove(peer.id()); }
+                continue;
+            }
+            synchronized (peerReceiveCursors) { peerReceiveCursors.remove(peer.id()); }
+            break;
+        }
+        return budget;
+    }
+
+    private boolean scanSendPages(
+            ChatStore reader,
+            long connection,
+            LanNode current,
+            int transport,
+            long recovery,
+            LanNode.Peer peer,
+            String token) {
+        boolean needText = !current.hasPendingText(peer.id());
+        boolean needFile = filePreparation.availablePermits() > 0;
+        if (!needText && !needFile) return false;
+        ChatStore.OutgoingCursor startCursor;
+        synchronized (peerSendCursors) {
+            startCursor = peerSendCursors.get(peer.id());
+        }
+        ChatStore.OutgoingCursor cursor = startCursor;
+        boolean wrapped = cursor == null;
+        List<LanNode.Message> selected = new ArrayList<>(2);
+        boolean deferred = false;
+        while ((needText || needFile) && scanValid(connection, current, transport, recovery) && peer.online) {
+            List<ChatStore.OutgoingCandidate> page =
+                    reader.unconfirmedOutgoingPage(peer.id(), cursor, RETRY_PAGE_SIZE, true);
+            if (page.isEmpty()) {
+                if (!wrapped) {
+                    cursor = null;
+                    wrapped = true;
+                    synchronized (peerSendCursors) { peerSendCursors.remove(peer.id()); }
+                    continue;
+                }
+                synchronized (peerSendCursors) { peerSendCursors.remove(peer.id()); }
+                break;
+            }
+            boolean hitStart = false;
+            for (ChatStore.OutgoingCandidate candidate : page) {
+                if (wrapped && startCursor != null
+                        && startCursor.compareTo(candidate.message.time, candidate.rowId) < 0) {
+                    hitStart = true;
+                    break;
+                }
+                cursor = new ChatStore.OutgoingCursor(candidate.message.time, candidate.rowId);
+                LanNode.Message message = candidate.message;
+                String key = peer.id() + "/" + message.number;
+                if (service.retrying.contains(key) || !autoRetryReady(service.autoRetriedSends, key, token)) continue;
+                if (message.files.isEmpty()) {
+                    if (!needText) continue;
+                    if (message.textRecipient != null
+                            && !message.textRecipient.equals(peer.deviceId + "/" + peer.fingerprint)) {
+                        continue;
+                    }
+                    selected.add(message);
+                    needText = false;
+                } else {
+                    if (!needFile) continue;
+                    selected.add(message);
+                    needFile = false;
+                }
+                if (!needText && !needFile) break;
+            }
+            if (!needText && !needFile) {
+                synchronized (peerSendCursors) { peerSendCursors.put(peer.id(), cursor); }
+                deferred = true;
+                break;
+            }
+            if (hitStart) {
+                synchronized (peerSendCursors) { peerSendCursors.remove(peer.id()); }
+                break;
+            }
+            if (page.size() >= RETRY_PAGE_SIZE) {
+                synchronized (peerSendCursors) { peerSendCursors.put(peer.id(), cursor); }
+                continue;
+            }
+            if (!wrapped) {
+                cursor = null;
+                wrapped = true;
+                synchronized (peerSendCursors) { peerSendCursors.remove(peer.id()); }
+                continue;
+            }
+            synchronized (peerSendCursors) { peerSendCursors.remove(peer.id()); }
+            break;
+        }
+        for (LanNode.Message message : selected) {
+            if (!scanValid(connection, current, transport, recovery) || !peer.online) break;
+            if (current.pendingMessageCount() + service.retrying.size() >= 64) {
+                deferred = true;
+                break;
+            }
+            service.queue(() -> {
+                if (!scanValid(connection, current, transport, recovery) || !peer.online) return;
+                if (current.pendingMessageCount() + service.retrying.size() >= 64) {
+                    retryAfterTask();
+                    return;
+                }
+                LanNode.Message latest = service.store.findMessage(peer.id(), message.number, true);
+                String sendKey = peer.id() + "/" + (latest == null ? message.number : latest.number);
+                if (latest == null
+                        || !Objects.equals(latest.state, message.state)
+                        || SendRetry.of(latest) != SendRetry.of(message)
+                        || (!latest.files.isEmpty() && filePreparation.availablePermits() == 0)
+                        || (latest.files.isEmpty() && current.hasPendingText(peer.id()))
+                        || !markAutoRetry(service.autoRetriedSends, sendKey, token)) {
+                    return;
+                }
+                BooleanSupplier valid = () -> service.currentConnection(connection)
+                        && peer.online
+                        && recovery == networkRecoveryEpoch.get()
+                        && service.storage.autoRetry();
+                submitRetry(peer, latest, current, transport, true, valid, null);
+            });
+        }
+        return deferred;
     }
 
     private void enqueueAutoReceive(

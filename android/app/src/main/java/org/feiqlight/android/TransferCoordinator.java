@@ -22,12 +22,14 @@ import org.feiqlight.android.core.*;
 /** 负责消息入站、文本发送、传输任务调度、进度推送、流拷贝与历史查询。 */
 final class TransferCoordinator {
     private final ChatService service;
+    private final HistoryQueryCoordinator historyQueries;
     final ResumeProgress resumed = new ResumeProgress();
     final TextOutbox textOutbox;
     private final Map<String, AtomicReference<Runnable>> outgoingSamples = new HashMap<>();
 
     TransferCoordinator(ChatService service) {
         this.service = service;
+        this.historyQueries = new HistoryQueryCoordinator(service);
         textOutbox = new TextOutbox(service);
     }
 
@@ -77,6 +79,12 @@ final class TransferCoordinator {
         ProgressWrite(ChatService.FileProgress sample) { latest = sample; }
     }
     private final Map<String, ProgressWrite> progressWrites = new HashMap<>();
+    private final java.util.concurrent.atomic.AtomicBoolean terminalProgressPending =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    boolean consumeTerminalProgress() {
+        return terminalProgressPending.getAndSet(false);
+    }
 
     ChatService.FileProgress fileProgress(
             String peer, long packet, long file, boolean outgoing,
@@ -112,6 +120,17 @@ final class TransferCoordinator {
             return next;
         }
         service.replayProgress.remove(key);
+        boolean terminal = TransferFailureFeedback.isTerminalProgressState(state);
+        if (!terminal && previous != null
+                && previous.task == task
+                && previous.percent == next.percent
+                && previous.state.equals(state)
+                && previous.retryPolicy == policy
+                && !previous.waitingForData
+                && TransferFailureFeedback.sameDisplayedRate(previous.bytesPerSecond, next.bytesPerSecond)) {
+            if (pending == null) watchRate(service.fileProgress, key, previous);
+            return previous;
+        }
         if (previous != null && previous.state.equals(state) && previous.retryPolicy == policy
                 && previous.percent / 10 == next.percent / 10) {
             if (pending == null) publishProgress(key, next);
@@ -167,7 +186,9 @@ final class TransferCoordinator {
             watchRate(service.fileProgress, key, progress);
         }
         while (service.fileProgress.size() > 2000) service.fileProgress.remove(service.fileProgress.keySet().iterator().next());
-        notifyProgress();
+        boolean immediate = progress == null || TransferFailureFeedback.isTerminalProgressState(progress.state);
+        if (immediate) terminalProgressPending.set(true);
+        notifyProgress(immediate);
         if (progress != null && "排队中".equals(progress.state)) service.drainReceives();
     }
 
@@ -177,12 +198,22 @@ final class TransferCoordinator {
             if (service.stopped || samples.get(key) != sample) return;
             sample.bytesPerSecond = 0;
             sample.waitingForData = true;
-            notifyProgress();
+            notifyProgress(false);
         }, 3000);
     }
 
     private void notifyProgress() {
-        // 限频而非反复延后：连续的大文件进度也必须在传输途中画出来。
+        notifyProgress(false);
+    }
+
+    private void notifyProgress(boolean immediate) {
+        // 终态立即刷新；连续大文件进度按 60ms 限频，避免刷屏同时保持可见进度流畅。
+        if (immediate) {
+            service.main.removeCallbacks(service.notifyTransfers);
+            service.transferNotificationQueued = true;
+            service.main.post(service.notifyTransfers);
+            return;
+        }
         if (!service.transferNotificationQueued) {
             service.transferNotificationQueued = true;
             service.main.postDelayed(service.notifyTransfers, 60);
@@ -265,6 +296,14 @@ final class TransferCoordinator {
         });
     }
 
+    boolean commitOutgoing(LanNode.Peer peer, LanNode.Message message, long epoch) throws IOException {
+        if (!service.currentConnection(epoch)) throw new IOException("连接已断开");
+        if (!service.store.message(peer, message, false, peer.id().equals(service.activePeer)))
+            throw new IOException("消息编号已使用");
+        service.queue(() -> afterMessageStored(peer, message, false, epoch, true));
+        return true;
+    }
+
     void incoming(LanNode.Peer peer, LanNode.Message message, boolean update, long epoch) {
         Supplier<Boolean> persist = () -> persistMessage(peer, message, update);
         Consumer<Boolean> publish = inserted -> afterMessageStored(peer, message, update, epoch, inserted);
@@ -299,7 +338,7 @@ final class TransferCoordinator {
             service.publish();
         }
         if (update && message.outgoing) {
-            if (SendRetry.of(message) == SendRetry.STOPPED) {
+            if (SendRetry.of(message) == SendRetry.STOPPED || SendRetry.of(message) == SendRetry.MANUAL) {
                 synchronized (service.autoRetriedSends) {
                     service.autoRetriedSends.remove(peer.id() + "/" + message.number);
                 }
@@ -699,97 +738,28 @@ final class TransferCoordinator {
         }
     }
 
-    private Map<String, ChatService.FileProgress> progressSnapshot() {
-        Map<String, ChatService.FileProgress> snapshot = new HashMap<>(service.fileProgress);
-        snapshot.putAll(service.replayProgress);
-        return snapshot;
-    }
-
     void chatPage(
             String peer, LanNode.Message anchor, BooleanSupplier current,
             Consumer<ChatService.ChatPage> result, Consumer<String> error) {
-        Map<String, ChatService.FileProgress> before = progressSnapshot();
-        service.queue(() -> {
-            if (!current.getAsBoolean()) return;
-            try {
-                List<LanNode.Message> rows = anchor == null
-                        ? service.store.history(peer)
-                        : service.store.historyAround(peer, anchor);
-                ChatService.ChatPage page = service.resolveChatPage(peer, rows, before, current);
-                service.main.post(() -> {
-                    if (!service.stopped && current.getAsBoolean()) result.accept(page);
-                });
-            } catch (RuntimeException failure) {
-                service.main.post(() -> {
-                    if (!service.stopped && current.getAsBoolean()) {
-                        error.accept("读取聊天记录失败：" + failure.getMessage());
-                    }
-                });
-            }
-        });
+        historyQueries.chatPage(peer, anchor, current, result, error);
     }
 
     void searchHistory(
             String peer, String query, int number, ChatStore.HistoryIndex index,
             BooleanSupplier current, Consumer<ChatStore.HistoryPage> result,
             Consumer<String> error, int category) {
-        if (service.stopped) return;
-        service.archive.execute(() -> {
-            if (!current.getAsBoolean() || service.stopped) return;
-            try (ChatStore reader = new ChatStore(service)) {
-                ChatStore.HistoryPage page = reader.search(
-                        peer, query, number, index, () -> !service.stopped && current.getAsBoolean(), category);
-                service.main.post(() -> {
-                    if (!service.stopped && current.getAsBoolean()) result.accept(page);
-                });
-            } catch (RuntimeException failure) {
-                service.main.post(() -> {
-                    if (!service.stopped && current.getAsBoolean()) {
-                        error.accept("读取聊天记录失败：" + failure.getMessage());
-                    }
-                });
-            }
-        });
+        historyQueries.searchHistory(peer, query, number, index, current, result, error, category);
     }
 
     void browseHistory(
             String peer, int category, int page, BooleanSupplier current,
             Consumer<ChatService.BrowsePage> ready, Consumer<String> error, String query) {
-        Map<String, ChatService.FileProgress> progress = progressSnapshot();
-        service.archive.execute(() -> {
-            try (ChatStore reader = new ChatStore(service)) {
-                ChatStore.HistoryPage found = reader.search(peer, query, page, null, current, category);
-                ChatService.ChatPage snapshot = service.chatPages.resolve(
-                        reader, service.storage, peer, found.rows, progress, current);
-                service.main.post(() -> {
-                    if (!service.stopped && current.getAsBoolean()) {
-                        ready.accept(new ChatService.BrowsePage(found, snapshot));
-                    }
-                });
-            } catch (RuntimeException failure) {
-                service.main.post(() -> {
-                    if (current.getAsBoolean()) error.accept("读取分类失败：" + failure.getMessage());
-                });
-            }
-        });
+        historyQueries.browseHistory(peer, category, page, current, ready, error, query);
     }
 
     void searchGlobal(
             String query, BooleanSupplier current,
             Consumer<List<ChatStore.GlobalMatch>> ready, Consumer<String> error) {
-        if (service.stopped) return;
-        service.archive.execute(() -> {
-            try (ChatStore reader = new ChatStore(service)) {
-                if (service.stopped || !current.getAsBoolean()) return;
-                List<ChatStore.GlobalMatch> rows = reader.searchGlobal(query, current);
-                service.main.post(() -> {
-                    if (!service.stopped && current.getAsBoolean()) ready.accept(rows);
-                });
-            } catch (RuntimeException failure) {
-                service.main.post(() -> {
-                    if (current.getAsBoolean()) error.accept("搜索失败：" + failure.getMessage());
-                });
-            }
-        });
+        historyQueries.searchGlobal(query, current, ready, error);
     }
 }

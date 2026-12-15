@@ -10,5 +10,5 @@ final class ChatRow {
     LinearLayout row,bubble;
     View portrait;
     int previews;
-    final List<Runnable> progress=new ArrayList<>();
+    final List<ChatCardUi.ProgressBinding> progress = new ArrayList<>();
 }

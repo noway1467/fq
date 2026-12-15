@@ -30,6 +30,34 @@ namespace FeiqLight
             string status = EffectiveStatus(record, file);
             return status == "本机文件已删除" || status == "文件已删除或不可用" ? 0 : file.DisplayPercent;
         }
+        internal string BatchSummary(ChatRecord record)
+        {
+            int received = 0, kept = 0, refused = 0, canceled = 0;
+            double total = 0, done = 0;
+            foreach (var file in record.Transfers)
+            {
+                string status = EffectiveStatus(record, file);
+                bool complete = record.Outgoing ? status == "对方已校验保存" : IncomingBatchState.WasStored(status);
+                if (complete)
+                {
+                    received++;
+                    if (status != IncomingBatchState.Deleted) kept++;
+                }
+                else if (status == IncomingBatchState.Refused || status == "对方已拒绝") refused++;
+                else if (status == IncomingBatchState.Canceled || status == "已取消发送") canceled++;
+                double size = Math.Max(1, file.Size);
+                total += size;
+                done += size * (complete ? 100 : file.DisplayPercent) / 100.0;
+            }
+            int count = record.Transfers.Length;
+            string label = (record.Outgoing ? "对方已保存 " : "已接收 ") + received + " / " + count;
+            if (received + refused + canceled < count)
+                label = "总进度 " + (int)(done * 100 / total) + "% · " + label;
+            if (kept < received) label += " · 本机保留 " + kept;
+            if (refused > 0) label += " · 拒绝 " + refused;
+            if (canceled > 0) label += " · 取消 " + canceled;
+            return label;
+        }
         private bool HasAvailableLocalFile(ChatRecord record, FileTransferState file)
         {
             return !String.IsNullOrEmpty(file.LocalPath) && !IsMissing(file.LocalPath);

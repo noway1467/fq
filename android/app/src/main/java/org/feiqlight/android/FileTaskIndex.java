@@ -86,20 +86,45 @@ final class FileTaskIndex {
         return result;
     }
 
+    static final class RetryCursor {
+        final long time;
+        final long messageId;
+        final int ordinal;
+
+        RetryCursor(long time, long messageId, int ordinal) {
+            this.time = time;
+            this.messageId = messageId;
+            this.ordinal = ordinal;
+        }
+
+        int compareTo(ChatStore.FileTask task) {
+            int cmp = Long.compare(time, task.message.time);
+            if (cmp != 0) return cmp;
+            cmp = Long.compare(messageId, task.messageId);
+            if (cmp != 0) return cmp;
+            return Integer.compare(ordinal, task.ordinal);
+        }
+    }
+
     List<ChatStore.FileTask> page(String peer, TaskPageQuery.Key after, int limit) {
-        return read(peer, null, after, limit, "", Collections.emptyList());
+        return read(peer, null, after, null, limit, "", Collections.emptyList());
     }
 
     List<ChatStore.FileTask> searchPage(String peer, TaskPageQuery.Key after, int limit, String word, List<String> matchingPeers) {
-        return read(peer, null, after, limit, word, matchingPeers);
+        return read(peer, null, after, null, limit, word, matchingPeers);
     }
 
     List<ChatStore.FileTask> retry(String peer, boolean automatic) {
-        return read(peer, automatic, null, -1, "", Collections.emptyList());
+        return read(peer, automatic, null, null, -1, "", Collections.emptyList());
     }
 
-    private List<ChatStore.FileTask> read(String peer, Boolean retry, TaskPageQuery.Key after, int limit,
-            String word, List<String> matchingPeers) {
+    List<ChatStore.FileTask> retryPage(String peer, boolean automatic, RetryCursor after, int limit) {
+        if (limit < 1) throw new IllegalArgumentException("limit");
+        return read(peer, automatic, null, after, limit, "", Collections.emptyList());
+    }
+
+    private List<ChatStore.FileTask> read(String peer, Boolean retry, TaskPageQuery.Key after,
+            RetryCursor retryAfter, int limit, String word, List<String> matchingPeers) {
         List<String> args = new ArrayList<>();
         String sql = "SELECT message_id,file_id,task,seq FROM attachment_tasks WHERE 1=1";
         if (peer != null) { sql += " AND peer=?"; args.add(peer); }
@@ -122,6 +147,12 @@ final class FileTaskIndex {
             sql += " AND retry_code IN (?,?,?" + (retry ? ",?" : "") + ") AND task LIKE '%/false'";
             args.add("-1"); args.add(Integer.toString(ReceiveRetry.INTERRUPTED.code)); args.add(Integer.toString(ReceiveRetry.ACTIVE.code));
             if (retry) args.add(Integer.toString(ReceiveRetry.INVITATION.code));
+            if (retryAfter != null) {
+                sql += " AND (time>? OR (time=? AND (message_id>? OR (message_id=? AND seq>?))))";
+                String t = Long.toString(retryAfter.time);
+                String mid = Long.toString(retryAfter.messageId);
+                Collections.addAll(args, t, t, mid, mid, Integer.toString(retryAfter.ordinal));
+            }
         }
         sql += retry == null ? " ORDER BY time DESC,packet DESC,peer,message_id DESC,seq" : " ORDER BY time,message_id,seq";
         if (limit >= 0) { sql += " LIMIT ?"; args.add(Integer.toString(limit)); }

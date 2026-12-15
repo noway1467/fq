@@ -105,7 +105,8 @@ public final class MainActivity extends Activity implements ChatService.Observer
     Dialog systemSharePicker, updateDialog;
     private final SecureIdentity.Confirmation securityPrompt = this::confirmSecurity;
     final Set<Long> displayedOutgoing = new HashSet<>();
-    final List<Runnable> fileProgressViews = new ArrayList<>();
+    final List<ChatCardUi.ProgressBinding> fileProgressViews = new ArrayList<>();
+    int progressCardUpdates;
     final Map<String, Uri> chatFiles = new HashMap<>();
     final Set<String> unavailableChatFiles = new HashSet<>();
     final Map<String, int[]> chatMedia = new HashMap<>();
@@ -175,7 +176,9 @@ public final class MainActivity extends Activity implements ChatService.Observer
                 || this.scroll instanceof ChatScroll && ((ChatScroll) this.scroll).moving()) {
             return;
         }
-        for (Runnable update : new ArrayList<>(fileProgressViews)) update.run();
+        for (ChatCardUi.ProgressBinding binding : new ArrayList<>(fileProgressViews)) {
+            if (cardUi.isVisibleInChat(binding.view)) binding.refresh.run();
+        }
     };
 
     private final ServiceConnection connection = new ServiceConnection() {
@@ -586,14 +589,22 @@ public final class MainActivity extends Activity implements ChatService.Observer
     private void renderChatHeaderAndLoad() { pageLoader.load(); }
 
     @Override public void transfersChanged() {
+        boolean immediate = service != null && service.transfers.consumeTerminalProgress();
         if (taskAdapter != null && tasksDialog != null && tasksDialog.isShowing()) {
-            taskAdapter.requestRefresh();
+            if (immediate) taskAdapter.requestImmediateRefresh();
+            else taskAdapter.requestRefresh();
             return;
         }
         if (historyDialog != null && historyDialog.isShowing()) return;
-        // 进度只更新当前卡片，不重新查询历史/创建全部气泡，也不改变用户的阅读位置。
+        // 进度只更新可见卡片，不重新查询历史/创建全部气泡，也不改变用户的阅读位置。
         if (!visible || service == null || !selected.equals(progressPeer)) return;
         if (scroll instanceof ChatScroll && ((ChatScroll) scroll).moving()) return;
+        if (immediate) {
+            chatUpdates.removeCallbacks(refreshChatProgress);
+            chatProgressPending = false;
+            refreshChatProgress.run();
+            return;
+        }
         if (!chatProgressPending) {
             chatProgressPending = true;
             chatUpdates.postDelayed(refreshChatProgress, 120);

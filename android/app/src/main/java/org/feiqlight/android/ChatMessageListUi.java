@@ -627,6 +627,11 @@ final class ChatMessageListUi {
                 LinearLayout.LayoutParams detail = new LinearLayout.LayoutParams(-1, -2);
                 detail.topMargin = a.dp(4);
                 card.addView(status, detail);
+                Button resume = a.button("继续剩余", false);
+                resume.setTag("preparation-resume");
+                LinearLayout.LayoutParams resumeParams = new LinearLayout.LayoutParams(-2, -2);
+                resumeParams.gravity = Gravity.END;
+                card.addView(resume, resumeParams);
                 Button cancel = a.button("取消发送", false);
                 cancel.setTag("preparation-cancel");
                 cancel.setMinWidth(0);
@@ -644,6 +649,11 @@ final class ChatMessageListUi {
             card.getLayoutParams().width = maxWidth;
             ((TextView) card.findViewWithTag("preparation-name")).setText(item.title);
             ((TextView) card.findViewWithTag("preparation-status")).setText(item.state);
+            View resume = card.findViewWithTag("preparation-resume");
+            resume.setVisibility(item.awaitingContinue ? View.VISIBLE : View.GONE);
+            resume.setOnClickListener(view -> {
+                if (a.service != null) a.service.preparations.continueRemaining(item);
+            });
             card.findViewWithTag("preparation-cancel").setOnClickListener(view -> {
                 if (a.service != null) a.service.cancelPreparation(item.id);
             });

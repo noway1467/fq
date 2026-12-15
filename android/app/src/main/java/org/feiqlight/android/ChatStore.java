@@ -43,7 +43,7 @@ final class ChatStore extends SQLiteOpenHelper {
     }
     private static String displayBase(String name,String note) {return note==null||note.trim().isEmpty()?(name==null?"":name):note;}
     final FileTaskIndex taskIndex = new FileTaskIndex(this);
-    ChatStore(Context context) { super(context,"chat.db",null,14); }
+    ChatStore(Context context) { super(context,"chat.db",null,15); }
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE peers (id TEXT PRIMARY KEY, endpoint TEXT, login TEXT, host TEXT, name TEXT, grp TEXT, preview TEXT DEFAULT '', time INTEGER DEFAULT 0, unread INTEGER DEFAULT 0, utf8 INTEGER DEFAULT 0, note TEXT DEFAULT '', pinned INTEGER DEFAULT 0, hidden INTEGER DEFAULT 0, conversation_number INTEGER NOT NULL DEFAULT 0)");
         db.execSQL("CREATE TABLE messages (id INTEGER PRIMARY KEY, peer TEXT, packet INTEGER, outgoing INTEGER, time INTEGER, text TEXT, state TEXT, files TEXT, local_files TEXT DEFAULT '[]', UNIQUE(peer,packet,outgoing))");
@@ -60,6 +60,7 @@ final class ChatStore extends SQLiteOpenHelper {
         FileTaskIndex.create(db);
         createSendRetry(db);
         RejectionOutbox.create(db);
+        RejectionOutbox.createReview(db);
     }
     @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion) {
         if(oldVersion<2) db.execSQL("ALTER TABLE peers ADD COLUMN utf8 INTEGER DEFAULT 0");
@@ -80,6 +81,7 @@ final class ChatStore extends SQLiteOpenHelper {
             createSendRetry(db);
         }
         if (oldVersion < 14 && newVersion >= 14) RejectionOutbox.create(db);
+        if (oldVersion < 15 && newVersion >= 15) RejectionOutbox.createReview(db);
     }
     private static void createSendRetry(SQLiteDatabase db) {
         db.execSQL("ALTER TABLE messages ADD COLUMN send_retry INTEGER NOT NULL DEFAULT 0");
@@ -443,7 +445,7 @@ final class ChatStore extends SQLiteOpenHelper {
         } finally {
             db.endTransaction();
         }
-        historyChanged.run();
+        if (!db.inTransaction()) historyChanged.run();
     }
     void read(String id) { getWritableDatabase().execSQL("UPDATE peers SET unread=0 WHERE id=?",new Object[]{id}); }
     void edit(String id,String note,boolean pinned) {
@@ -588,6 +590,68 @@ final class ChatStore extends SQLiteOpenHelper {
     List<LanNode.Message> unconfirmedOutgoingMessages(String peer,int limit,java.util.function.Predicate<LanNode.Message> eligible) {
         return unconfirmedOutgoingMessages(peer,limit,eligible,false);
     }
+    static final class OutgoingCursor {
+        final long time;
+        final long rowId;
+
+        OutgoingCursor(long time, long rowId) {
+            this.time = time;
+            this.rowId = rowId;
+        }
+
+        int compareTo(long otherTime, long otherRowId) {
+            int cmp = Long.compare(time, otherTime);
+            return cmp != 0 ? cmp : Long.compare(rowId, otherRowId);
+        }
+    }
+
+    static final class OutgoingCandidate {
+        final long rowId;
+        final LanNode.Message message;
+
+        OutgoingCandidate(long rowId, LanNode.Message message) {
+            this.rowId = rowId;
+            this.message = message;
+        }
+    }
+
+    List<LanNode.Message> allMessagesForPeer(String peer) {
+        List<LanNode.Message> rows = new ArrayList<>();
+        try (Cursor cursor = getReadableDatabase().rawQuery(
+                "SELECT " + MESSAGE_COLUMNS + " FROM messages WHERE peer=? ORDER BY time,id",
+                new String[]{peer})) {
+            while (cursor.moveToNext()) rows.add(messageAt(cursor));
+        }
+        return rows;
+    }
+
+    List<OutgoingCandidate> unconfirmedOutgoingPage(
+            String peer, OutgoingCursor after, int limit, boolean recoverLegacyIdentityFailure) {
+        if (limit < 1) throw new IllegalArgumentException("limit");
+        List<OutgoingCandidate> messages = new ArrayList<>();
+        String codes = Integer.toString(SendRetry.RETRYABLE.code);
+        if (recoverLegacyIdentityFailure) codes += "," + SendRetry.LEGACY_IDENTITY.code;
+        List<String> args = new ArrayList<>();
+        args.add(peer);
+        String sql = "SELECT " + MESSAGE_COLUMNS + " FROM messages WHERE peer=? AND outgoing=1 AND send_retry IN ("
+                + codes + ")";
+        if (after != null) {
+            sql += " AND (time>? OR (time=? AND id>?))";
+            String t = Long.toString(after.time);
+            args.add(t);
+            args.add(t);
+            args.add(Long.toString(after.rowId));
+        }
+        sql += " ORDER BY time,id LIMIT ?";
+        args.add(Integer.toString(limit));
+        try (Cursor cursor = getReadableDatabase().rawQuery(sql, args.toArray(new String[0]))) {
+            while (cursor.moveToNext()) {
+                messages.add(new OutgoingCandidate(cursor.getLong(7), messageAt(cursor)));
+            }
+        }
+        return messages;
+    }
+
     List<LanNode.Message> unconfirmedOutgoingMessages(String peer,int limit,java.util.function.Predicate<LanNode.Message> eligible,boolean recoverLegacyIdentityFailure) {
         List<LanNode.Message> messages=new ArrayList<>();
         // 额度约束可执行任务，不能让已耗尽重试次数的旧记录占满首批并堵住后续消息。
@@ -603,7 +667,8 @@ final class ChatStore extends SQLiteOpenHelper {
         return messages;
     }
     void stopWaitingTexts(String peer, String state) {
-        String sql = "UPDATE messages SET state=?,send_retry=" + SendRetry.STOPPED.code
+        SendRetry policy = LanNode.Message.STOPPED_TEXT.equals(state) ? SendRetry.MANUAL : SendRetry.STOPPED;
+        String sql = "UPDATE messages SET state=?,send_retry=" + policy.code
                 + " WHERE outgoing=1 AND text_recipient IS NOT NULL AND send_retry IN ("
                 + SendRetry.AWAITING_ACK.code + "," + SendRetry.RETRYABLE.code + ")";
         if (peer == null) getWritableDatabase().execSQL(sql, new Object[]{state});

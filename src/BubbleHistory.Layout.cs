@@ -206,7 +206,105 @@ namespace FeiqLight
             height += Dp(4) + StampHeight;
             m.Height = height + PadBottom;
             m.Width = m.ContentWidth + PadX * 2;
+            m.RenderSignature = BuildRenderSignature(r);
             return m;
+        }
+
+        private string BuildRenderSignature(ChatRecord r)
+        {
+            var sb = new System.Text.StringBuilder(128);
+            sb.Append(r.State ?? "").Append('\u0001')
+                .Append(r.Text ?? "").Append('\u0001')
+                .Append(r.HasAttachments ? '1' : '0').Append('\u0001');
+            foreach (string path in r.GetLocalFiles()) sb.Append(path).Append('|');
+            sb.Append('\u0001');
+            foreach (int removed in r.DeletedAttachmentIds ?? new int[0]) sb.Append(removed).Append(',');
+            sb.Append('\u0001');
+            foreach (FileTransferState f in r.Transfers ?? new FileTransferState[0])
+            {
+                sb.Append(f.Id).Append(':')
+                    .Append(f.Percent).Append(':')
+                    .Append(f.ProgressStage(EffectiveStatus(r, f))).Append(':')
+                    .Append(f.BytesPerSecond > 0 ? Theme.SizeText((long)f.BytesPerSecond) : "").Append(':')
+                    .Append(f.LocalPath ?? "").Append(':')
+                    .Append(f.Error ?? "").Append(':')
+                    .Append(f.SavedBefore ? '1' : '0').Append('|');
+            }
+            return sb.ToString();
+        }
+
+        internal void Deliveries(IEnumerable<ChatRecord> updates)
+        {
+            bool anyChanged = false;
+            bool layoutChanged = false;
+            Rectangle dirty = Rectangle.Empty;
+            int dy = -ScrollOffset + Shift;
+            int viewportHeight = ClientSize.Height;
+            int maxBubble = arrangedBubbleWidth > 0 ? arrangedBubbleWidth : Math.Max(Dp(260), ClientSize.Width - Dp(96));
+            foreach (ChatRecord record in updates)
+            {
+                int index = records.FindIndex(
+                    r => r.PeerId == record.PeerId && r.Packet == record.Packet && r.Outgoing == record.Outgoing);
+                if (index < 0) continue;
+                ChatRecord current = records[index];
+                if (!ReferenceEquals(current, record))
+                {
+                    current.State = record.State;
+                    current.LocalFiles = record.LocalFiles;
+                    current.Transfers = record.Transfers;
+                    current.Text = record.Text;
+                    current.HasAttachments = record.HasAttachments;
+                    current.AttachmentNames = record.AttachmentNames;
+                    current.DeletedAttachmentIds = record.DeletedAttachmentIds;
+                }
+                string nextSignature = BuildRenderSignature(current);
+                Measure previous;
+                measures.TryGetValue(current, out previous);
+                if (previous != null && previous.RenderSignature == nextSignature) continue;
+                anyChanged = true;
+                if (previous == null || index >= bounds.Count || index >= items.Count)
+                {
+                    layoutChanged = true;
+                    continue;
+                }
+                Measure next = MeasureRecord(current, maxBubble);
+                next.RenderSignature = nextSignature;
+                measures[current] = next;
+                items[index].M = next;
+                if (next.Width != previous.Width || next.Height != previous.Height || next.Solo != previous.Solo)
+                {
+                    layoutChanged = true;
+                }
+                else
+                {
+                    Rectangle box = bounds[index];
+                    box.Offset(0, dy);
+                    if (viewportHeight <= 0 || (box.Bottom >= -Dp(4) && box.Top <= viewportHeight + Dp(4)))
+                    {
+                        box.Inflate(Dp(12), Dp(4));
+                        dirty = dirty.IsEmpty ? box : Rectangle.Union(dirty, box);
+                    }
+                }
+            }
+            if (!anyChanged) return;
+            if (layoutChanged)
+            {
+                bool bottom = AtBottom(Dp(55));
+                Tuple<ChatRecord, int> anchor = bottom ? null : TopAnchor();
+                DeliveryArrangeCount++;
+                Arrange();
+                if (bottom) JumpTo(AutoScrollMinSize.Height);
+                else Restore(anchor);
+                DeliveryPaintInvalidations++;
+                Invalidate();
+                return;
+            }
+            if (!dirty.IsEmpty)
+            {
+                DeliveryPaintInvalidations++;
+                if (viewportHeight <= 0) Invalidate();
+                else Invalidate(Rectangle.Intersect(ClientRectangle, dirty));
+            }
         }
 
         private Size MediaSize(string path, int available, bool solo)

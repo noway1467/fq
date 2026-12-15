@@ -227,19 +227,8 @@ namespace FeiqLight
             editor.EnableAutoDragDrop = false;
             RegisterFileDrop(this);
             ApplyAppearance();
-            try { var records = store.History(peer.Id, 150).Select(record => { ChatRecord outgoing=record.Outgoing?network.OutgoingRecord(peer.Id,record.Packet):null;if(outgoing!=null&&record.State=="已送达")outgoing.State=record.State;ChatRecord shown=outgoing??record;store.FilterDeletedAttachments(shown);return shown; }).ToList(); history.SetRecords(records); editor.Text = store.LoadDraft(peer.Id);
-                foreach(ChatRecord record in records.Where(r=>!r.Outgoing))foreach(FileTransferState file in record.Transfers??new FileTransferState[0]) {
-                    if(files.Items.Count>=network.Settings.PendingFileLimit)break;
-                    if(file.Status=="已拒绝"||file.Status=="对方已取消发送"||file.Status=="本机文件已删除"||file.Status=="已保存"||!String.IsNullOrEmpty(file.LocalPath)||!SecureIdentity.ValidFingerprint(file.Sha256))continue;
-                    if (file.RetryPolicy == ReceiveRetry.Active) file.SetReceiveStatus("已恢复 · 点击续传", ReceiveRetry.Interrupted);
-                    else if (file.RetryPolicy == ReceiveRetry.Invitation && FileTransferState.ActiveStage(file.Status))
-                        file.SetReceiveStatus("待接收 · 点击接收", ReceiveRetry.Invitation);
-                    file.MarkCurrent();
-                    AddReceived(new ReceivedFile{Packet=record.Packet,Record=record,File=new Attachment{Id=file.Id,Name=file.Name,Size=file.Size,Modified=file.Modified,Sha256=file.Sha256,RelativePath=file.RelativePath},AutomaticPending=false,Status=file.Status});
-                }
-                if(files.Items.Count>0)files.SelectedIndex=0;
-                RestorePreparationDrafts();
-            } catch (Exception e) { Error("本地记录", e.Message); }
+            InitializeHistory();
+            VisibleChanged += delegate { if (Visible) OnChatActivated(); };
             RefreshLocalFilesAsync();
             storageTimer.Tick += delegate {
                 if (Visible && main.Visible && main.WindowState != FormWindowState.Minimized && main.ActiveChat == this && history.Records.Any(record => record.GetLocalFiles().Concat((record.Transfers ?? new FileTransferState[0]).Select(file => file.LocalPath)).Any(path => MainForm.NormalizeLocalPath(path) != null))) RefreshLocalFilesAsync();
@@ -393,7 +382,11 @@ namespace FeiqLight
             }
             // 提交后打开聊天页可能已经从历史加载了这条消息。
             if (!record.Outgoing && history.Records.Any(row => !row.Outgoing && row.Packet == record.Packet)) return;
+            history.SetLoadingHint(null);
+            bool reloading = initialHistoryLoading;
+            if (reloading) CancelPendingHistoryLoad();
             history.Append(record);
+            if (reloading && !initialHistoryLoaded) BeginHistoryLoad(true);
         }
         private void CenterReturnToLatest()
         {
@@ -406,14 +399,34 @@ namespace FeiqLight
             returnToLatest.Visible=visible;
             if(visible)CenterReturnToLatest();
         }
-        private void LoadLatest() {
+        private void LoadLatest()
+        {
+            CancelPendingHistoryLoad();
             locationVersion++;
-            var records=store.History(peer.Id,150).Select(record=>{ChatRecord outgoing=record.Outgoing?network.OutgoingRecord(peer.Id,record.Packet):null;if(outgoing!=null&&record.State=="已送达")outgoing.State=record.State;ChatRecord shown=outgoing??record;store.FilterDeletedAttachments(shown);return shown;});
-            history.SetRecords(records);showingArchive=false;SetReturnToLatestVisible(false);UpdatePreparations(false);
+            showingArchive = false;
+            SetReturnToLatestVisible(false);
+            if (store.ShouldLoadHistoryAsync(peer.Id, 150))
+            {
+                initialHistoryLoaded = false;
+                BeginHistoryLoad(false);
+                return;
+            }
+            ApplyLoadedHistory(store.History(peer.Id, 150), true);
+            initialHistoryLoaded = true;
+            UpdatePreparations(false);
             RefreshLocalFilesAsync();
         }
         internal void RefreshHistory(){LoadLatest();}
-        public void ClearHistory() { locationVersion++;showingArchive=false;SetReturnToLatestVisible(false);history.Clear(); }
+        public void ClearHistory()
+        {
+            CancelPendingHistoryLoad();
+            locationVersion++;
+            showingArchive = false;
+            initialHistoryLoaded = true;
+            SetReturnToLatestVisible(false);
+            history.SetLoadingHint(null);
+            history.Clear();
+        }
         private void DeleteMessages(ChatRecord[] records) { main.DeleteMessages(peer, records); }
         internal void RemoveMessages(ChatRecord[] records) { history.RemoveRecords(records); }
         internal void EndSelection() { history.EndSelection(); }
@@ -737,43 +750,61 @@ namespace FeiqLight
         }
         internal async Task LocateMessageAsync(ChatRecord target)
         {
-            if(target.PeerId!=peer.Id)return;
-            int request=++locationVersion;
+            if (target.PeerId != peer.Id) return;
+            CancelPendingHistoryLoad();
+            int request = ++locationVersion;
             EnsureChatContext();
             try
             {
                 bool found;
-                if(store.LargeHistory(peer.Id))
+                if (store.LargeHistory(peer.Id))
                 {
-                    var context=await Task.Run(()=>store.ReadArchive(peer.Id,"",0,target,CancellationToken.None));
-                    if(IsDisposed||main.IsDisposed||main.ActiveChat!=this||request!=locationVersion)return;
-                    found=ShowLocation(target,context.Records,context.HasNewer);
+                    var context = await Task.Run(
+                        () => store.ReadArchive(peer.Id, "", 0, target, CancellationToken.None));
+                    if (IsDisposed || main.IsDisposed || main.ActiveChat != this || request != locationVersion) return;
+                    found = ShowLocation(target, context.Records, context.HasNewer);
                 }
-                else found=LocateMessage(target);
-                if(!found)Error("无法定位","这条消息已删除。");
+                else found = LocateMessage(target);
+                if (!found) Error("无法定位", "这条消息已删除。");
             }
-            catch(IOException error){if(!IsDisposed&&!main.IsDisposed&&main.ActiveChat==this&&request==locationVersion)Error("读取聊天记录失败",error.Message);}
-            catch(UnauthorizedAccessException error){if(!IsDisposed&&!main.IsDisposed&&main.ActiveChat==this&&request==locationVersion)Error("读取聊天记录失败",error.Message);}
+            catch (IOException error)
+            {
+                if (!IsDisposed && !main.IsDisposed && main.ActiveChat == this && request == locationVersion)
+                    Error("读取聊天记录失败", error.Message);
+            }
+            catch (UnauthorizedAccessException error)
+            {
+                if (!IsDisposed && !main.IsDisposed && main.ActiveChat == this && request == locationVersion)
+                    Error("读取聊天记录失败", error.Message);
+            }
         }
         internal bool LocateMessage(ChatRecord target)
         {
-            if(target.PeerId!=peer.Id)return false;
-            var records=store.History(peer.Id,500);
-            bool older=!records.Any(record=>record.Packet==target.Packet&&record.Outgoing==target.Outgoing);
-            if(older)records=store.ReadArchive(peer.Id,"",0,target,CancellationToken.None).Records;
-            return ShowLocation(target,records,older);
+            if (target.PeerId != peer.Id) return false;
+            CancelPendingHistoryLoad();
+            var records = store.History(peer.Id, 500);
+            bool older = !records.Any(record => record.Packet == target.Packet && record.Outgoing == target.Outgoing);
+            if (older) records = store.ReadArchive(peer.Id, "", 0, target, CancellationToken.None).Records;
+            return ShowLocation(target, records, older);
         }
-        private bool ShowLocation(ChatRecord target,List<ChatRecord> records,bool older)
+        private bool ShowLocation(ChatRecord target, List<ChatRecord> records, bool older)
         {
-            if(!records.Any(record=>record.Packet==target.Packet&&record.Outgoing==target.Outgoing))return false;
-            showingArchive=older;SetReturnToLatestVisible(older);UpdatePreparations(false);
-            history.RecordLimit=500;history.CharacterLimit=Int32.MaxValue;
-            history.SetRecords(records.Select(record=>{ChatRecord outgoing=record.Outgoing?network.OutgoingRecord(peer.Id,record.Packet):null;if(outgoing!=null&&record.State=="已送达")outgoing.State=record.State;ChatRecord shown=outgoing??record;store.FilterDeletedAttachments(shown);return shown;}));
+            if (!records.Any(record => record.Packet == target.Packet && record.Outgoing == target.Outgoing))
+                return false;
+            showingArchive = older;
+            initialHistoryLoaded = true;
+            SetReturnToLatestVisible(older);
+            UpdatePreparations(false);
+            history.SetLoadingHint(null);
+            history.RecordLimit = 500;
+            history.CharacterLimit = Int32.MaxValue;
+            history.SetRecords(records.Select(ProjectRecord));
             RefreshLocalFilesAsync();
             return history.RevealRecord(target);
         }
         private void Error(string title, string text) { if (IsDisposed || Disposing || main.IsDisposed || main.Disposing) return; using (NoticeDialog dialog = new NoticeDialog(title, text)) dialog.ShowDialog(main); }
         public int PendingFileCount { get { return files.Items.Count; } }
-        protected override void Dispose(bool disposing) { if (disposing && !IsDisposed) { StopSendQueue();Theme.Changed -= ApplyComposerColors; ClearPastedImages(); SaveDraft(); draftTimer.Dispose(); storageTimer.Dispose(); headTips.Dispose(); if (emojiPicker != null) emojiPicker.Dispose(); if (chatMenu != null) chatMenu.Dispose(); CancelAllReceives(); files.Dispose(); fileStatus.Dispose(); if (avatar != null && avatar.Image != null) avatar.Image.Dispose(); } base.Dispose(disposing); if(disposing&&chatFont!=null){chatFont.Dispose();chatFont=null;} }
+        internal string PeerId { get { return peer.Id; } }
+        protected override void Dispose(bool disposing) { if (disposing && !IsDisposed) { CancelPendingHistoryLoad(); StopSendQueue(); Theme.Changed -= ApplyComposerColors; ClearPastedImages(); SaveDraft(); draftTimer.Dispose(); storageTimer.Dispose(); headTips.Dispose(); if (emojiPicker != null) emojiPicker.Dispose(); if (chatMenu != null) chatMenu.Dispose(); CancelAllReceives(); files.Dispose(); fileStatus.Dispose(); if (avatar != null && avatar.Image != null) avatar.Image.Dispose(); } base.Dispose(disposing); if(disposing&&chatFont!=null){chatFont.Dispose();chatFont=null;} }
     }
 }

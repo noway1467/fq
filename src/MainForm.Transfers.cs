@@ -306,10 +306,21 @@ namespace FeiqLight
                     return;
                 }
                 int previousPercent = file.Percent;
-                if (file.DisplayStatus() != statusText) InvalidateLocalFileCheck(file.LocalPath);
+                string previousStatus = file.DisplayStatus();
+                string previousStage = file.ProgressStage(previousStatus);
+                double previousRate = file.BytesPerSecond;
+                if (previousStatus != statusText) InvalidateLocalFileCheck(file.LocalPath);
                 bool persistent = file.SetOutgoingProgress(percent, statusText, bytesPerSecond);
-                TrackTransfer(record);
+                bool sameSample = !FileTransferState.OutgoingEnded(statusText) &&
+                    previousPercent == file.Percent &&
+                    previousStatus == file.DisplayStatus() &&
+                    previousStage == file.ProgressStage(file.DisplayStatus()) &&
+                    ((previousRate <= 0 && file.BytesPerSecond <= 0) ||
+                        (previousRate > 0 && file.BytesPerSecond > 0 &&
+                            Theme.SizeText((long)previousRate) == Theme.SizeText((long)file.BytesPerSecond)));
                 WatchTransferRate(record, file);
+                if (sameSample) return;
+                TrackTransfer(record);
                 if (persistent && (statusText != "发送中" || percent / 10 != previousPercent / 10)) TrySave(record);
                 ChatForm chat;
                 if (chats.TryGetValue(record.PeerId, out chat) && !chat.IsDisposed) chat.Delivery(record);

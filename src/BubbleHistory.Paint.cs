@@ -112,6 +112,16 @@ namespace FeiqLight
                 if (peerIdentity != null) DrawPortrait(g, r, records[i].Outgoing);
             }
             if (preparations.Length > 0 && firstPreparation.Width > 0) DrawPreparations(g, dy);
+            if (records.Count == 0 && preparations.Length == 0 && !String.IsNullOrEmpty(loadingHint))
+            {
+                Size size = PillSize(loadingHint, Theme.Small);
+                var pill = new Rectangle(
+                    (ClientSize.Width - size.Width) / 2,
+                    Math.Max(Dp(18), (ClientSize.Height - size.Height) / 2),
+                    size.Width,
+                    size.Height);
+                DrawPill(g, pill, loadingHint, 255);
+            }
             DrawFloatingDate(g, dy);
             DrawTextHandles(g);
             DrawJump(g);
@@ -333,13 +343,7 @@ namespace FeiqLight
             Color back = outgoing ? Theme.Outgoing : Theme.Surface;
             if (record.Transfers != null && record.Transfers.Length > 1)
             {
-                double total = record.Transfers.Sum(f => (double)Math.Max(1, f.Size));
-                double done = record.Transfers.Sum(
-                    f => (double)Math.Max(1, f.Size) * EffectivePercent(record, f) / 100.0);
-                int saved = record.Transfers.Count(
-                    f => EffectiveStatus(record, f) == "已保存" || EffectiveStatus(record, f) == "对方已校验保存");
-                string summaryText = "总进度 " + (int)(done * 100 / total) + "% · 已保存 " +
-                    saved + " / " + record.Transfers.Length;
+                string summaryText = BatchSummary(record);
                 TextRenderer.DrawText(
                     g,
                     summaryText,

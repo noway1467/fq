@@ -17,15 +17,43 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 import org.feiqlight.android.core.LanNode;
+import org.feiqlight.android.core.IncomingBatchState;
 import org.feiqlight.android.core.Protocol;
 import org.feiqlight.android.core.TransferStage;
 
 /** 负责聊天气泡内的文件卡片、媒体缩略图、状态徽章、多文件总进度、失败重试行与时间胶囊。 */
 final class ChatCardUi {
+    static final class ProgressBinding {
+        final View view;
+        final Runnable refresh;
+
+        ProgressBinding(View view, Runnable refresh) {
+            this.view = view;
+            this.refresh = refresh;
+        }
+    }
+
     private final MainActivity a;
 
     ChatCardUi(MainActivity activity) {
         this.a = activity;
+    }
+
+    boolean isVisibleInChat(View target) {
+        if (target == null || a.scroll == null || a.messages == null) return true;
+        int viewport = a.scroll.getHeight();
+        if (viewport <= 0 || target.getHeight() <= 0) return true;
+        int top = 0;
+        View current = target;
+        while (current != null && current != a.messages) {
+            top += current.getTop();
+            if (!(current.getParent() instanceof View)) return false;
+            current = (View) current.getParent();
+        }
+        if (current != a.messages) return false;
+        int bottom = top + target.getHeight();
+        int scrollY = a.scroll.getScrollY();
+        return bottom >= scrollY && top <= scrollY + viewport;
     }
 
     ChatService.FileProgress chatProgress(LanNode.Message message, Protocol.Attachment file) {
@@ -232,6 +260,7 @@ final class ChatCardUi {
         label.setOnClickListener(control);
         badge.setOnLongClickListener(v -> card.performLongClick());
         label.setOnLongClickListener(v -> card.performLongClick());
+        String[] lastSignature = {null};
         Runnable update = () -> {
             if (a.service != source || source == null || !a.selected.equals(peer)) return;
             CardState state = cardState(message, file, conversation);
@@ -241,13 +270,17 @@ final class ChatCardUi {
             int icon = state.active
                     ? (message.outgoing ? FileBadge.SENDING : FileBadge.RECEIVING)
                     : state.receivable ? FileBadge.DOWNLOAD : FileBadge.FILE;
+            String signature = icon + "|" + state.percent + "|" + colors[0] + "|" + colors[1] + "|" + state.label;
+            if (signature.equals(lastSignature[0])) return;
+            lastSignature[0] = signature;
+            a.progressCardUpdates++;
             badge.bind(icon, state.percent, colors[0], colors[1]);
             if (!state.label.contentEquals(label.getText())) {
                 label.setText(state.label);
                 badge.setContentDescription(file.name + "，" + state.label);
             }
         };
-        a.fileProgressViews.add(update);
+        a.fileProgressViews.add(new ProgressBinding(card, update));
         update.run();
     }
 
@@ -266,27 +299,39 @@ final class ChatCardUi {
             if (a.service != sourceService || !cardPeer.equals(a.selected)) return;
             double bytes = 0;
             double done = 0;
-            int savedCount = 0;
+            int received = 0, kept = 0, refused = 0, canceled = 0, unavailable = 0;
             for (Protocol.Attachment file : m.files) {
                 ChatService.FileProgress p = chatProgress(m, file);
-                boolean saved = p != null && MainActivity.taskComplete(p.state);
+                String state = p == null ? m.state : p.state;
+                boolean complete = "对方已校验保存".equals(state);
                 int percent = p == null ? 0 : p.percent;
                 if (!m.outgoing && sourceConversation != null) {
-                    saved = chatSaved(m, file);
-                    if (!saved && (p == null ? ChatService.wasStored(m.state) : ChatService.wasStored(p.state))) {
-                        percent = 0;
-                    }
+                    boolean saved = chatSaved(m, file);
+                    boolean offline = a.unavailableChatFiles.contains(ChatService.fileKey(cardPeer, m.number, file.id, false));
+                    complete = saved || offline || ChatService.wasStored(state);
+                    if (saved) kept++;
+                    else if (offline) unavailable++;
                 }
+                if (complete) received++;
+                else if (IncomingBatchState.REFUSED.equals(state) || "对方已拒绝".equals(state)) refused++;
+                else if (IncomingBatchState.CANCELED.equals(state) || "已取消发送".equals(state)) canceled++;
                 double weight = Math.max(1, file.size);
                 bytes += weight;
-                done += weight * (saved ? 100 : percent) / 100.0;
-                if (saved) savedCount++;
+                done += weight * (complete ? 100 : percent) / 100.0;
             }
-            String label = "总进度 " + (int) (done * 100 / bytes) + "% · 已保存 "
-                    + savedCount + " / " + m.files.size();
-            if (!label.contentEquals(total.getText())) total.setText(label);
+            String label = (m.outgoing ? "对方已保存 " : "已接收 ") + received + " / " + m.files.size();
+            if (received + refused + canceled < m.files.size())
+                label = "总进度 " + (int) (done * 100 / bytes) + "% · " + label;
+            if (unavailable > 0) label += " · 暂不可用 " + unavailable;
+            else if (!m.outgoing && kept < received) label += " · 本机保留 " + kept;
+            if (refused > 0) label += " · 拒绝 " + refused;
+            if (canceled > 0) label += " · 取消 " + canceled;
+            if (!label.contentEquals(total.getText())) {
+                total.setText(label);
+                a.progressCardUpdates++;
+            }
         };
-        a.fileProgressViews.add(update);
+        a.fileProgressViews.add(new ProgressBinding(total, update));
         update.run();
     }
 
@@ -368,16 +413,22 @@ final class ChatCardUi {
         layout.leftMargin = a.dp(6);
         layout.topMargin = a.dp(6);
         frame.addView(label, layout);
+        String[] lastSignature = {null};
         Runnable update = () -> {
             if (a.service != source || source == null || !a.selected.equals(peer)) return;
             CardState state = cardState(message, file, conversation);
+            int shownPercent = state.active ? state.percent : -1;
+            String signature = shownPercent + "|" + state.label;
+            if (signature.equals(lastSignature[0])) return;
+            lastSignature[0] = signature;
+            a.progressCardUpdates++;
             if (!state.label.contentEquals(label.getText())) {
                 label.setText(state.label);
                 label.setContentDescription(file.name + "，" + state.label);
             }
-            picture.progress(state.active ? state.percent : -1);
+            picture.progress(shownPercent);
         };
-        a.fileProgressViews.add(update);
+        a.fileProgressViews.add(new ProgressBinding(frame, update));
         update.run();
     }
 

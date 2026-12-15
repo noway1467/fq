@@ -16,7 +16,7 @@ namespace FeiqLight
     {
         private sealed class Measure
         {
-            internal string Key, ContentKey;
+            internal string Key, ContentKey, RenderSignature;
             internal MessageLayout Layout;
             internal Size TextSize;
             internal Size[] Media;
@@ -106,6 +106,13 @@ namespace FeiqLight
         private double scrolledAt = -100000;
         private readonly ToolTip tips = new ToolTip { InitialDelay = 450, ReshowDelay = 120, AutoPopDelay = 8000 };
         private string tipText;
+        private string loadingHint;
+        internal void SetLoadingHint(string text)
+        {
+            if (loadingHint == text) return;
+            loadingHint = text;
+            Invalidate();
+        }
         public void SetWallpaper(string pattern,string path) {
             string nextPattern=pattern??"none", nextKey="";
             if(nextPattern=="image"&&!string.IsNullOrEmpty(path)) {
@@ -450,23 +457,11 @@ namespace FeiqLight
             else { Restore(anchor); if (!record.Outgoing) unseen++; UpdateJump(); }
             Invalidate();
         }
+        internal int DeliveryArrangeCount { get; private set; }
+        internal int DeliveryPaintInvalidations { get; private set; }
         public void Delivery(ChatRecord record)
         {
-            Deliveries(new[]{record});
-        }
-        internal void Deliveries(IEnumerable<ChatRecord> updates)
-        {
-            bool changed=false;
-            foreach(ChatRecord record in updates) {
-                ChatRecord current = records.FirstOrDefault(r => r.PeerId == record.PeerId && r.Packet == record.Packet && r.Outgoing == record.Outgoing);
-                if (current == null) continue;
-                current.State = record.State; current.LocalFiles = record.LocalFiles; current.Transfers = record.Transfers;
-                current.Text=record.Text;current.HasAttachments=record.HasAttachments;current.AttachmentNames=record.AttachmentNames;current.DeletedAttachmentIds=record.DeletedAttachmentIds;
-                changed=true;
-            }
-            if(!changed)return;
-            bool bottom = AtBottom(Dp(55)); Tuple<ChatRecord,int> anchor = bottom ? null : TopAnchor();
-            Arrange(); if (bottom) JumpTo(AutoScrollMinSize.Height); else Restore(anchor); Invalidate();
+            Deliveries(new[] { record });
         }
         public void RemoveRecords(IEnumerable<ChatRecord> values)
         {

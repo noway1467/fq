@@ -22,6 +22,11 @@ namespace FeiqLight
             new Dictionary<string, AutoRetryAttempt>();
         private readonly Dictionary<string, AutoRetryAttempt> autoRetriedSends =
             new Dictionary<string, AutoRetryAttempt>();
+        private readonly Dictionary<string, LocalStore.RetryPageCursor> peerReceiveCursors =
+            new Dictionary<string, LocalStore.RetryPageCursor>();
+        private readonly Dictionary<string, LocalStore.RetryPageCursor> peerSendCursors =
+            new Dictionary<string, LocalStore.RetryPageCursor>();
+        private const int AutoRetryPageSize = 64;
         private long retryAttemptEpoch;
         private bool autoRetryScanning;
         private bool autoRetryAgain;
@@ -105,7 +110,8 @@ namespace FeiqLight
             string key = record.PeerId + "/" + record.Packet;
             if (record.Outgoing)
             {
-                if (record.DeliveryPolicy == SendRetry.Stopped) autoRetriedSends.Remove(key);
+                if (record.DeliveryPolicy == SendRetry.Stopped || record.DeliveryPolicy == SendRetry.Manual)
+                    autoRetriedSends.Remove(key);
                 return;
             }
             if (record.Transfers == null || autoRetriedReceives.Count == 0) return;
@@ -157,94 +163,49 @@ namespace FeiqLight
             {
                 autoRetriedReceives.Clear();
                 autoRetriedSends.Clear();
+                peerReceiveCursors.Clear();
+                peerSendCursors.Clear();
                 retryAttemptEpoch = recovery;
             }
+            int receiveBudget = Math.Min(
+                Math.Max(0, network.Settings.PendingFileLimit - Receives.ScheduledCount),
+                Math.Max(8, network.Settings.ConcurrentReceiveLimit * 4));
+            int sendBudget = Math.Max(0, 64 - (network.PendingMessageCount + retrySnapshots.Count));
+            bool deferredCapacity = false;
             try
             {
-                Dictionary<string, List<ChatRecord>> records = await Task.Run(
-                    () => peers.ToDictionary(p => p.Id, p => store.RetryHistory(p.Id)));
                 foreach (Peer snapshot in peers)
                 {
-                    if (IsDisposed || exiting ||
-                        epoch != network.TransportEpoch ||
-                        recovery != networkRecoveryEpoch ||
-                        !network.Settings.AutoRetryTransfers)
-                    {
-                        break;
-                    }
+                    if (!AutoRetryValid(epoch, recovery)) break;
                     Peer peer = TransferPeer(snapshot.Id);
                     if (peer == null || !peer.Online || peer.Fingerprint != snapshot.Fingerprint) continue;
                     // 静默恢复只沿用已核对的身份，不在后台打开配对确认框。
                     if (!network.Security.IsTrusted(peer.DeviceId, peer.Fingerprint)) continue;
-                    foreach (ChatRecord saved in records[peer.Id].OrderBy(r => r.Time))
+                    if (receiveBudget > 0)
                     {
-                        if (epoch != network.TransportEpoch ||
-                            recovery != networkRecoveryEpoch ||
-                            !network.Settings.AutoRetryTransfers ||
-                            !peer.Online)
-                        {
-                            break;
-                        }
-                        ChatRecord record;
-                        if (!transferRecords.TryGetValue(TransferKey(saved), out record)) record = saved;
-                        if (!record.Outgoing)
-                        {
-                            foreach (FileTransferState file in record.Transfers ?? new FileTransferState[0])
-                            {
-                                ChatForm chat;
-                                if (chats.TryGetValue(peer.Id, out chat) && !chat.IsDisposed &&
-                                    chat.ReceiveScheduled(record.Packet, file.Id)) continue;
-                                if (file.RetryPolicy == ReceiveRetry.Active)
-                                {
-                                    file.SetReceiveStatus("已恢复 · 点击续传", ReceiveRetry.Interrupted);
-                                }
-                                if (!String.IsNullOrEmpty(file.LocalPath) ||
-                                    !SecureIdentity.ValidFingerprint(file.Sha256) ||
-                                    !ReceiveRetryPolicy.Eligible(file.RetryPolicy, network.Settings.AutoReceiveFiles))
-                                {
-                                    continue;
-                                }
-                                string key = peer.Id + "/" + record.Packet + "/" + file.Id;
-                                if (AutoRetryReady(autoRetriedReceives, key, tokens[peer.Id]))
-                                {
-                                    if (GetOrCreateChat(peer).QueueAutoRetryTask(record, file.Id))
-                                    {
-                                        MarkAutoRetry(autoRetriedReceives, key, tokens[peer.Id]);
-                                    }
-                                    else
-                                    {
-                                        ScheduleAutoRetry();
-                                    }
-                                }
-                            }
-                        }
-                        else if (record.CanAutoRetrySend(true) &&
-                            AutoRetryReady(autoRetriedSends, peer.Id + "/" + record.Packet, tokens[peer.Id]))
-                        {
-                            if (network.PendingMessageCount >= 64)
-                            {
-                                ScheduleAutoRetry();
-                                break;
-                            }
-                            if (retrySnapshots.ContainsKey(TransferKey(record))) continue;
-                            if (!record.HasAttachments)
-                            {
-                                if (network.HasPendingText(peer.Id)) continue;
-                                if (RetryText(peer, record, true))
-                                    MarkAutoRetry(autoRetriedSends, peer.Id + "/" + record.Packet, tokens[peer.Id]);
-                                continue;
-                            }
-                            if (network.PendingMessageCount + retrySnapshots.Count >= 64 || retryPreparationSlots.CurrentCount == 0)
-                            {
-                                ScheduleAutoRetry();
-                                continue;
-                            }
-                            MarkAutoRetry(
-                                autoRetriedSends, peer.Id + "/" + record.Packet, tokens[peer.Id]);
-                            RetryAutomatically(peer, record, epoch, recovery);
-                        }
+                        var rState = await ScanReceiveRetryPagesAsync(
+                            peer, tokens[peer.Id], epoch, recovery, receiveBudget);
+                        receiveBudget = rState.Item1;
+                        if (rState.Item2) deferredCapacity = true;
+                    }
+                    else
+                    {
+                        deferredCapacity = true;
+                    }
+                    if (!AutoRetryValid(epoch, recovery) || !peer.Online) continue;
+                    if (sendBudget > 0)
+                    {
+                        var sState = await ScanSendRetryPagesAsync(
+                            peer, tokens[peer.Id], epoch, recovery, sendBudget);
+                        sendBudget = sState.Item1;
+                        if (sState.Item2) deferredCapacity = true;
+                    }
+                    else
+                    {
+                        deferredCapacity = true;
                     }
                 }
+                if (deferredCapacity) ScheduleAutoRetry();
                 ReceiveAutomatically();
             }
             catch (Exception)
@@ -260,6 +221,236 @@ namespace FeiqLight
                     ScheduleAutoRetry();
                 }
             }
+        }
+
+        private bool AutoRetryValid(int epoch, long recovery)
+        {
+            return !IsDisposed && !exiting &&
+                epoch == network.TransportEpoch &&
+                recovery == networkRecoveryEpoch &&
+                network.Settings.AutoRetryTransfers;
+        }
+
+        private async Task<Tuple<int, bool>> ScanReceiveRetryPagesAsync(
+            Peer peer, string token, int epoch, long recovery, int budget)
+        {
+            LocalStore.RetryPageCursor startCursor;
+            peerReceiveCursors.TryGetValue(peer.Id, out startCursor);
+            LocalStore.RetryPageCursor cursor = startCursor;
+            bool wrapped = cursor == null;
+            bool deferred = false;
+            while (budget > 0 && AutoRetryValid(epoch, recovery) && peer.Online)
+            {
+                LocalStore.RetryPageCursor queryCursor = cursor;
+                bool autoReceive = network.Settings.AutoReceiveFiles;
+                LocalStore.RetryPageResult page = await Task.Run(
+                    () => store.RetryHistoryPage(peer.Id, autoReceive, queryCursor, AutoRetryPageSize, true, false));
+                if (!AutoRetryValid(epoch, recovery) || !peer.Online) break;
+                if (page.Records.Count == 0)
+                {
+                    if (!wrapped)
+                    {
+                        cursor = null;
+                        wrapped = true;
+                        peerReceiveCursors.Remove(peer.Id);
+                        continue;
+                    }
+                    peerReceiveCursors.Remove(peer.Id);
+                    break;
+                }
+                bool hitStart = false;
+                bool stoppedForBudget = false;
+                foreach (ChatRecord saved in page.Records)
+                {
+                    if (!AutoRetryValid(epoch, recovery) || !peer.Online) break;
+                    if (wrapped && startCursor != null &&
+                        LocalStore.RetryPageCursor.Compare(saved, startCursor) > 0)
+                    {
+                        hitStart = true;
+                        break;
+                    }
+                    ChatRecord record;
+                    if (!transferRecords.TryGetValue(TransferKey(saved), out record)) record = saved;
+                    bool recordCompleted = true;
+                    foreach (FileTransferState file in record.Transfers ?? new FileTransferState[0])
+                    {
+                        ChatForm chat;
+                        if (chats.TryGetValue(peer.Id, out chat) && !chat.IsDisposed &&
+                            chat.ReceiveScheduled(record.Packet, file.Id))
+                        {
+                            continue;
+                        }
+                        if (file.RetryPolicy == ReceiveRetry.Active)
+                        {
+                            file.SetReceiveStatus("已恢复 · 点击续传", ReceiveRetry.Interrupted);
+                        }
+                        if (!String.IsNullOrEmpty(file.LocalPath) ||
+                            !SecureIdentity.ValidFingerprint(file.Sha256) ||
+                            !ReceiveRetryPolicy.Eligible(file.RetryPolicy, network.Settings.AutoReceiveFiles))
+                        {
+                            continue;
+                        }
+                        if (budget <= 0)
+                        {
+                            deferred = true;
+                            recordCompleted = false;
+                            stoppedForBudget = true;
+                            break;
+                        }
+                        string key = peer.Id + "/" + record.Packet + "/" + file.Id;
+                        if (AutoRetryReady(autoRetriedReceives, key, token))
+                        {
+                            if (GetOrCreateChat(peer).QueueAutoRetryTask(record, file.Id))
+                            {
+                                MarkAutoRetry(autoRetriedReceives, key, token);
+                                budget--;
+                            }
+                            else
+                            {
+                                budget = 0;
+                                deferred = true;
+                                recordCompleted = false;
+                                stoppedForBudget = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (recordCompleted) cursor = LocalStore.RetryPageCursor.From(saved);
+                    if (stoppedForBudget) break;
+                }
+                if (stoppedForBudget)
+                {
+                    if (cursor != null) peerReceiveCursors[peer.Id] = cursor;
+                    break;
+                }
+                if (hitStart)
+                {
+                    peerReceiveCursors.Remove(peer.Id);
+                    break;
+                }
+                if (page.HasMore)
+                {
+                    cursor = page.NextCursor;
+                    peerReceiveCursors[peer.Id] = cursor;
+                    continue;
+                }
+                if (!wrapped)
+                {
+                    cursor = null;
+                    wrapped = true;
+                    peerReceiveCursors.Remove(peer.Id);
+                    continue;
+                }
+                peerReceiveCursors.Remove(peer.Id);
+                break;
+            }
+            return Tuple.Create(budget, deferred);
+        }
+
+        private async Task<Tuple<int, bool>> ScanSendRetryPagesAsync(
+            Peer peer, string token, int epoch, long recovery, int budget)
+        {
+            LocalStore.RetryPageCursor startCursor;
+            peerSendCursors.TryGetValue(peer.Id, out startCursor);
+            LocalStore.RetryPageCursor cursor = startCursor;
+            bool wrapped = cursor == null;
+            bool deferred = false;
+            while (budget > 0 && AutoRetryValid(epoch, recovery) && peer.Online)
+            {
+                LocalStore.RetryPageCursor queryCursor = cursor;
+                LocalStore.RetryPageResult page = await Task.Run(
+                    () => store.RetryHistoryPage(peer.Id, false, queryCursor, AutoRetryPageSize, false, true));
+                if (!AutoRetryValid(epoch, recovery) || !peer.Online) break;
+                if (page.Records.Count == 0)
+                {
+                    if (!wrapped)
+                    {
+                        cursor = null;
+                        wrapped = true;
+                        peerSendCursors.Remove(peer.Id);
+                        continue;
+                    }
+                    peerSendCursors.Remove(peer.Id);
+                    break;
+                }
+                bool hitStart = false;
+                bool stoppedForBudget = false;
+                foreach (ChatRecord saved in page.Records)
+                {
+                    if (!AutoRetryValid(epoch, recovery) || !peer.Online) break;
+                    if (wrapped && startCursor != null &&
+                        LocalStore.RetryPageCursor.Compare(saved, startCursor) > 0)
+                    {
+                        hitStart = true;
+                        break;
+                    }
+                    ChatRecord record;
+                    if (!transferRecords.TryGetValue(TransferKey(saved), out record)) record = saved;
+                    bool recordCompleted = true;
+                    if (record.CanAutoRetrySend(true) &&
+                        AutoRetryReady(autoRetriedSends, peer.Id + "/" + record.Packet, token))
+                    {
+                        if (budget <= 0 || network.PendingMessageCount >= 64)
+                        {
+                            budget = 0;
+                            deferred = true;
+                            recordCompleted = false;
+                            stoppedForBudget = true;
+                        }
+                        else if (!retrySnapshots.ContainsKey(TransferKey(record)))
+                        {
+                            if (!record.HasAttachments)
+                            {
+                                if (!network.HasPendingText(peer.Id) && RetryText(peer, record, true))
+                                {
+                                    MarkAutoRetry(autoRetriedSends, peer.Id + "/" + record.Packet, token);
+                                    budget--;
+                                }
+                            }
+                            else if (network.PendingMessageCount + retrySnapshots.Count >= 64 ||
+                                retryPreparationSlots.CurrentCount == 0)
+                            {
+                                deferred = true;
+                                recordCompleted = false;
+                            }
+                            else
+                            {
+                                MarkAutoRetry(autoRetriedSends, peer.Id + "/" + record.Packet, token);
+                                budget--;
+                                RetryAutomatically(peer, record, epoch, recovery);
+                            }
+                        }
+                    }
+                    if (recordCompleted) cursor = LocalStore.RetryPageCursor.From(saved);
+                    if (stoppedForBudget) break;
+                }
+                if (stoppedForBudget)
+                {
+                    if (cursor != null) peerSendCursors[peer.Id] = cursor;
+                    break;
+                }
+                if (hitStart)
+                {
+                    peerSendCursors.Remove(peer.Id);
+                    break;
+                }
+                if (page.HasMore)
+                {
+                    cursor = page.NextCursor;
+                    peerSendCursors[peer.Id] = cursor;
+                    continue;
+                }
+                if (!wrapped)
+                {
+                    cursor = null;
+                    wrapped = true;
+                    peerSendCursors.Remove(peer.Id);
+                    continue;
+                }
+                peerSendCursors.Remove(peer.Id);
+                break;
+            }
+            return Tuple.Create(budget, deferred);
         }
 
         internal string PreparationRecoveryToken(string peerId)
@@ -358,7 +549,7 @@ namespace FeiqLight
             if (latest == null || !(latest.DeliveryPolicy == SendRetry.AwaitingAck || latest.CanAutoRetrySend(false))) return false;
             InvalidateRetry(record);
             if (!network.StopTextDelivery(store.ActiveTextRecord(record), state)) return false;
-            record.SetDelivery(state, SendRetry.Stopped);
+            record.SetDelivery(state, state == ChatRecord.StoppedText ? SendRetry.Manual : SendRetry.Stopped);
             SaveTextState(record);
             return true;
         }

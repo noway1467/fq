@@ -45,7 +45,7 @@ public class FileTaskIndexTest {
             db.setVersion(12);
         }
         try (ChatStore store = new ChatStore(context)) {
-            assertEquals(14, store.getWritableDatabase().getVersion());
+            assertEquals(15, store.getWritableDatabase().getVersion());
             assertEquals(1, store.taskIndex.retry(peer, false).size());
             assertEquals(1, store.taskIndex.retry(peer, false).get(0).file.id);
             assertEquals(2, store.taskIndex.retry(peer, true).size());
