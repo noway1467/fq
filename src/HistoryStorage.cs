@@ -64,6 +64,19 @@ namespace FeiqLight
             }
             return order.Select(key=>records[key]).ToList();
         }
+        internal List<ChatRecord> ReadPeerHistory(string peer) {
+            lock(gate) {
+                RecoverReceivedDeletion(peer);
+                var result=new List<ChatRecord>();
+                foreach(ChatRecord row in FullHistory(peer)) {
+                    if(row.Deleted)continue;
+                    ChatRecord copy=row.Snapshot();
+                    HydrateRecord(copy);
+                    result.Add(copy);
+                }
+                return result;
+            }
+        }
         internal HistoryBackup.Bundle ExportHistory(IEnumerable<Peer> peers) {
             lock(gate) {
                 var contacts=new List<HistoryBackup.Contact>();

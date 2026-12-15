@@ -48,7 +48,8 @@ namespace FeiqLight
             Func<IWin32Window, Task> cleanReceived = null,
             Func<Keys, string> applyHotkey = null,
             Func<Task<HistoryCompactionResult>> compactHistory = null,
-            Action<IWin32Window> manageHistory = null)
+            Action<IWin32Window> manageHistory = null,
+            Func<string> connectionDetails = null)
         {
             Text = "设置";
             ClientSize = new Size(740, 720);
@@ -341,9 +342,15 @@ namespace FeiqLight
                 }
             };
 
-            Label info = Theme.Label("端口 " + port + " · 资料目录 " + dataPath, Theme.Small, Theme.Muted);
-            info.SetBounds(26, 532, 458, 40);
-            info.AutoEllipsis = true;
+            string detailsText = connectionDetails != null
+                ? connectionDetails() + "\n资料目录：" + dataPath
+                : "端口 " + port + " · 资料目录 " + dataPath;
+            Label info = Theme.Label(detailsText, Theme.Small, Theme.Muted);
+            info.AccessibleName = "连接详情";
+            Size infoSize = TextRenderer.MeasureText(
+                detailsText, Theme.Small, new Size(458, 0), TextFormatFlags.WordBreak);
+            info.SetBounds(26, 532, 458, Math.Max(40, infoSize.Height + 10));
+            info.AutoEllipsis = connectionDetails == null;
             body.Controls.Add(info);
 
             var dark = new ToggleSwitch

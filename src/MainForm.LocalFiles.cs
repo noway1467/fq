@@ -295,5 +295,46 @@ namespace FeiqLight
                 if (!IsDisposed) FileReceiveStatus("接收未完成：" + error.GetBaseException().Message);
             }
         }
+
+        internal bool IsCleanupRecordBusy(ChatRecord record)
+        {
+            if (record == null) return false;
+            ChatForm chat;
+            if (chats.TryGetValue(record.PeerId, out chat) && !chat.IsDisposed)
+            {
+                if (chat.HasPendingMessages(new[] { record })) return true;
+            }
+            if (record.Outgoing && network.HasActiveOutgoingTransfer(record.PeerId, record.Packet)) return true;
+            if (!record.Outgoing && record.HasWaitingInvitation()) return true;
+            return (record.Transfers ?? new FileTransferState[0])
+                .Any(f => FileTransferState.ActiveStage(f.DisplayStatus()));
+        }
+
+        internal bool IsCleanupFileBusy(ChatRecord record, FileTransferState file)
+        {
+            if (record == null || file == null) return false;
+            return ReceivingTask(record, file.Id) ||
+                FileTransferState.ActiveStage(file.DisplayStatus());
+        }
+
+        internal void NotifyCleanupChanged(IEnumerable<string> peerIds)
+        {
+            transferArchiveRevision++;
+            foreach (string id in peerIds)
+            {
+                ChatForm chat;
+                if (chats.TryGetValue(id, out chat) && !chat.IsDisposed) chat.RefreshHistory();
+            }
+            NotifyTransfersChanged();
+            RefreshPeers();
+        }
+
+        internal void NotifyCleanupFilesChanged(IEnumerable<string> paths)
+        {
+            string[] list = paths.Where(p => !String.IsNullOrEmpty(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            foreach (string path in list) SetLocalFileMissing(path, !File.Exists(path));
+            NotifyLocalFilesChanged(list);
+            NotifyTransfersChanged();
+        }
     }
 }

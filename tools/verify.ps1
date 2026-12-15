@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 param(
     [ValidateSet('Changed','Fast','Full','Release')][string]$Mode = 'Fast',
     [string]$BaseRef = 'HEAD',
@@ -80,7 +80,8 @@ function Invoke-SelectedRegressions($selection) {
         @('WindowsReview', 'review128', 'TestFilter'),
         @('WindowsRecheck', 'recheck128', 'Case'),
         @('WindowsSend', 'send-preparation-recovery', 'TestFilter'),
-        @('WindowsConnection', 'connection-status', 'TestFilter')
+        @('WindowsConnection', 'connection-status', 'TestFilter'),
+        @('WindowsPerformance', 'performance-experience', 'TestFilter')
     )) {
         $filters = @($selection.($entry[0]))
         if (!$filters.Count) { continue }

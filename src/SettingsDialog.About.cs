@@ -107,7 +107,36 @@ namespace FeiqLight
             repository.Click += delegate { MessageLinks.Open(this, AboutDialog.RepositoryUrl); };
             Button update = Theme.Button("检查更新", null, false);
             update.AccessibleName = "关于：检查更新";
-            update.Click += async delegate { await UpdatePrompt.Check(this, update, FetchUpdate); };
+            Label updateStatus = Theme.Label("", Theme.Small, Theme.Muted);
+            updateStatus.AccessibleName = "最近更新检查状态";
+            updateStatus.Height = 44;
+            Action refreshUpdateStatus = () =>
+            {
+                if (IsDisposed || Disposing) return;
+                string text = UpdatePrompt.Session(this).StatusSummary(UpdatePrompt.CurrentVersion);
+                updateStatus.Text = text;
+                Size measured = TextRenderer.MeasureText(
+                    text, Theme.Small, new Size(440, 0), TextFormatFlags.WordBreak);
+                updateStatus.Height = Math.Max(26, measured.Height + 8);
+            };
+            update.Click += async delegate
+            {
+                await UpdatePrompt.Check(this, update, FetchUpdate);
+                refreshUpdateStatus();
+            };
+            Shown += delegate
+            {
+                refreshUpdateStatus();
+                UpdateChecks checks = UpdatePrompt.Session(this);
+                Action onChanged = () =>
+                {
+                    if (IsDisposed || Disposing || !IsHandleCreated) return;
+                    try { BeginInvoke(refreshUpdateStatus); }
+                    catch (InvalidOperationException) { }
+                };
+                checks.Changed += onChanged;
+                Disposed += delegate { checks.Changed -= onChanged; };
+            };
             autoCheckUpdates = new ToggleSwitch
             {
                 Text = "自动检查更新", Checked = automatic, Height = 40,
@@ -115,7 +144,7 @@ namespace FeiqLight
             };
             Label license = Theme.Label("内置表情与头像：Twemoji · CC BY 4.0\n© Twitter, Inc. 及贡献者", Theme.Small, Theme.Muted);
             license.Height = 64;
-            var fields = new List<Control> { brand, intro, repository, autoCheckUpdates, update, license };
+            var fields = new List<Control> { brand, intro, repository, autoCheckUpdates, update, updateStatus, license };
             foreach (Control field in fields)
             {
                 field.Margin = new Padding(18, 8, 18, 4);

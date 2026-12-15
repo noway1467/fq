@@ -171,9 +171,29 @@ namespace FeiqLight
             network.NetworkReset += OnNetworkReset;
         }
 
+        internal readonly TransferFailureFeedback.Tracker FailureTracker =
+            new TransferFailureFeedback.Tracker();
+
+        internal string ConnectionDetailsText()
+        {
+            string net = network.NetworkAvailable
+                ? network.NetworkStatus
+                : "等待 Wi-Fi、热点或以太网恢复";
+            return "当前网络：" + net
+                + "\n监听端口：UDP / TCP " + network.Port
+                + "\n最近失败：" + FailureTracker.SummaryText;
+        }
+
+        internal string RecordAndFormatFailure(Exception error, string rawMessage = null)
+        {
+            FailureTracker.Record(error, rawMessage, false);
+            return TransferFailureFeedback.FormatUserMessage(error, rawMessage);
+        }
+
         // 网关自己在网络回调中同步关闭；延后的 UI 清理只能移除旧实例，不能误关新网关。
         private void OnNetworkReset()
         {
+            FailureTracker.Clear();
             ToolsWindow current = toolsWindow;
             if (current != null && !current.IsDisposed) current.NetworkReset();
             Ui(() =>
@@ -268,6 +288,7 @@ namespace FeiqLight
         private void OnError(string text)
         {
             diagnostics.Record(DiagnosticEvent.NetworkError);
+            FailureTracker.Record(null, text, true);
             Ui(() => status.Text = text);
         }
 
@@ -331,7 +352,7 @@ namespace FeiqLight
         internal void Sent(Peer peer, ChatRecord record)
         {
             if (record.State == ChatRecord.WaitingText) store.Append(record);
-            else TrySave(record);
+            else TrackTransfer(record);
             Remember(peer, record);
             RefreshPeers();
             if (record.State == ChatRecord.WaitingText) TriggerAutoRetry();
@@ -365,6 +386,7 @@ namespace FeiqLight
             ChatForm chat = GetOrCreateChat(peer);
             if (ActiveChat != null && ActiveChat != chat)
             {
+                ActiveChat.OnChatDeactivated();
                 ActiveChat.SaveDraft();
                 ActiveChat.Hide();
             }
@@ -372,6 +394,7 @@ namespace FeiqLight
             homeHeader.Hide();
             chat.RefreshPeer();
             chat.Show();
+            chat.OnChatActivated();
             chat.BringToFront();
             chat.FocusEditor();
             unread.Remove(peer.Id);
@@ -390,6 +413,7 @@ namespace FeiqLight
 
         internal void CloseChat(ChatForm chat)
         {
+            chat.OnChatDeactivated();
             chat.SaveDraft();
             chat.Hide();
             if (ActiveChat == chat)

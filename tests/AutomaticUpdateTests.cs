@@ -89,16 +89,22 @@ namespace FeiqLight.Tests
                         Check(release.Wait(5000), "夹具未释放");
                         return Release("9.0.0");
                     }, () => now);
+                    int revBefore = checks.ManualRevision;
                     Task<UpdateChecker> automatic = checks.Check(false);
                     Task<UpdateChecker> manual = checks.Check(true);
                     Check(ReferenceEquals(automatic, manual), "手动与自动重复请求");
+                    Check(checks.ManualRevision > revBefore, "手动接管未推进代数");
                     release.Set();
-                    manual.GetAwaiter().GetResult();
-                    Check(calls == 1 && checks.Unseen(UpdatePrompt.CurrentVersion) == null, "手动接管后仍自动提醒");
+                    UpdateChecker taken = manual.GetAwaiter().GetResult();
+                    Check(calls == 1, "手动接管重复发起网络请求");
+                    Check(checks.Unseen(UpdatePrompt.CurrentVersion) != null, "未展示结果被提前记为已提醒");
+                    checks.Notified(taken);
+                    Check(checks.Unseen(UpdatePrompt.CurrentVersion) == null, "已展示版本未去重");
                     Check(!checks.Due, "成功后仍立即重复检查");
+                    Check(checks.StatusSummary(UpdatePrompt.CurrentVersion).Contains("9.0.0"), "更新页未显示最近检查版本");
                 }
                 Check(!new UpdateChecks(sessionPath, () => Release("9.0.0"), () => now).Due, "重启丢失频率记录");
-                Pass("并发手动接管、一次请求、重启保留24小时频率");
+                Pass("并发手动接管、未展示不记已提醒、一次请求、重启保留24小时频率");
 
                 string unseenPath = DirectoryFor(root, "unseen");
                 var unseen = new UpdateChecks(unseenPath, () => Release("9.0.0"), () => now);

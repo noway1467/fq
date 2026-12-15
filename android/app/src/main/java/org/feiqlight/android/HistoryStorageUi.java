@@ -19,12 +19,13 @@ final class HistoryStorageUi {
     static final String IMPORT_LABEL = "导入聊天记录";
     static final String MERGE_HINT = "导入会合并新记录，保留本机记录和删除标记。附件文件需另行保存。";
     private final MainActivity host;
+    final HistoryCleanupUi cleanupUi;
     private ArrayList<String> exportIds;
     private TextView location,status;
     private boolean busy;
     private HistoryArchive.Backup pendingImport;
     void close(){if(pendingImport!=null){pendingImport.close();pendingImport=null;}}
-    HistoryStorageUi(MainActivity host){this.host=host;}
+    HistoryStorageUi(MainActivity host){this.host=host;this.cleanupUi=new HistoryCleanupUi(host);}
     void save(Bundle state){if(exportIds!=null)state.putStringArrayList("history_export_ids",exportIds);}
     void restore(Bundle state){if(state!=null)exportIds=state.getStringArrayList("history_export_ids");}
     private boolean current(ChatService service){return !host.isFinishing()&&!host.isDestroyed()&&host.service==service;}
@@ -36,7 +37,8 @@ final class HistoryStorageUi {
         Button choose = host.button("选择保存文件夹并迁移", false), reset = host.button("使用应用内保存", false);
         Button export = host.button(EXPORT_LABEL, false), locked = host.button(PROTECTED_LABEL, true);
         Button importButton = host.button(IMPORT_LABEL, false);
-        for (Button button : new Button[]{choose, reset, export, locked, importButton}) {
+        Button cleanupButton = host.button("按条件筛选清理…", false);
+        for (Button button : new Button[]{choose, reset, export, locked, importButton, cleanupButton}) {
             LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(-1, -2);
             slot.topMargin = host.dp(10);
             box.addView(button, slot);
@@ -49,6 +51,7 @@ final class HistoryStorageUi {
         export.setOnClickListener(v -> chooseExport(EXPORT));
         locked.setOnClickListener(v -> chooseExport(PROTECTED_EXPORT));
         importButton.setOnClickListener(v->launch(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),IMPORT));
+        cleanupButton.setOnClickListener(v -> cleanupUi.show());
     }
     private void chooseExport(int request) {
         load(() -> {

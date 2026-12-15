@@ -9,7 +9,7 @@ using System.Windows.Forms;
 
 namespace FeiqLight
 {
-    internal sealed class TransferWindow : ModernWindow
+    internal sealed partial class TransferWindow : ModernWindow
     {
         private sealed class Item
         {
@@ -158,6 +158,7 @@ namespace FeiqLight
         internal void SelectSource(string id)
         {
             selectedSourceId = id ?? "";
+            batchGeneration++;
             RefreshRows();
             sources.EnsureSelectedVisible();
         }
@@ -587,15 +588,13 @@ namespace FeiqLight
             Item[] resumable = incoming.Where(i => !i.Queued && !main.ReceivingTask(i.Record, i.File.Id)).ToArray();
             Item[] pausable = incoming.Where(i => i.Queued || main.ReceivingTask(i.Record, i.File.Id)).ToArray();
             if (resumable.Length > 0)
-                menu.Items.Add("继续当前列表中的接收", null, delegate
-                {
-                    foreach (Item pending in resumable) if (!RunTransferAction(pending, false)) break;
-                });
+                menu.Items.Add("继续当前列表中的接收", null, delegate { ResumeCurrentScope(); });
             if (pausable.Length > 0)
-                menu.Items.Add("暂停当前列表中的接收", null, delegate
-                {
-                    foreach (Item pending in pausable) if (!RunTransferAction(pending, true)) break;
-                });
+                menu.Items.Add("暂停当前列表中的接收", null, delegate { PauseCurrentScope(); });
+            if (HasRetryableFailedInScope())
+                menu.Items.Add("只重试当前列表中的失败项", null, delegate { RetryFailedCurrentScope(); });
+            if (HasCancelableInScope())
+                menu.Items.Add("取消当前列表中的未完成任务", null, async delegate { await CancelCurrentScopeAsync(true); }).ForeColor = Theme.Danger;
             if(item.Record.PeerId!="browser-guests")menu.Items.Add("查看所在会话",null,async delegate {try{await ShowConversation(item);}catch(Exception error){if(IsDisposed||Disposing)main.FileReceiveStatus("无法定位："+error.Message);else using(var notice=new NoticeDialog("无法定位",error.Message))notice.ShowDialog(this);}});
             if(main.CanCancelTransfer(item.Record,item.File.Id))menu.Items.Add("取消此文件",null,delegate {try{main.CancelTransfer(item.Record,item.File.Id);}catch(Exception error){using(var notice=new NoticeDialog("取消未完成",error.Message))notice.ShowDialog(this);}}).ForeColor=Theme.Danger;
             Point? point=contextPoint;contextPoint=null;

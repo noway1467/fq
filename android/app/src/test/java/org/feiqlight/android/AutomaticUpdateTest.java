@@ -59,14 +59,19 @@ public final class AutomaticUpdateTest {
             assertTrue(finish.await(5, TimeUnit.SECONDS));
             return release("9.0.0");
         }, now::get);
+        int revBefore = checks.manualRevision();
         CompletableFuture<UpdateChecker> automatic = checks.check(false);
         CompletableFuture<UpdateChecker> manual = checks.check(true);
         assertSame(automatic, manual);
+        assertTrue(checks.manualRevision() > revBefore);
         finish.countDown();
-        manual.get(5, TimeUnit.SECONDS);
+        UpdateChecker taken = manual.get(5, TimeUnit.SECONDS);
         assertEquals(1, count.get());
+        assertNotNull(checks.unseen());
+        checks.notified(taken);
         assertNull(checks.unseen());
         assertFalse(checks.due());
+        assertTrue(checks.statusSummary().contains("9.0.0"));
         assertFalse(new UpdateChecks(state, () -> release("9.0.0"), now::get).due());
         now.addAndGet(TimeUnit.DAYS.toMillis(1));
         assertTrue(checks.due());
@@ -196,7 +201,9 @@ public final class AutomaticUpdateTest {
             complete();
             assertSame(result, ShadowDialog.getLatestDialog());
             assertFalse(result.isShowing());
-            assertNull(checks.unseen());
+            // 提前关闭手动检查窗口，未展示的新版不能误记为已提醒。
+            assertNotNull(checks.unseen());
+            assertTrue(checks.statusSummary().contains("9.0.0"));
         } finally { finish.countDown(); }
     }
 

@@ -447,11 +447,22 @@ namespace FeiqLight
                 () => Task.Run(() => store.CompactHistories()),
                 owner =>
                 {
-                    using (var manager = new HistoryStorageDialog(store, network, RefreshImportedHistory))
+                    using (var manager = new HistoryStorageDialog(
+                        store,
+                        network,
+                        RefreshImportedHistory,
+                        () =>
+                        {
+                            using (var cleanup = new HistoryCleanupDialog(store, network, this))
+                            {
+                                cleanup.ShowDialog(owner);
+                            }
+                        }))
                     {
                         manager.ShowDialog(owner);
                     }
-                }))
+                },
+                ConnectionDetailsText))
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK)
                 {

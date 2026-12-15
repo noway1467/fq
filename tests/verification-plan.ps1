@@ -1,4 +1,4 @@
-#requires -Version 7.0
+﻿#requires -Version 7.0
 param([Parameter(Mandatory)][string]$TemporaryDirectory)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -19,8 +19,8 @@ function Case([string]$Name, [scriptblock]$Body) {
     Write-Output "PASS $Name"
 }
 Case '文档改动不触发程序测试，未知代码明确列为未覆盖' {
-    $plan = Get-VerificationPlan @('docs/开发与验证.md', 'src/NewFeature.cs')
-    Check ($plan.Documentation.Count -eq 1 -and $plan.Unmapped -contains 'src/NewFeature.cs') '丢失未覆盖文件'
+    $plan = Get-VerificationPlan @('docs/开发与验证.md', '.gitignore', 'src/NewFeature.cs')
+    Check ($plan.Documentation.Count -eq 2 -and $plan.Unmapped -contains 'src/NewFeature.cs') '丢失未覆盖文件'
     Check (!$plan.WindowsSend.Count -and !$plan.AndroidTests.Count -and !$plan.Interop) '自动扩成无关测试'
     $receive = Get-VerificationPlan @('src/ChatForm.Receive.cs')
     Check ($receive.WindowsSend.Count -eq 1 -and $receive.WindowsSend -contains '附件取消回执') '接收改动未选中对应的回执回归'
@@ -29,6 +29,13 @@ Case 'Windows 草稿和队列共用入口去重，不拉起 Android 或浏览器
     $plan = Get-VerificationPlan @('src/ChatForm.cs', 'src/ChatForm.Send.cs', 'tests/Recheck128Tests.cs')
     Check ($plan.WindowsSend.Count -eq 1 -and $plan.WindowsRecheck -contains '*') '未合并同一套测试'
     Check (!$plan.AndroidTests.Count -and !$plan.Browser.Count -and !$plan.Interop) '单端修改误触发其他层'
+}
+Case '拒收持久化及重启补发登记双端定向入口' {
+    $windows = Get-VerificationPlan @('src/LocalStore.Rejections.cs', 'src/MainForm.Rejections.cs',
+        'src/LanService.Releases.cs', 'tests/SendPreparationRecoveryTests.Rejections.cs')
+    Check (!$windows.Unmapped.Count -and $windows.WindowsSend.Count -eq 4 -and $windows.Interop) 'Windows 拒收入口遗漏'
+    $android = Get-VerificationPlan @('android/app/src/main/java/org/feiqlight/android/RejectionOutbox.java')
+    Check (!$android.Unmapped.Count -and $android.AndroidTests.Count -eq 3) 'Android 拒收入口遗漏'
 }
 Case '共用终端和页面只选一次浏览器回归' {
     $plan = Get-VerificationPlan @('assets/tools/terminal.js', 'assets/tools/app.js', 'assets/tools/remote-input.js')
@@ -73,5 +80,20 @@ Case '真实 Git 合并暂存、未暂存、新增与删除，不遗漏被工作
     Remove-Item -LiteralPath "$repo/deleted.cs"
     $files = @(Get-VerificationChangedFiles $repo)
     Check (($files -join ',') -eq 'deleted.cs,new.cs,staged.cs,working.cs') 'Git 改动集合遗漏或重复'
+}
+Case '性能与日常体验新协作者和清理弹窗均登记双端定向入口' {
+    $win = Get-VerificationPlan @('src/ChatForm.HistoryLoad.cs', 'src/HistoryCleanup.cs', 'src/HistoryCleanupDialog.cs',
+        'src/TransferFailureFeedback.cs', 'src/TransferWindow.Batch.cs', 'src/ReceiveCoordinator.cs',
+        'src/SettingsDialog.About.cs', 'src/UpdatePrompt.cs')
+    Check (!$win.Unmapped.Count -and $win.WindowsPerformance.Count -ge 6) 'Windows P/U 入口漏登记'
+    $and = Get-VerificationPlan @('android/app/src/main/java/org/feiqlight/android/HistoryCleanup.java',
+        'android/app/src/main/java/org/feiqlight/android/HistoryCleanupUi.java',
+        'android/app/src/main/java/org/feiqlight/android/HistoryQueryCoordinator.java',
+        'android/app/src/main/java/org/feiqlight/android/TransferBatchActions.java',
+        'android/app/src/main/java/org/feiqlight/android/TransferFailureFeedback.java',
+        'android/app/src/main/java/org/feiqlight/android/ChatRow.java',
+        'android/app/src/main/java/org/feiqlight/android/UpdateChecks.java',
+        'android/app/src/main/java/org/feiqlight/android/UpdateUi.java')
+    Check (!$and.Unmapped.Count -and $and.AndroidTests.Count -ge 4) 'Android P/U 入口漏登记'
 }
 Write-Output "RESULT passed=$passed failed=0"

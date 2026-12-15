@@ -16,6 +16,7 @@ import org.feiqlight.android.core.*;
 /** 负责局域网节点的建连、切网监听、断开、后台锁与状态通知。 */
 final class ServiceConnectionHost {
     private final ChatService service;
+    final TransferFailureFeedback.Tracker failureTracker = new TransferFailureFeedback.Tracker();
 
     ServiceConnectionHost(ChatService service) {
         this.service = service;
@@ -221,6 +222,7 @@ final class ServiceConnectionHost {
                 }
                 @Override public void networkReset() {
                     if (service.currentConnection(epoch)) {
+                        failureTracker.clear();
                         service.autoRetry.onNetworkReset();
                         service.guestHost.requestStopGuest();
                         service.guestHost.closeGateways();
@@ -237,6 +239,9 @@ final class ServiceConnectionHost {
                             service.guestHost.closeSharing();
                         }
                     });
+                }
+                @Override public boolean commitOutgoing(LanNode.Peer peer, LanNode.Message message) throws IOException {
+                    return service.transfers.commitOutgoing(peer, message, epoch);
                 }
                 @Override public void message(LanNode.Peer peer, LanNode.Message message, boolean update) {
                     if (!message.outgoing || update || service.currentConnection(epoch)) {
@@ -456,15 +461,25 @@ final class ServiceConnectionHost {
 
     String connectionDetails() {
         LanNode current = service.node;
-        if (current == null) return service.status;
+        String failureLine = "\n最近失败：" + failureTracker.summary();
+        if (current == null) {
+            int rawPort = service.getSharedPreferences("settings", ChatService.MODE_PRIVATE).getInt("port", 2425);
+            int configured = rawPort >= 1024 && rawPort <= 65535 ? rawPort : 2425;
+            return "当前网络：" + service.status + "\n监听端口：UDP / TCP " + configured + "（未监听）" + failureLine;
+        }
         String reason = current.networkStatus();
-        if (!current.networkAvailable()) return reason;
-        return current.networkDescription() + "\nUDP / TCP " + current.port() + " 已监听"
+        if (!current.networkAvailable()) {
+            return "当前网络：" + reason + "\n监听端口：UDP / TCP " + current.port() + failureLine;
+        }
+        return "当前网络：" + current.networkDescription()
+                + "\n监听端口：UDP / TCP " + current.port() + " 已监听"
                 + (reason.isEmpty() ? "" : " · " + reason)
+                + failureLine
                 + "\n找不到设备？请检查端口、防火墙和热点隔离，或手动添加 IP。";
     }
 
     void disconnect() {
+        failureTracker.clear();
         service.autoRetry.onNetworkReset();
         service.transfers.dismissOutcome();
         service.screenshotSync.suspend();

@@ -76,6 +76,39 @@ namespace FeiqLight
             return record.Outgoing && network.CanCancelOutgoingFile(record.PeerId, record.Packet, fileId);
         }
 
+        internal Task<bool> CancelOutgoingTransferSilentAsync(ChatRecord record, int fileId)
+        {
+            return Task.Run(() => network.CancelOutgoingFile(record.PeerId, record.Packet, fileId, record.State, true));
+        }
+
+        internal int PendingPreparationCount(string peerId)
+        {
+            return chats.Values
+                .Where(chat => !chat.IsDisposed && (String.IsNullOrEmpty(peerId) || chat.PeerId == peerId))
+                .Sum(chat => chat.PreparingSendCount);
+        }
+
+        internal int CancelPreparingSendsForScope(string peerId)
+        {
+            int canceled = 0;
+            foreach (ChatForm chat in chats.Values.ToArray())
+            {
+                if (chat.IsDisposed) continue;
+                if (!String.IsNullOrEmpty(peerId) && chat.PeerId != peerId) continue;
+                canceled += chat.CancelPreparingSends();
+            }
+            return canceled;
+        }
+
+        internal bool RetryOutgoingRecordFromTasks(ChatRecord record)
+        {
+            if (record == null || !record.Outgoing || !record.CanRetryManually) return false;
+            Peer peer = TransferPeer(record.PeerId);
+            if (peer == null) return false;
+            GetOrCreateChat(peer).RetryRecord(CurrentTransferRecord(record));
+            return true;
+        }
+
         internal async void CancelTransfer(ChatRecord record, int fileId)
         {
             using (var confirm = new ConfirmDialog(

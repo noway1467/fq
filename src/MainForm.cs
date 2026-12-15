@@ -319,6 +319,9 @@ namespace FeiqLight
             network.OfferCanceled += OnOfferCanceled;
             network.OfferFileCanceled += OnOfferFileCanceled;
             network.DeliveryChanged += OnDelivery;
+            network.CommitOutgoing = store.Append;
+            network.CommitReceivedFile = (sender, packet, file, path) =>
+                store.CommitReceivedFile(sender.Id, packet, file.Id, path);
             network.Error += OnError;
             network.TransferChanged += OnTransfer;
             autoRetryTimer.Tick += delegate
@@ -356,6 +359,7 @@ namespace FeiqLight
                 }
             };
             shareTimer.Start();
+            InitializeRejections();
             Theme.Changed += ApplyWallpaper;
             Microsoft.Win32.SystemEvents.UserPreferenceChanged += SystemThemeChanged;
             // ModernWindow 可能在基类构造时创建句柄，此时 network 尚未赋值。

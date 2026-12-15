@@ -21,9 +21,22 @@ final class UpdateUi {
     private final Runnable delayed = this::automatic;
     private int epoch;
     private Dialog automaticDialog;
+    private Runnable statusListener;
     UpdateChecks checks;
 
     UpdateUi(MainActivity activity) { a = activity; }
+
+    String statusSummary() {
+        return checks().statusSummary();
+    }
+
+    void observeStatus(Runnable listener) {
+        statusListener = listener;
+    }
+
+    private void notifyStatusChanged() {
+        if (statusListener != null) statusListener.run();
+    }
 
     private UpdateChecks checks() {
         if (checks == null) checks = UpdateChecks.get(a);
@@ -59,6 +72,7 @@ final class UpdateUi {
         CompletableFuture<UpdateChecker> result = source.due()
                 ? source.check(false) : CompletableFuture.completedFuture(null);
         result.whenComplete((release, failure) -> ui.post(() -> {
+            notifyStatusChanged();
             if (failure != null) {
                 Log.i("FeiQ", "自动检查更新未完成", failure);
                 return;
@@ -85,17 +99,20 @@ final class UpdateUi {
         a.updateDialog = dialog;
         UpdateChecks source = checks();
         source.check(true).whenComplete((result, failure) -> ui.post(() -> {
-            if (failure == null) source.notified(result);
+            notifyStatusChanged();
             if (a.isDestroyed() || a.isFinishing() || !dialog.isShowing()) return;
             if (failure != null) {
                 Log.i("FeiQ", "手动检查更新未完成", failure);
                 state.setText(UpdateChecker.errorMessage(failure));
-            } else if (UpdateChecker.compare(result.version, BuildConfig.VERSION_NAME) > 0) {
-                state.setText("发现新版 " + result.version + "\n当前版本 " + BuildConfig.VERSION_NAME);
-                download.setOnClickListener(v -> open(result));
-                download.setVisibility(View.VISIBLE);
             } else {
-                state.setText("当前已是最新版本 " + BuildConfig.VERSION_NAME);
+                source.notified(result);
+                if (UpdateChecker.compare(result.version, BuildConfig.VERSION_NAME) > 0) {
+                    state.setText("发现新版 " + result.version + "\n当前版本 " + BuildConfig.VERSION_NAME);
+                    download.setOnClickListener(v -> open(result));
+                    download.setVisibility(View.VISIBLE);
+                } else {
+                    state.setText("当前已是最新版本 " + BuildConfig.VERSION_NAME);
+                }
             }
         }));
     }

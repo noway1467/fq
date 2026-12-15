@@ -253,6 +253,12 @@ final class NavigationMenusUi {
         update.setContentDescription("关于：检查更新");
         update.setOnClickListener(v -> checkUpdates());
         content.addView(update, a.settingsUi.settingSpacing(16, 0));
+        TextView updateStatus = a.text(a.updateUi.statusSummary(), 12, a.MUTED);
+        updateStatus.setContentDescription("最近更新检查状态");
+        content.addView(updateStatus, a.settingsUi.settingSpacing(8, 0));
+        a.updateUi.observeStatus(() -> {
+            if (updateStatus.isAttachedToWindow()) updateStatus.setText(a.updateUi.statusSummary());
+        });
         return content;
     }
 

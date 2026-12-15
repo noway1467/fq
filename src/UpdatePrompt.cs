@@ -10,7 +10,7 @@ namespace FeiqLight
         internal static readonly Version CurrentVersion =
             new Version(typeof(UpdatePrompt).Assembly.GetName().Version.ToString(3));
 
-        private static UpdateChecks Session(Form owner)
+        internal static UpdateChecks Session(Form owner)
         {
             for (Form form = owner; form != null; form = form.Owner)
             {
@@ -40,8 +40,8 @@ namespace FeiqLight
             try
             {
                 UpdateChecker result = await (fetch == null ? checks.Check(true) : Task.Run(fetch));
+                if (owner.IsDisposed || owner.Disposing || !owner.Visible) return;
                 if (fetch == null) checks.Notified(result);
-                if (owner.IsDisposed || owner.Disposing) return;
                 if (result.Version > CurrentVersion) ShowNewVersion(owner, result);
                 else using (var notice = new NoticeDialog("检查更新", "当前已是最新版本 " + CurrentVersion))
                     notice.ShowDialog(owner);

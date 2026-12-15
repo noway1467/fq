@@ -17,6 +17,8 @@ namespace FeiqLight
             public string Version { get; set; }
             public string Page { get; set; }
             public string Notified { get; set; }
+            public bool LastAttemptFailed { get; set; }
+            public string LastFailureMessage { get; set; }
         }
 
         internal static readonly UpdateChecks Standalone = new UpdateChecks(null);
@@ -27,8 +29,8 @@ namespace FeiqLight
         private readonly JavaScriptSerializer json = new JavaScriptSerializer();
         private State state = new State();
         private Task<UpdateChecker> pending;
-        private bool manualRequested;
         internal int ManualRevision { get; private set; }
+        internal event Action Changed;
 
         internal UpdateChecks(string root, Func<UpdateChecker> fetch = null, Func<DateTime> now = null)
         {
@@ -71,38 +73,85 @@ namespace FeiqLight
             lock (gate)
             {
                 if (manual) ManualRevision++;
-                if (pending != null && !pending.IsCompleted)
-                {
-                    manualRequested |= manual;
-                    return pending;
-                }
-                manualRequested = manual;
+                if (pending != null && !pending.IsCompleted) return pending;
                 pending = Task.Run(() =>
                 {
+                    Exception failure = null;
                     try
                     {
                         UpdateChecker result = fetch();
                         lock (gate)
                         {
-                            state.SuccessTicks = now().Ticks;
+                            long currentTicks = now().Ticks;
+                            state.SuccessTicks = currentTicks;
                             state.Version = result.Version.ToString();
                             state.Page = result.Page;
-                            // 用户已接管本次检查，即使关掉结果窗，也不再迟到弹出自动提醒。
-                            if (manualRequested) state.Notified = state.Version;
+                            state.LastAttemptFailed = false;
+                            state.LastFailureMessage = null;
                         }
                         return result;
                     }
+                    catch (Exception error)
+                    {
+                        failure = error.GetBaseException();
+                        throw;
+                    }
                     finally
                     {
+                        Action notify;
                         lock (gate)
                         {
                             state.AttemptTicks = now().Ticks;
+                            if (failure != null)
+                            {
+                                state.LastAttemptFailed = true;
+                                state.LastFailureMessage = failure is IOException && !String.IsNullOrWhiteSpace(failure.Message)
+                                    ? failure.Message
+                                    : "网络不可用或无法读取更新信息";
+                            }
                             Save();
+                            notify = Changed;
                         }
+                        if (notify != null) notify();
                     }
                 });
                 return pending;
             }
+        }
+
+        internal string StatusSummary(Version current)
+        {
+            lock (gate)
+            {
+                if (state.AttemptTicks <= 0 && state.SuccessTicks <= 0) return "最近检查：尚未检查";
+                Version savedVersion;
+                bool hasVersion = Version.TryParse(state.Version, out savedVersion);
+                if (state.LastAttemptFailed)
+                {
+                    string attemptTime = FormatLocalTime(state.AttemptTicks);
+                    string reason = String.IsNullOrWhiteSpace(state.LastFailureMessage)
+                        ? "检查失败" : state.LastFailureMessage;
+                    string line = "最近检查：" + attemptTime + " · 检查失败（" + reason + "）";
+                    if (state.SuccessTicks > 0 && hasVersion)
+                    {
+                        string prev = savedVersion > current
+                            ? "发现新版 " + savedVersion : "已是最新版 " + savedVersion;
+                        line += "\n上次成功：" + FormatLocalTime(state.SuccessTicks) + " · " + prev;
+                    }
+                    return line;
+                }
+                long ticks = state.SuccessTicks > 0 ? state.SuccessTicks : state.AttemptTicks;
+                string timeText = FormatLocalTime(ticks);
+                if (!hasVersion) return "最近检查：" + timeText + " · 检查完成";
+                return "最近检查：" + timeText + " · "
+                    + (savedVersion > current ? "发现新版 " + savedVersion : "当前已是最新版本 " + current);
+            }
+        }
+
+        private static string FormatLocalTime(long utcTicks)
+        {
+            if (utcTicks <= 0) return "";
+            return new DateTime(utcTicks, DateTimeKind.Utc).ToLocalTime().ToString("yyyy-MM-dd HH:mm");
         }
 
         internal UpdateChecker Unseen(Version current)

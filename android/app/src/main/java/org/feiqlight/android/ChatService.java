@@ -451,6 +451,7 @@ public final class ChatService extends Service {
                 synchronized (canceledIncomingOffers) {
                     for (String key : store.incomingCancellations()) canceledIncomingOffers.put(key, true);
                 }
+                receives.outbox.recoverInterrupted();
                 List<ChatStore.TransferState> saved = store.transfers(null, 2000);
                 main.post(() -> {
                     for (ChatStore.TransferState item : saved) {
@@ -752,9 +753,11 @@ public final class ChatService extends Service {
     void clearOffers(Consumer<Usage> done) { storageMaintenance.clearOffers(done); }
     void fail(Exception error) {
         diagnostics.record(Diagnostics.Event.Error);
-        showError(error.getMessage() == null ? error.getClass().getSimpleName() : error.getMessage());
+        connections.failureTracker.record(error, error.getMessage(), false);
+        showError(TransferFailureFeedback.formatUserMessage(error, error.getMessage()));
     }
     void showError(String text) {
+        if (connections != null) connections.failureTracker.record(null, text, true);
         main.post(() -> { for (Observer observer : new ArrayList<>(observers)) observer.error(text); });
     }
 

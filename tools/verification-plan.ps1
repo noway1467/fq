@@ -1,4 +1,4 @@
-# 这里只登记已有回归的选择关系；未登记的代码必须显式列出，不能用默认全量掩盖遗漏。
+﻿# 这里只登记已有回归的选择关系；未登记的代码必须显式列出，不能用默认全量掩盖遗漏。
 function Get-VerificationChangedFiles([string]$Project, [string]$BaseRef = 'HEAD') {
     $revision = & git -C $Project rev-parse --verify --end-of-options "$BaseRef^{commit}"
     if ($LASTEXITCODE -ne 0) { throw "无法解析验证基线：$BaseRef" }
@@ -19,6 +19,13 @@ function Get-VerificationChangedFiles([string]$Project, [string]$BaseRef = 'HEAD
 function Get-VerificationPlan([string[]]$Files) {
     $android = 'org.feiqlight.android.'
     $rules = @(
+        @{ Pattern = '^src/(LocalStore\.Rejections|MainForm\.Rejections|LanService\.Releases)\.cs$'
+            WindowsSend = @('拒收通知写失败', '保存后拒收', '附件取消回执', '清理聊天记录后待发拒收'); Interop = $true },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/RejectionOutbox\.java$'
+            AndroidTests = @("${android}RejectionOutboxTest", "${android}ReceiveRejectionTest",
+                "${android}SendPreparationRecoveryTest.offlineRefusal*") },
+        @{ Pattern = '^tests/SendPreparationRecoveryTests\.Rejections\.cs$'
+            WindowsSend = @('拒收通知写失败', '保存后拒收', '附件取消回执', '清理聊天记录后待发拒收') },
         @{ Pattern = '^src/(LocalStore\.(AttachmentIndex|ReceivedRecovery)|FileStamp|HistoryCompaction|HistoryStorage|Models)\.cs$'
             WindowsTransfer = @('local-files'); WindowsSend = @('单一读出口', '跨端共用入站批次', '普通文本') },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(FileTaskIndex|HistoryArchive|TaskAdapter|TaskPageQuery|TaskSource|core/HistoryCipher)\.java$'
@@ -153,19 +160,55 @@ function Get-VerificationPlan([string[]]$Files) {
             Browser = @('interaction', 'terminal-errors', 'terminal-lifecycle') },
         @{ Pattern = '^(tools/verify\.ps1|tools/verification-plan\.ps1|tests/verification-plan\.ps1)$'
             PlanCheck = $true },
+        @{ Pattern = '^src/ChatForm\.HistoryLoad\.cs$'; WindowsPerformance = @('P1') },
+        @{ Pattern = '^src/ReceiveCoordinator\.cs$'
+            WindowsPerformance = @('P2'); WindowsTransfer = @('active-actions') },
+        @{ Pattern = '^src/TransferFailureFeedback\.cs$'; WindowsPerformance = @('U1', 'UI') },
+        @{ Pattern = '^src/TransferWindow\.Batch\.cs$'
+            WindowsPerformance = @('U2'); WindowsTransfer = @('sources') },
+        @{ Pattern = '^src/HistoryCleanup\.cs$'
+            WindowsPerformance = @('U3'); WindowsTransfer = @('local-files') },
+        @{ Pattern = '^src/HistoryCleanupDialog\.cs$'; WindowsPerformance = @('U3', 'UI') },
+        @{ Pattern = '^src/(SettingsDialog\.About|UpdatePrompt)\.cs$'
+            WindowsPerformance = @('U4', 'UI'); WindowsReview = @('持久化更新记录') },
+        @{ Pattern = '^tests/AutomaticUpdateTests\.cs$'
+            WindowsReview = @('持久化更新记录'); WindowsPerformance = @('U4') },
+        @{ Pattern = '^tests/performance-experience\.ps1$'; WindowsPerformance = @('*'); PlanCheck = $true },
+        @{ Pattern = '^tests/PerformanceExperienceTests\.cs$'; WindowsPerformance = @('*') },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/ChatRow\.java$'
+            AndroidTests = @("${android}PerformanceExperienceTest.p3CoalescesDuplicateProgressAndRefreshesOnlyVisibleCardsAndTerminal",
+                "${android}SettingsMessageTest.transferSpeedUpdatesCardAndClearsOnCompletionWithoutScrolling") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/HistoryQueryCoordinator\.java$'
+            AndroidTests = @("${android}HistoryArchiveTest", "${android}PerformanceExperienceTest") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/TransferFailureFeedback\.java$'
+            AndroidTests = @("${android}PerformanceExperienceTest.u1ClassifiesAllFiveFailuresRedactsSecretsAndClearsOnNetworkReset",
+                "${android}PerformanceExperienceTest.p3CoalescesDuplicateProgressAndRefreshesOnlyVisibleCardsAndTerminal") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/TransferBatchActions\.java$'
+            AndroidTests = @("${android}PerformanceExperienceTest.u2BatchFilterProtectsSavedRefusedWaitingAndOtherPeers",
+                "${android}TaskSourceTest") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/HistoryCleanup\.java$'
+            AndroidTests = @("${android}PerformanceExperienceTest.u3FilteredCleanupPreviewCancelAndSeparateConfirmationsProtectOriginalsAndBusy",
+                "${android}ReceiveRejectionTest.failedHistoryDeletionPreservesPartialUntilRetryCommits") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/HistoryCleanupUi\.java$'
+            AndroidTests = @("${android}PerformanceExperienceTest.nativeUiRendersDiagnosticsAboutAndCleanupInLightAndDark") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/Update(Checks|Ui)\.java$'
+            AndroidTests = @("${android}AutomaticUpdateTest",
+                "${android}PerformanceExperienceTest.u4ShowsCheckTimeAndPreservesLastSuccessOnFailureAndUnreadNotNotified",
+                "${android}PerformanceExperienceTest.nativeUiRendersDiagnosticsAboutAndCleanupInLightAndDark") },
         @{ Pattern = '^tests/android-targeted\.ps1$'
             AndroidTests = @("${android}core.ConnectionCleanupTest"); PlanCheck = $true }
     )
     $plan = [ordered]@{
         Files = @($Files | Sort-Object -Unique)
-        WindowsReview = @(); WindowsRecheck = @(); WindowsSend = @(); WindowsConnection = @(); AndroidTests = @(); Browser = @()
+        WindowsReview = @(); WindowsRecheck = @(); WindowsSend = @(); WindowsConnection = @(); WindowsPerformance = @()
+        AndroidTests = @(); Browser = @()
         Interop = $false; WindowsShare = $false; WindowsTools = @(); DesktopInput = $false
         PlanCheck = $false; ProtocolVectors = $false; WindowsTransfer = @(); Unmapped = @(); Documentation = @(); Reasons = @()
     }
-    $listKeys = @('WindowsReview', 'WindowsRecheck', 'WindowsSend', 'WindowsConnection', 'WindowsTools',
-        'WindowsTransfer', 'AndroidTests', 'Browser')
+    $listKeys = @('WindowsReview', 'WindowsRecheck', 'WindowsSend', 'WindowsConnection', 'WindowsPerformance',
+        'WindowsTools', 'WindowsTransfer', 'AndroidTests', 'Browser')
     foreach ($file in $plan.Files) {
-        if ($file -match '\.md$|^LICENSE$|^\.agents/') {
+        if ($file -match '\.md$|^LICENSE$|^\.agents/|^\.gitignore$') {
             $plan.Documentation += $file
             continue
         }

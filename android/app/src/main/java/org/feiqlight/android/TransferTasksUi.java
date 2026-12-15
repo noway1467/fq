@@ -43,9 +43,11 @@ import org.feiqlight.android.core.TransferStage;
 /** 负责传输任务页面、筛选/搜索、任务状态文案、快捷操作及批量暂停/继续。 */
 final class TransferTasksUi {
     private final MainActivity a;
+    final TransferBatchActions batchActions;
 
     TransferTasksUi(MainActivity activity) {
         this.a = activity;
+        this.batchActions = new TransferBatchActions(activity, this);
     }
 
     void showTasks(String sourceKey) {
@@ -152,6 +154,7 @@ final class TransferTasksUi {
         page.requestFocus();
         dialog.setOnDismissListener(d -> {
             tasks.stop();
+            batchActions.reset();
             if (a.selectionOwner == input) a.finishSelection();
             if (a.tasksDialog == dialog) {
                 if (a.service != null) a.service.transfers.resumed.clear();
@@ -192,9 +195,10 @@ final class TransferTasksUi {
         LinearLayout options = a.column();
         Dialog menu = a.sheet("传输任务操作", options, null, null);
         a.fileActionsUi.fileAction(options, menu, "继续当前列表中的接收", this::continueCurrentReceives);
-        a.fileActionsUi.fileAction(options, menu, "暂停当前列表中的接收", () -> {
-            if (a.service == source) currentReceives(source::pauseReceives);
-        });
+        a.fileActionsUi.fileAction(options, menu, "暂停当前列表中的接收", batchActions::pauseCurrentScope);
+        a.fileActionsUi.fileAction(options, menu, "只重试当前列表中的失败项", batchActions::retryFailedCurrentScope);
+        a.fileActionsUi.fileAction(options, menu, "取消当前列表中的未完成任务",
+                () -> batchActions.cancelCurrentScope(true));
         int queued = source.queuedTransfers();
         if (queued > 0) {
             a.fileActionsUi.fileAction(options, menu, "取消排队发送任务", () -> a.fileActionsUi.confirm(
@@ -528,9 +532,18 @@ final class TransferTasksUi {
     }
 
     private void currentReceives(java.util.function.Consumer<List<ChatStore.FileTask>> action) {
+        currentScopeTasks(action, null);
+    }
+
+    void currentScopeTasks(
+            java.util.function.Consumer<List<ChatStore.FileTask>> action,
+            Runnable onAbort) {
         TaskAdapter expected = a.taskAdapter;
         ChatService source = a.service;
-        if (expected == null || source == null) return;
+        if (expected == null || source == null) {
+            if (onAbort != null) onAbort.run();
+            return;
+        }
         expected.refreshForBatch();
         TaskPageQuery query = expected.selection();
         long generation = expected.selectionGeneration;
@@ -541,10 +554,14 @@ final class TransferTasksUi {
         BooleanSupplier current = () -> a.service == source && a.taskAdapter == expected && expected.dialog.isShowing()
                 && generation == expected.selectionGeneration && query.sameFilter(expected.selection());
         source.receivedFiles.fileTasks(query, true, result -> {
-            if (!current.getAsBoolean()) return;
+            if (!current.getAsBoolean()) {
+                if (onAbort != null) onAbort.run();
+                return;
+            }
             result.rows.removeIf(item -> !query.matchesState(taskState(item)));
             action.accept(result.rows);
         }, () -> {
+            if (onAbort != null) onAbort.run();
             if (current.getAsBoolean()) a.error("读取批量接收任务失败，请重试");
         });
     }
