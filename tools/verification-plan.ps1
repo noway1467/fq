@@ -176,7 +176,7 @@ function Get-VerificationPlan([string[]]$Files) {
             WindowsReview = @('持久化更新记录'); WindowsPerformance = @('U4') },
         @{ Pattern = '^tests/performance-experience\.ps1$'; WindowsPerformance = @('*'); PlanCheck = $true },
         @{ Pattern = '^tests/PerformanceExperienceTests\.cs$'; WindowsPerformance = @('*') },
-        @{ Pattern = '^tests/PerformanceExperienceTests\.CleanupUi\.cs$'; WindowsPerformance = @('UI') },
+        @{ Pattern = '^tests/PerformanceExperienceTests\.CleanupUi\.cs$'; WindowsPerformance = @('P1', 'U3', 'UI') },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/ChatRow\.java$'
             AndroidTests = @("${android}PerformanceExperienceTest.p3CoalescesDuplicateProgressAndRefreshesOnlyVisibleCardsAndTerminal",
                 "${android}SettingsMessageTest.transferSpeedUpdatesCardAndClearsOnCompletionWithoutScrolling") },

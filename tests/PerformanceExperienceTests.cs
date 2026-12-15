@@ -159,6 +159,7 @@ namespace FeiqLight
 
             Check(store.LargeHistory(peerA.Id), "P1: peerA 应判定为大历史");
             Check(store.ShouldLoadHistoryAsync(peerA.Id, 150), "P1: 冷启动应走异步首次加载");
+            CheckDismissedHistory(dataDir, settings, peerA);
 
             using (var network = new LanService(settings, LoopbackPorts.Chat(), true, "p1-test"))
             using (var main = new MainForm(network, store))

@@ -739,69 +739,6 @@ namespace FeiqLight
             Theme.StyleMenu(menu); menu.PerformLayout();
             menu.Show(source, new Point(source.Width, source.Height + 4), ToolStripDropDownDirection.BelowLeft);
         }
-        private async void ShowHistory(object sender, EventArgs e)
-        {
-            locationVersion++;
-            using (HistoryDialog dialog = new HistoryDialog(store, peer, main))
-                if(dialog.ShowDialog(main)==DialogResult.OK&&dialog.LocatedRecord!=null) {
-                    main.OpenChat(peer);
-                    await LocateMessageAsync(dialog.LocatedRecord);
-                }
-        }
-        internal async Task LocateMessageAsync(ChatRecord target)
-        {
-            if (target.PeerId != peer.Id) return;
-            CancelPendingHistoryLoad();
-            int request = ++locationVersion;
-            EnsureChatContext();
-            try
-            {
-                bool found;
-                if (store.LargeHistory(peer.Id))
-                {
-                    var context = await Task.Run(
-                        () => store.ReadArchive(peer.Id, "", 0, target, CancellationToken.None));
-                    if (IsDisposed || main.IsDisposed || main.ActiveChat != this || request != locationVersion) return;
-                    found = ShowLocation(target, context.Records, context.HasNewer);
-                }
-                else found = LocateMessage(target);
-                if (!found) Error("无法定位", "这条消息已删除。");
-            }
-            catch (IOException error)
-            {
-                if (!IsDisposed && !main.IsDisposed && main.ActiveChat == this && request == locationVersion)
-                    Error("读取聊天记录失败", error.Message);
-            }
-            catch (UnauthorizedAccessException error)
-            {
-                if (!IsDisposed && !main.IsDisposed && main.ActiveChat == this && request == locationVersion)
-                    Error("读取聊天记录失败", error.Message);
-            }
-        }
-        internal bool LocateMessage(ChatRecord target)
-        {
-            if (target.PeerId != peer.Id) return false;
-            CancelPendingHistoryLoad();
-            var records = store.History(peer.Id, 500);
-            bool older = !records.Any(record => record.Packet == target.Packet && record.Outgoing == target.Outgoing);
-            if (older) records = store.ReadArchive(peer.Id, "", 0, target, CancellationToken.None).Records;
-            return ShowLocation(target, records, older);
-        }
-        private bool ShowLocation(ChatRecord target, List<ChatRecord> records, bool older)
-        {
-            if (!records.Any(record => record.Packet == target.Packet && record.Outgoing == target.Outgoing))
-                return false;
-            showingArchive = older;
-            initialHistoryLoaded = true;
-            SetReturnToLatestVisible(older);
-            UpdatePreparations(false);
-            history.SetLoadingHint(null);
-            history.RecordLimit = 500;
-            history.CharacterLimit = Int32.MaxValue;
-            history.SetRecords(records.Select(ProjectRecord));
-            RefreshLocalFilesAsync();
-            return history.RevealRecord(target);
-        }
         private void Error(string title, string text) { if (IsDisposed || Disposing || main.IsDisposed || main.Disposing) return; using (NoticeDialog dialog = new NoticeDialog(title, text)) dialog.ShowDialog(main); }
         public int PendingFileCount { get { return files.Items.Count; } }
         internal string PeerId { get { return peer.Id; } }

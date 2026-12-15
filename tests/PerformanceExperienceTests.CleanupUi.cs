@@ -262,6 +262,43 @@ namespace FeiqLight
             }
         }
 
+        private static void CheckDismissedHistory(string dataDir, AppSettings settings, Peer peer)
+        {
+            var store = new LocalStore(dataDir);
+            using (var network = new LanService(settings, FeiqLight.Tests.LoopbackPorts.Chat(), true, "dismiss"))
+            using (var main = new MainForm(network, store))
+            using (var entered = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            using (var timer = new System.Windows.Forms.Timer { Interval = 30 })
+            {
+                store.HistoryScanHook = id => {
+                    entered.Set();
+                    Check(release.Wait(10000), "关闭聊天记录后没有释放扫描");
+                };
+                main.Show();
+                main.OpenChat(peer);
+                ChatForm chat = main.ActiveChat;
+                var editor = GetField<RichTextBox>(chat, "editor");
+                editor.Text = "保留草稿";
+                Check(entered.Wait(3000), "未进入冷读");
+                bool closed = false;
+                timer.Tick += delegate {
+                    var dialog = Application.OpenForms.OfType<HistoryDialog>().FirstOrDefault();
+                    if (dialog == null) return;
+                    timer.Stop();
+                    dialog.Close();
+                    closed = true;
+                };
+                timer.Start();
+                try { Descendants(chat).OfType<Button>().Single(b => b.AccessibleName == "聊天记录").PerformClick(); }
+                finally { release.Set(); }
+                Check(closed && WaitUntil(() => chat.InitialHistoryLoaded && !chat.IsLoadingHistory), "关闭历史窗口后仍在加载");
+                Check(GetField<BubbleHistory>(chat, "history").Records.Last().Packet == 1200 && editor.Text == "保留草稿",
+                    "关闭历史窗口后消息或草稿缺失");
+                main.ExitApplication();
+            }
+        }
+
         private delegate bool WindowVisitor(IntPtr window, IntPtr state);
 
         [DllImport("user32.dll")]

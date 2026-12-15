@@ -50,6 +50,8 @@ Windows 接收操作的回归按职责分在 [接收与历史](../tests/Transfer
 
 ### 拆分模块与细分职责入口
 
+聊天记录窗口关闭及定位见 [ChatForm.HistoryLoad](../src/ChatForm.HistoryLoad.cs)，清理提交后的会话与任务刷新见 [MainForm.LocalFiles](../src/MainForm.LocalFiles.cs)。两类窗口的交互回归见 [PerformanceExperienceTests.CleanupUi](../tests/PerformanceExperienceTests.CleanupUi.cs)。
+
 | 职责 | Windows | Android / 共用资源 |
 | --- | --- | --- |
 | 主窗口、页面、菜单与系统结果 | [MainForm.Shell.cs](../src/MainForm.Shell.cs)、[MainForm.Menus.cs](../src/MainForm.Menus.cs) | [MainPagesUi.java](../android/app/src/main/java/org/feiqlight/android/MainPagesUi.java)、[NavigationMenusUi.java](../android/app/src/main/java/org/feiqlight/android/NavigationMenusUi.java)、[ActivityResultsUi.java](../android/app/src/main/java/org/feiqlight/android/ActivityResultsUi.java) |
