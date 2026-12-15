@@ -450,7 +450,8 @@ final class ChatMessageActionsUi {
     }
 
     private int rowHighlightColor(float factor) {
-        int baseAlpha = a.isDarkTheme() ? 60 : 42;
+        int baseAlpha = a.isDarkTheme() ? 102 : 82;
+        if (a.selectingMessages) baseAlpha = a.isDarkTheme() ? 60 : 42;
         int alpha = Math.max(0, Math.min(255, Math.round(baseAlpha * factor)));
         return Color.argb(alpha, Color.red(a.BLUE), Color.green(a.BLUE), Color.blue(a.BLUE));
     }

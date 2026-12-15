@@ -254,7 +254,7 @@ public final class ChatScrollAndHighlightTest {
                 assertEquals(Color.red(activity.BLUE), Color.red(color));
                 assertEquals(Color.green(activity.BLUE), Color.green(color));
                 assertEquals(Color.blue(activity.BLUE), Color.blue(color));
-                assertTrue("淡蓝背景应为半透明", Color.alpha(color) >= 32 && Color.alpha(color) <= 70);
+                assertEquals("引用定位要明显强于多选底色", 82, Color.alpha(color));
                 assertNull(otherRow.getBackground());
 
                 // 1 秒内保持高亮。
@@ -293,7 +293,9 @@ public final class ChatScrollAndHighlightTest {
                 activity.messageActionsUi.beginMessageSelection(msg5);
                 assertNull(activity.locatedMessage);
                 assertNull(otherRow.getBackground());
-                assertTrue(activity.chatRows.get("5:true").row.getBackground() instanceof ColorDrawable);
+                View marked = activity.chatRows.get("5:true").row;
+                assertTrue(marked.getBackground() instanceof ColorDrawable);
+                assertEquals("多选沿用原底色", 42, Color.alpha(((ColorDrawable) marked.getBackground()).getColor()));
                 assertNull(activity.messageViews.get("5:true").getForeground());
             }
         } finally {

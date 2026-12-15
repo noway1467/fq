@@ -178,7 +178,12 @@ final class GuestSharingUi {
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, -2);
         cp.bottomMargin = a.dp(8);
         box.addView(card, cp);
-        Dialog dialog = a.sheet("临时浏览器传输", box, null, null);
+        Dialog dialog = a.sheet("临时浏览器传输", box, "结束临时传输", d -> {
+            d.dismiss();
+            if (source.guestTransfer() != active) return;
+            source.stopGuest();
+            a.error("临时传输已结束，已接收文件保留");
+        });
 
         LinearLayout sessionActions = a.row();
         Button receivedFiles = a.button("查看已接收文件", false);
@@ -211,10 +216,6 @@ final class GuestSharingUi {
             sessionActions.addView(textTransfer, textAction);
         }
         box.addView(sessionActions);
-        a.fileActionsUi.fileAction(box, dialog, "结束临时传输", () -> {
-            source.stopGuest();
-            a.error("临时传输已结束，完整文件保留");
-        });
 
         Handler countdownHandler = new Handler(Looper.getMainLooper());
         Runnable countdown = new Runnable() {
@@ -222,7 +223,7 @@ final class GuestSharingUi {
                 if (!dialog.isShowing() || a.isDestroyed()) return;
                 if (source.guestTransfer() != active || !active.active()) {
                     dialog.dismiss();
-                    a.error("本次临时传输已结束，请重新开启生成新链接");
+                    a.error("传输已结束，重新开启可获取新链接");
                     return;
                 }
                 badge.setText(active.neverExpires
