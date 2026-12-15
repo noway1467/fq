@@ -21,6 +21,8 @@ namespace FeiqLight
         private readonly object pairingGate = new object();
         private int revision;
         private readonly string root;
+        private static readonly object messageNumberGate = new object();
+        private long nextMessageNumber, messageNumberLimit;
         private readonly X509Certificate2 certificate;
         private Dictionary<string, string> trusted;
         public readonly string Fingerprint;
@@ -173,6 +175,39 @@ namespace FeiqLight
         public static string RemoteFingerprint(SslStream stream) { return stream.RemoteCertificate == null ? null : Hash(stream.RemoteCertificate.GetRawCertData()); }
         private static bool Matches(X509Certificate remote, string expected) { return remote != null && ValidCertificate(remote) && Hash(remote.GetRawCertData()) == expected; }
         private static bool ValidCertificate(X509Certificate remote) { using (X509Certificate2 value = new X509Certificate2(remote)) return value.NotBefore.ToUniversalTime() <= DateTime.UtcNow && value.NotAfter.ToUniversalTime() >= DateTime.UtcNow; }
+        internal long NextMessageNumber()
+        {
+            // 避开旧版随机编号和时间戳编号。先持久化整段上界，崩溃后只会跳号。
+            lock (messageNumberGate)
+            {
+                if (nextMessageNumber == messageNumberLimit)
+                {
+                    string path = Path.Combine(root, "message-sequence");
+                    long first;
+                    try
+                    {
+                        byte[] bytes = File.ReadAllBytes(path);
+                        if (bytes.Length != 8) throw new IOException("消息编号记录损坏，未发送。");
+                        first = BitConverter.ToInt64(bytes, 0);
+                    }
+                    catch (FileNotFoundException)
+                    {
+                        // 换机导入旧记录时，独立安装也不应从相同的号码开始。
+                        byte[] seed = new byte[8];
+                        using (var random = RandomNumberGenerator.Create()) random.GetBytes(seed);
+                        first = (1L << 52) | (BitConverter.ToInt64(seed, 0) & ((1L << 51) - 1));
+                    }
+                    if (first < (1L << 52) || first > (1L << 53) - 4096)
+                        throw new IOException("消息编号记录无效，未发送。");
+                    long limit = first + 4096;
+                    AtomicBytes(path, BitConverter.GetBytes(limit));
+                    nextMessageNumber = first;
+                    messageNumberLimit = limit;
+                }
+                return nextMessageNumber++;
+            }
+        }
+
         public static void AtomicBytes(string path, byte[] bytes)
         {
             string temporary = path + ".new";

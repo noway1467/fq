@@ -155,6 +155,11 @@ final class TransferCoordinator {
     }
 
     private void publishProgress(String key, ChatService.FileProgress progress) {
+        if (progress != null && progress.retryPolicy == ReceiveRetry.STOPPED) {
+            synchronized (service.autoRetriedReceives) {
+                service.autoRetriedReceives.remove(key);
+            }
+        }
         resumed.update(key, progress);
         service.fileProgress.remove(key);
         if (progress != null) {
@@ -294,6 +299,11 @@ final class TransferCoordinator {
             service.publish();
         }
         if (update && message.outgoing) {
+            if (SendRetry.of(message) == SendRetry.STOPPED) {
+                synchronized (service.autoRetriedSends) {
+                    service.autoRetriedSends.remove(peer.id() + "/" + message.number);
+                }
+            }
             if (message.textRecipient != null && "已送达".equals(message.state)) service.scheduleAutoRetry();
             else service.retryAfterTask();
         }
@@ -341,6 +351,7 @@ final class TransferCoordinator {
             for (LanNode.Peer peer : peers) live.put(peer.id(), peer);
         }
         service.autoRetry.updateOnlinePeers(live);
+        service.receives.outbox.peersChanged(current, live);
         service.preparations.recovery.peersChanged(current, live);
         List<ChatStore.Conversation> list = service.store.conversations();
         for (ChatStore.Conversation item : list) {

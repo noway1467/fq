@@ -63,6 +63,12 @@ final class AutoRetryCoordinator {
     void onNetworkReset() {
         cancelDelay();
         networkRecoveryEpoch.incrementAndGet();
+        synchronized (service.autoRetriedReceives) {
+            service.autoRetriedReceives.clear();
+        }
+        synchronized (service.autoRetriedSends) {
+            service.autoRetriedSends.clear();
+        }
     }
 
     void onNetworkRecovered() {
@@ -110,9 +116,7 @@ final class AutoRetryCoordinator {
                     && (previous.count >= ReceiveRetry.MAX_ATTEMPTS || SystemClock.elapsedRealtime() < previous.next)) {
                 return false;
             }
-            if (previous == null && tried.size() >= 4096) {
-                tried.remove(tried.keySet().iterator().next());
-            }
+            // 一批可超过 4096 项。终态提交和切网才回收计数，避免同一轮无限重试。
             if (previous == null || !token.equals(previous.token)) {
                 previous = new AutoRetryAttempt(token);
             }

@@ -350,6 +350,121 @@ public final class SendPreparationRecoveryTest {
         }
     }
 
+    @Test public void offlineRefusalCommitsWithHistoryThenReplaysOnlyUnsavedFile() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.online();
+            waitFor(f.service, () -> !f.remote.peers().isEmpty());
+            LanNode.Peer recipient = f.remote.peers().get(0);
+            LanNode.Peer sender = f.local.peers().get(0);
+            File saved = new File(f.service.getFilesDir(), "saved.txt");
+            File refused = new File(f.service.getFilesDir(), "refused.txt");
+            Files.write(saved.toPath(), CONTENT);
+            Files.write(refused.toPath(), CONTENT);
+            LanNode.Message sent = f.remote.sendMessage(recipient, "部分拒收", Arrays.asList(saved, refused));
+            waitFor(f.service, () -> f.service.waiting.size() == 2);
+            f.service.node = null;
+            File kept = f.service.receivedFile(sender, sent.number, sent.files.get(0));
+            Files.createDirectories(kept.toPath().getParent());
+            Files.write(kept.toPath(), CONTENT);
+            File target = f.service.receivedFile(sender, sent.number, sent.files.get(1));
+            File partial = LanNode.partialFile(sender, sent.number, sent.files.get(1), target);
+            Files.write(partial.toPath(), new byte[]{1, 2});
+            android.database.sqlite.SQLiteDatabase db = f.service.store.getWritableDatabase();
+            db.execSQL("CREATE TRIGGER deny_notice BEFORE INSERT ON pending_rejections "
+                    + "BEGIN SELECT RAISE(ABORT,'通知写入失败'); END");
+            f.service.reject(sender, sent.number);
+            waitFor(f.service, () -> !f.service.receives.rejecting(sender.id(), sent.number, 1));
+            assertTrue(partial.exists());
+            assertEquals(2, f.service.waiting.size());
+            assertEquals("已收到", f.service.store.findMessage(sender.id(), sent.number, false).state);
+            assertTrue(f.remote.offering(recipient.id(), sent.number, 1));
+            db.execSQL("DROP TRIGGER deny_notice");
+            f.service.reject(sender, sent.number);
+            waitFor(f.service, () -> !f.service.receives.rejecting(sender.id(), sent.number, 1));
+            assertFalse(partial.exists());
+            assertArrayEquals(CONTENT, Files.readAllBytes(kept.toPath()));
+            assertTrue(f.remote.offering(recipient.id(), sent.number, 1));
+            try (ChatStore reopened = new ChatStore(f.service)) {
+                assertEquals(1, android.database.DatabaseUtils.queryNumEntries(
+                        reopened.getReadableDatabase(), "pending_rejections"));
+            }
+            f.service.node = f.local;
+            f.service.io.submit(f.service::publish).get();
+            waitFor(f.service, () -> !f.remote.offering(recipient.id(), sent.number, 1)
+                    && android.database.DatabaseUtils.queryNumEntries(db, "pending_rejections") == 0);
+            assertTrue(f.remote.offering(recipient.id(), sent.number, 0));
+        }
+    }
+
+    @Test public void reconnectDrainsNextRejectionPageAndForgettingRemovesOnlyMatchingDevice() throws Exception {
+        try (Fixture f = new Fixture()) {
+            android.database.sqlite.SQLiteDatabase db = f.service.store.getWritableDatabase();
+            String insert = "INSERT INTO pending_rejections(device,fingerprint,packet,file,expires) VALUES(?,?,?,-1,?)";
+            long expires = System.currentTimeMillis() + 60000;
+            for (int i = 1; i <= 65; i++) {
+                db.execSQL(insert, new Object[]{f.target.deviceId, f.target.fingerprint, i, expires});
+            }
+            db.execSQL(insert, new Object[]{f.target.deviceId, "b".repeat(64), 66, expires});
+            f.online();
+            f.service.io.submit(f.service::publish).get();
+            waitFor(f.service, () -> android.database.DatabaseUtils.queryNumEntries(db, "pending_rejections") == 1);
+            db.execSQL(insert, new Object[]{f.target.deviceId, f.target.fingerprint, 67, expires});
+            f.service.forgetSecurity(f.target);
+            f.service.io.submit(() -> {}).get();
+            assertEquals(1, android.database.DatabaseUtils.queryNumEntries(db, "pending_rejections"));
+            assertEquals(66, android.database.DatabaseUtils.longForQuery(db, "SELECT packet FROM pending_rejections", null));
+        }
+    }
+
+    @Test public void longFolderPathsSplitWithoutLosingEntries() throws Exception {
+        List<SendFiles.Entry> entries = new ArrayList<>();
+        String prefix = ("深".repeat(72) + "/").repeat(24);
+        for (int i = 0; i < 20; i++) entries.add(new SendFiles.Entry(Uri.EMPTY, prefix + i + ".txt"));
+        for (int start = 0; start < entries.size();) {
+            int end = SendFiles.batchEnd(entries, start);
+            assertTrue(end > start && end - start < 20);
+            List<Protocol.Attachment> files = new ArrayList<>();
+            for (int i = start; i < end; i++) {
+                Protocol.Attachment file = new Protocol.Attachment(i - start, i + ".txt", 1, 1);
+                file.sha256 = "a".repeat(64);
+                file.relativePath = entries.get(i).relative;
+                files.add(file);
+            }
+            byte[] wire = Protocol.encode(1L << 52, "test", "host", Protocol.MESSAGE | Protocol.FILE | Protocol.UTF8,
+                    "", Protocol.files(files), "1".repeat(32), null, "b".repeat(64), "2".repeat(32), 123);
+            List<Protocol.Attachment> decoded = Protocol.parseFiles(Protocol.parse(wire).extra);
+            assertEquals(files.size(), decoded.size());
+            for (int i = start; i < end; i++) assertEquals(entries.get(i).relative, decoded.get(i - start).relativePath);
+            start = end;
+        }
+        assertEquals(20, SendFiles.batchEnd(Collections.nCopies(21, new SendFiles.Entry(Uri.EMPTY, "目录/a")), 0));
+    }
+
+    @Test public void retryBudgetSurvivesLargeBatchUntilReconnect() {
+        LinkedHashMap<String, ChatService.AutoRetryAttempt> attempts = new LinkedHashMap<>();
+        for (int i = 0; i < ReceiveRetry.MAX_ATTEMPTS; i++) {
+            assertTrue(AutoRetryCoordinator.markAutoRetry(attempts, "first", "1:1"));
+            attempts.get("first").next = 0;
+        }
+        for (int i = 0; i < 5000; i++) AutoRetryCoordinator.markAutoRetry(attempts, "file/" + i, "1:1");
+        assertFalse(AutoRetryCoordinator.markAutoRetry(attempts, "first", "1:1"));
+        assertTrue(AutoRetryCoordinator.markAutoRetry(attempts, "first", "1:2"));
+    }
+
+    @Test public void messageNumbersReserveBeforeUseAndSkipOnRestart() throws Exception {
+        File root = new File(RuntimeEnvironment.getApplication().getFilesDir(), "number-reservation");
+        SecureIdentity identity = new SecureIdentity(root);
+        File obstacle = new File(root, "message-sequence.new");
+        assertTrue(obstacle.mkdir());
+        assertThrows(IOException.class, identity::nextMessageNumber);
+        assertTrue(obstacle.delete());
+        long first = identity.nextMessageNumber();
+        assertTrue(first >= (1L << 52));
+        assertEquals(first + 4096, new SecureIdentity(root).nextMessageNumber());
+        for (int i = 1; i < 4096; i++) assertEquals(first + i, identity.nextMessageNumber());
+        assertEquals(first + 8192, identity.nextMessageNumber());
+    }
+
     @Test public void queuedTextSurvivesSwitchPreservesReplyAndForwardsOnce() throws Exception {
         try (Fixture f = new Fixture()) {
             LanNode.Message reply = new LanNode.Message();

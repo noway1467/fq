@@ -9,12 +9,33 @@ import org.feiqlight.android.core.LanNode;
 import android.os.CancellationSignal;
 import java.io.Closeable;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.util.*;
 
 final class SendFiles {
+    private static final String DIGEST_PLACEHOLDER = String.join("", Collections.nCopies(64, "0"));
     static int limit(SharedPreferences prefs,String key,int fallback){int value=prefs.getInt(key,fallback);return value>=100&&value<=50000?value:fallback;}
     static int batchLimit(Context context){return limit(context.getSharedPreferences("settings",Context.MODE_PRIVATE),"batch_file_limit",5000);}
     static final class Entry {final Uri uri;final String relative;final long size;Entry(Uri uri,String relative){this(uri,relative,-1);}Entry(Uri uri,String relative,long size){this.uri=uri;this.relative=relative;this.size=size;}}
+    static int batchEnd(List<Entry> entries, int start) throws IOException {
+        int remaining = Protocol.FOLDER_LIST_BYTES;
+        int limit = Math.min(entries.size(), start + Protocol.MAX_ATTACHMENTS_PER_MESSAGE);
+        int end = start;
+        while (end < limit) {
+            String path = entries.get(end).relative;
+            String name = path.substring(path.lastIndexOf('/') + 1);
+            Protocol.Attachment file = new Protocol.Attachment(end - start, name, Long.MAX_VALUE, Long.MAX_VALUE);
+            file.relativePath = path;
+            file.sha256 = DIGEST_PLACEHOLDER;
+            int bytes = Protocol.files(Collections.singletonList(file)).getBytes(StandardCharsets.UTF_8).length;
+            if (bytes > remaining) break;
+            remaining -= bytes;
+            end++;
+        }
+        if (end == start) throw new IOException("文件路径过长，无法生成邀请");
+        return end;
+    }
+
     static List<Entry> folder(Context context,Uri tree)throws IOException {
         return folder(context,tree,1000);
     }

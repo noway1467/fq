@@ -201,7 +201,6 @@ namespace FeiqLight
                         Modified=new DateTime(item.ModifiedTicks,DateTimeKind.Utc), Expires=new DateTime(item.ExpiresTicks,DateTimeKind.Utc),
                         DeviceId=item.DeviceId, Fingerprint=item.Fingerprint, Sha256=item.Sha256, TransferState=transferState, Percent=percent, Canceled=true };
                     if (previous != null) previous.SetOutgoingProgress(percent, transferState, 0);
-                    sequence=Math.Max(sequence,item.Record.Packet);
                     continue;
                 }
                 if(stored){transferState="对方已校验保存";percent=100;}
@@ -215,7 +214,6 @@ namespace FeiqLight
                         DeviceId=item.DeviceId,Fingerprint=item.Fingerprint,Sha256=item.Sha256,Record=item.Record,FileId=item.FileId,TransferState=transferState,
                         Percent=Math.Max(0,Math.Min(100,percent)),Stored=transferState=="对方已校验保存"
                 };
-                sequence=Math.Max(sequence,item.Record.Packet);
             }
             string journal=Path.Combine(dataRoot,"transfer-offer-completions.log");
             // 只忽略崩溃截断的最后半条；完整但损坏的记录必须报错。先写新快照，再清日志。

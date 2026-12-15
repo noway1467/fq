@@ -363,7 +363,6 @@ final class LanOfferStore {
                 if(format==1||!origin.startsWith("uri:"))o.file=new File(origin);
                 o.expires=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(Math.min(TimeUnit.DAYS.toMillis(7),until-System.currentTimeMillis()));
                 node.offers.put(o.packet+":"+o.id,o);
-                node.sequence.accumulateAndGet(o.packet,Math::max);
             }
             Map<String,StoredOfferState> states=StoredOffers.readOfferStates(in);
             for(Map.Entry<String,StoredOfferState> entry:states.entrySet()){
@@ -422,7 +421,7 @@ final class LanOfferStore {
         node.sessions.requireSecurePeer(item.deviceId,item.fingerprint);
         if(sources.isEmpty()||sources.size()>Protocol.MAX_ATTACHMENTS_PER_MESSAGE)throw new IOException("每批请选择 1–20 个文件");
         Message m=new Message();
-        m.number=node.sequence.incrementAndGet();
+        m.number = node.security.nextMessageNumber();
         m.time=System.currentTimeMillis();
         m.outgoing=true;
         m.text="";
@@ -555,13 +554,13 @@ final class LanOfferStore {
         }
         node.sessions.requireSecurePeer(item.deviceId,item.fingerprint);
         Message m = new Message();
-        m.number = node.sequence.incrementAndGet();
+        m.number = original == null ? node.security.nextMessageNumber() : original.number;
         m.time = System.currentTimeMillis();
         m.text = text;
         m.outgoing = true;
         SendRetry.AWAITING_ACK.set(m, "等待确认");
         applyReply(m,peer,reply);
-        if(original!=null) { m.number=original.number;m.time=original.time; }
+        if (original != null) m.time = original.time;
         Map<String,Offer> additions=new HashMap<>();
         for (File file:paths) {
             if (!file.isFile() || !Protocol.safeName(file.getName())) throw new IOException("文件不可读、名称不安全或过长");

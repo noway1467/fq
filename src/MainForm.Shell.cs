@@ -314,7 +314,11 @@ namespace FeiqLight
         {
             InvalidateRetry(record);
             TrackTransfer(record);
-            try { store.Append(record); }
+            try
+            {
+                store.Append(record);
+                ForgetFinishedAttempts(record);
+            }
             catch (Exception e) { status.Text = "记录保存失败：" + e.Message; }
         }
 

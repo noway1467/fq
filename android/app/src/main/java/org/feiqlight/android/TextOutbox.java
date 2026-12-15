@@ -3,14 +3,12 @@ package org.feiqlight.android;
 import android.os.Build;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.util.concurrent.atomic.AtomicLong;
 import org.feiqlight.android.core.LanNode;
 import org.feiqlight.android.core.SecureIdentity;
 import org.feiqlight.android.core.SendRetry;
 
 /** 普通文本提交以聊天库事务为界。网络节点可以在持久化之前或之后被重建。 */
 final class TextOutbox {
-    private static final AtomicLong sequence = new AtomicLong();
     private final ChatService service;
 
     TextOutbox(ChatService service) { this.service = service; }
@@ -33,7 +31,9 @@ final class TextOutbox {
                 || MessageText.asFile(text)) throw new IOException("请输入有效的普通文本消息");
         LanNode.Message message = new LanNode.Message();
         message.time = System.currentTimeMillis();
-        message.number = sequence.updateAndGet(previous -> Math.max(previous + 1, message.time * 1024));
+        LanNode node = service.node;
+        SecureIdentity identity = node == null ? AppIdentity.get(service) : node.security();
+        message.number = identity.nextMessageNumber();
         message.outgoing = true;
         message.text = text;
         SendRetry.RETRYABLE.set(message, LanNode.Message.WAITING_TEXT);

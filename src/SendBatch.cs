@@ -9,6 +9,31 @@ namespace FeiqLight
     internal static class SendBatch
     {
         internal sealed class Item {internal string Path,Relative;}
+        private static readonly string DigestPlaceholder = new string('0', 64);
+        internal static int BatchEnd(List<Item> items, int start, string text)
+        {
+            bool asFile = MessageText.AsFile(text);
+            // 预留报文头、身份与引用。转 TXT 时再留出提示正文和生成的文件项。
+            int remaining = Protocol.MaxPacketBytes - 2048 -
+                (asFile ? 512 : System.Text.Encoding.UTF8.GetByteCount(text ?? ""));
+            int limit = Math.Min(items.Count, start + Protocol.MaxAttachmentsPerMessage - (asFile ? 1 : 0));
+            int end = start;
+            while (end < limit)
+            {
+                Item item = items[end];
+                var file = new Attachment {
+                    Id = end - start, Name = Path.GetFileName(item.Path), RelativePath = item.Relative,
+                    Size = Int64.MaxValue, Modified = Int64.MaxValue, Sha256 = DigestPlaceholder
+                };
+                int bytes = System.Text.Encoding.UTF8.GetByteCount(Protocol.FileList(new[] { file }));
+                if (bytes > remaining) break;
+                remaining -= bytes;
+                end++;
+            }
+            if (end == start) throw new IOException("文件路径过长，无法生成邀请。");
+            return end;
+        }
+
         internal static List<Item> Expand(IEnumerable<string> paths, int limit = 1000, CancellationToken cancellation = default(CancellationToken))
         {
             List<Item> result=new List<Item>();

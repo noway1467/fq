@@ -236,13 +236,14 @@ final class SendPreparationQueue {
                 }
             }
             if(direct.size()==entries.size()) {
-                for (int start = 0; start < direct.size(); start += 20) {
+                for (int start = 0; start < direct.size();) {
                     checkTransfer(task);
                     validate(preparation);
                     current.awaitSendSlot(task);
-                    int end = Math.min(start + 20, direct.size());
+                    int end = SendFiles.batchEnd(entries, start);
                     current.sendSources(target, direct.subList(start, end), task, start == 0 ? preparation.reply : null);
                     preparation.submitted = end;
+                    start = end;
                     service.main.post(() -> service.clearReply(target.id(), preparation.reply));
                 }
                 return;
@@ -250,9 +251,13 @@ final class SendPreparationQueue {
             long total=0;for(SendFiles.Entry entry:entries)if(entry.size>0){if(entry.size>Long.MAX_VALUE-total)throw new IOException("所选文件总大小超出支持范围");total+=entry.size;}
             LanNode.requireSpace(service.directory("offers"),total);
             int sent=0;
-            for(int start=0;start<entries.size();start+=20){List<File> copies=new ArrayList<>();Map<String,String> relatives=new HashMap<>();boolean published=false;
+            while (sent < entries.size()) {
+                int end = SendFiles.batchEnd(entries, sent);
+                List<File> copies = new ArrayList<>();
+                Map<String, String> relatives = new HashMap<>();
+                boolean published = false;
                 try {
-                    for(SendFiles.Entry entry:entries.subList(start,Math.min(start+20,entries.size()))){
+                    for (SendFiles.Entry entry : entries.subList(sent, end)) {
                         checkTransfer(task);
                         String name=entry.relative.substring(entry.relative.lastIndexOf('/')+1);
                         File dir=new File(service.directory("offers"),UUID.randomUUID().toString());

@@ -18,6 +18,8 @@ public final class SecureIdentity {
     public interface Confirmation { boolean confirm(String name,String code) throws IOException; }
     public Confirmation confirmation;
     private final File root;
+    private static final Object messageNumberGate = new Object();
+    private long nextMessageNumber, messageNumberLimit;
     private final X509Certificate certificate;
     private final KeyManager[] keys;
     private final Properties trusted=new Properties();
@@ -136,6 +138,31 @@ public final class SecureIdentity {
         try{socket.startHandshake();}catch(IOException|RuntimeException error){socket.close();throw error;}finally{timeout.cancel(false);}
     }
     public static String remoteFingerprint(SSLSocket socket)throws IOException{try{return hash(socket.getSession().getPeerCertificates()[0].getEncoded());}catch(CertificateEncodingException e){throw new IOException("证书无效",e);}}
+    public long nextMessageNumber() throws IOException {
+        // 与桌面端同一编号范围。离线文本和在线邀请共用号段，先写上界再使用。
+        synchronized (messageNumberGate) {
+            if (nextMessageNumber == messageNumberLimit) {
+                File path = new File(root, "message-sequence");
+                long first;
+                try {
+                    byte[] bytes = Files.readAllBytes(path.toPath());
+                    if (bytes.length != 8) throw new IOException("消息编号记录损坏，未发送");
+                    first = java.nio.ByteBuffer.wrap(bytes).order(java.nio.ByteOrder.LITTLE_ENDIAN).getLong();
+                } catch (NoSuchFileException fresh) {
+                    // 换机导入旧记录时，独立安装也不应从相同的号码开始。
+                    first = (1L << 52) | (new SecureRandom().nextLong() & ((1L << 51) - 1));
+                }
+                if (first < (1L << 52) || first > (1L << 53) - 4096)
+                    throw new IOException("消息编号记录无效，未发送");
+                long limit = first + 4096;
+                atomic(path, java.nio.ByteBuffer.allocate(8).order(java.nio.ByteOrder.LITTLE_ENDIAN).putLong(limit).array());
+                nextMessageNumber = first;
+                messageNumberLimit = limit;
+            }
+            return nextMessageNumber++;
+        }
+    }
+
     public static void atomic(File path,byte[] bytes)throws IOException{
         File temporary=new File(path.getPath()+".new");try(FileOutputStream output=new FileOutputStream(temporary)){output.write(bytes);output.getFD().sync();}
         Files.move(temporary.toPath(),path.toPath(),StandardCopyOption.REPLACE_EXISTING,StandardCopyOption.ATOMIC_MOVE);

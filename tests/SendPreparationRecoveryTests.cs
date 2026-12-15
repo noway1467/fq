@@ -318,12 +318,49 @@ internal static partial class SendPreparationRecoveryTests
         }
     }
 
+    private static void LongFolderInvitations()
+    {
+        string prefix = String.Concat(Enumerable.Repeat(new string('深', 72) + "/", 24));
+        var items = Enumerable.Range(0, 20).Select(i => new SendBatch.Item {
+            Path = i + ".txt", Relative = prefix + i + ".txt"
+        }).ToList();
+        string body = new string('x', MessageText.FileThreshold);
+        for (int start = 0; start < items.Count;)
+        {
+            int end = SendBatch.BatchEnd(items, start, body);
+            Check(end > start && end - start < 20, "长路径未按字节拆批");
+            var files = items.GetRange(start, end - start).Select((item, id) => new Attachment {
+                Id = id, Name = item.Path, RelativePath = item.Relative, Sha256 = new string('a', 64)
+            }).ToList();
+            byte[] wire = Protocol.EncodeReply(1L << 52, "test", "host",
+                Protocol.SendMessage | Protocol.FileAttach | Protocol.Utf8, body, Protocol.FileList(files),
+                new string('1', 32), null, new string('b', 64), new string('2', 32), 123);
+            Packet packet;
+            Check(Protocol.TryParse(wire, out packet) && Protocol.ParseFiles(packet.Extra)
+                .Select(file => file.RelativePath).SequenceEqual(files.Select(file => file.RelativePath)),
+                "长路径拆批后丢失附件");
+            start = end;
+            body = "";
+        }
+        foreach (var item in items) item.Relative = null;
+        Check(SendBatch.BatchEnd(items, 0, "") == 20, "普通文件未保留每批 20 项");
+        Check(SendBatch.BatchEnd(items, 0, new string('x', MessageText.FileThreshold + 1)) == 19, "未给 TXT 留位");
+    }
+
     private static void TextRecovery(string root)
     {
         string data = Path.Combine(root, "stored-text");
         long first;
         using (var f = new Fixture(data))
         {
+            string temporary = Path.Combine(data, "a", "message-sequence.new");
+            using (File.Open(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                bool failed = false;
+                try { f.Local.Security.NextMessageNumber(); }
+                catch (IOException) { failed = true; }
+                Check(failed && !File.Exists(Path.Combine(data, "a", "message-sequence")), "未写入上界却分配了消息号");
+            }
             f.Chat.ForwardContent("只转发一次 😀", new string[0]);
             ChatRecord queued = f.Store.History(f.Target.Id, 10).Single();
             first = queued.Packet;
@@ -332,9 +369,11 @@ internal static partial class SendPreparationRecoveryTests
             string key = f.Target.Id + "/" + first;
             MethodInfo mark = typeof(MainForm).GetMethod("MarkAutoRetry", BindingFlags.Static | BindingFlags.NonPublic);
             MethodInfo ready = typeof(MainForm).GetMethod("AutoRetryReady", BindingFlags.Instance | BindingFlags.NonPublic);
-            for (int i = 0; i < 4; i++) mark.Invoke(null, new object[] { attempts, Field(f.Main, "autoSendOrder"), key, "同代" });
+            for (int i = 0; i < 4; i++) mark.Invoke(null, new object[] { attempts, key, "同代" });
+            for (int i = 0; i < 5000; i++) mark.Invoke(null, new object[] { attempts, "批次/" + i, "同代" });
             object[] check = { attempts, key, "同代" };
-            Check(!(bool)ready.Invoke(f.Main, check), "未耗尽夹具的重试额度");
+            Check(!(bool)ready.Invoke(f.Main, check), "大批量任务重置了同轮已耗尽的重试额度");
+            Check((bool)ready.Invoke(f.Main, new object[] { attempts, key, "上线后" }), "重新上线未恢复额度");
             var timer = (System.Windows.Forms.Timer)Field(f.Main, "autoRetryTimer");
             timer.Stop();
             Check(f.Main.RetryText(f.Target, queued, false) && (bool)ready.Invoke(f.Main, check) && timer.Enabled,
@@ -361,6 +400,7 @@ internal static partial class SendPreparationRecoveryTests
                 "重启与上线后未按原号送达两条");
             var received = f.Inbox.ToArray();
             Check(received[0].Record.Packet == first && received[1].Record.ReplyPacket == 81, "次序、消息号或引用丢失");
+            Check(received[1].Record.Packet >= first + 4096, "重启后复用了预留中的消息号");
             Check(f.Store.History(f.Target.Id, 10).Count == 3, "重发新增了气泡");
         }
     }
@@ -753,6 +793,7 @@ internal static partial class SendPreparationRecoveryTests
         run("跨端共用入站批次状态向量及混合拒收汇总", IncomingBatchVectors);
         run("工具回连额度满时立即唤醒并归还票据", () => ReverseAtCapacity(args[0]));
         run("普通文本断网、转发、引用、取消、重启原号与顺序", () => TextRecovery(args[0]));
+        run("文件夹长中文路径拆批、正文和引用", LongFolderInvitations);
         run("普通文本关开关与撤信再配对停止", () => TextStops(args[0]));
         run("哈希阻塞期间普通文本自动和手动重发", () => TextDuringHash(args[0]));
         run("离线切网自动恢复、更新地址、真实传文件及明暗等待状态", () => Recovery(args[0]));

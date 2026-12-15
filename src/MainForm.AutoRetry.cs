@@ -22,8 +22,7 @@ namespace FeiqLight
             new Dictionary<string, AutoRetryAttempt>();
         private readonly Dictionary<string, AutoRetryAttempt> autoRetriedSends =
             new Dictionary<string, AutoRetryAttempt>();
-        private readonly Queue<string> autoReceiveOrder = new Queue<string>();
-        private readonly Queue<string> autoSendOrder = new Queue<string>();
+        private long retryAttemptEpoch;
         private bool autoRetryScanning;
         private bool autoRetryAgain;
         private readonly SemaphoreSlim retryPreparationSlots = new SemaphoreSlim(2, 2);
@@ -89,15 +88,9 @@ namespace FeiqLight
             return false;
         }
 
-        private static void MarkAutoRetry(
-            Dictionary<string, AutoRetryAttempt> tried, Queue<string> order, string key, string token)
+        private static void MarkAutoRetry(Dictionary<string, AutoRetryAttempt> tried, string key, string token)
         {
             AutoRetryAttempt previous;
-            if (!tried.ContainsKey(key))
-            {
-                if (tried.Count >= 4096) tried.Remove(order.Dequeue());
-                order.Enqueue(key);
-            }
             if (!tried.TryGetValue(key, out previous) || previous.Token != token)
             {
                 previous = new AutoRetryAttempt { Token = token };
@@ -105,6 +98,19 @@ namespace FeiqLight
             previous.Count++;
             previous.Next = RetryMilliseconds() + ReceiveRetryPolicy.DelayMilliseconds(previous.Count);
             tried[key] = previous;
+        }
+
+        private void ForgetFinishedAttempts(ChatRecord record)
+        {
+            string key = record.PeerId + "/" + record.Packet;
+            if (record.Outgoing)
+            {
+                if (record.DeliveryPolicy == SendRetry.Stopped) autoRetriedSends.Remove(key);
+                return;
+            }
+            if (record.Transfers == null || autoRetriedReceives.Count == 0) return;
+            foreach (FileTransferState file in record.Transfers)
+                if (file.RetryPolicy == ReceiveRetry.Stopped) autoRetriedReceives.Remove(key + "/" + file.Id);
         }
 
         internal void ScheduleAutoRetry()
@@ -146,6 +152,13 @@ namespace FeiqLight
             Dictionary<string, string> tokens = peers.ToDictionary(
                 p => p.Id,
                 p => recovery + ":" + (peerOnlineGeneration.ContainsKey(p.Id) ? peerOnlineGeneration[p.Id] : 0));
+            // 单批可超过 4096 项，不能在同一轮内因其他任务入队而丢失计数。
+            if (retryAttemptEpoch != recovery)
+            {
+                autoRetriedReceives.Clear();
+                autoRetriedSends.Clear();
+                retryAttemptEpoch = recovery;
+            }
             try
             {
                 Dictionary<string, List<ChatRecord>> records = await Task.Run(
@@ -196,7 +209,7 @@ namespace FeiqLight
                                 {
                                     if (GetOrCreateChat(peer).QueueAutoRetryTask(record, file.Id))
                                     {
-                                        MarkAutoRetry(autoRetriedReceives, autoReceiveOrder, key, tokens[peer.Id]);
+                                        MarkAutoRetry(autoRetriedReceives, key, tokens[peer.Id]);
                                     }
                                     else
                                     {
@@ -218,7 +231,7 @@ namespace FeiqLight
                             {
                                 if (network.HasPendingText(peer.Id)) continue;
                                 if (RetryText(peer, record, true))
-                                    MarkAutoRetry(autoRetriedSends, autoSendOrder, peer.Id + "/" + record.Packet, tokens[peer.Id]);
+                                    MarkAutoRetry(autoRetriedSends, peer.Id + "/" + record.Packet, tokens[peer.Id]);
                                 continue;
                             }
                             if (network.PendingMessageCount + retrySnapshots.Count >= 64 || retryPreparationSlots.CurrentCount == 0)
@@ -227,7 +240,7 @@ namespace FeiqLight
                                 continue;
                             }
                             MarkAutoRetry(
-                                autoRetriedSends, autoSendOrder, peer.Id + "/" + record.Packet, tokens[peer.Id]);
+                                autoRetriedSends, peer.Id + "/" + record.Packet, tokens[peer.Id]);
                             RetryAutomatically(peer, record, epoch, recovery);
                         }
                     }
@@ -334,6 +347,7 @@ namespace FeiqLight
         private void SaveTextState(ChatRecord record)
         {
             store.Append(record);
+            ForgetFinishedAttempts(record);
             ChatForm chat;
             if (chats.TryGetValue(record.PeerId, out chat) && !chat.IsDisposed) chat.Delivery(record);
         }

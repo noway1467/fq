@@ -24,6 +24,8 @@ public final class Protocol {
     static final int MAX_PARSED_ATTACHMENTS = 100;
     static final int MAX_AVATAR_JPEG_BYTES = 16384;
     public static final int MAX_ATTACHMENTS_PER_MESSAGE = 20;
+    // 文件夹邀请没有聊天正文，预留报文头、身份与引用字段。
+    public static final int FOLDER_LIST_BYTES = MAX_PACKET_BYTES - 2048;
     static final int HELLO_FRAME_BYTES = 4096;
     private static final Charset GBK = Charset.forName("GBK");
     private Protocol() { }

@@ -55,7 +55,7 @@ namespace FeiqLight
             if (!CanQueueText(target)) throw new IOException("设备信任或自动重试设置已变化，请重新发送。");
             if (String.IsNullOrWhiteSpace(text) || text.Contains("\0") || MessageText.AsFile(text))
                 throw new ArgumentException("请输入有效的普通文本消息。");
-            long packet = Next();
+            long packet = Security.NextMessageNumber();
             long reference = reply == null ? 0 : reply.Packet;
             bool outgoing = reply != null && reply.Outgoing;
             // 提交草稿之前执行与实际发送相同的严格报文编码校验。
@@ -448,9 +448,15 @@ namespace FeiqLight
                     if (clock.Elapsed >= deadline) throw new TransportUnavailableException("等待对方确认超时，已发邀请保留。");
                     Thread.Sleep(25);
                 }
-                var batch=expanded.Skip(offset).Take(offset==0&&longText?19:20).ToList();
-                ChatRecord record=SendContent(peer,offset==0?text:"",batch.Select(f=>f.Path).ToArray(),root,batch.ToDictionary(f=>f.Path,f=>f.Relative,StringComparer.OrdinalIgnoreCase),epoch,true,cancellation,preparation,offset==0?reply:null);
-                records.Add(record);offset+=batch.Count;sent(record,offset,expanded.Count);
+                string body = offset == 0 ? text : "";
+                int end = SendBatch.BatchEnd(expanded, offset, body);
+                var batch = expanded.GetRange(offset, end - offset);
+                ChatRecord record = SendContent(peer, body, batch.Select(f => f.Path).ToArray(), root,
+                    batch.ToDictionary(f => f.Path, f => f.Relative, StringComparer.OrdinalIgnoreCase),
+                    epoch, true, cancellation, preparation, offset == 0 ? reply : null);
+                records.Add(record);
+                offset = end;
+                sent(record, offset, expanded.Count);
             }
             return records;
         }
@@ -494,7 +500,9 @@ namespace FeiqLight
             }
             RequireSecurePeer(delivery.DeviceId,delivery.Fingerprint);
             requireTrust = requireTrust || Security.IsTrusted(delivery.DeviceId, delivery.Fingerprint);
-            long number = original == null ? Next() : original.Packet; List<Attachment> files = new List<Attachment>(); Dictionary<string, Offer> additions = new Dictionary<string, Offer>();
+            long number = original == null ? Security.NextMessageNumber() : original.Packet;
+            List<Attachment> files = new List<Attachment>();
+            Dictionary<string, Offer> additions = new Dictionary<string, Offer>();
             var canceledFileIds = new HashSet<int>();
             var completedFileIds = new HashSet<int>();
             var preparedPaths = new Dictionary<int,string>();
