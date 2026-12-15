@@ -35,6 +35,13 @@ public final class IncomingBatchVectorTest {
 
     @Test
     public void incomingBatchVectorsMatchCrossPlatformContract() throws Exception {
+        LanNode.Message manual = new LanNode.Message();
+        manual.outgoing = true;
+        SendRetry.MANUAL.set(manual, "请重新选择设备");
+        assertTrue(manual.copy().canRetry());
+        assertEquals(SendRetry.MANUAL, SendRetry.persisted(0, LanNode.Message.STOPPED_TEXT));
+        SendRetry.STOPPED.set(manual, "发送失败");
+        assertFalse(manual.canRetry());
         String raw = new String(Files.readAllBytes(vectorsPath()), StandardCharsets.UTF_8);
         JSONObject root = new JSONObject(raw);
         JSONArray retry = root.getJSONArray("retryPolicies");

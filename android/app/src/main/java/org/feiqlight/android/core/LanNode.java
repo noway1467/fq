@@ -64,7 +64,9 @@ public final class LanNode implements AutoCloseable {
         public String textRecipient;
 
         public boolean canRetry() {
-            return outgoing && (SendRetry.of(this) == SendRetry.RETRYABLE || state.contains("未确认") || state.equals("发送失败"));
+            SendRetry policy = SendRetry.of(this);
+            return outgoing && (policy == SendRetry.RETRYABLE || policy == SendRetry.MANUAL
+                    || policy == SendRetry.LEGACY_IDENTITY);
         }
         public long number, time, replyPacket;
         public String text, state, replySender, replyPreview;
@@ -98,6 +100,7 @@ public final class LanNode implements AutoCloseable {
     public interface Listener {
         void peersChanged();
         void message(Peer peer, Message message, boolean update);
+        default boolean commitOutgoing(Peer peer, Message message) throws IOException { return false; }
         void error(String text);
         default void networkStateChanged(boolean available, String reason) { }
         default void networkReset() { }

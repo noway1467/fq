@@ -190,10 +190,17 @@ namespace FeiqLight
             SendRetry policy = LegacySendRetry(state);
             return policy == SendRetry.Retryable || recoverLegacyIdentityFailure && policy == SendRetry.LegacyIdentity;
         }
+        internal static bool LegacyManualRetry(string state)
+        {
+            return state == ChatRecord.StoppedText || state == "设备身份核对未通过，未确认送达" ||
+                state == "设备信任已撤销，未确认送达" || state == "未确认送达";
+        }
+
         internal static SendRetry LegacySendRetry(string state)
         {
             // 0.9.8 将 TLS 断流也记为这个旧状态；恢复入口须先核对已信任设备，投递时再次认证。
             if (state == "等待确认") return SendRetry.AwaitingAck;
+            if (LegacyManualRetry(state)) return SendRetry.Manual;
             if (state == "身份核对未通过，未确认送达") return SendRetry.LegacyIdentity;
             string[] retryable =
             {

@@ -428,18 +428,22 @@ namespace FeiqLight
         {
             return SendBatchContent(peer, text, paths, root, sent, TransportEpoch);
         }
-        internal List<ChatRecord> SendBatchContent(Peer peer,string text,IEnumerable<string> paths,string root,Action<ChatRecord,int,int> sent,int epoch,bool requireTrust=false,CancellationToken cancellation = default(CancellationToken),IProgress<TransferProgress> preparation=null,ChatRecord reply=null)
+        internal List<ChatRecord> SendBatchContent(Peer peer, string text, IEnumerable<string> paths, string root,
+            Action<ChatRecord,int,int> sent, int epoch, bool requireTrust = false,
+            CancellationToken cancellation = default(CancellationToken), IProgress<TransferProgress> preparation = null,
+            ChatRecord reply = null, List<SendBatch.Item> expanded = null, int submitted = 0)
         {
             int limit=Settings.BatchFileLimit;
             RequireSecurePeer(peer.DeviceId,peer.Fingerprint);
-            List<SendBatch.Item> expanded=SendBatch.Expand(paths,limit,cancellation);
-            bool longText=MessageText.AsFile(text);
+            if (expanded == null) expanded = SendBatch.Expand(paths, limit, cancellation);
+            bool longText = submitted == 0 && MessageText.AsFile(text);
             if(longText&&expanded.Count>=limit)throw new IOException("超长正文需要一个 TXT 附件位置，请最多选择 "+(limit-1)+" 个文件。");
-            CheckOfferCapacity(expanded.Count+(longText?1:0),null);
+            CheckOfferCapacity(expanded.Count - submitted + (longText ? 1 : 0), null);
             CheckSendTarget(epoch,peer.DeviceId,peer.Fingerprint,requireTrust);
             VerifyPreparationPeer(peer, cancellation, requireTrust, epoch);
             List<ChatRecord> records=new List<ChatRecord>();
-            for(int offset=0;offset<expanded.Count;){
+            for (int offset = submitted; offset < expanded.Count;)
+            {
                 TimeSpan deadline=clock.Elapsed+TimeSpan.FromSeconds(30);
                 while(true){
                     cancellation.ThrowIfCancellationRequested();
@@ -613,6 +617,24 @@ namespace FeiqLight
                 }
                 }
                 if(nextOffers!=null)SaveOffers(nextOffers);
+                if (original == null && CommitOutgoing != null)
+                {
+                    // 只有新消息需要建立历史行。此时尚未对网络发送线程开放。
+                    try { CommitOutgoing(record); }
+                    catch (Exception failure)
+                    {
+                        if (nextOffers != null)
+                        {
+                            try { SaveOffers(); }
+                            catch (Exception rollback)
+                            {
+                                throw new IOException("记录和邀请回退均失败，请检查存储空间和权限。",
+                                    new AggregateException(failure, rollback));
+                            }
+                        }
+                        throw new IOException("发送记录未保存，请检查存储空间和权限。", failure);
+                    }
+                }
                 lock(gate){
                 if(trim!=null)foreach(string key in trim)offers.Remove(key);
                 if (retryTransfers != null) record.Transfers = retryTransfers;

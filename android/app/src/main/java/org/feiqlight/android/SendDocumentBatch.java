@@ -99,10 +99,10 @@ final class SendDocumentBatch {
         releaseGrant();
     }
 
-    List<LanNode.Source> directSources(LanNode.Transfer task) throws IOException {
+    List<LanNode.Source> directSources(LanNode.Transfer task, int first) throws IOException {
         if (!copies.isEmpty()) return Collections.emptyList();
         List<LanNode.Source> result = new ArrayList<>();
-        for (Uri uri : uris) {
+        for (Uri uri : uris.subList(first, uris.size())) {
             ChatService.checkTransfer(task);
             try {
                 result.add(new DocumentSource(service, uri, task));
@@ -114,8 +114,8 @@ final class SendDocumentBatch {
         return result;
     }
 
-    List<Uri> uncopied() {
-        List<Uri> remaining = new ArrayList<>(uris);
+    List<Uri> uncopied(int first) {
+        List<Uri> remaining = new ArrayList<>(uris.subList(first, uris.size()));
         remaining.removeAll(copies.keySet());
         return remaining;
     }

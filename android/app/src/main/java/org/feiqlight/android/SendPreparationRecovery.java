@@ -24,12 +24,13 @@ final class SendPreparationRecovery {
     }
 
     boolean allowed(SendPreparationQueue.Preparation item) {
-        return item.trusted && !item.canceled && item.submitted == 0
+        return item.trusted && !item.canceled && item.submitted < item.items
                 && !service.stopped && !service.disconnecting && service.storage.autoRetry()
                 && item.node != null && service.node == item.node && item.node.isPeerTrusted(item.target);
     }
 
     boolean ready(SendPreparationQueue.Preparation item) {
+        if (item.awaitingContinue) return false;
         if (!allowed(item)) return true;
         int epoch = item.node.transportEpoch();
         boolean online = item.node.refreshSendTarget(item.target, epoch);
@@ -52,13 +53,17 @@ final class SendPreparationRecovery {
     }
 
     boolean defer(SendPreparationQueue.Preparation item, Exception error) {
-        if (!(error instanceof LanNode.TransportUnavailableException) || item == null || !allowed(item)) {
-            return false;
-        }
-        return item.task == null || !item.task.isCancelled();
+        if (item == null || item.canceled || item.task != null && item.task.isCancelled()) return false;
+        if (error instanceof LanNode.TransportUnavailableException && allowed(item)) return true;
+        if (item.submitted == 0 || item.submitted >= item.items || item.node == null
+                || service.node != item.node || !item.node.isPeerTrusted(item.target)) return false;
+        item.awaitingContinue = true;
+        item.state = "剩余 " + (item.items - item.submitted) + " 个 · " + error.getMessage();
+        return true;
     }
 
     void backoff(SendPreparationQueue.Preparation item) {
+        if (item.awaitingContinue) return;
         item.waiting = true;
         if (item.epoch == item.node.transportEpoch() && item.attempts > 0) {
             item.nextAttempt = SystemClock.elapsedRealtime() + (item.attempts == 1 ? 2000 : item.attempts == 2 ? 5000 : 15000);

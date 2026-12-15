@@ -275,6 +275,46 @@ public class ReceiveRejectionTest {
         }
     }
 
+    @Test public void restartReviewsUnfinishedRefusalBeforeNotifyingSender() throws Exception {
+        ServiceController<ChatService> controller = Robolectric.buildService(ChatService.class).create();
+        ChatService service = controller.get();
+        LanNode.Peer peer = new LanNode.Peer(LanNode.endpoint("127.0.0.1:31234"), "review", "test", "发送方", "");
+        peer.deviceId = "a".repeat(32);
+        peer.fingerprint = "b".repeat(64);
+        try {
+            settle(service);
+            LanNode.Message msg = new LanNode.Message();
+            msg.number = 718;
+            msg.state = "已收到";
+            msg.text = "退出期间完成保存";
+            msg.files.add(new Protocol.Attachment(0, "saved.txt", 3, 0));
+            msg.files.add(new Protocol.Attachment(1, "refused.txt", 3, 0));
+            service.store.message(peer, msg, false, true);
+            String key = ChatService.fileKey(peer.id(), msg.number, 0, false);
+            service.activeReceives.put(key, new ChatService.ReceiveRequest(peer, msg.number, msg.files.get(0)));
+            IncomingOfferCompletion.commit(service, peer, msg.number, IncomingOfferCompletion.REFUSED, null, null, null);
+            assertEquals(2, android.database.DatabaseUtils.queryNumEntries(service.store.getReadableDatabase(), "rejection_review"));
+            assertEquals(0, android.database.DatabaseUtils.queryNumEntries(service.store.getReadableDatabase(), "pending_rejections"));
+            File kept = service.receivedFile(peer, msg.number, msg.files.get(0));
+            Files.createDirectories(kept.toPath().getParent());
+            Files.write(kept.toPath(), new byte[]{1, 2, 3});
+            service.activeReceives.remove(key);
+        } finally {
+            controller.destroy();
+            assertTrue(service.io.awaitTermination(5, TimeUnit.SECONDS));
+        }
+        ServiceController<ChatService> restored = Robolectric.buildService(ChatService.class).create();
+        try {
+            settle(restored.get());
+            ChatStore store = restored.get().store;
+            assertEquals(0, android.database.DatabaseUtils.queryNumEntries(store.getReadableDatabase(), "rejection_review"));
+            assertEquals(1, android.database.DatabaseUtils.queryNumEntries(store.getReadableDatabase(), "pending_rejections"));
+            assertEquals(1, android.database.DatabaseUtils.longForQuery(store.getReadableDatabase(),
+                    "SELECT file FROM pending_rejections", null));
+            assertEquals("已保存", store.transfer(ChatService.fileKey(peer.id(), 718, 0, false)).state);
+        } finally { restored.destroy(); }
+    }
+
     @Test public void stoppingWithARejectedWriterReleasesItsReservationAndDropsDeletion() throws Exception {
         ServiceController<ChatService> controller = Robolectric.buildService(ChatService.class).create();
         ChatService service = controller.get();

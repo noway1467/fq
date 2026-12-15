@@ -160,6 +160,8 @@ namespace FeiqLight
         public event Action<Peer, long> OfferCanceled;
         public event Action<Peer, long, int> OfferFileCanceled;
         public event Action<ChatRecord> DeliveryChanged;
+        internal Action<ChatRecord> CommitOutgoing = null;
+        internal Action<Peer, long, Attachment, string> CommitReceivedFile = null;
         public event Action<string> Error;
         public event Action ConnectionInterrupted;
         public event Action<ChatRecord, int, int, string, double> TransferChanged;

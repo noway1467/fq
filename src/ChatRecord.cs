@@ -8,7 +8,7 @@ using System.Web.Script.Serialization;
 namespace FeiqLight
 {
     internal enum ReceiveRetry { Stopped = 0, Invitation = 1, Interrupted = 2, Active = 3 }
-    internal enum SendRetry { Stopped = 0, Retryable = 1, AwaitingAck = 2, LegacyIdentity = 3 }
+    internal enum SendRetry { Stopped = 0, Retryable = 1, AwaitingAck = 2, LegacyIdentity = 3, Manual = 4 }
 
     internal static class ReceiveRetryPolicy
     {
@@ -83,7 +83,14 @@ namespace FeiqLight
         public int? SendRetryCode { get; set; }
         internal SendRetry DeliveryPolicy
         {
-            get { return SendRetryCode.HasValue ? (SendRetry)SendRetryCode.Value : AppSettings.LegacySendRetry(State); }
+            get
+            {
+                if (!SendRetryCode.HasValue) return AppSettings.LegacySendRetry(State);
+                var policy = (SendRetry)SendRetryCode.Value;
+                // 旧版将手动重试和真正的终态都保存为 0。
+                if (policy == SendRetry.Stopped && AppSettings.LegacyManualRetry(State)) return SendRetry.Manual;
+                return policy;
+            }
         }
         internal bool CanAutoRetrySend(bool trustedLegacy)
         {
@@ -101,9 +108,9 @@ namespace FeiqLight
         {
             get
             {
-                string state = State ?? "";
-                return Outgoing && (CanAutoRetrySend(false) || !state.Contains("取消") &&
-                    (state.Contains("未确认") || state == "发送失败" || state == WaitingText));
+                SendRetry policy = DeliveryPolicy;
+                return Outgoing && (policy == SendRetry.Retryable || policy == SendRetry.Manual ||
+                    policy == SendRetry.LegacyIdentity);
             }
         }
         public long Packet { get; set; }

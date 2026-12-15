@@ -50,6 +50,13 @@ namespace FeiqLight.Tests
 
         internal static void RunAll()
         {
+            var manual = new ChatRecord { Outgoing = true };
+            manual.SetDelivery("请重新选择设备", SendRetry.Manual);
+            var manualCopy = Json.Deserialize<ChatRecord>(Json.Serialize(manual));
+            ExpectEqual(true, manualCopy.CanRetryManually, "手动重试资格应跨文案和重启保留");
+            ExpectEqual(false, manualCopy.CanAutoRetrySend(true), "手动重试不得自动发送");
+            manual.SetDelivery("发送失败", SendRetry.Stopped);
+            ExpectEqual(false, manual.CanRetryManually, "停止状态不受显示文字影响");
             string raw = File.ReadAllText(LocateVectors(), new UTF8Encoding(false, true));
             var root = Map(Json.DeserializeObject(raw));
             ExpectEqual(1, IntValue(root, "version"), "向量版本");

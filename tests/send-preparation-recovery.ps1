@@ -25,6 +25,7 @@ foreach ($asset in @(@('src/emoji-atlas.png','FeiqLight.EmojiAtlas.png'),
 }
 & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" @arguments @sources `
     (Join-Path $PSScriptRoot 'SendPreparationRecoveryTests.cs') (Join-Path $PSScriptRoot 'SendPreparationRecoveryTests.History.cs') `
+    (Join-Path $PSScriptRoot 'SendPreparationRecoveryTests.Rejections.cs') `
     (Join-Path $PSScriptRoot 'IncomingBatchVectorTests.cs') (Join-Path $PSScriptRoot 'LoopbackPorts.cs')
 if ($LASTEXITCODE) { throw '发送准备回归编译失败' }
 & $binary $data $records $TestFilter

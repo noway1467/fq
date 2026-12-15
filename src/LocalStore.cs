@@ -631,6 +631,7 @@ namespace FeiqLight
                 {
                     return;
                 }
+                CheckpointPendingRejections(record.PeerId, new HashSet<string> { RecordKey(record) });
                 RegisterReceivedFiles(record);
                 var removed = new HashSet<int>(record.DeletedAttachmentIds ?? new int[0]);
                 removed.Add(fileId);
@@ -661,6 +662,7 @@ namespace FeiqLight
             {
                 string path = HistoryPath(peerId);
                 if (!File.Exists(path)) return;
+                CheckpointPendingRejections(peerId, keys);
                 // 清空消息仍保留接收文件登记，换目录或重启后也能从设置清理。
                 var received = ReadReceivedHistory(path, false)
                     .Where(r => keys == null || keys.Contains(RecordKey(r)));

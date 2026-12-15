@@ -50,9 +50,11 @@ internal static partial class SendPreparationRecoveryTests
             Source = Path.Combine(root, "待发送 中文 English 长文件名.txt");
             File.WriteAllText(Source, "切网后继续发给同一个联系人 😀");
             Local = new LanService(new AppSettings { DeviceId = new string('1', 32), AutoRetryTransfers = true,
+                ReceiveFolder = Path.Combine(root, "local-received"),
                 AutoReceiveFiles = false, Notifications = false, CloseToTray = false },
                 FeiqLight.Tests.LoopbackPorts.Chat(), true, "local");
             Remote = new LanService(new AppSettings { DeviceId = new string('2', 32), Nickname = "同一联系人 English",
+                ReceiveFolder = Path.Combine(root, "remote-received"),
                 AutoReceiveFiles = false, Notifications = false }, FeiqLight.Tests.LoopbackPorts.Chat(), true, "remote");
             Local.ConfigureSecurity(Path.Combine(root, "a"), (name, code) => true);
             Remote.ConfigureSecurity(Path.Combine(root, "b"), (name, code) => true);
@@ -118,86 +120,6 @@ internal static partial class SendPreparationRecoveryTests
             }
             ChatRecord saved = new LocalStore(f.Store.Root).History(f.Target.Id, 10).Single();
             Check(saved.Packet == sent.Packet && saved.Text == sent.Text, "原号或历史正文不一致");
-        }
-    }
-
-    private static void IncomingCancellationCommit(string root)
-    {
-        using (var f = new Fixture(Path.Combine(root, "incoming-cancel")))
-        {
-            f.Remote.Start();
-            var target = new Peer { DeviceId = f.Local.Settings.DeviceId, Fingerprint = f.Local.Security.Fingerprint,
-                Login = "local", Endpoint = new IPEndPoint(IPAddress.Loopback, f.Local.Port) };
-            const long packet = 814;
-            string key = f.Target.Id + ":" + packet + ":0";
-            var record = new ChatRecord { PeerId = f.Target.Id, Packet = packet, Text = "原配文", State = "已收到",
-                Time = DateTime.Now, Transfers = new[] {
-                    new FileTransferState { Id = 0, Name = "pending.txt", Status = "待接收 · 点击接收" },
-                    new FileTransferState { Id = 1, Name = "saved.txt", Status = "已保存", LocalPath = f.Source, Percent = 100 }
-                } };
-            f.Store.AppendIncoming(record);
-            f.Main.TrackTransfer(record);
-            f.Local.Settings.ReceiveFolder = Path.Combine(f.Store.Root, "incoming");
-            Directory.CreateDirectory(f.Local.Settings.ReceiveFolder);
-            var item = new Attachment { Name = "pending.txt", Id = 0 };
-            string partial = LanService.PartialPath(f.Target, packet, item,
-                Path.Combine(f.Local.Settings.ReceiveFolder, item.Name));
-            File.WriteAllBytes(partial, new byte[] { 4, 2 });
-            MethodInfo send = typeof(LanService).GetMethod("SendReleaseFiles", BindingFlags.Instance | BindingFlags.NonPublic);
-            Action<long> deliver = number => send.Invoke(f.Remote, new object[] { target, "cancel:" + number + ":0" });
-            f.Store.SaveIncomingCancellations(new string[0]);
-            Check(!f.Local.Peers.Any(p => p.DeviceId == f.Remote.Settings.DeviceId), "冷启动夹具提前发现了发送方");
-            deliver(packet - 1);
-            string early = f.Target.Id + ":" + (packet - 1) + ":0";
-            bool coldSaved = new LocalStore(f.Store.Root).IncomingCancellations().Contains(early);
-            f.Local.Probe(new IPEndPoint(IPAddress.Loopback, f.Remote.Port));
-            Pump(() => f.Local.Peers.Any(p => p.DeviceId == f.Remote.Settings.DeviceId && p.Online), "已配对联系人未就绪");
-            bool acknowledged = true;
-            using (File.Open(Path.Combine(f.Store.Root, "incoming-cancellations.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
-            {
-                try { deliver(packet); }
-                catch (TargetInvocationException e) { if (!(e.InnerException is IOException)) throw; acknowledged = false; }
-                Console.WriteLine("OBSERVED 首轮发现前保存=" + coldSaved + " 已知联系人写失败时确认=" + acknowledged);
-                Check(!acknowledged, "取消记录无法写入时，接收方仍返回了成功回执");
-                Application.DoEvents();
-                Check(!f.Store.IncomingOfferCanceled(f.Target.Id, packet, 0), "写入失败污染了内存取消键");
-                Check(File.ReadAllBytes(partial).SequenceEqual(new byte[] { 4, 2 }), "失败通知提前清理了断点");
-                Check(new LocalStore(f.Store.Root).IncomingAttachments(f.Target.Id, packet).Single().Transfers[0].Status
-                    == "待接收 · 点击接收", "写入失败改写了磁盘任务");
-                Check(f.Main.TransferRecords.Single(row => row.Packet == packet).Transfers[0].Status == "待接收 · 点击接收",
-                    "写入失败提前更新了界面任务");
-            }
-            Check(coldSaved, "冷启动收到成功回执但未保存早到取消");
-            deliver(packet);
-            deliver(packet);
-            var reopened = new LocalStore(f.Store.Root);
-            Check(reopened.IncomingCancellations().SequenceEqual(new[] { early, key }), "重投确认后取消记录缺失或重复");
-            ChatRecord saved = reopened.History(f.Target.Id, 10).Single();
-            Check(saved.Transfers[0].Status == "对方已取消发送" && saved.Transfers[1].Status == "已保存"
-                && saved.Transfers[1].LocalPath == f.Source && saved.Text == "原配文", "重开后取消状态或同批已保存文件不正确");
-            Application.DoEvents();
-            var shown = f.Main.TransferRecords.Single(row => row.Packet == packet);
-            Check(!File.Exists(partial), "取消提交成功后未清理断点");
-            Check(shown.Transfers[0].Status == "对方已取消发送" && shown.Transfers[1].Status == "已保存", "任务列表仍显示旧邀请");
-            reopened.CommitIncomingCancellation(f.Target.Id, packet, null);
-            string mixed = "已接收 1 / 2 · 对方已取消发送 1";
-            Check(reopened.AttachmentHistory(f.Target.Id).Single().State == mixed, "整批取消覆盖了混合状态");
-            Check(reopened.ReadArchive(f.Target.Id, "", 0, null, CancellationToken.None,
-                row => row.State == mixed).Records.Single().State == mixed, "归档筛选和任务列表不一致");
-            var full = new[] { key }.Concat(Enumerable.Range(1, 2047).Select(i => "fixture:" + i)).ToArray();
-            reopened.SaveIncomingCancellations(full);
-            string history = (string)typeof(LocalStore).GetMethod("HistoryPath", BindingFlags.Instance | BindingFlags.NonPublic)
-                .Invoke(reopened, new object[] { f.Target.Id });
-            using (File.Open(history, FileMode.Open, FileAccess.Read, FileShare.None))
-            {
-                try { reopened.CommitIncomingCancellation(f.Target.Id, packet + 1, null); }
-                catch (IOException) { }
-                Check(reopened.IncomingCancellations().SequenceEqual(full), "历史不可写时仍淘汰旧键或发布新键");
-            }
-            reopened.CommitIncomingCancellation(f.Target.Id, packet + 1, null);
-            var evicted = new LocalStore(f.Store.Root);
-            Check(!evicted.IncomingCancellations().Contains(key) && evicted.AttachmentHistory(f.Target.Id).Single().State == mixed,
-                "取消键淘汰后旧邀请复活");
         }
     }
 
@@ -723,6 +645,24 @@ internal static partial class SendPreparationRecoveryTests
             using (var f = new Fixture(Path.Combine(root, "batch-menus-" + dark)))
             using (var window = new TransferWindow(f.Main))
             {
+                var history = (BubbleHistory)Field(f.Chat, "history");
+                var batch = new ChatRecord { PeerId = f.Target.Id, Packet = 901, Time = DateTime.Now,
+                    Sender = "文件联系人", Text = "保留聊天与文件记录", HasAttachments = true,
+                    Transfers = new[] {
+                        new FileTransferState { Id = 0, Name = "中文 English 长文件名称.txt", Status = "本机文件已删除", Size = 100 },
+                        new FileTransferState { Id = 1, Name = "说明.txt", Status = "已保存", Size = 0, Percent = 100 }
+                    }};
+                Check(history.BatchSummary(batch) == "已接收 2 / 2 · 本机保留 1", "删除一件导致接收总数倒退");
+                batch.Transfers[1].Status = "本机文件已删除";
+                Check(history.BatchSummary(batch) == "已接收 2 / 2 · 本机保留 0", "删除全部导致接收总数倒退");
+                history.SetRecords(new[] { batch });
+                using (var preview = new Bitmap(history.Width, history.Height))
+                {
+                    history.DrawToBitmap(preview, history.ClientRectangle);
+                    preview.Save(Path.Combine(output, "progress-" + (dark ? "dark" : "light") + ".png"));
+                }
+                batch.Transfers[1].Status = "已拒绝";
+                Check(history.BatchSummary(batch).EndsWith("拒绝 1"), "混合批次未区分拒收");
                 string[] states = {"对方已校验保存", "已保存", "已暂停", "排队中"};
                 for (int index = 0; index < states.Length; index++)
                 {
@@ -765,6 +705,8 @@ internal static partial class SendPreparationRecoveryTests
     [STAThread] public static int Main(string[] args)
     {
         Console.OutputEncoding = System.Text.Encoding.UTF8;
+        if (args.Length >= 4 && args[0] == "--r1-crash-child")
+            return RunR1CrashChild(args[1], args[2], args[3]);
         output = args[1];
         Directory.CreateDirectory(output);
         int failed = 0, executed = 0;
@@ -788,7 +730,12 @@ internal static partial class SendPreparationRecoveryTests
         };
         Application.EnableVisualStyles();
         run("接收历史保存失败不确认、解除占用后原号只保存一次", () => IncomingCommit(args[0]));
+        run("发送记录失败不投递，恢复后只提交一次", () => OutgoingCommit(args[0]));
+        run("继续剩余文件保留目录和初始清单", () => ContinueBatch(args[0]));
         run("附件取消回执等待保存，冷启动重投保留同批文件", () => IncomingCancellationCommit(args[0]));
+        run("拒收通知写失败不污染任务，旧确认与撤信不误清新通知", () => RejectionCommitBoundary(args[0]));
+        run("保存后拒收跨重启只通知未保存文件，真实字节与确认清理", () => RejectionRestart(args[0]));
+        run("清理聊天记录后待发拒收继续补发，已存文件与删除标记保留", () => RejectionRestart(args[0], true));
         run("单一读出口统一历史、附件、归档、接收登记与引用水合", () => UnifiedStoreHydration(args[0]));
         run("跨端共用入站批次状态向量及混合拒收汇总", IncomingBatchVectors);
         run("工具回连额度满时立即唤醒并归还票据", () => ReverseAtCapacity(args[0]));
@@ -808,6 +755,10 @@ internal static partial class SendPreparationRecoveryTests
         run("自动重试开关连续切换、真实上线恢复及关闭后手动发送", () => ToggleRecovery(args[0]));
         run("静默身份核验不重新配对", () => NoRePair(args[0]));
         run("选中已完成或出站附件仍可批量继续暂停及明暗布局", () => BatchMenus(args[0]));
+        run("S1 旧JSONL状态迁移与文案变更不复活终态", () => S1LegacyPersistenceAndTextMutation(args[0]));
+        run("R1 编辑器草稿引用保留及隔离进程异常退出原号恢复", () => R1EditorDraftAndCrashRecovery(args[0]));
+        run("R3 100项第40项后真实回环TLS中断续发与取消变更撤信", () => R3RealTlsInterruptContinueBatch(args[0]));
+        run("R4 大批次10项删2再删完重收及混合状态保存回执", () => R4LargeBatchRedownloadAndMixed(args[0]));
         Console.WriteLine("RESULT passed=" + (executed - failed) + " failed=" + failed);
         return executed > 0 && failed == 0 ? 0 : 1;
     }

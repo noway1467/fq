@@ -64,7 +64,7 @@ namespace FeiqLight
                 foreach(Pending item in pending.Values.Where(item=>item.Fingerprint==fingerprint).ToArray()) {
                     item.Canceled=true;pending.Remove(item.Record.Packet);
                     if(item.ConnectingClient!=null){clients.Add(item.ConnectingClient);item.ConnectingClient=null;}
-                    item.Record.SetDelivery("设备信任已撤销，未确认送达", SendRetry.Stopped);
+                    item.Record.SetDelivery("设备信任已撤销，未确认送达", SendRetry.Manual);
                     deliveries.Add(item.Record.Snapshot());
                 }
                 foreach(var entry in offers.Where(item=>item.Value.Fingerprint==fingerprint).ToArray()) {
@@ -296,7 +296,7 @@ namespace FeiqLight
                         Pending active;
                         if(item.Canceled||item.Delivered||!pending.TryGetValue(item.Record.Packet,out active)||active!=item)return;
                         pending.Remove(item.Record.Packet);
-                        item.Record.SetDelivery("设备身份核对未通过，未确认送达", SendRetry.Stopped);
+                        item.Record.SetDelivery("设备身份核对未通过，未确认送达", SendRetry.Manual);
                     }
                     NotifyDelivery(item.Record);
                 }

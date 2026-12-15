@@ -18,7 +18,7 @@ namespace FeiqLight
 
         private bool CanRecoverPreparation(QueuedSend request)
         {
-            return request.Retry == null && request.Submitted == 0 && request.WasTrusted &&
+            return request.Retry == null && (request.Submitted == 0 || request.Submitted < request.Total) && request.WasTrusted &&
                 (request.Paths.Length != 0 || MessageText.AsFile(request.Text)) &&
                 !request.Cancellation.IsCancellationRequested && !request.Abandoned &&
                 network.Settings.AutoRetryTransfers && network.Security != null &&
@@ -27,6 +27,7 @@ namespace FeiqLight
 
         private bool PreparationReady(QueuedSend request)
         {
+            if (request.AwaitingContinue) return false;
             if (!CanRecoverPreparation(request)) return true;
             int epoch = network.TransportEpoch;
             bool online = network.RefreshSendTarget(request.Target, epoch);
@@ -51,6 +52,25 @@ namespace FeiqLight
             request.Epoch = epoch;
             request.PreparationStatus = "等待设备身份验证";
             return true;
+        }
+
+        private void ContinueRemaining(QueuedSend request)
+        {
+            if (!request.AwaitingContinue || !sendQueue.Contains(request)) return;
+            if (!network.Security.IsTrusted(request.Target.DeviceId, request.Target.Fingerprint))
+            {
+                main.FileReceiveStatus("原设备的配对已失效，请取消剩余文件。");
+                CancelPreparingSend(request);
+                return;
+            }
+            request.AwaitingContinue = false;
+            request.Epoch = network.TransportEpoch;
+            request.WasTrusted = true;
+            request.NextAttempt = DateTime.MinValue;
+            request.Attempts = 0;
+            request.PreparationStatus = "正在继续剩余文件";
+            UpdatePreparations(false);
+            StartNextSend();
         }
 
         private bool DeferPreparation(QueuedSend request, Exception error)

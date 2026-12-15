@@ -129,5 +129,106 @@ namespace FeiqLight
             }
             return changed;
         }
+
+        private void LoadReceivedFiles()
+        {
+            if (receivedFiles != null) return;
+            string path = Path.Combine(Root, "received-files.json");
+            var loaded = new Dictionary<string, ReceivedFileRegistration>(StringComparer.OrdinalIgnoreCase);
+            if (File.Exists(path))
+            {
+                ReceivedFileRegistration[] entries;
+                try
+                {
+                    entries = json.Deserialize<ReceivedFileRegistration[]>(
+                        File.ReadAllText(path, Encoding.UTF8));
+                }
+                catch (Exception error)
+                {
+                    if (!(error is ArgumentException || error is InvalidOperationException)) throw;
+                    throw new IOException("接收文件登记无法读取，原记录已保留，未清理文件。", error);
+                }
+                if (entries == null) throw new IOException("接收文件登记为空或损坏，未清理文件。");
+                foreach (ReceivedFileRegistration entry in entries)
+                {
+                    if (entry == null || String.IsNullOrEmpty(entry.Path) ||
+                        !Path.IsPathRooted(entry.Path) || String.IsNullOrEmpty(entry.PeerId))
+                    {
+                        throw new IOException("接收文件登记无效，原记录已保留，未清理文件。");
+                    }
+                    loaded[Path.GetFullPath(entry.Path)] = entry;
+                }
+            }
+            receivedFiles = loaded;
+        }
+
+        private void SaveReceivedFiles(Dictionary<string, ReceivedFileRegistration> next)
+        {
+            string serialized = json.Serialize(next.Values.ToArray());
+            SecureIdentity.AtomicBytes(
+                Path.Combine(Root, "received-files.json"),
+                Encoding.UTF8.GetBytes(serialized));
+            receivedFiles = next;
+        }
+
+        private void RegisterReceivedFiles(ChatRecord record)
+        {
+            if (record.Outgoing || record.Deleted || !record.HasReceivedAttachments) return;
+            string[] paths = record.GetLocalFiles()
+                .Concat((record.Transfers ?? new FileTransferState[0])
+                    .Where(f => f.Status == "已保存" && !String.IsNullOrEmpty(f.LocalPath))
+                    .Select(f => f.LocalPath))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+            if (paths.Length == 0) return;
+            LoadReceivedFiles();
+            Dictionary<string, ReceivedFileRegistration> next = null;
+            foreach (string path in paths)
+            {
+                if (!Path.IsPathRooted(path)) continue;
+                string fullPath = Path.GetFullPath(path);
+                if ((next ?? receivedFiles).ContainsKey(fullPath) || !File.Exists(fullPath)) continue;
+                var info = new FileInfo(fullPath);
+                FileTransferState transfer = (record.Transfers ?? new FileTransferState[0])
+                    .FirstOrDefault(f =>
+                        String.Equals(f.LocalPath, path, StringComparison.OrdinalIgnoreCase));
+                // 升级导入旧记录时，长度已不符的同名文件不能认作原接收文件。
+                if (transfer != null && transfer.Size != info.Length) continue;
+                if (next == null)
+                {
+                    next = new Dictionary<string, ReceivedFileRegistration>(
+                        receivedFiles, receivedFiles.Comparer);
+                }
+                next.Add(fullPath, new ReceivedFileRegistration
+                {
+                    Path = fullPath,
+                    PeerId = record.PeerId,
+                    Packet = record.Packet,
+                    Length = info.Length,
+                    WriteUtcTicks = info.LastWriteTimeUtc.Ticks
+                });
+            }
+            if (next != null) SaveReceivedFiles(next);
+        }
+
+        private void ValidateReceivedFile(string path)
+        {
+            LoadReceivedFiles();
+            ReceivedFileRegistration entry;
+            if (!receivedFiles.TryGetValue(path, out entry))
+            {
+                throw new IOException("未找到可靠的接收文件登记，已保留。");
+            }
+            if (ReceiveStorage.LinkedDirectory(Path.GetDirectoryName(path)) ||
+                (File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
+            {
+                throw new IOException("保存路径已变为链接，已保留。");
+            }
+            var info = new FileInfo(path);
+            if (info.Length != entry.Length || info.LastWriteTimeUtc.Ticks != entry.WriteUtcTicks)
+            {
+                throw new IOException("文件在接收后已被修改或替换，已保留。");
+            }
+        }
     }
 }

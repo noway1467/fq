@@ -28,8 +28,19 @@ final class RejectionOutbox {
                 + "file INTEGER NOT NULL, expires INTEGER NOT NULL, UNIQUE(device,fingerprint,packet,file))");
     }
 
+    static void createReview(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE rejection_review(peer TEXT NOT NULL, device TEXT NOT NULL, fingerprint TEXT NOT NULL, "
+                + "packet INTEGER NOT NULL, file INTEGER NOT NULL, expires INTEGER NOT NULL, PRIMARY KEY(peer,packet,file))");
+    }
+
     static void forget(ChatStore store, String fingerprint) {
-        store.getWritableDatabase().delete("pending_rejections", "fingerprint=?", new String[]{fingerprint});
+        SQLiteDatabase db = store.getWritableDatabase();
+        db.beginTransaction();
+        try {
+            db.delete("rejection_review", "fingerprint=?", new String[]{fingerprint});
+            db.delete("pending_rejections", "fingerprint=?", new String[]{fingerprint});
+            db.setTransactionSuccessful();
+        } finally { db.endTransaction(); }
     }
 
     private static boolean identifiable(LanNode.Peer peer) {
@@ -38,13 +49,25 @@ final class RejectionOutbox {
 
     static void record(SQLiteDatabase db, LanNode.Peer peer, long packet, Integer selected,
             IncomingBatchState.BatchOutcome batch, Set<String> writers) {
-        if (!identifiable(peer) || batch.refusedCount == 0) return;
+        if (!identifiable(peer)) return;
+        long expires = System.currentTimeMillis() + TimeUnit.DAYS.toMillis(7);
+        boolean reviewing = false;
         // 写线程仍可能完成保存，等 finishRejection 的复核事务确定实际拒收范围。
         for (IncomingBatchState.ItemOutcome item : batch.items) {
-            if ((selected == null || selected == item.id)
-                    && writers.contains(ChatService.fileKey(peer.id(), packet, item.id, false))) return;
+            if (selected != null && selected != item.id) continue;
+            if (writers.contains(ChatService.fileKey(peer.id(), packet, item.id, false))) reviewing = true;
         }
-        long expires = System.currentTimeMillis() + TimeUnit.DAYS.toMillis(7);
+        for (IncomingBatchState.ItemOutcome item : batch.items) {
+            if (selected != null && selected != item.id) continue;
+            if (reviewing && IncomingBatchState.REFUSED.equals(item.nextState)) {
+                db.execSQL("INSERT OR IGNORE INTO rejection_review(peer,device,fingerprint,packet,file,expires) VALUES(?,?,?,?,?,?)",
+                        new Object[]{peer.id(), peer.deviceId, peer.fingerprint, packet, item.id, expires});
+            } else {
+                db.delete("rejection_review", "peer=? AND packet=? AND file=?",
+                        new String[]{peer.id(), Long.toString(packet), Integer.toString(item.id)});
+            }
+        }
+        if (reviewing || batch.refusedCount == 0) return;
         if (selected == null && batch.refusedCount == batch.items.size()) {
             db.delete("pending_rejections", "device=? AND fingerprint=? AND packet=?",
                     new String[]{peer.deviceId, peer.fingerprint, Long.toString(packet)});
@@ -61,6 +84,26 @@ final class RejectionOutbox {
     private static void insert(SQLiteDatabase db, LanNode.Peer peer, long packet, int file, long expires) {
         db.execSQL("INSERT OR IGNORE INTO pending_rejections(device,fingerprint,packet,file,expires) VALUES(?,?,?,?,?)",
                 new Object[]{peer.deviceId, peer.fingerprint, packet, file, expires});
+    }
+
+    void recoverInterrupted() throws IOException {
+        SQLiteDatabase db = service.store.getWritableDatabase();
+        db.delete("rejection_review", "expires<=?", new String[]{Long.toString(System.currentTimeMillis())});
+        java.util.List<Runnable> pending = new java.util.ArrayList<>();
+        try (Cursor rows = db.rawQuery("SELECT peer,device,fingerprint,packet,file FROM rejection_review", null)) {
+            while (rows.moveToNext()) {
+                LanNode.Peer peer = service.store.findPeer(rows.getString(0));
+                if (peer == null || !rows.getString(1).equals(peer.deviceId) || !rows.getString(2).equals(peer.fingerprint)) continue;
+                long packet = rows.getLong(3);
+                int file = rows.getInt(4);
+                pending.add(() -> {
+                    IncomingOfferCompletion.Committed result = IncomingOfferCompletion.commit(service, peer,
+                            packet, IncomingBatchState.REFUSED, null, file, null);
+                    if (result != null) result.run();
+                });
+            }
+        }
+        for (Runnable action : pending) action.run();
     }
 
     void notifyRejection(LanNode.Peer peer, long packet) {

@@ -213,6 +213,7 @@ namespace FeiqLight
                         return;
                     }
                     Exception cause = error.GetBaseException();
+                    string feedback = main.RecordAndFormatFailure(cause);
                     if (cause is SecureIdentity.TrustException || cause is UnauthorizedAccessException)
                     {
                         selected.Status = cause is SecureIdentity.TrustException
@@ -223,23 +224,23 @@ namespace FeiqLight
                         FileState(selected, null, selected.Status);
                         main.TrySave(selected.Record);
                         main.FileReceiveStatus(selected.Status + "：" + selected.File.Name);
-                        if (!automatic) Error("接收未完成", cause.Message);
+                        if (!automatic) Error("接收未完成", feedback);
                         return;
                     }
                     selected.Status = "失败，可续传";
                     fileStatus.Text = "重试时继续已有断点";
                     FileTransferState failed = selected.Record.Transfers.FirstOrDefault(f => f.Id == selected.File.Id);
-                    if (failed != null) failed.Error = error.GetBaseException().Message;
+                    if (failed != null) failed.Error = cause.Message;
                     FileState(selected, null, "接收失败 · 点击续传", policy: ReceiveRetry.Interrupted);
                     main.TrySave(selected.Record);
                     // 更新卡片期间可能派发取消回调，旧失败提示不能覆盖已生效的取消状态。
                     if (selected.OfferCanceled) return;
-                    main.FileReceiveStatus("接收失败：" + selected.File.Name + " — " + error.GetBaseException().Message);
+                    main.FileReceiveStatus("接收失败：" + selected.File.Name + " — " + feedback.Replace("\n", " · "));
                     // 后台自动接收失败不能弹窗抢焦点，也不能无限重试同一个失败任务。
                     bool recoverable = network.Settings.AutoRetryTransfers &&
                         (cause is System.Net.Sockets.SocketException || cause is LanService.TransportUnavailableException ||
                             cause is EndOfStreamException) && network.Security.IsTrusted(peer.DeviceId, peer.Fingerprint);
-                    if (!automatic && !recoverable) Error("接收失败", cause.Message);
+                    if (!automatic && !recoverable) Error("接收失败", feedback);
                 }
             }
             finally
@@ -269,7 +270,7 @@ namespace FeiqLight
             var refused = new HashSet<int>((record.Transfers ?? new FileTransferState[0])
                 .Where(file => (!fileId.HasValue || file.Id == fileId.Value) && file.Status != IncomingBatchState.Refused)
                 .Select(file => file.Id));
-            if (!store.CommitIncomingRejection(record, fileId)) return;
+            if (!store.CommitIncomingRejection(record, fileId, peer)) return;
             EnsureChatContext();
             var finished = new List<Task>();
             foreach (ReceivedFile item in pending)
@@ -293,12 +294,7 @@ namespace FeiqLight
             string status = fileId.HasValue || whole ? IncomingBatchState.Refused
                 : ChatRecord.ReceivedBatchStatus(record.Transfers);
             string notice = fileId.HasValue ? "已拒绝此文件，同批其他文件保留。" : whole ? "已拒绝这批尚未保存的附件。" : status;
-            try
-            {
-                if (whole) network.RejectFiles(peer, record.Packet);
-                else foreach (int id in refused) network.RejectFiles(peer, record.Packet, id);
-            }
-            catch (IOException error) { notice += " 拒绝通知未送达：" + error.Message; }
+            main.ReplayPendingRejections();
             // 先清理实际接收线程记录的全部目录，再补清没有加载进聊天列表的历史附件。
             Exception cleanupError = null;
             foreach (ReceivedFile item in pending)
@@ -401,6 +397,24 @@ namespace FeiqLight
             if (!String.IsNullOrEmpty(state.LocalPath) && status != "已保存") return;
             // 传输失败/进度可能晚于取消通知派发；终态只能被真实保存完成推进。
             if (!IncomingBatchState.CanTransitionTransfer(false, state.Status, status)) return;
+            int nextPercent = percent.HasValue ? percent.Value : state.Percent;
+            string nextPath = path != null ? path : state.LocalPath;
+            bool terminal = IncomingBatchState.Ended(status) || status == "已保存";
+            bool sameSample = !terminal &&
+                state.Percent == nextPercent &&
+                state.Status == status &&
+                state.RetryPolicy == policy &&
+                state.ProgressStage(status) == status &&
+                String.Equals(state.LocalPath, nextPath, StringComparison.OrdinalIgnoreCase) &&
+                ((state.BytesPerSecond <= 0 && bytesPerSecond <= 0) ||
+                    (state.BytesPerSecond > 0 && bytesPerSecond > 0 &&
+                        Theme.SizeText((long)state.BytesPerSecond) == Theme.SizeText((long)bytesPerSecond)));
+            if (sameSample)
+            {
+                state.MarkCurrent();
+                main.WatchTransferRate(item.Record, state);
+                return;
+            }
             if (state.Status != status || path != null) main.InvalidateLocalFileCheck(state.LocalPath);
             if (percent.HasValue) state.Percent = percent.Value;
             state.SetReceiveStatus(status, policy);

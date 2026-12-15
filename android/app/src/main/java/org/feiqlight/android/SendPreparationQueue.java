@@ -23,7 +23,10 @@ final class SendPreparationQueue {
         final String id=UUID.randomUUID().toString(),peer,title;
         final LanNode node;
         final LanNode.Peer target;
-        final int items;
+        volatile int items;
+        volatile boolean awaitingContinue;
+        List<SendFiles.Entry> folder;
+        volatile Boolean directFolder;
         volatile int epoch, submitted;
         final boolean trusted;
         final LanNode.Message reply;
@@ -105,6 +108,22 @@ final class SendPreparationQueue {
         service.main.post(this::startNext);
     }
     void cancelPeer(String peer){for(Preparation item:preparing)if(item.peer.equals(peer))cancel(item.id);}
+    void continueRemaining(Preparation item) {
+        if (!item.awaitingContinue || item.canceled || !preparing.contains(item)) return;
+        if (service.node != item.node || !item.node.isPeerTrusted(item.target)) {
+            service.showError("原设备已断开或配对失效，请重新选择");
+            return;
+        }
+        item.awaitingContinue = false;
+        item.waiting = false;
+        item.epoch = item.node.transportEpoch();
+        item.node.refreshSendTarget(item.target, item.epoch);
+        item.attempts = 0;
+        item.nextAttempt = 0;
+        item.state = "正在继续剩余文件";
+        service.changed();
+        startNext();
+    }
     void cancelActive(){for(Preparation item:preparing)if(item.task!=null)cancel(item.id);}
     private void state(LanNode.Transfer task,String value){for(Preparation item:preparing)if(item.task==task&&!item.canceled)item.state=value;}
     private void stage(LanNode.Transfer task,String value){service.main.post(()->{if(!service.stopped&&service.transfer==task&&!task.isCancelled()){state(task,value);service.transferStatus=value;service.changed();}});}
@@ -222,70 +241,98 @@ final class SendPreparationQueue {
         LanNode.Peer target = preparation.target;
         service.transferJob(task->{
             LanNode current = verify(preparation, task);
-            if(task.preparation!=null){task.preparation.stage("正在展开文件夹");task.preparation.update(0);}
-            List<SendFiles.Entry> entries=source.read(task);checkTransfer(task);validate(preparation);
-            current.checkOfferCapacity(entries.size());
-            List<LanNode.Source> direct=new ArrayList<>();
-            for (SendFiles.Entry entry : entries) {
-                checkTransfer(task);
-                try { direct.add(new DocumentSource(service, entry.uri, tree, entry.relative, task)); }
-                catch (IOException unavailable) {
-                    checkTransfer(task);
-                    direct.clear();
-                    break;
-                }
+            if (preparation.folder == null) {
+                stage(task, "正在展开文件夹");
+                preparation.folder = source.read(task);
+                preparation.items = preparation.folder.size();
             }
-            if(direct.size()==entries.size()) {
-                for (int start = 0; start < direct.size();) {
-                    checkTransfer(task);
-                    validate(preparation);
-                    current.awaitSendSlot(task);
-                    int end = SendFiles.batchEnd(entries, start);
-                    current.sendSources(target, direct.subList(start, end), task, start == 0 ? preparation.reply : null);
-                    preparation.submitted = end;
-                    start = end;
-                    service.main.post(() -> service.clearReply(target.id(), preparation.reply));
-                }
-                return;
-            }
-            long total=0;for(SendFiles.Entry entry:entries)if(entry.size>0){if(entry.size>Long.MAX_VALUE-total)throw new IOException("所选文件总大小超出支持范围");total+=entry.size;}
-            LanNode.requireSpace(service.directory("offers"),total);
-            int sent=0;
+            List<SendFiles.Entry> entries = preparation.folder;
+            int first = preparation.submitted;
+            checkTransfer(task);
+            validate(preparation);
+            current.checkOfferCapacity(entries.size() - first);
+            int sent = first;
+            boolean checkedCopySpace = false;
             while (sent < entries.size()) {
+                checkTransfer(task);
+                validate(preparation);
                 int end = SendFiles.batchEnd(entries, sent);
+                List<SendFiles.Entry> slice = entries.subList(sent, end);
+                if (preparation.directFolder != Boolean.FALSE) {
+                    List<LanNode.Source> direct = new ArrayList<>(slice.size());
+                    boolean allDirect = true;
+                    for (SendFiles.Entry entry : slice) {
+                        checkTransfer(task);
+                        try { direct.add(new DocumentSource(service, entry.uri, tree, entry.relative, task)); }
+                        catch (IOException unavailable) {
+                            checkTransfer(task);
+                            allDirect = false;
+                            break;
+                        }
+                    }
+                    if (allDirect) {
+                        preparation.directFolder = Boolean.TRUE;
+                        current.awaitSendSlot(task);
+                        validate(preparation);
+                        current.sendSources(target, direct, task, sent == 0 ? preparation.reply : null);
+                        preparation.submitted = end;
+                        sent = end;
+                        service.main.post(() -> service.clearReply(target.id(), preparation.reply));
+                        continue;
+                    }
+                    preparation.directFolder = Boolean.FALSE;
+                }
+                if (!checkedCopySpace) {
+                    long total = 0;
+                    for (SendFiles.Entry entry : entries.subList(sent, entries.size())) {
+                        if (entry.size <= 0) continue;
+                        if (entry.size > Long.MAX_VALUE - total) throw new IOException("所选文件总大小超出支持范围");
+                        total += entry.size;
+                    }
+                    LanNode.requireSpace(service.directory("offers"), total);
+                    checkedCopySpace = true;
+                }
                 List<File> copies = new ArrayList<>();
                 Map<String, String> relatives = new HashMap<>();
                 boolean published = false;
                 try {
-                    for (SendFiles.Entry entry : entries.subList(sent, end)) {
+                    for (SendFiles.Entry entry : slice) {
                         checkTransfer(task);
-                        String name=entry.relative.substring(entry.relative.lastIndexOf('/')+1);
-                        File dir=new File(service.directory("offers"),UUID.randomUUID().toString());
-                        if(!dir.mkdir())throw new IOException("无法暂存文件");
-                        File copy=new File(dir,name);
+                        String name = entry.relative.substring(entry.relative.lastIndexOf('/') + 1);
+                        File dir = new File(service.directory("offers"), UUID.randomUUID().toString());
+                        if (!dir.mkdir()) throw new IOException("无法暂存文件");
+                        File copy = new File(dir, name);
                         copies.add(copy);
-                        try(SendContentAccess content=new SendContentAccess(service,task);
-                        InputStream in=content.open(entry.uri);
-                        OutputStream out=new FileOutputStream(copy)){
-                            service.copy(in,out,task,LanNode.availableSpace(dir),"暂存空间不足");
+                        try (SendContentAccess content = new SendContentAccess(service, task);
+                                InputStream in = content.open(entry.uri);
+                                OutputStream out = new FileOutputStream(copy)) {
+                            service.copy(in, out, task, LanNode.availableSpace(dir), "暂存空间不足");
                         }
-                        relatives.put(copy.getCanonicalPath(),entry.relative);
+                        relatives.put(copy.getCanonicalPath(), entry.relative);
                     }
-                    stage(task,"等待批量确认空位");current.awaitSendSlot(task);
+                    stage(task, "等待批量确认空位");
+                    current.awaitSendSlot(task);
                     validate(preparation);
-                    current.sendFiles(target,copies,relatives,task,sent==0?preparation.reply:null);
+                    current.sendFiles(target, copies, relatives, task, sent == 0 ? preparation.reply : null);
                     preparation.submitted += copies.size();
-                    service.main.post(()->service.clearReply(target.id(),preparation.reply));
-                    published=true;
-                    sent+=copies.size();
-                    final int done=sent;
-                    service.main.post(()->{
-                        if(service.transfer==task){
-                            service.transferStatus="邀请已发送 "+done+" / "+entries.size();
+                    service.main.post(() -> service.clearReply(target.id(), preparation.reply));
+                    published = true;
+                    sent += copies.size();
+                    final int done = sent;
+                    service.main.post(() -> {
+                        if (service.transfer == task) {
+                            service.transferStatus = "邀请已发送 " + done + " / " + entries.size();
                             service.changed();
                         }
                     });
-                }finally{if(!published)for(File copy:copies){Files.deleteIfExists(copy.toPath());Files.deleteIfExists(copy.getParentFile().toPath());}}
+                } finally {
+                    if (!published) {
+                        for (File copy : copies) {
+                            Files.deleteIfExists(copy.toPath());
+                            Files.deleteIfExists(copy.getParentFile().toPath());
+                        }
+                    }
+                }
             }
         },()->finish(preparation),"全部文件邀请已发送，接收状态见各文件","已取消，已发邀请保留",true,preparation);
     }
@@ -348,17 +395,18 @@ final class SendPreparationQueue {
         };
         ChatService.Throwing send = task -> {
             LanNode current = verify(preparation, task);
-            current.checkOfferCapacity(batch.size());
-            List<LanNode.Source> direct = documents.directSources(task);
+            int first = preparation.submitted;
+            current.checkOfferCapacity(batch.size() - first);
+            List<LanNode.Source> direct = documents.directSources(task, first);
             if (direct.isEmpty()) {
-                List<Uri> remaining = documents.uncopied();
+                List<Uri> remaining = documents.uncopied(first);
                 if (!remaining.isEmpty()) {
                     service.cleanStaging();
                     preflightCopies(remaining, task);
                 }
                 for (Uri uri : remaining) documents.copy(uri, task, Long.MAX_VALUE);
             }
-            for (int start = 0; start < batch.size(); start += Protocol.MAX_ATTACHMENTS_PER_MESSAGE) {
+            for (int start = first; start < batch.size(); start += Protocol.MAX_ATTACHMENTS_PER_MESSAGE) {
                 checkTransfer(task);
                 stage(task, "等待批量确认空位");
                 current.awaitSendSlot(task);
@@ -368,7 +416,7 @@ final class SendPreparationQueue {
                 if (direct.isEmpty()) {
                     current.sendFiles(preparation.target, documents.files(start, end), Collections.emptyMap(), task, reply);
                 } else {
-                    current.sendSources(preparation.target, direct.subList(start, end), task, reply);
+                    current.sendSources(preparation.target, direct.subList(start - first, end - first), task, reply);
                 }
                 preparation.submitted = end;
                 service.main.post(() -> service.clearReply(preparation.peer, preparation.reply));

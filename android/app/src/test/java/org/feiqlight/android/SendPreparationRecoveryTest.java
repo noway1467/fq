@@ -33,7 +33,7 @@ import static org.junit.Assert.*;
 public final class SendPreparationRecoveryTest {
     private static final byte[] CONTENT = "切网后仍发给同一联系人 English 😀".getBytes(java.nio.charset.StandardCharsets.UTF_8);
 
-    private static void waitFor(ChatService service, BooleanSupplier done) throws Exception {
+    static void waitFor(ChatService service, BooleanSupplier done) throws Exception {
         long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
         while (!done.getAsBoolean() && System.nanoTime() < end) {
             service.io.submit(() -> {}).get(3, TimeUnit.SECONDS);
@@ -49,7 +49,7 @@ public final class SendPreparationRecoveryTest {
         return field.get(target);
     }
 
-    private static final class Fixture implements AutoCloseable {
+    static final class Fixture implements AutoCloseable {
         final ServiceController<ChatService> controller = Robolectric.buildService(ChatService.class).create();
         final ChatService service = controller.get();
         final BlockingQueue<LanNode.Message> inbox = new LinkedBlockingQueue<>();
@@ -71,6 +71,9 @@ public final class SendPreparationRecoveryTest {
             local = new LanNode(TestPorts.chat(), true, "local", "test", "本机", "", new LanNode.Listener() {
                 public void peersChanged() { service.requestPublish(); }
                 public void networkReset() { service.main.post(() -> service.preparations.networkReset()); }
+                public boolean commitOutgoing(LanNode.Peer peer, LanNode.Message message) throws IOException {
+                    return service.transfers.commitOutgoing(peer, message, service.connectionEpoch());
+                }
                 public void error(String value) { }
                 public void message(LanNode.Peer peer, LanNode.Message message, boolean update) {
                     service.incoming(peer, message, update);
@@ -147,6 +150,51 @@ public final class SendPreparationRecoveryTest {
             controller.destroy();
             local.close();
             remote.close();
+        }
+    }
+
+    @Test public void resumeUnsubmittedFilesAfterTwoInvitations() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.online();
+            f.service.getSharedPreferences("settings", 0).edit().putBoolean(ReceivedStorage.AUTO_RETRY, false).commit();
+            android.database.sqlite.SQLiteDatabase db = f.service.store.getWritableDatabase();
+            db.execSQL("CREATE TRIGGER deny_third BEFORE INSERT ON messages WHEN NEW.outgoing=1 AND "
+                    + "(SELECT COUNT(*) FROM messages WHERE outgoing=1)=2 BEGIN SELECT RAISE(ABORT,'第三批失败'); END");
+            List<Uri> uris = new ArrayList<>();
+            for (int i = 0; i < 100; i++) uris.add(Uri.withAppendedPath(f.uri, i + ".txt"));
+            f.service.sendFiles(f.local.peers().get(0), uris);
+            waitFor(f.service, () -> f.service.preparations.preparing.stream().anyMatch(item -> item.awaitingContinue)
+                    && f.service.queuedTransfers() == 1);
+            SendPreparationQueue.Preparation item = f.service.preparations.preparing.get(0);
+            assertEquals(40, item.submitted);
+            db.execSQL("DROP TRIGGER deny_third");
+            f.service.preparations.continueRemaining(item);
+            f.service.preparations.continueRemaining(item);
+            waitFor(f.service, () -> f.inbox.size() == 5 && f.service.preparations.preparing.isEmpty());
+            assertEquals(100, f.inbox.stream().mapToInt(row -> row.files.size()).sum());
+            assertEquals(5, f.inbox.stream().map(row -> row.number).distinct().count());
+            assertEquals(100, item.submitted);
+        }
+    }
+
+    @Test public void outgoingHistoryFailureBlocksTextAndAttachmentUntilRetry() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.online();
+            LanNode.Peer peer = f.local.peers().get(0);
+            File source = new File(f.service.getFilesDir(), "recovery-source.txt");
+            android.database.sqlite.SQLiteDatabase db = f.service.store.getWritableDatabase();
+            db.execSQL("CREATE TRIGGER deny_out BEFORE INSERT ON messages WHEN NEW.outgoing=1 "
+                    + "BEGIN SELECT RAISE(ABORT,'模拟发送记录写入失败'); END");
+            assertThrows(IOException.class, () -> f.local.sendMessage(peer, "文字", Collections.emptyList()));
+            assertThrows(IOException.class, () -> f.local.sendMessage(peer, "配文", Collections.singletonList(source)));
+            assertEquals(0, f.local.pendingMessageCount());
+            assertTrue(f.inbox.isEmpty());
+            assertTrue(f.service.store.history(peer.id()).isEmpty());
+            db.execSQL("DROP TRIGGER deny_out");
+            LanNode.Message sent = f.local.sendMessage(peer, "配文", Collections.singletonList(source));
+            waitFor(f.service, () -> f.inbox.size() == 1 && f.local.pendingMessageCount() == 0);
+            assertEquals(1, f.service.store.history(peer.id()).size());
+            assertEquals(sent.number, f.inbox.element().number);
         }
     }
 
@@ -723,6 +771,262 @@ public final class SendPreparationRecoveryTest {
                 waitFor(f.service, () -> f.service.preparing(f.target.id()).isEmpty());
                 assertTrue(f.inbox.isEmpty());
             }
+        }
+    }
+
+    @Test public void s1LegacySqliteMigrationAndTextMutationNeverReviveTerminals() throws Exception {
+        try (Fixture f = new Fixture()) {
+            String peerId = f.target.id();
+            f.service.store.peer(f.target);
+            long t = System.currentTimeMillis() - 60_000L;
+            String sha = "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee";
+
+            LanNode.Message mManual4 = new LanNode.Message();
+            mManual4.number = 101; mManual4.outgoing = true; mManual4.time = t; mManual4.text = "手动4";
+            SendRetry.MANUAL.set(mManual4, "自定义手动提示");
+            f.service.store.message(f.target, mManual4, false, true);
+
+            LanNode.Message mLegacy0 = new LanNode.Message();
+            mLegacy0.number = 102; mLegacy0.outgoing = true; mLegacy0.time = t + 1; mLegacy0.text = "旧0手动";
+            mLegacy0.state = LanNode.Message.STOPPED_TEXT;
+            f.service.store.message(f.target, mLegacy0, false, true);
+
+            LanNode.Message mDelivered = new LanNode.Message();
+            mDelivered.number = 103; mDelivered.outgoing = true; mDelivered.time = t + 2; mDelivered.text = "已送达";
+            SendRetry.STOPPED.set(mDelivered, "已送达");
+            f.service.store.message(f.target, mDelivered, false, true);
+
+            LanNode.Message mCanceled = new LanNode.Message();
+            mCanceled.number = 104; mCanceled.outgoing = true; mCanceled.time = t + 3; mCanceled.text = "已取消";
+            SendRetry.STOPPED.set(mCanceled, "已取消发送");
+            f.service.store.message(f.target, mCanceled, false, true);
+
+            LanNode.Message mRetryable = new LanNode.Message();
+            mRetryable.number = 105; mRetryable.outgoing = true; mRetryable.time = t + 4; mRetryable.text = "可重试发件";
+            mRetryable.textRecipient = peerId;
+            SendRetry.RETRYABLE.set(mRetryable, "发送失败");
+            f.service.store.message(f.target, mRetryable, false, true);
+
+            LanNode.Message mIncoming = new LanNode.Message();
+            mIncoming.number = 201; mIncoming.outgoing = false; mIncoming.time = t + 5; mIncoming.text = "[文件] 混合"; mIncoming.state = "已收到";
+            String[] names = {"saved.bin", "refused.bin", "paused.bin", "canceled.bin", "retryable.bin"};
+            for (int i = 0; i < names.length; i++) {
+                Protocol.Attachment a = new Protocol.Attachment(i, names[i], 32, 1);
+                a.sha256 = sha;
+                mIncoming.files.add(a);
+            }
+            f.service.store.message(f.target, mIncoming, false, true);
+            String[] states = {"已保存", "已拒绝", "已暂停", "对方已取消发送", "接收失败 · 点击续传"};
+            ReceiveRetry[] policies = {ReceiveRetry.STOPPED, ReceiveRetry.STOPPED, ReceiveRetry.STOPPED, ReceiveRetry.STOPPED, ReceiveRetry.INTERRUPTED};
+            for (int i = 0; i < 5; i++) {
+                f.service.store.transfer(ChatService.fileKey(peerId, 201, i, false), peerId, 201,
+                        i == 0 ? 100 : 0, states[i], false, policies[i]);
+            }
+
+            // 模拟旧库 0 编码 + 改写显示文案，核对绝不复活已送达/已取消/已保存/已拒绝/已暂停
+            android.database.sqlite.SQLiteDatabase db = f.service.store.getWritableDatabase();
+            db.execSQL("UPDATE messages SET send_retry=0 WHERE peer=? AND packet=102", new Object[]{peerId});
+            db.execSQL("UPDATE messages SET state='连接失败_改文案' WHERE peer=? AND packet IN (103,104)", new Object[]{peerId});
+            db.execSQL("UPDATE transfer_states SET state='接收失败_改文案' WHERE peer=? AND packet=201 AND task NOT LIKE '%/4/false'", new Object[]{peerId});
+
+            List<LanNode.Message> all = f.service.store.allMessagesForPeer(peerId);
+            assertEquals("改文案后全部旧记录仍可读", 6, all.size());
+            LanNode.Message r101 = f.service.store.findMessage(peerId, 101, true);
+            LanNode.Message r102 = f.service.store.findMessage(peerId, 102, true);
+            LanNode.Message r103 = f.service.store.findMessage(peerId, 103, true);
+            LanNode.Message r104 = f.service.store.findMessage(peerId, 104, true);
+            assertTrue(r101.canRetry() && SendRetry.of(r101) == SendRetry.MANUAL);
+            assertTrue(r102.canRetry() && SendRetry.of(r102) == SendRetry.MANUAL);
+            assertFalse(r103.canRetry());
+            assertFalse(r104.canRetry());
+
+            List<ChatStore.OutgoingCandidate> outPage = f.service.store.unconfirmedOutgoingPage(peerId, null, 64, true);
+            assertEquals("仅允许重试的原号任务应进入发件重试页", 1, outPage.size());
+            assertEquals(105L, outPage.get(0).message.number);
+
+            List<ChatStore.FileTask> recvPage = new FileTaskIndex(f.service.store).retryPage(peerId, true, null, 64);
+            assertEquals("入站终态和暂停改文案后不得进入重试页", 1, recvPage.size());
+            assertEquals(4, recvPage.get(0).file.id);
+        }
+    }
+
+    @Test public void r1EditorDraftPreservedOnCommitFailureAndRestartRecoversOriginalPacket() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.online();
+            LanNode.Peer live = f.local.peers().get(0);
+            LanNode.Message anchor = new LanNode.Message();
+            anchor.number = 701; anchor.outgoing = false; anchor.time = System.currentTimeMillis() - 1000;
+            anchor.text = "被引用原消息"; anchor.state = "已收到";
+            f.service.store.message(live, anchor, false, true);
+
+            DraftStore drafts = new DraftStore(f.service);
+            drafts.save(live.id(), "R1安卓草稿文字");
+            f.service.setReply(live.id(), anchor);
+
+            android.database.sqlite.SQLiteDatabase db = f.service.store.getWritableDatabase();
+            db.execSQL("CREATE TRIGGER deny_r1_draft BEFORE INSERT ON messages WHEN NEW.outgoing=1 "
+                    + "BEGIN SELECT RAISE(ABORT,'R1模拟写库失败'); END");
+            CountDownLatch failDone = new CountDownLatch(1);
+            java.util.concurrent.atomic.AtomicBoolean failOk = new java.util.concurrent.atomic.AtomicBoolean(true);
+            f.service.send(live, "R1安卓草稿文字", true, ok -> { failOk.set(ok); failDone.countDown(); });
+            waitFor(f.service, () -> failDone.getCount() == 0);
+            assertFalse("写失败回调应返回 false", failOk.get());
+            assertTrue("写失败不得投递到对端", f.inbox.isEmpty());
+            assertEquals("写失败必须保留草稿", "R1安卓草稿文字", drafts.read(live.id()));
+            assertNotNull("写失败必须保留引用目标", f.service.replyTarget(live.id()));
+            assertEquals(701L, f.service.replyTarget(live.id()).number);
+
+            db.execSQL("DROP TRIGGER deny_r1_draft");
+            CountDownLatch okDone = new CountDownLatch(1);
+            java.util.concurrent.atomic.AtomicBoolean sendOk = new java.util.concurrent.atomic.AtomicBoolean(false);
+            f.service.send(live, "R1安卓草稿文字", true, ok -> { sendOk.set(ok); okDone.countDown(); });
+            waitFor(f.service, () -> okDone.getCount() == 0 && f.inbox.size() == 1);
+            assertTrue(sendOk.get());
+            assertEquals("", drafts.read(live.id()));
+            assertNull(f.service.replyTarget(live.id()));
+            LanNode.Message received = f.inbox.remove();
+            assertEquals("R1安卓草稿文字", received.text);
+            assertEquals(701L, received.replyPacket);
+            assertEquals(1, f.service.store.allMessagesForPeer(live.id()).stream().filter(m -> m.outgoing).count());
+
+            // 模拟提交后异常退出 -> 重开存储 recoverPending 按原号恢复送达，双方各只有一条
+            LanNode.Message crashMsg = new LanNode.Message();
+            crashMsg.number = 88099; crashMsg.outgoing = true; crashMsg.time = System.currentTimeMillis();
+            crashMsg.text = "R1重启原号恢复"; crashMsg.textRecipient = live.deviceId + "/" + live.fingerprint;
+            SendRetry.AWAITING_ACK.set(crashMsg, "等待确认");
+            f.service.store.message(live, crashMsg, false, true);
+            try (ChatStore reopened = new ChatStore(f.service)) {
+                reopened.recoverPending();
+                LanNode.Message hydrated = reopened.findMessage(live.id(), 88099, true);
+                assertNotNull(hydrated);
+                assertEquals("上次退出，未确认送达", hydrated.state);
+                assertEquals(SendRetry.RETRYABLE, SendRetry.of(hydrated));
+            }
+            f.service.scheduleAutoRetry();
+            waitFor(f.service, () -> !f.inbox.isEmpty()
+                    && "已送达".equals(f.service.store.findMessage(live.id(), 88099, true).state));
+            LanNode.Message recovered = f.inbox.remove();
+            assertEquals(88099L, recovered.number);
+            assertEquals("R1重启原号恢复", recovered.text);
+            assertEquals(1, f.service.store.allMessagesForPeer(live.id()).stream()
+                    .filter(m -> m.outgoing && m.number == 88099).count());
+        }
+    }
+
+    @Test public void r3RealLoopbackTlsInterruptAfter40ItemsResumesRemaining60Once() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.online();
+            f.service.getSharedPreferences("settings", 0).edit().putBoolean(ReceivedStorage.AUTO_RETRY, false).commit();
+            int beforeEpoch = f.local.transportEpoch();
+            java.util.concurrent.atomic.AtomicInteger committed = new java.util.concurrent.atomic.AtomicInteger();
+            Field listenerField = LanNode.class.getDeclaredField("listener");
+            listenerField.setAccessible(true);
+            LanNode.Listener baseListener = (LanNode.Listener) listenerField.get(f.local);
+            listenerField.set(f.local, new LanNode.Listener() {
+                public void peersChanged() { baseListener.peersChanged(); }
+                public void networkReset() { baseListener.networkReset(); }
+                public boolean commitOutgoing(LanNode.Peer peer, LanNode.Message message) throws IOException {
+                    if (committed.incrementAndGet() == 3) {
+                        try {
+                            long waitEnd = System.currentTimeMillis() + 5000;
+                            while (f.inbox.size() < 2 && System.currentTimeMillis() < waitEnd) Thread.sleep(10);
+                            Object discovery = field(f.local, "discovery");
+                            Method sw = discovery.getClass().getDeclaredMethod("switchNetwork", Object.class);
+                            sw.setAccessible(true);
+                            sw.invoke(discovery, "loopback-tls-interrupt-" + (++f.network));
+                        } catch (Exception e) {
+                            throw new IOException("切网失败", e);
+                        }
+                        throw new LanNode.TransportUnavailableException("回环网络代次切换，旧TLS已关闭");
+                    }
+                    return baseListener.commitOutgoing(peer, message);
+                }
+                public void error(String value) { baseListener.error(value); }
+                public void message(LanNode.Peer peer, LanNode.Message message, boolean update) {
+                    baseListener.message(peer, message, update);
+                }
+            });
+
+            List<Uri> uris = new ArrayList<>();
+            for (int i = 0; i < 50; i++) uris.add(Uri.withAppendedPath(f.uri, "中文_" + i + ".txt"));
+            for (int i = 0; i < 50; i++) uris.add(Uri.withAppendedPath(f.uri, "english_" + i + ".txt"));
+            f.service.sendFiles(f.local.peers().get(0), uris);
+            waitFor(f.service, () -> f.service.preparations.preparing.stream().anyMatch(item -> item.awaitingContinue)
+                    && f.service.queuedTransfers() == 1);
+            assertTrue("应真实切换网络代次", f.local.transportEpoch() > beforeEpoch);
+            SendPreparationQueue.Preparation item = f.service.preparations.preparing.get(0);
+            assertEquals(40, item.submitted);
+            assertEquals(2, f.inbox.size());
+
+            f.local.probe(LanNode.endpoint("127.0.0.1:" + f.remote.port()));
+            waitFor(f.service, () -> f.local.peers().stream().anyMatch(p -> p.online && "2".repeat(32).equals(p.deviceId)));
+            f.service.preparations.continueRemaining(item);
+            f.service.preparations.continueRemaining(item);
+            waitFor(f.service, () -> f.inbox.size() == 5 && f.service.preparations.preparing.isEmpty());
+            assertEquals(100, f.inbox.stream().mapToInt(row -> row.files.size()).sum());
+            assertEquals(5, f.inbox.stream().map(row -> row.number).distinct().count());
+            assertEquals(100, item.submitted);
+        }
+    }
+
+    @Test public void r4LargeBatchTenFilesDeleteTwoDeleteAllRedownloadAndMixedSummary() throws Exception {
+        try (Fixture f = new Fixture()) {
+            f.online();
+            List<File> srcFiles = new ArrayList<>();
+            for (int i = 0; i < 10; i++) {
+                File file = new File(f.service.getCacheDir(), "r4-item-" + i + ".bin");
+                Files.write(file.toPath(), ("R4-ANDROID-" + i + "-DATA").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                srcFiles.add(file);
+            }
+            LanNode.Peer localPeerOnRemote = f.remote.peers().get(0);
+            LanNode.Message sent = f.remote.sendMessage(localPeerOnRemote, "R4十项批次", srcFiles);
+            waitFor(f.service, () -> f.service.store.findMessage(f.target.id(), sent.number, false) != null);
+            LanNode.Message receivedMsg = f.service.store.findMessage(f.target.id(), sent.number, false);
+            assertEquals(10, receivedMsg.files.size());
+
+            LanNode.Peer senderOnLocal = f.local.peers().get(0);
+            for (int i = 0; i < 10; i++) {
+                Protocol.Attachment att = receivedMsg.files.get(i);
+                File dest = f.service.receivedFile(f.target.id(), sent.number, att);
+                dest.getParentFile().mkdirs();
+                f.local.receiveFile(senderOnLocal, sent.number, att, dest, new LanNode.Transfer(), null);
+                f.service.store.transfer(ChatService.fileKey(f.target.id(), sent.number, att.id, false),
+                        f.target.id(), sent.number, 100, "已保存", false, ReceiveRetry.STOPPED);
+                f.service.rememberReceivedBefore(ChatService.fileKey(f.target.id(), sent.number, att.id, false), false);
+            }
+            assertEquals("已保存", IncomingBatchState.formatBatchSummary(10, 10, 0, 0, 0));
+
+            // 删 2 项 -> 历史完成数维持 10，本机保留数 = 8
+            for (int i = 0; i < 2; i++) {
+                Protocol.Attachment att = receivedMsg.files.get(i);
+                File dest = f.service.receivedFile(f.target.id(), sent.number, att);
+                String key = ChatService.fileKey(f.target.id(), sent.number, att.id, false);
+                assertTrue(f.service.receivedFiles.commitDeletion(key, f.target.id(), sent.number, dest, true, f.service.receiveEpoch(), null, null));
+                assertFalse(dest.exists());
+            }
+            assertEquals("已接收 10 / 10 · 本机已删除 2", IncomingBatchState.formatBatchSummary(10, 8, 2, 0, 0));
+
+            // 再删余下 8 项 -> 历史完成数维持 10，本机保留数 = 0
+            for (int i = 2; i < 10; i++) {
+                Protocol.Attachment att = receivedMsg.files.get(i);
+                File dest = f.service.receivedFile(f.target.id(), sent.number, att);
+                String key = ChatService.fileKey(f.target.id(), sent.number, att.id, false);
+                assertTrue(f.service.receivedFiles.commitDeletion(key, f.target.id(), sent.number, dest, true, f.service.receiveEpoch(), null, null));
+            }
+            assertEquals("已接收 10 / 10 · 本机已删除 10", IncomingBatchState.formatBatchSummary(10, 0, 10, 0, 0));
+
+            // 重收第 0 项 -> 文件字节完整，历史完成数不倒退，保留数恢复 1
+            Protocol.Attachment first = receivedMsg.files.get(0);
+            File redl = f.service.receivedFile(f.target.id(), sent.number, first);
+            f.local.receiveFile(senderOnLocal, sent.number, first, redl, new LanNode.Transfer(), null);
+            assertArrayEquals(Files.readAllBytes(srcFiles.get(0).toPath()), Files.readAllBytes(redl.toPath()));
+            assertEquals("已接收 10 / 10 · 本机已删除 9", IncomingBatchState.formatBatchSummary(10, 1, 9, 0, 0));
+
+            // 混合批次（已保存 + 已删除 + 已拒绝 + 对方已取消 + 待接收 -> 终结）
+            assertEquals("已接收 2 / 5 · 本机已删除 1 · 已拒绝 1 · 对方已取消发送 1",
+                    IncomingBatchState.formatBatchSummary(5, 1, 1, 1, 1));
+            assertEquals("已接收 2 / 5 · 本机已删除 1 · 已拒绝 2 · 对方已取消发送 1",
+                    IncomingBatchState.formatBatchSummary(5, 1, 1, 2, 1));
         }
     }
 }

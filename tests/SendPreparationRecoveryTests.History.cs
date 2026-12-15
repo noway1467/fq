@@ -7,6 +7,61 @@ using FeiqLight;
 
 internal static partial class SendPreparationRecoveryTests
 {
+    private static void ContinueBatch(string root)
+    {
+        using (var f = new Fixture(Path.Combine(root, "continue")))
+        {
+            f.Online();
+            f.Local.Settings.AutoRetryTransfers = false;
+            var folder = Directory.CreateDirectory(Path.Combine(f.Store.Root, "批次")).FullName;
+            for (int i = 0; i < 100; i++) File.WriteAllText(Path.Combine(folder, i + ".txt"), i.ToString());
+            int calls = 0;
+            f.Local.CommitOutgoing = row => {
+                if (++calls == 3) throw new IOException("第三批失败");
+                f.Store.Append(row);
+            };
+            Check(f.Chat.ForwardContent("仅首批", new[] { folder }), "未提交文件夹");
+            Pump(() => Preparations(f.Chat).Any(p => p.ActionText == "继续剩余"), "没有恢复剩余文件的入口");
+            Check(f.Store.History(f.Target.Id, 10).Count == 2, "失败时已发送数量有误");
+            File.WriteAllText(Path.Combine(folder, "新加.txt"), "不应发送");
+            Action resume = Preparations(f.Chat).Single().Cancel;
+            resume();
+            resume();
+            Pump(() => f.Inbox.Count == 5 && !f.Chat.HasPreparingSends, "未按游标发送完五批");
+            var rows = f.Inbox.Select(item => item.Record).ToArray();
+            var files = f.Inbox.SelectMany(item => item.Files).ToArray();
+            Check(files.Length == 100 && files.Select(file => file.Name).Distinct().Count() == 100, "续发重复或漏项");
+            Check(files.All(file => file.RelativePath.StartsWith("批次/") && file.Name != "新加.txt"), "续发重扫或丢失相对路径");
+            Check(rows.Count(row => row.Text.Contains("仅首批")) == 1, "配文不应重复");
+        }
+    }
+
+    private static void OutgoingCommit(string root)
+    {
+        using (var f = new Fixture(Path.Combine(root, "outgoing-commit")))
+        {
+            f.Online();
+            var target = f.Local.Peers.Single(p => p.Id == f.Target.Id);
+            string history = (string)typeof(LocalStore).GetMethod("HistoryPath",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                .Invoke(f.Store, new object[] { target.Id });
+            using (File.Open(history, FileMode.OpenOrCreate, FileAccess.Read, FileShare.Read))
+            {
+                foreach (var paths in new[] { new string[0], new[] { f.Source } })
+                {
+                    bool failed = false;
+                    try { f.Local.SendMessage(target, "待提交", paths); }
+                    catch (IOException) { failed = true; }
+                    Check(failed && f.Local.PendingMessageCount == 0 && f.Inbox.IsEmpty, "写入失败后仍发布了消息");
+                }
+            }
+            Check(f.Store.History(target.Id, 10).Count == 0, "失败记录污染历史");
+            ChatRecord sent = f.Local.SendMessage(target, "重试", new[] { f.Source });
+            Pump(() => f.Inbox.Count == 1 && sent.State == "已送达", "恢复后附件没有送达");
+            Check(f.Store.History(target.Id, 10).Single().Packet == sent.Packet, "发送或确认重复入库");
+        }
+    }
+
     private static void UnifiedStoreHydration(string root)
     {
         string dir = Path.Combine(root, "hydrate-" + Guid.NewGuid().ToString("N").Substring(0, 8));
@@ -120,6 +175,347 @@ internal static partial class SendPreparationRecoveryTests
             catch (Exception error) { propagated = error; }
             Check(Object.ReferenceEquals(propagated, failInCommit ? (Exception)unexpected : dispatchFailure),
                 "异步提交或发布的原始异常丢失");
+        }
+    }
+
+    private static void S1LegacyPersistenceAndTextMutation(string root)
+    {
+        string dir = Path.Combine(root, "s1-legacy-" + Guid.NewGuid().ToString("N").Substring(0, 6));
+        var store = new LocalStore(dir);
+        const string peer = "device:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        DateTime utc = DateTime.UtcNow.AddMinutes(-30);
+        var manualNew = new ChatRecord { PeerId = peer, Packet = 101, Outgoing = true, Text = "手动4", Time = utc };
+        manualNew.SetDelivery("自定义手动提示", SendRetry.Manual);
+        var manualLegacy0 = new ChatRecord { PeerId = peer, Packet = 102, Outgoing = true, Text = "旧0手动", Time = utc.AddSeconds(1), State = ChatRecord.StoppedText, SendRetryCode = 0 };
+        var stoppedDelivered = new ChatRecord { PeerId = peer, Packet = 103, Outgoing = true, Text = "已送达改文案", Time = utc.AddSeconds(2) };
+        stoppedDelivered.SetDelivery("已送达", SendRetry.Stopped);
+        var stoppedCanceled = new ChatRecord { PeerId = peer, Packet = 104, Outgoing = true, Text = "已取消改文案", Time = utc.AddSeconds(3) };
+        stoppedCanceled.SetDelivery("已取消发送", SendRetry.Stopped);
+        var retryableOut = new ChatRecord { PeerId = peer, Packet = 105, Outgoing = true, Text = "可重试发件", Time = utc.AddSeconds(4), TextRecipient = peer };
+        retryableOut.SetDelivery("发送失败", SendRetry.Retryable);
+        string sha = new string('e', 64);
+        var incomingMixed = new ChatRecord
+        {
+            PeerId = peer, Packet = 201, Outgoing = false, Sender = "对端", Text = "[文件] 混合", Time = utc.AddSeconds(5),
+            State = "已收到", HasAttachments = true,
+            Transfers = new[]
+            {
+                new FileTransferState { Id = 0, Name = "saved.bin", Size = 10, Sha256 = sha, Status = "已保存", Percent = 100, ReceiveRetryCode = (int)ReceiveRetry.Stopped },
+                new FileTransferState { Id = 1, Name = "refused.bin", Size = 10, Sha256 = sha, Status = "已拒绝", ReceiveRetryCode = (int)ReceiveRetry.Stopped },
+                new FileTransferState { Id = 2, Name = "paused.bin", Size = 10, Sha256 = sha, Status = "已暂停", ReceiveRetryCode = (int)ReceiveRetry.Stopped },
+                new FileTransferState { Id = 3, Name = "canceled.bin", Size = 10, Sha256 = sha, Status = "对方已取消发送", ReceiveRetryCode = (int)ReceiveRetry.Stopped },
+                new FileTransferState { Id = 4, Name = "retryable.bin", Size = 10, Sha256 = sha, Status = "接收失败 · 点击续传", ReceiveRetryCode = (int)ReceiveRetry.Interrupted }
+            }
+        };
+        foreach (var row in new[] { manualNew, manualLegacy0, stoppedDelivered, stoppedCanceled, retryableOut, incomingMixed })
+            store.Append(row);
+
+        string historyFile = Directory.GetFiles(dir, "history-*.jsonl").Single();
+        string mutated = File.ReadAllText(historyFile, new UTF8Encoding(false))
+            .Replace("\"已送达\"", "\"连接失败_改文案\"")
+            .Replace("\"已取消发送\"", "\"发送失败_改文案\"")
+            .Replace("\"已保存\"", "\"接收失败_改文案_保存\"")
+            .Replace("\"已拒绝\"", "\"接收失败_改文案_拒绝\"")
+            .Replace("\"已暂停\"", "\"接收失败_改文案_暂停\"")
+            .Replace("\"对方已取消发送\"", "\"接收失败_改文案_取消\"");
+        File.WriteAllText(historyFile, mutated, new UTF8Encoding(false));
+
+        var reopened = new LocalStore(dir);
+        var rows = reopened.History(peer, 50);
+        Check(rows.Count == 6, "S1: 旧 JSONL 改文案后应全部可读，实际=" + rows.Count);
+        var r101 = rows.Single(r => r.Packet == 101);
+        var r102 = rows.Single(r => r.Packet == 102);
+        var r103 = rows.Single(r => r.Packet == 103);
+        var r104 = rows.Single(r => r.Packet == 104);
+        var r105 = rows.Single(r => r.Packet == 105);
+        var r201 = rows.Single(r => r.Packet == 201);
+        Check(r101.DeliveryPolicy == SendRetry.Manual && r101.CanRetryManually && !r101.CanAutoRetrySend(true), "S1: 编号4手动重试资格异常");
+        Check(r102.DeliveryPolicy == SendRetry.Manual && r102.CanRetryManually && !r102.CanAutoRetrySend(true), "S1: 旧编号0+手动文案兼容异常");
+        Check(r103.DeliveryPolicy == SendRetry.Stopped && !r103.CanRetryManually && !r103.CanAutoRetrySend(true), "S1: 送达改文案不应复活");
+        Check(r104.DeliveryPolicy == SendRetry.Stopped && !r104.CanRetryManually && !r104.CanAutoRetrySend(true), "S1: 取消改文案不应复活");
+        Check(r105.DeliveryPolicy == SendRetry.Retryable && r105.CanAutoRetrySend(false), "S1: 允许重试的原号任务应保持资格");
+        for (int i = 0; i < 4; i++)
+            Check(r201.Transfers[i].RetryPolicy == ReceiveRetry.Stopped && !ReceiveRetryPolicy.Eligible(r201.Transfers[i].RetryPolicy, true),
+                "S1: 入站终态/暂停改文案复活 id=" + i);
+        Check(r201.Transfers[4].RetryPolicy == ReceiveRetry.Interrupted && ReceiveRetryPolicy.Eligible(r201.Transfers[4].RetryPolicy, true),
+            "S1: 入站中断项应保留自动重试资格");
+        var page = reopened.RetryHistoryPage(peer, false, null, 64, true, false);
+        Check(page.Records.Count == 1 && page.Records[0].Packet == 201, "S1: RetryHistoryPage 仅应返回含可重试入站项的记录");
+    }
+
+    private static int RunR1CrashChild(string dir, string peerId, string recipientBinding)
+    {
+        var store = new LocalStore(dir);
+        var record = new ChatRecord
+        {
+            PeerId = peerId,
+            Packet = 88088,
+            Outgoing = true,
+            Sender = "我",
+            Text = "R1隔离进程异常退出恢复正文",
+            Time = DateTime.UtcNow,
+            TextRecipient = recipientBinding
+        };
+        record.SetDelivery("等待确认", SendRetry.AwaitingAck);
+        store.Append(record);
+        Environment.Exit(0);
+        return 0;
+    }
+
+    private static void R1EditorDraftAndCrashRecovery(string root)
+    {
+        string baseDir = Path.Combine(root, "r1-draft-crash");
+        using (var f = new Fixture(Path.Combine(baseDir, "editor")))
+        {
+            f.Online();
+            var anchor = new ChatRecord { PeerId = f.Target.Id, Packet = 701, Outgoing = false, Sender = "对方", Text = "被引用消息", Time = DateTime.Now, State = "已收到" };
+            f.Store.AppendIncoming(anchor);
+            var editor = (System.Windows.Forms.TextBoxBase)Field(f.Chat, "editor");
+            var setReply = typeof(ChatForm).GetMethod("SetReply",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic,
+                null, new[] { typeof(ChatRecord) }, null);
+            var sendMsg = typeof(ChatForm).GetMethod("SendMessage",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic,
+                null, Type.EmptyTypes, null);
+            editor.Text = "R1编辑器草稿文字";
+            setReply.Invoke(f.Chat, new object[] { anchor });
+            string historyPath = (string)typeof(LocalStore).GetMethod("HistoryPath", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                .Invoke(f.Store, new object[] { f.Target.Id });
+            using (File.Open(historyPath, FileMode.OpenOrCreate, FileAccess.Read, FileShare.Read))
+            {
+                sendMsg.Invoke(f.Chat, null);
+                Pump(() => !(bool)Field(f.Chat, "textSending"), "R1: 等待写失败返回超时");
+                Check(f.Inbox.IsEmpty, "R1: 文本写失败不应投递到对端");
+                Check(editor.Text == "R1编辑器草稿文字", "R1: 文本写失败后草稿丢失");
+                var keptReply = Field(f.Chat, "replyTarget") as ChatRecord;
+                Check(keptReply != null && keptReply.Packet == 701, "R1: 文本写失败后引用目标丢失");
+            }
+            sendMsg.Invoke(f.Chat, null);
+            Pump(() => f.Inbox.Count == 1 && editor.Text.Length == 0, "R1: 解除故障后从编辑器发送未送达或未清草稿");
+            var delivered = f.Inbox.Single();
+            Check(delivered.Record.Text == "R1编辑器草稿文字" && delivered.Record.ReplyPacket == 701, "R1: 恢复后正文或引用不符");
+            Check(f.Store.History(f.Target.Id, 20).Count(r => r.Outgoing) == 1, "R1: 本机历史应仅有一条发件");
+        }
+
+        string crashDir = Path.Combine(baseDir, "crash-recovery");
+        Directory.CreateDirectory(crashDir);
+        string targetPeerId;
+        string recipientBinding;
+        using (var init = new Fixture(crashDir))
+        {
+            targetPeerId = init.Target.Id;
+            recipientBinding = init.Target.DeviceId + "/" + init.Target.Fingerprint;
+        }
+        string selfExe = System.Reflection.Assembly.GetExecutingAssembly().Location;
+        var psi = new System.Diagnostics.ProcessStartInfo
+        {
+            FileName = selfExe,
+            Arguments = "--r1-crash-child \"" + crashDir + "\" \"" + targetPeerId + "\" \"" + recipientBinding + "\"",
+            UseShellExecute = false,
+            CreateNoWindow = true
+        };
+        using (var proc = System.Diagnostics.Process.Start(psi))
+        {
+            Check(proc != null && proc.WaitForExit(15000) && proc.ExitCode == 0, "R1: 隔离异常退出子进程失败");
+        }
+        var coldCheck = new LocalStore(crashDir).History(targetPeerId, 10).Single();
+        Check(coldCheck.Packet == 88088 && coldCheck.State == "上次退出，未确认送达" && coldCheck.DeliveryPolicy == SendRetry.Retryable,
+            "R1: 异常退出重建后未按预期水合: " + coldCheck.State + "/" + coldCheck.DeliveryPolicy);
+
+        using (var rebuilt = new Fixture(crashDir))
+        {
+            rebuilt.Online();
+            Pump(() => rebuilt.Inbox.Count == 1 && rebuilt.Store.History(rebuilt.Target.Id, 10).Single().State == "已送达",
+                "R1: 隔离进程重建后未按原号自动恢复送达");
+            var recv = rebuilt.Inbox.Single();
+            Check(recv.Record.Packet == 88088 && recv.Record.Text == "R1隔离进程异常退出恢复正文", "R1: 对端收到的消息号或正文不符");
+            Check(rebuilt.Store.History(rebuilt.Target.Id, 10).Count(r => r.Outgoing) == 1, "R1: 原号恢复后本机出现重复记录");
+        }
+    }
+
+    private static void R3RealTlsInterruptContinueBatch(string root)
+    {
+        using (var f = new Fixture(Path.Combine(root, "r3-tls-interrupt")))
+        {
+            f.Online();
+            f.Local.Settings.AutoRetryTransfers = false;
+            var anchor = new ChatRecord { PeerId = f.Target.Id, Packet = 910, Outgoing = false, Sender = "对方", Text = "R3引用源", Time = DateTime.Now, State = "已收到" };
+            f.Store.AppendIncoming(anchor);
+            var folder = Directory.CreateDirectory(Path.Combine(f.Store.Root, "R3混排目录")).FullName;
+            Directory.CreateDirectory(Path.Combine(folder, "子目录中文"));
+            Directory.CreateDirectory(Path.Combine(folder, "sub_en"));
+            for (int i = 0; i < 40; i++) File.WriteAllText(Path.Combine(folder, "中文_" + i + ".txt"), "cn-" + i);
+            for (int i = 0; i < 30; i++) File.WriteAllText(Path.Combine(folder, "english_" + i + ".txt"), "en-" + i);
+            for (int i = 0; i < 10; i++) File.WriteAllBytes(Path.Combine(folder, "empty_" + i + ".dat"), new byte[0]);
+            for (int i = 0; i < 10; i++) File.WriteAllText(Path.Combine(folder, "子目录中文", "nested_" + i + ".txt"), "subcn-" + i);
+            for (int i = 0; i < 10; i++) File.WriteAllText(Path.Combine(folder, "sub_en", "leaf_" + i + ".txt"), "suben-" + i);
+
+            int committedBatches = 0;
+            int epochBefore = f.Local.TransportEpoch;
+            int epochAfter = epochBefore;
+            f.Local.CommitOutgoing = row => {
+                int batch = Interlocked.Increment(ref committedBatches);
+                if (batch == 3)
+                {
+                    var wait = System.Diagnostics.Stopwatch.StartNew();
+                    while (f.Inbox.Count < 2 && wait.ElapsedMilliseconds < 5000) Thread.Sleep(10);
+                    typeof(LanService).GetMethod("ResetNetwork",
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(f.Local, null);
+                    epochAfter = f.Local.TransportEpoch;
+                    throw new LanService.TransportUnavailableException("回环网络代次切换，旧 TLS 连接已关闭");
+                }
+                f.Store.Append(row);
+            };
+            var setReply = typeof(ChatForm).GetMethod("SetReply",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic,
+                null, new[] { typeof(ChatRecord) }, null);
+            setReply.Invoke(f.Chat, new object[] { anchor });
+            var editor = (System.Windows.Forms.TextBoxBase)Field(f.Chat, "editor");
+            var attachments = (System.Collections.Generic.List<string>)Field(f.Chat, "attachments");
+            editor.Text = "R3真实TLS首批配文";
+            attachments.Add(folder);
+            typeof(ChatForm).GetMethod("SendMessage",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic,
+                null, Type.EmptyTypes, null).Invoke(f.Chat, null);
+
+            Pump(() => Preparations(f.Chat).Any(p => p.ActionText == "继续剩余"), "R3: 真实TLS中断后未出现继续剩余入口");
+            Check(epochAfter > epochBefore, "R3: 未实际切换网络代次");
+            Check(f.Inbox.Count == 2 && f.Inbox.SelectMany(x => x.Files).Count() == 40, "R3: 中断前应正好提交前40项");
+
+            File.WriteAllText(Path.Combine(folder, "新增不混入.txt"), "should-not-be-sent");
+            f.Local.Probe(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, f.Remote.Port));
+            Pump(() => f.Local.Peers.Any(p => p.DeviceId == f.Remote.Settings.DeviceId && p.Online), "R3: 切网后联系人未重新上线");
+            Action resume = Preparations(f.Chat).Single(p => p.ActionText == "继续剩余").Cancel;
+            resume();
+            resume();
+            Pump(() => f.Inbox.Count == 5 && !f.Chat.HasPreparingSends, "R3: 真实TLS恢复连点继续后未发完5批");
+            var rows = f.Inbox.Select(item => item.Record).ToArray();
+            var files = f.Inbox.SelectMany(item => item.Files).ToArray();
+            Check(files.Length == 100 && files.Select(x => x.RelativePath).Distinct().Count() == 100, "R3: 100项路径重复或遗漏: " + files.Length);
+            Check(files.Count(x => x.Size == 0) == 10, "R3: 0字节空文件数不符");
+            Check(files.All(x => x.Name != "新增不混入.txt"), "R3: 续发混入了新增文件");
+            Check(rows.Count(r => r.Text.Contains("R3真实TLS首批配文")) == 1, "R3: 配文重复");
+            Check(rows.Count(r => r.ReplyPacket == 910) == 1, "R3: 引用重复");
+
+            string deletedFolder = Directory.CreateDirectory(Path.Combine(f.Store.Root, "R3变更目录")).FullName;
+            for (int i = 0; i < 25; i++) File.WriteAllText(Path.Combine(deletedFolder, "chg_" + i + ".txt"), "c" + i);
+            int subCalls = 0;
+            f.Local.CommitOutgoing = row => {
+                int call = Interlocked.Increment(ref subCalls);
+                if (call == 2)
+                {
+                    File.Delete(Path.Combine(deletedFolder, "chg_24.txt"));
+                    typeof(LanService).GetMethod("ResetNetwork",
+                        System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(f.Local, null);
+                    throw new LanService.TransportUnavailableException("回环切网中断变更测试");
+                }
+                f.Store.Append(row);
+            };
+            Check(f.Chat.ForwardContent("来源变化测试", new[] { deletedFolder }), "R3: 未提交变更测试目录");
+            Pump(() => Preparations(f.Chat).Any(p => p.ActionText == "继续剩余"), "R3: 变更测试未进入继续剩余");
+            f.Local.Probe(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, f.Remote.Port));
+            Pump(() => f.Local.Peers.Any(p => p.DeviceId == f.Remote.Settings.DeviceId && p.Online), "R3: 变更测试未重新上线");
+            int beforeRevoke = f.Inbox.Count;
+            f.Local.ForgetSecurity(f.Target);
+            Preparations(f.Chat).Single(p => p.ActionText == "继续剩余").Cancel();
+            Pump(() => !f.Chat.HasPreparingSends, "R3: 撤信后继续剩余未终止");
+            Check(f.Inbox.Count == beforeRevoke, "R3: 撤信后不应继续投递剩余批次");
+        }
+    }
+
+    private static void R4LargeBatchRedownloadAndMixed(string root)
+    {
+        using (var f = new Fixture(Path.Combine(root, "r4-large-batch")))
+        {
+            f.Online();
+            string srcDir = Directory.CreateDirectory(Path.Combine(f.Store.Root, "r4-src")).FullName;
+            var paths = new string[10];
+            for (int i = 0; i < 10; i++)
+            {
+                paths[i] = Path.Combine(srcDir, "item-" + i + ".bin");
+                File.WriteAllBytes(paths[i], Encoding.UTF8.GetBytes("R4-PAYLOAD-" + i + "-" + new string('z', 256)));
+            }
+            var recipient = new Peer
+            {
+                DeviceId = f.Local.Settings.DeviceId, Fingerprint = f.Local.Security.Fingerprint,
+                Login = "local", Endpoint = new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, f.Local.Port)
+            };
+            var savedReceipts = new System.Collections.Concurrent.ConcurrentDictionary<int, bool>();
+            f.Remote.TransferChanged += (rec, fileId, pct, st, bps) => {
+                if (rec.Outgoing && st == "对方已校验保存") savedReceipts[fileId] = true;
+            };
+            var sent = f.Remote.SendMessage(recipient, "R4十项批次", paths);
+            Pump(() => f.Store.IncomingAttachments(f.Target.Id, sent.Packet).Count == 1, "R4: 10项邀请未落盘");
+            var record = f.Store.IncomingAttachments(f.Target.Id, sent.Packet).Single();
+            var target = f.Local.Peers.Single(p => p.DeviceId == f.Target.DeviceId);
+            Directory.CreateDirectory(f.Local.Settings.ReceiveFolder);
+
+            for (int i = 0; i < 10; i++)
+            {
+                var file = record.Transfers[i];
+                string dest = Path.Combine(f.Local.Settings.ReceiveFolder, file.Name);
+                var task = f.Local.ReceiveFileAsync(target, sent.Packet,
+                    new Attachment { Id = file.Id, Name = file.Name, Size = file.Size, Sha256 = file.Sha256 },
+                    dest, null, CancellationToken.None);
+                Pump(() => task.IsCompleted, "R4: 第 " + i + " 项接收超时");
+                string saved = task.GetAwaiter().GetResult();
+                file.LocalPath = saved;
+                file.Percent = 100;
+                file.SetReceiveStatus("已保存", ReceiveRetry.Stopped);
+                file.MarkCurrent();
+            }
+            record.LocalFiles = record.Transfers.Select(t => t.LocalPath).ToArray();
+            record.State = ChatRecord.ReceivedBatchStatus(record.Transfers);
+            f.Store.Append(record);
+            Check(record.State == "已接收 10 / 10" || record.State == "已保存", "R4: 10项收完汇总不符: " + record.State);
+            Pump(() => savedReceipts.Count == 10, "R4: 发送端应收到全部10项校验保存回执，实际=" + savedReceipts.Count);
+
+            for (int i = 0; i < 2; i++) f.Store.DeleteReceivedFile(record, record.Transfers[i].LocalPath, true, i);
+            var after2 = f.Store.IncomingAttachments(f.Target.Id, sent.Packet).Single();
+            int savedAfter2 = after2.Transfers.Count(t => t.Status == "已保存");
+            int deletedAfter2 = after2.Transfers.Count(t => t.Status == "本机文件已删除");
+            Check(savedAfter2 == 8 && deletedAfter2 == 2 && savedAfter2 + deletedAfter2 == 10,
+                "R4: 删2项后计数错误 saved=" + savedAfter2 + " deleted=" + deletedAfter2);
+            Check(after2.State.Contains("10 / 10") && after2.State.Contains("2"), "R4: 删2项后摘要应维持10/10且注明本机删除: " + after2.State);
+
+            for (int i = 2; i < 10; i++) f.Store.DeleteReceivedFile(after2, after2.Transfers[i].LocalPath, true, i);
+            var afterAll = f.Store.IncomingAttachments(f.Target.Id, sent.Packet).Single();
+            Check(afterAll.Transfers.Count(t => t.Status == "已保存") == 0 && afterAll.Transfers.Count(t => t.Status == "本机文件已删除") == 10,
+                "R4: 全删后保留数应为0、已删除为10");
+            Check(afterAll.State.Contains("10 / 10") || afterAll.State.Contains("本机文件已删除"), "R4: 全删后摘要异常: " + afterAll.State);
+
+            var redl = afterAll.Transfers[0];
+            redl.Percent = 40;
+            redl.SetReceiveStatus("接收中", ReceiveRetry.Active);
+            string redlSummary = ChatRecord.ReceivedBatchStatus(afterAll.Transfers);
+            Check(redlSummary.Contains("接收") || redlSummary.Contains("10"), "R4: 重收状态摘要异常: " + redlSummary);
+            string redlDest = Path.Combine(f.Local.Settings.ReceiveFolder, "redl-0.bin");
+            var redlTask = f.Local.ReceiveFileAsync(target, sent.Packet,
+                new Attachment { Id = redl.Id, Name = redl.Name, Size = redl.Size, Sha256 = redl.Sha256 },
+                redlDest, null, CancellationToken.None);
+            Pump(() => redlTask.IsCompleted, "R4: 重收超时");
+            redl.LocalPath = redlTask.GetAwaiter().GetResult();
+            redl.Percent = 100;
+            redl.SetReceiveStatus("已保存", ReceiveRetry.Stopped);
+            Check(File.ReadAllBytes(redl.LocalPath).SequenceEqual(File.ReadAllBytes(paths[0])), "R4: 重收字节不符");
+            Check(afterAll.Transfers.Count(t => t.Status == "已保存") == 1 && afterAll.Transfers.Count(t => t.Status == "本机文件已删除") == 9,
+                "R4: 重收后保留数应为1、其余9项保持本机已删除");
+
+            var mixed = new[]
+            {
+                new FileTransferState { Id = 0, Name = "m0", Status = "已保存", Percent = 100, LocalPath = Path.Combine(f.Local.Settings.ReceiveFolder, "m0"), ReceiveRetryCode = 0 },
+                new FileTransferState { Id = 1, Name = "m1", Status = "本机文件已删除", ReceiveRetryCode = 0 },
+                new FileTransferState { Id = 2, Name = "m2", Status = "已拒绝", ReceiveRetryCode = 0 },
+                new FileTransferState { Id = 3, Name = "m3", Status = "对方已取消发送", ReceiveRetryCode = 0 },
+                new FileTransferState { Id = 4, Name = "m4", Status = "待接收 · 点击接收", ReceiveRetryCode = 1 }
+            };
+            string beforeEnd = ChatRecord.ReceivedBatchStatus(mixed);
+            Check(beforeEnd.Contains("2 / 5") && beforeEnd.Contains("已拒绝 1") && beforeEnd.Contains("对方已取消发送 1"),
+                "R4: 混合未终结汇总不符: " + beforeEnd);
+            mixed[4].SetReceiveStatus("已拒绝", ReceiveRetry.Stopped);
+            string afterEnd = ChatRecord.ReceivedBatchStatus(mixed);
+            Check(afterEnd.Contains("2 / 5") && afterEnd.Contains("已拒绝 2") && !afterEnd.Contains("接收中"),
+                "R4: 混合终结后汇总不符: " + afterEnd);
         }
     }
 }

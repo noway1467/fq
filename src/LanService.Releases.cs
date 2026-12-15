@@ -19,6 +19,7 @@ namespace FeiqLight
             internal TimeSpan CreatedAt, LastAttempt;
             internal int Attempts, Sending, Transmitting;
             internal bool Done;
+            internal Action Confirmed;
         }
         private readonly Dictionary<string,PendingRelease> pendingReleases=new Dictionary<string,PendingRelease>();
         private static readonly int[] releaseRetrySeconds={2,4,8,15};
@@ -37,13 +38,14 @@ namespace FeiqLight
             return new Peer {Endpoint=new IPEndPoint(target.Endpoint.Address,target.Endpoint.Port),DeviceId=item.DeviceId,Fingerprint=item.Fingerprint,
                 Login=target.Login,Nickname=target.DisplayName};
         }
-        private void QueueRelease(Peer peer,string body)
+        private void QueueRelease(Peer peer, string body, Action confirmed = null, string noticeKey = null)
         {
             PendingRelease item;Peer target;
             lock(gate) {
                 if(disposed||Security==null||!Security.IsTrusted(peer.DeviceId,peer.Fingerprint))return;
                 RemoveReleases(value=>clock.Elapsed-value.CreatedAt>=TimeSpan.FromMinutes(10));
-                string key=peer.DeviceId+":"+peer.Fingerprint+":"+body;
+                string key = peer.DeviceId + ":" + peer.Fingerprint + ":" + body
+                    + (noticeKey == null ? "" : ":" + noticeKey);
                 if(pendingReleases.ContainsKey(key))return;
                 if(pendingReleases.Count>=1024) {
                     PendingRelease oldest=pendingReleases.Values.Where(value=>value.Body.StartsWith("stored:",StringComparison.Ordinal)).OrderBy(value=>value.CreatedAt).FirstOrDefault();
@@ -54,6 +56,7 @@ namespace FeiqLight
                 item=new PendingRelease {Key=key,DeviceId=peer.DeviceId,Fingerprint=peer.Fingerprint,Body=body,CreatedAt=clock.Elapsed,
                     PeerHint=peer.Endpoint==null?null:new Peer {Endpoint=new IPEndPoint(peer.Endpoint.Address,peer.Endpoint.Port),DeviceId=peer.DeviceId,Fingerprint=peer.Fingerprint,
                         Login=peer.Login,Nickname=peer.DisplayName}};
+                item.Confirmed = confirmed;
                 pendingReleases.Add(key,item);target=ReleaseTarget(item,true);
             }
             if(target!=null)AttemptRelease(item,target);
@@ -107,7 +110,7 @@ namespace FeiqLight
                     }
                     SecureIdentity.WriteText(stream,"M\n"+Port);SecureIdentity.WriteFrame(stream,Encode(Protocol.ReleaseFiles,body,null));
                     if(SecureIdentity.ReadText(stream,16)!="OK")throw new IOException("文件通知未送达。");
-                    if(item!=null)RemoveReleases(value=>value==item);
+                    if (item != null) CompleteRelease(item);
                     Upsert(remote,peer.Endpoint,true);
                 }
             } finally {
@@ -128,9 +131,17 @@ namespace FeiqLight
                 try {
                     SecureIdentity.WriteText(stream,"M");SecureIdentity.WriteFrame(stream,Encode(Protocol.ReleaseFiles,item.Body,null));
                     if(SecureIdentity.ReadText(stream,16)!="OK")throw new IOException("文件通知同步未确认。");
-                    RemoveReleases(value=>value==item);
+                    CompleteRelease(item);
                 } finally {Interlocked.Exchange(ref item.Transmitting,0);}
             }
+        }
+
+        private void CompleteRelease(PendingRelease item)
+        {
+            lock (gate) if (item.Done) return;
+            // 磁盘清理在网络锁外完成，失败时保留原通知供下一次确认重试。
+            if (item.Confirmed != null) item.Confirmed();
+            RemoveReleases(value => value == item);
         }
     }
 }

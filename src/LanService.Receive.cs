@@ -128,7 +128,7 @@ namespace FeiqLight
         {
             DeliverRelease(peer,body,null);
         }
-        public void RejectFiles(Peer peer, long packet, int? fileId = null)
+        public void RejectFiles(Peer peer, long packet, int? fileId = null, Action confirmed = null, string noticeKey = null)
         {
             if(fileId.HasValue&&fileId.Value<0)throw new ArgumentOutOfRangeException("fileId");
             string body = packet.ToString(CultureInfo.InvariantCulture);
@@ -138,7 +138,7 @@ namespace FeiqLight
                 Nickname = peer.DisplayName
             };
             RequireSecurePeer(snapshot.DeviceId,snapshot.Fingerprint);
-            QueueRelease(snapshot,body);
+            QueueRelease(snapshot, body, confirmed, noticeKey);
         }
         public Task<string> ReceiveFileAsync(Peer peer, long packet, Attachment file, string destination, IProgress<int> progress, CancellationToken cancel,
             bool renameOnCollision = false, IProgress<TransferProgress> details = null, Func<bool> keepPartial = null, bool requireTrust = false)
@@ -354,6 +354,7 @@ namespace FeiqLight
                         path=Path.Combine(Path.GetDirectoryName(original),Path.GetFileNameWithoutExtension(original)+" ("+suffix+")"+Path.GetExtension(original));
                     }
                 }
+                if (CommitReceivedFile != null) CommitReceivedFile(peer, packet, file, path);
                 SslStream finalStream=directStream??pd.PushedStream;
                 // 正式文件移动成功后，本地保存不可被远端确认失败改写；异常连接不再复用。
                 try {

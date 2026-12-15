@@ -86,17 +86,23 @@ namespace FeiqLight
             }
         }
 
-        internal bool CommitIncomingRejection(ChatRecord record, int? fileId)
+        internal bool CommitIncomingRejection(ChatRecord record, int? fileId, Peer peer = null)
         {
             lock (gate)
             {
-                ChatRecord next = record.Snapshot();
+                ChatRecord current = IncomingAttachments(record.PeerId, record.Packet).FirstOrDefault();
+                if (current == null) return false;
+                ChatRecord next = current.Snapshot();
                 FilterDeletedAttachments(next);
                 if (next.Deleted || !next.RejectIncomingFiles(fileId)) return false;
+                if (peer != null) PreparePendingRejection(next, peer, fileId);
                 Append(next);
                 // 保留聊天与传输窗口持有的对象，只在历史落盘后发布相同的逐项迁移。
-                FilterDeletedAttachments(record);
-                record.RejectIncomingFiles(fileId);
+                record.State = next.State;
+                record.Transfers = next.Transfers.Select(file => file.Copy()).ToArray();
+                record.LocalFiles = next.GetLocalFiles();
+                record.AttachmentNames = next.AttachmentNames;
+                record.DeletedAttachmentIds = next.DeletedAttachmentIds;
                 return true;
             }
         }

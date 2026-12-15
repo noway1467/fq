@@ -625,14 +625,26 @@ final class LanOfferStore {
             if(next!=null)saveOffers(next);
             if(node.closed){if(next!=null)saveOffers();throw new IOException("发送服务已关闭");}
             Message notification=message.copy();
+            boolean committed = false;
+            if (!retry) {
+                try {
+                    committed = node.listener.commitOutgoing(item.peer, notification);
+                } catch (IOException | RuntimeException failure) {
+                    if (next != null) {
+                        try { saveOffers(); }
+                        catch (IOException rollback) { failure.addSuppressed(rollback); }
+                    }
+                    throw new IOException("发送记录未保存，请检查存储空间和权限", failure);
+                }
+            }
             synchronized (node.gate) {
-                if (message.files.isEmpty() && (!valid.getAsBoolean() || node.closed || node.transportEpoch != epoch))
+                if (!committed && message.files.isEmpty() && (!valid.getAsBoolean() || node.closed || node.transportEpoch != epoch))
                     throw new IOException("消息或网络已变化，未提交发送");
                 node.offers.keySet().removeAll(trim);
                 node.offers.putAll(additions);
                 node.pending.put(message.number, item);
             }
-            node.listener.message(item.peer,notification,retry);
+            if (!committed) node.listener.message(item.peer, notification, retry);
             node.sessions.schedulePending();return message.copy();
         }
     }

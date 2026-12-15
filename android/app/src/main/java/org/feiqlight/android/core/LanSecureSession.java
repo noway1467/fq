@@ -210,7 +210,7 @@ final class LanSecureSession {
                 synchronized(node.gate){
                     if(item.canceled||item.delivered||node.pending.get(item.message.number)!=item)return;
                     node.pending.remove(item.message.number);
-                    SendRetry.STOPPED.set(item.message, "设备身份核对未通过，未确认送达");
+                    SendRetry.MANUAL.set(item.message, "设备身份核对未通过，未确认送达");
                 }
                 node.listener.message(item.peer,item.message.copy(),true);
             }

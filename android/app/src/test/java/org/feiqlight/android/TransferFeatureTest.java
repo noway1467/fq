@@ -659,16 +659,29 @@ public final class TransferFeatureTest {
                 try(ActivityController<MainActivity> activityController=Robolectric.buildActivity(MainActivity.class).setup()) {
                     MainActivity activity=activityController.get();settle(service);java.lang.reflect.Method open=MainActivity.class.getDeclaredMethod("open",String.class);open.setAccessible(true);open.invoke(activity,peer.id());settle(service);
                     ((ExecutorService)field(field(activity,"media"),"worker")).submit(()->{}).get(5,TimeUnit.SECONDS);settle(service);
-                    View root=(View)field(activity,"root");assertNotNull(findDescription(root,image.name+"，媒体预览"));StringBuilder before=new StringBuilder();dialogText(root,before);assertTrue(before.toString().contains("已保存 2 / 2"));
+                    View root = (View)field(activity, "root");
+                    assertNotNull(findDescription(root, image.name + "，媒体预览"));
+                    StringBuilder before = new StringBuilder();
+                    dialogText(root, before);
+                    assertTrue(before.toString().contains("已接收 2 / 2"));
                     ChatStore.FileTask item=fileTasks(service).stream().filter(row->row.message.number==message.number&&row.file.id==0).findFirst().get();assertEquals("已保存",taskState(activity,item));
                     docs.deny=true;item=fileTasks(service).stream().filter(row->row.message.number==message.number&&row.file.id==0).findFirst().get();assertEquals(ReceivedStorage.UNAVAILABLE,taskState(activity,item));assertEquals("已保存",service.progress(peer.id(),message.number,image.id,false).state);assertEquals(imageUri,storage.saved(imageFile));
                     docs.deny=false;item=fileTasks(service).stream().filter(row->row.message.number==message.number&&row.file.id==0).findFirst().get();assertEquals("授权恢复后应恢复文件访问","已保存",taskState(activity,item));assertEquals("已保存",service.progress(peer.id(),message.number,image.id,false).state);
                     Files.delete(docs.files.get(android.provider.DocumentsContract.getDocumentId(imageUri)).toPath());item=fileTasks(service).stream().filter(row->row.message.number==message.number&&row.file.id==0).findFirst().get();assertEquals("本机文件已删除",taskState(activity,item));activity.changed();settle(service);
-                    assertNull(findDescription(root,image.name+"，媒体预览"));StringBuilder after=new StringBuilder();dialogText(root,after);assertTrue(after.toString(),after.toString().contains("本机文件已删除 · "));assertEquals(0,service.progress(peer.id(),message.number,image.id,false).percent);assertTrue(after.toString().contains("已保存 1 / 2"));
+                    assertNull(findDescription(root, image.name + "，媒体预览"));
+                    StringBuilder after = new StringBuilder();
+                    dialogText(root, after);
+                    assertTrue(after.toString(), after.toString().contains("本机文件已删除 · "));
+                    assertEquals(0, service.progress(peer.id(), message.number, image.id, false).percent);
+                    assertTrue(after.toString().contains("已接收 2 / 2 · 本机保留 1"));
                     java.lang.reflect.Method actions=MainActivity.class.getDeclaredMethod("fileActions",LanNode.Peer.class,long.class,Protocol.Attachment.class);actions.setAccessible(true);actions.invoke(activity,peer,message.number,image);UiTest.awaitFileQuery(activity);Dialog dialog=ShadowDialog.getLatestDialog();View menu=dialog.getWindow().getDecorView();
                     assertNotNull(findButton(menu,"重新接收"));for(String label:new String[]{"拒绝这批文件","打开文件","分享文件","删除本机文件","另存为…","保存到相册"})assertNull(label,findButton(menu,label));dialog.dismiss();
                     activityController.pause().stop();Files.delete(docs.files.get(android.provider.DocumentsContract.getDocumentId(textUri)).toPath());activityController.start().resume().visible();settle(service);
-                    fileTasks(service);settle(service);StringBuilder returned=new StringBuilder();dialogText(root,returned);assertTrue(returned.toString(),returned.toString().contains("总进度 0% · 已保存 0 / 2"));
+                    fileTasks(service);
+                    settle(service);
+                    StringBuilder returned = new StringBuilder();
+                    dialogText(root, returned);
+                    assertTrue(returned.toString(), returned.toString().contains("已接收 2 / 2 · 本机保留 0"));
                     for(Protocol.Attachment file:message.files)assertEquals("本机文件已删除",service.progress(peer.id(),message.number,file.id,false).state);
                     measure(root,786,1500);preview(root,"chat-deleted-"+(dark?"dark":"light")+".png",(Integer)field(activity,"SURFACE"));assertFalse(storage.exists(imageFile));assertFalse(storage.exists(textFile));
                 }

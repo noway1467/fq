@@ -454,15 +454,24 @@ final class ReceivedFilesManager {
                 && service.receivedFileOperations.add(local);
     }
 
-    private boolean commitDeletion(String key, String peer, long packet, File local, boolean removeFromDisk, long epoch)
+    boolean commitDeletion(String key, String peer, long packet, File local, boolean removeFromDisk, long epoch,
+            String reviewedVersion, LanNode.Transfer task)
             throws IOException {
         if (!service.receiveCurrent(epoch)) return false;
+        if (removeFromDisk && reviewedVersion != null
+                && !reviewedVersion.equals(service.storage.cleanupVersion(local))) return false;
         if (!service.store.commitReceivedFileDeletion(key, peer, packet)) {
             throw new IOException("附件记录已变更，请刷新后重试");
         }
         if (!removeFromDisk) return true;
         try {
-            service.storage.delete(local);
+            if (reviewedVersion == null) service.storage.delete(local);
+            else if (!service.storage.deleteReviewed(local, reviewedVersion, task)) {
+                if (!service.store.transfer(key, peer, packet, 100, "已保存", false, ReceiveRetry.STOPPED)) {
+                    throw new IOException("文件已保留，附件记录已变更，请刷新后重试");
+                }
+                return false;
+            }
         } catch (IOException | RuntimeException failure) {
             if (local.isFile() || service.storage.saved(local) != null) {
                 if (!service.store.transfer(key, peer, packet, 100, "已保存", false, ReceiveRetry.STOPPED)) {
@@ -485,7 +494,8 @@ final class ReceivedFilesManager {
             return;
         }
         String key = ChatService.fileKey(peer.id(), packet, file.id, false);
-        CommitPublish.commitAsync(service, epoch -> commitDeletion(key, peer.id(), packet, local, true, epoch), () -> {
+        CommitPublish.commitAsync(service,
+                epoch -> commitDeletion(key, peer.id(), packet, local, true, epoch, null, null), () -> {
             service.waiting.remove(local.getName());
             service.transfers.restoreProgress(new ChatStore.TransferState(key, 0, "本机文件已删除"));
             if (peer.id().equals(service.activePeer)) service.transfers.dismissOutcome();
@@ -557,7 +567,7 @@ final class ReceivedFilesManager {
                                 continue;
                             }
                         }
-                        if (!commitDeletion(key, peer, message.number, target, exists, epoch)) return;
+                        if (!commitDeletion(key, peer, message.number, target, exists, epoch, null, null)) return;
                         removed.put(target, new ChatStore.TransferState(key, 0, "本机文件已删除"));
                         if (exists) deleted++;
                         else skippedDeleted++;

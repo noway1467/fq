@@ -131,7 +131,8 @@ if($WindowsRevision){
 }else{
     $windowsFiles += @('src/ChatRecord.cs','src/IncomingCancellationStore.cs')
     $windowsFiles+=@('src/LocalStore.cs','src/LocalStore.History.cs','src/HistoryCompaction.cs','src/HistoryBackup.cs','src/HistoryStorage.cs')
-    $windowsFiles+=@('src/LocalStore.AttachmentIndex.cs','src/LocalStore.ReceivedRecovery.cs','src/FileStamp.cs')
+    $windowsFiles+=@('src/LocalStore.AttachmentIndex.cs','src/LocalStore.ReceivedRecovery.cs',
+        'src/LocalStore.Rejections.cs','src/FileStamp.cs')
     $windowsFiles+=@(Get-ChildItem -LiteralPath "$root/src" -Filter 'LanService*.cs' -File | ForEach-Object { 'src/'+$_.Name })
 }
 $windowsSources=@($windowsFiles | ForEach-Object { Write-BenchSource $_ $WindowsRevision })
