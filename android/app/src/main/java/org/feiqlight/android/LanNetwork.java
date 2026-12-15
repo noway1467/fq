@@ -8,7 +8,7 @@ import java.util.*;
 
 /** 仅绑定飞Q自己的套接字，不更改系统代理、VPN 或其他应用的路由。 */
 final class LanNetwork implements LanNode.SocketBinding {
-    static final String DISCONNECTED_STATUS="网络已断开，等待 Wi-Fi、热点或以太网恢复";
+    static final String DISCONNECTED_STATUS = "网络已断开，等待 Wi-Fi、热点或以太网";
     static final class LocalLink {
         final Inet4Address address;
         final int prefix;
@@ -180,7 +180,7 @@ final class LanNetwork implements LanNode.SocketBinding {
             cachedKey=Arrays.asList("local",localKeys);
             return;
         }
-        if(cachedVpn) throw new IOException("VPN 下未找到可直连的 Wi-Fi/以太网或热点。请连接局域网或开启热点，并在 VPN 中允许局域网或将飞Q排除；强制 VPN 模式可能阻止直连。");
+        if (cachedVpn) throw new IOException("未找到局域网，请检查网络和 VPN 的局域网访问权限");
     }
     private LocalLink localLink(InetAddress destination) {
         if(!(destination instanceof Inet4Address))return null;
@@ -236,7 +236,7 @@ final class LanNetwork implements LanNode.SocketBinding {
     @Override public synchronized void bind(Socket socket,InetAddress destination) throws IOException {
         Network network=select();
         if(network!=null){
-            if(!allows(destination))throw new IOException("目标不在当前物理局域网内");
+            if (!allows(destination)) throw new IOException("对方不在当前局域网");
             try {network.bindSocket(socket);cachedBindSocketBlocked=false;return;}
             catch(IOException e) {
                 cachedBindSocketBlocked=true;
@@ -246,7 +246,7 @@ final class LanNetwork implements LanNode.SocketBinding {
             }
         }
         LocalLink link=localLink(destination);
-        if(link==null)throw new IOException("目标不在当前热点或共享子网内，请重新发现设备");
+        if (link == null) throw new IOException("对方不在当前子网，请刷新联系人");
         socket.bind(new InetSocketAddress(link.address,0));
     }
     @Override public synchronized boolean shouldRetryWithoutSourceBind(InetAddress destination)throws IOException {
@@ -275,7 +275,7 @@ final class LanNetwork implements LanNode.SocketBinding {
         LocalLink link=localLink(destination.getAddress());
         if(link==null) {
             if(boundFailure!=null)throw blocked(boundFailure);
-            throw new IOException("目标不在当前热点或共享子网内");
+            throw new IOException("对方不在当前共享网络");
         }
         // 发送 socket 绑定热点本地地址，应用只使用当前共享子网；回复端口由发现报文明确提供。
         try(DatagramSocket sender=datagramFactory.create(new InetSocketAddress(link.address,0))){sender.setBroadcast(true);sender.send(new DatagramPacket(bytes,bytes.length,destination));}
@@ -290,7 +290,9 @@ final class LanNetwork implements LanNode.SocketBinding {
             throw blocked(error);
         }
     }
-    private IOException blocked(IOException cause) { return new IOException("局域网直连被系统限制，请检查 VPN 的允许局域网/应用排除与阻止非 VPN 连接设置。",cause); }
+    private IOException blocked(IOException cause) {
+        return new IOException(cachedVpn ? "连接受限，请在 VPN 中允许局域网访问" : "连接受限，请检查网络权限", cause);
+    }
     @Override public synchronized Collection<InetAddress> broadcasts() throws IOException {
         select();
         return cachedLocalBroadcasts;

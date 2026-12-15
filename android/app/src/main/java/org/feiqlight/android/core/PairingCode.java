@@ -23,7 +23,8 @@ public final class PairingCode {
             if(!entry.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}:[0-9]{1,5}"))throw new IOException("连接码地址格式无效");
             InetSocketAddress endpoint=LanNode.endpoint(entry);
             String host=entry.substring(0,entry.indexOf(':'));
-            if(!host.equals(endpoint.getAddress().getHostAddress())||!privateAddress(endpoint.getAddress())||endpoints.contains(endpoint))throw new IOException("连接码只能使用互不重复的物理私网 IPv4 地址");
+            if (!host.equals(endpoint.getAddress().getHostAddress()) || !privateAddress(endpoint.getAddress())
+                    || endpoints.contains(endpoint)) throw new IOException("连接码中的局域网地址无效或重复");
             endpoints.add(endpoint);
         }
         return new PairingCode(id,fingerprint,endpoints);
@@ -54,6 +55,6 @@ public final class PairingCode {
             catch(IOException error){last=error;}
             finally{LanNode.closeSocket(raw);if(raw!=null)node.releaseConnection(raw);}
         }
-        throw new IOException("连接码中的设备不可达，请确认处于同一局域网",last);
+        throw new IOException("无法连接对方，请确认双方在同一局域网", last);
     }
 }

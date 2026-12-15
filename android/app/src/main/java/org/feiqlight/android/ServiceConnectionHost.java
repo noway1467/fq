@@ -220,8 +220,8 @@ final class ServiceConnectionHost {
                     });
                 }
                 @Override public void networkReset() {
-                    service.autoRetry.onNetworkReset();
                     if (service.currentConnection(epoch)) {
+                        service.autoRetry.onNetworkReset();
                         service.guestHost.requestStopGuest();
                         service.guestHost.closeGateways();
                         PhoneRemoteService.stopActive();
@@ -389,7 +389,7 @@ final class ServiceConnectionHost {
                 service.registerReceiver(service.tetherReceiver, tetherFilter);
             }
         } catch (RuntimeException error) {
-            service.showError("自动发现可能受限，可尝试手动 IP：" + error.getMessage());
+            service.showError("自动发现受限，可手动添加 IP");
         }
         // 建连期间设置仍可保存；发布节点时补上最新资料，端口则以实际监听值为准。
         applyProfile(connected, prefs);
@@ -421,7 +421,7 @@ final class ServiceConnectionHost {
     void updateNetworkStatus(boolean available, String reason) {
         if (service.node == null || service.connecting || service.stopped) return;
         boolean normal = available && reason.isEmpty();
-        String next = normal ? "已连接 · UDP / TCP " + service.connectedPort : reason;
+        String next = normal ? "已连接 · 端口 " + service.connectedPort : reason;
         if (next.equals(service.status)) return;
         if (available && !service.networkReady) service.diagnostics.record(Diagnostics.Event.Connected);
         else if (!available) service.diagnostics.record(Diagnostics.Event.NetworkWaiting);
@@ -431,14 +431,17 @@ final class ServiceConnectionHost {
         BackgroundRuntime.get(service).connectionChanged();
         service.screenshotSync.stateChanged();
         service.changed();
-        String notice = normal ? "可接收局域网消息 · 点击返回" : service.status;
+        String notice = normal ? "已连接局域网" : service.status;
         service.getSystemService(NotificationManager.class)
                 .notify(1, notification("connection", "飞Q正在运行", notice, true));
         if (available && service.online()) {
             if (service.guestHost.sharedFiles() == null) service.restoreSharing();
             service.drainReceives();
         }
-        if (recovered) service.autoRetry.onNetworkRecovered();
+        if (recovered) {
+            service.autoRetry.onNetworkRecovered();
+            service.requestPublish();
+        }
     }
 
     String contactStatus() {
@@ -453,17 +456,12 @@ final class ServiceConnectionHost {
 
     String connectionDetails() {
         LanNode current = service.node;
-        String details = service.status;
-        if (current != null) {
-            String reason = current.networkStatus();
-            String portState = current.networkAvailable()
-                    ? "UDP / TCP " + current.port() + " 已监听"
-                    : "端口 " + current.port();
-            details = current.networkDescription() + "\n" + portState
-                    + (reason.isEmpty() ? "" : " · " + reason);
-        }
-        return details + "\n未发现设备：确认对方已连接、端口一致，检查防火墙和热点的设备隔离。"
-                + "VPN 需允许局域网，可在“添加联系人”中输入对方 IPv4。";
+        if (current == null) return service.status;
+        String reason = current.networkStatus();
+        if (!current.networkAvailable()) return reason;
+        return current.networkDescription() + "\nUDP / TCP " + current.port() + " 已监听"
+                + (reason.isEmpty() ? "" : " · " + reason)
+                + "\n找不到设备？请检查端口、防火墙和热点隔离，或手动添加 IP。";
     }
 
     void disconnect() {

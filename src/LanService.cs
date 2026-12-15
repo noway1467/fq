@@ -123,7 +123,9 @@ namespace FeiqLight
         private TimeSpan lastMaintenance;
         public string NetworkStatus {
             get {
-                return LoopbackOnly?"回环测试":links.Count==0?"网络已断开，等待 Wi-Fi、热点或以太网恢复":"物理局域网 · "+String.Join("、",links.Select(l=>l.Address.ToString()))+" · UDP/TCP "+Port;
+                if (LoopbackOnly) return "回环测试";
+                if (links.Count == 0) return "等待 Wi-Fi、热点或以太网";
+                return "局域网 · " + String.Join("、", links.Select(link => link.Address.ToString())) + " · 端口 " + Port;
             }
         }
         internal bool NetworkAvailable { get { return !disposed && udp != null && (LoopbackOnly || links.Count > 0); } }

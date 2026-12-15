@@ -41,7 +41,8 @@ final class LanDiscovery {
     private final AtomicBoolean tcpFallbackScheduled = new AtomicBoolean();
     private volatile long fastRefreshUntil;
     private volatile long verifyFrom = System.nanoTime();
-    private volatile String networkStatus = "网络已断开，等待 Wi-Fi、热点或以太网恢复";
+    private static final String WAITING_FOR_LAN = "等待 Wi-Fi、热点或以太网";
+    private volatile String networkStatus = WAITING_FOR_LAN;
     private volatile long refreshAt;
     private long lastMaintenance = System.currentTimeMillis();
 
@@ -150,7 +151,7 @@ final class LanDiscovery {
                     probeCooldowns.clear();
                     node.listener.networkReset();
                     node.listener.peersChanged();
-                    networkState(false, "网络已断开，等待 Wi-Fi、热点或以太网恢复");
+                    networkState(false, WAITING_FOR_LAN);
                     if (key == null) return;
                     DatagramSocket next = new DatagramSocket(null);
                     // 先登记正在绑定的 socket，服务销毁时也能立即释放它；发送仍由 udpSendGate 串行。
@@ -210,7 +211,7 @@ final class LanDiscovery {
         synchronized (udpSendGate) {
             if (node.closed || node.udp == null) throw new IOException(networkStatus);
             if (!node.loopback && node.socketBinding != null && !node.socketBinding.allows(to.getAddress())) {
-                throw new IOException("目标不在当前局域网内，请重新发现设备");
+                throw new IOException("对方不在当前局域网，请刷新联系人");
             }
             byte[] wire = withPort(bytes);
             if (!node.loopback && node.socketBinding != null) {
@@ -303,14 +304,14 @@ final class LanDiscovery {
                 switchNetwork(null);
                 fastRefreshUntil = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
                 // 升级后的端口释放、切网和 VPN 初始化可能短暂失败，保留服务等待恢复。
-                String prefix = error instanceof BindException
-                        ? "本地 " + transport + " 端口 " + node.port + " 暂不可用，正在重试："
-                        : "局域网暂不可用，正在重试：";
-                networkState(false, prefix + error.getMessage());
+                String reason = error instanceof BindException
+                        ? transport + " 端口 " + node.port + " 不可用，正在重试"
+                        : "正在重试连接 · " + error.getMessage();
+                networkState(false, reason);
                 return;
             }
             if (key == null) {
-                networkState(false, "网络已断开，等待 Wi-Fi、热点或以太网恢复");
+                networkState(false, WAITING_FOR_LAN);
                 return;
             }
             if (node.udp == null) return;

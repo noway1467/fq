@@ -24,7 +24,8 @@ namespace FeiqLight
             var endpoints=entries.Select(entry=>{
                 string[] parts=entry.Split(':');IPAddress ip;int port;
                 if(parts.Length!=2||!IPAddress.TryParse(parts[0],out ip)||ip.ToString()!=parts[0]||!Private(ip)||
-                    !Int32.TryParse(parts[1],NumberStyles.None,CultureInfo.InvariantCulture,out port)||port<1024||port>65535)throw new IOException("连接码只能使用物理局域网的私网 IPv4 和有效端口。");
+                    !Int32.TryParse(parts[1],NumberStyles.None,CultureInfo.InvariantCulture,out port)||port<1024||port>65535)
+                    throw new IOException("连接码中的局域网地址或端口无效。");
                 return new IPEndPoint(ip,port);
             }).ToArray();
             if(endpoints.Distinct().Count()!=endpoints.Length)throw new IOException("连接码地址重复。");
@@ -37,9 +38,9 @@ namespace FeiqLight
     {
         internal string ConnectionCode()
         {
-            if(Security==null||!NetworkAvailable)throw new IOException("请先连接物理局域网。");
+            if (Security == null || !NetworkAvailable) throw new IOException("请先连接局域网。");
             IPEndPoint[] endpoints=links.Select(link=>link.Address).Where(PairingCode.Private).Distinct().Take(4).Select(ip=>new IPEndPoint(ip,Port)).ToArray();
-            if(endpoints.Length==0)throw new IOException("没有可分享的物理私网地址。");
+            if (endpoints.Length == 0) throw new IOException("未找到局域网地址。");
             return new PairingCode{DeviceId=Settings.DeviceId,Fingerprint=Security.Fingerprint,Endpoints=endpoints}.ToString();
         }
         internal Peer PairFromCode(PairingCode code)
@@ -60,11 +61,14 @@ namespace FeiqLight
                         }
                     } finally{ReleaseConnection(client);}
                 }catch(SecureIdentity.TrustException){throw;}
-                catch(System.Security.Authentication.AuthenticationException){throw new IOException("连接码指纹与实际设备不一致，已阻止连接。");}
+                catch (System.Security.Authentication.AuthenticationException)
+                {
+                    throw new IOException("设备与连接码不符，已阻止连接。");
+                }
                 catch(IOException error){last=error;}
                 catch(System.Net.Sockets.SocketException error){last=error;}
             }
-            throw new IOException("连接码中的设备不可达，请确认处于同一局域网。",last);
+            throw new IOException("无法连接对方，请确认双方在同一局域网。", last);
         }
     }
 }
