@@ -314,9 +314,12 @@ namespace FeiqLight.Tests
                         send.Set();
                         Check(sender.Wait(5000), "下载未在拒收前落盘");
                         Task reject = main.RejectTransfer(record, mixed ? (int?)null : 0);
-                        Check(!reject.IsCompleted && store.IncomingAttachments(peer.Id, 202).Single().Transfers[0].Status == "已拒绝",
-                            "未命中拒收提交后、下载保存回调前的窗口");
-                        Pump(() => reject.IsCompleted, "拒收没有等到下载退出");
+                        // STORED 前已提交文件路径和保存态，UI 回调仍在队列中。拒收只作用于同批剩余项。
+                        var committed = store.IncomingAttachments(peer.Id, 202).Single();
+                        Check(committed.Transfers[0].Status == "已保存" && File.Exists(committed.Transfers[0].LocalPath),
+                            "保存回执之后、界面回调之前的拒收覆盖了已保存文件");
+                        Check(!mixed || committed.Transfers[1].Status == "已拒绝", "未拒收同批剩余项");
+                        Pump(() => reject.IsCompleted && !main.ReceivingTask(record, 0), "保存及拒收回调没有结束");
                         reject.GetAwaiter().GetResult();
                         ChatRecord restored = new LocalStore(store.Root).IncomingAttachments(peer.Id, 202).Single();
                         Check(restored.Transfers[0].Status == "已保存"
@@ -326,13 +329,9 @@ namespace FeiqLight.Tests
                         Check(restored.State == status && Field<Label>(main.ActiveChat, "fileStatus").Text == status,
                             "聊天状态栏与最终历史不一致");
                         Check(Field<Label>(main, "status").Text == (mixed ? status : "文件已保存：" + file.Name), "主窗口状态栏不正确");
-                        lock (Field<object>(network, "gate"))
-                        {
-                            var releases = Field<System.Collections.IDictionary>(network, "pendingReleases");
-                            string[] refused = releases.Values.Cast<object>().Select(item => Field<string>(item, "Body"))
-                                .Where(body => body == "202" || body.StartsWith("reject:202:")).ToArray();
-                            Check(refused.SequenceEqual(mixed ? new[] { "reject:202:1" } : new string[0]), "拒收通知发给了已保存项");
-                        }
+                        var refused = new LocalStore(store.Root).PendingRejections().Where(item => item.Packet == 202)
+                            .SelectMany(item => item.FileIds).ToArray();
+                        Check(refused.SequenceEqual(mixed ? new[] { 1 } : new int[0]), "拒收通知包含已保存项或遗漏剩余项");
                         main.ExitApplication();
                     }
                     finally

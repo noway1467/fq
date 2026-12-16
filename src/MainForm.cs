@@ -50,7 +50,6 @@ namespace FeiqLight
         };
         private ContextMenuStrip mainMenu;
         private ContextMenuStrip conversationMenu;
-        private ToolStripMenuItem nightItem;
         private ProfileMenuItem profileItem;
         private ToolsWindow toolsWindow;
         private TransferWindow transferWindow;

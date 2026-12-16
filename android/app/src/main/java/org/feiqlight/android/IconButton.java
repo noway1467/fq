@@ -34,7 +34,25 @@ final class IconButton extends View {
         canvas.translate(getWidth()/2f-host.dp(12),getHeight()/2f-host.dp(12));
         canvas.scale(host.dp(24)/24f,host.dp(24)/24f);
         path.reset();
-        if(kind.equals("menu")) { for(int y=6;y<=18;y+=6) canvas.drawLine(3,y,21,y,p); }
+        if (kind.equals("theme-auto")) {
+            canvas.drawCircle(12, 12, 8.5f, p);
+            p.setStyle(Paint.Style.FILL);
+            canvas.drawArc(3.5f, 3.5f, 20.5f, 20.5f, -90, 180, true, p);
+            p.setStyle(Paint.Style.STROKE);
+        } else if (kind.equals("sun")) {
+            canvas.drawCircle(12, 12, 4, p);
+            for (int i = 0; i < 8; i++) {
+                canvas.drawLine(12, 2.5f, 12, 5.1f, p);
+                canvas.rotate(45, 12, 12);
+            }
+        } else if (kind.equals("moon")) {
+            path.moveTo(10, 3);
+            path.cubicTo(3, 5, 2, 14, 7, 18);
+            path.cubicTo(12, 23, 20, 19, 21, 13);
+            path.cubicTo(14, 16, 8, 10, 10, 3);
+            path.close();
+            canvas.drawPath(path, p);
+        } else if(kind.equals("menu")) { for(int y=6;y<=18;y+=6) canvas.drawLine(3,y,21,y,p); }
         else if(kind.equals("more")) { for(int y=5;y<=19;y+=7) canvas.drawCircle(12,y,1,p); }
         else if(kind.equals("search")) { canvas.drawCircle(10,10,6,p);canvas.drawLine(14.5f,14.5f,21,21,p); }
         else if(kind.equals("close")) { canvas.drawLine(5,5,19,19,p); canvas.drawLine(19,5,5,19,p); }

@@ -432,6 +432,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         selectingMessages = choosing;
         messageMarks.addAll(marks);
         updateMessageSelection();
+        navigationMenusUi.refreshTheme();
     }
 
     // --- 基础视图与文本选择 ---

@@ -290,7 +290,7 @@ namespace FeiqLight
             try { return (int)Invoke(new Func<int>(() =>
             {
                 if (IsDisposed) return 0;
-                using (ConfirmDialog prompt = new ConfirmDialog("是否允许远程控制？", address + " 将能查看屏幕并操作电脑。\nCtrl+Alt+F12 停止。", "允许本次控制", false, "始终允许此设备"))
+                using (ConfirmDialog prompt = ConfirmDialog.RemoteAccess(address))
                 using (Timer timeout = new Timer { Interval = 30000 })
                 {
                     prompt.TopMost = true; timeout.Tick += delegate { prompt.DialogResult = DialogResult.Cancel; }; timeout.Start();

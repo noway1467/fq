@@ -701,8 +701,8 @@ namespace FeiqLight
                 mainMenu.Items.Add(new ToolStripSeparator());
                 mainMenu.Items.Add("添加联系人", null, delegate { AddPeer(); });
                 mainMenu.Items.Add("刷新", null, delegate { RefreshNetwork(); });
-                nightItem = new ToolStripMenuItem("夜间模式", null, delegate { ToggleNight(); }) { Tag = "switch" };
-                mainMenu.Items.Add(nightItem);
+                var themeModes = new ThemeModeMenu(homeTips, SetThemeMode);
+                mainMenu.Items.Add(themeModes);
                 mainMenu.Items.Add("共享与远控…", null, delegate { OpenTools(); });
                 mainMenu.Items.Add("传输任务…", null, delegate { OpenTransfers(); });
                 mainMenu.Items.Add("添加到 Windows 发送到菜单…", null, delegate
@@ -742,7 +742,7 @@ namespace FeiqLight
                     profileItem.Text = network.Settings.Nickname;
                     profileItem.Detail = "本机 · 端口 " + network.Port;
                     profileItem.Avatar = network.Settings.Avatar;
-                    nightItem.Checked = Theme.Dark;
+                    themeModes.UpdateMode(network.Settings);
                 };
             }
             Theme.StyleMenu(mainMenu);
@@ -750,14 +750,15 @@ namespace FeiqLight
             mainMenu.Show((Control)sender, new Point(0, ((Control)sender).Height));
         }
 
-        // 菜单里的夜间开关与设置页共用同一持久化字段，切换后立即重绘并保留当前强调色。
-        private void ToggleNight()
+        private void SetThemeMode(ThemeMode mode)
         {
             bool previous = network.Settings.DarkMode;
             bool follow = network.Settings.FollowSystemTheme;
-            bool dark = !Theme.Dark;
+            bool automatic = mode == ThemeMode.Automatic;
+            bool dark = automatic ? Theme.SystemDark : mode == ThemeMode.Night;
+            if (follow == automatic && dark == Theme.Dark) return;
             network.Settings.DarkMode = dark;
-            network.Settings.FollowSystemTheme = false;
+            network.Settings.FollowSystemTheme = automatic;
             try
             {
                 store.SaveSettings(network.Settings);
@@ -769,10 +770,8 @@ namespace FeiqLight
                 status.Text = "主题保存失败：" + e.Message;
                 return;
             }
-            Theme.Change(dark, network.Settings.Accent);
-            foreach (ChatForm chat in chats.Values) chat.ApplyAppearance();
-            RefreshFilters();
-            ApplyWallpaper();
+            if (Theme.Dark != dark) ApplyThemeMode(dark);
+            else mainMenu.Items.OfType<ThemeModeMenu>().Single().UpdateMode(network.Settings);
         }
     }
 }

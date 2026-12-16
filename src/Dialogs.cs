@@ -373,7 +373,7 @@ namespace FeiqLight
         }
     }
 
-    internal sealed class ConfirmDialog : ModernWindow
+    internal sealed partial class ConfirmDialog : ModernWindow
     {
         private readonly ToggleSwitch option;
         internal bool OptionChecked { get { return option != null && option.Checked; } }
@@ -404,6 +404,11 @@ namespace FeiqLight
                 body.Controls.Add(gap);
                 body.Controls.Add(optionCard);
             }
+            AddActions(confirm, danger);
+        }
+
+        private void AddActions(string confirm, bool danger)
+        {
             Button cancel = Theme.Button("取消", delegate { DialogResult = DialogResult.Cancel; }, false);
             Button done = Theme.Button(confirm, delegate { DialogResult = DialogResult.OK; }, true);
             if (danger) done.BackColor = Theme.Danger;

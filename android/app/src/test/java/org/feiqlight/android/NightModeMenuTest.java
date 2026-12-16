@@ -14,7 +14,7 @@ import android.view.ViewGroup;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.ScrollView;
-import android.widget.Switch;
+import android.widget.TextView;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.time.Duration;
@@ -45,8 +45,17 @@ public final class NightModeMenuTest {
         }
     }
 
-    private static Switch toggle(Dialog menu) {
+    private static ViewGroup modes(Dialog menu) {
         return menu.getWindow().getDecorView().findViewWithTag("menu-night-mode");
+    }
+
+    private static View mode(Dialog menu, String label) {
+        ViewGroup row = (ViewGroup) modes(menu).getChildAt(1);
+        for (int i = 0; i < row.getChildCount(); i++) {
+            View item = row.getChildAt(i);
+            if (label.equals(item.getContentDescription())) return item;
+        }
+        throw new AssertionError("缺少主题按钮 " + label);
     }
 
     private static void snapshot(Dialog menu, String name, int width, int height) throws Exception {
@@ -54,12 +63,24 @@ public final class NightModeMenuTest {
         decor.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
         decor.layout(0, 0, width, height);
-        Switch night = toggle(menu);
+        ViewGroup night = modes(menu);
         ScrollView scroll = (ScrollView) night.getParent().getParent();
         scroll.scrollTo(0, Math.max(0, night.getBottom() - scroll.getHeight()));
-        assertTrue(night.getWidth() > night.getCompoundPaddingLeft() + night.getCompoundPaddingRight());
-        assertTrue(night.getHeight() >= 48 * decor.getResources().getDisplayMetrics().density);
-        assertTrue(night.getCompoundDrawables()[0] instanceof MenuIcon);
+        assertTrue(((TextView) night.getChildAt(0)).getCompoundDrawables()[0] instanceof MenuIcon);
+        int selected = 0;
+        ViewGroup group = (ViewGroup) night.getChildAt(1);
+        assertTrue(group.getLeft() >= night.getChildAt(0).getRight());
+        assertTrue(group.getRight() <= night.getWidth());
+        for (int i = 0; i < 5; i += 2) {
+            View button = group.getChildAt(i);
+            assertTrue(button instanceof IconButton);
+            assertTrue(button.getWidth() >= 48 * decor.getResources().getDisplayMetrics().density);
+            assertTrue(button.getRight() <= group.getWidth());
+            if (i > 0) assertTrue(button.getLeft() >= group.getChildAt(i - 1).getRight());
+            if (button.isSelected()) selected++;
+        }
+        assertEquals(1, selected);
+        UiTestSupport.snapshotView(night, name + "-row");
         Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         decor.draw(new Canvas(bitmap));
         File directory = new File(System.getProperty("feiq.previewDir"));
@@ -89,23 +110,24 @@ public final class NightModeMenuTest {
                 settle(service);
                 long epoch = service.connectionEpoch();
                 Dialog menu = activity.navigationMenusUi.showMenu(activity.ownAvatar);
-                assertFalse(toggle(menu).isChecked());
+                assertTrue(mode(menu, "自动（跟随系统）").isSelected());
                 snapshot(menu, "night-menu-light", 786, 1704);
                 View decor = menu.getWindow().getDecorView();
-                Switch originalToggle = toggle(menu);
-                toggle(menu).performClick();
+                View originalToggle = mode(menu, "夜间");
+                originalToggle.performClick();
                 assertTrue("主题切换关闭了侧栏并重新播放进场动画", menu.isShowing());
                 assertSame(menu, ShadowDialog.getLatestDialog());
                 assertSame(decor, menu.getWindow().getDecorView());
-                assertSame(originalToggle, toggle(menu));
+                assertSame(originalToggle, mode(menu, "夜间"));
                 assertTrue(activity.isDarkTheme());
-                assertTrue(toggle(menu).isChecked());
+                assertTrue(originalToggle.isSelected());
                 assertFalse(prefs.getBoolean("follow_system_theme", true));
                 assertEquals("purple", prefs.getString("accent", ""));
                 assertEquals(epoch, service.connectionEpoch());
                 snapshot(menu, "night-menu-dark", 786, 1704);
-                toggle(menu).setText("夜间模式 · Night mode");
-                toggle(menu).setTextSize(20);
+                TextView title = (TextView) modes(menu).getChildAt(0);
+                title.setText("主题模式 · Theme mode");
+                title.setTextSize(20);
                 snapshot(menu, "night-menu-compact", 640, 1280);
                 menu.dismiss();
             }
@@ -113,10 +135,15 @@ public final class NightModeMenuTest {
                 settle(service);
                 assertTrue(reopened.get().isDarkTheme());
                 Dialog menu = reopened.get().navigationMenusUi.showMenu(reopened.get().ownAvatar);
-                assertTrue(toggle(menu).isChecked());
-                toggle(menu).performClick();
+                assertTrue(mode(menu, "夜间").isSelected());
+                mode(menu, "日间").performClick();
                 assertFalse(reopened.get().isDarkTheme());
+                assertTrue(mode(menu, "日间").isSelected());
                 assertFalse(prefs.getBoolean("dark_mode", true));
+                mode(menu, "自动（跟随系统）").performClick();
+                assertTrue(prefs.getBoolean("follow_system_theme", false));
+                assertTrue(mode(menu, "自动（跟随系统）").isSelected());
+                assertEquals(reopened.get().systemDark(), reopened.get().isDarkTheme());
                 ShadowDialog.getLatestDialog().dismiss();
             }
         } finally {
@@ -138,8 +165,8 @@ public final class NightModeMenuTest {
                 Dialog menu = activity.navigationMenusUi.showMenu(activity.ownAvatar);
                 View decor = menu.getWindow().getDecorView();
                 View page = decor.findViewWithTag("main-menu-page");
-                Switch night = toggle(menu);
-                ViewGroup options = (ViewGroup) night.getParent();
+                View night = mode(menu, "夜间");
+                ViewGroup options = (ViewGroup) modes(menu).getParent();
                 ScrollView scroll = (ScrollView) options.getParent();
                 WindowInsets insets = new WindowInsets.Builder()
                         .setInsets(WindowInsets.Type.systemBars(), Insets.of(0, 48, 0, 48)).build();
@@ -160,10 +187,10 @@ public final class NightModeMenuTest {
                             View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
                     decor.layout(0, 0, width, height);
                     night.setFocusableInTouchMode(true);
-                    assertTrue("夹具必须先获得开关焦点", night.requestFocus());
+                    assertTrue("夹具必须先获得按钮焦点", night.requestFocus());
                     scroll.scrollTo(0, activity.dp(100));
                     shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300));
-                    assertTrue("基线开关未持有焦点", night.hasFocus());
+                    assertTrue("基线按钮未持有焦点", night.hasFocus());
                     int position = scroll.getScrollY();
                     assertTrue("夹具必须覆盖已滚动侧栏", position > 0);
                     Rect[] bounds = new Rect[options.getChildCount()];
@@ -174,11 +201,11 @@ public final class NightModeMenuTest {
                         children[i].getHitRect(bounds[i]);
                     }
                     for (int change = 0; change < 8; change++) {
-                        night.performClick();
+                        mode(menu, change % 2 == 0 ? "夜间" : "日间").performClick();
                         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(300));
                         assertTrue("连续切换关闭了原侧栏窗口", menu.isShowing());
                         assertSame(menu, ShadowDialog.getLatestDialog());
-                        assertSame(night, toggle(menu));
+                        assertSame(night, mode(menu, "夜间"));
                         decor.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                                 View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
                         decor.layout(0, 0, width, height);
@@ -242,7 +269,7 @@ public final class NightModeMenuTest {
                 activity.selectingMessages = true;
                 activity.messageMarks.add(MainActivity.messageKey(anchor));
                 Dialog menu = activity.navigationMenusUi.showMenu(activity.toolbar);
-                toggle(menu).performClick();
+                mode(menu, "夜间").performClick();
                 settle(service);
                 assertSame("切换主题丢失了旧页定位", anchor, activity.archiveAnchor);
                 assertTrue(activity.messageRows.stream().anyMatch(message -> message.number == 15));
@@ -272,9 +299,9 @@ public final class NightModeMenuTest {
                 MainActivity activity = controller.get();
                 Dialog menu = activity.navigationMenusUi.showMenu(activity.ownAvatar);
                 CollaborationTest.FailingCommitEditor.failures = 2;
-                toggle(menu).performClick();
+                mode(menu, "夜间").performClick();
                 assertTrue(menu.isShowing());
-                assertFalse(toggle(menu).isChecked());
+                assertTrue(mode(menu, "日间").isSelected());
                 assertFalse(activity.isDarkTheme());
                 assertFalse(prefs.contains("dark_mode"));
                 assertFalse(prefs.contains("follow_system_theme"));

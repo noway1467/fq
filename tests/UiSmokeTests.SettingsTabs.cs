@@ -1,4 +1,5 @@
 using System;
+using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Reflection;
@@ -8,6 +9,48 @@ namespace FeiqLight.Tests
 {
     internal static partial class UiSmokeTests
     {
+        private static void CheckThemeModes(MainForm main, LocalStore store)
+        {
+            Find<Button>(main, "菜单").PerformClick();
+            var menu = OpenMenu();
+            var row = menu.Items.OfType<ThemeModeMenu>().Single().Control;
+            Check(row.Left == 0 && menu.ClientSize.Width - row.Right <= 2, "主题行没有对齐菜单两侧");
+            Button automatic = Find<Button>(row, "自动（跟随系统）");
+            Button day = Find<Button>(row, "日间");
+            Button night = Find<Button>(row, "夜间");
+            Check(automatic.AccessibleDescription == "已选中", "跟随系统未选中自动");
+            using (File.Open(Path.Combine(store.Root, "settings.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                (Theme.Dark ? day : night).PerformClick();
+                Check(Theme.Dark == Theme.SystemDark && automatic.AccessibleDescription == "已选中" &&
+                    store.LoadSettings().FollowSystemTheme, "写盘失败后仍应用了新主题");
+            }
+            foreach (Button choice in new[] { night, day, automatic })
+            {
+                choice.PerformClick();
+                Application.DoEvents();
+                AppSettings settings = store.LoadSettings();
+                bool dark = choice == automatic ? Theme.SystemDark : choice == night;
+                Check(menu.Visible && choice.AccessibleDescription == "已选中", "切换后菜单或按钮状态错误");
+                Check(Theme.Dark == dark && settings.DarkMode == dark && settings.FollowSystemTheme == (choice == automatic),
+                    "选择后主题与已保存设置不一致");
+                Check(row.ClientRectangle.Contains(night.Bounds) && automatic.Right <= day.Left && day.Right <= night.Left,
+                    "主题按钮越界或重叠");
+                using (var bitmap = new Bitmap(menu.Width, menu.Height))
+                {
+                    menu.DrawToBitmap(bitmap, new Rectangle(Point.Empty, menu.Size));
+                    string name = choice == automatic ? "auto" : choice == night ? "night" : "day";
+                    bitmap.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "menu-" + name + ".png"));
+                }
+            }
+            menu.Close();
+            int width = menu.Width;
+            Find<Button>(main, "菜单").PerformClick();
+            Application.DoEvents();
+            Check(menu.Width == width, "重复打开后菜单变宽 " + width + " -> " + menu.Width);
+            menu.Close();
+        }
+
         private static void CheckSettingsTabs(string directory)
         {
             string folder = Path.Combine(directory, "settings-tabs");

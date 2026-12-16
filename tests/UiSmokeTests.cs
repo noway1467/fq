@@ -767,7 +767,8 @@ namespace FeiqLight.Tests
                 using(LanService node=new LanService(store.LoadSettings(),Port(),true,"system-theme")) using(MainForm main=new MainForm(node,store)) {
                     main.Show();Theme.Change(!Theme.SystemDark,"blue");
                     typeof(MainForm).GetMethod("SystemThemeChanged",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(main,new object[]{main,new Microsoft.Win32.UserPreferenceChangedEventArgs(Microsoft.Win32.UserPreferenceCategory.General)});Application.DoEvents();Check(Theme.Dark==Theme.SystemDark,"系统通知未应用主题");
-                    bool previous=Theme.Dark;typeof(MainForm).GetMethod("ToggleNight",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(main,null);Check(!node.Settings.FollowSystemTheme&&Theme.Dark!=previous,"手动切换仍被系统模式覆盖");main.ExitApplication();
+                    CheckThemeModes(main, store);
+                    main.ExitApplication();
                 }
                 Theme.Change(false,"blue");
             });

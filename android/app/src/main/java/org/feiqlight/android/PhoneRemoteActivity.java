@@ -16,7 +16,7 @@ public final class PhoneRemoteActivity extends Activity {
     private TextView badge,state;
     private Button enable,stop,copyCode;
     private static final java.util.regex.Pattern CODE=java.util.regex.Pattern.compile("[0-9]{6}");
-    private AlertDialog confirmation;
+    private Dialog confirmation;
     private String shownRequest="",lastCode="";
     private boolean dark;
     private int blue,surface,ink,muted,pale,line,online,danger;
@@ -155,10 +155,75 @@ public final class PhoneRemoteActivity extends Activity {
         stop.setEnabled(service!=null);stop.setAlpha(service!=null?1f:0.55f);
         String pending=service==null?"":service.pendingAddress();
         if(pending.isEmpty()){shownRequest="";if(confirmation!=null){confirmation.dismiss();confirmation=null;}return;}
-        if(pending.equals(shownRequest))return;shownRequest=pending;
-        CheckBox always=new CheckBox(this);always.setText("始终允许此设备");always.setPadding(dp(24),0,dp(16),0);
-        boolean night=SystemBars.isDark(this);
-        confirmation=new AlertDialog.Builder(this,night?android.R.style.Theme_Material_Dialog_Alert:android.R.style.Theme_Material_Light_Dialog_Alert).setTitle("允许远程控制？").setMessage(pending).setView(always).setNegativeButton("拒绝",(d,w)->service.answer(false)).setPositiveButton("允许",(d,w)->service.answer(true,always.isChecked())).setOnCancelListener(d->service.answer(false)).create();confirmation.show();SystemBars.applyOverlay(confirmation.getWindow(),night);
+        if (pending.equals(shownRequest)) return;
+        shownRequest = pending;
+        if (confirmation != null) confirmation.dismiss();
+        confirmation = remotePrompt(pending, service);
+        confirmation.show();
+        SystemBars.applyOverlay(confirmation.getWindow(), dark);
+    }
+
+    private Dialog remotePrompt(String address, PhoneRemoteService service) {
+        Dialog dialog = new Dialog(this);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(20), dp(20), dp(20), dp(18));
+        TextView title = new TextView(this);
+        title.setText("允许远程控制？");
+        title.setTextColor(ink);
+        title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        title.setTextSize(18);
+        title.setPadding(0, 0, 0, dp(14));
+        body.addView(title);
+        TextView device = new TextView(this);
+        device.setText(address);
+        device.setTextSize(16);
+        device.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        device.setTextColor(ink);
+        device.setBackground(shape(pale, 12));
+        device.setPadding(dp(14), dp(12), dp(14), dp(12));
+        body.addView(device);
+        TextView scope = new TextView(this);
+        scope.setText("对方可以查看屏幕并操作这台手机。可在本机随时停止控制。");
+        scope.setTextColor(ink);
+        scope.setTextSize(14);
+        scope.setLineSpacing(dp(4), 1);
+        scope.setPadding(0, dp(14), 0, dp(8));
+        body.addView(scope);
+        CheckBox always = new CheckBox(this);
+        always.setText("始终允许此设备");
+        always.setTextColor(ink);
+        always.setMinHeight(dp(48));
+        always.setButtonTintList(android.content.res.ColorStateList.valueOf(blue));
+        body.addView(always);
+        LinearLayout actions = new LinearLayout(this);
+        actions.setPadding(0, dp(12), 0, 0);
+        Button deny = styledButton("拒绝", false, false);
+        Button allow = styledButton("允许", true, false);
+        LinearLayout.LayoutParams first = new LinearLayout.LayoutParams(0, -2, 1);
+        first.rightMargin = dp(10);
+        actions.addView(deny, first);
+        actions.addView(allow, new LinearLayout.LayoutParams(0, -2, 1));
+        body.addView(actions);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(body);
+        scroll.setVerticalScrollBarEnabled(false);
+        dialog.setContentView(scroll);
+        dialog.getWindow().setBackgroundDrawable(shape(surface, 20));
+        dialog.setOnShowListener(d -> {
+            int width = Math.min(dp(420), getResources().getDisplayMetrics().widthPixels - dp(32));
+            dialog.getWindow().setLayout(width, ViewGroup.LayoutParams.WRAP_CONTENT);
+        });
+        deny.setOnClickListener(v -> dialog.cancel());
+        dialog.setOnCancelListener(d -> {
+            if (address.equals(service.pendingAddress())) service.answer(false);
+        });
+        allow.setOnClickListener(v -> {
+            if (address.equals(service.pendingAddress())) service.answer(true, always.isChecked());
+            dialog.dismiss();
+        });
+        return dialog;
     }
 
     @Override public void onWindowFocusChanged(boolean hasFocus){super.onWindowFocusChanged(hasFocus);if(hasFocus)SystemBars.appearance(getWindow(),SystemBars.isDark(this));}

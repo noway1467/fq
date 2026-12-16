@@ -105,10 +105,23 @@ namespace FeiqLight
 
         private void ApplySystemTheme()
         {
-            if (!network.Settings.FollowSystemTheme || Theme.Dark == Theme.SystemDark) return;
-            Theme.Change(Theme.SystemDark, network.Settings.Accent);
+            if (!network.Settings.FollowSystemTheme) return;
+            bool dark = Theme.SystemDark;
+            if (Theme.Dark != dark) ApplyThemeMode(dark);
+        }
+
+        private void ApplyThemeMode(bool dark)
+        {
+            Theme.Change(dark, network.Settings.Accent);
             foreach (ChatForm chat in chats.Values) chat.ApplyAppearance();
             RefreshFilters();
+            if (mainMenu != null && mainMenu.Visible)
+            {
+                mainMenu.BackColor = Theme.Surface;
+                mainMenu.ForeColor = Theme.Ink;
+                mainMenu.Items.OfType<ThemeModeMenu>().Single().UpdateMode(network.Settings);
+                mainMenu.Invalidate(true);
+            }
         }
 
         // 主界面未打开会话时的背景与聊天页保持一致，切换主题或背景设置后立即刷新。
@@ -305,12 +318,7 @@ namespace FeiqLight
             Func<bool> confirm = () =>
             {
                 if (IsDisposed || Disposing) return false;
-                string title = scanned ? "扫码配对请求" : "核对设备安全身份";
-                string detail = scanned
-                    ? "来自 " + name + " 的扫码配对请求，确认允许连接？\n\n配对码（可选复核）：\n" + code
-                    : "正在与「" + name + "」建立加密连接。\n请核对两台设备的配对码：\n\n" + code +
-                        "\n\n只有两端显示一致才点击信任。此设备的信任会保存，可在联系人菜单撤销。";
-                using (var dialog = new ConfirmDialog(title, detail, scanned ? "允许连接" : "信任并继续", false))
+                using (var dialog = ConfirmDialog.Pairing(name, code, scanned))
                 using (var timeout = new System.Windows.Forms.Timer { Interval = 30000 })
                 {
                     timeout.Tick += delegate { dialog.DialogResult = DialogResult.Cancel; };

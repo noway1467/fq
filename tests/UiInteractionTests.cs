@@ -159,6 +159,28 @@ namespace FeiqLight.Tests
                     }
                 }
             });
+            Run("连接确认：设备名、配对码与操作按钮分别显示", () =>
+            {
+                foreach (bool dark in new[] { false, true })
+                {
+                    Theme.Configure(dark, "blue");
+                    string name = dark ? "工作室电脑 · Studio & Design / 二楼会议室的笔记本电脑" : "工作室电脑";
+                    using (var dialog = ConfirmDialog.Pairing(name, "AB12 34CD 56EF 7890", dark))
+                    {
+                        dialog.Show();
+                        Pump(50);
+                        var code = All(dialog).OfType<Label>().Single(v => v.AccessibleName == "配对码");
+                        var identity = All(dialog).OfType<Label>().Single(v => v.AccessibleName == "对方设备");
+                        Check(identity.Text == name && code.Text == "AB12 34CD 56EF 7890", "设备名或配对码不完整");
+                        Check(code.Width >= TextRenderer.MeasureText(code.Text, code.Font).Width, "配对码被裁切");
+                        Check(identity.PointToScreen(new Point(0, identity.Height)).Y <= code.PointToScreen(Point.Empty).Y,
+                            "设备名和配对码重叠");
+                        Render(dialog, "pairing-" + dark);
+                        All(dialog).OfType<Button>().Single(b => b.Text == "取消").PerformClick();
+                        Check(dialog.DialogResult == DialogResult.Cancel, "取消时不应信任设备");
+                    }
+                }
+            });
             Run("聊天记录窗口：四边等粗、同色且标题分隔线完整",()=>{
                 foreach(bool dark in new[]{false,true}) {
                     Theme.Configure(dark,"blue");LocalStore store=new LocalStore(Path.Combine(root,"border-"+dark));

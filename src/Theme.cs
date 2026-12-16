@@ -227,6 +227,15 @@ namespace FeiqLight
             int content=0;
             foreach(ToolStripItem item in menu.Items)
             {
+                if (item.Tag as string == "theme-modes")
+                {
+                    item.Padding = Padding.Empty;
+                    // WinForms 给托管控件额外预留了图标栏，抵消它并按普通菜单项计算整行宽度。
+                    item.Margin = new Padding(-menu.Padding.Left, 0, 0, 0);
+                    item.Width = 1;
+                    content = Math.Max(content, (int)(242 * scale));
+                    continue;
+                }
                 item.Padding=item is ToolStripSeparator?new Padding(0,(int)(4*scale),0,(int)(4*scale)):new Padding((int)(10*scale),(int)(8*scale),(int)(18*scale),(int)(8*scale));
                 item.Margin=Padding.Empty;
                 ToolStripMenuItem child=item as ToolStripMenuItem;
@@ -243,7 +252,18 @@ namespace FeiqLight
             menu.MinimumSize=new Size(width,0);
             // 菜单项从 x=0 开始（图标栏占用的左 Padding 在布局时扣除），只需让出右侧 1 像素边距。
             foreach(ToolStripItem item in menu.Items) {
-                item.AutoSize=false;item.Size=new Size(Math.Max((int)(96*scale),width-menu.Padding.Right),item is ToolStripSeparator?(int)(9*scale):item.Tag as string=="profile"?(int)(62*scale):(int)(36*scale));
+                int height = 36;
+                if (item is ToolStripSeparator) height = 9;
+                else if (item.Tag as string == "profile") height = 62;
+                else if (item.Tag as string == "theme-modes") height = 42;
+                item.AutoSize = false;
+                item.Size = new Size(Math.Max((int)(96 * scale), width - menu.Padding.Right), (int)(height * scale));
+            }
+            // 托管行已包含左右栏。固定实测菜单宽度，避免系统再加一次图标栏和子菜单箭头栏。
+            if (menu.Items.ContainsKey("theme-modes"))
+            {
+                menu.AutoSize = false;
+                menu.Size = new Size(width, menu.GetPreferredSize(Size.Empty).Height);
             }
         }
         // 自绘菜单的横向排布：正文从图标栏后开始，右侧依次让出快捷键、子菜单箭头或开关；测宽与绘制共用。
@@ -351,6 +371,10 @@ namespace FeiqLight
             {
                 switch (name)
                 {
+                    case "theme-auto":
+                        g.DrawEllipse(p, 3.5F, 3.5F, 17, 17);
+                        g.FillPie(b, 3.5F, 3.5F, 17, 17, -90, 180);
+                        break;
                     case "menu": g.DrawLine(p, 4.5F, 7, 19.5F, 7); g.DrawLine(p, 4.5F, 12, 19.5F, 12); g.DrawLine(p, 4.5F, 17, 19.5F, 17); break;
                     case "more": foreach (float y in new[] { 5.5F, 12F, 18.5F }) g.FillEllipse(b, 10.2F, y - 1.8F, 3.6F, 3.6F); break;
                     case "plus": g.DrawLine(p, 12, 5, 12, 19); g.DrawLine(p, 5, 12, 19, 12); break;

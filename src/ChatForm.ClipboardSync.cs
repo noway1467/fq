@@ -17,9 +17,7 @@ namespace FeiqLight
                 {
                     string id = peer.DeviceId, fingerprint = peer.Fingerprint;
                     bool trusted = network.Security != null && network.Security.IsTrusted(id, fingerprint);
-                    string detail = "信任「" + peer.DisplayName + "」并开启剪贴板同步？" +
-                        (trusted ? "" : "将先核对设备配对身份。") + "开启后允许与该设备双向同步文字和图片，不写入聊天记录。";
-                    using (var confirm = new ConfirmDialog("开启剪贴板同步", detail, "确认信任", false))
+                    using (var confirm = ConfirmDialog.ClipboardTrust(peer.DisplayName, trusted))
                         if (confirm.ShowDialog(this) != DialogResult.OK) return;
                     EnsureChatContext();
                     if (peer.DeviceId != id || peer.Fingerprint != fingerprint) return;

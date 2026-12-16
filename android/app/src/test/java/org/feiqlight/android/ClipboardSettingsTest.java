@@ -80,7 +80,7 @@ public class ClipboardSettingsTest {
             activity.onRequestPermissionsResult(ScreenshotSync.REQUEST, new String[0], new int[0]);
             assertTrue(service.screenshotSync.enabled());
             final boolean[] confirmation = {false};
-            activity.clipboardSettingsUi.confirmSync(selected -> {
+            activity.clipboardSettingsUi.confirmSync("工作室电脑", selected -> {
                 confirmation[0] = true;
                 activity.clipboardSettingsUi.applyScreenshotChoice(selected);
             });

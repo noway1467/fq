@@ -134,7 +134,7 @@ namespace FeiqLight
                 var iconRect = new Rectangle((int)(14 * scale), (item.Height - size) / 2, size, size);
                 Theme.Glyph(e.Graphics, Theme.MenuGlyph(item.Text), iconRect, iconColor);
             }
-            // 带开关的菜单项（如夜间模式）在右侧绘制状态，避免用勾选冒充开关。
+            // 剪贴板同步等开关项在右侧绘制状态。
             if (item != null && item.Tag as string == "switch")
             {
                 var track = new RectangleF(

@@ -20,23 +20,10 @@ final class ClipboardSettingsUi {
 
     ClipboardSettingsUi(MainActivity activity) { a = activity; }
 
-    void confirmSync(Consumer<Boolean> confirmed) {
-        LinearLayout box = a.column();
-        box.addView(a.text("信任联系人并开启剪贴板同步", 15, a.INK), a.settingsUi.settingSpacing(0, 12));
+    void confirmSync(String name, Consumer<Boolean> confirmed) {
         Switch screenshots = a.settingsUi.settingSwitch(
                 "自动同步新增截图", a.service != null && a.service.screenshotSync.enabled());
-        box.addView(screenshots, a.settingsUi.settingSpacing(0, 12));
-        Button cancel = a.button("取消", false);
-        Button accept = a.button("确认信任", true);
-        accept.setTag("sheet-primary");
-        box.addView(a.settingsUi.settingActions(cancel, accept));
-        Dialog dialog = a.sheet("开启剪贴板同步", box, null, null);
-        cancel.setOnClickListener(view -> dialog.dismiss());
-        accept.setOnClickListener(view -> {
-            boolean selected = screenshots.isChecked();
-            dialog.dismiss();
-            confirmed.accept(selected);
-        });
+        ConnectionPrompt.clipboard(a, name, screenshots, () -> confirmed.accept(screenshots.isChecked()));
     }
 
     void applyScreenshotChoice(boolean enabled) {

@@ -1,6 +1,5 @@
 package org.feiqlight.android;
 
-import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
@@ -110,7 +109,7 @@ final class NavigationMenusUi {
             a.service != null && a.service.canDisconnect() ? "断开" : "连接"
         };
         for (String label : labels) {
-            if (label.equals("设置")) addNightMode(options, dialog, page, close);
+            if (label.equals("设置")) addThemeModes(options, dialog, page, close);
             a.fileActionsUi.fileAction(options, dialog, label, () -> {
                 if (label.equals("允许控制本机")) {
                     a.startActivity(new Intent(a, PhoneRemoteActivity.class));
@@ -132,49 +131,83 @@ final class NavigationMenusUi {
             });
         }
         a.fileActionsUi.showFullPage(dialog, page, true);
+        refreshTheme();
         return dialog;
     }
 
-    private void addNightMode(LinearLayout options, Dialog dialog, View page, IconButton close) {
+    private enum ThemeMode {
+        AUTOMATIC("theme-auto", "自动（跟随系统）"), DAY("sun", "日间"), NIGHT("moon", "夜间");
+
+        final String icon;
+        final String label;
+
+        ThemeMode(String icon, String label) {
+            this.icon = icon;
+            this.label = label;
+        }
+    }
+
+    private Runnable refreshMenu;
+
+    void refreshTheme() {
+        if (refreshMenu != null) refreshMenu.run();
+    }
+
+    private void addThemeModes(LinearLayout options, Dialog dialog, View page, IconButton close) {
         SharedPreferences prefs = a.getSharedPreferences("settings", MainActivity.MODE_PRIVATE);
-        Switch night = a.settingsUi.settingSwitch("夜间模式", a.isDarkTheme());
-        night.setTag("menu-night-mode");
-        night.setMinHeight(a.dp(52));
-        night.setPadding(a.dp(12), a.dp(10), a.dp(12), a.dp(10));
-        night.setCompoundDrawablesWithIntrinsicBounds(new MenuIcon(a, "夜间模式", a.MUTED), null, null, null);
-        night.setCompoundDrawablePadding(a.dp(14));
-        options.addView(night, a.settingsUi.settingSpacing(2, 2));
-        boolean[] restoring = {false};
-        night.setOnCheckedChangeListener((view, enabled) -> {
-            if (restoring[0]) return;
-            boolean hadDark = prefs.contains("dark_mode");
-            boolean hadFollow = prefs.contains("follow_system_theme");
-            boolean oldDark = prefs.getBoolean("dark_mode", false);
-            boolean oldFollow = prefs.getBoolean("follow_system_theme", false);
-            if (!prefs.edit().putBoolean("dark_mode", enabled).putBoolean("follow_system_theme", false).commit()) {
-                SharedPreferences.Editor rollback = prefs.edit();
-                if (hadDark) rollback.putBoolean("dark_mode", oldDark);
-                else rollback.remove("dark_mode");
-                if (hadFollow) rollback.putBoolean("follow_system_theme", oldFollow);
-                else rollback.remove("follow_system_theme");
-                if (!rollback.commit()) android.util.Log.e("FeiQ", "夜间模式写盘失败，旧配置磁盘回写仍失败");
-                restoring[0] = true;
-                night.setChecked(a.isDarkTheme());
-                restoring[0] = false;
-                a.error("夜间模式未保存，请检查设备存储空间");
-                return;
+        LinearLayout row = a.row();
+        row.setTag("menu-night-mode");
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setMinimumHeight(a.dp(52));
+        row.setPadding(a.dp(12), 0, a.dp(6), 0);
+        TextView title = a.text("主题模式", 15, a.INK);
+        title.setCompoundDrawablePadding(a.dp(14));
+        title.setMaxLines(1);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        row.addView(title, a.weight());
+        LinearLayout group = a.row();
+        group.setGravity(Gravity.CENTER_VERTICAL);
+        row.addView(group, new LinearLayout.LayoutParams(-2, a.dp(48)));
+        for (ThemeMode mode : ThemeMode.values()) {
+            if (mode != ThemeMode.AUTOMATIC) {
+                group.addView(new View(a), new LinearLayout.LayoutParams(a.dp(1), a.dp(18)));
             }
-            a.rerenderPreservingState();
+            IconButton button = new IconButton(a, mode.icon, mode.label, a.MUTED);
+            button.setTooltipText(mode.label);
+            button.setTag(mode);
+            button.setOnClickListener(v -> {
+                if (!v.isSelected()) selectTheme(prefs, mode);
+            });
+            group.addView(button, new LinearLayout.LayoutParams(a.dp(48), a.dp(48)));
+        }
+        options.addView(row, a.settingsUi.settingSpacing(2, 2));
+        Runnable refresh = () -> {
             // 复用当前窗口和控件；重新 show 会重播侧滑动画并触发全屏尺寸、Insets 重算。
             page.setBackgroundColor(a.SURFACE);
             close.setColor(a.MUTED);
             a.themeScrollbar((ScrollView) options.getParent());
-            night.setTextColor(a.INK);
-            night.getTrackDrawable().setTintList(a.settingsUi.switchTrackColors());
-            night.setCompoundDrawablesWithIntrinsicBounds(new MenuIcon(a, "夜间模式", a.MUTED), null, null, null);
+            title.setTextColor(a.INK);
+            group.setBackground(a.shape(a.PALE, 24));
+            int separator = MainActivity.blendColor(a.MUTED, a.PALE, .35f);
+            group.getChildAt(1).setBackgroundColor(separator);
+            group.getChildAt(3).setBackgroundColor(separator);
+            title.setCompoundDrawablesWithIntrinsicBounds(new MenuIcon(a, "主题模式", a.MUTED), null, null, null);
+            ThemeMode selected = prefs.getBoolean("follow_system_theme", false) ? ThemeMode.AUTOMATIC
+                    : a.isDarkTheme() ? ThemeMode.NIGHT : ThemeMode.DAY;
+            for (ThemeMode mode : ThemeMode.values()) {
+                IconButton button = row.findViewWithTag(mode);
+                boolean active = mode == selected;
+                button.setSelected(active);
+                button.setColor(active ? MainActivity.blendColor(a.BLUE, a.INK, .7f) : a.MUTED);
+                GradientDrawable face = a.shape(active
+                        ? MainActivity.blendColor(a.BLUE, a.PALE, a.isDarkTheme() ? .28f : .17f) : Color.TRANSPARENT, 22);
+                button.setBackground(new android.graphics.drawable.InsetDrawable(new RippleDrawable(
+                        ColorStateList.valueOf(a.accentSoftColor()), face, a.shape(Color.WHITE, 22)), a.dp(4)));
+            }
             for (int index = 0; index < options.getChildCount(); index++) {
                 View child = options.getChildAt(index);
-                if (child instanceof Button && child != night) {
+                if (child == row) continue;
+                if (child instanceof Button) {
                     Button item = (Button) child;
                     String label = item.getText().toString();
                     boolean danger = label.equals("断开");
@@ -189,7 +222,32 @@ final class NavigationMenusUi {
                 }
             }
             SystemBars.apply(dialog.getWindow(), a.SURFACE, a.isDarkTheme());
+        };
+        refreshMenu = refresh;
+        dialog.setOnDismissListener(d -> {
+            if (refreshMenu == refresh) refreshMenu = null;
         });
+    }
+
+    private void selectTheme(SharedPreferences prefs, ThemeMode mode) {
+        boolean follow = mode == ThemeMode.AUTOMATIC;
+        boolean dark = follow ? a.systemDark() : mode == ThemeMode.NIGHT;
+        boolean hadDark = prefs.contains("dark_mode");
+        boolean hadFollow = prefs.contains("follow_system_theme");
+        boolean oldDark = prefs.getBoolean("dark_mode", false);
+        boolean oldFollow = prefs.getBoolean("follow_system_theme", false);
+        if (!prefs.edit().putBoolean("dark_mode", dark).putBoolean("follow_system_theme", follow).commit()) {
+            SharedPreferences.Editor rollback = prefs.edit();
+            if (hadDark) rollback.putBoolean("dark_mode", oldDark);
+            else rollback.remove("dark_mode");
+            if (hadFollow) rollback.putBoolean("follow_system_theme", oldFollow);
+            else rollback.remove("follow_system_theme");
+            if (!rollback.commit()) android.util.Log.e("FeiQ", "主题模式保存失败，旧配置回写失败");
+            a.error("主题模式未保存，请检查设备存储空间");
+            return;
+        }
+        if (dark != a.isDarkTheme()) a.rerenderPreservingState();
+        else refreshTheme();
     }
 
     void checkUpdates() { a.updateUi.checkManually(); }
@@ -486,7 +544,7 @@ final class NavigationMenusUi {
             }
             if (verifyingSync[0]) return;
             ChatService source = a.service;
-            a.clipboardSettingsUi.confirmSync(screenshots -> {
+            a.clipboardSettingsUi.confirmSync(c.displayName(), screenshots -> {
                 if (a.service != source || a.isFinishing() || a.isDestroyed()) return;
                 LanNode activeNode = source.node;
                 if (activeNode == null) {
@@ -706,28 +764,19 @@ final class NavigationMenusUi {
         if (a.isFinishing() || a.isDestroyed() || !a.visible) return false;
         CountDownLatch done = new CountDownLatch(1);
         AtomicBoolean accepted = new AtomicBoolean();
-        AtomicReference<AlertDialog> prompt = new AtomicReference<>();
+        AtomicReference<Dialog> prompt = new AtomicReference<>();
         AtomicBoolean expired = new AtomicBoolean();
         a.mainHandler().post(() -> {
             if (a.isFinishing() || a.isDestroyed() || !a.visible || expired.get()) {
                 done.countDown();
                 return;
             }
-            String message = scanned
-                    ? "来自 " + name + " 的扫码配对请求，确认允许连接？\n\n配对码（可选复核）：\n" + pairingCode
-                    : "正在与「" + name + "」建立加密连接。\n\n请核对两台设备显示的配对码：\n" + pairingCode + "\n\n只有配对码一致才继续。";
-            AlertDialog dialog = new AlertDialog.Builder(a)
-                    .setTitle(scanned ? "扫码配对请求" : "核对设备安全身份")
-                    .setMessage(message)
-                    .setNegativeButton("取消", (d, w) -> done.countDown())
-                    .setPositiveButton(scanned ? "允许连接" : "信任并继续", (d, w) -> {
-                        if (!expired.get()) accepted.set(true);
-                        done.countDown();
-                    })
-                    .setOnDismissListener(d -> done.countDown())
-                    .create();
+            Dialog dialog = ConnectionPrompt.pairing(a, name, pairingCode, scanned, () -> {
+                if (!expired.get() && a.visible) accepted.set(true);
+                done.countDown();
+            });
             prompt.set(dialog);
-            dialog.show();
+            dialog.setOnDismissListener(d -> done.countDown());
         });
         try {
             if (!done.await(30, TimeUnit.SECONDS)) expired.set(true);
@@ -736,7 +785,7 @@ final class NavigationMenusUi {
             Thread.currentThread().interrupt();
         } finally {
             a.mainHandler().post(() -> {
-                AlertDialog dialog = prompt.get();
+                Dialog dialog = prompt.get();
                 if (dialog != null) dialog.dismiss();
             });
         }
