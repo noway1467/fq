@@ -203,14 +203,9 @@ namespace FeiqLight
             }
         }
 
-        private async void ShowHistory(object sender, EventArgs e)
+        private void ShowHistory(object sender, EventArgs e)
         {
-            using (var dialog = new HistoryDialog(store, peer, main))
-            {
-                if (dialog.ShowDialog(main) != DialogResult.OK || dialog.LocatedRecord == null) return;
-                main.OpenChat(peer);
-                await LocateMessageAsync(dialog.LocatedRecord);
-            }
+            main.OpenHistory(peer);
         }
         internal async Task LocateMessageAsync(ChatRecord target)
         {

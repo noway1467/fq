@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
@@ -64,6 +65,36 @@ namespace FeiqLight
 
         internal WindowPlacement GuestWindowPlacement { get { return network.Settings.GuestWindow; } }
         internal WindowPlacement HistoryWindowPlacement { get { return network.Settings.HistoryWindow; } }
+
+        private readonly Dictionary<string, HistoryDialog> historyWindows = new Dictionary<string, HistoryDialog>();
+
+        internal void OpenHistory(Peer peer, string query = null)
+        {
+            string id = peer.Id;
+            HistoryDialog window;
+            if (!historyWindows.TryGetValue(id, out window))
+            {
+                window = new HistoryDialog(store, peer, this, query ?? "");
+                historyWindows.Add(id, window);
+                window.Disposed += delegate { historyWindows.Remove(id); };
+                window.FormClosed += async delegate
+                {
+                    ChatRecord target = window.LocatedRecord;
+                    if (target == null || exiting || IsDisposed || Disposing || peer.Hidden || peer.Id != id) return;
+                    Restore();
+                    OpenChat(peer);
+                    await ActiveChat.LocateMessageAsync(target);
+                };
+            }
+            else if (query != null) window.RefreshHistory(query);
+            ShowOrActivate(window, null, window.RestoreMaximized ? FormWindowState.Maximized : FormWindowState.Normal);
+        }
+
+        private void RefreshHistoryWindow(string peerId)
+        {
+            HistoryDialog window;
+            if (historyWindows.TryGetValue(peerId, out window)) window.RefreshHistory();
+        }
 
         internal void SaveHistoryWindowPlacement(WindowPlacement placement)
         {
@@ -305,6 +336,7 @@ namespace FeiqLight
                         }
                         network.CancelUndeliveredOutgoingForPeer(peer.Id);
                         store.ClearHistory(peer.Id);
+                        RefreshHistoryWindow(peer.Id);
                         CleanDeletedHistoryPartials(peer, incoming);
                         string[] peerTransferKeys = transferRecords
                             .Where(item => item.Value.PeerId == peer.Id)
@@ -328,7 +360,12 @@ namespace FeiqLight
                         RefreshPeers();
                         return;
                     }
-                    if (!clearOnly && chat != null) CloseChat(chat);
+                    if (!clearOnly)
+                    {
+                        HistoryDialog window;
+                        if (historyWindows.TryGetValue(peer.Id, out window)) window.Close();
+                        if (chat != null) CloseChat(chat);
+                    }
                     fingerprint = null;
                     RefreshPeers();
                 }
@@ -564,6 +601,7 @@ namespace FeiqLight
             transferArchiveRevision++;
             NotifyTransfersChanged();
             foreach (ChatForm chat in chats.Values) if (!chat.IsDisposed) chat.RefreshHistory();
+            foreach (HistoryDialog window in historyWindows.Values) window.RefreshHistory();
             fingerprint = null;
             RefreshPeers();
         }

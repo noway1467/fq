@@ -17,6 +17,9 @@ namespace FeiqLight
         private readonly System.Windows.Forms.Timer sizeSave = new System.Windows.Forms.Timer { Interval = 500 };
         private bool loaded;
         private WindowPlacement placement;
+        private readonly Action render;
+        private readonly Action<string> search;
+        internal bool RestoreMaximized { get; private set; }
 
         public HistoryDialog(
             LocalStore store,
@@ -28,10 +31,10 @@ namespace FeiqLight
             this.main = main;
             Text = "聊天记录 · " + peer.DisplayName;
             UseSecondaryChrome();
-            ShowInTaskbar = false;
+            ShowInTaskbar = true;
             ClientSize = new Size(960, 680);
             MinimumSize = new Size(560, 480);
-            StartPosition = FormStartPosition.CenterParent;
+            StartPosition = FormStartPosition.CenterScreen;
             sizeSave.Tick += delegate
             {
                 sizeSave.Stop();
@@ -40,6 +43,7 @@ namespace FeiqLight
             SizeChanged += delegate
             {
                 if (!loaded || WindowState == FormWindowState.Minimized) return;
+                RestoreMaximized = WindowState == FormWindowState.Maximized;
                 Rectangle bounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
                 placement = new WindowPlacement { Width = bounds.Width, Height = bounds.Height };
                 sizeSave.Stop();
@@ -98,11 +102,7 @@ namespace FeiqLight
                 main.LocalFilesChanged += refresh;
                 body.Disposed += delegate { main.LocalFilesChanged -= refresh; };
             }
-            body.RecordActivated += delegate(ChatRecord record)
-            {
-                LocatedRecord = record;
-                DialogResult = DialogResult.OK;
-            };
+            body.RecordActivated += Locate;
             var frame = new Panel
             {
                 Dock = DockStyle.Fill,
@@ -161,7 +161,6 @@ namespace FeiqLight
 
             int page = 0;
             int totalPages = 0;
-            Action render = null;
             string[] names = { "全部记录", "图片 / 视频", "文件", "链接" };
             string[] glyphs = { "history", "image", "folder", "link" };
             for (int index = 0; index < names.Length; index++)
@@ -228,11 +227,22 @@ namespace FeiqLight
             searchRow.SizeChanged += fitSearch;
             Shown += fitSearch;
 
+            Button last = Theme.Button("末页", delegate
+            {
+                // 读取时按当前筛选的实际总数钳制，窗口打开后仍可能收到新消息。
+                page = Int32.MaxValue;
+                render();
+            }, false);
+            last.AccessibleName = "末页";
+            last.Size = new Size(58, 34);
+            last.Margin = new Padding(0, 1, 0, 0);
+            DialogLayout.StyleSecondary(last);
+            pages.Controls.Add(last);
             var destinationShell = new RoundedInput
             {
-                Width = 74,
+                Width = 68,
                 Height = 34,
-                Padding = new Padding(10, 0, 10, 0),
+                Padding = new Padding(6, 0, 6, 0),
                 Margin = new Padding(10, 1, 6, 0)
             };
             TextBox destination = destinationShell.Input;
@@ -256,7 +266,7 @@ namespace FeiqLight
                 render();
             };
             Button go = Theme.Button("跳转", delegate { jump(); }, false);
-            go.Width = 66;
+            go.Width = 58;
             go.Height = 34;
             go.Margin = new Padding(0, 1, 0, 0);
             DialogLayout.StyleSecondary(go);
@@ -367,11 +377,7 @@ namespace FeiqLight
                             {
                                 if (picture.Image != null) picture.Image.Dispose();
                             };
-                            Action locate = () =>
-                            {
-                                LocatedRecord = record;
-                                DialogResult = DialogResult.OK;
-                            };
+                            Action locate = () => Locate(record);
                             picture.Click += delegate { locate(); };
                             caption.Click += delegate { locate(); };
                             mediaGrid.Controls.Add(tile);
@@ -405,6 +411,7 @@ namespace FeiqLight
                         numbers.Controls.Add(pick);
                     }
                     destination.Text = Math.Max(1, page + 1).ToString();
+                    last.Enabled = page + 1 < totalPages;
                     pageBar.Enabled = true;
                     pageBar.Visible = totalPages > 1;
                     summary.Text = names[category] + " · " +
@@ -433,14 +440,34 @@ namespace FeiqLight
                 page = 0;
                 render();
             };
+            search = query =>
+            {
+                category = 0;
+                page = 0;
+                if (input.Input.Text == query) render();
+                else input.Input.Text = query;
+            };
             if (main != null)
             {
                 body.DeleteRequested += delegate(ChatRecord[] selected)
                 {
-                    if (main.DeleteMessages(peer, selected)) render();
+                    main.DeleteMessages(peer, selected, this);
                 };
             }
             render();
+        }
+
+        internal void RefreshHistory(string query = null)
+        {
+            if (query == null) render();
+            else search(query);
+        }
+
+        private void Locate(ChatRecord record)
+        {
+            LocatedRecord = record;
+            DialogResult = DialogResult.OK;
+            if (!Modal) Close();
         }
 
         protected override void OnLoad(EventArgs e)

@@ -194,29 +194,25 @@ namespace FeiqLight
                 }
                 string text = Clipboard.ContainsText() ? Clipboard.GetText() : null;
                 sequence = GetClipboardSequenceNumber();
-                string hash = text == null ? null : "text:" + SecureIdentity.Hash(Encoding.UTF8.GetBytes(text));
-                if (hash == lastHash)
+                if (String.IsNullOrEmpty(text))
                 {
-                    // 再次复制可补发本机未确认文本；远端写入不能因此回传，已确认设备保留在 delivered 中不重复推送。
-                    if (lastReceived || String.IsNullOrEmpty(text)) return;
-                    Protocol.ClipboardText(text);
-                    attempted.Clear();
-                    pendingImage = null;
-                    pending = text;
-                    expires = DateTime.UtcNow.AddMinutes(1);
+                    // 剪切过程中可能短暂读空。撤销旧待发内容，保留上次有效内容的确认和来源。
+                    CancelPending();
                     return;
                 }
-                CancelSending();
-                lastHash = hash;
-                lastReceived = false;
-                pending = null;
-                pendingImage = null;
-                revision++;
-                attempted.Clear();
-                delivered.Clear();
-                if (String.IsNullOrEmpty(text)) return;
+                string hash = "text:" + SecureIdentity.Hash(Encoding.UTF8.GetBytes(text));
+                if (hash != lastHash)
+                {
+                    CancelPending();
+                    lastHash = hash;
+                    lastReceived = false;
+                    delivered.Clear();
+                }
+                else if (lastReceived) return;
                 Protocol.ClipboardText(text);
+                attempted.Clear();
                 pending = text;
+                pendingImage = null;
                 expires = DateTime.UtcNow.AddMinutes(1);
             }
             catch (ExternalException)
@@ -227,32 +223,31 @@ namespace FeiqLight
             {
                 if (!asyncVersion.HasValue || (!disposed && asyncVersion.Value == revision))
                 {
-                    CancelSending();
-                    pending = null;
-                    pendingImage = null;
-                    revision++;
+                    CancelPending();
                 }
             }
             catch (IOException error)
             {
                 if (asyncVersion.HasValue && (disposed || asyncVersion.Value != revision)) return;
-                CancelSending();
-                pending = null;
-                pendingImage = null;
-                revision++;
+                CancelPending();
                 sequence = GetClipboardSequenceNumber();
                 status("剪贴板未同步：" + error.Message);
             }
             catch (ArgumentException)
             {
                 if (asyncVersion.HasValue && (disposed || asyncVersion.Value != revision)) return;
-                CancelSending();
-                pending = null;
-                pendingImage = null;
-                revision++;
+                CancelPending();
                 sequence = GetClipboardSequenceNumber();
                 status("剪贴板图片不可读取，请重新复制");
             }
+        }
+
+        private void CancelPending()
+        {
+            CancelSending();
+            pending = null;
+            pendingImage = null;
+            revision++;
         }
 
         private async void Poll()

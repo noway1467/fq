@@ -263,13 +263,19 @@ final class ClipboardSync implements AutoCloseable {
     void acceptText(String text, long timestamp, boolean copyEvent) {
         if (closed || !anyEnabled()) return;
         try {
-            String hash = text == null
-                    ? null
-                    : "text:" + SecureIdentity.hash(text.getBytes(StandardCharsets.UTF_8));
+            if (text == null || text.isEmpty()) {
+                // 空快照撤销待发内容，但不能抹掉已接收或已确认的证据。
+                if (pending != null || pendingImage != null || lastImageSource != null) {
+                    lastImageSource = null;
+                    cancelPending();
+                }
+                return;
+            }
+            String hash = "text:" + SecureIdentity.hash(text.getBytes(StandardCharsets.UTF_8));
             boolean newCopy = timestamp > 0 ? timestamp != lastTextTimestamp : copyEvent;
             lastTextTimestamp = timestamp;
             if (Objects.equals(lastHash, hash)) {
-                if (lastReceivedText || !newCopy || text == null || text.isEmpty()) return;
+                if (lastReceivedText || !newCopy) return;
                 LanClipboard.encode(text);
                 attempted.clear();
                 pending = text;
@@ -288,7 +294,6 @@ final class ClipboardSync implements AutoCloseable {
             revision++;
             attempted.clear();
             delivered.clear();
-            if (text == null || text.isEmpty()) return;
             LanClipboard.encode(text);
             pending = text;
             expires = SystemClock.elapsedRealtime() + 60000;

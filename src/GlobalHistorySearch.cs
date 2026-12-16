@@ -23,12 +23,9 @@ namespace FeiqLight
             heading.Dock=DockStyle.Top;heading.Height=28;heading.Padding=new Padding(16,5,0,0);
             Controls.Add(results);Controls.Add(heading);
             debounce.Tick+=async delegate{debounce.Stop();await Search();};
-            results.PeerActivated+=async peer=>{
-                string expected=query;
-                if(!Visible||expected.Length==0||peer.Hidden)return;
-                using(var dialog=new HistoryDialog(store,peer,main,expected)) {
-                    if(dialog.ShowDialog(main)==DialogResult.OK&&dialog.LocatedRecord!=null){main.OpenChat(peer);await main.ActiveChat.LocateMessageAsync(dialog.LocatedRecord);}
-                }
+            results.PeerActivated += peer =>
+            {
+                if (Visible && query.Length > 0 && !peer.Hidden) this.main.OpenHistory(peer, query);
             };
         }
         internal void UpdateQuery(string text,IEnumerable<Peer> contacts)

@@ -34,7 +34,7 @@ namespace FeiqLight.Tests
         private static void Fill(MainForm main)
         {
             Peer peer=Contact("peer"); main.OpenChat(peer);
-            All(main).OfType<ConversationList>().Single().SetItems(new[] {
+            All(main).OfType<ConversationList>().Single(c => c.AccessibleName == "会话列表").SetItems(new[] {
                 new ConversationList.Item {Peer=peer,Preview="你：中文 English 😀 长消息预览",Unread=123,Time=DateTime.Now},
                 new ConversationList.Item {Peer=Contact("second"),Preview="第二个联系人 · 离线",Time=DateTime.Now}
             });
@@ -186,24 +186,32 @@ namespace FeiqLight.Tests
                 using(LanService node=Node(store))using(MainForm main=new MainForm(node,store)) {
                     main.Show();main.OpenChat(peer);Pump(30);ChatEditor editor=All(main.ActiveChat).OfType<ChatEditor>().Single();editor.Text="搜索定位保留的草稿";
                     foreach(ChatRecord expected in records.Where(record=>record.Packet==21)) {
-                        Exception callbackError=null;
-                        using(System.Windows.Forms.Timer timer=new System.Windows.Forms.Timer {Interval=30}) {
-                            timer.Tick+=delegate {
-                                HistoryDialog dialog=Application.OpenForms.OfType<HistoryDialog>().FirstOrDefault();if(dialog==null)return;timer.Stop();
-                                try {
-                                    All(dialog).OfType<TextBox>().Single(control=>control.AccessibleName=="搜索聊天记录").Text="定位目标关键词";
-                                    BubbleHistory results=All(dialog).OfType<BubbleHistory>().Single();results.Refresh();
-                                    var found=(List<ChatRecord>)typeof(BubbleHistory).GetField("records",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(results);
-                                    int index=found.FindIndex(record=>record.Packet==expected.Packet&&record.Outgoing==expected.Outgoing);
-                                    var areas=(List<Rectangle>)typeof(BubbleHistory).GetField("bounds",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(results);
-                                    Point point=new Point(areas[index].Left+12,areas[index].Top+results.AutoScrollPosition.Y+12);
-                                    Mouse(results,0x201,point);Mouse(results,0x202,point);
-                                    Check(dialog.LocatedRecord!=null&&dialog.LocatedRecord.Outgoing==expected.Outgoing,"结果点击没有返回准确的消息身份");
-                                }catch(Exception error){callbackError=error;dialog.Close();}
-                            };
-                            timer.Start();All(main.ActiveChat).OfType<Button>().Single(button=>button.AccessibleName=="聊天记录").PerformClick();
-                        }
-                        if(callbackError!=null)throw callbackError;
+                        Button open = All(main.ActiveChat).OfType<Button>().Single(b => b.AccessibleName == "聊天记录");
+                        open.PerformClick();
+                        HistoryDialog dialog = Application.OpenForms.OfType<HistoryDialog>().Single();
+                        Check(dialog.ShowInTaskbar && !dialog.Modal && dialog.Owner == null && main.Enabled,
+                            "历史窗口没有独立进入任务栏");
+                        All(dialog).OfType<Button>().Single(b => b.AccessibleName == "最小化").PerformClick();
+                        Pump(50);
+                        Check(dialog.WindowState == FormWindowState.Minimized, "未进入系统最小化状态");
+                        open.PerformClick();
+                        Check(dialog.WindowState == FormWindowState.Normal &&
+                            Application.OpenForms.OfType<HistoryDialog>().Single() == dialog, "重复打开没有还原原窗口");
+                        main.OpenHistory(peer, "定位目标关键词");
+                        main.OpenChat(Contact("second"));
+                        main.WindowState = FormWindowState.Minimized;
+                        Pump(50);
+                        BubbleHistory results = All(dialog).OfType<BubbleHistory>().Single();
+                        results.Refresh();
+                        int index = Array.FindIndex(results.Records, r => r.Packet == expected.Packet && r.Outgoing == expected.Outgoing);
+                        var areas = (List<Rectangle>)typeof(BubbleHistory).GetField("bounds",
+                            BindingFlags.Instance | BindingFlags.NonPublic).GetValue(results);
+                        Point point = new Point(areas[index].Left + 12, areas[index].Top + results.AutoScrollPosition.Y + 12);
+                        Mouse(results, 0x201, point);
+                        Mouse(results, 0x202, point);
+                        Pump(40);
+                        Check(dialog.IsDisposed && main.WindowState != FormWindowState.Minimized, "定位后未返回主窗口");
+                        Check(dialog.LocatedRecord != null && dialog.LocatedRecord.Outgoing == expected.Outgoing, "定位方向错误");
                         BubbleHistory history=All(main.ActiveChat).OfType<BubbleHistory>().Single();
                         ChatRecord located=(ChatRecord)typeof(BubbleHistory).GetProperty("SelectedRecord",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(history,null);
                         Check(located!=null&&located.Packet==expected.Packet&&located.Outgoing==expected.Outgoing,"定位跳错消息或收发方向");
@@ -217,8 +225,12 @@ namespace FeiqLight.Tests
                         pages.Show();Pump(50);
                         Label count=All(pages).OfType<Label>().Single(label=>label.AccessibleName=="聊天记录搜索结果");
                         Check(count.Text.Contains("第 1 / 4 页"),"没有显示当前页与总页数");
+                        Button last = All(pages).OfType<Button>().Single(button => button.Text == "末页");
+                        last.PerformClick();
+                        Check(!last.Enabled && count.Text.Contains("第 4 / 4 页"), "末页没有直达最早记录");
                         All(pages).OfType<Button>().Single(button=>button.AccessibleName=="第 3 页").PerformClick();
                         Check(count.Text.Contains("第 3 / 4 页"),"点击页码没有直达第 3 页");
+                        Check(last.Enabled, "离开末页后按钮仍不可用");
                         TextBox destination=All(pages).OfType<TextBox>().Single(control=>control.AccessibleName=="跳转页码");destination.Text="4";
                         All(pages).OfType<Button>().Single(button=>button.Text=="跳转").PerformClick();
                         Check(count.Text.Contains("第 4 / 4 页"),"输入页码没有直达末页");
@@ -248,7 +260,12 @@ namespace FeiqLight.Tests
                         Check(All(main).Where(c=>c.AccessibleName=="聊天联系人昵称"||c.AccessibleName=="聊天联系人头像").All(c=>c.Parent.ClientRectangle.Contains(c.Bounds)),"标题或头像超出布局"); Render(main,"main-"+dark+"-"+size.Width);
                     }
                     main.WindowState=FormWindowState.Maximized; Pump(80); Render(main,"main-"+dark+"-maximized"); main.WindowState=FormWindowState.Normal;
-                    main.CloseChat(main.ActiveChat); All(main).OfType<ConversationList>().Single().SetItems(new ConversationList.Item[0]); Pump(250); Render(main,"main-"+dark+"-empty"); main.ExitApplication();
+                    main.CloseChat(main.ActiveChat);
+                    All(main).OfType<ConversationList>().Single(c => c.AccessibleName == "会话列表")
+                        .SetItems(new ConversationList.Item[0]);
+                    Pump(250);
+                    Render(main, "main-" + dark + "-empty");
+                    main.ExitApplication();
                 }
             });
             Console.WriteLine("UI INTERACTION: "+passed+" passed, "+failed+" failed; animations="+Motion.Enabled); return failed==0?0:1;

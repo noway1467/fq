@@ -26,7 +26,8 @@ try {
     # 直接引用解压包里的 EXE，而非重新编译 src，防止源码通过但交付包仍带旧问题。
     $compiler = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
     $testExe = Join-Path $sandbox 'FeiqLight.PackageTests.exe'
-    $sources = @('SelfTests.cs','UiSmokeTests.cs','UiSmokeTests.SettingsTabs.cs','ProtocolVectorTests.cs',
+    $sources = @('SelfTests.cs','UiSmokeTests.cs','UiSmokeTests.SettingsTabs.cs','UiSmokeTests.ClipboardHistory.cs',
+        'ProtocolVectorTests.cs',
         'IncomingBatchVectorTests.cs','TlsFilePeer.cs','StoreZipTests.cs') | ForEach-Object { Join-Path $PSScriptRoot $_ }
     $references = @('/r:System.dll','/r:System.Core.dll','/r:System.Drawing.dll','/r:System.Windows.Forms.dll',
         '/r:System.Web.Extensions.dll','/r:System.IO.Compression.dll')

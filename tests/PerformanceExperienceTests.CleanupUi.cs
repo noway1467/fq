@@ -304,7 +304,6 @@ namespace FeiqLight
             using (var main = new MainForm(network, store))
             using (var entered = new ManualResetEventSlim())
             using (var release = new ManualResetEventSlim())
-            using (var timer = new System.Windows.Forms.Timer { Interval = 30 })
             {
                 store.HistoryScanHook = id => {
                     entered.Set();
@@ -316,18 +315,16 @@ namespace FeiqLight
                 var editor = GetField<RichTextBox>(chat, "editor");
                 editor.Text = "保留草稿";
                 Check(entered.Wait(3000), "未进入冷读");
-                bool closed = false;
-                timer.Tick += delegate {
-                    var dialog = Application.OpenForms.OfType<HistoryDialog>().FirstOrDefault();
-                    if (dialog == null) return;
-                    timer.Stop();
+                try
+                {
+                    Descendants(chat).OfType<Button>().Single(b => b.AccessibleName == "聊天记录").PerformClick();
+                    var dialog = Application.OpenForms.OfType<HistoryDialog>().Single();
+                    Check(!dialog.Modal && dialog.Owner == null && main.Enabled, "历史窗口阻塞了聊天");
                     dialog.Close();
-                    closed = true;
-                };
-                timer.Start();
-                try { Descendants(chat).OfType<Button>().Single(b => b.AccessibleName == "聊天记录").PerformClick(); }
+                    Check(dialog.IsDisposed, "关闭后历史窗口未释放");
+                }
                 finally { release.Set(); }
-                Check(closed && WaitUntil(() => chat.InitialHistoryLoaded && !chat.IsLoadingHistory), "关闭历史窗口后仍在加载");
+                Check(WaitUntil(() => chat.InitialHistoryLoaded && !chat.IsLoadingHistory), "关闭历史窗口后仍在加载");
                 Check(GetField<BubbleHistory>(chat, "history").Records.Last().Packet == 1200 && editor.Text == "保留草稿",
                     "关闭历史窗口后消息或草稿缺失");
                 main.ExitApplication();

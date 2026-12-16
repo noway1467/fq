@@ -43,6 +43,18 @@ final class HistorySearchUi {
         this.a = activity;
     }
 
+    static Button pageButton(MainActivity host, String label, boolean active) {
+        Button button = host.button(label, active);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setMinHeight(0);
+        button.setMinimumHeight(0);
+        button.setMaxLines(1);
+        button.setPadding(host.dp(2), 0, host.dp(2), 0);
+        button.setAutoSizeTextTypeUniformWithConfiguration(10, 14, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
+        return button;
+    }
+
     private CharSequence searchHighlight(String value, String query) {
         SpannableString spans = new SpannableString(value);
         if (query.isEmpty()) return spans;
@@ -155,19 +167,15 @@ final class HistorySearchUi {
         LinearLayout numbers = a.row();
         navigation.addView(numbers, new LinearLayout.LayoutParams(0, -2, 1));
 
+        Button last = pageButton(a, "末页", false);
+        navigation.addView(last, new LinearLayout.LayoutParams(a.dp(46), a.dp(38)));
         EditText destination = buildPageJumpInput();
-        LinearLayout.LayoutParams destParams = new LinearLayout.LayoutParams(a.dp(58), a.dp(38));
+        LinearLayout.LayoutParams destParams = new LinearLayout.LayoutParams(a.dp(52), a.dp(38));
         destParams.leftMargin = a.dp(4);
-        destParams.rightMargin = a.dp(6);
+        destParams.rightMargin = a.dp(4);
         navigation.addView(destination, destParams);
-        Button jump = a.button("跳转", false);
-        jump.setTextSize(13.5f);
-        jump.setMinWidth(0);
-        jump.setMinimumWidth(0);
-        jump.setMinimumHeight(0);
-        jump.setMinHeight(a.dp(38));
-        jump.setPadding(a.dp(10), 0, a.dp(10), 0);
-        navigation.addView(jump, new LinearLayout.LayoutParams(-2, a.dp(38)));
+        Button jump = pageButton(a, "跳转", false);
+        navigation.addView(jump, new LinearLayout.LayoutParams(a.dp(46), a.dp(38)));
 
         List<LanNode.Message> matches = new ArrayList<>();
         class Presentation {
@@ -273,6 +281,7 @@ final class HistorySearchUi {
             void searchChanged() {
                 revision.incrementAndGet();
                 browser.deactivate();
+                navigation.setVisibility(View.GONE);
                 index = null;
                 handler.removeCallbacks(search);
                 handler.postDelayed(search, 150);
@@ -330,23 +339,18 @@ final class HistorySearchUi {
                             for (int number = first; number <= Math.min(total, first + 2); number++) {
                                 final int chosen = number;
                                 boolean active = number == found.number;
-                                Button pick = a.button(Integer.toString(number), active);
-                                pick.setMinWidth(0);
-                                pick.setMinimumWidth(0);
-                                pick.setMinimumHeight(0);
-                                pick.setMinHeight(a.dp(38));
-                                pick.setSingleLine();
-                                pick.setTextSize(14);
-                                pick.setPadding(a.dp(2), 0, a.dp(2), 0);
+                                Button pick = pageButton(a, Integer.toString(number), active);
                                 pick.setContentDescription("第 " + number + " 页");
                                 pick.setSelected(active);
                                 pick.setOnClickListener(view -> {
                                     if (!active) load(chosen);
                                 });
                                 LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(0, a.dp(38), 1);
-                                slot.rightMargin = a.dp(6);
+                                slot.rightMargin = a.dp(4);
                                 numbers.addView(pick, slot);
                             }
+                            last.setEnabled(found.number < total);
+                            last.setAlpha(last.isEnabled() ? 1f : .4f);
                             navigation.setVisibility(total > 1 ? View.VISIBLE : View.GONE);
                         },
                         count::setText);
@@ -365,6 +369,10 @@ final class HistorySearchUi {
                     destination.requestFocus();
                     return;
                 }
+                goTo(wanted);
+            }
+
+            void goTo(int wanted) {
                 a.getSystemService(InputMethodManager.class)
                         .hideSoftInputFromWindow(destination.getWindowToken(), 0);
                 load(wanted);
@@ -372,6 +380,9 @@ final class HistorySearchUi {
         }
 
         Pages pages = new Pages();
+        last.setOnClickListener(view -> {
+            if (pages.index != null && last.isEnabled()) pages.goTo(pages.index.pageCount());
+        });
         jump.setOnClickListener(view -> pages.jump());
         for (int index = 0; index < filters.size(); index++) {
             int category = index;

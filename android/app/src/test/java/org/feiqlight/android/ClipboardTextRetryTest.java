@@ -87,6 +87,7 @@ public class ClipboardTextRetryTest {
             for (int i = 0; i < 4; i++) sync.acceptText(text, 100, false);
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
             assertEquals("同一后台快照不能再次推送", 1, attempts.get());
+            sync.acceptText(null, 0, true);
             sync.acceptText(text, 101, false);
             waitFor(() -> attempts.get() == 2 && idle(sync));
             sync.acceptText(text, 102, true);
@@ -94,6 +95,7 @@ public class ClipboardTextRetryTest {
             assertEquals(2, attempts.get());
             assertEquals("已确认的设备不能重复收到内容", 1, successes.get());
             sync.received("远端内容");
+            sync.acceptText("", 0, true);
             sync.acceptText("远端内容", 103, true);
             sync.acceptText("远端内容", 104, false);
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));

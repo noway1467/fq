@@ -646,6 +646,7 @@ namespace FeiqLight
                 homeTips.Dispose();
                 if (toolsWindow != null) toolsWindow.Dispose();
                 if (transferWindow != null) transferWindow.Dispose();
+                foreach (HistoryDialog window in historyWindows.Values.ToArray()) window.Dispose();
                 if (guestWindow != null) guestWindow.Dispose();
                 windowSaveTimer.Stop();
                 SaveWindowPlacement();

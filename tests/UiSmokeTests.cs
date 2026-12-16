@@ -1264,56 +1264,8 @@ namespace FeiqLight.Tests
                     }
                 }finally{if(original!=null)Clipboard.SetDataObject(original,true,10,100);else Clipboard.Clear();}
             });
-            test("剪贴板文本同步：繁忙与超时未确认时再次复制可补发，已确认与远端写入不回传",()=>{
-                IDataObject original=CaptureClipboard();
-                string folder=Path.Combine(directory,"clipboard-text-retry");var store=new LocalStore(folder);
-                try {
-                    using(var a=new LanService(new AppSettings{Notifications=false,CloseToTray=false},Port(),true,"text-retry-a"))
-                    using(var b=new LanService(new AppSettings{Notifications=false,AllowLanClipboardPush=true},Port(),true,"text-retry-b"))
-                    using(var owner=new Form()) {
-                        owner.Show();a.ConfigureSecurity(Path.Combine(folder,"a"),(name,code)=>true);b.ConfigureSecurity(Path.Combine(folder,"b"),(name,code)=>true);
-                        a.Start();b.Start();a.Probe(new IPEndPoint(IPAddress.Loopback,b.Port));Pump(()=>a.Peers.Count==1&&b.Peers.Count==1,"文本重传节点未发现");
-                        Peer peer=a.Peers.Single();a.VerifyPeer(peer);Peer reverse=b.Peers.Single();b.VerifyPeer(reverse);
-                        b.Settings.ClipboardSyncPeers=new[]{reverse.DeviceId+"|"+reverse.Fingerprint};
-                        Clipboard.Clear();int attempts=0,delivered=0;string mode="BUSY";
-                        using(var sync=new ClipboardSync(a,store,message=>{})) {
-                            b.ReceiveClipboard=(sender,text,authorized)=>{
-                                if(!authorized())return "REJECTED";
-                                Interlocked.Increment(ref attempts);
-                                if(mode!="OK")return mode;
-                                Interlocked.Increment(ref delivered);return "OK";
-                            };
-                            sync.SetEnabled(peer,true);
-                            Clipboard.SetText("繁忙补发文本 中文😀");
-                            Pump(()=>attempts==1,"首次文本未触发推送");
-                            Stopwatch wait=Stopwatch.StartNew();while(wait.ElapsedMilliseconds<200){Application.DoEvents();Thread.Sleep(10);}
-                            Check(delivered==0,"繁忙响应被误记为已确认");
-                            mode="OK";
-                            Clipboard.SetText("繁忙补发文本 中文😀");
-                            Pump(()=>delivered==1,"再次复制相同文本未补发未确认对端");
-                            Clipboard.SetText("繁忙补发文本 中文😀");
-                            wait.Restart();while(wait.ElapsedMilliseconds<1100){Application.DoEvents();Thread.Sleep(10);}
-                            Check(attempts==2&&delivered==1,"已确认对端再次复制相同文本重复推送");
-                            // 远端写入的文本即使本机随后写入同内容也不回传。
-                            Clipboard.SetText("远端文本不回传");sync.Received("远端文本不回传");
-                            Clipboard.SetText("远端文本不回传");
-                            wait.Restart();while(wait.ElapsedMilliseconds<1100){Application.DoEvents();Thread.Sleep(10);}
-                            Check(attempts==2,"远端写入的相同文本被回传");
-                            // 离线超过 1 分钟超时后，再次复制同一文本仍可重新进入补发。
-                            peer.Online=false;typeof(ClipboardSync).GetMethod("Poll",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(sync,null);
-                            Clipboard.SetText("超时补发文本");
-                            typeof(ClipboardSync).GetMethod("Poll",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(sync,null);
-                            typeof(ClipboardSync).GetField("expires",BindingFlags.Instance|BindingFlags.NonPublic).SetValue(sync,DateTime.UtcNow.AddMinutes(-1));
-                            typeof(ClipboardSync).GetMethod("Poll",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(sync,null);
-                            peer.Online=true;typeof(ClipboardSync).GetMethod("Poll",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(sync,null);
-                            wait.Restart();while(wait.ElapsedMilliseconds<300){Application.DoEvents();Thread.Sleep(10);}
-                            Check(delivered==1,"已超时文本不应在未重复制时自动发送");
-                            Clipboard.SetText("超时补发文本");
-                            Pump(()=>delivered==2,"超时后再次复制相同文本未重新同步");
-                        }
-                    }
-                }finally{if(original!=null)Clipboard.SetDataObject(original,true,10,100);else Clipboard.Clear();}
-            });
+            test("剪贴板文本同步：繁忙与超时未确认时再次复制可补发，已确认与远端写入不回传",
+                () => CheckClipboardRetry(directory));
             test("历史分类：统一入口、空态、搜索与窗口尺寸记忆",()=>{
                 foreach(bool dark in new[]{false,true}){
                     Theme.Configure(dark,"blue");string folder=Path.Combine(directory,"history-tabs-"+dark);var store=new LocalStore(folder);
@@ -2352,23 +2304,8 @@ namespace FeiqLight.Tests
                     });
                     if (chatA != null)
                     {
-                        test("菜单回归：聊天记录模态窗口、关闭和恢复会话", () =>
-                        {
-                            mainA.OpenChat(a.Peers.Single(p => p.Login == "ui-b"));
-                            ToolStripDropDown first = null;
-                            for (int i = 0; i < 3; i++)
-                                MenuDialog<HistoryDialog>(() =>
-                                {
-                                    Find<Button>(chatA, "会话菜单").PerformClick(); ToolStripDropDown current = OpenMenu();
-                                    if (first == null) { first = current; ownedMenus.Add(first); } else Check(Object.ReferenceEquals(first, current), "会话菜单未复用");
-                                    Check(!current.Items.Cast<ToolStripItem>().Any(item=>item.Text=="聊天记录"),"聊天记录仍在会话菜单重复显示");
-                                    current.Close();Find<Button>(chatA,"聊天记录").PerformClick();
-                                }, null, dialog => Check(!first.IsDisposed, "打开聊天记录期间菜单被释放"));
-                            Find<Button>(chatA, "会话菜单").PerformClick(); ClickMenu(OpenMenu(), "关闭会话");
-                            Check(!chatA.Visible && !first.IsDisposed, "收起会话错误释放了菜单");
-                            mainA.OpenChat(a.Peers.Single(p => p.Login == "ui-b"));
-                            Find<Button>(chatA, "会话菜单").PerformClick(); Check(Object.ReferenceEquals(first, OpenMenu()), "恢复会话没有复用菜单"); first.Close();
-                        });
+                        test("菜单回归：聊天记录独立窗口、关闭和恢复会话", () =>
+                            CheckHistoryMenu(mainA, chatA, a.Peers.Single(p => p.Login == "ui-b"), ownedMenus));
                         test("菜单回归：表情插入、嵌套字号菜单及重复打开", () =>
                         {
                             RichTextBox editor = Find<RichTextBox>(chatA, "消息输入框"); editor.Clear();

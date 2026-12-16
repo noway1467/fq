@@ -156,7 +156,14 @@ public final class UiTest extends UiTestSupport {
             settle(service);ExecutorService io=(ExecutorService)field(service,"io");ChatStore store=(ChatStore)field(service,"store");
             LanNode.Peer peer=new LanNode.Peer(LanNode.endpoint("127.0.0.1:32425"),"locate-history","host","搜索定位","");
             io.submit(()->{for(int index=0;index<520;index++){
-                LanNode.Message message=new LanNode.Message();message.number=index/2+1;message.outgoing=index%2==0;message.time=index+1;message.state="已送达";message.text=index==4||index==5?"定位目标关键词":"上下文消息 "+index;store.message(peer,message,false,false);
+                LanNode.Message message = new LanNode.Message();
+                message.number = index / 2 + 1;
+                message.outgoing = index % 2 == 0;
+                message.time = index + 1;
+                message.state = "已送达";
+                message.text = index == 4 || index == 5 ? "定位目标关键词" : "上下文消息 " + index;
+                if (index >= 310) message.text += " https://example.com/item/" + index;
+                store.message(peer, message, false, false);
             }}).get();service.active(peer.id());settle(service);invoke(activity,"open",String.class,peer.id());settle(service);
             EditText editor=(EditText)field(activity,"editor");editor.setText("搜索定位保留草稿");View root=(View)field(activity,"root");measure(root,786,1704,true);
             for(boolean outgoing:new boolean[]{true,false}) {
@@ -167,12 +174,45 @@ public final class UiTest extends UiTestSupport {
                 Button jump=(Button)descendants(decor).stream().filter(view->view instanceof Button && "跳转".contentEquals(((Button)view).getText())).findFirst().get();
                 TextView summary=(TextView)descendants(decor).stream().filter(view->"聊天记录搜索结果".equals(view.getContentDescription())).findFirst().get();
                 assertTrue(summary.getText().toString().contains("第 1 / 6 页"));
+                Button last = (Button) descendants((View) jump.getParent()).stream()
+                        .filter(v -> v instanceof Button && "末页".contentEquals(((Button) v).getText()))
+                        .findFirst().orElseThrow();
+                measure(decor, 640, 1200, true);
+                assertTrue(last.isEnabled());
+                assertTrue(jump.getRight() <= ((View) jump.getParent()).getWidth());
+                snapshotView((View) jump.getParent(), "history-narrow-" + outgoing);
+                last.performClick();
+                settle(service);
+                assertTrue(summary.getText().toString().contains("第 6 / 6 页"));
+                assertEquals(20, results.getCount());
+                assertFalse(last.isEnabled());
+                pageNumber.setText("1");
+                jump.performClick();
+                settle(service);
+                assertTrue(last.isEnabled());
                 descendants(decor).stream().filter(view->"第 3 页".equals(view.getContentDescription())).findFirst().get().performClick();settle(service);
                 assertTrue(summary.getText().toString().contains("第 3 / 6 页"));assertEquals(160,((LanNode.Message)results.getItemAtPosition(99)).number);
                 pageNumber.setText("7");jump.performClick();assertNotNull(pageNumber.getError());
                 pageNumber.setText(" 6 ");jump.performClick();settle(service);assertTrue(summary.getText().toString().contains("第 6 / 6 页"));assertEquals(20,results.getCount());
                 dialogScreenshot(dialog,"android-numbered-pages-"+outgoing);
+                if (outgoing) {
+                    descendants(decor).stream().filter(v -> "链接".equals(v.getContentDescription()))
+                            .findFirst().orElseThrow().performClick();
+                    settle(service);
+                    Button end = (Button) descendants(decor).stream().filter(v -> v instanceof Button && v.isShown()
+                            && "末页".contentEquals(((Button) v).getText())).findFirst().orElseThrow();
+                    assertTrue(end.isEnabled());
+                    end.performClick();
+                    settle(service);
+                    assertFalse(end.isEnabled());
+                    assertTrue(descendants(decor).stream().anyMatch(v -> v instanceof TextView && v.isShown()
+                            && ((TextView) v).getText().toString().contains("第 3 / 3 页")));
+                    descendants(decor).stream().filter(v -> "全部记录".equals(v.getContentDescription()))
+                            .findFirst().orElseThrow().performClick();
+                    settle(service);
+                }
                 input.setText("定位目标关键词");settle(service);assertEquals(2,results.getCount());assertTrue(summary.getText().toString().contains("第 1 / 1 页"));
+                assertFalse(last.isShown());
                 measure(decor,786,1440,true);View item=results.getChildAt(outgoing?0:1);assertNotNull(item);
                 long down=android.os.SystemClock.uptimeMillis();float tapX=results.getWidth()*.7f,tapY=item.getBottom()-2;
                 for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP}) {

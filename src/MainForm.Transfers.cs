@@ -327,8 +327,9 @@ namespace FeiqLight
             });
         }
 
-        internal bool DeleteMessages(Peer peer, ChatRecord[] records)
+        internal bool DeleteMessages(Peer peer, ChatRecord[] records, Form owner = null)
         {
+            owner = owner ?? this;
             ChatForm chat;
             chats.TryGetValue(peer.Id, out chat);
             Func<bool> busy = () => chat != null
@@ -342,7 +343,7 @@ namespace FeiqLight
                 using (var notice = new NoticeDialog(
                     "请先处理文件", "选中的消息含有待接收或传输中的文件，请完成、拒绝或取消发送后再删除。"))
                 {
-                    notice.ShowDialog(this);
+                    notice.ShowDialog(owner);
                 }
                 return false;
             }
@@ -353,7 +354,7 @@ namespace FeiqLight
                 : "仅删除这台电脑上的消息记录，对方的记录和已保存的附件文件会保留。";
             using (var confirm = new ConfirmDialog(title, detail, "删除", true))
             {
-                if (confirm.ShowDialog(this) != DialogResult.OK) return false;
+                if (confirm.ShowDialog(owner) != DialogResult.OK) return false;
             }
             try
             {
@@ -361,7 +362,7 @@ namespace FeiqLight
                 {
                     using (var notice = new NoticeDialog("删除未完成", "传输已开始，请等待、拒绝或取消发送后再删除。"))
                     {
-                        notice.ShowDialog(this);
+                        notice.ShowDialog(owner);
                     }
                     return false;
                 }
@@ -375,7 +376,7 @@ namespace FeiqLight
                 {
                     using (var notice = new NoticeDialog("请先处理文件", "选中的消息含有待接收文件，请先接收或拒绝。"))
                     {
-                        notice.ShowDialog(this);
+                        notice.ShowDialog(owner);
                     }
                     return false;
                 }
@@ -389,6 +390,7 @@ namespace FeiqLight
                 }
                 // 持久化成功后再更新界面，写入失败时仍保留原选区和消息。
                 store.DeleteRecords(peer.Id, records);
+                RefreshHistoryWindow(peer.Id);
                 CleanDeletedHistoryPartials(peer, incoming);
                 foreach (ChatRecord record in records) transferRecords.Remove(TransferKey(record));
                 transferArchiveRevision++;
@@ -412,7 +414,7 @@ namespace FeiqLight
             }
             catch (Exception error)
             {
-                using (var notice = new NoticeDialog("删除未完成", error.Message)) notice.ShowDialog(this);
+                using (var notice = new NoticeDialog("删除未完成", error.Message)) notice.ShowDialog(owner);
                 return false;
             }
         }
@@ -450,6 +452,7 @@ namespace FeiqLight
                 record = CurrentTransferRecord(record);
                 InvalidateRetry(record);
                 store.DeleteAttachmentRecord(record, fileId);
+                RefreshHistoryWindow(peer.Id);
                 TrackTransfer(record);
                 transferArchiveRevision++;
                 ChatForm chat;

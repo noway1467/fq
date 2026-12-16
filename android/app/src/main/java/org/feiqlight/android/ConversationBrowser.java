@@ -18,7 +18,7 @@ final class ConversationBrowser extends Dialog {
     private final TextView status;
     private final GridView grid;
     private final ListView list;
-    private final Button previous,next;
+    private final Button previous, next, last;
     private final List<Button> categoryButtons=new ArrayList<>();
     private final Set<FrameLayout> previewOwners=new HashSet<>();
     private final List<Entry> entries=new ArrayList<>();
@@ -71,13 +71,21 @@ final class ConversationBrowser extends Dialog {
                 row.setOnClickListener(v->actions(entry));return row;
             }
         };grid.setAdapter(adapter);list.setAdapter(adapter);grid.setRecyclerListener(this::releasePreview);list.setRecyclerListener(this::releasePreview);
-        LinearLayout navigation=host.row();previous=host.button("上一页",false);next=host.button("下一页",false);Button refresh=host.button("刷新",false);
-        Button[] actions={previous,refresh,next};
-        for(int i=0;i<actions.length;i++){Button action=actions[i];action.setMinWidth(0);action.setMinimumWidth(0);action.setPadding(host.dp(8),host.dp(8),host.dp(8),host.dp(8));
-            action.setTextSize(14);action.setMinHeight(0);action.setMinimumHeight(0);action.setPadding(host.dp(8),0,host.dp(8),0);
-            LinearLayout.LayoutParams slot=new LinearLayout.LayoutParams(0,host.dp(38),1);if(i>0)slot.leftMargin=host.dp(8);navigation.addView(action,slot);}
+        LinearLayout navigation = host.row();
+        previous = HistorySearchUi.pageButton(host, "上一页", false);
+        next = HistorySearchUi.pageButton(host, "下一页", false);
+        last = HistorySearchUi.pageButton(host, "末页", false);
+        Button refresh = HistorySearchUi.pageButton(host, "刷新", false);
+        for (Button action : new Button[] {previous, refresh, next, last}) {
+            LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(0, host.dp(38), 1);
+            if (action != previous) slot.leftMargin = host.dp(8);
+            navigation.addView(action, slot);
+        }
         LinearLayout.LayoutParams navigationParams=new LinearLayout.LayoutParams(-1,-2);navigationParams.topMargin=host.dp(12);frame.addView(navigation,navigationParams);
-        previous.setOnClickListener(v->{if(page>1){page--;load();}});next.setOnClickListener(v->{if(page<pages){page++;load();}});refresh.setOnClickListener(v->load());
+        previous.setOnClickListener(v -> goTo(page - 1));
+        next.setOnClickListener(v -> goTo(page + 1));
+        last.setOnClickListener(v -> goTo(pages));
+        refresh.setOnClickListener(v -> load());
         if(embedded){heading.setVisibility(View.GONE);tabs.setVisibility(View.GONE);}else setContentView(frame);
         setOnDismissListener(d->closeContent());
         if(getWindow()!=null){getWindow().setGravity(Gravity.BOTTOM);getWindow().setBackgroundDrawableResource(android.R.color.transparent);}
@@ -85,10 +93,35 @@ final class ConversationBrowser extends Dialog {
     @Override public void show(){super.show();if(getWindow()!=null)getWindow().setLayout(-1,(int)(host.getResources().getDisplayMetrics().heightPixels*.92f));load();}
     View content(){return frame;}
     void select(int category,String query){this.category=category;this.query=query;page=1;load();}
-    void deactivate(){revision++;clearPreviews();entries.clear();adapter.notifyDataSetChanged();}
+    void deactivate() {
+        revision++;
+        clearPreviews();
+        entries.clear();
+        adapter.notifyDataSetChanged();
+        updateNavigation(0);
+    }
     void closeContent(){if(closed)return;closed=true;deactivate();media.close();}
+    private void goTo(int wanted) {
+        if (wanted < 1 || wanted > pages || wanted == page) return;
+        page = wanted;
+        load();
+    }
+
+    private void updateNavigation(int total) {
+        pages = total;
+        previous.setEnabled(total > 0 && page > 1);
+        next.setEnabled(page < total);
+        last.setEnabled(page < total);
+        for (Button button : new Button[] {previous, next, last}) {
+            button.setAlpha(button.isEnabled() ? 1f : .4f);
+        }
+    }
+
     private void load(){
-        long request=++revision;int wantedCategory=category;clearPreviews();entries.clear();adapter.notifyDataSetChanged();status.setText("正在读取…");previous.setEnabled(false);next.setEnabled(false);previous.setAlpha(.4f);next.setAlpha(.4f);
+        deactivate();
+        long request = revision;
+        int wantedCategory = category;
+        status.setText("正在读取…");
         for(int i=0;i<categoryButtons.size();i++){Button tab=categoryButtons.get(i);host.styleButton(tab,tab.getText().toString(),i+1==category);tab.setPadding(host.dp(6),0,host.dp(6),0);tab.setTextSize(14);tab.setMinHeight(0);tab.setMinimumHeight(0);tab.setSelected(i+1==category);}
         grid.setVisibility(category==1?View.VISIBLE:View.GONE);list.setVisibility(category==1?View.GONE:View.VISIBLE);
         service.browseHistory(conversation.peer.id(),category,page,()->!closed&&revision==request&&host.service==service,found->{
@@ -99,8 +132,13 @@ final class ConversationBrowser extends Dialog {
                     String key=ChatService.fileKey(conversation.peer.id(),message.number,file.id,message.outgoing);entry.uri=found.snapshot.files.get(key);ChatService.FileProgress progress=found.snapshot.progress.get(key);
                     entry.detail=(message.outgoing?"发送 · ":"接收 · ")+MainActivity.size(file.size)+" · "+(entry.uri!=null?"本机可用":found.snapshot.unavailable.contains(key)?"本机文件不可用":progress==null?message.state:progress.state);entries.add(entry);}
             }
-            page=found.history.number;pages=found.history.index.pageCount();status.setText(entries.isEmpty()?"此分类暂无记录":found.history.index.total+" 条消息 · 第 "+page+" / "+pages+" 页");adapter.notifyDataSetChanged();grid.setSelection(0);list.setSelection(0);previous.setEnabled(page>1);next.setEnabled(page<pages);
-            previous.setAlpha(page>1?1f:.4f);next.setAlpha(page<pages?1f:.4f);
+            page = found.history.number;
+            updateNavigation(found.history.index.pageCount());
+            status.setText(entries.isEmpty() ? "此分类暂无记录"
+                    : found.history.index.total + " 条消息 · 第 " + page + " / " + pages + " 页");
+            adapter.notifyDataSetChanged();
+            grid.setSelection(0);
+            list.setSelection(0);
         },status::setText,query);
     }
     private void releasePreview(View view){
