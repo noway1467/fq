@@ -51,7 +51,9 @@ Windows 接收操作的回归按职责分在 [接收与历史](../tests/Transfer
 
 ### 拆分模块与细分职责入口
 
-聊天记录窗口关闭及定位见 [ChatForm.HistoryLoad](../src/ChatForm.HistoryLoad.cs)，清理提交后的会话与任务刷新见 [MainForm.LocalFiles](../src/MainForm.LocalFiles.cs)。两类窗口的交互回归见 [PerformanceExperienceTests.CleanupUi](../tests/PerformanceExperienceTests.CleanupUi.cs)。
+Windows 独立聊天记录窗口由 [MainForm.Menus](../src/MainForm.Menus.cs) 管理，分页见 [HistoryDialog](../src/HistoryDialog.cs)，定位见 [ChatForm.HistoryLoad](../src/ChatForm.HistoryLoad.cs)。清理提交后的刷新见 [MainForm.LocalFiles](../src/MainForm.LocalFiles.cs)，窗口回归见 [PerformanceExperienceTests.CleanupUi](../tests/PerformanceExperienceTests.CleanupUi.cs)。
+
+主菜单主题选择见 [ThemeModeMenu](../src/ThemeModeMenu.cs) 和 [NavigationMenusUi](../android/app/src/main/java/org/feiqlight/android/NavigationMenusUi.java)。配对及剪贴板确认见 [ConfirmDialog.Connection](../src/ConfirmDialog.Connection.cs) 和 [ConnectionPrompt](../android/app/src/main/java/org/feiqlight/android/ConnectionPrompt.java)。
 
 | 职责 | Windows | Android / 共用资源 |
 | --- | --- | --- |

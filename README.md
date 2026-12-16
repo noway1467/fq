@@ -4,6 +4,8 @@
 
 <h1>飞Q</h1>
 
+<p><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
+
 <p>Windows 与 Android 局域网聊天、传文件工具，无需账号或服务器。</p>
 
 <p>
@@ -17,8 +19,8 @@
 
 | Windows | Android |
 | --- | --- |
-| [![浅色：电脑端会话列表、聊天和彩色文件卡片](docs/preview.png)](docs/preview.png) | [<img src="docs/preview-android.png" width="230" alt="浅色：手机端聊天与彩色文件卡片">](docs/preview-android.png) |
-| [![炭灰深色：电脑端聊天](docs/preview-dark.png)](docs/preview-dark.png) | [<img src="docs/preview-android-dark.png" width="230" alt="炭灰深色：手机端传输任务与右侧快捷操作">](docs/preview-android-dark.png) |
+| [![日间模式下的会话列表和多文件发送](docs/preview.png)](docs/preview.png) | [<img src="docs/preview-android.png" width="230" alt="日间模式下的聊天与附件接收">](docs/preview-android.png) |
+| [![夜间模式下的独立聊天记录窗口与末页](docs/preview-dark.png)](docs/preview-dark.png) | [<img src="docs/preview-android-dark.png" width="230" alt="夜间模式下的主菜单与主题选择">](docs/preview-android-dark.png) |
 
 ## 主要功能
 
@@ -42,11 +44,13 @@
 
 安装包固定为 `FeiQ.exe` 和 `FeiQ-android.apk`。Windows 保留同一运行目录、覆盖同名文件，减少更新后右下角通知图标显示选择被重置；版本可在「关于」查看。
 
-**Android 菜单**：点击左上角自己的圆形头像打开全屏侧栏；菜单「设置」和顶部大头像都可进入全屏设置。「夜间模式」开关立即生效并保存。
+**主题模式**　打开 Windows 主菜单或点击 Android 左上角头像。半明半暗的圆表示自动跟随系统，太阳和月亮分别切换到日间和夜间。选择后立即生效并保存。Android 侧栏的「设置」和顶部大头像都能打开设置。
+
+**聊天记录**　用关键词或分类筛选后，点「末页」查看最早的匹配记录。Windows 可单独最小化聊天记录窗口，从任务栏恢复，点击记录可返回原会话定位消息。
 
 **文件保存**：Android 未设置目录时默认保存到 `Download/FeiQ`，已有自选目录继续使用。在「设置 → 文件」可选择目录、迁移旧版内部接收文件或清理已接收文件；Android 8–9 需先授予存储权限。
 
-**记录备份**：设置 → 文件 →「聊天记录保存、导入与导出」。可选一个、多个或全部联系人，`.fqh` 无需密码即可换设备导入；附件文件需另行保存。Windows 可迁移历史目录，Android 自选文件夹保存加密副本。持有备份的人可用飞Q导入，请妥善保存文件。
+**记录备份**　在「设置 → 文件 → 聊天记录保存、导入与导出」选择联系人，导出普通或口令加密的 `.fqh` 备份。普通备份的持有者可用飞Q导入。加密备份需要原口令。附件文件需另行保存。Windows 可迁移历史目录，Android 可自选文件夹保存加密副本。
 
 **清除数据后接回旧聊天**：清除 App 数据会生成新设备身份。重新配对后，在新联系人的菜单选择「关联旧会话」；原会话和文件保留，旧信任与传输授权不迁移。
 
