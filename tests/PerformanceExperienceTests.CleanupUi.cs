@@ -191,8 +191,43 @@ namespace FeiqLight
             ChatRecord survivingLate = store.ReadPeerHistory(peerA).FirstOrDefault(r => r.Packet == 8);
             Check(survivingLate != null && survivingLate.DeliveryPolicy == SendRetry.AwaitingAck,
                 "U3: 预览之后变为等待确认的记录不应被删除");
+            CheckPendingCleanup(root);
             CheckClosedCleanup(root);
             Pass("U3 Windows 同批大小筛选、清理保护和提前关窗后的会话与任务刷新");
+        }
+
+        private static void CheckPendingCleanup(string root)
+        {
+            var store = new LocalStore(NewDir(root, "pending-cleanup"));
+            const string peer = "cleanup-pending";
+            var waiting = new ChatRecord {
+                PeerId = peer, Packet = 11, Time = DateTime.Now, Outgoing = true,
+                Text = "离线消息", TextRecipient = peer + "/" + new string('a', 64)
+            };
+            waiting.SetDelivery(ChatRecord.WaitingText, SendRetry.Retryable);
+            store.Append(waiting);
+            var stopped = waiting.Snapshot();
+            stopped.Packet = 12;
+            stopped.SetDelivery(ChatRecord.StoppedText, SendRetry.Manual);
+            store.Append(stopped);
+            store.Append(new ChatRecord {
+                PeerId = peer, Packet = 13, Time = DateTime.Now, Sender = "A", State = "已收到",
+                Text = "[文件] pending.bin", HasAttachments = true,
+                Transfers = new[] { new FileTransferState { Id = 1, Name = "pending.bin", Size = 10,
+                    Sha256 = new string('b', 64), Status = "待接收", ReceiveRetryCode = (int)ReceiveRetry.Invitation } }
+            });
+            var cold = new LocalStore(store.Root);
+            var preview = HistoryCleanupEngine.Preview(cold, new[] { peer }, new HistoryCleanupFilter(), "全部联系人",
+                r => false, (r, f) => false);
+            int deleted = HistoryCleanupEngine.DeleteMatchedRecords(cold, preview, r => false);
+            var remaining = new LocalStore(store.Root).ReadPeerHistory(peer);
+            Console.WriteLine("待处理保护数=" + preview.ProtectedBusyRecords.Count + "，删除数=" + deleted +
+                "，重读剩余编号=" + String.Join(",", remaining.Select(r => r.Packet)));
+            Check(remaining.Any(r => r.Packet == 13 && r.HasWaitingInvitation()), "清理误删待接收邀请");
+            Check(remaining.Any(r => r.Packet == 11 && r.WaitingForTextDelivery && r.TextRecipient == waiting.TextRecipient),
+                "清理误删离线待发文字，无法继续按原号投递");
+            Check(preview.ProtectedBusyRecords.Count == 2 && deleted == 1 && remaining.All(r => r.Packet != 12),
+                "只应删除已停止自动发送的文字");
         }
 
         private static void CheckClosedCleanup(string root)

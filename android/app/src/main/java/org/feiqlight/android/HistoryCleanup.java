@@ -255,7 +255,9 @@ final class HistoryCleanup {
             String peerId,
             LanNode.Message message,
             Map<String, ChatStore.TransferState> states) {
-        if (message.outgoing && SendRetry.of(message) == SendRetry.AWAITING_ACK) return true;
+        if (message.outgoing && (TextOutbox.canStop(message) || SendRetry.of(message) == SendRetry.AWAITING_ACK)) {
+            return true;
+        }
         for (Protocol.Attachment file : message.files) {
             String key = ChatService.fileKey(peerId, message.number, file.id, message.outgoing);
             if (!message.outgoing && service.activeReceives.containsKey(key)) return true;

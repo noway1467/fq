@@ -189,7 +189,8 @@ function Get-VerificationPlan([string[]]$Files) {
             AndroidTests = @("${android}PerformanceExperienceTest.u2BatchFilterProtectsSavedRefusedWaitingAndOtherPeers",
                 "${android}TaskSourceTest") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/HistoryCleanup\.java$'
-            AndroidTests = @("${android}PerformanceExperienceTest.u3FilteredCleanupPreviewCancelAndSeparateConfirmationsProtectOriginalsAndBusy",
+            AndroidTests = @("${android}HistoryCleanupTest",
+                "${android}PerformanceExperienceTest.u3FilteredCleanupPreviewCancelAndSeparateConfirmationsProtectOriginalsAndBusy",
                 "${android}ReceiveRejectionTest.failedHistoryDeletionPreservesPartialUntilRetryCommits") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/HistoryCleanupUi\.java$'
             AndroidTests = @("${android}PerformanceExperienceTest.nativeUiRendersDiagnosticsAboutAndCleanupInLightAndDark") },

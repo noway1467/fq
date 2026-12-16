@@ -196,7 +196,10 @@ namespace FeiqLight
         {
             if (record == null) return false;
             if (isRecordBusy != null && isRecordBusy(record)) return true;
-            if (record.Outgoing && record.DeliveryPolicy == SendRetry.AwaitingAck) return true;
+            if (record.Outgoing && (record.WaitingForTextDelivery || record.DeliveryPolicy == SendRetry.AwaitingAck))
+            {
+                return true;
+            }
             if (!record.Outgoing && record.HasWaitingInvitation()) return true;
             return (record.Transfers ?? new FileTransferState[0])
                 .Any(f => FileTransferState.ActiveStage(f.DisplayStatus()));
