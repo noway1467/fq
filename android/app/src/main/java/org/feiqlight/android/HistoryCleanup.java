@@ -258,6 +258,7 @@ final class HistoryCleanup {
         if (message.outgoing && (TextOutbox.canStop(message) || SendRetry.of(message) == SendRetry.AWAITING_ACK)) {
             return true;
         }
+        if (service.receivedFiles.hasWaitingInvitation(peerId, message, states)) return true;
         for (Protocol.Attachment file : message.files) {
             String key = ChatService.fileKey(peerId, message.number, file.id, message.outgoing);
             if (!message.outgoing && service.activeReceives.containsKey(key)) return true;
@@ -265,7 +266,7 @@ final class HistoryCleanup {
             String state = live != null ? live.state
                     : (states.get(key) != null ? states.get(key).state : message.state);
             if (TransferStage.active(state)) return true;
-            if (!message.outgoing && state != null && state.startsWith("待接收")) return true;
+            if (!message.outgoing && live != null && live.retryPolicy == ReceiveRetry.INVITATION) return true;
             if (message.outgoing && service.node != null
                     && service.node.hasActiveOutgoingTransfer(peerId, message.number)) {
                 return true;

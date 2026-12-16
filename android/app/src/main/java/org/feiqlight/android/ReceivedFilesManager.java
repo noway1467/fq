@@ -128,19 +128,21 @@ final class ReceivedFilesManager {
         if (incoming.isEmpty()) return false;
         Map<String, ChatStore.TransferState> states = service.store.resolveMessageTransfers(peer, incoming);
         for (LanNode.Message message : incoming) {
-            if (IncomingOfferCompletion.ended(message.state) || "已导入记录".equals(message.state)) {
-                continue;
-            }
-            for (Protocol.Attachment file : message.files) {
-                if (!SecureIdentity.validFingerprint(file.sha256)) continue;
-                String key = ChatService.fileKey(peer, message.number, file.id, false);
-                ChatStore.TransferState saved = states.get(key);
-                if (saved != null && !saved.state.startsWith("待接收") && !saved.state.equals("等待接收")) {
-                    continue;
-                }
-                File local = service.receivedFile(peer, message.number, file);
-                if (!local.isFile() && service.storage.saved(local) == null) return true;
-            }
+            if (hasWaitingInvitation(peer, message, states)) return true;
+        }
+        return false;
+    }
+
+    boolean hasWaitingInvitation(String peer, LanNode.Message message, Map<String, ChatStore.TransferState> states) {
+        if (message.outgoing || IncomingOfferCompletion.ended(message.state)
+                || IncomingBatchState.IMPORTED.equals(message.state)) return false;
+        for (Protocol.Attachment file : message.files) {
+            if (!SecureIdentity.validFingerprint(file.sha256)) continue;
+            String key = ChatService.fileKey(peer, message.number, file.id, false);
+            ChatStore.TransferState saved = states.get(key);
+            if (saved != null && saved.retryPolicy != ReceiveRetry.INVITATION) continue;
+            File local = service.receivedFile(peer, message.number, file);
+            if (!local.isFile() && service.storage.saved(local) == null) return true;
         }
         return false;
     }

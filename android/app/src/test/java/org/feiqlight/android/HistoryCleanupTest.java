@@ -66,4 +66,17 @@ public class HistoryCleanupTest {
         }
     }
 
+    @Test public void unsavedInvitationWithoutProgressSurvivesPartialBatchCleanup() {
+        insert("files", 21, false, "已收到");
+        insert("files", 22, false, "已拒绝");
+        try (ChatStore cold = new ChatStore(service)) {
+            HistoryCleanup.Preview preview = HistoryCleanup.preview(service, cold, null, "");
+            int deleted = HistoryCleanup.deleteMatchedRecords(service, preview);
+            assertNotNull("未开始的邀请被误删", cold.incomingFile("files", 21, 1));
+            assertNull(cold.findMessage("files", 22, false));
+            assertEquals(1, preview.protectedBusyRecords);
+            assertEquals(1, deleted);
+        }
+    }
+
 }
