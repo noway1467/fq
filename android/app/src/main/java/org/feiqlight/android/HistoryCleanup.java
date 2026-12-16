@@ -178,35 +178,38 @@ final class HistoryCleanup {
     static int deleteMatchedRecords(ChatService service, Preview preview) {
         if (preview == null || preview.deletableByPeer.isEmpty()) return 0;
         int deleted = 0;
-        for (Map.Entry<String, List<LanNode.Message>> entry : preview.deletableByPeer.entrySet()) {
-            String peerId = entry.getKey();
-            SQLiteDatabase db = service.store.getWritableDatabase();
-            int count = 0;
-            db.beginTransactionNonExclusive();
-            try {
-                List<LanNode.Message> rows = new ArrayList<>();
-                for (LanNode.Message snapshot : entry.getValue()) {
-                    LanNode.Message current = service.store.findMessage(peerId, snapshot.number, snapshot.outgoing);
-                    if (current != null && preview.filter.matches(current)) rows.add(current);
-                }
-                Map<String, ChatStore.TransferState> states = service.store.resolveMessageTransfers(peerId, rows);
-                List<LanNode.Message> safe = new ArrayList<>();
-                for (LanNode.Message message : rows) {
-                    if (!isMessageBusy(service, peerId, message, states)) safe.add(message);
-                }
-                if (!safe.isEmpty()) service.store.deleteMessages(peerId, safe);
-                count = safe.size();
-                db.setTransactionSuccessful();
-            } finally {
-                db.endTransaction();
+        try {
+            for (Map.Entry<String, List<LanNode.Message>> entry : preview.deletableByPeer.entrySet()) {
+                deleted += deletePeerRecords(service, entry.getKey(), entry.getValue(), preview.filter);
             }
-            deleted += count;
+            return deleted;
+        } finally {
+            // 每个联系人单独提交。后续写入失败时，已提交的会话仍要更新预览和历史副本。
+            if (deleted > 0) {
+                service.historyMirror.changed();
+                service.publish();
+            }
         }
-        if (deleted > 0) {
-            service.historyMirror.changed();
-            service.publish();
+    }
+
+    private static int deletePeerRecords(ChatService service, String peerId, List<LanNode.Message> planned,
+            Filter filter) {
+        SQLiteDatabase db = service.store.getWritableDatabase();
+        db.beginTransactionNonExclusive();
+        try {
+            List<LanNode.Message> rows = new ArrayList<>();
+            for (LanNode.Message snapshot : planned) {
+                LanNode.Message current = service.store.findMessage(peerId, snapshot.number, snapshot.outgoing);
+                if (current != null && filter.matches(current)) rows.add(current);
+            }
+            Map<String, ChatStore.TransferState> states = service.store.resolveMessageTransfers(peerId, rows);
+            rows.removeIf(message -> isMessageBusy(service, peerId, message, states));
+            if (!rows.isEmpty()) service.store.deleteMessages(peerId, rows);
+            db.setTransactionSuccessful();
+            return rows.size();
+        } finally {
+            db.endTransaction();
         }
-        return deleted;
     }
 
     static FilesCleanupResult deleteMatchedReceivedFiles(ChatService service, Preview preview) {

@@ -1,5 +1,7 @@
 package org.feiqlight.android;
 
+import android.database.sqlite.SQLiteDatabase;
+import android.database.sqlite.SQLiteException;
 import java.net.InetSocketAddress;
 import org.feiqlight.android.core.LanNode;
 import org.feiqlight.android.core.Protocol;
@@ -10,6 +12,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.Shadows;
 import org.robolectric.android.controller.ServiceController;
 import org.robolectric.annotation.Config;
 import static org.junit.Assert.*;
@@ -79,4 +82,31 @@ public class HistoryCleanupTest {
         }
     }
 
+    @Test public void laterWriteFailureStillPublishesCommittedConversation() {
+        insert("first", 31, false, "已收到");
+        insert("second", 32, false, "已收到");
+        service.publish();
+        Shadows.shadowOf(service.main.getLooper()).idle();
+        HistoryCleanup.Preview preview = HistoryCleanup.preview(service, service.store, null, "");
+        String first = preview.deletableByPeer.keySet().iterator().next();
+        String second = first.equals("first") ? "second" : "first";
+        SQLiteDatabase db = service.store.getWritableDatabase();
+        db.execSQL("CREATE TRIGGER block_second BEFORE DELETE ON messages WHEN OLD.peer='" + second +
+                "' BEGIN SELECT RAISE(ABORT,'模拟第二个联系人写入失败'); END");
+        try {
+            HistoryCleanup.deleteMatchedRecords(service, preview);
+            fail("应报告第二个联系人写入失败");
+        } catch (SQLiteException expected) {
+            assertTrue(expected.getMessage().contains("模拟第二个联系人写入失败"));
+        } finally {
+            db.execSQL("DROP TRIGGER block_second");
+        }
+        Shadows.shadowOf(service.main.getLooper()).idle();
+        assertTrue(service.store.allMessagesForPeer(first).isEmpty());
+        assertEquals(1, service.store.allMessagesForPeer(second).size());
+        assertFalse("已删除的会话仍显示旧预览", service.conversations.stream()
+                .anyMatch(item -> item.peer.id().equals(first) && item.time > 0));
+        assertEquals(1, HistoryCleanup.deleteMatchedRecords(service, preview));
+        assertTrue(service.store.allMessagesForPeer(second).isEmpty());
+    }
 }
