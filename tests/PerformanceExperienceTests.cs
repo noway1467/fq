@@ -744,9 +744,24 @@ namespace FeiqLight
                 peers.Add(first.Id, first);
                 peers.Add("cleanup-b", MakePeer("cleanup-b", "研发测试长名字联系人_AlphaBravoCharlie_2026_中文混合范围核验", 54302));
                 peers.Add("cleanup-c", MakePeer("cleanup-c", "财务部", 54303));
+                main.Show();
                 foreach (bool dark in new[] { false, true })
                 {
                     Theme.Change(dark, "blue");
+                    settings.DarkMode = dark;
+                    Descendants(main).OfType<Button>().Single(b => b.AccessibleName == "菜单").PerformClick();
+                    var menu = GetField<ContextMenuStrip>(main, "mainMenu");
+                    var row = menu.Items.OfType<ThemeModeMenu>().Single().Control;
+                    // 整行截图会先画父背景，只有单独重画按钮才能发现悬停残留。
+                    foreach (Button button in row.Controls.OfType<Button>())
+                    using (var image = new Bitmap(button.Width, button.Height))
+                    {
+                        button.DrawToBitmap(image, button.ClientRectangle);
+                        int y = (int)Math.Round(button.Height / 18F);
+                        Check(image.GetPixel(button.Width / 2, y).ToArgb() == Theme.Ice.ToArgb(),
+                            "主题按钮未还原分段背景：" + button.AccessibleName);
+                    }
+                    menu.Close();
                     using (var dialog = new SettingsDialog(
                         settings, store.Root, network.Port, false, false, SettingsPage.Diagnostics,
                         null, null, null, null, main.ConnectionDetailsText))
@@ -767,7 +782,7 @@ namespace FeiqLight
                 Theme.Change(false, "blue");
                 main.ExitApplication();
             }
-            Pass("UI Windows 明暗主题下连接详情(U1)、清理弹窗(U3)与更新页(U4)渲染与布局检查");
+            Pass("UI Windows 明暗主题按钮独立重绘、连接详情(U1)、清理弹窗(U3)与更新页(U4)渲染与布局检查");
         }
     }
 }

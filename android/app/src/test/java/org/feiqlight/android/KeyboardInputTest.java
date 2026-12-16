@@ -1,6 +1,8 @@
 package org.feiqlight.android;
 
+import android.content.ClipData;
 import android.content.ClipDescription;
+import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -8,6 +10,9 @@ import android.net.Uri;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.text.InputFilter;
+import android.text.SpannableString;
+import android.text.Spanned;
+import android.text.style.UnderlineSpan;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.inputmethod.*;
@@ -70,6 +75,44 @@ public final class KeyboardInputTest {
         assertTrue(input.onTextContextMenuItem(android.R.id.paste));
         assertEquals(Collections.singletonList(source), images);
         assertEquals("仍在编辑", input.getText().toString());
+    }
+
+    @Test public void chatPasteMenuRoutesImagesOnceAndKeepsTextPlain() {
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class)) {
+            MainActivity activity = controller.get();
+            ClipboardManager clipboard = activity.getSystemService(ClipboardManager.class);
+            Uri source = Uri.parse("content://test/screenshot");
+            clipboard.setPrimaryClip(new ClipData("截图", new String[]{"image/png"}, new ClipData.Item(source)));
+            List<Uri> images = new ArrayList<>();
+            ChatInput input = new ChatInput(activity, (uri, mime, release) -> {
+                assertEquals("image/png", mime);
+                images.add(uri);
+                return images.size() == 1;
+            });
+            activity.editor = input;
+            activity.fileActionsUi.configureInput(input);
+            input.setText("原草稿");
+            input.setSelection(3);
+            var insert = new UiTestSupport.SelectionMode(input, input.getCustomInsertionActionModeCallback());
+            assertTrue(insert.callback.onActionItemClicked(insert, insert.menu.findItem(android.R.id.paste)));
+            assertEquals(List.of(source), images);
+            assertEquals("原草稿", input.getText().toString());
+
+            // 第二次模拟文件任务忙，菜单必须消费事件，系统不能回退成文本粘贴。
+            input.setSelection(1, 3);
+            var selection = new UiTestSupport.SelectionMode(input, input.getCustomSelectionActionModeCallback());
+            assertTrue(selection.callback.onActionItemClicked(selection, selection.menu.findItem(android.R.id.paste)));
+            assertEquals(List.of(source, source), images);
+            assertEquals("原草稿", input.getText().toString());
+            SpannableString text = new SpannableString("English");
+            text.setSpan(new UnderlineSpan(), 0, text.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            clipboard.setPrimaryClip(ClipData.newPlainText("文字", text));
+            var replace = new UiTestSupport.SelectionMode(input, input.getCustomSelectionActionModeCallback());
+            assertTrue(replace.callback.onActionItemClicked(replace, replace.menu.findItem(android.R.id.paste)));
+            assertEquals("原English", input.getText().toString());
+            assertEquals(0, input.getText().getSpans(0, input.length(), UnderlineSpan.class).length);
+            assertEquals(2, images.size());
+        }
     }
 
     @Test public void unsupportedSchemeMimeAndBusyReceiverDoNotLeakPermission() {

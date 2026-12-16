@@ -33,9 +33,12 @@ final class ChatInput extends EditText {
                 Uri uri = data.getItemAt(0).getUri();
                 String mime = imageType(data.getDescription());
                 if (mime != null && uri != null && "content".equals(uri.getScheme())) {
-                    return receiver.receive(uri, mime, () -> {});
+                    // 即使接收方正忙也已处理本次粘贴，避免系统再次派发或用 URI 覆盖草稿选区。
+                    receiver.receive(uri, mime, () -> {});
+                    return true;
                 }
             }
+            return super.onTextContextMenuItem(android.R.id.pasteAsPlainText);
         }
         return super.onTextContextMenuItem(id);
     }

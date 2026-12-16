@@ -147,37 +147,83 @@ namespace FeiqLight
         {
             return record.WaitingForTextDelivery || network.CanCancelOutgoing(peer.Id, record.Packet);
         }
-        private bool EnqueueSend(string text, string[] paths, bool fromEditor, ChatRecord retry,ChatRecord reply=null,bool retainOnFailure=false)
+        private static void SetPreparationTitle(QueuedSend request)
+        {
+            string[] paths = request.Paths;
+            string name;
+            if (paths.Length == 0) name = MessageText.AsFile(request.Text) ? "长文本.txt" : "转发消息";
+            else
+            {
+                name = Path.GetFileName(paths[0].TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                if (String.IsNullOrEmpty(name)) name = paths[0];
+            }
+            request.BadgeName = name;
+            request.Title = paths.Length > 1 ? name + " 等 " + paths.Length + " 项" : name;
+        }
+
+        private bool EnqueueSend(string text, string[] paths, bool fromEditor, ChatRecord retry, QueuedSend draft = null)
         {
             string rejection = null;
-            if (sendQueue.Count+failedPreparations.Count >= MaxQueuedSends) rejection = "此会话正在准备或排队的批次已达 " + MaxQueuedSends + " 批，请稍后再拖入。";
-            else if (paths.Length > network.Settings.BatchFileLimit) rejection = "单批最多选择 " + network.Settings.BatchFileLimit + " 项，请分批选择。";
-            else if (sendQueue.Sum(entry => entry.Paths.Length) + (long)paths.Length > network.Settings.PendingFileLimit) rejection = "本地准备队列将超过待处理上限 " + network.Settings.PendingFileLimit + " 项，请稍后再发送。";
+            if (draft == null && sendQueue.Count + failedPreparations.Count >= MaxQueuedSends)
+                rejection = "此会话的发送准备和草稿已达 " + MaxQueuedSends + " 批，请先处理已有批次。";
+            else if (paths.Length > network.Settings.BatchFileLimit)
+                rejection = "单批最多选择 " + network.Settings.BatchFileLimit + " 项，请分批选择。";
+            else if (sendQueue.Sum(entry => entry.Paths.Length) + (long)paths.Length > network.Settings.PendingFileLimit)
+                rejection = "本地准备队列将超过待处理上限 " + network.Settings.PendingFileLimit + " 项，请稍后再发送。";
             if (rejection != null)
             {
                 Error("未加入发送队列", rejection);
                 return false;
             }
             bool start = !HasPreparingSends;
-            string name = paths.Length == 0 ? null : Path.GetFileName(paths[0].TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
             bool longText = MessageText.AsFile(text);
-            string title = longText ? "长文本.txt" : "转发消息";
-            if (paths.Length > 0) title = String.IsNullOrEmpty(name) ? paths[0] : name;
-            var target = new Peer { ConversationId = peer.Id, DeviceId = peer.DeviceId, Fingerprint = peer.Fingerprint, Login = peer.Login, Nickname = peer.DisplayName, Endpoint = peer.Endpoint };
-            var request = new QueuedSend { Target = target, Epoch = network.TransportEpoch, WasTrusted = network.Security != null && network.Security.IsTrusted(target.DeviceId, target.Fingerprint),
-                Text = text, Paths = paths, FromEditor = fromEditor, DetachedDraft=retainOnFailure, Retry = retry==null?null:main.BeginRetry(retry), RetrySource=retry,BadgeName = name ?? title,
-                Title = paths.Length > 1 ? title + " 等 " + paths.Length + " 项" : title };
-            request.Reply=fromEditor?replyTarget:reply;
-            if(retainOnFailure||fromEditor&&(paths.Length>0||longText)) {
-                request.DraftId=Guid.NewGuid().ToString("N");
-                try{store.SavePreparationDraft(peer.Id,request.DraftId,new ChatRecord{PeerId=peer.Id,Text=text,LocalFiles=paths,
-                    ReplyPacket=request.Reply==null?0:request.Reply.Packet,ReplyOutgoing=request.Reply!=null&&request.Reply.Outgoing,
-                    ReplySender=request.Reply==null?null:request.Reply.Sender,ReplyPreview=request.Reply==null?null:request.Reply.ReplySummary()});}
-                catch(Exception error){request.Cancellation.Dispose();Error("附件草稿未保存",error.Message);return false;}
+            var target = new Peer
+            {
+                ConversationId = peer.Id, DeviceId = peer.DeviceId, Fingerprint = peer.Fingerprint,
+                Login = peer.Login, Nickname = peer.DisplayName, Endpoint = peer.Endpoint
+            };
+            var request = new QueuedSend
+            {
+                Target = target, Epoch = network.TransportEpoch,
+                WasTrusted = network.Security != null && network.Security.IsTrusted(target.DeviceId, target.Fingerprint),
+                Text = text, Paths = paths, FromEditor = fromEditor, DetachedDraft = draft != null,
+                Retry = retry == null ? null : main.BeginRetry(retry), RetrySource = retry,
+                Reply = fromEditor ? replyTarget : draft == null ? null : draft.Reply
+            };
+            SetPreparationTitle(request);
+            // 重发卡片交接原草稿，避免生成第二份副本后旧文件删除失败，重启又出现相同批次。
+            if (draft != null && draft.DraftId != null) request.DraftId = draft.DraftId;
+            else if (draft != null || fromEditor && (paths.Length > 0 || longText))
+            {
+                request.DraftId = Guid.NewGuid().ToString("N");
+                try
+                {
+                    store.SavePreparationDraft(peer.Id, request.DraftId, new ChatRecord
+                    {
+                        PeerId = peer.Id, Text = text, LocalFiles = paths,
+                        ReplyPacket = request.Reply == null ? 0 : request.Reply.Packet,
+                        ReplyOutgoing = request.Reply != null && request.Reply.Outgoing,
+                        ReplySender = request.Reply == null ? null : request.Reply.Sender,
+                        ReplyPreview = request.Reply == null ? null : request.Reply.ReplySummary()
+                    });
+                }
+                catch (Exception error)
+                {
+                    request.Cancellation.Dispose();
+                    Error("附件草稿未保存", error.Message);
+                    return false;
+                }
             }
+            if (draft != null) failedPreparations.Remove(draft);
             sendQueue.Enqueue(request);
-            if(fromEditor&&(paths.Length>0||longText)) {
-                request.DetachedDraft=true;editor.Clear();attachments.Clear();SaveDraft();UpdateQueued();SetReply(null);
+            if (fromEditor && (paths.Length > 0 || longText))
+            {
+                request.DetachedDraft = true;
+                editor.Clear();
+                attachments.Clear();
+                SaveDraft();
+                UpdateQueued();
+                SetReply(null);
             }
             if (retry != null || start && paths.Length == 0 && !longText) request.Title = null;
             if (showingArchive && request.Title != null) LoadLatest();
@@ -189,28 +235,77 @@ namespace FeiqLight
         {
             sendHint.Text = "Enter 发送";
             var rows = new List<BubbleHistory.Preparation>();
-            if (!showingArchive) foreach (QueuedSend entry in sendQueue)
+            if (showingArchive)
+            {
+                history.SetPreparations(rows.ToArray(), reveal);
+                return;
+            }
+            foreach (QueuedSend entry in sendQueue)
             {
                 if (entry.Title == null) continue;
                 string status = "本地准备中 · 尚未发送";
                 if (entry != activeSend) status = "已排队 · 尚未发送";
                 else if (entry.Submitted > 0) status = "已提交 " + entry.Submitted + " / " + entry.Total + " 个文件，继续准备";
                 if ((entry.Waiting || entry == activeSend) && entry.PreparationStatus != null) status = entry.PreparationStatus;
+                var row = new BubbleHistory.Preparation
+                {
+                    Name = entry.BadgeName, Title = entry.Title, Status = status
+                };
                 if (entry.AwaitingContinue)
-                    status = "已提交 " + entry.Submitted + " / " + entry.Total + "，剩余 " + (entry.Total - entry.Submitted) + " 个";
-                rows.Add(new BubbleHistory.Preparation {
-                    Name = entry.BadgeName, Title = entry.Title, Status = status,
-                    ActionText = entry.AwaitingContinue ? "继续剩余" : null,
-                    Cancel = entry.AwaitingContinue ? (Action)(() => ContinueRemaining(entry)) : () => CancelPreparingSend(entry)
+                {
+                    row.Status = "已提交 " + entry.Submitted + " / " + entry.Total;
+                    row.ActionText = "继续剩余";
+                    row.Submit = () => ContinueRemaining(entry);
+                    row.CancelText = "取消剩余";
+                    row.Cancel = () => DiscardPreparation(entry);
+                }
+                else row.Cancel = () => CancelPreparingSend(entry);
+                rows.Add(row);
+            }
+            foreach (QueuedSend failed in failedPreparations)
+            {
+                rows.Add(new BubbleHistory.Preparation
+                {
+                    Name = failed.BadgeName, Title = failed.Title ?? failed.BadgeName,
+                    Status = "未发送 · 草稿已保留", ActionText = "重发此批", CancelText = "丢弃草稿",
+                    Submit = () => RetryPreparation(failed), Cancel = () => DiscardPreparation(failed)
                 });
             }
-            if(!showingArchive)foreach(QueuedSend failed in failedPreparations.ToArray())rows.Add(new BubbleHistory.Preparation{
-                Name=failed.BadgeName,Title=failed.Title??failed.BadgeName,Status="未发送，配文和附件已保留",ActionText="重发此批",Cancel=()=>{
-                    failedPreparations.Remove(failed);
-                    if(!EnqueueSend(failed.Text,failed.Paths,false,null,failed.Reply,true))failedPreparations.Add(failed);else RemovePreparationDraft(failed);
-                    UpdatePreparations(false);
-                }});
             history.SetPreparations(rows.ToArray(), reveal);
+        }
+
+        private void RetryPreparation(QueuedSend draft)
+        {
+            if (!failedPreparations.Contains(draft) || main.ActiveChat != this) return;
+            EnqueueSend(draft.Text, draft.Paths, false, null, draft);
+        }
+
+        private void DiscardPreparation(QueuedSend request)
+        {
+            if (main.ActiveChat != this || showingArchive) return;
+            bool partial = request.AwaitingContinue;
+            if (partial ? !sendQueue.Contains(request) : !failedPreparations.Contains(request)) return;
+            string action = partial ? "取消剩余" : "丢弃草稿";
+            string detail = partial
+                ? "将停止发送剩余的 " + (request.Total - request.Submitted) + " 个文件。已提交的邀请和原文件保留。"
+                : "将删除这批未发送的草稿及其配文。原文件保留。";
+            using (var confirm = new ConfirmDialog(action + "？", (request.Title ?? request.BadgeName) + "\n" + detail,
+                action, true))
+            {
+                if (confirm.ShowDialog(main) != System.Windows.Forms.DialogResult.OK) return;
+            }
+            if (IsDisposed || Disposing || main.ActiveChat != this || showingArchive) return;
+            if (partial)
+            {
+                if (request.AwaitingContinue && sendQueue.Contains(request) && RemovePreparationDraft(request))
+                    CancelPreparingSend(request);
+                return;
+            }
+            if (!failedPreparations.Contains(request) || !RemovePreparationDraft(request)) return;
+            failedPreparations.Remove(request);
+            ClearPastedImages(true);
+            UpdatePreparations(false);
+            main.FileReceiveStatus("已丢弃未发送的草稿。");
         }
         private void CancelPreparingSend(QueuedSend request)
         {
@@ -414,11 +509,24 @@ namespace FeiqLight
                 return false;
             }
         }
-        private void RestorePreparationDrafts() {
-            foreach(var item in store.LoadPreparationDrafts(peer.Id)) {
-                ChatRecord saved=item.Value;var request=new QueuedSend{Text=saved.Text,Paths=saved.GetLocalFiles(),DraftId=item.Key,BadgeName="未发送的附件",Title="未发送的附件"};
-                if(saved.ReplyPacket>0)request.Reply=new ChatRecord{PeerId=peer.Id,Packet=saved.ReplyPacket,Outgoing=saved.ReplyOutgoing,Sender=saved.ReplySender,Text=saved.ReplyPreview};
-                request.Cancellation.Dispose();failedPreparations.Add(request);
+        private void RestorePreparationDrafts()
+        {
+            foreach (var item in store.LoadPreparationDrafts(peer.Id))
+            {
+                ChatRecord saved = item.Value;
+                string[] paths = saved.GetLocalFiles();
+                var request = new QueuedSend { Text = saved.Text, Paths = paths, DraftId = item.Key };
+                SetPreparationTitle(request);
+                if (saved.ReplyPacket > 0)
+                {
+                    request.Reply = new ChatRecord
+                    {
+                        PeerId = peer.Id, Packet = saved.ReplyPacket, Outgoing = saved.ReplyOutgoing,
+                        Sender = saved.ReplySender, Text = saved.ReplyPreview
+                    };
+                }
+                request.Cancellation.Dispose();
+                failedPreparations.Add(request);
             }
             UpdatePreparations(false);
         }

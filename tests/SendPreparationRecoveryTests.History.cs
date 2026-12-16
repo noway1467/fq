@@ -7,6 +7,86 @@ using FeiqLight;
 
 internal static partial class SendPreparationRecoveryTests
 {
+    private static void ConfirmCardAction(Action action, bool accept)
+    {
+        using (var click = new System.Windows.Forms.Timer { Interval = 25 })
+        {
+            click.Tick += delegate
+            {
+                var dialog = System.Windows.Forms.Application.OpenForms.OfType<ConfirmDialog>().FirstOrDefault();
+                if (dialog == null) return;
+                click.Stop();
+                if (accept) dialog.AcceptButton.PerformClick();
+                else dialog.CancelButton.PerformClick();
+            };
+            click.Start();
+            action();
+            Check(!click.Enabled, "放弃操作未弹出确认");
+        }
+    }
+
+    private static void CancelRemainingBatch(string root)
+    {
+        using (var f = new Fixture(Path.Combine(root, "cancel-remaining")))
+        {
+            f.Online();
+            var folder = Directory.CreateDirectory(Path.Combine(f.Store.Root, "批次")).FullName;
+            for (int i = 0; i < 21; i++) File.WriteAllText(Path.Combine(folder, i + ".txt"), i.ToString());
+            int calls = 0;
+            f.Local.CommitOutgoing = row =>
+            {
+                if (++calls == 2) throw new IOException("第二批失败");
+                f.Store.Append(row);
+            };
+            Check(f.Chat.ForwardContent("首批配文", new[] { folder }), "文件夹未进入队列");
+            Pump(() => f.Inbox.Count == 1 && Preparations(f.Chat).Any(p => p.Submit != null), "未进入部分提交");
+            var card = Preparations(f.Chat).Single();
+            Check(card.CancelText == "取消剩余", "缺少单独的取消剩余操作");
+            ConfirmCardAction(card.Cancel, false);
+            Check(f.Chat.HasPreparingSends, "返回时误删了剩余批次");
+            ConfirmCardAction(card.Cancel, true);
+            card.Submit();
+            Check(!f.Chat.HasPreparingSends && Preparations(f.Chat).Length == 0, "取消后仍占用准备队列");
+            Check(calls == 2 && f.Inbox.Single().Files.Count == 20 && Directory.GetFiles(folder).Length == 21,
+                "取消后多发、撤回已提交文件或误删原文件");
+            var sent = f.Store.History(f.Target.Id, 10).Single();
+            Check(f.Local.CanCancelOutgoingFile(f.Target.Id, sent.Packet, sent.Transfers[0].Id), "首批邀请已失效");
+        }
+    }
+
+    private static void DiscardRestoredDraft(string root)
+    {
+        string directory = Path.Combine(root, "discard-draft");
+        using (var f = new Fixture(directory))
+        {
+            var editor = (System.Windows.Forms.TextBoxBase)Field(f.Chat, "editor");
+            editor.Text = "附件配文";
+            f.Chat.QueueSharedFiles(new[] { f.Source });
+            ((System.Windows.Forms.Button)Field(f.Chat, "sendButton")).PerformClick();
+            editor.Text = "正在编辑的新草稿";
+            Preparations(f.Chat).Single().Cancel();
+            Check(!f.Chat.HasPreparingSends && f.Store.LoadPreparationDrafts(f.Target.Id).Count == 1, "未保留草稿");
+        }
+        using (var f = new Fixture(directory))
+        {
+            var card = Preparations(f.Chat).Single();
+            Check(card.CancelText == "丢弃草稿" && card.Title == Path.GetFileName(f.Source), "恢复卡片无法区分文件或丢弃");
+            string path = Directory.GetFiles(f.Store.HistoryRoot, "*.prepare-*.json").Single();
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                ConfirmCardAction(card.Cancel, true);
+            Check(File.Exists(path) && Preparations(f.Chat).Length == 1, "清理失败时丢失草稿入口");
+            ConfirmCardAction(card.Cancel, true);
+            card.Submit();
+            Check(!f.Chat.HasPreparingSends && Preparations(f.Chat).Length == 0, "旧的重发回调复活了已丢弃草稿");
+            Check(!File.Exists(path) && File.Exists(f.Source) && f.Inbox.IsEmpty, "丢弃范围错误");
+        }
+        using (var f = new Fixture(directory))
+        {
+            Check(Preparations(f.Chat).Length == 0 && f.Store.LoadDraft(f.Target.Id) == "正在编辑的新草稿",
+                "重启复活了丢弃的草稿或覆盖输入框");
+        }
+    }
+
     private static void ContinueBatch(string root)
     {
         using (var f = new Fixture(Path.Combine(root, "continue")))
@@ -24,7 +104,7 @@ internal static partial class SendPreparationRecoveryTests
             Pump(() => Preparations(f.Chat).Any(p => p.ActionText == "继续剩余"), "没有恢复剩余文件的入口");
             Check(f.Store.History(f.Target.Id, 10).Count == 2, "失败时已发送数量有误");
             File.WriteAllText(Path.Combine(folder, "新加.txt"), "不应发送");
-            Action resume = Preparations(f.Chat).Single().Cancel;
+            Action resume = Preparations(f.Chat).Single().Submit;
             resume();
             resume();
             Pump(() => f.Inbox.Count == 5 && !f.Chat.HasPreparingSends, "未按游标发送完五批");
@@ -385,7 +465,7 @@ internal static partial class SendPreparationRecoveryTests
             File.WriteAllText(Path.Combine(folder, "新增不混入.txt"), "should-not-be-sent");
             f.Local.Probe(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, f.Remote.Port));
             Pump(() => f.Local.Peers.Any(p => p.DeviceId == f.Remote.Settings.DeviceId && p.Online), "R3: 切网后联系人未重新上线");
-            Action resume = Preparations(f.Chat).Single(p => p.ActionText == "继续剩余").Cancel;
+            Action resume = Preparations(f.Chat).Single(p => p.ActionText == "继续剩余").Submit;
             resume();
             resume();
             Pump(() => f.Inbox.Count == 5 && !f.Chat.HasPreparingSends, "R3: 真实TLS恢复连点继续后未发完5批");
@@ -417,7 +497,7 @@ internal static partial class SendPreparationRecoveryTests
             Pump(() => f.Local.Peers.Any(p => p.DeviceId == f.Remote.Settings.DeviceId && p.Online), "R3: 变更测试未重新上线");
             int beforeRevoke = f.Inbox.Count;
             f.Local.ForgetSecurity(f.Target);
-            Preparations(f.Chat).Single(p => p.ActionText == "继续剩余").Cancel();
+            Preparations(f.Chat).Single(p => p.ActionText == "继续剩余").Submit();
             Pump(() => !f.Chat.HasPreparingSends, "R3: 撤信后继续剩余未终止");
             Check(f.Inbox.Count == beforeRevoke, "R3: 撤信后不应继续投递剩余批次");
         }

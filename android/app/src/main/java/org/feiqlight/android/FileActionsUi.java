@@ -100,8 +100,11 @@ final class FileActionsUi {
                         || id == android.R.id.copy
                         || id == android.R.id.paste
                         || id == android.R.id.selectAll) {
-                    boolean handled = input.onTextContextMenuItem(
-                            id == android.R.id.paste ? android.R.id.pasteAsPlainText : id);
+                    // 聊天框先识别图片，其他输入框只接收纯文本。
+                    if (id == android.R.id.paste && !(input instanceof ChatInput)) {
+                        id = android.R.id.pasteAsPlainText;
+                    }
+                    boolean handled = input.onTextContextMenuItem(id);
                     if (id != android.R.id.selectAll) mode.finish();
                     return handled;
                 }

@@ -37,6 +37,11 @@ function Get-VerificationPlan([string[]]$Files) {
                 "${android}HistoryArchiveTest.slowMirrorKeepsOnlyOneQueuedSaveAndCloseIsIdempotent") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/IconButton\.java$'
             AndroidTests = @("${android}TaskSourceTest.pagesKeepTheOldestSearchMatchAndGuestAtThePageBoundary") },
+        @{ Pattern = '^src/ThemeModeMenu\.cs$'; WindowsPerformance = @('UI') },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(IconButton|NavigationMenusUi)\.java$'
+            AndroidTests = @("${android}NightModeMenuTest") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/FileActionsUi\.java$'
+            AndroidTests = @("${android}KeyboardInputTest.chatPasteMenuRoutesImagesOnceAndKeepsTextPlain") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/core/(ReceiveRetry|SendRetry|LanOfferStore|SourceDigest|TransferRate)\.java$'
             AndroidTests = @("${android}core.IncomingBatchVectorTest", "${android}core.TransferRateTest",
                 "${android}FileTaskIndexTest",

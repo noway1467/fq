@@ -732,6 +732,8 @@ internal static partial class SendPreparationRecoveryTests
         run("接收历史保存失败不确认、解除占用后原号只保存一次", () => IncomingCommit(args[0]));
         run("发送记录失败不投递，恢复后只提交一次", () => OutgoingCommit(args[0]));
         run("继续剩余文件保留目录和初始清单", () => ContinueBatch(args[0]));
+        run("部分提交后取消剩余保留首批邀请", () => CancelRemainingBatch(args[0]));
+        run("重启后丢弃附件草稿遇到占用可重试", () => DiscardRestoredDraft(args[0]));
         run("附件取消回执等待保存，冷启动重投保留同批文件", () => IncomingCancellationCommit(args[0]));
         run("拒收通知写失败不污染任务，旧确认与撤信不误清新通知", () => RejectionCommitBoundary(args[0]));
         run("保存后拒收跨重启只通知未保存文件，真实字节与确认清理", () => RejectionRestart(args[0]));

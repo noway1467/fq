@@ -161,15 +161,21 @@ namespace FeiqLight
                     int width = Math.Max(1, card.Right - left - Dp(entry.Cancel == null ? 10 : 82));
                     if (entry.Cancel != null)
                     {
-                        var cancel = new Rectangle(card.Right - Dp(78), card.Top, Dp(68), card.Height);
-                        TextRenderer.DrawText(
-                            graphics,
-                            entry.ActionText ?? "取消发送",
-                            Theme.Small,
-                            cancel,
-                            Theme.OnPrimaryContainer,
-                            Tight | TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
-                        preparationCancelHits.Add(Tuple.Create(cancel, entry.Cancel));
+                        var area = new Rectangle(card.Right - Dp(78), card.Top, Dp(68), card.Height);
+                        Color color = Theme.OnPrimaryContainer;
+                        if (entry.Submit != null)
+                        {
+                            area.Height = Dp(26);
+                            area.Y = card.Top + card.Height / 2 - area.Height;
+                            var face = Rectangle.Inflate(area, -Dp(3), -Dp(1));
+                            using (var path = Theme.RoundedF(face, Dp(8)))
+                            using (var fill = new SolidBrush(Theme.Blend(Theme.Blue, Theme.Outgoing, .12F)))
+                                graphics.FillPath(fill, path);
+                            DrawPreparationAction(graphics, area, entry.ActionText, color, entry.Submit);
+                            area.Y = area.Bottom;
+                            color = Theme.DangerInk;
+                        }
+                        DrawPreparationAction(graphics, area, entry.CancelText ?? "取消发送", color, entry.Cancel);
                     }
                     TextFormatFlags flags = Tight | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter;
                     int textTop = card.Top + (card.Height - Font.Height - Theme.Small.Height - Dp(4)) / 2;
@@ -185,6 +191,13 @@ namespace FeiqLight
                 }
                 card.Offset(0, card.Height + Dp(8));
             }
+        }
+
+        private void DrawPreparationAction(Graphics graphics, Rectangle area, string text, Color color, Action action)
+        {
+            TextRenderer.DrawText(graphics, text, Theme.Small, area, color,
+                Tight | TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
+            preparationCancelHits.Add(Tuple.Create(area, action));
         }
 
         private int FirstVisible(int top)

@@ -29,7 +29,11 @@ namespace FeiqLight
         private readonly List<Rectangle> bounds = new List<Rectangle>();
         private readonly List<MessageLayout> textLayouts=new List<MessageLayout>();
         private readonly List<Item> items=new List<Item>();
-        internal sealed class Preparation { internal string Name, Title, Status, ActionText; internal Action Cancel; }
+        internal sealed class Preparation
+        {
+            internal string Name, Title, Status, ActionText, CancelText;
+            internal Action Submit, Cancel;
+        }
         private readonly List<Tuple<Rectangle,Action>> preparationCancelHits = new List<Tuple<Rectangle,Action>>();
         private readonly List<Tuple<Rectangle,ChatRecord>> replyHits=new List<Tuple<Rectangle,ChatRecord>>();
         public event Action<ChatRecord> QuoteRequested;
@@ -43,6 +47,7 @@ namespace FeiqLight
             bool bottom = reveal || AtBottom(Dp(55));
             var anchor = bottom ? null : TopAnchor();
             preparations = next;
+            preparationCancelHits.Clear();
             string description = next.Length == 0 ? null : next[0].Title + " · " + next[0].Status;
             if (next.Length > 1) description += "；另有 " + (next.Length - 1) + " 批，" + next[next.Length - 1].Title + " · " + next[next.Length - 1].Status;
             AccessibleDescription = description;
@@ -592,10 +597,16 @@ namespace FeiqLight
             var reply=replyHits.FirstOrDefault(item=>item.Item1.Contains(e.Location));
             if(reply!=null&&e.Button==MouseButtons.Left&&ReplyLocationRequested!=null){ReplyLocationRequested(reply.Item2);return;}
             pressedAction=null;pressedAvatar=false;dragFilePath=null;fileDragStarted=false;textSelecting=false;textSelectionPending=false;textPressIndex=-1;textPressOffset=-1;
-            var preparationCancel = preparations.Length == 0 ? null : preparationCancelHits.FirstOrDefault(entry => entry.Item1.Contains(e.Location));
-            if (preparationCancel != null && e.Button == MouseButtons.Left)
+            var preparationAction = preparationCancelHits.FirstOrDefault(entry => entry.Item1.Contains(e.Location));
+            if (preparationAction != null && e.Button == MouseButtons.Left)
             {
-                ClearTextSelection();dragStart=e.Location;pressedAction=preparationCancel.Item2;Capture=true;return;
+                // 继续或重发后原位可能变为取消按钮，双击的第二下不能操作新状态。
+                if (e.Clicks > 1) return;
+                ClearTextSelection();
+                dragStart = e.Location;
+                pressedAction = preparationAction.Item2;
+                Capture = true;
+                return;
             }
             if (JumpVisible && JumpBounds().Contains(e.Location)) { ClearTextSelection(); if (e.Button == MouseButtons.Left) ScrollToLatest(); return; }
             var avatar = avatarHits.FirstOrDefault(item => item.Item1.Contains(e.Location));
@@ -691,6 +702,7 @@ namespace FeiqLight
         protected override void OnMouseDoubleClick(MouseEventArgs e)
         {
             base.OnMouseDoubleClick(e);
+            if (preparationCancelHits.Any(hit => hit.Item1.Contains(e.Location))) return;
             if (!multiSelectMode && e.Button == MouseButtons.Left && !InScrollbar(e.Location) && !(JumpVisible && JumpBounds().Contains(e.Location)) && !avatarHits.Any(h => h.Item1.Contains(e.Location)) && !mediaHits.Any(h => h.Item1.Contains(e.Location)) && !fileHits.Any(h => h.Item1.Contains(e.Location))) { ClearTextSelection(); ShowFullText(); }
         }
         protected override void OnMouseMove(MouseEventArgs e) {

@@ -1,8 +1,15 @@
 package org.feiqlight.android;
 
+import android.content.res.ColorStateList;
 import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.Shader;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.view.View;
 
 final class IconButton extends View {
@@ -28,6 +35,36 @@ final class IconButton extends View {
         p.setColor(color);
         invalidate();
     }
+
+    void updateThemeMode(boolean selected) {
+        setSelected(selected);
+        boolean dark = host.isDarkTheme();
+        p.setColor(host.INK);
+        if (kind.equals("sun")) {
+            p.setColor(host.MUTED);
+            p.setShader(dark ? null : new LinearGradient(12, 0, 12, 24,
+                    0xffffd966, 0xffff973b, Shader.TileMode.CLAMP));
+        } else if (kind.equals("moon")) {
+            p.setShader(new LinearGradient(7, 1, 16, 23, dark ? 0xffe1ffff : 0xff737cbd,
+                    dark ? 0xff9486ff : 0xff22284f, Shader.TileMode.CLAMP));
+        }
+        GradientDrawable face = host.shape(Color.TRANSPARENT, 17);
+        if (selected) {
+            face.setColors(dark ? new int[]{0xff465da9, 0xff293461} : new int[]{0xffe7f4ff, 0xffd5e9fc});
+            face.setGradientType(GradientDrawable.RADIAL_GRADIENT);
+            face.setGradientRadius(host.dp(20));
+            face.setStroke(host.dp(1), dark ? 0xff5264b8 : 0xff98bfe6);
+        } else {
+            int hover = dark ? MainActivity.blendColor(host.INK, host.PALE, .1f) : host.SURFACE;
+            face.setColor(new ColorStateList(new int[][]{
+                    {android.R.attr.state_hovered}, {android.R.attr.state_focused}, {}
+            }, new int[]{hover, hover, Color.TRANSPARENT}));
+        }
+        ColorStateList ripple = ColorStateList.valueOf(dark ? 0x24ffffff : 0x1c2968ac);
+        setBackground(new InsetDrawable(new RippleDrawable(ripple, face, host.shape(Color.WHITE, 17)),
+                host.dp(4), host.dp(7), host.dp(4), host.dp(7)));
+    }
+
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
         canvas.save();
@@ -35,21 +72,29 @@ final class IconButton extends View {
         canvas.scale(host.dp(24)/24f,host.dp(24)/24f);
         path.reset();
         if (kind.equals("theme-auto")) {
-            canvas.drawCircle(12, 12, 8.5f, p);
+            p.setStrokeWidth(2);
+            canvas.drawCircle(12, 12, 9.5f, p);
             p.setStyle(Paint.Style.FILL);
-            canvas.drawArc(3.5f, 3.5f, 20.5f, 20.5f, -90, 180, true, p);
+            canvas.drawArc(2.5f, 2.5f, 21.5f, 21.5f, -90, 180, true, p);
             p.setStyle(Paint.Style.STROKE);
         } else if (kind.equals("sun")) {
-            canvas.drawCircle(12, 12, 4, p);
+            p.setStyle(Paint.Style.FILL);
+            canvas.drawCircle(12, 12, 5.5f, p);
+            p.setStyle(Paint.Style.STROKE);
             for (int i = 0; i < 8; i++) {
-                canvas.drawLine(12, 2.5f, 12, 5.1f, p);
-                canvas.rotate(45, 12, 12);
+                double angle = i * Math.PI / 4;
+                float x = (float) Math.cos(angle);
+                float y = (float) Math.sin(angle);
+                canvas.drawLine(12 + x * 8, 12 + y * 8, 12 + x * 10.5f, 12 + y * 10.5f, p);
             }
         } else if (kind.equals("moon")) {
-            path.moveTo(10, 3);
-            path.cubicTo(3, 5, 2, 14, 7, 18);
-            path.cubicTo(12, 23, 20, 19, 21, 13);
-            path.cubicTo(14, 16, 8, 10, 10, 3);
+            p.setStyle(Paint.Style.FILL);
+            path.moveTo(9.3f, 2);
+            path.cubicTo(-1.3f, 5, 0, 20.7f, 11, 22);
+            path.cubicTo(16.4f, 22.5f, 20.8f, 19, 22.1f, 15);
+            path.cubicTo(22.5f, 14, 22, 13.5f, 21, 14);
+            path.cubicTo(13.5f, 16.5f, 7, 10, 10, 3.2f);
+            path.cubicTo(10.4f, 2.2f, 10.1f, 1.8f, 9.3f, 2);
             path.close();
             canvas.drawPath(path, p);
         } else if(kind.equals("menu")) { for(int y=6;y<=18;y+=6) canvas.drawLine(3,y,21,y,p); }

@@ -12,6 +12,7 @@ import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -187,8 +188,13 @@ final class NavigationMenusUi {
             close.setColor(a.MUTED);
             a.themeScrollbar((ScrollView) options.getParent());
             title.setTextColor(a.INK);
-            group.setBackground(a.shape(a.PALE, 24));
-            int separator = MainActivity.blendColor(a.MUTED, a.PALE, .35f);
+            GradientDrawable track = a.shape(a.PALE, 21);
+            int border = MainActivity.blendColor(a.MUTED, a.PALE, a.isDarkTheme() ? .32f : .19f);
+            track.setStroke(a.dp(1), border);
+            // 胶囊留出上下空隙，三个按钮仍各有 48dp 的触控范围。
+            group.setBackground(new InsetDrawable(track, 0, a.dp(3), 0, a.dp(3)));
+            group.setPadding(0, 0, 0, 0);
+            int separator = MainActivity.blendColor(a.MUTED, a.PALE, .3f);
             group.getChildAt(1).setBackgroundColor(separator);
             group.getChildAt(3).setBackgroundColor(separator);
             title.setCompoundDrawablesWithIntrinsicBounds(new MenuIcon(a, "主题模式", a.MUTED), null, null, null);
@@ -196,13 +202,7 @@ final class NavigationMenusUi {
                     : a.isDarkTheme() ? ThemeMode.NIGHT : ThemeMode.DAY;
             for (ThemeMode mode : ThemeMode.values()) {
                 IconButton button = row.findViewWithTag(mode);
-                boolean active = mode == selected;
-                button.setSelected(active);
-                button.setColor(active ? MainActivity.blendColor(a.BLUE, a.INK, .7f) : a.MUTED);
-                GradientDrawable face = a.shape(active
-                        ? MainActivity.blendColor(a.BLUE, a.PALE, a.isDarkTheme() ? .28f : .17f) : Color.TRANSPARENT, 22);
-                button.setBackground(new android.graphics.drawable.InsetDrawable(new RippleDrawable(
-                        ColorStateList.valueOf(a.accentSoftColor()), face, a.shape(Color.WHITE, 22)), a.dp(4)));
+                button.updateThemeMode(mode == selected);
             }
             for (int index = 0; index < options.getChildCount(); index++) {
                 View child = options.getChildAt(index);

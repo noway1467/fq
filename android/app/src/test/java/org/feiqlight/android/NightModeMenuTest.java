@@ -140,6 +140,11 @@ public final class NightModeMenuTest {
                 assertFalse(reopened.get().isDarkTheme());
                 assertTrue(mode(menu, "日间").isSelected());
                 assertFalse(prefs.getBoolean("dark_mode", true));
+                View automatic = mode(menu, "自动（跟随系统）");
+                automatic.setHovered(true);
+                snapshot(menu, "night-menu-day-hover", 786, 1704);
+                assertTrue(mode(menu, "日间").isSelected());
+                automatic.setHovered(false);
                 mode(menu, "自动（跟随系统）").performClick();
                 assertTrue(prefs.getBoolean("follow_system_theme", false));
                 assertTrue(mode(menu, "自动（跟随系统）").isSelected());
