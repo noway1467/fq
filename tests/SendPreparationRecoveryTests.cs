@@ -729,8 +729,12 @@ internal static partial class SendPreparationRecoveryTests
             catch (Exception error) { failed++; Console.WriteLine("FAIL " + name + ": " + error); }
         };
         Application.EnableVisualStyles();
+        // 正式程序的消息循环贯穿窗口生命周期，不能在逐个夹具关闭后释放共享的 UI 上下文。
+        WindowsFormsSynchronizationContext.AutoInstall = false;
+        SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
         run("接收历史保存失败不确认、解除占用后原号只保存一次", () => IncomingCommit(args[0]));
         run("发送记录失败不投递，恢复后只提交一次", () => OutgoingCommit(args[0]));
+        run("普通文本发送回调保留重新编辑的同文草稿，未编辑时正常清理", () => EditedTextDraft(args[0]));
         run("继续剩余文件保留目录和初始清单", () => ContinueBatch(args[0]));
         run("部分提交后取消剩余保留首批邀请", () => CancelRemainingBatch(args[0]));
         run("重启后丢弃附件草稿遇到占用可重试", () => DiscardRestoredDraft(args[0]));

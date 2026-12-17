@@ -116,6 +116,57 @@ internal static partial class SendPreparationRecoveryTests
         }
     }
 
+    private static void EditedTextDraft(string root)
+    {
+        foreach (string edit in new[] { "unchanged", "appearance", "different", "same" })
+        {
+            using (var f = new Fixture(Path.Combine(root, "text-draft-" + edit)))
+            using (var entered = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            {
+                f.Local.Settings.AutoRetryTransfers = false;
+                f.Online();
+                const string original = "明天再发一次 中文 English";
+                string expected = original;
+                if (edit == "unchanged" || edit == "appearance") expected = "";
+                else if (edit == "different") expected = "后来编辑的新草稿";
+                var editor = (System.Windows.Forms.TextBoxBase)Field(f.Chat, "editor");
+                var button = (System.Windows.Forms.Button)Field(f.Chat, "sendButton");
+                Action<ChatRecord> commit = f.Local.CommitOutgoing;
+                f.Local.CommitOutgoing = record =>
+                {
+                    entered.Set();
+                    Check(release.Wait(8000), "发送提交没有解除阻塞");
+                    commit(record);
+                };
+                editor.Text = original;
+                f.Chat.SaveDraft();
+                button.PerformClick();
+                try
+                {
+                    Check(entered.Wait(8000), "未进入真实文本发送提交点");
+                    if (edit == "appearance")
+                    {
+                        f.Local.Settings.ChatFontSize = 15;
+                        f.Chat.ApplyAppearance();
+                    }
+                    else if (edit != "unchanged")
+                    {
+                        editor.Text = "中途编辑";
+                        editor.Text = expected;
+                        f.Chat.SaveDraft();
+                    }
+                }
+                finally { release.Set(); }
+                Pump(() => !(bool)Field(f.Chat, "textSending") && f.Inbox.Count == 1, "文本发送未结束");
+                Check(editor.Text == expected && new LocalStore(f.Store.Root).LoadDraft(f.Target.Id) == expected,
+                    "旧发送清空新草稿，或未编辑的发送正文未清理：" + edit);
+                Check(f.Inbox.Single().Record.DisplayText() == original &&
+                    f.Store.History(f.Target.Id, 10).Count == 1, "草稿改动影响了已提交的正文或产生重复消息");
+            }
+        }
+    }
+
     private static void OutgoingCommit(string root)
     {
         using (var f = new Fixture(Path.Combine(root, "outgoing-commit")))

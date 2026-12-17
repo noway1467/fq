@@ -55,6 +55,7 @@ namespace FeiqLight
             var target = new Peer { ConversationId = peer.Id, DeviceId = peer.DeviceId, Fingerprint = peer.Fingerprint,
                 Login = peer.Login, Nickname = peer.DisplayName, Endpoint = peer.Endpoint };
             ChatRecord reply = fromEditor ? replyTarget : null;
+            long revision = editorRevision;
             if (fromEditor)
             {
                 textSending = true;
@@ -77,7 +78,9 @@ namespace FeiqLight
                 if (IsDisposed) return;
                 Append(record);
                 history.ScrollToLatest();
-                if (fromEditor && editor.Text == text && replyTarget == reply && !editor.IsComposing)
+                // 改动后恢复同文也是新草稿，旧发送只能清理自己提交时的编辑版本。
+                if (fromEditor && editorRevision == revision && editor.Text == text &&
+                    replyTarget == reply && !editor.IsComposing)
                 {
                     editor.Clear();
                     SetReply(null);

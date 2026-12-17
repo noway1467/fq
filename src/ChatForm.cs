@@ -22,6 +22,7 @@ namespace FeiqLight
         private bool showingArchive;
         private int locationVersion;
         private readonly ChatEditor editor = new ChatEditor();
+        private long editorRevision;
         private readonly ListBox files = new ListBox();
         private readonly Dictionary<string,ReceivedFile> receivedFiles = new Dictionary<string,ReceivedFile>();
         private readonly Dictionary<long,ChatRecord> queuedChanges = new Dictionary<long,ChatRecord>();
@@ -206,7 +207,22 @@ namespace FeiqLight
             draftTimer.Tick += delegate { draftTimer.Stop(); SaveDraft(); };
             editor.HandleCreated += delegate { ResizeComposer(); };
             editor.ContentsResized += delegate { ResizeComposer(); };
-            editor.TextChanged += delegate { draftTimer.Stop(); if (editor.IsComposing) return; draftTimer.Start(); ResizeComposer(); UpdateQueued(); };
+            string lastEditorText = editor.Text;
+            editor.TextChanged += delegate
+            {
+                // RichEdit 换色或改字号也会触发事件，只有正文变化才属于新草稿。
+                string currentText = editor.Text;
+                if (currentText != lastEditorText)
+                {
+                    lastEditorText = currentText;
+                    editorRevision++;
+                }
+                draftTimer.Stop();
+                if (editor.IsComposing) return;
+                draftTimer.Start();
+                ResizeComposer();
+                UpdateQueued();
+            };
             editor.CompositionEnded += delegate { draftTimer.Stop(); draftTimer.Start(); ResizeComposer(); UpdateQueued(); };
             editor.Resize += delegate { ResizeComposer(); };
             attachButton = Theme.IconButton("paperclip", "发送文件", SelectFiles, false); attachButton.Anchor = AnchorStyles.Left; attachButton.Margin = Padding.Empty; compose.Controls.Add(attachButton, 1, 0);
