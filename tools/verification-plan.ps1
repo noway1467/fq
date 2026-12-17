@@ -78,7 +78,12 @@ function Get-VerificationPlan([string[]]$Files) {
         @{ Pattern = '^(src/RemoteDesktop|tests/ToolsTests\.Desktop)\.cs$'; DesktopInput = $true; Browser = @('interaction') },
         @{ Pattern = '^src/LanService\.cs$'; WindowsSend = @('工具回连额度'); Interop = $true },
         @{ Pattern = '^src/LanService(\.Transport)?\.cs$'; WindowsConnection = @('退出') },
-        @{ Pattern = '^src/History(Backup|StorageDialog)\.cs$'; WindowsReview = @('历史缺失时间') },
+        @{ Pattern = '^src/History(Backup|StorageDialog)\.cs$'; WindowsReview = @('历史缺失时间', '旧附件备份') },
+        @{ Pattern = '^src/(ChatRecord|LocalStore\.History|GlobalHistorySearch)\.cs$'
+            WindowsReview = @('旧附件检索', '旧附件备份'); WindowsRecheck = @('旧格式历史媒体') },
+        @{ Pattern = '^(assets/tools/guest\.js|tests/guest-queue\.cjs)$'; GuestQueue = $true },
+        @{ Pattern = '^(assets/tools/guest\.(js|css|html)|tests/guest-folder-browser\.cjs)$'
+            GuestBrowser = $true; WindowsTransfer = @('guest-text') },
         @{ Pattern = '^src/SettingsDialog(\.Controls)?\.cs$'; WindowsSend = @('自动重试开关') },
         @{ Pattern = '^src/BubbleHistory\.Layout\.cs$'; WindowsRecheck = @('草稿') },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/MenuIcon\.java$'
@@ -211,6 +216,7 @@ function Get-VerificationPlan([string[]]$Files) {
         WindowsReview = @(); WindowsRecheck = @(); WindowsSend = @(); WindowsConnection = @(); WindowsPerformance = @()
         AndroidTests = @(); Browser = @()
         Interop = $false; WindowsShare = $false; WindowsTools = @(); DesktopInput = $false
+        GuestQueue = $false; GuestBrowser = $false
         PlanCheck = $false; ProtocolVectors = $false; WindowsTransfer = @(); Unmapped = @(); Documentation = @(); Reasons = @()
     }
     $listKeys = @('WindowsReview', 'WindowsRecheck', 'WindowsSend', 'WindowsConnection', 'WindowsPerformance',
@@ -236,6 +242,8 @@ function Get-VerificationPlan([string[]]$Files) {
             if ($rule.DesktopInput) { $plan.DesktopInput = $true }
             if ($rule.PlanCheck) { $plan.PlanCheck = $true }
             if ($rule.ProtocolVectors) { $plan.ProtocolVectors = $true }
+            if ($rule.GuestQueue) { $plan.GuestQueue = $true }
+            if ($rule.GuestBrowser) { $plan.GuestBrowser = $true }
             $plan.Reasons += [pscustomobject]@{ file = $file; rule = $rule.Pattern }
         }
         if (!$matched) { $plan.Unmapped += $file }

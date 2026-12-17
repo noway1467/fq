@@ -65,6 +65,22 @@ function Invoke-Script($name,$file,[string[]]$options,$blocked){
     Invoke-Check $name $pwsh (@('-NoProfile','-File',"$root/$file")+$options) $blocked
 }
 
+function Invoke-GuestBrowser([string]$server) {
+    $env:FQ_GUEST_TEST_EXE = $server
+    $env:FQ_BROWSER_TEMP = "$work/browser"
+    $env:FQ_VALIDATION_DIR = "$report/browser"
+    $browserReason = $null
+    if (!(Test-Path -LiteralPath $server)) { $browserReason = '缺少本轮访客测试入口' }
+    elseif (!(Get-Command node -ErrorAction SilentlyContinue)) { $browserReason = '缺少 Node.js' }
+    else {
+        $browserPath = & node -p "process.env.EDGE_PATH || require('playwright').chromium.executablePath()" 2>$null
+        if ($LASTEXITCODE -ne 0 -or !$browserPath -or !(Test-Path -LiteralPath $browserPath)) {
+            $browserReason = '缺少已有 Playwright 或 Chromium/Edge；未下载浏览器'
+        }
+    }
+    Invoke-Check 'guest-browser' 'node' @("$root/tests/guest-folder-browser.cjs") $browserReason
+}
+
 function Invoke-SelectedRegressions($selection) {
     if ($selection.ProtocolVectors) {
         Invoke-Script 'protocol-vectors' 'tests/protocol-guest.ps1' @(
@@ -83,12 +99,15 @@ function Invoke-SelectedRegressions($selection) {
         @('WindowsConnection', 'connection-status', 'TestFilter'),
         @('WindowsPerformance', 'performance-experience', 'TestFilter')
     )) {
-        $filters = @($selection.($entry[0]))
+        $filters = @($selection.($entry[0]) | Where-Object { $_ })
         if (!$filters.Count) { continue }
         $name = $entry[1]
         $options = @('-TemporaryDirectory', "$work/$name")
         if ($name -ne 'review128') { $options += @('-OutputDirectory', "$report/$name") }
-        if ($filters -notcontains '*') { $options += @('-' + $entry[2], ($filters -join '|')) }
+        if ($filters -notcontains '*') {
+            $options += '-' + $entry[2]
+            $options += $filters -join '|'
+        }
         Invoke-Script $name "tests/$name.ps1" $options ($noCompiler ?? $noDesktop)
     }
     $toolsFilters = @($selection.WindowsTools | Where-Object { $_ })
@@ -107,6 +126,13 @@ function Invoke-SelectedRegressions($selection) {
             '-TestFilter', ($selection.AndroidTests -join '|'),
             '-TemporaryDirectory', "$work/a", '-OutputDirectory', "$report/android-targeted"
         ) $noJava
+    }
+    if ($selection.GuestQueue) {
+        $missingNode = if (!(Get-Command node -ErrorAction SilentlyContinue)) { '缺少 Node.js' }
+        Invoke-Check 'guest-queue' 'node' @("$root/tests/guest-queue.cjs") $missingNode
+    }
+    if ($selection.GuestBrowser) {
+        Invoke-GuestBrowser "$work/t/TransferFeatureTests.exe"
     }
     if ($selection.Browser.Count) {
         $browserReason = $null
@@ -183,15 +209,7 @@ try {
             Get-FileHash -LiteralPath $exe,$apk[0].FullName | ForEach-Object {"$($_.Hash)  $([IO.Path]::GetFileName($_.Path))"} | Set-Content -LiteralPath $manifest -Encoding utf8NoBOM
             Add-Result 'candidate-digests' 'PASS' '仅核对候选包，不发布' $manifest
         }
-        $env:FQ_GUEST_TEST_EXE="$work/transfer-features/TransferFeatureTests.exe";$env:FQ_BROWSER_TEMP="$work/browser";$env:FQ_VALIDATION_DIR="$report/browser"
-        $browserReason=$null
-        if(!(Test-Path -LiteralPath $env:FQ_GUEST_TEST_EXE)){$browserReason='缺少本轮访客测试入口'}
-        elseif(!(Get-Command node -ErrorAction SilentlyContinue)){$browserReason='缺少 Node.js'}
-        else{
-            $browserPath=& node -p "process.env.EDGE_PATH || require('playwright').chromium.executablePath()" 2>$null
-            if($LASTEXITCODE -ne 0 -or !$browserPath -or !(Test-Path -LiteralPath $browserPath)){$browserReason='缺少已有 Playwright 或 Chromium/Edge；未下载浏览器'}
-        }
-        Invoke-Check 'guest-browser' 'node' @("$root/tests/guest-folder-browser.cjs") $browserReason
+        Invoke-GuestBrowser "$work/transfer-features/TransferFeatureTests.exe"
     }
     }
 } catch {

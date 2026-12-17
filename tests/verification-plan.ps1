@@ -40,6 +40,9 @@ Case '拒收持久化及重启补发登记双端定向入口' {
 Case '共用终端和页面只选一次浏览器回归' {
     $plan = Get-VerificationPlan @('assets/tools/terminal.js', 'assets/tools/app.js', 'assets/tools/remote-input.js')
     Check ($plan.Browser.Count -eq 3 -and !$plan.WindowsSend.Count -and !$plan.AndroidTests.Count) '网页选择不准确'
+    $guest = Get-VerificationPlan @('assets/tools/guest.css', 'assets/tools/guest.js', 'tests/guest-folder-browser.cjs')
+    Check ($guest.GuestQueue -and $guest.GuestBrowser -and !$guest.Unmapped.Count -and
+        ($guest.WindowsTransfer -join ',') -eq 'guest-text') '访客页面缺少队列或真实浏览器服务入口'
 }
 Case '连接状态与退出回归有登记入口，同一套筛选只执行一次' {
     $plan = Get-VerificationPlan @('src/LanService.cs', 'src/LanService.Transport.cs')
