@@ -52,7 +52,9 @@ function archiveEntries(file){
     if(process.env.FQ_GUEST_CSS_SOURCE==='1')await page.route('**/guest.css',route=>route.fulfill({contentType:'text/css',body:fs.readFileSync(path.join(root,'assets/tools/guest.css'),'utf8')}));
     await page.goto(url);await page.locator('#choose-folder').waitFor({state:'visible'});
     const status=await page.request.get(new URL('/api/guest',url).href,{headers:{'X-FQ-Guest':new URL(url).hash.slice(1)}});
-    const shared=await status.json();check('archive capability advertises ZIP32 limits',shared.archive.enabled&&shared.archive.maxEntries===1000&&shared.archive.maxBytes===4294967294);
+    const shared = await status.json();
+    check('访客归档公布 5000 件和 1 TiB 上限',
+      shared.archive.enabled && shared.archive.maxEntries === 5000 && shared.archive.maxBytes === 1024 ** 4);
     const expected=new Map(shared.files.map(file=>[file.relativePath||file.name,fs.readFileSync(file.relativePath?path.join(data,'browser-source',file.relativePath):path.join(data,file.name))]));
     fs.writeFileSync(path.join(data,'browser-source','分享资料 中文 English','会话后新增.txt'),'must stay private');
     async function download(selector,name){
@@ -116,7 +118,16 @@ function archiveEntries(file){
     })));
     check('dark theme switches all control surfaces in one frame',firstDarkFrame.every(item=>item.background===(item.id==='choose-folder'?'rgb(29, 53, 80)':'rgb(28, 40, 54)')));
     const contrast=async selector=>page.locator(selector).first().evaluate(node=>{
-      const parse=value=>value.match(/[\d.]+/g).map(Number);
+      // 浏览器对 color-mix 返回 0–1 的 color(srgb …)，按实际渲染的 sRGB 字节计算对比度。
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = 1;
+      const context = canvas.getContext('2d', {willReadFrequently: true});
+      const parse = value => {
+        context.clearRect(0, 0, 1, 1);
+        context.fillStyle = value;
+        context.fillRect(0, 0, 1, 1);
+        return Array.from(context.getImageData(0, 0, 1, 1).data);
+      };
       const effectiveBg=el=>{
         for(let cur=el;cur;cur=cur.parentElement){
           const c=parse(getComputedStyle(cur).backgroundColor);

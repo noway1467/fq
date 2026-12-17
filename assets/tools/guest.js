@@ -10,6 +10,7 @@
   let downloadFiles = [], downloadDirectories = [], archiveEnabled = false;
   const collapsedDirectories = new Set();
   let textEnabled = false, textSending = false, textAfter = 0, textSentBytes = 0;
+  let draftRevision = 0;
   const receivedTexts = [], sentTexts = [];
   let textPollTimer = 0, sessionTimer = 0;
   let textPollAfter = 0, textPollFailures = 0;
@@ -253,11 +254,16 @@
     }
     finally { textControllers.delete(controller); }
   }
-  $('text-draft').oninput = () => {
+  function updateDraftSize() {
     $('text-size').textContent = new TextEncoder().encode($('text-draft').value).length + ' / 4096 UTF-8 字节';
+  }
+  $('text-draft').oninput = () => {
+    draftRevision++;
+    updateDraftSize();
   };
   $('text-send').onclick = async () => {
     if (!textEnabled || ended || textSending) return;
+    const submittedRevision = draftRevision;
     const text = $('text-draft').value, bytes = new TextEncoder().encode(text).length;
     if (!text.length || /^\0+$/.test(text)) { textStatus('请输入非空的纯文本'); return; }
     if (bytes > 4096) { textStatus('单条文本最多 4096 UTF-8 字节'); return; }
@@ -268,8 +274,9 @@
       await api('/api/text', 'POST', { text }, controller.signal);
       if (ended) return;
       sentTexts.push(text); textSentBytes += bytes; appendText(text, true);
-      if ($('text-draft').value === text) $('text-draft').value = '';
-      $('text-draft').oninput(); textStatus('文本已投递给对方', true);
+      if (draftRevision === submittedRevision && $('text-draft').value === text) $('text-draft').value = '';
+      updateDraftSize();
+      textStatus('文本已投递给对方', true);
     } catch (error) {
       if (!ended && (!error.status || error.status >= 500)) textStatus('文本投递结果未确认，请先向对方确认是否收到；草稿已保留');
       else textStatus(error.message);
@@ -323,6 +330,25 @@
     }
     updateUploadSummary(); pump();
   }
+  async function uploadStatus(task, expected, signal) {
+    // 保存可能已开始，取消请求或完成响应丢失后都要等服务端确认结果。
+    while (!ended && task.state === expected) {
+      const status = await api('/api/upload-status?id=' + task.id, 'GET', undefined, signal);
+      if (ended || task.state !== expected) return;
+      if (status.complete || !status.saving) return status;
+      task.view.meta.textContent = '对方正在保存文件…';
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+  }
+  function markSaved(task, result) {
+    task.state = 'done';
+    task.offset = task.file.size;
+    task.bar.value = task.file.size || 1;
+    task.bar.classList.add('done');
+    task.view.meta.className = 'meta done';
+    task.view.meta.textContent = size(task.file.size) + ' · 对方已保存' + (result.warning ? ' · ' + result.warning : '');
+    task.cancel.hidden = task.retry.hidden = true;
+  }
   async function cancelTask(task) {
     if(ended||task.state==='done'||task.state==='canceled'||task.state==='canceling')return;
     task.state='canceling';task.cancel.hidden=task.retry.hidden=true;task.view.meta.className='meta';task.view.meta.textContent='正在取消…';
@@ -338,11 +364,27 @@
     } catch(error) {
       if(error.status===410){task.state='canceled';task.view.meta.textContent='已取消';}
       else {
-        if(error.status===409&&task.id)try{
-          const saved=await api('/api/upload-status?id='+task.id);
-          if(saved.complete){task.state='done';task.offset=saved.offset;task.bar.value=task.file.size||1;task.view.meta.className='meta done';task.view.meta.textContent=size(task.file.size)+' · 对方已保存，无法取消';return;}
-        }catch(_) { /* 保留取消未确认状态，用户可以重试。 */ }
-        task.state='cancel-failed';task.view.meta.textContent='取消未确认 · '+error.message;task.retry.textContent='重试取消';task.retry.hidden=ended;
+        if (error.status === 409 && task.id) {
+          try {
+            const status = await uploadStatus(task, 'canceling');
+            if (!status) return;
+            if (status.complete) return markSaved(task, status);
+            if (status.offset === task.file.size) {
+              task.state = 'failed';
+              task.view.meta.textContent = '文件已上传，保存未完成';
+              task.retry.textContent = '继续保存';
+              task.retry.hidden = false;
+              return;
+            }
+          } catch (failure) {
+            error = failure;
+          }
+        }
+        if (ended) return;
+        task.state = 'cancel-failed';
+        task.view.meta.textContent = '取消未确认 · ' + error.message;
+        task.retry.textContent = '重试取消';
+        task.retry.hidden = false;
       }
     } finally { updateUploadSummary(); }
   }
@@ -353,7 +395,11 @@
     try {
       if (!task.id) {task.started=true;task.view.meta.textContent='正在准备上传…';task.preparing=api('/api/prepare', 'POST', { name: task.file.name, size: task.file.size, requestId:task.requestId, relativePath:task.relativePath }, task.controller.signal).then(ready=>{task.id=ready.id;});await task.preparing;}
       if(task.state!=='sending')return;
-      const status = await api('/api/upload-status?id=' + task.id, 'GET', undefined, task.controller.signal);if(task.state!=='sending')return;task.offset = status.offset; initial = task.offset;
+      const status = await uploadStatus(task, 'sending', task.controller.signal);
+      if (!status) return;
+      if (status.complete) return markSaved(task, status);
+      task.offset = status.offset;
+      initial = task.offset;
       task.bar.value=task.offset;updateUploadSummary();
       while (task.offset < task.file.size) {
         if (task.state !== 'sending') return;
@@ -372,18 +418,12 @@
         saved = await api('/api/finish?id=' + task.id, 'POST', undefined, task.controller.signal, timeout);
       } catch (failure) {
         if (task.controller.signal.aborted || ended) throw failure;
-        let state = await api('/api/upload-status?id=' + task.id, 'GET', undefined, task.controller.signal);
-        while (state.saving && task.state === 'sending' && !ended) {
-          task.view.meta.textContent = '对方正在保存文件…';
-          await new Promise(resolve => setTimeout(resolve, 1000));
-          if (task.state !== 'sending' || ended) return;
-          state = await api('/api/upload-status?id=' + task.id, 'GET', undefined, task.controller.signal);
-        }
+        const state = await uploadStatus(task, 'sending', task.controller.signal);
+        if (!state) return;
         if (!state.complete) throw failure;
         saved = state;
       }
-      if(task.state!=='sending')return;
-      task.state = 'done'; task.bar.value = task.file.size || 1; task.bar.classList.add('done'); task.view.meta.className = 'meta done'; task.view.meta.textContent = size(task.file.size) + ' · 对方已保存' + (saved.warning?' · '+saved.warning:''); task.cancel.hidden = true;
+      if (!ended && task.state === 'sending') markSaved(task, saved);
     } catch (e) {
       if (task.state === 'sending') {
         if (!ended && e.code === 'taskCanceled') {

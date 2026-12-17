@@ -68,10 +68,22 @@ function browser(minutes = 60, legacy = false, options = {}) {
       return response({ id: String(prepared.length), offset: 0 });
     }
     if (url.startsWith('/api/upload-status')) {
+      if (options.cancelWhileSaving && canceled.length) {
+        const saving = ++savingStatus === 1;
+        return response({offset: 3, saving, complete: !saving, warning: saving ? '' : '已保留在应用内'});
+      }
       if(options.finishDropped&&finished>0)return response({offset:0,saving:++savingStatus<2,complete:savingStatus>=2});
       return response({ offset: 0, complete: false });
     }
-    if (url.startsWith('/api/cancel')) { canceled.push(url);if(failCancel){failCancel=false;throw new Error('断网');}return response({ ok: true }); }
+    if (url.startsWith('/api/cancel')) {
+      canceled.push(url);
+      if (options.cancelWhileSaving) return {ok: false, status: 409, json: async () => ({error: '正在保存'})};
+      if (failCancel) {
+        failCancel = false;
+        throw new Error('断网');
+      }
+      return response({ ok: true });
+    }
     if (url.startsWith('/api/finish')) {
       if(options.finishDropped){finished++;throw Object.assign(new Error('finish response lost'),{name:'AbortError'});}
       if(options.delayFinish)return new Promise((resolve,reject)=>{
@@ -128,6 +140,23 @@ async function run(name, test) {
 }
 
 (async () => {
+  const editing = browser(60, false, {text: true, delayTextPost: true});
+  try {
+    await tick();
+    const draft = editing.element('text-draft');
+    draft.value = '同文 English';
+    draft.oninput();
+    const sending = editing.element('text-send').onclick();
+    draft.value = '后来编辑';
+    draft.oninput();
+    draft.value = '同文 English';
+    draft.oninput();
+    editing.resolveTextPost();
+    await sending;
+    assert.equal(draft.value, '同文 English');
+    assert.equal(editing.textPosts.length, 1);
+    pass('访客文本投递期间重新编辑为相同正文时保留新草稿');
+  } finally { await editing.dispose(); }
   const restored = browser(60, false, {
     files: [{id:'one',name:'中文 English.txt',size:1}],
     archive: {enabled:true,maxEntries:5000,maxBytes:1024 ** 4}, text:true
@@ -149,6 +178,20 @@ async function run(name, test) {
     await tick();saving.add([file('slow-save.bin',0)]);await tick();assert.ok(saving.rows()[0].children[1].children[1].textContent.includes('正在保存'));
     await new Promise(resolve=>setTimeout(resolve,1100));await tick();assert.ok(saving.rows()[0].children[1].children[1].textContent.includes('对方已保存'));assert.equal(saving.finished,1);pass('完成响应丢失时等待保存状态，不重复导出或误报失败');
   }finally{await saving.dispose();}
+  const tooLate = browser(60, false, {confirmChunk: 3, delayFinish: true, cancelWhileSaving: true});
+  try {
+    await tick();
+    tooLate.add([file('已写完.bin', 3)]);
+    await tick();
+    const row = tooLate.rows()[0];
+    assert.equal(tooLate.finishResolvers.length, 1);
+    await tooLate.cancelRow(row);
+    assert.equal(tooLate.element('upload-saved').textContent, '已保存件数：1 / 1');
+    assert.match(row.children[1].children[1].textContent, /已保存.*已保留在应用内/);
+    assert.ok(row.children[2].children.every(button => button.hidden));
+    assert.equal(tooLate.finishResolvers.length, 1);
+    pass('保存期间取消遇到冲突时核实最终结果，保留实际保存位置提示');
+  } finally { await tooLate.dispose(); }
   await run('浏览器取消大文件后可重选，正在上传的字节仍计入100 GiB', async page => {
     page.add([file('first.bin', 60 * 1024 ** 3)]); await tick();
     page.add([file('blocked.bin', 60 * 1024 ** 3)]); await tick();

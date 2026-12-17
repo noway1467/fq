@@ -744,6 +744,7 @@ button.text-copy {
   background: transparent;
   color: var(--action-ink);
 }
+button.text-copy:hover { color: var(--action-hover); }
 .text-entry.peer button.text-copy:hover { background: color-mix(in srgb, var(--action-ink) 10%, var(--surface)); }
 .text-entry.me button.text-copy:hover { background: color-mix(in srgb, var(--action-ink) 12%, var(--tint)); }
 #text-status { margin-top: 6px; font-size: 12px; color: var(--danger); }
