@@ -29,6 +29,9 @@ final class GuestConfigurationUi {
     }
 
     void show(ChatService source, LinearLayout box, LinearLayout card) {
+        GuestSessions sessions = source.guestHost.sessions;
+        Button pendingBtn = GuestListUi.addPendingButton(a, box);
+
         List<Uri> selectedFiles = new ArrayList<>(a.guestFiles);
         TextView listPreview = a.text("正在读取文件名…", 12, a.MUTED);
         if (!selectedFiles.isEmpty()) {
@@ -189,9 +192,9 @@ final class GuestConfigurationUi {
             pickRow.setEnabled(false);
             for (int index = 0; index < pickRow.getChildCount(); index++)
                 pickRow.getChildAt(index).setEnabled(false);
-            source.startGuest(
+            source.guestHost.startGuestForResult(
                     new ArrayList<>(a.guestFiles), receive.isChecked(), allowText.isChecked(),
-                    success -> {
+                    created -> {
                         starting[0] = false;
                         if (a.isDestroyed() || a.isFinishing() || a.service != source || !d.isShowing()) return;
                         primary.setEnabled(true);
@@ -204,12 +207,29 @@ final class GuestConfigurationUi {
                         pickRow.setEnabled(true);
                         for (int index = 0; index < pickRow.getChildCount(); index++)
                             pickRow.getChildAt(index).setEnabled(true);
-                        if (success) {
+                        if (created != null && source.guestHost.sessions.contains(created)) {
                             d.dismiss();
-                            a.guestSharingUi.showGuest();
+                            a.guestSharingUi.showPanel(created);
                         }
                     });
         });
+        Runnable refreshPending = () -> {
+            if (!dialog.isShowing() || a.isDestroyed() || a.service != source) return;
+            GuestListUi.updatePendingButton(pendingBtn, sessions.suspended().size(), sessions.isRestoring());
+        };
+        pendingBtn.setOnClickListener(v -> {
+            if (a.service != source) return;
+            dialog.dismiss();
+            new GuestListUi(a, source).showSuspended();
+        });
+        sessions.observe(refreshPending);
+        box.addOnAttachStateChangeListener(new android.view.View.OnAttachStateChangeListener() {
+            @Override public void onViewAttachedToWindow(android.view.View view) { }
+            @Override public void onViewDetachedFromWindow(android.view.View view) {
+                sessions.unobserve(refreshPending);
+            }
+        });
+        refreshPending.run();
         if (!selectedFiles.isEmpty()) {
             a.readFile(() -> {
                 StringBuilder preview = new StringBuilder();

@@ -44,7 +44,17 @@ final class GuestLink {
             throw new IOException("分享记录格式无效");
     }
 
+    String title() {
+        if (files.length() == 0) return upload ? (text ? "接收文件与文本互传" : "接收文件") : "文本互传";
+        String first = files.optJSONObject(0) == null ? "" : files.optJSONObject(0).optString("name", "");
+        if (first.isEmpty()) first = "临时分享";
+        return files.length() == 1 ? first : first + " 等 " + files.length() + " 个文件";
+    }
+
+    static java.util.function.Function<Context, SharedPreferences> indexOverride;
+
     static SharedPreferences index(Context context) {
+        if (indexOverride != null) return indexOverride.apply(context);
         return context.getSharedPreferences("guest_links", Context.MODE_PRIVATE);
     }
 
@@ -92,20 +102,44 @@ final class GuestLink {
     }
 
     void revoke(Context context) throws IOException {
+        revokeById(context, id);
+    }
+
+    static void revokeById(Context context, String id) throws IOException {
         SharedPreferences store = index(context);
-        Set<String> previous = store.getStringSet(id, null);
-        if (previous == null) return;
-        if (!store.edit().remove(id).commit()) {
-            store.edit().putStringSet(id, previous).commit();
-            throw new IOException("分享未结束，请检查存储空间后重试");
+        boolean existed = store.contains(id);
+        Object raw = existed ? store.getAll().get(id) : null;
+        if (existed) {
+            if (!store.edit().remove(id).commit()) {
+                SharedPreferences.Editor rollback = store.edit();
+                if (raw instanceof Set<?>) {
+                    Set<String> backup = new HashSet<>();
+                    for (Object item : (Set<?>) raw) {
+                        if (item instanceof String) backup.add((String) item);
+                    }
+                    rollback.putStringSet(id, backup);
+                } else if (raw instanceof String) {
+                    rollback.putString(id, (String) raw);
+                }
+                rollback.commit();
+                throw new IOException("分享未结束，请检查存储空间后重试");
+            }
         }
-        discard(context);
+        discardById(context, id);
         DocumentGrants.get(context).releaseUnused();
     }
 
     void discard(Context context) {
-        try { Files.deleteIfExists(file(context, id).toPath()); }
-        catch (IOException error) { android.util.Log.w("FeiQ", "分享记录清理失败"); }
+        discardById(context, id);
+    }
+
+    static void discardById(Context context, String id) {
+        if (id == null || !id.matches("[a-f0-9-]{36}")) return;
+        try {
+            Files.deleteIfExists(file(context, id).toPath());
+        } catch (IOException error) {
+            android.util.Log.w("FeiQ", "分享记录清理失败");
+        }
     }
 
     GuestTransfer reopen(Context context, LanNetwork route, LanNode.Transfer task) throws IOException, JSONException {

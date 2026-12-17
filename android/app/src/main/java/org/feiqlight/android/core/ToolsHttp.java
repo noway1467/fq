@@ -119,14 +119,32 @@ public final class ToolsHttp implements AutoCloseable {
         this(port,loopback,handler,security,binding,16384);
     }
     public ToolsHttp(int port,boolean loopback,Handler handler,SecureIdentity security,LanNode.SocketBinding binding,int bodyLimit) throws IOException {
-        if(bodyLimit<0||bodyLimit>1048576)throw new IllegalArgumentException("请求体上限无效");this.bodyLimit=bodyLimit;
-        this.security=security;
-        this.binding=binding;
-        this.handler=handler;server=new ServerSocket();
-        try {server.bind(new InetSocketAddress(loopback?InetAddress.getByName("127.0.0.1"):InetAddress.getByName("0.0.0.0"),port),16);}
-        catch(IOException e){server.close();workers.shutdownNow();throw e;}
-        if(security!=null){security.observeRevocation(revoked);security.registerReverseListener(port(),this::acceptReverse);}
-        Thread accept=new Thread(this::accept,"shared-files-listener");accept.setDaemon(true);accept.start();
+        this(port, loopback, handler, security, binding, bodyLimit, false);
+    }
+    public ToolsHttp(int port, boolean loopback, Handler handler, SecureIdentity security,
+                     LanNode.SocketBinding binding, int bodyLimit, boolean reuseAddress) throws IOException {
+        if (bodyLimit < 0 || bodyLimit > 1048576) throw new IllegalArgumentException("请求体上限无效");
+        this.bodyLimit = bodyLimit;
+        this.security = security;
+        this.binding = binding;
+        this.handler = handler;
+        server = new ServerSocket();
+        try {
+            if (reuseAddress) server.setReuseAddress(true);
+            InetAddress bindHost = loopback ? InetAddress.getByName("127.0.0.1") : InetAddress.getByName("0.0.0.0");
+            server.bind(new InetSocketAddress(bindHost, port), 16);
+        } catch (IOException e) {
+            server.close();
+            workers.shutdownNow();
+            throw e;
+        }
+        if (security != null) {
+            security.observeRevocation(revoked);
+            security.registerReverseListener(port(), this::acceptReverse);
+        }
+        Thread accept = new Thread(this::accept, "shared-files-listener");
+        accept.setDaemon(true);
+        accept.start();
     }
     public int port() {return server.getLocalPort();}
     private void acceptReverse(Socket socket){synchronized(clients){if(closed||clients.size()>=12){try{socket.close();}catch(IOException ignored){}return;}clients.add(socket);}handle(socket);}

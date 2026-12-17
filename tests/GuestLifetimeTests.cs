@@ -11,7 +11,7 @@ using System.Windows.Forms;
 
 namespace FeiqLight.Tests
 {
-    internal static class GuestLifetimeTests
+    internal static partial class GuestLifetimeTests
     {
         private static void Check(bool value,string message) {if(!value)throw new Exception(message);}
         private static T Field<T>(object value,string name) {return (T)value.GetType().GetField(name,BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public).GetValue(value);}
@@ -90,6 +90,20 @@ namespace FeiqLight.Tests
                     Check(timed.UntilTicks == deadline && timed.Server.Until.Ticks == deadline, "重启延长了分享");
                     string body = Get(timed.Server, timed.Token);
                     Check(body.Contains("长文件名") && !body.Contains("后加.txt"), "恢复时重新枚举了目录");
+                    var guestJson = new System.Web.Script.Serialization.JavaScriptSerializer()
+                        .DeserializeObject(body) as Dictionary<string, object>;
+                    var fileObj = ((object[])guestJson["files"])[0] as Dictionary<string, object>;
+                    var downloadReq = (HttpWebRequest)WebRequest.Create(
+                        "http://127.0.0.1:" + timed.Server.Port + "/file?id=" + fileObj["id"]);
+                    downloadReq.Proxy = null;
+                    downloadReq.Timeout = 3000;
+                    downloadReq.Headers["X-FQ-Guest"] = timed.Token;
+                    using (var resp = downloadReq.GetResponse())
+                    using (var ms = new MemoryStream())
+                    {
+                        resp.GetResponseStream().CopyTo(ms);
+                        Check(Encoding.UTF8.GetString(ms.ToArray()) == "original", "恢复后文件内容字节不一致");
+                    }
                     Click(window, "sharesButton");
                     var panel = Field<Form>(window, "shareList");
                     Snapshot(panel, Path.Combine(output, run == 0 ? "list-light.png" : "list-dark.png"));
@@ -253,7 +267,10 @@ namespace FeiqLight.Tests
                 try{using(var server=new GuestTransfer(new string[0],Path.Combine(root,"received"),true,true,AppSettings.MaxGuestLifetimeMinutes+1)){}throw new Exception("构造器允许超限");}catch(ArgumentException){}
                 Console.WriteLine("PASS 长时长分段定时、不过期构造与超限拒绝");
                 CheckShareList(root, output);
-                Console.WriteLine("PASS 多分享列表、原链接与截止时间恢复、冻结目录、单条撤销及写失败重试\nTOTAL 5 passed, 0 failed");
+                CheckRecoveryAndPendingList(root, output);
+                CheckDetailExitAndEmptyPaint(root, output);
+                CheckNetworkIdentityBoundaries(root);
+                Console.WriteLine("PASS 多分享列表、待恢复管理、详情退出、空态重绘与网络身份边界\nTOTAL 8 passed, 0 failed");
                 return 0;
             }catch(Exception error){Console.Error.WriteLine(error);return 1;}
         }

@@ -376,6 +376,17 @@ namespace FeiqLight
             }
         }
 
+        internal string EmptyFilesCaption()
+        {
+            GuestTransfer current = session;
+            if (current != null && current.Active)
+            {
+                if (current.AllowUpload) return current.AllowText ? "接收文件与文本互传" : "接收文件";
+                return "文本互传";
+            }
+            return "点击添加或拖入文件";
+        }
+
         private void PaintEmptyFiles(object sender, PaintEventArgs e)
         {
             Graphics g = e.Graphics;
@@ -386,15 +397,16 @@ namespace FeiqLight
             int h = emptyPanel.Height;
             if (w < 24 || h < 24) return;
 
-            if (session != null && session.Active)
+            GuestTransfer current = session;
+            if (current != null && current.Active)
             {
-                string content = upload.Checked ? (session.AllowText ? "接收文件与文本互传" : "接收文件") : "文本互传";
+                string content = EmptyFilesCaption();
                 TextRenderer.DrawText(g, content, Theme.Section, emptyPanel.ClientRectangle, Theme.Muted,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
                 return;
             }
             int textWidth = Math.Max(40, w - (int)(48 * scale));
-            const string prompt = "点击添加或拖入文件";
+            string prompt = EmptyFilesCaption();
             int titleH = TextRenderer.MeasureText(g, prompt, Theme.Body, new Size(textWidth, 0), TextFormatFlags.NoPrefix).Height;
             bool showIcon = h >= titleH + (int)(74 * scale);
             float chipSize = showIcon ? 44F * scale : 0F;

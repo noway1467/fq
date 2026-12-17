@@ -23,11 +23,47 @@ namespace FeiqLight
                 main.GuestShares.End(current, reason);
                 if (current == session) FinishSession(current);
             }
-            catch (Exception error) { SetState("分享未结束，请重试：" + error.Message, true); }
+            catch (Exception error) { SetState(RevokeError(error, false), true); }
         }
+
+        private static string RevokeError(Exception error, bool cleanup)
+        {
+            string result = cleanup ? "记录未清理" : "分享未结束";
+            if (error is UnauthorizedAccessException) return result + "，请检查分享记录的写入权限后重试";
+            if (error is System.IO.IOException) return result + "，请检查分享记录是否被占用后重试";
+            return result + "，请重试：" + error.Message;
+        }
+        private void RestoreDraftDefaults(bool clearFiles)
+        {
+            bool previousLoading = loadingConfig;
+            loadingConfig = true;
+            files.BeginUpdate();
+            try
+            {
+                if (clearFiles) files.Items.Clear();
+                showingShareFiles = false;
+                AppSettings settings = network.Settings;
+                upload.Checked = settings.GuestAllowUpload;
+                allowText.Checked = settings.GuestAllowText;
+                SelectLifetimeUnit(settings.GuestLifetimeUnit, false);
+                lastFiniteLifetimeText = GuestTransfer.DisplayLifetimeValue(settings);
+                if (!lifetime.ReadOnly)
+                {
+                    lifetime.Text = lastFiniteLifetimeText;
+                }
+                ReloadAddresses(true, false);
+            }
+            finally
+            {
+                files.EndUpdate();
+                loadingConfig = previousLoading;
+            }
+        }
+
         private void FinishSession(GuestTransfer ended)
         {
             if (IsDisposed || Disposing || session != ended) return;
+            bool clearHistoryFiles = showingShareFiles;
             session = null;
             if (textWindow != null)
             {
@@ -37,11 +73,11 @@ namespace FeiqLight
             copyReset.Stop();
             copy.Text = "复制链接";
             if (ended.SavedFiles.Length > 0) hasReceivedFiles = true;
+            RestoreDraftDefaults(clearHistoryFiles);
             string message = ended.EndReason == GuestTransfer.StopReason.Network
                 ? "网络已切换，分享已暂停" : ended.EndReason == GuestTransfer.StopReason.Expired
                 ? "本次临时传输已到期结束" : "临时传输已结束，完整文件已保留";
             SetState(ended.CleanupError ?? message, ended.CleanupError != null);
-            ReloadAddresses();
             UpdateActions();
         }
 

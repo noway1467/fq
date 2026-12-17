@@ -57,6 +57,7 @@ namespace FeiqLight
         private readonly long lifetimeMilliseconds;
         private readonly string destination;
         private readonly bool allowUpload;
+        internal bool AllowUpload { get { return allowUpload; } }
         internal readonly bool AllowText;
         private readonly List<TextEntry> publishedTexts=new List<TextEntry>();
         private readonly List<TextEntry> receivedTexts=new List<TextEntry>();

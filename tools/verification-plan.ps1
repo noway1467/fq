@@ -1,4 +1,4 @@
-﻿# 这里只登记已有回归的选择关系；未登记的代码必须显式列出，不能用默认全量掩盖遗漏。
+# 这里只登记已有回归的选择关系；未登记的代码必须显式列出，不能用默认全量掩盖遗漏。
 function Get-VerificationChangedFiles([string]$Project, [string]$BaseRef = 'HEAD') {
     $revision = & git -C $Project rev-parse --verify --end-of-options "$BaseRef^{commit}"
     if ($LASTEXITCODE -ne 0) { throw "无法解析验证基线：$BaseRef" }
@@ -69,10 +69,13 @@ function Get-VerificationPlan([string[]]$Files) {
         @{ Pattern = '^src/(LanService\.(Messages|Transport|Discovery|SecureSync)|SecureIdentity|Protocol|MessageText)\.cs$'
             WindowsSend = @('*'); Interop = $true },
         @{ Pattern = '^src/(GuestWindow(\..+)?|ModernWindow)\.cs$'; WindowsRecheck = @('A ') },
-        @{ Pattern = '^(src/(GuestWindow(\..+)?|GuestLink|GuestShares|GuestTransfer|LanNetwork|ToolsHttp)|tests/GuestLifetimeTests)\.cs$'
+        @{ Pattern = '^(src/(GuestWindow(\..+)?|GuestLink|GuestShares|GuestTransfer|LanNetwork|ToolsHttp)|tests/GuestLifetimeTests(\..+)?)\.cs$'
             WindowsGuest = $true },
-        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(GuestLink|GuestListUi|GuestSessions|GuestToolsHost|DocumentSource)\.java$'
-            AndroidTests = @("${android}GuestLifetimeTest") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(GuestLink|GuestListUi|GuestSessions|GuestToolsHost|GuestConfigurationUi|GuestSharingUi|DocumentSource)\.java$'
+            AndroidTests = @("${android}GuestLifetimeTest", "${android}GuestRecoveryTest") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/core/ToolsHttp\.java$'
+            AndroidTests = @("${android}GuestLifetimeTest", "${android}GuestRecoveryTest",
+                "${android}GuestArchiveTest", "${android}SharedFilesTest", "${android}PhoneRemoteTest") },
         @{ Pattern = '^src/(MainForm(\.(Menus|Shell))?|ContactDialogs|HistoryDialog)\.cs$'
             WindowsRecheck = @('C '); WindowsSend = @('模态', '自动重试开关') },
         @{ Pattern = '^src/RemoteTerminal\.cs$'; WindowsReview = @('UTF-8', '真实 cmd')
@@ -139,7 +142,7 @@ function Get-VerificationPlan([string[]]$Files) {
             AndroidTests = @("${android}core.IncomingBatchVectorTest", "${android}ReceiveRejectionTest") },
         @{ Pattern = '^android/app/build\.gradle$'; AndroidTests = @("${android}core.IncomingBatchVectorTest") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/GuestTransfer\.java$'
-            AndroidTests = @("${android}GuestLifetimeTest.stopDuringExportKeepsCompleteUploadInReceivedList",
+            AndroidTests = @("${android}GuestLifetimeTest", "${android}GuestRecoveryTest",
                 "${android}GuestArchiveTest.singleGuestDownloadEncodesTheFilenameWithoutChangingItsName") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/PhoneRemote(Access|Service)\.java$'
             AndroidTests = @("${android}PhoneRemoteTest.remotePortUsesActiveConnectionAndRejectsDisconnectedService",

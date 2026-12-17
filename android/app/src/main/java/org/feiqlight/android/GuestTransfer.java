@@ -214,7 +214,9 @@ final class GuestTransfer implements AutoCloseable {
     private volatile boolean closed;
     private boolean cleaned;
     private Runnable closedCallback;
+    enum StopReason { MANUAL, NETWORK, EXPIRED }
     private volatile boolean stopping;
+    private volatile StopReason endReason = StopReason.MANUAL;
     private volatile boolean awaitingRestore;
     private long reserved;
     private int activeUploads;
@@ -290,7 +292,7 @@ final class GuestTransfer implements AutoCloseable {
         if (!neverExpires && remaining <= 0) throw new IOException("分享已到期");
         deadline = neverExpires ? Long.MAX_VALUE : System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(remaining);
         http = new ToolsHttp(restored == null ? 0 : restored.port, loopback, this::handle, null,
-                loopback ? null : binding, 1048576);
+                loopback ? null : binding, 1048576, true);
         expiry.scheduleWithFixedDelay(() -> {
             List<Upload> current;
             synchronized (this) { current = new ArrayList<>(uploads.values()); }
@@ -303,7 +305,12 @@ final class GuestTransfer implements AutoCloseable {
                 }
             }
         }, 1, 1, TimeUnit.SECONDS);
-        if (!neverExpires) expiry.schedule(this::close, remaining, TimeUnit.MILLISECONDS);
+        if (!neverExpires) {
+            expiry.schedule(() -> {
+                requestStop(StopReason.EXPIRED);
+                close();
+            }, remaining, TimeUnit.MILLISECONDS);
+        }
     }
 
     String title() {
@@ -670,7 +677,26 @@ final class GuestTransfer implements AutoCloseable {
             }
         }
     }
-    void requestStop(){stopping=true;clearTexts();List<Upload> current;synchronized(this){current=new ArrayList<>(uploads.values());}for(Upload upload:current){LanNode.Transfer task=upload.saveTask;if(task!=null)task.close();}}
+    StopReason endReason() {
+        if (!neverExpires && deadline - System.nanoTime() <= 0) return StopReason.EXPIRED;
+        return endReason;
+    }
+
+    void requestStop() {
+        requestStop(StopReason.MANUAL);
+    }
+
+    void requestStop(StopReason reason) {
+        if (!stopping) endReason = reason;
+        stopping = true;
+        clearTexts();
+        List<Upload> current;
+        synchronized (this) { current = new ArrayList<>(uploads.values()); }
+        for (Upload upload : current) {
+            LanNode.Transfer task = upload.saveTask;
+            if (task != null) task.close();
+        }
+    }
     void closeAsync(){Thread cleanup=new Thread(this::close,"feiq-guest-close");cleanup.setDaemon(true);cleanup.start();}
     void onClosed(Runnable callback) {
         synchronized (this) {

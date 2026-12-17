@@ -80,8 +80,7 @@ final class GuestSharingUi {
 
     void showGuest() {
         ChatService source = a.service;
-        if (source != null && source.online() && (source.guestHost.sessions.notice != null
-                || !source.guestHost.sessions.active().isEmpty())) {
+        if (source != null && source.online() && !source.guestHost.sessions.active().isEmpty()) {
             new GuestListUi(a, source).show();
             return;
         }
@@ -187,9 +186,19 @@ final class GuestSharingUi {
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, -2);
         cp.bottomMargin = a.dp(8);
         box.addView(card, cp);
+        TextView detailError = a.text("", 13, 0xffd24e54);
+        detailError.setPadding(a.dp(4), 0, a.dp(4), a.dp(8));
+        detailError.setVisibility(View.GONE);
+        box.addView(detailError);
         Dialog dialog = a.sheet("临时浏览器传输", box, "结束临时传输", d -> {
             if (source != a.service || !source.guestHost.sessions.contains(active)) return;
-            if (!source.guestHost.sessions.end(active)) return;
+            if (!source.guestHost.sessions.end(active)) {
+                String message = source.guestHost.sessions.lastError;
+                detailError.setText(message == null || message.isEmpty() ? "分享未结束，请重试" : message);
+                detailError.setVisibility(View.VISIBLE);
+                return;
+            }
+            detailError.setVisibility(View.GONE);
             d.dismiss();
             a.error("临时传输已结束，已接收文件保留");
         });
@@ -232,7 +241,14 @@ final class GuestSharingUi {
                 if (!dialog.isShowing() || a.isDestroyed()) return;
                 if (a.service != source || !source.guestHost.sessions.contains(active)) {
                     dialog.dismiss();
-                    a.error("传输已结束，重新开启可获取新链接");
+                    GuestTransfer.StopReason reason = active.endReason();
+                    if (reason == GuestTransfer.StopReason.NETWORK || (a.service == source && !source.online())) {
+                        a.error("网络已切换，分享已暂停");
+                    } else if (reason == GuestTransfer.StopReason.EXPIRED) {
+                        a.error("临时传输已到期，分享已结束");
+                    } else {
+                        a.error("传输已结束，重新开启可获取新链接");
+                    }
                     return;
                 }
                 badge.setText(active.neverExpires

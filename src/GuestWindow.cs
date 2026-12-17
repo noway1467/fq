@@ -55,6 +55,8 @@ namespace FeiqLight
         private GuestTextWindow textWindow;
         internal Func<FileInfo, FileAttributes> ReadAttributes = info => info.Attributes;
         private bool hasReceivedFiles;
+        private bool showingShareFiles;
+        private string lastEmptyCaption;
         private bool stateError;
         private bool windowLoaded, placementPending;
         private WindowPlacement placement;
@@ -107,7 +109,10 @@ namespace FeiqLight
 
             // 顶栏直接落在 Canvas 背景上，不用线条硬隔断。
             headerStrip.Controls.Add(statusChip);
-            sharesButton = Theme.Button("分享列表", delegate { ShowShares(); }, false);
+            sharesButton = Theme.Button("分享列表", delegate { ShowShares(false); }, false);
+            pendingButton = Theme.Button("待恢复", delegate { ShowShares(true); }, false);
+            pendingButton.Visible = false;
+            headerStrip.Controls.Add(pendingButton);
             headerStrip.Controls.Add(sharesButton);
 
             // 主体工作区卡片：白底/深卡衬于 Canvas 之上，突出核心文件操作区。
@@ -181,7 +186,7 @@ namespace FeiqLight
             linkActions.Controls.Add(qr);
             linkBlock.Controls.Add(linkActions);
 
-            refreshIp = Theme.IconButton("refresh", "刷新局域网地址", delegate { ReloadAddresses(); }, false);
+            refreshIp = Theme.IconButton("refresh", "刷新局域网地址", delegate { ReloadAddresses(false, true); }, false);
             tips.SetToolTip(refreshIp, "重新扫描本机局域网地址");
 
             inspectorPane.Controls.Add(linkBlock);
@@ -448,6 +453,8 @@ namespace FeiqLight
             refreshIp.ForeColor = Theme.Muted;
             StyleActionButton(openTasks, 0, 8);
             StyleActionButton(textTransfer, 0, 8);
+            StyleActionButton(pendingButton, 1, 8);
+            pendingButton.ForeColor = Theme.Danger;
             StyleActionButton(sharesButton, 2, 8);
             bool active = session != null && session.Active;
             StyleActionButton(start, active ? 3 : 4, 8);
@@ -490,16 +497,42 @@ namespace FeiqLight
             linkBlock.Invalidate();
         }
 
-        internal void ReloadAddresses()
+        internal void ReloadAddresses(bool applyPreferred = false, bool reportUnavailable = false)
         {
             if (session != null) return;
-            string[] items = network.LoopbackOnly
-                ? new[] { "127.0.0.1" }
-                : network.NetworkLinks().Select(l => l.Address.ToString()).Distinct().ToArray();
+            var verified = GuestNetwork.Current(network);
+            string[] items;
+            if (network.LoopbackOnly)
+            {
+                items = verified.Keys.Distinct().ToArray();
+            }
+            else
+            {
+                items = network.NetworkLinks()
+                    .Select(l => l.Address.ToString())
+                    .Distinct()
+                    .Where(verified.ContainsKey)
+                    .ToArray();
+            }
             bool previousLoading = loadingConfig;
             loadingConfig = true;
-            try { addressPicker.SetItemsWithPreferred(items, network.Settings.GuestPreferredAddress); }
+            try
+            {
+                if (applyPreferred)
+                {
+                    addressPicker.SetItems(items);
+                    addressPicker.RestoreItem(network.Settings.GuestPreferredAddress);
+                }
+                else
+                {
+                    addressPicker.SetItemsWithPreferred(items, network.Settings.GuestPreferredAddress);
+                }
+            }
             finally { loadingConfig = previousLoading; }
+            if (reportUnavailable && items.Length == 0 && !network.LoopbackOnly && network.NetworkLinks().Count > 0)
+            {
+                SetState("无法确认当前局域网身份，请点击刷新地址或切换网络后重试", true);
+            }
             UpdateLinkPreview();
         }
 
@@ -632,12 +665,18 @@ namespace FeiqLight
             if (session != null) { Stop(); return; }
             try
             {
-                ReloadAddresses();
-                if (addressPicker.SelectedItem == null) throw new IOException("没有可用的局域网，请先连接 Wi-Fi、热点或以太网。");
+                ReloadAddresses(false, true);
+                if (addressPicker.SelectedItem == null)
+                {
+                    if (!network.LoopbackOnly && network.NetworkLinks().Count > 0)
+                        throw new IOException("无法确认当前局域网身份，请刷新地址或切换网络后重试");
+                    throw new IOException("没有可用的局域网，请先连接 Wi-Fi、热点或以太网。");
+                }
                 SaveLifetime();
                 var selected = files.Items.Cast<ShareEntry>().Select(entry =>
                     new SendBatch.Item { Path = entry.FullPath, Relative = entry.Relative });
                 session = main.GuestShares.Create(selected, addressPicker.SelectedItem).Server;
+                showingShareFiles = false;
                 SetState(StateText(), false);
                 UpdateActions();
             }
@@ -669,7 +708,13 @@ namespace FeiqLight
             lifetimeTitle.Visible = lifetimeField.Visible = saveLifetime.Visible = !active;
             upload.Visible = allowText.Visible = !active;
             emptyPanel.Cursor = active ? Cursors.Default : Cursors.Hand;
-            if (layoutChanged) emptyPanel.Invalidate();
+            string emptyCaption = EmptyFilesCaption();
+            if (layoutChanged || emptyCaption != lastEmptyCaption)
+            {
+                lastEmptyCaption = emptyCaption;
+                emptyPanel.AccessibleName = emptyCaption;
+                emptyPanel.Invalidate();
+            }
             removeBtn.Enabled = !active && files.SelectedIndex >= 0;
             clearBtn.Enabled = !active && count > 0;
             upload.Enabled = allowText.Enabled = !active;

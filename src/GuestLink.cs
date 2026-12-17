@@ -76,7 +76,10 @@ namespace FeiqLight
             byte[] bytes = ProtectedData.Unprotect(File.ReadAllBytes(path), null, DataProtectionScope.CurrentUser);
             GuestLink link = Serializer().Deserialize<GuestLink>(Encoding.UTF8.GetString(bytes));
             if (link == null || !SecureIdentity.ValidFingerprint(link.Token) || link.Port < 1 || link.Port > 65535 ||
-                link.Files == null || link.Files.Length > StoreZipStream.MaxEntries || (link.Minutes == 0) != (link.UntilTicks == 0))
+                string.IsNullOrEmpty(link.Address) || string.IsNullOrEmpty(link.Network) ||
+                link.Files == null || link.Files.Length > StoreZipStream.MaxEntries ||
+                link.Files.Any(source => source == null || string.IsNullOrEmpty(source.Path)) ||
+                (link.Minutes == 0) != (link.UntilTicks == 0))
                 throw new IOException("无法识别分享记录");
             link.StoragePath = path;
             return link;
@@ -119,24 +122,88 @@ namespace FeiqLight
             Guid GetNetworkId();
         }
 
+        internal static Func<LanService, Dictionary<string, string>> OverrideLookup;
+
         internal static Dictionary<string, string> Current(LanService network)
         {
+            Func<LanService, Dictionary<string, string>> custom = OverrideLookup;
+            if (custom != null) return custom(network);
             if (network.LoopbackOnly) return new Dictionary<string, string> { { "127.0.0.1", "loopback" } };
             List<LanNetwork.Link> links = network.NetworkLinks();
+            if (links.Count == 0) return new Dictionary<string, string>();
+            return Resolve(links, ReadProfiles());
+        }
+
+        internal static Dictionary<string, string> Resolve(
+            IEnumerable<LanNetwork.Link> links,
+            IEnumerable<KeyValuePair<Guid, Guid>> profiles)
+        {
             var result = new Dictionary<string, string>();
-            if (links.Count == 0) return result;
-            Type type = Type.GetTypeFromCLSID(new Guid("DCB00C01-570F-4A9B-8D69-199FDBA5723B"));
-            var manager = (NetworkManager)Activator.CreateInstance(type);
-            Connections connections = manager.GetNetworkConnections();
-            Connection connection;
-            uint fetched;
-            while (connections.Next(1, out connection, out fetched) == 0 && fetched == 1)
+            if (links == null || profiles == null) return result;
+            var byAdapter = new Dictionary<Guid, List<LanNetwork.Link>>();
+            foreach (var link in links)
             {
-                Guid adapter = connection.GetAdapterId();
-                foreach (var link in links.Where(item => new Guid(item.AdapterId) == adapter))
-                    result[link.Address.ToString()] = adapter + "/" + connection.GetNetwork().GetNetworkId() + "/" + link.Mask;
+                Guid adapterId;
+                if (link == null || link.Address == null || link.Mask == null) continue;
+                if (!Guid.TryParse(link.AdapterId, out adapterId) || adapterId == Guid.Empty) continue;
+                List<LanNetwork.Link> bucket;
+                if (!byAdapter.TryGetValue(adapterId, out bucket))
+                {
+                    bucket = new List<LanNetwork.Link>();
+                    byAdapter[adapterId] = bucket;
+                }
+                bucket.Add(link);
+            }
+            if (byAdapter.Count == 0) return result;
+            foreach (var entry in profiles)
+            {
+                if (entry.Key == Guid.Empty || entry.Value == Guid.Empty) continue;
+                List<LanNetwork.Link> matched;
+                if (!byAdapter.TryGetValue(entry.Key, out matched)) continue;
+                foreach (var link in matched)
+                {
+                    result[link.Address.ToString()] = entry.Key + "/" + entry.Value + "/" + link.Mask;
+                }
             }
             return result;
+        }
+
+        private static List<KeyValuePair<Guid, Guid>> ReadProfiles()
+        {
+            var profiles = new List<KeyValuePair<Guid, Guid>>();
+            try
+            {
+                Type type = Type.GetTypeFromCLSID(new Guid("DCB00C01-570F-4A9B-8D69-199FDBA5723B"));
+                if (type == null) return profiles;
+                var manager = Activator.CreateInstance(type) as NetworkManager;
+                if (manager == null) return profiles;
+                Connections connections = manager.GetNetworkConnections();
+                if (connections == null) return profiles;
+                Connection connection;
+                uint fetched;
+                while (connections.Next(1, out connection, out fetched) == 0 && fetched == 1)
+                {
+                    if (connection == null) continue;
+                    try
+                    {
+                        Guid adapter = connection.GetAdapterId();
+                        Profile profile = connection.GetNetwork();
+                        if (adapter == Guid.Empty || profile == null) continue;
+                        Guid profileId = profile.GetNetworkId();
+                        if (profileId == Guid.Empty) continue;
+                        profiles.Add(new KeyValuePair<Guid, Guid>(adapter, profileId));
+                    }
+                    catch
+                    {
+                        // 单张网卡或无 Profile 连接识别失败时隔离跳过，保留其他有效网卡。
+                    }
+                }
+            }
+            catch
+            {
+                // NLM 不可用时返回空映射，不把未知身份当作可信原局域网。
+            }
+            return profiles;
         }
     }
 }

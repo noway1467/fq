@@ -260,14 +260,18 @@ final class GuestToolsHost {
     }
 
     void startGuest(List<Uri> files, boolean upload, boolean text, Consumer<Boolean> done) {
+        startGuestForResult(files, upload, text, created -> done.accept(created != null));
+    }
+
+    void startGuestForResult(List<Uri> files, boolean upload, boolean text, Consumer<GuestTransfer> done) {
         if (!service.online()) {
             service.showError("请先连接局域网");
-            done.accept(false);
+            done.accept(null);
             return;
         }
         if (guestPreparation != null) {
             service.showError("正在准备临时传输，请稍候");
-            done.accept(false);
+            done.accept(null);
             return;
         }
         final DocumentGrants.Lease grants;
@@ -275,7 +279,7 @@ final class GuestToolsHost {
             grants = DocumentGrants.get(service).borrow(files);
         } catch (IOException error) {
             service.showError(error.getMessage());
-            done.accept(false);
+            done.accept(null);
             return;
         }
         long selection = selectionRevision;
@@ -287,88 +291,88 @@ final class GuestToolsHost {
         guestPreparation = task;
         preparationGrants = grants;
         try {
-        service.guestTasks.execute(() -> {
-            boolean transferred = false;
-            try {
-                List<LanNode.Source> sources = new ArrayList<>();
-                Map<String, String> relatives = new HashMap<>();
-                Set<String> selected = new HashSet<>();
-                for (Uri uri : files) {
-                    ChatService.checkTransfer(task);
-                    if (DocumentsContract.isTreeUri(uri) && !DocumentsContract.isDocumentUri(service, uri)) {
-                        List<SendFiles.Entry> entries = SendFiles.folder(
-                                service, uri, StoreZipWriter.MAX_ENTRIES - sources.size(), task);
-                        for (SendFiles.Entry entry : entries) {
-                            if (selected.add(entry.uri.toString())) {
-                                sources.add(new DocumentSource(service, entry.uri, uri, entry.relative, task));
-                                relatives.put(entry.uri.toString(), entry.relative);
-                                if (sources.size() > StoreZipWriter.MAX_ENTRIES) {
-                                    throw new IOException("单次最多 " + StoreZipWriter.MAX_ENTRIES + " 个文件");
+            service.guestTasks.execute(() -> {
+                boolean transferred = false;
+                try {
+                    List<LanNode.Source> sources = new ArrayList<>();
+                    Map<String, String> relatives = new HashMap<>();
+                    Set<String> selected = new HashSet<>();
+                    for (Uri uri : files) {
+                        ChatService.checkTransfer(task);
+                        if (DocumentsContract.isTreeUri(uri) && !DocumentsContract.isDocumentUri(service, uri)) {
+                            List<SendFiles.Entry> entries = SendFiles.folder(
+                                    service, uri, StoreZipWriter.MAX_ENTRIES - sources.size(), task);
+                            for (SendFiles.Entry entry : entries) {
+                                if (selected.add(entry.uri.toString())) {
+                                    sources.add(new DocumentSource(service, entry.uri, uri, entry.relative, task));
+                                    relatives.put(entry.uri.toString(), entry.relative);
+                                    if (sources.size() > StoreZipWriter.MAX_ENTRIES) {
+                                        throw new IOException("单次最多 " + StoreZipWriter.MAX_ENTRIES + " 个文件");
+                                    }
                                 }
                             }
+                        } else if (selected.add(uri.toString())) {
+                            sources.add(new DocumentSource(service, uri, task));
                         }
-                    } else if (selected.add(uri.toString())) {
-                        sources.add(new DocumentSource(service, uri, task));
+                        if (sources.size() > StoreZipWriter.MAX_ENTRIES) {
+                            throw new IOException("单次最多 " + StoreZipWriter.MAX_ENTRIES + " 个文件");
+                        }
                     }
-                    if (sources.size() > StoreZipWriter.MAX_ENTRIES) {
-                        throw new IOException("单次最多 " + StoreZipWriter.MAX_ENTRIES + " 个文件");
-                    }
-                }
-                ChatService.checkTransfer(task);
-                GuestTransfer created = service.guestFactory.create(sources, relatives, upload, route, text);
-                if (service.stopped
-                        || task.isCancelled()
-                        || epoch != guestEpoch
-                        || service.node != current
-                        || transport != current.transportEpoch()) {
-                    created.close();
-                    service.main.post(() -> done.accept(false));
-                    return;
-                }
-                GuestLink link;
-                try {
-                    link = GuestLink.prepare(service, created, route, sources);
-                } catch (Exception error) {
-                    created.close();
-                    throw error;
-                }
-                transferred = true;
-                service.main.post(() -> {
+                    ChatService.checkTransfer(task);
+                    GuestTransfer created = service.guestFactory.create(sources, relatives, upload, route, text);
                     if (service.stopped
+                            || task.isCancelled()
                             || epoch != guestEpoch
-                            || !service.online()
                             || service.node != current
-                            || transport != current.transportEpoch()
-                            || !sessions.publish(created, link, files, grants)) {
-                        link.discard(service);
-                        grants.close();
-                        sessions.close(created);
-                        done.accept(false);
+                            || transport != current.transportEpoch()) {
+                        created.close();
+                        service.main.post(() -> done.accept(null));
                         return;
                     }
-                    if (selection == selectionRevision) clearGuestFiles();
-                    done.accept(true);
-                });
-            } catch (Exception error) {
-                if (!task.isCancelled() && !service.stopped) service.fail(error);
-                service.main.post(() -> done.accept(false));
-            } finally {
-                if (!transferred) grants.close();
-                service.main.post(() -> {
-                    if (guestPreparation == task) {
-                        guestPreparation = null;
-                        preparationGrants = null;
+                    GuestLink link;
+                    try {
+                        link = GuestLink.prepare(service, created, route, sources);
+                    } catch (Exception error) {
+                        created.close();
+                        throw error;
                     }
-                });
-                task.close();
-            }
-        });
+                    transferred = true;
+                    service.main.post(() -> {
+                        if (service.stopped
+                                || epoch != guestEpoch
+                                || !service.online()
+                                || service.node != current
+                                || transport != current.transportEpoch()
+                                || !sessions.publish(created, link, files, grants)) {
+                            link.discard(service);
+                            grants.close();
+                            sessions.close(created);
+                            done.accept(null);
+                            return;
+                        }
+                        if (selection == selectionRevision) clearGuestFiles();
+                        done.accept(created);
+                    });
+                } catch (Exception error) {
+                    if (!task.isCancelled() && !service.stopped) service.fail(error);
+                    service.main.post(() -> done.accept(null));
+                } finally {
+                    if (!transferred) grants.close();
+                    service.main.post(() -> {
+                        if (guestPreparation == task) {
+                            guestPreparation = null;
+                            preparationGrants = null;
+                        }
+                    });
+                    task.close();
+                }
+            });
         } catch (java.util.concurrent.RejectedExecutionException stopped) {
             guestPreparation = null;
             preparationGrants = null;
             grants.close();
             service.showError("临时传输服务已停止，请重新连接");
-            done.accept(false);
+            done.accept(null);
         }
     }
 

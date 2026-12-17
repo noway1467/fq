@@ -17,6 +17,7 @@ foreach($entry in $entries) {
     $exe=Join-Path $temporary ($entry+'.exe')
     $testSources = @((Join-Path $PSScriptRoot "$entry.cs"))
     if ($entry -eq 'ProtocolVectorTests') { $testSources += Join-Path $PSScriptRoot 'IncomingBatchVectorTests.cs' }
+    if ($entry -eq 'GuestLifetimeTests') { $testSources += Join-Path $PSScriptRoot 'GuestLifetimeTests.Recovery.cs' }
     & $compiler @common "/main:FeiqLight.Tests.$entry" "/out:$exe" @sources @testSources
     if($LASTEXITCODE -ne 0){throw "$entry 编译失败"}
     & $exe (Join-Path $temporary ('data-'+[Guid]::NewGuid().ToString('N').Substring(0,8))) $output | Tee-Object -FilePath (Join-Path $output ($entry+'.log'))

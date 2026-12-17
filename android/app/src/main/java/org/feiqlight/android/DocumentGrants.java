@@ -135,8 +135,11 @@ final class DocumentGrants {
     synchronized void releaseUnused() {
         if (guestOwned.isEmpty()) return;
         Set<Uri> saved = new HashSet<>();
-        for (String id : shares.getAll().keySet()) {
-            for (String uri : shares.getStringSet(id, java.util.Collections.emptySet())) saved.add(Uri.parse(uri));
+        for (Object value : shares.getAll().values()) {
+            if (!(value instanceof Set<?>)) continue;
+            for (Object entry : (Set<?>) value) {
+                if (entry instanceof String) saved.add(Uri.parse((String) entry));
+            }
         }
         for (String value : new ArrayList<>(guestOwned)) {
             Uri uri = Uri.parse(value);
