@@ -96,7 +96,7 @@ final class ServiceConnectionHost {
         service.clipboardInbox.clear();
         service.shizukuClipboard.close();
         service.screenshotSync.close();
-        service.guestHost.stopGuest();
+        service.guestHost.suspendGuests();
         service.cancelQueuedTransfers();
         service.preparations.captureWorker.shutdown();
         service.guestHost.closeGateways();
@@ -235,7 +235,8 @@ final class ServiceConnectionHost {
                             service.screenshotSync.suspend();
                             service.receives.networkReset();
                             service.preparations.networkReset();
-                            service.guestHost.stopGuest();
+                            service.guestHost.suspendGuests();
+                            if (service.online()) service.guestHost.sessions.restore();
                             service.guestHost.closeSharing();
                         }
                     });
@@ -444,6 +445,7 @@ final class ServiceConnectionHost {
             service.drainReceives();
         }
         if (recovered) {
+            service.guestHost.sessions.restore();
             service.autoRetry.onNetworkRecovered();
             service.requestPublish();
         }
@@ -487,7 +489,7 @@ final class ServiceConnectionHost {
         service.receives.networkReset();
         service.clipboardInbox.clear();
         service.replayProgress.clear();
-        service.guestHost.stopGuest();
+        service.guestHost.suspendGuests();
         service.cancelQueuedTransfers();
         service.guestHost.closeGateways();
         PhoneRemoteService.stopActive();

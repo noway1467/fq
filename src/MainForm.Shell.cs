@@ -152,6 +152,7 @@ namespace FeiqLight
             if (!started) RestoreCompletedOutgoingHistory();
             if (!started) diagnostics.Record(DiagnosticEvent.Started);
             started = true;
+            if (firstStart) GuestShares.Restore();
             Interlocked.Exchange(ref peersRefreshQueued, 0);
             RefreshPeers();
             if (store.Warning != null) status.Text = store.Warning;
@@ -656,6 +657,7 @@ namespace FeiqLight
                 if (transferWindow != null) transferWindow.Dispose();
                 foreach (HistoryDialog window in historyWindows.Values.ToArray()) window.Dispose();
                 if (guestWindow != null) guestWindow.Dispose();
+                GuestShares.Dispose();
                 windowSaveTimer.Stop();
                 SaveWindowPlacement();
                 windowSaveTimer.Dispose();

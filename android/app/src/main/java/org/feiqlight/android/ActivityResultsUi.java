@@ -39,7 +39,7 @@ final class ActivityResultsUi {
                 List<Uri> chosen = a.service.guestHost.guestFiles();
                 if (!chosen.contains(tree)) chosen.add(tree);
                 a.service.guestHost.selectGuestFiles(chosen);
-                a.guestSharingUi.showGuest();
+                a.guestSharingUi.showPanel(null);
             } catch (IOException | RuntimeException e) {
                 a.error("文件夹授权失败：" + e.getMessage());
             }
@@ -50,7 +50,7 @@ final class ActivityResultsUi {
                 List<Uri> chosen = MainActivity.selectedFiles(data);
                 if (a.service == null) throw new IOException("连接服务未就绪，请重新选择");
                 a.service.guestHost.selectGuestFiles(chosen);
-                a.guestSharingUi.showGuest();
+                a.guestSharingUi.showPanel(null);
             } catch (IOException | RuntimeException e) {
                 a.error("文件授权失败：" + e.getMessage());
             }

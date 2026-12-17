@@ -202,7 +202,7 @@ final class GuestTransfer implements AutoCloseable {
     private final Map<String,Upload> uploads=new LinkedHashMap<>();
     private final Map<String,Upload> requests=new HashMap<>();
     private final File directory;
-    private final boolean allowUpload;
+    final boolean allowUpload;
     final boolean allowText;
     private final List<TextEntry> publishedTexts=new ArrayList<>(),receivedTexts=new ArrayList<>();
     private int publishedTextBytes,receivedTextBytes;
@@ -215,13 +215,15 @@ final class GuestTransfer implements AutoCloseable {
     private boolean cleaned;
     private Runnable closedCallback;
     private volatile boolean stopping;
+    private volatile boolean awaitingRestore;
     private long reserved;
     private int activeUploads;
     private int openUploads;
     private boolean archiveBusy;
     private InputStream archiveInput;
     private volatile CancellationSignal archiveCancellation;
-    final String token = SharedFiles.random(32);
+    final String token;
+    final boolean loopback;
     final boolean neverExpires;
     final long until;
     private final long deadline;
@@ -243,7 +245,16 @@ final class GuestTransfer implements AutoCloseable {
         this(context,sources,relatives,allowUpload,loopback,binding,false);
     }
     GuestTransfer(Context context,List<LanNode.Source> sources,Map<String,String> relatives,boolean allowUpload,boolean loopback,LanNode.SocketBinding binding,boolean allowText)throws IOException {
+        this(context, sources, relatives, allowUpload, loopback, binding, allowText, null);
+    }
+
+    GuestTransfer(Context context, List<LanNode.Source> sources, Map<String, String> relatives,
+                  boolean allowUpload, boolean loopback, LanNode.SocketBinding binding, boolean allowText,
+                  GuestLink restored) throws IOException {
         if(!loopback&&binding==null)throw new IOException("请先连接局域网");
+        this.loopback = loopback;
+        awaitingRestore = restored != null;
+        token = restored == null ? SharedFiles.random(32) : restored.token;
         this.context=context.getApplicationContext();this.allowUpload=allowUpload;this.allowText=allowText;directory=new File(context.getFilesDir(),"received");
         saveUpload=(file,name,relative,task)->new ReceivedStorage(this.context).save(file,name,relative,task);
         if(allowUpload)Files.createDirectories(directory.toPath());
@@ -272,10 +283,14 @@ final class GuestTransfer implements AutoCloseable {
         }
         if(downloads.isEmpty()&&!allowUpload&&!allowText)throw new IOException("请先选择文件、开启接收或允许文本互传");
         int minutes = lifetimeMinutes(context);
-        neverExpires = minutes == 0;
-        until = neverExpires ? 0L : System.currentTimeMillis() + (long) minutes * 60_000L;
-        deadline = neverExpires ? Long.MAX_VALUE : System.nanoTime() + (long) minutes * 60_000_000_000L;
-        http = new ToolsHttp(0, loopback, this::handle, null, loopback ? null : binding, 1048576);
+        long now = System.currentTimeMillis();
+        until = restored != null ? restored.until : minutes == 0 ? 0L : now + minutes * 60_000L;
+        neverExpires = until == 0;
+        long remaining = until - now;
+        if (!neverExpires && remaining <= 0) throw new IOException("分享已到期");
+        deadline = neverExpires ? Long.MAX_VALUE : System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(remaining);
+        http = new ToolsHttp(restored == null ? 0 : restored.port, loopback, this::handle, null,
+                loopback ? null : binding, 1048576);
         expiry.scheduleWithFixedDelay(() -> {
             List<Upload> current;
             synchronized (this) { current = new ArrayList<>(uploads.values()); }
@@ -288,9 +303,16 @@ final class GuestTransfer implements AutoCloseable {
                 }
             }
         }, 1, 1, TimeUnit.SECONDS);
-        if (!neverExpires) expiry.schedule(this::close, minutes, TimeUnit.MINUTES);
+        if (!neverExpires) expiry.schedule(this::close, remaining, TimeUnit.MILLISECONDS);
+    }
+
+    String title() {
+        if (downloads.isEmpty()) return allowUpload ? (allowText ? "接收文件与文本互传" : "接收文件") : "文本互传";
+        String name = downloads.values().iterator().next().name;
+        return downloads.size() == 1 ? name : name + " 等 " + downloads.size() + " 个文件";
     }
     int port() { return http.port(); }
+    void activateRestored() { awaitingRestore = false; }
     boolean active() {
         boolean active = !closed && !stopping && (neverExpires || deadline - System.nanoTime() > 0);
         if (!active) clearTexts();
@@ -307,6 +329,7 @@ final class GuestTransfer implements AutoCloseable {
         if(!token.equals(supplied))throw new ToolsHttp.Failure(403,"链接无效，请使用对方分享的完整链接");
     }
     private void handle(ToolsHttp.Request request,ToolsHttp.Response response)throws Exception {
+        if (awaitingRestore) throw new ToolsHttp.Failure(503, "分享正在恢复，请稍后刷新");
         check();
         if(request.method.equals("GET")&&(request.path.equals("/")||request.path.equals("/guest.css")||request.path.equals("/guest.js")||request.path.equals("/qrcodegen.js"))) {
             String name=request.path.equals("/")?"guest.html":request.path.substring(1);

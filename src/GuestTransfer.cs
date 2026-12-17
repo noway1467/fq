@@ -73,6 +73,7 @@ namespace FeiqLight
         private FileStream archiveInput;
         private volatile bool closed;
         private volatile bool stopping;
+        private volatile bool awaitingPublication;
         internal const long UploadQuota=100L*1024*1024*1024;
         internal const int UploadFileLimit=1000, UploadTaskLimit=4096;
         private const long MaxTimerMilliseconds = 24L * 24 * 60 * 60 * 1000;
@@ -104,9 +105,12 @@ namespace FeiqLight
         internal StopReason EndReason { get; private set; }
         internal volatile bool CleanupComplete;
         internal Action<string,string> Received;
+        internal Action Expired;
         internal GuestTransfer(IEnumerable<string> files,string destination,bool allowUpload,bool loopback=false,int lifetimeMinutes=AppSettings.DefaultGuestLifetimeMinutes,bool allowText=false)
             : this(files.Any()?SendBatch.Expand(files,StoreZipStream.MaxEntries):new List<SendBatch.Item>(),destination,allowUpload,loopback,lifetimeMinutes,allowText) { }
-        internal GuestTransfer(IEnumerable<SendBatch.Item> files,string destination,bool allowUpload,bool loopback=false,int lifetimeMinutes=AppSettings.DefaultGuestLifetimeMinutes,bool allowText=false)
+        internal GuestTransfer(IEnumerable<SendBatch.Item> files, string destination, bool allowUpload,
+            bool loopback = false, int lifetimeMinutes = AppSettings.DefaultGuestLifetimeMinutes,
+            bool allowText = false, GuestLink link = null)
         {
             if (lifetimeMinutes < 0 || lifetimeMinutes > AppSettings.MaxGuestLifetimeMinutes)
             {
@@ -115,7 +119,7 @@ namespace FeiqLight
             }
             this.destination=ReceiveStorage.Folder(destination);this.allowUpload=allowUpload;AllowText=allowText;
             if(allowUpload)ReceiveStorage.ValidateWritable(this.destination);
-            Token=ToolsService.RandomToken(32);
+            Token = link == null ? ToolsService.RandomToken(32) : link.Token;
             var directoryPaths=new Dictionary<string,DownloadDirectory>(StringComparer.Ordinal);
             foreach(SendBatch.Item source in files) {
                 var info=new FileInfo(source.Path);
@@ -149,9 +153,27 @@ namespace FeiqLight
             if(downloads.Count==0&&!allowUpload&&!allowText)throw new IOException("请先选择文件、开启接收或允许文本互传。");
             NeverExpires = lifetimeMinutes == 0;
             Until = NeverExpires ? default(DateTime) : DateTime.UtcNow.AddMinutes(lifetimeMinutes);
-            lifetimeMilliseconds = NeverExpires ? 0L : lifetimeMinutes * 60000L;
+            lifetimeMilliseconds = lifetimeMinutes * 60000L;
+            if (link != null && link.Port != 0)
+            {
+                link.ValidateSources(Snapshot());
+                Until = new DateTime(link.UntilTicks, DateTimeKind.Utc);
+                if (!NeverExpires)
+                {
+                    lifetimeMilliseconds = (long)(Until - DateTime.UtcNow).TotalMilliseconds;
+                    if (lifetimeMilliseconds <= 0) throw new IOException("分享已到期");
+                }
+            }
             lifetime.Restart();
-            http = new ToolsHttp(0, loopback, Handle, null, 1048576);
+            awaitingPublication = link != null;
+            http = new ToolsHttp(link == null ? 0 : link.Port, loopback, Handle, null, 1048576,
+                link == null ? null : System.Net.IPAddress.Parse(link.Address));
+            if (link != null && link.Port == 0)
+            {
+                link.Port = Port;
+                link.UntilTicks = Until.Ticks;
+                link.Files = Snapshot();
+            }
             if (!NeverExpires)
             {
                 expiry = new Timer(OnExpiryTick, null, NextTimerDue(lifetimeMilliseconds), Timeout.Infinite);
@@ -162,6 +184,15 @@ namespace FeiqLight
                     catch(IOException error){CleanupError="上传缓冲写入失败："+error.Message;}finally{Monitor.Exit(upload);}
             },null,1000,1000);
         }
+        private GuestLink.Source[] Snapshot()
+        {
+            return downloads.Values.Select(file => new GuestLink.Source
+            {
+                Path = file.Path, Relative = file.Relative, Size = file.Size, Modified = file.Modified,
+                Volume = file.Identity.Volume, IndexHigh = file.Identity.IndexHigh, IndexLow = file.Identity.IndexLow
+            }).ToArray();
+        }
+
         internal static int ParseLifetime(string text, string unit)
         {
             string normalized = AppSettings.NormalizeGuestLifetimeUnit(unit);
@@ -226,6 +257,8 @@ namespace FeiqLight
             if (remaining <= 0)
             {
                 End(StopReason.Expired);
+                Action expired = Expired;
+                if (expired != null) expired();
                 return;
             }
             lock (gate)
@@ -243,8 +276,11 @@ namespace FeiqLight
             if(request.Path!="/api/text"&&(request.Method=="GET"||request.Method=="HEAD"))if(supplied.Length==0)supplied=request.Parameter("token");
             if(supplied!=Token)throw new ToolsHttp.HttpError(403,"链接无效，请使用对方分享的完整链接。");
         }
+        internal void Publish() { awaitingPublication = false; }
+
         private void Handle(ToolsHttp.Request request,ToolsHttp.Response response)
         {
+            if (awaitingPublication) throw new ToolsHttp.HttpError(503, "分享正在恢复，请稍后刷新");
             Check();
             if(request.Method=="GET"&&(request.Path=="/"||request.Path=="/guest.css"||request.Path=="/guest.js"||request.Path=="/qrcodegen.js")) {
                 string name=request.Path=="/"?"guest.html":request.Path.Substring(1);
@@ -291,7 +327,7 @@ namespace FeiqLight
                             throw new ToolsHttp.HttpError(409, "接收设备剩余空间不足。");
                         string id = key ?? Guid.NewGuid().ToString("N");
                         upload = new Upload { Id = id, Name = name, Relative = relative, Size = size,
-                            Partial = Path.Combine(destination, ".fq-guest-" + id + ".part") };
+                            Partial = Path.Combine(destination, ".fq-guest-" + Guid.NewGuid().ToString("N") + ".part") };
                         using (new FileStream(upload.Partial, FileMode.CreateNew, FileAccess.Write)) { }
                         uploads.Add(id, upload);
                         reserved += size;

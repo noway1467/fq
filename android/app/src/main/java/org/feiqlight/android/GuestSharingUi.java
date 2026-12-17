@@ -9,7 +9,6 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
-import android.net.ConnectivityManager;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
@@ -80,6 +79,16 @@ final class GuestSharingUi {
     }
 
     void showGuest() {
+        ChatService source = a.service;
+        if (source != null && source.online() && (source.guestHost.sessions.notice != null
+                || !source.guestHost.sessions.active().isEmpty())) {
+            new GuestListUi(a, source).show();
+            return;
+        }
+        showPanel(source == null ? null : source.guestTransfer());
+    }
+
+    void showPanel(GuestTransfer active) {
         if (a.service == null || !a.service.online()) {
             a.error("请先连接局域网");
             return;
@@ -87,7 +96,6 @@ final class GuestSharingUi {
         ChatService source = a.service;
         a.guestFiles.clear();
         a.guestFiles.addAll(source.guestHost.guestFiles());
-        GuestTransfer active = source.guestTransfer();
         boolean running = active != null && active.active();
         LinearLayout box = a.column();
         LinearLayout card = a.column();
@@ -96,32 +104,32 @@ final class GuestSharingUi {
         card.setBackground(cardBg);
         card.setPadding(a.dp(14), a.dp(12), a.dp(14), a.dp(12));
 
-        LinearLayout topRow = a.row();
-        String badgeText = !running ? "未开启"
-                : active.neverExpires ? "开放中 · 不过期"
+        if (!running) {
+            new GuestConfigurationUi(a).show(source, box, card);
+            return;
+        }
+        String badgeText = active.neverExpires ? "开放中 · 不过期"
                 : "开放中 · " + GuestTransfer.formatRemaining(active.remainingMinutes());
-        TextView badge = a.text(badgeText, 12, running ? a.ONLINE : a.MUTED);
+        TextView badge = a.text(badgeText, 12, a.ONLINE);
         badge.setTypeface(null, Typeface.BOLD);
         badge.setPadding(a.dp(10), a.dp(4), a.dp(10), a.dp(4));
         badge.setBackground(a.shape(
-                MainActivity.blendColor(running ? a.ONLINE : a.MUTED, a.SURFACE, a.isDarkTheme() ? .28f : .14f), 99));
-        topRow.addView(badge);
-        card.addView(topRow);
-
-        if (running) {
-            showRunningGuest(source, active, box, card, badge);
-            return;
-        }
-        showConfigureGuest(source, box, card);
+                MainActivity.blendColor(a.ONLINE, a.SURFACE, a.isDarkTheme() ? .28f : .14f), 99));
+        card.addView(badge, new LinearLayout.LayoutParams(-2, -2));
+        TextView title = a.text(active.title(), 15, a.INK);
+        title.setPadding(0, a.dp(8), 0, 0);
+        title.setMaxLines(2);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        card.addView(title);
+        showRunningGuest(source, active, box, card, badge);
     }
 
     private void showRunningGuest(
             ChatService source, GuestTransfer active, LinearLayout box, LinearLayout card, TextView badge) {
         List<String> addresses = new ArrayList<>();
         try {
-            addresses.addAll(a.service != null
-                    ? a.service.localAddresses()
-                    : new LanNetwork(a.getSystemService(ConnectivityManager.class)).addresses());
+            if (active.loopback) addresses.add("127.0.0.1");
+            else addresses.addAll(source.localAddresses());
         } catch (IOException e) {
             a.error(e.getMessage());
         }
@@ -135,9 +143,6 @@ final class GuestSharingUi {
             LinearLayout.LayoutParams lcp = new LinearLayout.LayoutParams(-1, -2);
             lcp.topMargin = a.dp(10);
 
-            TextView ipLabel = a.text(address, 12, a.BLUE);
-            ipLabel.setTypeface(null, Typeface.BOLD);
-            linkCard.addView(ipLabel);
             TextView urlView = a.text(link, 12, a.MUTED);
             urlView.setTypeface(Typeface.MONOSPACE);
             urlView.setSingleLine();
@@ -148,20 +153,24 @@ final class GuestSharingUi {
             LinearLayout btnRow = a.row();
             Button copyBtn = a.button("复制链接", false);
             copyBtn.setTextColor(a.BLUE);
-            copyBtn.setMinHeight(a.dp(38));
+            copyBtn.setMinHeight(a.dp(44));
             copyBtn.setPadding(a.dp(10), a.dp(6), a.dp(10), a.dp(6));
             copyBtn.setBackground(new RippleDrawable(
                     ColorStateList.valueOf(a.accentSoftColor()),
                     a.shape(a.outgoingColor(), MainActivity.CONTROL_RADIUS), null));
-            copyBtn.setOnClickListener(v -> a.fileActionsUi.copyText("临时传输链接", link));
+            copyBtn.setOnClickListener(v -> {
+                if (a.service == source && source.guestHost.sessions.contains(active))
+                    a.fileActionsUi.copyText("临时传输链接", link);
+            });
 
-            Button qrBtn = a.button("显示二维码", false);
-            qrBtn.setMinHeight(a.dp(38));
+            Button qrBtn = a.button("二维码", false);
+            qrBtn.setMinHeight(a.dp(44));
             qrBtn.setPadding(a.dp(10), a.dp(6), a.dp(10), a.dp(6));
             GradientDrawable qrBg = a.shape(a.PALE, MainActivity.CONTROL_RADIUS);
             qrBg.setStroke(a.dp(1), a.LINE);
             qrBtn.setBackground(new RippleDrawable(ColorStateList.valueOf(a.accentSoftColor()), qrBg, null));
             qrBtn.setOnClickListener(v -> {
+                if (a.service != source || !source.guestHost.sessions.contains(active)) return;
                 try {
                     a.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(link + "&qr")));
                 } catch (ActivityNotFoundException e) {
@@ -179,9 +188,9 @@ final class GuestSharingUi {
         cp.bottomMargin = a.dp(8);
         box.addView(card, cp);
         Dialog dialog = a.sheet("临时浏览器传输", box, "结束临时传输", d -> {
+            if (source != a.service || !source.guestHost.sessions.contains(active)) return;
+            if (!source.guestHost.sessions.end(active)) return;
             d.dismiss();
-            if (source.guestTransfer() != active) return;
-            source.stopGuest();
             a.error("临时传输已结束，已接收文件保留");
         });
 
@@ -221,7 +230,7 @@ final class GuestSharingUi {
         Runnable countdown = new Runnable() {
             @Override public void run() {
                 if (!dialog.isShowing() || a.isDestroyed()) return;
-                if (source.guestTransfer() != active || !active.active()) {
+                if (a.service != source || !source.guestHost.sessions.contains(active)) {
                     dialog.dismiss();
                     a.error("传输已结束，重新开启可获取新链接");
                     return;
@@ -241,13 +250,8 @@ final class GuestSharingUi {
         });
     }
 
-    private void showConfigureGuest(ChatService source, LinearLayout box, LinearLayout card) {
-        new GuestConfigurationUi(a).show(source, box, card);
-    }
-
-
     void showGuestText(ChatService source, GuestTransfer active) {
-        if (a.service != source || source.guestTransfer() != active || !active.active() || !active.allowText) {
+        if (a.service != source || !source.guestHost.sessions.contains(active) || !active.allowText) {
             return;
         }
         if (a.guestTextDialog != null && a.guestTextDialog.isShowing()) a.guestTextDialog.dismiss();
@@ -396,8 +400,7 @@ final class GuestSharingUi {
             copy.setOnClickListener(v -> {
                 if (a.guestTextDialog != dialog
                         || a.service != source
-                        || source.guestTransfer() != active
-                        || !active.active()) {
+                        || !source.guestHost.sessions.contains(active)) {
                     clear.run();
                     dialog.dismiss();
                     return;
@@ -423,8 +426,7 @@ final class GuestSharingUi {
                 if (!dialog.isShowing() || a.isDestroyed()) return;
                 if (a.guestTextDialog != dialog
                         || a.service != source
-                        || source.guestTransfer() != active
-                        || !active.active()) {
+                        || !source.guestHost.sessions.contains(active)) {
                     clear.run();
                     dialog.dismiss();
                     return;
@@ -462,8 +464,7 @@ final class GuestSharingUi {
         send.setOnClickListener(v -> {
             if (a.guestTextDialog != dialog
                     || a.service != source
-                    || source.guestTransfer() != active
-                    || !active.active()) {
+                    || !source.guestHost.sessions.contains(active)) {
                 clear.run();
                 dialog.dismiss();
                 return;

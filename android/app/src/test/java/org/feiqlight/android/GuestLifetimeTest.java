@@ -191,7 +191,107 @@ public final class GuestLifetimeTest {
             }
         }
         ServiceController<ChatService> controller=Robolectric.buildService(ChatService.class).create();
-        try {assertNull("服务重建不能恢复旧链接",controller.get().guestTransfer());}finally{controller.destroy();}
+        try {assertNull("已结束的分享不应在服务重建后恢复",controller.get().guestTransfer());}finally{controller.destroy();}
+    }
+
+    private static void settleShares(ChatService service) throws Exception {
+        for (int i = 0; i < 3; i++) {
+            service.guestCleanup.submit(() -> { }).get(5, TimeUnit.SECONDS);
+            service.guestTasks.submit(() -> { }).get(5, TimeUnit.SECONDS);
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+        }
+    }
+
+    @Test public void multipleSharesKeepOriginalLinksAndDeadlinesAcrossServiceRestart() throws Exception {
+        Context app = RuntimeEnvironment.getApplication();
+        SharedPreferences prefs = app.getSharedPreferences("settings", 0);
+        prefs.edit().clear().putBoolean("auto_connect", false).putBoolean("connection_enabled", false).commit();
+        LanNode.Listener quiet = new LanNode.Listener() {
+            public void peersChanged() { }
+            public void error(String message) { }
+            public void message(LanNode.Peer peer, LanNode.Message message, boolean update) { }
+        };
+        String original = null;
+        long deadline = 0;
+        FileFeaturesTest.Docs documents = FileFeaturesTest.provider(app);
+        documents.stableMetadata = true;
+        String fileId = documents.createDocument("root", "text/plain", "会议记录 English.txt");
+        android.net.Uri file = android.provider.DocumentsContract.buildDocumentUri("feiq.documents", fileId);
+        byte[] contents = "文档恢复".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        java.nio.file.Files.write(documents.files.get(fileId).toPath(), contents);
+        for (int run = 0; run < 2; run++) {
+            prefs.edit().putBoolean("dark_mode", run > 0).commit();
+            ServiceController<ChatService> sc = Robolectric.buildService(ChatService.class).create();
+            ChatService service = sc.get();
+            service.networkFactory = manager -> new LanNetwork(manager, Collections::emptyList);
+            Shadows.shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(
+                    new ComponentName(app, ChatService.class), service.onBind(new Intent()));
+            try (LanNode node = new LanNode(TestPorts.chat(), true, "guest-list", "host", "测试", "", quiet);
+                 ActivityController<MainActivity> ac = Robolectric.buildActivity(MainActivity.class).setup()) {
+                settle(service);
+                node.start();
+                service.node = node;
+                GuestSessions sessions = service.guestHost.sessions;
+                if (run == 0) {
+                    service.guestFactory = (items, paths, upload, route, text) ->
+                            new GuestTransfer(service, items, paths, upload, true, null, text);
+                    GuestTransfer.saveConfig(app, "2", "hours", false, true);
+                    service.startGuest(Collections.singletonList(file), false, true, success -> assertTrue(success));
+                    settleShares(service);
+                    GuestTransfer first = service.guestTransfer();
+                    first.publishText("仅内存");
+                    original = first.url("127.0.0.1");
+                    deadline = first.until;
+                    GuestTransfer.saveConfig(app, "", "never", true, false);
+                    service.startGuest(Collections.singletonList(file), true, false, success -> assertTrue(success));
+                } else sessions.restore();
+                settleShares(service);
+                assertEquals(sessions.notice, 2, sessions.active().size());
+                GuestTransfer timed = sessions.active().stream().filter(item -> !item.neverExpires).findFirst().orElseThrow();
+                GuestTransfer unlimited = sessions.active().stream().filter(item -> item.neverExpires).findFirst().orElseThrow();
+                assertEquals(original, timed.url("127.0.0.1"));
+                assertEquals(deadline, timed.until);
+                HttpURLConnection response = request(timed, timed.token);
+                try (InputStream input = response.getInputStream()) {
+                    String body = new String(input.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+                    String download = new JSONObject(body).getJSONArray("files").getJSONObject(0).getString("id");
+                    URL url = new URL("http://127.0.0.1:" + timed.port() + "/file?id=" + download);
+                    HttpURLConnection get = (HttpURLConnection) url.openConnection(java.net.Proxy.NO_PROXY);
+                    get.setRequestProperty("X-FQ-Guest", timed.token);
+                    try (InputStream stream = get.getInputStream()) { assertArrayEquals(contents, stream.readAllBytes()); }
+                    finally { get.disconnect(); }
+                } finally { response.disconnect(); }
+                ac.get().guestSharingUi.showGuest();
+                Dialog list = ShadowDialog.getLatestDialog();
+                screenshot(list, run == 0 ? "guest-list-light" : "guest-list-dark");
+                assertEquals(2, views(list.getWindow().getDecorView()).stream().filter(v -> v instanceof Button
+                        && "复制链接".contentEquals(((Button) v).getText())).count());
+                if (run == 1) {
+                    assertTrue(timed.texts(true).isEmpty());
+                    button(list, "复制链接").performClick();
+                    String copied = app.getSystemService(ClipboardManager.class).getPrimaryClip().getItemAt(0).getText().toString();
+                    assertEquals(sessions.active().get(0).url("127.0.0.1"), copied);
+                    button(list, "结束分享").performClick();
+                    assertEquals(1, sessions.active().size());
+                    GuestTransfer remaining = sessions.active().get(0);
+                    assertTrue(remaining.active());
+                    assertTrue(timed.active() != unlimited.active());
+                    assertTrue(app.getContentResolver().getPersistedUriPermissions().stream()
+                            .anyMatch(permission -> permission.getUri().equals(file) && permission.isReadPermission()));
+                    button(list, "查看详情").performClick();
+                    button(ShadowDialog.getLatestDialog(), "结束临时传输").performClick();
+                    assertTrue(GuestLink.index(app).getAll().isEmpty());
+                    assertTrue(sessions.active().isEmpty());
+                    assertFalse(app.getContentResolver().getPersistedUriPermissions().stream()
+                            .anyMatch(permission -> permission.getUri().equals(file)));
+                }
+                list.dismiss();
+                service.node = null;
+            } finally {
+                sc.destroy();
+                assertTrue(service.guestCleanup.awaitTermination(5, TimeUnit.SECONDS));
+            }
+        }
     }
     @Test public void editorAndCountdownLightAndDark()throws Exception {
         Context context=RuntimeEnvironment.getApplication();SharedPreferences prefs=context.getSharedPreferences("settings",0);
@@ -205,19 +305,28 @@ public final class GuestLifetimeTest {
                 settle(service);node.start();set(service,"node",node);MainActivity activity=ac.get();invoke(activity,"showGuest");Dialog dialog=ShadowDialog.getLatestDialog();
                 EditText input=input(dialog);assertEquals("60",input.getText().toString());
                 Button unitBtn=unitButton(dialog);assertEquals("分钟",unitBtn.getText().toString());
-                input.setText("0");button(dialog,"保存有效期").performClick();assertNotNull(input.getError());assertEquals(60,GuestTransfer.lifetimeMinutes(context));
-                Switch receive=(Switch)views(dialog.getWindow().getDecorView()).stream().filter(v->v instanceof Switch&&"允许对方向我发送文件".contentEquals(((Switch)v).getText())).findFirst().orElseThrow();
-                Switch allowText=(Switch)views(dialog.getWindow().getDecorView()).stream().filter(v->v instanceof Switch&&"允许文本互传".contentEquals(((Switch)v).getText())).findFirst().orElseThrow();
+                input.setText("0");
+                button(dialog, "保存").performClick();
+                assertNotNull(input.getError());
+                assertEquals(60, GuestTransfer.lifetimeMinutes(context));
+                Switch receive = (Switch) views(dialog.getWindow().getDecorView()).stream()
+                        .filter(v -> v instanceof Switch && "允许上传".contentEquals(((Switch) v).getText())).findFirst().orElseThrow();
+                Switch allowText = (Switch) views(dialog.getWindow().getDecorView()).stream()
+                        .filter(v -> v instanceof Switch && "文本互传".contentEquals(((Switch) v).getText())).findFirst().orElseThrow();
                 assertFalse(receive.isChecked());assertFalse(allowText.isChecked());
                 receive.setChecked(true);allowText.setChecked(true);
                 assertTrue(GuestTransfer.allowUpload(context));assertTrue(GuestTransfer.allowText(context));
-                input.setText("120");button(dialog,"保存有效期").performClick();assertNull(input.getError());assertEquals(120,GuestTransfer.lifetimeMinutes(context));
+                input.setText("120");
+                button(dialog, "保存").performClick();
+                assertNull(input.getError());
+                assertEquals(120, GuestTransfer.lifetimeMinutes(context));
                 screenshot(dialog,"android-guest-settings-"+(dark?"dark":"light"));
                 Button folderButton=button(dialog,"添加文件夹");assertTrue(folderButton.getWidth()>0);assertTrue(folderButton.getRight()<=((View)folderButton.getParent()).getWidth());
                 dialog.dismiss();
                 invoke(activity,"settings");Dialog settings=ShadowDialog.getLatestDialog();button(settings,"保存").performClick();settle(service);assertEquals(120,GuestTransfer.lifetimeMinutes(context));assertTrue(GuestTransfer.allowUpload(context));assertTrue(GuestTransfer.allowText(context));if(settings.isShowing())settings.dismiss();
                 invoke(activity,"showGuest");dialog=ShadowDialog.getLatestDialog();assertEquals("120",input(dialog).getText().toString());
-                Switch reopenedText=(Switch)views(dialog.getWindow().getDecorView()).stream().filter(v->v instanceof Switch&&"允许文本互传".contentEquals(((Switch)v).getText())).findFirst().orElseThrow();
+                Switch reopenedText = (Switch) views(dialog.getWindow().getDecorView()).stream()
+                        .filter(v -> v instanceof Switch && "文本互传".contentEquals(((Switch) v).getText())).findFirst().orElseThrow();
                 assertTrue(reopenedText.isChecked());dialog.dismiss();
                 try(GuestTransfer server=new GuestTransfer(context,Collections.emptyList(),true,true,true)) {
                     set(service,"guestTransfer",server);invoke(activity,"showGuest");dialog=ShadowDialog.getLatestDialog();screenshot(dialog,"android-guest-active-"+(dark?"dark":"light"));

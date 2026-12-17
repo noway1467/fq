@@ -98,10 +98,15 @@ namespace FeiqLight
         private readonly bool loopback;
         private readonly int bodyLimit;
         internal readonly int Port;
-        internal ToolsHttp(int port, bool loopback, Action<Request, Response> handler, SecureIdentity security = null, int bodyLimit = 16384)
+        internal ToolsHttp(int port, bool loopback, Action<Request, Response> handler, SecureIdentity security = null,
+            int bodyLimit = 16384, IPAddress localAddress = null)
         {
             if(bodyLimit<0||bodyLimit>1048576)throw new ArgumentOutOfRangeException("bodyLimit");this.bodyLimit=bodyLimit;
-            this.security=security;this.loopback=loopback;this.handler = handler; listener = new TcpListener(loopback ? IPAddress.Loopback : IPAddress.Any, port); listener.Start(16);
+            this.security = security;
+            this.loopback = loopback;
+            this.handler = handler;
+            listener = new TcpListener(loopback ? IPAddress.Loopback : localAddress ?? IPAddress.Any, port);
+            listener.Start(16);
             Port = ((IPEndPoint)listener.LocalEndpoint).Port; Task.Run((Action)Accept);
             if(security!=null){security.TrustRevoked+=OnTrustRevoked;security.RegisterReverseListener(Port,AcceptReverse);}
         }

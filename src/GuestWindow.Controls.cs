@@ -54,6 +54,7 @@ namespace FeiqLight
                     return;
                 }
                 caption = nextCaption;
+                AccessibleName = caption;
                 fill = nextFill;
                 fore = nextFore;
                 dotColor = nextDot;
@@ -385,20 +386,20 @@ namespace FeiqLight
             int h = emptyPanel.Height;
             if (w < 24 || h < 24) return;
 
+            if (session != null && session.Active)
+            {
+                string content = upload.Checked ? (session.AllowText ? "接收文件与文本互传" : "接收文件") : "文本互传";
+                TextRenderer.DrawText(g, content, Theme.Section, emptyPanel.ClientRectangle, Theme.Muted,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                return;
+            }
             int textWidth = Math.Max(40, w - (int)(48 * scale));
-            int titleH = TextRenderer.MeasureText(
-                g, "暂无待分享文件", Theme.Section, new Size(textWidth, 0), TextFormatFlags.NoPrefix).Height;
-            int subH = TextRenderer.MeasureText(
-                g,
-                "点击添加或拖入文件（也可仅开启接收）",
-                Theme.Small,
-                new Size(textWidth, 0),
-                TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix).Height;
-            bool showIcon = h >= titleH + subH + (int)(74 * scale);
+            const string prompt = "点击添加或拖入文件";
+            int titleH = TextRenderer.MeasureText(g, prompt, Theme.Body, new Size(textWidth, 0), TextFormatFlags.NoPrefix).Height;
+            bool showIcon = h >= titleH + (int)(74 * scale);
             float chipSize = showIcon ? 44F * scale : 0F;
             float gapAfterChip = showIcon ? 12F * scale : 0F;
-            float gapBetweenText = 4F * scale;
-            float totalH = chipSize + gapAfterChip + titleH + gapBetweenText + subH;
+            float totalH = chipSize + gapAfterChip + titleH;
             float startY = Math.Max(6F * scale, (h - totalH) / 2F);
 
             if (showIcon)
@@ -423,20 +424,11 @@ namespace FeiqLight
             var titleRect = new Rectangle((int)(24 * scale), (int)startY, textWidth, titleH + 2);
             TextRenderer.DrawText(
                 g,
-                "暂无待分享文件",
-                Theme.Section,
+                prompt,
+                Theme.Body,
                 titleRect,
-                Theme.Ink,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.NoPrefix);
-            var subRect = new Rectangle((int)(24 * scale), titleRect.Bottom + (int)gapBetweenText, textWidth, subH + 4);
-            TextRenderer.DrawText(
-                g,
-                "点击或拖入文件（也可仅开启接收）",
-                Theme.Small,
-                subRect,
                 Theme.Muted,
-                TextFormatFlags.HorizontalCenter | TextFormatFlags.Top |
-                TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix);
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.Top | TextFormatFlags.NoPrefix);
         }
 
         private void DrawFileItem(object sender, DrawItemEventArgs e)

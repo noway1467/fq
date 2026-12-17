@@ -1,0 +1,142 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using System.Web.Script.Serialization;
+
+namespace FeiqLight
+{
+    internal sealed class GuestLink
+    {
+        internal sealed class Source
+        {
+            public string Path { get; set; }
+            public string Relative { get; set; }
+            public long Size { get; set; }
+            public long Modified { get; set; }
+            public uint Volume { get; set; }
+            public uint IndexHigh { get; set; }
+            public uint IndexLow { get; set; }
+        }
+
+        public string Token { get; set; }
+        public int Port { get; set; }
+        public string Address { get; set; }
+        public string Network { get; set; }
+        public long UntilTicks { get; set; }
+        public int Minutes { get; set; }
+        public string Unit { get; set; }
+        public bool Upload { get; set; }
+        public bool Text { get; set; }
+        public string Destination { get; set; }
+        public Source[] Files { get; set; }
+        internal GuestTransfer Server;
+        internal string StoragePath;
+
+        internal string Title
+        {
+            get
+            {
+                if (Files.Length == 0) return Upload ? (Text ? "接收文件与文本互传" : "接收文件") : "文本互传";
+                string first = Path.GetFileName(Files[0].Path);
+                return Files.Length == 1 ? first : first + " 等 " + Files.Length + " 个文件";
+            }
+        }
+
+        internal void ValidateSources(Source[] current)
+        {
+            if (current.Length != Files.Length) throw new IOException("分享文件数量已改变");
+            for (int i = 0; i < current.Length; i++)
+            {
+                Source before = Files[i], now = current[i];
+                if (before.Path != now.Path || before.Size != now.Size || before.Modified != now.Modified ||
+                    before.Volume != now.Volume || before.IndexHigh != now.IndexHigh || before.IndexLow != now.IndexLow)
+                    throw new IOException("分享文件已更改或被替换，请重新选择");
+            }
+        }
+
+        private static JavaScriptSerializer Serializer()
+        {
+            return new JavaScriptSerializer { MaxJsonLength = StoreZipStream.MaxEntries * 32768 };
+        }
+
+        internal void Save(string folder)
+        {
+            Directory.CreateDirectory(folder);
+            StoragePath = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".link");
+            byte[] bytes = Encoding.UTF8.GetBytes(Serializer().Serialize(this));
+            SecureIdentity.AtomicBytes(StoragePath, ProtectedData.Protect(bytes, null, DataProtectionScope.CurrentUser));
+        }
+
+        internal static GuestLink Read(string path)
+        {
+            byte[] bytes = ProtectedData.Unprotect(File.ReadAllBytes(path), null, DataProtectionScope.CurrentUser);
+            GuestLink link = Serializer().Deserialize<GuestLink>(Encoding.UTF8.GetString(bytes));
+            if (link == null || !SecureIdentity.ValidFingerprint(link.Token) || link.Port < 1 || link.Port > 65535 ||
+                link.Files == null || link.Files.Length > StoreZipStream.MaxEntries || (link.Minutes == 0) != (link.UntilTicks == 0))
+                throw new IOException("无法识别分享记录");
+            link.StoragePath = path;
+            return link;
+        }
+    }
+
+    // 按系统网络配置文件和网卡识别原局域网。同一无线网卡可能在不同地点拿到相同的私网地址。
+    internal static class GuestNetwork
+    {
+        [ComImport, Guid("DCB00000-570F-4A9B-8D69-199FDBA5723B"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
+        private interface NetworkManager
+        {
+            void GetNetworks();
+            void GetNetwork();
+            Connections GetNetworkConnections();
+        }
+        [ComImport, Guid("DCB00006-570F-4A9B-8D69-199FDBA5723B"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
+        private interface Connections
+        {
+            void GetEnumeratorObject();
+            [PreserveSig] int Next(uint count, out Connection connection, out uint fetched);
+        }
+        [ComImport, Guid("DCB00005-570F-4A9B-8D69-199FDBA5723B"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
+        private interface Connection
+        {
+            Profile GetNetwork();
+            void GetInternetStatus();
+            void GetStatus();
+            void GetConnectivity();
+            void GetConnectionId();
+            Guid GetAdapterId();
+        }
+        [ComImport, Guid("DCB00002-570F-4A9B-8D69-199FDBA5723B"), InterfaceType(ComInterfaceType.InterfaceIsDual)]
+        private interface Profile
+        {
+            void GetName();
+            void SetName();
+            void GetDescription();
+            void SetDescription();
+            Guid GetNetworkId();
+        }
+
+        internal static Dictionary<string, string> Current(LanService network)
+        {
+            if (network.LoopbackOnly) return new Dictionary<string, string> { { "127.0.0.1", "loopback" } };
+            List<LanNetwork.Link> links = network.NetworkLinks();
+            var result = new Dictionary<string, string>();
+            if (links.Count == 0) return result;
+            Type type = Type.GetTypeFromCLSID(new Guid("DCB00C01-570F-4A9B-8D69-199FDBA5723B"));
+            var manager = (NetworkManager)Activator.CreateInstance(type);
+            Connections connections = manager.GetNetworkConnections();
+            Connection connection;
+            uint fetched;
+            while (connections.Next(1, out connection, out fetched) == 0 && fetched == 1)
+            {
+                Guid adapter = connection.GetAdapterId();
+                foreach (var link in links.Where(item => new Guid(item.AdapterId) == adapter))
+                    result[link.Address.ToString()] = adapter + "/" + connection.GetNetwork().GetNetworkId() + "/" + link.Mask;
+            }
+            return result;
+        }
+    }
+}

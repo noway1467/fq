@@ -104,6 +104,30 @@ final class LanNetwork implements LanNode.SocketBinding {
         return cachedNetwork;
     }
     @Override public synchronized Object networkKey() throws IOException {select();return cachedKey;}
+
+    synchronized String guestNetworkKey() throws IOException {
+        Network network = select();
+        if (cachedLocal) return cachedKey.toString();
+        if (network == null) throw new IOException("没有可用于分享的局域网地址");
+        List<String> routes = new ArrayList<>();
+        for (RouteInfo route : cachedLinks.getRoutes()) {
+            if (route.getGateway() instanceof Inet4Address && route.isDefaultRoute())
+                routes.add(route.getGateway().getHostAddress());
+        }
+        Collections.sort(routes);
+        // 系统能提供 Wi-Fi 配置身份时支持断网后恢复，身份被隐藏时只认原 Network。
+        String identity = "network:" + network.getNetworkHandle();
+        NetworkCapabilities caps = manager.getNetworkCapabilities(network);
+        if (android.os.Build.VERSION.SDK_INT >= 29 && caps != null
+                && caps.getTransportInfo() instanceof android.net.wifi.WifiInfo) {
+            int id = ((android.net.wifi.WifiInfo) caps.getTransportInfo()).getNetworkId();
+            if (id >= 0) identity = "wifi:" + id;
+        }
+        String addresses = cachedLinks.getLinkAddresses().stream()
+                .filter(link -> link.getAddress() instanceof Inet4Address)
+                .map(LinkAddress::toString).sorted().collect(java.util.stream.Collectors.joining(","));
+        return identity + "/" + cachedLinks.getInterfaceName() + "/" + routes + "/" + addresses;
+    }
     private void scan() throws IOException {
         Network chosen=null; LinkProperties chosenLinks=null; int best=-1;
         Set<String> nonLanInterfaces=new HashSet<>();

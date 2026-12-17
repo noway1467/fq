@@ -14,6 +14,7 @@ import org.feiqlight.android.core.*;
 /** 负责访客局域网分享、本机文件夹共享、设备工具网关与配对码操作。 */
 final class GuestToolsHost {
     private final ChatService service;
+    final GuestSessions sessions;
     private final List<ToolsGateway> gateways = new CopyOnWriteArrayList<>();
     private SharedFiles sharedFiles;
     private volatile long guestEpoch;
@@ -26,6 +27,7 @@ final class GuestToolsHost {
 
     GuestToolsHost(ChatService service) {
         this.service = service;
+        sessions = new GuestSessions(service);
     }
 
     void pushClipboard(LanNode.Peer peer, String text) {
@@ -232,16 +234,21 @@ final class GuestToolsHost {
     }
 
     void requestStopGuest() {
-        GuestTransfer guest = service.guestTransfer;
-        if (guest != null) guest.requestStop();
+        sessions.requestStop();
     }
 
     void stopGuest() {
-        stopGuestSession();
-        clearGuestFiles();
+        cancelPreparation();
+        GuestTransfer selected = service.guestTransfer;
+        if (selected != null) sessions.end(selected);
     }
 
-    private void stopGuestSession() {
+    void suspendGuests() {
+        cancelPreparation();
+        sessions.suspend();
+    }
+
+    private void cancelPreparation() {
         guestEpoch++;
         LanNode.Transfer task = guestPreparation;
         guestPreparation = null;
@@ -249,15 +256,7 @@ final class GuestToolsHost {
         DocumentGrants.Lease preparing = preparationGrants;
         preparationGrants = null;
         if (preparing != null) preparing.close();
-        GuestTransfer previous = service.guestTransfer;
-        service.guestTransfer = null;
-        if (previous != null) {
-            previous.requestStop();
-            service.guestCleanup.execute(() -> {
-                previous.close();
-                if (!previous.cleanupError.isEmpty()) service.showError(previous.cleanupError);
-            });
-        }
+        clearGuestFiles();
     }
 
     void startGuest(List<Uri> files, boolean upload, boolean text, Consumer<Boolean> done) {
@@ -280,7 +279,6 @@ final class GuestToolsHost {
             return;
         }
         long selection = selectionRevision;
-        stopGuestSession();
         long epoch = guestEpoch;
         LanNetwork route = service.lanNetwork();
         LanNode current = service.node;
@@ -318,15 +316,6 @@ final class GuestToolsHost {
                 }
                 ChatService.checkTransfer(task);
                 GuestTransfer created = service.guestFactory.create(sources, relatives, upload, route, text);
-                created.onClosed(() -> {
-                    grants.close();
-                    service.main.post(() -> {
-                        if (epoch == guestEpoch && selection == selectionRevision) clearGuestFiles();
-                    });
-                });
-                transferred = true;
-                created.received = () -> service.main.post(service::changed);
-                created.warning = service::showError;
                 if (service.stopped
                         || task.isCancelled()
                         || epoch != guestEpoch
@@ -336,19 +325,28 @@ final class GuestToolsHost {
                     service.main.post(() -> done.accept(false));
                     return;
                 }
+                GuestLink link;
+                try {
+                    link = GuestLink.prepare(service, created, route, sources);
+                } catch (Exception error) {
+                    created.close();
+                    throw error;
+                }
+                transferred = true;
                 service.main.post(() -> {
                     if (service.stopped
                             || epoch != guestEpoch
                             || !service.online()
                             || service.node != current
-                            || transport != current.transportEpoch()) {
-                        created.requestStop();
-                        if (service.guestCleanup.isShutdown()) created.closeAsync();
-                        else service.guestCleanup.execute(created::close);
+                            || transport != current.transportEpoch()
+                            || !sessions.publish(created, link, files, grants)) {
+                        link.discard(service);
+                        grants.close();
+                        sessions.close(created);
                         done.accept(false);
                         return;
                     }
-                    service.guestTransfer = created;
+                    if (selection == selectionRevision) clearGuestFiles();
                     done.accept(true);
                 });
             } catch (Exception error) {

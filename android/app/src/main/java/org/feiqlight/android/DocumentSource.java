@@ -79,6 +79,11 @@ final class DocumentSource implements LanNode.Source {
     public String key(){return uri.toString();}public String name(){return name;}public long size(){return size;}public long modified(){return modified;}
     public boolean verifiedUnchanged()throws IOException {if(identity==null)return false;try(InputStream ignored=open(0)){return true;}}
     public String relativePath(){return relative;}
+    String identityKey() {
+        if (android.os.Build.VERSION.SDK_INT < 27 || identity == null) return "";
+        return identity.st_dev + "/" + identity.st_ino + "/" + identity.st_mtim.tv_sec + "/" + identity.st_mtim.tv_nsec
+                + "/" + identity.st_ctim.tv_sec + "/" + identity.st_ctim.tv_nsec;
+    }
     void check()throws IOException {check(null);}
     void check(CancellationSignal cancellation)throws IOException {
         if(cancellation!=null)cancellation.throwIfCanceled();

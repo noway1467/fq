@@ -29,29 +29,27 @@ final class GuestConfigurationUi {
     }
 
     void show(ChatService source, LinearLayout box, LinearLayout card) {
-        String summaryText = a.guestFiles.isEmpty() ? "未选择分享文件" : "已选 " + a.guestFiles.size() + " 项";
-        TextView fileSummary = a.text(summaryText, 14, a.INK);
-        fileSummary.setTypeface(null, Typeface.BOLD);
-        fileSummary.setPadding(0, a.dp(10), 0, a.dp(4));
-        card.addView(fileSummary);
         List<Uri> selectedFiles = new ArrayList<>(a.guestFiles);
         TextView listPreview = a.text("正在读取文件名…", 12, a.MUTED);
         if (!selectedFiles.isEmpty()) {
+            TextView fileSummary = a.text("已选 " + selectedFiles.size() + " 项", 14, a.INK);
+            fileSummary.setTypeface(null, Typeface.BOLD);
+            fileSummary.setPadding(0, 0, 0, a.dp(6));
+            card.addView(fileSummary);
             listPreview.setLineSpacing(a.dp(2), 1);
             listPreview.setPadding(0, 0, 0, a.dp(8));
             card.addView(listPreview);
         }
 
         LinearLayout pickRow = a.row();
-        pickRow.setPadding(0, a.dp(4), 0, 0);
-        Button pickBtn = a.button(a.guestFiles.isEmpty() ? "选择分享文件" : "重新选择", false);
+        Button pickBtn = a.button(a.guestFiles.isEmpty() ? "选择文件" : "重新选择", false);
         pickBtn.setTextSize(13.5f);
         pickBtn.setTextColor(a.BLUE);
         pickBtn.setMinimumWidth(0);
         pickBtn.setMinWidth(0);
         pickBtn.setMinimumHeight(0);
-        pickBtn.setMinHeight(a.dp(38));
-        pickBtn.setPadding(a.dp(12), a.dp(6), a.dp(12), a.dp(6));
+        pickBtn.setMinHeight(a.dp(44));
+        pickBtn.setPadding(a.dp(4), a.dp(6), a.dp(4), a.dp(6));
         pickBtn.setBackground(new RippleDrawable(
                 ColorStateList.valueOf(a.accentSoftColor()),
                 a.shape(a.outgoingColor(), MainActivity.CONTROL_RADIUS), null));
@@ -64,12 +62,12 @@ final class GuestConfigurationUi {
         folderBtn.setMinimumWidth(0);
         folderBtn.setMinWidth(0);
         folderBtn.setMinimumHeight(0);
-        folderBtn.setMinHeight(a.dp(38));
-        folderBtn.setPadding(a.dp(12), a.dp(6), a.dp(12), a.dp(6));
+        folderBtn.setMinHeight(a.dp(44));
+        folderBtn.setPadding(a.dp(4), a.dp(6), a.dp(4), a.dp(6));
         GradientDrawable folderBg = a.shape(a.SURFACE, MainActivity.CONTROL_RADIUS);
         folderBg.setStroke(a.dp(1), a.LINE);
         folderBtn.setBackground(new RippleDrawable(ColorStateList.valueOf(a.accentSoftColor()), folderBg, null));
-        LinearLayout.LayoutParams folderParams = new LinearLayout.LayoutParams(-2, -2);
+        LinearLayout.LayoutParams folderParams = a.weight();
         if (!a.guestFiles.isEmpty()) folderParams.rightMargin = a.dp(8);
         pickRow.addView(folderBtn, folderParams);
 
@@ -81,7 +79,7 @@ final class GuestConfigurationUi {
             clearBtn.setMinimumWidth(0);
             clearBtn.setMinWidth(0);
             clearBtn.setMinimumHeight(0);
-            clearBtn.setMinHeight(a.dp(38));
+            clearBtn.setMinHeight(a.dp(44));
             clearBtn.setPadding(a.dp(12), a.dp(6), a.dp(12), a.dp(6));
             GradientDrawable clearBg = a.shape(a.SURFACE, MainActivity.CONTROL_RADIUS);
             clearBg.setStroke(a.dp(1), a.LINE);
@@ -99,9 +97,9 @@ final class GuestConfigurationUi {
         uploadCard.setBackground(uploadBg);
         uploadCard.setPadding(a.dp(14), a.dp(4), a.dp(14), a.dp(8));
         boolean[] restoringSwitch = {false};
-        Switch receive = a.settingsUi.settingSwitch("允许对方向我发送文件", GuestTransfer.allowUpload(a));
+        Switch receive = a.settingsUi.settingSwitch("允许上传", GuestTransfer.allowUpload(a));
         uploadCard.addView(receive);
-        Switch allowText = a.settingsUi.settingSwitch("允许文本互传", GuestTransfer.allowText(a));
+        Switch allowText = a.settingsUi.settingSwitch("文本互传", GuestTransfer.allowText(a));
         allowText.setContentDescription("允许文本互传");
         uploadCard.addView(allowText);
         Runnable persistSwitches = () -> {
@@ -143,7 +141,7 @@ final class GuestConfigurationUi {
         lifetime.setHintTextColor(a.MUTED);
         lifetime.setPadding(a.dp(14), a.dp(8), a.dp(8), a.dp(8));
         lifetime.setBackground(null);
-        lifetime.setMinHeight(a.dp(42));
+        lifetime.setMinHeight(a.dp(44));
         lifetime.setContentDescription("链接有效期");
         lifetime.setInputType(InputType.TYPE_CLASS_NUMBER);
 
@@ -156,19 +154,20 @@ final class GuestConfigurationUi {
         lpInput.rightMargin = a.dp(8);
         lifetimeRow.addView(lifetimeBox, lpInput);
 
-        Button saveLifetime = a.button("保存有效期", false);
+        Button saveLifetime = a.button("保存", false);
+        saveLifetime.setContentDescription("保存有效期");
         saveLifetime.setTextSize(14);
         saveLifetime.setMinimumWidth(0);
         saveLifetime.setMinWidth(0);
         saveLifetime.setMinimumHeight(0);
-        saveLifetime.setMinHeight(a.dp(42));
+        saveLifetime.setMinHeight(a.dp(44));
         saveLifetime.setPadding(a.dp(14), a.dp(6), a.dp(14), a.dp(6));
         GradientDrawable saveBg = a.shape(a.SURFACE, MainActivity.CONTROL_RADIUS);
         saveBg.setStroke(a.dp(1), a.LINE);
         saveLifetime.setBackground(new RippleDrawable(ColorStateList.valueOf(a.accentSoftColor()), saveBg, null));
         saveLifetime.setOnClickListener(v -> {
             if (saveGuestConfig(lifetime, selectedUnit[0], receive.isChecked(), allowText.isChecked())) {
-                a.error("配置已保存，下次开启时使用");
+                a.error("有效期已保存");
             }
         });
         lifetimeRow.addView(saveLifetime, new LinearLayout.LayoutParams(-2, -2));
@@ -182,6 +181,11 @@ final class GuestConfigurationUi {
             Button primary = d.getWindow().getDecorView().findViewWithTag("sheet-primary");
             primary.setEnabled(false);
             primary.setText("正在准备…");
+            receive.setEnabled(false);
+            allowText.setEnabled(false);
+            lifetime.setEnabled(false);
+            unitButton.setEnabled(false);
+            saveLifetime.setEnabled(false);
             pickRow.setEnabled(false);
             for (int index = 0; index < pickRow.getChildCount(); index++)
                 pickRow.getChildAt(index).setEnabled(false);
@@ -192,6 +196,11 @@ final class GuestConfigurationUi {
                         if (a.isDestroyed() || a.isFinishing() || a.service != source || !d.isShowing()) return;
                         primary.setEnabled(true);
                         primary.setText("开启临时传输");
+                        receive.setEnabled(true);
+                        allowText.setEnabled(true);
+                        lifetime.setEnabled(!GuestTransfer.UNIT_NEVER.equals(selectedUnit[0]));
+                        unitButton.setEnabled(true);
+                        saveLifetime.setEnabled(true);
                         pickRow.setEnabled(true);
                         for (int index = 0; index < pickRow.getChildCount(); index++)
                             pickRow.getChildAt(index).setEnabled(true);
@@ -233,7 +242,7 @@ final class GuestConfigurationUi {
                 dialog.dismiss();
                 source.guestHost.clearGuestFiles();
                 a.guestFiles.clear();
-                a.guestSharingUi.showGuest();
+                a.guestSharingUi.showPanel(null);
             });
         }
     }

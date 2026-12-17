@@ -17,7 +17,6 @@ namespace FeiqLight
         private readonly Font monoFont = new Font("Consolas", 9.5F);
         private readonly Panel headerStrip = new BufferedCanvas();
         private readonly StatusChip statusChip = new StatusChip();
-        private readonly Label headerHint = Theme.Label("局域网 HTTP 直传 · 仅传非敏感内容", Theme.Small, Theme.Muted);
         private readonly Panel workspace = new BufferedCanvas();
         private readonly RoundedPanel filesPane = new RoundedPanel { Radius = 12, Border = Color.Empty };
         private readonly Panel filesHeader = new BufferedCanvas();
@@ -28,12 +27,13 @@ namespace FeiqLight
         private readonly Panel emptyPanel = new BufferedCanvas();
         private readonly Panel inspectorPane = new BufferedCanvas();
         private readonly RoundedPanel linkBlock = new RoundedPanel { Radius = 12, Border = Color.Empty };
-        private readonly Label linkCaption = Theme.Label("访问链接 · HTTP 局域网直连", Theme.Small, Theme.Muted);
+        private readonly Panel linkActions = new BufferedCanvas();
+        private readonly Label linkCaption = Theme.Label("分享链接", Theme.Small, Theme.Muted);
         private readonly RoundedPanel linkFieldWrap = new RoundedPanel { Radius = 8, Border = Color.Empty };
         private readonly TextBox linkBox = new TextBox { ReadOnly = true, BorderStyle = BorderStyle.None };
-        private readonly ToggleSwitch upload = new ToggleSwitch { Text = "允许对方向我发送文件", AccessibleName = "允许浏览器上传", Description = "限 1000 个文件 / 100 GiB", Checked = false };
-        private readonly ToggleSwitch allowText = new ToggleSwitch { Text = "允许文本互传", AccessibleName = "允许文本互传", Checked = false };
-        private readonly Label netTitle = Theme.Label("局域网地址", Theme.Section, Theme.Ink);
+        private readonly ToggleSwitch upload = new ToggleSwitch { Text = "允许上传", AccessibleName = "允许浏览器上传" };
+        private readonly ToggleSwitch allowText = new ToggleSwitch { Text = "文本互传", AccessibleName = "允许文本互传" };
+        private readonly Label netTitle = Theme.Label("局域网地址", Theme.Small, Theme.Muted);
         private readonly AddressPicker addressPicker;
         private readonly Label lifetimeTitle = Theme.Label("链接有效期", Theme.Small, Theme.Muted);
         private readonly RoundedInput lifetimeField = new RoundedInput();
@@ -45,7 +45,7 @@ namespace FeiqLight
         private bool loadingConfig;
         private readonly Button saveLifetime;
         private readonly Panel footerBar = new BufferedCanvas();
-        private readonly Label state = Theme.Label("就绪", Theme.Small, Theme.Muted);
+        private readonly Label state = Theme.Label("", Theme.Small, Theme.Muted);
         private readonly Button choose, chooseFolder, removeBtn, clearBtn, refreshIp, copy, qr, openTasks, start, textTransfer;
         private readonly Timer timer = new Timer { Interval = 1000 };
         private readonly Timer copyReset = new Timer { Interval = 1800 };
@@ -76,11 +76,11 @@ namespace FeiqLight
                 ? "不过期"
                 : lastFiniteLifetimeText;
             ConfigureLifetimeUnit();
-            saveLifetime = Theme.Button("保存有效期", delegate {
+            saveLifetime = Theme.Button("保存", delegate {
                 try
                 {
                     SaveLifetime();
-                    SetState("配置已保存，下次开启时使用；重启不会恢复旧链接", false);
+                    SetState("有效期已保存", false);
                 }
                 catch (Exception error)
                 {
@@ -88,7 +88,9 @@ namespace FeiqLight
                     if (!lifetime.ReadOnly) lifetime.Focus();
                 }
             }, false);
-            tips.SetToolTip(lifetime, "自定义时长或选择不过期；仅保存配置，重启不恢复旧链接。");
+            saveLifetime.AccessibleName = "保存有效期";
+            tips.SetToolTip(upload, "每次最多接收 1000 个文件，共 100 GiB");
+            tips.SetToolTip(lifetime, "从开启时起计算，退出期间也计时。重启后在原网络恢复有效分享。");
             Text = "临时浏览器传输";
             ClientSize = new Size(920, 620);
             MinimumSize = new Size(680, 580);
@@ -104,11 +106,9 @@ namespace FeiqLight
             allowText.CheckedChanged += delegate { PersistOptions(); };
 
             // 顶栏直接落在 Canvas 背景上，不用线条硬隔断。
-            headerHint.AutoEllipsis = true;
-            headerHint.TextAlign = ContentAlignment.MiddleLeft;
             headerStrip.Controls.Add(statusChip);
-            headerStrip.Controls.Add(allowText);
-            headerStrip.Controls.Add(headerHint);
+            sharesButton = Theme.Button("分享列表", delegate { ShowShares(); }, false);
+            headerStrip.Controls.Add(sharesButton);
 
             // 主体工作区卡片：白底/深卡衬于 Canvas 之上，突出核心文件操作区。
             listTitle.AutoSize = true;
@@ -177,15 +177,16 @@ namespace FeiqLight
             ((RoundedButton)qr).ShowLabel = true;
             linkBlock.Controls.Add(linkCaption);
             linkBlock.Controls.Add(linkFieldWrap);
-            linkBlock.Controls.Add(copy);
-            linkBlock.Controls.Add(qr);
+            linkActions.Controls.Add(copy);
+            linkActions.Controls.Add(qr);
+            linkBlock.Controls.Add(linkActions);
 
             refreshIp = Theme.IconButton("refresh", "刷新局域网地址", delegate { ReloadAddresses(); }, false);
             tips.SetToolTip(refreshIp, "重新扫描本机局域网地址");
-            netTitle.AutoSize = true;
 
             inspectorPane.Controls.Add(linkBlock);
             inspectorPane.Controls.Add(upload);
+            inspectorPane.Controls.Add(allowText);
             inspectorPane.Controls.Add(netTitle);
             inspectorPane.Controls.Add(addressPicker);
             inspectorPane.Controls.Add(refreshIp);
@@ -201,7 +202,7 @@ namespace FeiqLight
             state.TextAlign = ContentAlignment.MiddleLeft;
             openTasks = Theme.Button("查看已接收", delegate { main.OpenTransfers("browser-guests"); }, false);
             openTasks.Visible = false;
-            textTransfer = Theme.Button("文本互传…", delegate { OpenText(); }, false);
+            textTransfer = Theme.Button("文本互传", delegate { OpenText(); }, false);
             tips.SetToolTip(allowText,"仅本次会话开放；文本不进聊天历史，会话结束自动清空。");
             start = Theme.Button("开启临时传输", delegate { Toggle(); }, true);
             footerBar.Controls.Add(state);
@@ -220,20 +221,19 @@ namespace FeiqLight
             Shown += delegate { ApplyColors(); Relayout(); UpdateActions(); };
             DpiChangedAfterParent += delegate { ApplyColors(); Relayout(); };
             Theme.Changed += ApplyColors;
-            network.NetworkReset += CloseNetworkSession;
+            main.GuestShares.Changed += SharesChanged;
             copyReset.Tick += delegate { copyReset.Stop(); if (!IsDisposed) copy.Text = "复制链接"; };
             timer.Tick += delegate
             {
                 GuestTransfer current = session;
-                if (current != null && !current.Active) { EndSession(current,GuestTransfer.StopReason.Expired); }
-                else if (current != null) { SetState(StateText(), false); UpdateActions(); }
+                if (current != null && !current.Active) SharesChanged();
+                else if (current != null) UpdateStatusChip();
             };
             timer.Start();
 
-            ReloadAddresses();
             loadingConfig = false;
             ApplyColors();
-            UpdateActions();
+            SharesChanged();
             Relayout();
         }
 
@@ -261,72 +261,44 @@ namespace FeiqLight
         {
             if (IsDisposed || Surface.ClientSize.Width <= 0 || Surface.ClientSize.Height <= 0) return;
             float s = CurrentDpiScale();
-            int w = Surface.ClientSize.Width;
-            int h = Surface.ClientSize.Height;
-            int outer = (int)Math.Round(18 * s);
-            int headerH = (int)Math.Round(42 * s);
-            int footerH = (int)Math.Round(58 * s);
-
+            int width = Surface.ClientSize.Width, height = Surface.ClientSize.Height;
+            int outer = (int)Math.Round(18 * s), gap = (int)Math.Round(16 * s);
+            bool split = width >= (int)Math.Round(680 * s);
+            bool active = session != null && session.Active;
+            int actionHeight = (int)Math.Round(36 * s);
+            int headerHeight = (int)Math.Round(52 * s), footerHeight = (int)Math.Round(62 * s);
             SuspendLayout();
             try
             {
-                headerStrip.Bounds = new Rectangle(0, 0, w, headerH);
+                headerStrip.SetBounds(0, 0, width, headerHeight);
                 statusChip.UpdateExtent();
-                statusChip.Location = new Point(outer, (headerH - statusChip.Height) / 2);
-                int textW = (int)Math.Round(160 * s), textH = allowText.PreferredHeightFor(textW);
-                allowText.Bounds = new Rectangle(statusChip.Right + (int)Math.Round(12 * s), Math.Max(0,(headerH-textH)/2), textW, textH);
-                int hintX = allowText.Right + (int)Math.Round(12 * s);
-                headerHint.Bounds = new Rectangle(hintX, 0, Math.Max(40, w - hintX - outer), headerH);
-
-                footerBar.Bounds = new Rectangle(0, Math.Max(headerH, h - footerH), w, footerH);
-                int btnH = (int)Math.Round(36 * s);
-                int btnY = (footerH - btnH) / 2;
-                int startW = MeasureButtonWidth(start, s, 32, 122);
-                start.Bounds = new Rectangle(w - outer - startW, btnY, startW, btnH);
-                int leftLimit = start.Left - (int)Math.Round(10 * s);
-                if (openTasks.Visible)
+                statusChip.Location = new Point(outer, (headerHeight - statusChip.Height) / 2);
+                LayoutShareButton(s);
+                footerBar.SetBounds(0, height - footerHeight, width, footerHeight);
+                int top = (footerHeight - actionHeight) / 2;
+                int startWidth = MeasureButtonWidth(start, s, 34, 128);
+                start.SetBounds(width - outer - startWidth, top, startWidth, actionHeight);
+                int right = start.Left - gap;
+                foreach (Button button in new[] { openTasks, textTransfer })
                 {
-                    int tasksW = MeasureButtonWidth(openTasks, s, 26, 96);
-                    openTasks.Bounds = new Rectangle(start.Left - (int)Math.Round(10 * s) - tasksW, btnY, tasksW, btnH);
-                    leftLimit = openTasks.Left - (int)Math.Round(12 * s);
+                    if (!button.Visible) continue;
+                    int buttonWidth = MeasureButtonWidth(button, s, 28, 104);
+                    button.SetBounds(right - buttonWidth, top, buttonWidth, actionHeight);
+                    right = button.Left - gap;
                 }
-                int textButtonW = MeasureButtonWidth(textTransfer, s, 26, 94);
-                textTransfer.Bounds = new Rectangle(leftLimit - textButtonW, btnY, textButtonW, btnH);
-                leftLimit = textTransfer.Left - (int)Math.Round(12 * s);
-                state.Bounds = new Rectangle(outer, 0, Math.Max(40, leftLimit - outer), footerH);
+                state.SetBounds(outer, 0, Math.Max(1, right - outer), footerHeight);
 
-                int wsH = Math.Max(120, footerBar.Top - headerH);
-                workspace.Bounds = new Rectangle(0, headerH, w, wsH);
-                bool split = w >= (int)Math.Round(680 * s);
-                int gap = (int)Math.Round(14 * s);
-
-                if (split)
-                {
-                    int inspW = Math.Max((int)Math.Round(296 * s), Math.Min((int)Math.Round(376 * s), (int)Math.Round(w * 0.37)));
-                    int filesX = outer;
-                    int filesW = Math.Max(220, w - outer * 2 - inspW - gap);
-                    int inspX = filesX + filesW + gap;
-                    filesPane.Bounds = new Rectangle(filesX, 0, filesW, wsH);
-                    inspectorPane.Bounds = new Rectangle(inspX, 0, Math.Max(140, w - outer - inspX), wsH);
-                    LayoutFilesPane(filesW, wsH, s);
-                    LayoutInspectorVertical(inspectorPane.Width, wsH, s);
-                }
-                else
-                {
-                    int leftColW = Math.Max(180, (w - outer * 2 - (int)Math.Round(16 * s)) / 2);
-                    int toggleH = upload.PreferredHeightFor(leftColW);
-                    int pickerH = (int)Math.Round(34 * s);
-                    int settingsNeeded = (int)Math.Round(2 * s) + toggleH + (int)Math.Round(10 * s) + netTitle.PreferredHeight + (int)Math.Round(6 * s) + pickerH;
-                    int fieldH = Math.Max((int)Math.Round(36 * s), linkBox.PreferredHeight + (int)Math.Round(14 * s));
-                    int linkNeeded = (int)Math.Round(12 * s) + (int)Math.Round(20 * s) + (int)Math.Round(8 * s) + fieldH + (int)Math.Round(10 * s) + (int)Math.Round(34 * s) + (int)Math.Round(14 * s);
-                    int filesMinimum = (int)Math.Round(42 * s) + 2 * (int)Math.Round(6 * s) + 110;
-                    int inspectorNeeded = Math.Max(settingsNeeded, linkNeeded) + (int)(8 * s) + (int)(32 * s);
-                    int filesH = Math.Max(filesMinimum, wsH - inspectorNeeded - gap);
-                    filesPane.Bounds = new Rectangle(outer, 0, Math.Max(200, w - outer * 2), filesH);
-                    inspectorPane.Bounds = new Rectangle(outer, filesPane.Bottom + gap, Math.Max(200, w - outer * 2), Math.Max(80, wsH - filesH - gap));
-                    LayoutFilesPane(filesPane.Width, filesH, s);
-                    LayoutInspectorHorizontal(inspectorPane.Width, inspectorPane.Height, s);
-                }
+                int available = width - 2 * outer;
+                int bodyHeight = Math.Max(120, footerBar.Top - headerHeight);
+                workspace.SetBounds(0, headerHeight, width, bodyHeight);
+                int panelWidth = split ? Math.Min((int)(340 * s), Math.Max((int)(290 * s), width * 37 / 100)) : available;
+                int panelHeight = LayoutInspector(panelWidth, s, split, active);
+                int filesHeight = split ? bodyHeight : Math.Max(80, bodyHeight - gap - panelHeight);
+                int filesWidth = split ? available - gap - panelWidth : available;
+                filesPane.SetBounds(outer, 0, filesWidth, filesHeight);
+                inspectorPane.SetBounds(split ? filesPane.Right + gap : outer, split ? 0 : filesHeight + gap,
+                    panelWidth, panelHeight);
+                LayoutFilesPane(filesWidth, filesHeight, s);
             }
             finally { ResumeLayout(true); }
         }
@@ -357,86 +329,41 @@ namespace FeiqLight
             listHost.Bounds = new Rectangle(padX, filesHeader.Bottom, innerW, Math.Max(40, ph - filesHeader.Bottom - padY));
         }
 
-        private void LayoutLinkCard(int x, int y, int cw, float s, bool compact = false)
+        private int LayoutInspector(int width, float scale, bool split, bool active)
         {
-            int cardPad = (int)Math.Round(14 * s);
-            int innerW = Math.Max(80, cw - cardPad * 2);
-            int capH = (int)Math.Round(20 * s);
-            int fieldH = Math.Max((int)Math.Round(36 * s), linkBox.PreferredHeight + (int)Math.Round(14 * s));
-            int btnH = (int)Math.Round(34 * s);
-            int gap = (int)Math.Round(8 * s);
-            int btnW = Math.Max(60, (innerW - gap) / 2);
-
-            linkCaption.Bounds = new Rectangle(cardPad, (int)Math.Round((compact ? 4 : 12) * s), innerW, capH);
-            linkFieldWrap.Bounds = new Rectangle(cardPad, linkCaption.Bottom + (int)Math.Round((compact ? 2 : 8) * s), innerW, fieldH);
-            LayoutLinkBox();
-            int btnY = linkFieldWrap.Bottom + (int)Math.Round((compact ? 3 : 10) * s);
-            copy.Bounds = new Rectangle(cardPad, btnY, btnW, btnH);
-            qr.Bounds = new Rectangle(copy.Right + gap, btnY, Math.Max(60, innerW - btnW - gap), btnH);
-            linkBlock.Bounds = new Rectangle(x, y, cw, qr.Bottom + (int)Math.Round((compact ? 4 : 14) * s));
-        }
-
-        private void LayoutInspectorVertical(int pw, int ph, float s)
-        {
-            LayoutLinkCard(0, 0, pw, s);
-
-            int toggleTop = linkBlock.Bottom + (int)Math.Round(10 * s);
-            int toggleH = upload.PreferredHeightFor(pw);
-            upload.Bounds = new Rectangle(0, toggleTop, pw, toggleH);
-            int netTop = upload.Bottom + (int)Math.Round(8 * s);
-            netTitle.Bounds = new Rectangle(0, netTop, pw, netTitle.PreferredHeight);
-            int pickerH = (int)Math.Round(36 * s);
-            int refreshSize = pickerH;
-            int pickerTop = netTitle.Bottom + (int)Math.Round(8 * s);
-            refreshIp.Bounds = new Rectangle(pw - refreshSize, pickerTop, refreshSize, refreshSize);
-            addressPicker.Bounds = new Rectangle(0, pickerTop, Math.Max(80, pw - refreshSize - (int)Math.Round(8 * s)), pickerH);
-            LayoutLifetime(pw, addressPicker.Bottom, s);
-        }
-
-        private void LayoutInspectorHorizontal(int pw, int ph, float s)
-        {
-            int colGap = (int)Math.Round(16 * s);
-            int leftW = Math.Max(180, (pw - colGap) / 2);
-            int rightX = leftW + colGap;
-            int rightW = Math.Max(180, pw - rightX);
-
-            int toggleH = upload.PreferredHeightFor(leftW);
-            upload.Bounds = new Rectangle(0, (int)Math.Round(2 * s), leftW, toggleH);
-            int netTop = upload.Bottom + (int)Math.Round(10 * s);
-            netTitle.Bounds = new Rectangle(0, netTop, leftW, netTitle.PreferredHeight);
-            int pickerH = (int)Math.Round(34 * s);
-            int refreshSize = pickerH;
-            int pickerTop = netTitle.Bottom + (int)Math.Round(6 * s);
-            refreshIp.Bounds = new Rectangle(leftW - refreshSize, pickerTop, refreshSize, refreshSize);
-            addressPicker.Bounds = new Rectangle(0, pickerTop, Math.Max(80, leftW - refreshSize - (int)Math.Round(8 * s)), pickerH);
-
-            LayoutLinkCard(rightX, 0, rightW, s);
-            if (Math.Max(addressPicker.Bottom, linkBlock.Bottom) + (int)(8 * s) + (int)(32 * s) > ph)
-            {
-                LayoutLinkCard(rightX, 0, rightW, s, true);
-                int rowTop = upload.Bottom + (int)Math.Round(4 * s);
-                int labelWidth = netTitle.PreferredWidth;
-                int pickerX = labelWidth + (int)Math.Round(4 * s);
-                netTitle.Bounds = new Rectangle(0, rowTop, labelWidth, pickerH);
-                refreshIp.Top = rowTop;
-                addressPicker.Bounds = new Rectangle(pickerX, rowTop, refreshIp.Left - (int)Math.Round(4 * s) - pickerX, pickerH);
-            }
-            int lifetimeTop = Math.Max(addressPicker.Bottom, linkBlock.Bottom) + (int)(8 * s);
-            int buttonWidth = (int)(110 * s), inputGap = (int)(10 * s);
-            int inputWidth = Math.Max((int)Math.Round(164 * s), MeasureLifetimeUnitWidth(s) + (int)Math.Round(72 * s));
-            saveLifetime.Bounds = new Rectangle(pw - buttonWidth, lifetimeTop, buttonWidth, (int)(32 * s));
-            lifetimeField.Bounds = new Rectangle(saveLifetime.Left - inputGap - inputWidth, lifetimeTop, inputWidth, saveLifetime.Height);
-            LayoutLifetimeUnitButton(s);
-            lifetimeTitle.Bounds = new Rectangle(0, lifetimeTop + (int)(5 * s), Math.Max(40, lifetimeField.Left - inputGap), (int)(24 * s));
-        }
-
-        private void LayoutLifetime(int width, int top, float scale)
-        {
-            lifetimeTitle.Bounds = new Rectangle(0, top + (int)(6 * scale), width, (int)(20 * scale));
-            int buttonWidth = (int)(110 * scale), gap = (int)(10 * scale);
-            saveLifetime.Bounds = new Rectangle(width - buttonWidth, lifetimeTitle.Bottom + (int)(2 * scale), buttonWidth, (int)(32 * scale));
-            lifetimeField.Bounds = new Rectangle(0, saveLifetime.Top, Math.Max(120, width - buttonWidth - gap), saveLifetime.Height);
+            int gap = (int)Math.Round(12 * scale), height = (int)Math.Round(36 * scale);
+            int columnGap = 2 * gap;
+            int column = split ? width : (width - columnGap) / 2;
+            int right = split ? 0 : column + columnGap;
+            int heading = (int)Math.Round(24 * scale);
+            int switches = Math.Max(upload.PreferredHeightFor(column), allowText.PreferredHeightFor(column));
+            upload.SetBounds(0, 0, column, switches);
+            allowText.SetBounds(right, split ? switches + gap / 2 : 0, column, switches);
+            int next = allowText.Bottom + gap;
+            netTitle.SetBounds(0, next, column, heading);
+            addressPicker.SetBounds(0, next + heading, column - height - gap, height);
+            refreshIp.SetBounds(column - height, addressPicker.Top, height, height);
+            int lifetimeTop = split ? addressPicker.Bottom + gap : next;
+            lifetimeTitle.SetBounds(right, lifetimeTop, column, heading);
+            int saveWidth = (int)Math.Round(68 * scale);
+            saveLifetime.SetBounds(width - saveWidth, lifetimeTop + heading, saveWidth, height);
+            lifetimeField.SetBounds(right, saveLifetime.Top, saveLifetime.Left - right - gap, height);
             LayoutLifetimeUnitButton(scale);
+            if (!active) return saveLifetime.Bottom;
+
+            int pad = (int)Math.Round(14 * scale);
+            int inside = width - 2 * pad;
+            int buttonWidth = split ? (inside - gap) / 2 : (int)Math.Round(104 * scale);
+            int fieldWidth = split ? inside : inside - 2 * (gap + buttonWidth);
+            linkCaption.SetBounds(pad, pad, inside, heading);
+            linkFieldWrap.SetBounds(pad, linkCaption.Bottom, fieldWidth, height);
+            int buttonTop = split ? linkFieldWrap.Bottom + gap : linkFieldWrap.Top;
+            linkActions.SetBounds(split ? pad : linkFieldWrap.Right + gap, buttonTop, 2 * buttonWidth + gap, height);
+            copy.SetBounds(0, 0, buttonWidth, height);
+            qr.SetBounds(buttonWidth + gap, 0, buttonWidth, height);
+            linkBlock.SetBounds(0, 0, width, linkActions.Bottom + pad);
+            LayoutLinkBox();
+            return linkBlock.Height;
         }
 
         private static void StyleToolbarIcon(Button button, bool accentTonal)
@@ -480,8 +407,7 @@ namespace FeiqLight
         {
             if (IsDisposed) return;
             Surface.BackColor = Theme.Canvas;
-            headerStrip.BackColor = headerHint.BackColor = Theme.Canvas;
-            headerHint.ForeColor = Theme.Muted;
+            headerStrip.BackColor = Theme.Canvas;
             workspace.BackColor = inspectorPane.BackColor = Theme.Canvas;
             footerBar.BackColor = state.BackColor = Theme.Canvas;
             state.ForeColor = stateError ? Theme.Danger : Theme.Muted;
@@ -497,7 +423,7 @@ namespace FeiqLight
             upload.BackColor = Theme.Canvas;
             allowText.BackColor = Theme.Canvas;
             netTitle.BackColor = Theme.Canvas;
-            netTitle.ForeColor = Theme.Ink;
+            netTitle.ForeColor = Theme.Muted;
             lifetimeTitle.BackColor = Theme.Canvas;
             lifetimeTitle.ForeColor = Theme.Muted;
             ApplyLifetimeColors();
@@ -505,7 +431,7 @@ namespace FeiqLight
 
             linkBlock.BackColor = Theme.Canvas;
             linkBlock.Fill = Theme.Surface;
-            linkCaption.BackColor = Theme.Surface;
+            linkActions.BackColor = linkCaption.BackColor = Theme.Surface;
             linkFieldWrap.BackColor = Theme.Surface;
             linkFieldWrap.Fill = Theme.Ice;
             linkBox.BackColor = Theme.Ice;
@@ -522,6 +448,7 @@ namespace FeiqLight
             refreshIp.ForeColor = Theme.Muted;
             StyleActionButton(openTasks, 0, 8);
             StyleActionButton(textTransfer, 0, 8);
+            StyleActionButton(sharesButton, 2, 8);
             bool active = session != null && session.Active;
             StyleActionButton(start, active ? 3 : 4, 8);
 
@@ -551,15 +478,14 @@ namespace FeiqLight
                     : "开放中 · " + GuestTransfer.FormatRemaining(session.RemainingMilliseconds, true);
                 statusChip.Set(label, true);
             }
-            else statusChip.Set("未开启", false);
+            else statusChip.Set("新建分享", false);
         }
 
         private void UpdateLinkCardStyle()
         {
             bool active = session != null && session.Active;
             linkBlock.Fill = Theme.Surface;
-            linkBlock.Border = active ? Theme.Blue : Color.Empty;
-            linkCaption.ForeColor = active ? Theme.Blue : Theme.Muted;
+            linkCaption.ForeColor = Theme.Muted;
             linkBox.ForeColor = active ? Theme.Ink : Theme.Muted;
             linkBlock.Invalidate();
         }
@@ -569,7 +495,7 @@ namespace FeiqLight
             if (session != null) return;
             string[] items = network.LoopbackOnly
                 ? new[] { "127.0.0.1" }
-                : LanNetwork.Scan().Select(l => l.Address.ToString()).Distinct().ToArray();
+                : network.NetworkLinks().Select(l => l.Address.ToString()).Distinct().ToArray();
             bool previousLoading = loadingConfig;
             loadingConfig = true;
             try { addressPicker.SetItemsWithPreferred(items, network.Settings.GuestPreferredAddress); }
@@ -611,7 +537,7 @@ namespace FeiqLight
             }
             files.EndUpdate();
             if (skipped > 0) SetState("已忽略空文件夹、链接及名称不安全或不可读取的条目", false);
-            else SetState("已就绪，点击「开启临时传输」生成链接", false);
+            else SetState("", false);
             UpdateActions();
         }
 
@@ -658,10 +584,7 @@ namespace FeiqLight
         private string StateText()
         {
             int received = session.SavedFiles.Length;
-            string timeText = session.NeverExpires
-                ? "不过期（手动结束前有效）"
-                : GuestTransfer.FormatRemaining(session.RemainingMilliseconds, false);
-            return timeText + " · 已接收 " + received + " 个文件";
+            return received == 0 ? "" : "已接收 " + received + " 个文件";
         }
 
         private void SetState(string text, bool error)
@@ -677,12 +600,10 @@ namespace FeiqLight
             if (session != null && session.Active && addressPicker.SelectedItem != null)
             {
                 linkBox.Text = session.Url(addressPicker.SelectedItem);
-                linkCaption.Text = "访问链接 · 同一局域网扫码或打开";
             }
             else
             {
-                linkBox.Text = "开启后生成一次性局域网链接";
-                linkCaption.Text = "访问链接 · HTTP 局域网直连";
+                linkBox.Clear();
             }
             UpdateLinkCardStyle();
         }
@@ -695,7 +616,6 @@ namespace FeiqLight
                 copy.Text = "已复制";
                 copyReset.Stop();
                 copyReset.Start();
-                SetState("链接已复制到剪贴板 · " + StateText(), false);
             }
             catch (ExternalException) { SetState("剪贴板正被占用，请直接从上方链接框复制", true); }
             catch (Exception e) { SetState(e.Message, true); }
@@ -715,18 +635,9 @@ namespace FeiqLight
                 ReloadAddresses();
                 if (addressPicker.SelectedItem == null) throw new IOException("没有可用的局域网，请先连接 Wi-Fi、热点或以太网。");
                 SaveLifetime();
-                GuestTransfer current = new GuestTransfer(files.Items.Cast<ShareEntry>().Select(e => new SendBatch.Item{Path=e.FullPath,Relative=e.Relative}), network.Settings.ReceiveFolder, upload.Checked, network.LoopbackOnly, network.Settings.GuestLifetimeMinutes, allowText.Checked);
-                session = current;
-                current.Received = (path, name) => main.Ui(() =>
-                {
-                    if (!IsDisposed) hasReceivedFiles = true;
-                    main.GuestReceived(path, name);
-                    if (!IsDisposed)
-                    {
-                        if (session == current && current.Active) SetState(StateText(), false);
-                        UpdateActions();
-                    }
-                });
+                var selected = files.Items.Cast<ShareEntry>().Select(entry =>
+                    new SendBatch.Item { Path = entry.FullPath, Relative = entry.Relative });
+                session = main.GuestShares.Create(selected, addressPicker.SelectedItem).Server;
                 SetState(StateText(), false);
                 UpdateActions();
             }
@@ -738,24 +649,31 @@ namespace FeiqLight
             bool active = session != null && session.Active;
             int count = files.Items.Count;
             long totalSize = files.Items.Cast<ShareEntry>().Sum(e => e.Size);
-            fileSummary.Text = count == 0 ? "0 个文件" : count + " 个文件 · " + Theme.SizeText(totalSize);
+            fileSummary.Text = count == 0 ? "" : count + " 个文件 · " + Theme.SizeText(totalSize);
             emptyPanel.Visible = count == 0;
             files.Visible = count > 0;
 
             UpdateStatusChip();
             statusChip.Location = new Point(statusChip.Left, (headerStrip.Height - statusChip.Height) / 2);
-            allowText.Left = statusChip.Right + (int)Math.Round(12 * CurrentDpiScale());
-            int hintX = allowText.Right + (int)Math.Round(12 * CurrentDpiScale());
-            headerHint.Bounds = new Rectangle(hintX, 0, Math.Max(40, headerStrip.Width - hintX - (int)Math.Round(18 * CurrentDpiScale())), headerStrip.Height);
+            listTitle.Text = active ? "分享文件" : "待分享文件";
+            LayoutShareButton(CurrentDpiScale());
 
             start.Text = active ? "结束临时传输" : "开启临时传输";
             StyleActionButton(start, active ? 3 : 4, 8);
             start.Invalidate();
 
-            choose.Enabled = chooseFolder.Enabled = !active;
+            bool layoutChanged = linkBlock.Visible != active || textTransfer.Visible != (active && session.AllowText);
+            linkBlock.Visible = active;
+            choose.Visible = chooseFolder.Visible = removeBtn.Visible = clearBtn.Visible = !active;
+            netTitle.Visible = addressPicker.Visible = refreshIp.Visible = !active;
+            lifetimeTitle.Visible = lifetimeField.Visible = saveLifetime.Visible = !active;
+            upload.Visible = allowText.Visible = !active;
+            emptyPanel.Cursor = active ? Cursors.Default : Cursors.Hand;
+            if (layoutChanged) emptyPanel.Invalidate();
             removeBtn.Enabled = !active && files.SelectedIndex >= 0;
             clearBtn.Enabled = !active && count > 0;
             upload.Enabled = allowText.Enabled = !active;
+            textTransfer.Visible = active && session.AllowText;
             textTransfer.Enabled = active && session.AllowText;
             lifetimeField.Enabled = saveLifetime.Enabled = !active;
             if (lifetimeUnitButton != null) lifetimeUnitButton.Enabled = !active;
@@ -765,7 +683,7 @@ namespace FeiqLight
             copy.Enabled = qr.Enabled = active;
             bool tasksWasVisible = openTasks.Visible;
             openTasks.Visible = hasReceivedFiles || (session != null && session.SavedFiles.Length > 0);
-            if (tasksWasVisible != openTasks.Visible) Relayout();
+            if (layoutChanged || tasksWasVisible != openTasks.Visible) Relayout();
             UpdateLinkPreview();
         }
 
@@ -778,14 +696,13 @@ namespace FeiqLight
                 if (placementPending && !main.IsDisposed && !main.Disposing) SaveWindowPlacement();
                 windowSaveTimer.Dispose();
                 Theme.Changed -= ApplyColors;
-                network.NetworkReset -= CloseNetworkSession;
+                main.GuestShares.Changed -= SharesChanged;
                 timer.Stop(); timer.Dispose();
                 copyReset.Stop(); copyReset.Dispose();
                 tips.Dispose();
                 if (lifetimeUnitMenu != null) lifetimeUnitMenu.Dispose();
                 monoFont.Dispose();
                 if(textWindow!=null){textWindow.ClearAndClose();textWindow=null;}
-                if (session != null) {GuestTransfer current=session;session=null;current.RequestEnd(GuestTransfer.StopReason.Manual);System.Threading.Tasks.Task.Run(()=>current.Dispose());}
             }
             base.Dispose(disposing);
         }

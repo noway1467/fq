@@ -16,26 +16,18 @@ namespace FeiqLight
                 UpdateActions();
             }
         }
-        private GuestTransfer ending;
         private void EndSession(GuestTransfer current, GuestTransfer.StopReason reason)
         {
-            if (ending == current)
+            try
             {
-                FinishSession(current);
-                return;
+                main.GuestShares.End(current, reason);
+                if (current == session) FinishSession(current);
             }
-            ending = current;
-            current.RequestEnd(reason);
-            UpdateActions();
-            System.Threading.Tasks.Task.Run(() =>
-            {
-                current.End(reason);
-                main.Ui(() => FinishSession(current));
-            });
+            catch (Exception error) { SetState("分享未结束，请重试：" + error.Message, true); }
         }
         private void FinishSession(GuestTransfer ended)
         {
-            if (IsDisposed || Disposing || session != ended || !ended.CleanupComplete) return;
+            if (IsDisposed || Disposing || session != ended) return;
             session = null;
             if (textWindow != null)
             {
@@ -46,7 +38,7 @@ namespace FeiqLight
             copy.Text = "复制链接";
             if (ended.SavedFiles.Length > 0) hasReceivedFiles = true;
             string message = ended.EndReason == GuestTransfer.StopReason.Network
-                ? "网络已切换，本次临时传输已结束" : ended.EndReason == GuestTransfer.StopReason.Expired
+                ? "网络已切换，分享已暂停" : ended.EndReason == GuestTransfer.StopReason.Expired
                 ? "本次临时传输已到期结束" : "临时传输已结束，完整文件已保留";
             SetState(ended.CleanupError ?? message, ended.CleanupError != null);
             ReloadAddresses();
@@ -86,18 +78,6 @@ namespace FeiqLight
                 textWindow = new GuestTextWindow(current, () => session == current && current.Active);
             ShowOrActivate(textWindow, this);
         }
-        private void CloseNetworkSession()
-        {
-            GuestTransfer current = session;
-            if (current == null)
-            {
-                main.Ui(() => { if (!IsDisposed && !Disposing && session == null) ReloadAddresses(); });
-                return;
-            }
-            current.RequestEnd(GuestTransfer.StopReason.Network);
-            main.Ui(() => EndSession(current, GuestTransfer.StopReason.Network));
-        }
-
         protected override void OnLoad(EventArgs e)
         {
             base.OnLoad(e);

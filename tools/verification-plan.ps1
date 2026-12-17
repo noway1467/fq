@@ -69,6 +69,10 @@ function Get-VerificationPlan([string[]]$Files) {
         @{ Pattern = '^src/(LanService\.(Messages|Transport|Discovery|SecureSync)|SecureIdentity|Protocol|MessageText)\.cs$'
             WindowsSend = @('*'); Interop = $true },
         @{ Pattern = '^src/(GuestWindow(\..+)?|ModernWindow)\.cs$'; WindowsRecheck = @('A ') },
+        @{ Pattern = '^(src/(GuestWindow(\..+)?|GuestLink|GuestShares|GuestTransfer|LanNetwork|ToolsHttp)|tests/GuestLifetimeTests)\.cs$'
+            WindowsGuest = $true },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(GuestLink|GuestListUi|GuestSessions|GuestToolsHost|DocumentSource)\.java$'
+            AndroidTests = @("${android}GuestLifetimeTest") },
         @{ Pattern = '^src/(MainForm(\.(Menus|Shell))?|ContactDialogs|HistoryDialog)\.cs$'
             WindowsRecheck = @('C '); WindowsSend = @('模态', '自动重试开关') },
         @{ Pattern = '^src/RemoteTerminal\.cs$'; WindowsReview = @('UTF-8', '真实 cmd')
@@ -216,7 +220,7 @@ function Get-VerificationPlan([string[]]$Files) {
         WindowsReview = @(); WindowsRecheck = @(); WindowsSend = @(); WindowsConnection = @(); WindowsPerformance = @()
         AndroidTests = @(); Browser = @()
         Interop = $false; WindowsShare = $false; WindowsTools = @(); DesktopInput = $false
-        GuestQueue = $false; GuestBrowser = $false
+        GuestQueue = $false; GuestBrowser = $false; WindowsGuest = $false
         PlanCheck = $false; ProtocolVectors = $false; WindowsTransfer = @(); Unmapped = @(); Documentation = @(); Reasons = @()
     }
     $listKeys = @('WindowsReview', 'WindowsRecheck', 'WindowsSend', 'WindowsConnection', 'WindowsPerformance',
@@ -242,6 +246,7 @@ function Get-VerificationPlan([string[]]$Files) {
             if ($rule.DesktopInput) { $plan.DesktopInput = $true }
             if ($rule.PlanCheck) { $plan.PlanCheck = $true }
             if ($rule.ProtocolVectors) { $plan.ProtocolVectors = $true }
+            if ($rule.WindowsGuest) { $plan.WindowsGuest = $true }
             if ($rule.GuestQueue) { $plan.GuestQueue = $true }
             if ($rule.GuestBrowser) { $plan.GuestBrowser = $true }
             $plan.Reasons += [pscustomobject]@{ file = $file; rule = $rule.Pattern }

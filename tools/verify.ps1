@@ -82,7 +82,11 @@ function Invoke-GuestBrowser([string]$server) {
 }
 
 function Invoke-SelectedRegressions($selection) {
-    if ($selection.ProtocolVectors) {
+    if ($selection.WindowsGuest) {
+        Invoke-Script 'guest-lifetime' 'tests/protocol-guest.ps1' @(
+            '-TemporaryDirectory', "$work/p", '-OutputDirectory', "$report/protocol"
+        ) ($noCompiler ?? $noDesktop)
+    } elseif ($selection.ProtocolVectors) {
         Invoke-Script 'protocol-vectors' 'tests/protocol-guest.ps1' @(
             '-VectorsOnly', '-TemporaryDirectory', "$work/p", '-OutputDirectory', "$report/protocol"
         ) $noCompiler

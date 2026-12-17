@@ -24,6 +24,7 @@ final class DocumentGrants {
     private static final Map<Context, DocumentGrants> INSTANCES = new WeakHashMap<>();
     private final ContentResolver resolver;
     private final SharedPreferences journal;
+    private final SharedPreferences shares;
     private final Set<String> guestOwned;
     private final Map<Uri, Integer> references = new HashMap<>();
 
@@ -41,7 +42,8 @@ final class DocumentGrants {
         resolver = context.getContentResolver();
         journal = context.getSharedPreferences("guest_uri_grants", Context.MODE_PRIVATE);
         guestOwned = new HashSet<>(journal.getStringSet("owned", new HashSet<>()));
-        // 上次进程已结束，没有仍可使用这些访客授权的内存会话。
+        shares = GuestLink.index(context);
+        // 进程重建时先核对持久分享，再释放上次选档或准备期间遗留的授权。
         releaseUnused();
     }
 
@@ -130,10 +132,15 @@ final class DocumentGrants {
         guestOwned.addAll(next);
     }
 
-    private void releaseUnused() {
+    synchronized void releaseUnused() {
+        if (guestOwned.isEmpty()) return;
+        Set<Uri> saved = new HashSet<>();
+        for (String id : shares.getAll().keySet()) {
+            for (String uri : shares.getStringSet(id, java.util.Collections.emptySet())) saved.add(Uri.parse(uri));
+        }
         for (String value : new ArrayList<>(guestOwned)) {
             Uri uri = Uri.parse(value);
-            if (references.containsKey(uri)) continue;
+            if (references.containsKey(uri) || saved.stream().anyMatch(item -> DocumentSource.covers(uri, item))) continue;
             try {
                 boolean held = resolver.getPersistedUriPermissions().stream()
                         .anyMatch(p -> p.isReadPermission() && p.getUri().equals(uri));

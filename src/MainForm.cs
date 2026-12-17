@@ -54,6 +54,7 @@ namespace FeiqLight
         private ToolsWindow toolsWindow;
         private TransferWindow transferWindow;
         private GuestWindow guestWindow;
+        internal readonly GuestShares GuestShares;
         private long guestPacket = DateTime.UtcNow.Ticks;
         private readonly List<ToolsGateway> gateways = new List<ToolsGateway>();
         private bool toolsRestored;
@@ -91,6 +92,7 @@ namespace FeiqLight
             diagnostics = new Diagnostics(store.Root, () => network.Settings.DiagnosticsEnabled);
             this.network = network;
             this.store = store;
+            GuestShares = new GuestShares(this, network, store.Root);
             store.ReceivedFileRecovered += OnReceivedFileRecovered;
             Disposed += delegate { store.ReceivedFileRecovered -= OnReceivedFileRecovered; };
             InitializeUpdates();

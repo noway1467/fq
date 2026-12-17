@@ -37,6 +37,83 @@ namespace FeiqLight.Tests
             window.Refresh();Application.DoEvents();
             using(var image=new Bitmap(window.Width,window.Height)){window.DrawToBitmap(image,window.ClientRectangle);image.Save(path);}
         }
+        private static void CheckShareList(string root, string output)
+        {
+            var store = new LocalStore(Path.Combine(root, "share-list"));
+            var settings = new AppSettings { CloseToTray = false, Notifications = false,
+                ReceiveFolder = Path.Combine(root, "inbox"), GuestAllowText = true };
+            string firstUrl = null, secondUrl = null;
+            long deadline = 0;
+            string source = Path.Combine(root, "分享目录");
+            Directory.CreateDirectory(source);
+            File.WriteAllText(Path.Combine(source, "资料 English 长文件名.txt"), "original");
+            for (int run = 0; run < 2; run++)
+            {
+                Theme.Configure(run > 0, "blue");
+                using (var node = new LanService(settings, FreePort(), true, "share-list"))
+                using (var main = new MainForm(node, store))
+                {
+                    main.Show();
+                    main.PrepareNetworkCallbacks();
+                    node.Start();
+                    main.NetworkStarted();
+                    main.OpenGuest();
+                    var window = Field<GuestWindow>(main, "guestWindow");
+                    if (run == 0)
+                    {
+                        typeof(GuestWindow).GetMethod("AddFiles", BindingFlags.Instance | BindingFlags.NonPublic)
+                            .Invoke(window, new object[] { new[] { source } });
+                        Click(window, "start");
+                        var first = Field<GuestTransfer>(window, "session");
+                        firstUrl = first.Url("127.0.0.1");
+                        deadline = first.Until.Ticks;
+                        first.PublishText("仅内存");
+                        Click(window, "sharesButton");
+                        var list = Field<Form>(window, "shareList");
+                        Field<Button>(list, "create").PerformClick();
+                        Application.DoEvents();
+                        SelectUnit(window, AppSettings.GuestUnitNever);
+                        Click(window, "start");
+                        secondUrl = Field<GuestTransfer>(window, "session").Url("127.0.0.1");
+                        window.Close();
+                        Check(first.Active, "关闭窗口结束了分享");
+                        File.WriteAllText(Path.Combine(source, "后加.txt"), "new");
+                        main.OpenGuest();
+                        window = Field<GuestWindow>(main, "guestWindow");
+                    }
+                    WaitUntil(() => main.GuestShares.Active().Length == 2, "未恢复两条分享");
+                    var items = main.GuestShares.Active();
+                    var timed = items.Single(link => !link.Server.NeverExpires);
+                    var unlimited = items.Single(link => link.Server.NeverExpires);
+                    Check(timed.Server.Url(timed.Address) == firstUrl && unlimited.Server.Url(unlimited.Address) == secondUrl,
+                        "重启后链接改变");
+                    Check(timed.UntilTicks == deadline && timed.Server.Until.Ticks == deadline, "重启延长了分享");
+                    string body = Get(timed.Server, timed.Token);
+                    Check(body.Contains("长文件名") && !body.Contains("后加.txt"), "恢复时重新枚举了目录");
+                    Click(window, "sharesButton");
+                    var panel = Field<Form>(window, "shareList");
+                    Snapshot(panel, Path.Combine(output, run == 0 ? "list-light.png" : "list-dark.png"));
+                    if (run == 1)
+                    {
+                        Check(timed.Server.Texts(true).Length == 0, "重启恢复了文本");
+                        var rows = Field<Panel>(panel, "rows");
+                        var row = rows.Controls.Cast<Control>().Single(control => control.Tag == timed);
+                        using (File.Open(timed.StoragePath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                        {
+                            main.GuestShares.End(unlimited.Server, GuestTransfer.StopReason.Manual);
+                            Check(timed.Server.Active && !unlimited.Server.Active, "逐条停止误关其他链接");
+                            row.Controls[2].Controls.OfType<Button>().Single(button => button.Text == "结束分享").PerformClick();
+                            Check(timed.Server.Active && File.Exists(timed.StoragePath), "撤销写盘失败后丢失分享");
+                        }
+                        main.GuestShares.End(timed.Server, GuestTransfer.StopReason.Manual);
+                        Check(!File.Exists(timed.StoragePath) && !File.Exists(unlimited.StoragePath), "已结束分享没有撤销");
+                    }
+                    panel.Close();
+                    main.ExitApplication();
+                }
+            }
+        }
+
         [STAThread] public static int Main(string[] args)
         {
             try {
@@ -111,13 +188,27 @@ namespace FeiqLight.Tests
                         try{Get(session,new string('0',64));throw new Exception("接受无效令牌");}catch(WebException e){Check(((HttpWebResponse)e.Response).StatusCode==HttpStatusCode.Forbidden,"令牌错误状态");e.Response.Close();}
                         string suffix=dark?"dark":"light";
                         Snapshot(window,Path.Combine(output,"guest-active-"+suffix+".png"));
-                        window.Size=window.MinimumSize;Application.DoEvents();Control save=Field<Button>(window,"saveLifetime");
-                        Check(save.Parent.ClientRectangle.Contains(save.Bounds),"最小窗口有效期按钮越界："+save.Bounds+" parent="+save.Parent.ClientRectangle+" window="+window.Size);
-                        Check(input.Parent.ClientRectangle.Contains(unitButton.Bounds),"最小窗口单位选择按钮越界");
-                        Button[] actions=new[]{"choose","chooseFolder","removeBtn","clearBtn"}.Select(name=>Field<Button>(window,name)).ToArray();
-                        for(int i=0;i<actions.Length;i++){Check(actions[i].Parent.ClientRectangle.Contains(actions[i].Bounds),"文件工具栏越界");for(int j=i+1;j<actions.Length;j++)Check(!actions[i].Bounds.IntersectsWith(actions[j].Bounds),"文件工具栏重叠");}
+                        window.Size = window.MinimumSize;
+                        Application.DoEvents();
+                        Control save = Field<Button>(window, "saveLifetime");
+                        Control linkBlock = Field<Control>(window, "linkBlock");
+                        Check(!save.Visible && !input.Visible && linkBlock.Visible, "开放中仍显示新建选项");
+                        Check(linkBlock.Parent.ClientRectangle.Contains(linkBlock.Bounds), "分享链接超出窗口");
+                        Control copy = Field<Button>(window, "copy"), qr = Field<Button>(window, "qr");
+                        Check(copy.Visible && qr.Visible && copy.Height == qr.Height && copy.Right < qr.Left
+                            && qr.Parent.ClientRectangle.Contains(qr.Bounds), "复制和二维码按钮尺寸或间距异常");
                         Snapshot(window,Path.Combine(output,"guest-min-"+suffix+".png"));
                         window.Stop();WaitUntil(()=>Field<GuestTransfer>(window,"session")==null,"主动关闭未完成清理");Check(!session.Active,"主动关闭未失效");
+                        Check(!linkBlock.Visible && save.Visible && save.Parent.ClientRectangle.Contains(save.Bounds),
+                            "最小窗口的新建分享布局异常");
+                        Check(input.Parent.ClientRectangle.Contains(unitButton.Bounds), "最小窗口单位选择按钮越界");
+                        Button[] actions = new[] { "choose", "chooseFolder", "removeBtn", "clearBtn" }
+                            .Select(name => Field<Button>(window, name)).ToArray();
+                        foreach (Button action in actions)
+                        {
+                            Check(action.Visible && action.Parent.ClientRectangle.Contains(action.Bounds), "文件工具栏越界");
+                            Check(!actions.Any(other => other != action && other.Bounds.IntersectsWith(action.Bounds)), "文件工具栏重叠");
+                        }
                         Check(Field<ToggleSwitch>(window,"allowText").Checked&&Field<ToggleSwitch>(window,"upload").Checked,"结束会话清空了已持久化的访客开关");
                         // 不过期模式：输入框只读禁用、开启会话永不过期并正确返回 JSON
                         SelectUnit(window,AppSettings.GuestUnitNever);
@@ -126,7 +217,7 @@ namespace FeiqLight.Tests
                         Check(session!=null&&session.Active&&session.NeverExpires&&session.RemainingMilliseconds==-1,"不过期会话创建失败");
                         var neverData=new System.Web.Script.Serialization.JavaScriptSerializer().DeserializeObject(Get(session,session.Token)) as Dictionary<string,object>;
                         Check((bool)neverData["neverExpires"]&&neverData["until"]==null&&neverData["remainingMilliseconds"]==null,"不过期网页 JSON 字段错误");
-                        Check(Field<Label>(window,"state").Text.Contains("不过期"),"不过期状态文案未显示");
+                        Check(Field<Control>(window, "statusChip").AccessibleName.Contains("不过期"), "不过期状态文案未显示");
                         window.Stop();WaitUntil(()=>Field<GuestTransfer>(window,"session")==null,"不过期会话关闭未完成清理");Check(!session.Active,"不过期会话无法手动关闭");
                         // 切回分钟并验证到期清文本与自动结束
                         SelectUnit(window,AppSettings.GuestUnitMinutes);
@@ -160,7 +251,10 @@ namespace FeiqLight.Tests
                 using(var longServer=new GuestTransfer(new string[0],Path.Combine(root,"received"),true,true,60*1440))Check(longServer.Active&&!longServer.NeverExpires&&(longServer.Until-DateTime.UtcNow).TotalDays>59.9,"60天长时长创建失败");
                 using(var neverServer=new GuestTransfer(new string[0],Path.Combine(root,"received"),true,true,0))Check(neverServer.Active&&neverServer.NeverExpires,"不过期构造器失败");
                 try{using(var server=new GuestTransfer(new string[0],Path.Combine(root,"received"),true,true,AppSettings.MaxGuestLifetimeMinutes+1)){}throw new Exception("构造器允许超限");}catch(ArgumentException){}
-                Console.WriteLine("PASS 长时长分段定时、不过期构造与超限拒绝\nTOTAL 4 passed, 0 failed");return 0;
+                Console.WriteLine("PASS 长时长分段定时、不过期构造与超限拒绝");
+                CheckShareList(root, output);
+                Console.WriteLine("PASS 多分享列表、原链接与截止时间恢复、冻结目录、单条撤销及写失败重试\nTOTAL 5 passed, 0 failed");
+                return 0;
             }catch(Exception error){Console.Error.WriteLine(error);return 1;}
         }
     }
