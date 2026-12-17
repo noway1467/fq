@@ -22,7 +22,7 @@ namespace FeiqLight
                 SetStyle(ControlStyles.SupportsTransparentBackColor | ControlStyles.OptimizedDoubleBuffer, true);
                 BackColor = Color.Transparent;
                 FlatStyle = FlatStyle.Flat;
-                // Button 默认跳过背景绘制。悬停重绘时先还原父面板的圆角底色和分隔线。
+                // 透明按钮独立重绘时要先还原菜单底色，避免悬停和切换主题留下残影。
                 SetStyle(ControlStyles.Opaque, false);
                 Cursor = Cursors.Hand;
             }
@@ -47,26 +47,9 @@ namespace FeiqLight
             private void DrawFace(Graphics g, float width)
             {
                 var face = new RectangleF(3 - width / 2, -13, width - 6, 26);
+                Color color = Selected ? Theme.Hex(Theme.Dark ? "#364B86" : "#DCEEFF") : Theme.Hover;
                 using (var path = Theme.RoundedF(face, 13))
-                {
-                    if (!Selected)
-                    {
-                        Color hover = Theme.Dark ? Theme.Blend(Theme.Ink, Theme.Ice, .1F) : Theme.Surface;
-                        using (var brush = new SolidBrush(hover)) g.FillPath(brush, path);
-                        return;
-                    }
-                    Color rim = Theme.Hex(Theme.Dark ? "#5264B8" : "#98BFE6");
-                    Color edge = Theme.Hex(Theme.Dark ? "#293461" : "#D5E9FC");
-                    Color center = Theme.Hex(Theme.Dark ? "#465DA9" : "#E7F4FF");
-                    using (var fill = new PathGradientBrush(path))
-                    using (var border = new Pen(rim, .8F))
-                    {
-                        fill.CenterColor = center;
-                        fill.SurroundColors = new[] { edge };
-                        g.FillPath(fill, path);
-                        g.DrawPath(border, path);
-                    }
-                }
+                using (var brush = new SolidBrush(color)) g.FillPath(brush, path);
             }
 
             private static void DrawSun(Graphics g)
@@ -143,25 +126,6 @@ namespace FeiqLight
         {
             float scale = e.Graphics.DpiX / 96F;
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            RectangleF group = Rectangle.Union(buttons[0].Bounds, buttons[2].Bounds);
-            float stroke = Math.Max(1F, .75F * scale);
-            group.Inflate(-stroke / 2, -stroke / 2);
-            Color border = Theme.Blend(Theme.Muted, Theme.Ice, Theme.Dark ? .32F : .19F);
-            using (var path = Theme.RoundedF(group, group.Height / 2F))
-            using (var brush = new SolidBrush(Theme.Ice))
-            using (var outline = new Pen(border, stroke))
-            {
-                e.Graphics.FillPath(brush, path);
-                e.Graphics.DrawPath(outline, path);
-            }
-            using (var line = new Pen(Theme.Blend(Theme.Muted, Theme.Ice, .3F), stroke))
-            {
-                for (int i = 1; i < buttons.Length; i++)
-                {
-                    int x = buttons[i].Left;
-                    e.Graphics.DrawLine(line, x, Height / 2F - 7 * scale, x, Height / 2F + 7 * scale);
-                }
-            }
             float edge = 19 * scale;
             Theme.Glyph(e.Graphics, "palette", new RectangleF(14 * scale, (Height - edge) / 2, edge, edge), Theme.Muted);
             int left = Theme.MenuTextLeft(Owner, scale);

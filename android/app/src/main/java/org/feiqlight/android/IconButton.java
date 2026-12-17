@@ -50,12 +50,9 @@ final class IconButton extends View {
         }
         GradientDrawable face = host.shape(Color.TRANSPARENT, 17);
         if (selected) {
-            face.setColors(dark ? new int[]{0xff465da9, 0xff293461} : new int[]{0xffe7f4ff, 0xffd5e9fc});
-            face.setGradientType(GradientDrawable.RADIAL_GRADIENT);
-            face.setGradientRadius(host.dp(20));
-            face.setStroke(host.dp(1), dark ? 0xff5264b8 : 0xff98bfe6);
+            face.setColor(dark ? 0xff364b86 : 0xffdceeff);
         } else {
-            int hover = dark ? MainActivity.blendColor(host.INK, host.PALE, .1f) : host.SURFACE;
+            int hover = MainActivity.blendColor(host.INK, host.SURFACE, dark ? .08f : .05f);
             face.setColor(new ColorStateList(new int[][]{
                     {android.R.attr.state_hovered}, {android.R.attr.state_focused}, {}
             }, new int[]{hover, hover, Color.TRANSPARENT}));

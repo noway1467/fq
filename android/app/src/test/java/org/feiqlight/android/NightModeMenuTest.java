@@ -71,7 +71,9 @@ public final class NightModeMenuTest {
         ViewGroup group = (ViewGroup) night.getChildAt(1);
         assertTrue(group.getLeft() >= night.getChildAt(0).getRight());
         assertTrue(group.getRight() <= night.getWidth());
-        for (int i = 0; i < 5; i += 2) {
+        assertNull(group.getBackground());
+        assertEquals(3, group.getChildCount());
+        for (int i = 0; i < group.getChildCount(); i++) {
             View button = group.getChildAt(i);
             assertTrue(button instanceof IconButton);
             assertTrue(button.getWidth() >= 48 * decor.getResources().getDisplayMetrics().density);

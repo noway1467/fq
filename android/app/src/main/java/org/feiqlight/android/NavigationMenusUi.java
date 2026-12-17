@@ -12,7 +12,6 @@ import android.graphics.Color;
 import android.graphics.Insets;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.InsetDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -170,9 +169,6 @@ final class NavigationMenusUi {
         group.setGravity(Gravity.CENTER_VERTICAL);
         row.addView(group, new LinearLayout.LayoutParams(-2, a.dp(48)));
         for (ThemeMode mode : ThemeMode.values()) {
-            if (mode != ThemeMode.AUTOMATIC) {
-                group.addView(new View(a), new LinearLayout.LayoutParams(a.dp(1), a.dp(18)));
-            }
             IconButton button = new IconButton(a, mode.icon, mode.label, a.MUTED);
             button.setTooltipText(mode.label);
             button.setTag(mode);
@@ -188,15 +184,6 @@ final class NavigationMenusUi {
             close.setColor(a.MUTED);
             a.themeScrollbar((ScrollView) options.getParent());
             title.setTextColor(a.INK);
-            GradientDrawable track = a.shape(a.PALE, 21);
-            int border = MainActivity.blendColor(a.MUTED, a.PALE, a.isDarkTheme() ? .32f : .19f);
-            track.setStroke(a.dp(1), border);
-            // 胶囊留出上下空隙，三个按钮仍各有 48dp 的触控范围。
-            group.setBackground(new InsetDrawable(track, 0, a.dp(3), 0, a.dp(3)));
-            group.setPadding(0, 0, 0, 0);
-            int separator = MainActivity.blendColor(a.MUTED, a.PALE, .3f);
-            group.getChildAt(1).setBackgroundColor(separator);
-            group.getChildAt(3).setBackgroundColor(separator);
             title.setCompoundDrawablesWithIntrinsicBounds(new MenuIcon(a, "主题模式", a.MUTED), null, null, null);
             ThemeMode selected = prefs.getBoolean("follow_system_theme", false) ? ThemeMode.AUTOMATIC
                     : a.isDarkTheme() ? ThemeMode.NIGHT : ThemeMode.DAY;

@@ -758,8 +758,8 @@ namespace FeiqLight
                     {
                         button.DrawToBitmap(image, button.ClientRectangle);
                         int y = (int)Math.Round(button.Height / 18F);
-                        Check(image.GetPixel(button.Width / 2, y).ToArgb() == Theme.Ice.ToArgb(),
-                            "主题按钮未还原分段背景：" + button.AccessibleName);
+                        Check(image.GetPixel(button.Width / 2, y).ToArgb() == Theme.Surface.ToArgb(),
+                            "主题按钮未还原菜单底色：" + button.AccessibleName);
                     }
                     menu.Close();
                     using (var dialog = new SettingsDialog(
