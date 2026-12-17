@@ -47,13 +47,47 @@ namespace FeiqLight
         internal static Contact FromPeer(Peer peer) {
             return new Contact{id=peer.Id,name=peer.Nickname,note=peer.Note,avatar=peer.Avatar,deviceId=peer.DeviceId,endpoint=peer.Endpoint.ToString(),login=peer.Login,host=peer.Host,group=peer.Group};
         }
-        internal static Entry FromRecord(ChatRecord record) {
+        internal static Entry FromRecord(ChatRecord record)
+        {
+            if (record.Transfers == null || record.Transfers.Length == 0)
+            {
+                string[] names = record.HistoryAttachmentNames().ToArray();
+                if (names.Length > 0)
+                {
+                    // 旧记录缺少大小时保留格式默认值，不用现在的磁盘文件推测当时的大小。
+                    // 只归一化导出快照，让正文去附件摘要与当前记录共用同一入口。
+                    record = record.Snapshot();
+                    if (record.IsLegacySavedNotice() && record.GetLocalFiles().Contains(record.Text.Substring(4)))
+                        record.Text = "";
+                    record.Transfers = names.Select((name, index) => new FileTransferState
+                    {
+                        Id = index,
+                        Name = name,
+                        Size = 0
+                    }).ToArray();
+                }
+            }
             DateTime utc = record.Time.ToUniversalTime();
             long time = utc < new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)
                 ? 0L : new DateTimeOffset(utc).ToUnixTimeMilliseconds();
-            return new Entry{packet=record.Packet,time=time,outgoing=record.Outgoing,text=record.DisplayText(),sender=record.Sender,
-                replyPacket=record.ReplyPacket,replyOutgoing=record.ReplyOutgoing,replySender=record.ReplySender,replyPreview=record.ReplyPreview,
-                files=(record.Transfers??new FileTransferState[0]).Select(file=>new FileEntry{id=file.Id,name=file.Name,size=file.Size}).ToArray()};
+            return new Entry
+            {
+                packet = record.Packet,
+                time = time,
+                outgoing = record.Outgoing,
+                text = record.DisplayText(),
+                sender = record.Sender,
+                replyPacket = record.ReplyPacket,
+                replyOutgoing = record.ReplyOutgoing,
+                replySender = record.ReplySender,
+                replyPreview = record.ReplyPreview,
+                files = (record.Transfers ?? new FileTransferState[0]).Select(file => new FileEntry
+                {
+                    id = file.Id,
+                    name = file.Name,
+                    size = file.Size
+                }).ToArray()
+            };
         }
         internal static ChatRecord ToRecord(Contact contact,Entry item) {
             var files=item.files.Select(file=>new FileTransferState{Id=file.id,Name=file.name,Size=file.size,Status="已导入记录"}).ToArray();

@@ -64,8 +64,8 @@ namespace FeiqLight
         internal static bool MatchesCategory(ChatRecord record,int category)
         {
             if(category==0)return true;
-            if(category==1)return (record.AttachmentNames??new string[0]).Concat((record.Transfers??new FileTransferState[0]).Select(f=>f.Name)).Any(MediaPreview.Supported);
-            if(category==2)return record.HasAttachments||(record.Transfers!=null&&record.Transfers.Length>0);
+            if (category == 1) return record.HistoryAttachmentNames().Any(MediaPreview.Supported);
+            if (category == 2) return record.HasAttachments || record.HistoryAttachmentNames().Any();
             return category==3&&MessageLinks.Find(record.DisplayText()).Count>0;
         }
     }

@@ -276,14 +276,6 @@ namespace FeiqLight
             return true;
         }
 
-        private static bool IsLegacySavedNotice(ChatRecord record)
-        {
-            return !record.Outgoing &&
-                record.Sender == "文件" &&
-                record.State == "已保存" &&
-                (record.Text ?? "").StartsWith("已保存：", StringComparison.Ordinal);
-        }
-
         private List<ChatRecord> ReadReceivedHistory(string path, bool hydrate)
         {
             var latest = new Dictionary<string, ChatRecord>();
@@ -574,7 +566,7 @@ namespace FeiqLight
                         .SelectMany(r => r.GetLocalFiles()),
                     StringComparer.OrdinalIgnoreCase);
                 return result
-                    .Where(r => !IsLegacySavedNotice(r) ||
+                    .Where(r => !r.IsLegacySavedNotice() ||
                         r.GetLocalFiles().Length == 0 ||
                         !r.GetLocalFiles().All(attached.Contains))
                     .ToList();
@@ -675,12 +667,12 @@ namespace FeiqLight
                     entry.Line = number;
                     bool textMatched = query.Length == 0 ||
                         record.Text.IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0 ||
-                        (record.Transfers ?? new FileTransferState[0]).Any(file =>
-                            (file.Name ?? "").IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0);
+                        record.HistoryAttachmentNames().Any(name =>
+                            (name ?? "").IndexOf(query, StringComparison.OrdinalIgnoreCase) >= 0);
                     if (textMatched && filter != null) HydrateRecord(record, canceled, pending);
                     entry.Matches = textMatched && (filter == null || filter(record));
                     entry.Paths = record.Outgoing ? null : record.GetLocalFiles();
-                    entry.SavedNotice = IsLegacySavedNotice(record);
+                    entry.SavedNotice = record.IsLegacySavedNotice();
                 }
                 var attached = new HashSet<string>(
                     order

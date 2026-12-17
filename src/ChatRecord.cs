@@ -301,11 +301,25 @@ namespace FeiqLight
             return text;
         }
 
+        internal bool IsLegacySavedNotice()
+        {
+            return !Outgoing && Sender == "文件" && State == "已保存" &&
+                (Text ?? "").StartsWith("已保存：", StringComparison.Ordinal);
+        }
+
+        internal IEnumerable<string> HistoryAttachmentNames()
+        {
+            if (Transfers != null && Transfers.Length > 0) return Transfers.Select(file => file.Name);
+            if (AttachmentNames != null && AttachmentNames.Length > 0) return AttachmentNames;
+            // 旧版有些完成记录只登记本机路径，检索和备份都只使用文件名。
+            return GetLocalFiles().Select(Path.GetFileName);
+        }
+
         public string[] GetLocalFiles()
         {
             if (LocalFiles != null) return LocalFiles.Where(p => !String.IsNullOrWhiteSpace(p)).ToArray();
             // 兼容旧版由本机生成的接收完成记录；普通聊天中的路径不当作附件。
-            if (!Outgoing && Sender == "文件" && State == "已保存" && (Text ?? "").StartsWith("已保存："))
+            if (IsLegacySavedNotice())
             {
                 return new[] { Text.Substring(4) };
             }
