@@ -149,7 +149,6 @@ final class LanSecureSession {
         item.directFailed=false;
         Socket raw=null;
         ScheduledFuture<?> nudge=null;
-        boolean[] counted={false};
         try {
             if(item.delivered||item.canceled)return;
             nudge=node.timer.schedule(()->{
@@ -163,9 +162,11 @@ final class LanSecureSession {
                         LanNode.closeSocket(s);
                         throw new UncheckedIOException(new IOException("已取消发送"));
                     }
-                    item.connectingSocket=s;
+                    // 同轮换源重拨会再次登记 socket，只扣一次发送额度。
+                    if (item.connectingSocket == null) item.attempts++;
+                    item.localDeferred = false;
+                    item.connectingSocket = s;
                     node.connectionFingerprints.put(s,item.fingerprint);
-                    if(!counted[0]){item.attempts++;counted[0]=true;}item.localDeferred=false;
                 }
             });
             if(item.delivered||item.canceled)return;
@@ -204,8 +205,13 @@ final class LanSecureSession {
             item.localDeferred=true;
         } catch(IOException|RuntimeException e) {
             if(e instanceof UncheckedIOException&&item.canceled)return;
-            item.directFailed=true;
-            if(item.delivered||item.canceled)return;
+            synchronized (node.gate) {
+                if (item.delivered || item.canceled || node.pending.get(item.message.number) != item) return;
+                // 地址或路由校验可在登记 socket 前失败。本地额度暂满由上一个分支单独处理。
+                if (item.connectingSocket == null) item.attempts++;
+                item.localDeferred = false;
+                item.directFailed = true;
+            }
             if(e instanceof SecureIdentity.TrustException){
                 synchronized(node.gate){
                     if(item.canceled||item.delivered||node.pending.get(item.message.number)!=item)return;

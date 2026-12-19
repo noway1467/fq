@@ -11,6 +11,40 @@ import java.util.function.BooleanSupplier;
 import static org.junit.Assert.*;
 
 public final class NetworkRecoveryTest {
+    @Test public void rejectedRouteExhaustsPendingTextAttempts() throws Exception {
+        Events events = new Events();
+        try (LanNode local = new LanNode(port(), false, "local", "host", "手机", "", events)) {
+            SourceBoundRoute route = new SourceBoundRoute(true);
+            local.setSocketBinding(route);
+            local.heartbeatRetry = TimeUnit.MILLISECONDS.toNanos(200);
+            TlsFilePeer.enable(local);
+            local.start();
+            LanNode.Peer peer = new LanNode.Peer(LanNode.endpoint("127.0.0.2:" + port()), "remote", "pc", "电脑", "");
+            peer.deviceId = "2".repeat(32);
+            peer.fingerprint = "a".repeat(64);
+            LanNode.Message sent = local.sendMessage(peer, "旧地址", Collections.emptyList());
+            LanNode.Pending pending;
+            synchronized (local.gate) {
+                pending = local.pending.get(sent.number);
+            }
+            assertTrue(local.hasPendingText(peer.id()));
+            for (int attempt = 1; attempt <= 4; attempt++) {
+                await(() -> !pending.sending.get());
+                synchronized (local.gate) {
+                    assertEquals("每轮路由拒绝应只计一次", attempt, pending.attempts);
+                    assertFalse(pending.localDeferred);
+                    pending.last = System.nanoTime() - TimeUnit.SECONDS.toNanos(3);
+                }
+                local.discovery.tick();
+            }
+            assertFalse(local.hasPendingText(peer.id()));
+            assertEquals(SendRetry.RETRYABLE, SendRetry.of(pending.message));
+            assertEquals(Collections.singletonList("未确认送达，请检查网络后重发"), events.updates);
+            assertEquals(0, route.retryChecks.get());
+            assertTrue(local.connections.isEmpty());
+        }
+    }
+
     @Test public void trustedCancellationArrivesBeforeRediscovery() throws Exception {
         List<String> canceled = new CopyOnWriteArrayList<>();
         LanNode.Listener listener = new LanNode.Listener() {
