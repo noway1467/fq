@@ -51,7 +51,9 @@ public final class SecureIdentity {
             }
             fingerprint=hash(certificate.getEncoded());
             KeyStore store=KeyStore.getInstance("PKCS12");store.load(null,null);store.setKeyEntry("feiq",privateKey,new char[0],new java.security.cert.Certificate[]{certificate});
-            KeyManagerFactory factory=KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());factory.init(store,new char[0]);keys=factory.getKeyManagers();
+            KeyManagerFactory factory = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
+            factory.init(store, new char[0]);
+            keys = ignoreIssuers(factory.getKeyManagers());
             File pins=new File(root,"trusted-devices.properties");if(pins.isFile())try(InputStream input=new FileInputStream(pins)){trusted.load(input);}
             for(String id:trusted.stringPropertyNames())if(Protocol.normalizeDeviceId(id)==null||!validFingerprint(trusted.getProperty(id)))throw new IOException("可信设备记录损坏，未自动重置信任");
         } catch(GeneralSecurityException e){throw new IOException("设备安全身份无法加载",e);}
@@ -108,6 +110,73 @@ public final class SecureIdentity {
     synchronized void unregisterReverseListener(int port){reverseListeners.remove(port);}
     boolean acceptReverse(int port,Socket socket){java.util.function.Consumer<Socket> accept;synchronized(this){accept=reverseListeners.get(port);}if(accept==null)return false;accept.accept(socket);return true;}
     private void saveTrusted(Properties next)throws IOException{ByteArrayOutputStream bytes=new ByteArrayOutputStream();next.store(bytes,"Feiq trusted devices");atomic(new File(root,"trusted-devices.properties"),bytes.toByteArray());trusted.clear();trusted.putAll(next);}
+    private static KeyManager[] ignoreIssuers(KeyManager[] managers) {
+        KeyManager[] wrapped = new KeyManager[managers.length];
+        for (int index = 0; index < managers.length; index++) {
+            KeyManager manager = managers[index];
+            wrapped[index] = manager instanceof X509KeyManager
+                    ? new IssuerAgnosticKeyManager((X509KeyManager) manager)
+                    : manager;
+        }
+        return wrapped;
+    }
+
+    // Windows 7 等服务端默认在 CertificateRequest 中附带系统根 CA 列表；
+    // 忽略 issuers 过滤，保留平台密钥类型与算法检查，始终出示本机自签证书。
+    private static final class IssuerAgnosticKeyManager extends X509ExtendedKeyManager {
+        private final X509KeyManager delegate;
+
+        IssuerAgnosticKeyManager(X509KeyManager delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public String[] getClientAliases(String keyType, Principal[] issuers) {
+            return delegate.getClientAliases(keyType, null);
+        }
+
+        @Override
+        public String chooseClientAlias(String[] keyType, Principal[] issuers, Socket socket) {
+            return delegate.chooseClientAlias(keyType, null, socket);
+        }
+
+        @Override
+        public String chooseEngineClientAlias(String[] keyType, Principal[] issuers, SSLEngine engine) {
+            if (delegate instanceof X509ExtendedKeyManager) {
+                return ((X509ExtendedKeyManager) delegate).chooseEngineClientAlias(keyType, null, engine);
+            }
+            return delegate.chooseClientAlias(keyType, null, null);
+        }
+
+        @Override
+        public String[] getServerAliases(String keyType, Principal[] issuers) {
+            return delegate.getServerAliases(keyType, null);
+        }
+
+        @Override
+        public String chooseServerAlias(String keyType, Principal[] issuers, Socket socket) {
+            return delegate.chooseServerAlias(keyType, null, socket);
+        }
+
+        @Override
+        public String chooseEngineServerAlias(String keyType, Principal[] issuers, SSLEngine engine) {
+            if (delegate instanceof X509ExtendedKeyManager) {
+                return ((X509ExtendedKeyManager) delegate).chooseEngineServerAlias(keyType, null, engine);
+            }
+            return delegate.chooseServerAlias(keyType, null, null);
+        }
+
+        @Override
+        public X509Certificate[] getCertificateChain(String alias) {
+            return delegate.getCertificateChain(alias);
+        }
+
+        @Override
+        public PrivateKey getPrivateKey(String alias) {
+            return delegate.getPrivateKey(alias);
+        }
+    }
+
     private SSLContext context(String expected,java.util.concurrent.atomic.AtomicBoolean certificateRejected)throws GeneralSecurityException{
         TrustManager trust=new X509TrustManager(){
             public X509Certificate[] getAcceptedIssuers(){return new X509Certificate[0];}

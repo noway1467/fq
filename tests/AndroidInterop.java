@@ -75,6 +75,7 @@ public final class AndroidInterop {
             node.sendMessage(peer,"M3_CLIPBOARD_CHECK",Collections.emptyList());LanNode.Message clipboardDone=incoming.poll(5,TimeUnit.SECONDS);updates.poll(5,TimeUnit.SECONDS);
             if(clipboardDone==null||!clipboardDone.text.equals("M3_CLIPBOARD_OK"))throw new AssertionError("Windows未验证剪贴板");
             System.out.println("COLLABORATION_INTEROP PASS: 双向扫码确认、同号不同方向引用、默认关闭与双向中文Emoji剪贴板");
+            verifyWindowsClientWithTrustedIssuerList(node, peer, incoming, updates);
             for(int i=0;i<5;i++) {
                 Thread.sleep(150);long started=System.nanoTime();node.sendMessage(peer,"0",Collections.emptyList());
                 LanNode.Message echo=incoming.poll(2,TimeUnit.SECONDS),confirm=updates.poll(2,TimeUnit.SECONDS);
@@ -180,6 +181,113 @@ public final class AndroidInterop {
         }
         System.out.println("PASS Android 拒绝明文 SENDMSG / ACK / RELEASE / GET_FILE");
     }
+    private static void verifyWindowsClientWithTrustedIssuerList(
+            LanNode node, LanNode.Peer peer,
+            BlockingQueue<LanNode.Message> incoming, BlockingQueue<LanNode.Message> updates) throws Exception {
+        java.security.KeyPairGenerator generator = java.security.KeyPairGenerator.getInstance("RSA");
+        generator.initialize(2048);
+        java.security.KeyPair caPair = generator.generateKeyPair();
+        java.lang.reflect.Method derMethod = SecureIdentity.class.getDeclaredMethod("der", int.class, byte[].class);
+        java.lang.reflect.Method joinMethod = SecureIdentity.class.getDeclaredMethod("join", byte[][].class);
+        derMethod.setAccessible(true);
+        joinMethod.setAccessible(true);
+        byte[] alg = (byte[]) derMethod.invoke(null, 0x30, joinMethod.invoke(null, (Object) new byte[][]{
+                (byte[]) derMethod.invoke(null, 6, new byte[]{42, (byte) 134, 72, (byte) 134, (byte) 247, 13, 1, 1, 11}),
+                (byte[]) derMethod.invoke(null, 5, new byte[0])}));
+        byte[] caName = (byte[]) derMethod.invoke(null, 0x30, derMethod.invoke(null, 0x31, derMethod.invoke(null, 0x30,
+                joinMethod.invoke(null, (Object) new byte[][]{
+                        (byte[]) derMethod.invoke(null, 6, new byte[]{85, 4, 3}),
+                        (byte[]) derMethod.invoke(null, 12,
+                                "Windows7TrustedRootCA".getBytes(java.nio.charset.StandardCharsets.UTF_8))}))));
+        java.text.SimpleDateFormat format = new java.text.SimpleDateFormat("yyyyMMddHHmmss'Z'", Locale.ROOT);
+        format.setTimeZone(TimeZone.getTimeZone("UTC"));
+        long now = System.currentTimeMillis();
+        byte[] dates = (byte[]) derMethod.invoke(null, 0x30, joinMethod.invoke(null, (Object) new byte[][]{
+                (byte[]) derMethod.invoke(null, 24,
+                        format.format(new Date(now - 86400000L)).getBytes(java.nio.charset.StandardCharsets.US_ASCII)),
+                (byte[]) derMethod.invoke(null, 24,
+                        format.format(new Date(now + 20L * 365 * 86400000L))
+                                .getBytes(java.nio.charset.StandardCharsets.US_ASCII))}));
+        byte[] serial = new java.math.BigInteger(120, new java.security.SecureRandom())
+                .add(java.math.BigInteger.ONE).toByteArray();
+        byte[] body = (byte[]) derMethod.invoke(null, 0x30, joinMethod.invoke(null, (Object) new byte[][]{
+                (byte[]) derMethod.invoke(null, 2, serial), alg, caName, dates, caName,
+                caPair.getPublic().getEncoded()}));
+        java.security.Signature sign = java.security.Signature.getInstance("SHA256withRSA");
+        sign.initSign(caPair.getPrivate());
+        sign.update(body);
+        byte[] encoded = (byte[]) derMethod.invoke(null, 0x30, joinMethod.invoke(null, (Object) new byte[][]{
+                body, alg, (byte[]) derMethod.invoke(null, 3,
+                        joinMethod.invoke(null, (Object) new byte[][]{new byte[]{0}, sign.sign()}))}));
+        java.security.cert.X509Certificate unrelatedCa = (java.security.cert.X509Certificate)
+                java.security.cert.CertificateFactory.getInstance("X.509")
+                        .generateCertificate(new ByteArrayInputStream(encoded));
+
+        java.lang.reflect.Field keysField = SecureIdentity.class.getDeclaredField("keys");
+        keysField.setAccessible(true);
+        javax.net.ssl.KeyManager[] serverKeys = (javax.net.ssl.KeyManager[]) keysField.get(node.security());
+        javax.net.ssl.SSLContext serverContext = javax.net.ssl.SSLContext.getInstance("TLS");
+        serverContext.init(serverKeys, new javax.net.ssl.TrustManager[]{new javax.net.ssl.X509TrustManager() {
+            public java.security.cert.X509Certificate[] getAcceptedIssuers() {
+                return new java.security.cert.X509Certificate[]{unrelatedCa};
+            }
+            public void checkClientTrusted(java.security.cert.X509Certificate[] chain, String auth)
+                    throws java.security.cert.CertificateException {
+                if (chain == null || chain.length == 0) {
+                    throw new java.security.cert.CertificateException("缺少客户端证书");
+                }
+                chain[0].checkValidity();
+            }
+            public void checkServerTrusted(java.security.cert.X509Certificate[] chain, String auth) { }
+        }}, new java.security.SecureRandom());
+
+        ExecutorService worker = Executors.newSingleThreadExecutor();
+        try (java.net.ServerSocket listener = new java.net.ServerSocket(
+                0, 4, java.net.InetAddress.getLoopbackAddress())) {
+            listener.setSoTimeout(10000);
+            int tlsPort = listener.getLocalPort();
+            Future<String[]> served = worker.submit(() -> {
+                String[] seen = new String[2];
+                for (int i = 0; i < 2; i++) {
+                    try (java.net.Socket raw = listener.accept();
+                         javax.net.ssl.SSLSocket tls = (javax.net.ssl.SSLSocket) serverContext.getSocketFactory()
+                                 .createSocket(raw, null, raw.getPort(), true)) {
+                        tls.setEnabledProtocols(new String[]{"TLSv1.2"});
+                        tls.setUseClientMode(false);
+                        tls.setNeedClientAuth(true);
+                        tls.startHandshake();
+                        seen[i] = SecureIdentity.remoteFingerprint(tls);
+                        SecureIdentity.writeText(tls.getOutputStream(), "ISSUER_OK");
+                    }
+                }
+                try (java.net.Socket raw = listener.accept();
+                     javax.net.ssl.SSLSocket tls = (javax.net.ssl.SSLSocket) serverContext.getSocketFactory()
+                             .createSocket(raw, null, raw.getPort(), true)) {
+                    tls.setEnabledProtocols(new String[]{"TLSv1.2"});
+                    tls.setUseClientMode(false);
+                    tls.setNeedClientAuth(true);
+                    try { tls.startHandshake(); } catch (IOException expected) { }
+                }
+                return seen;
+            });
+            node.sendMessage(peer, "ISSUER_LIST_TLS:" + tlsPort + ":" + node.security().fingerprint,
+                    Collections.emptyList());
+            LanNode.Message done = incoming.poll(15, TimeUnit.SECONDS);
+            updates.poll(15, TimeUnit.SECONDS);
+            if (done == null || !"ISSUER_LIST_TLS_OK".equals(done.text)) {
+                throw new AssertionError("Windows 在服务端发送 CA 列表时未能完成 mTLS 握手");
+            }
+            String[] seen = served.get(10, TimeUnit.SECONDS);
+            if (!peer.fingerprint.equals(seen[0]) || !peer.fingerprint.equals(seen[1])) {
+                throw new AssertionError("服务端未收到 Windows 客户端证书");
+            }
+            System.out.println("ISSUER_LIST_TLS_INTEROP PASS: Windows 客户端忽略服务端 CA 列表并连续出示自签证书");
+        } finally {
+            worker.shutdownNow();
+            worker.awaitTermination(5, TimeUnit.SECONDS);
+        }
+    }
+
     private static byte[] hash(File file)throws Exception {
         java.security.MessageDigest digest=java.security.MessageDigest.getInstance("SHA-256");
         try(InputStream in=new BufferedInputStream(new FileInputStream(file))) { byte[] buffer=new byte[65536];int count;while((count=in.read(buffer))!=-1)digest.update(buffer,0,count); } return digest.digest();

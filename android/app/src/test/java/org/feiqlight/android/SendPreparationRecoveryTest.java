@@ -958,8 +958,10 @@ public final class SendPreparationRecoveryTest {
             assertEquals(40, item.submitted);
             assertEquals(2, f.inbox.size());
 
+            f.local.refresh();
             f.local.probe(LanNode.endpoint("127.0.0.1:" + f.remote.port()));
-            waitFor(f.service, () -> f.local.peers().stream().anyMatch(p -> p.online && "2".repeat(32).equals(p.deviceId)));
+            waitFor(f.service, () -> f.local.networkAvailable()
+                    && f.local.peers().stream().anyMatch(p -> p.online && "2".repeat(32).equals(p.deviceId)));
             f.service.preparations.continueRemaining(item);
             f.service.preparations.continueRemaining(item);
             waitFor(f.service, () -> f.inbox.size() == 5 && f.service.preparations.preparing.isEmpty());

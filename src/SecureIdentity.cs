@@ -159,11 +159,27 @@ namespace FeiqLight
         {
             if (!ValidFingerprint(expectedFingerprint)) throw new IOException("未取得对方设备证书，不能建立加密连接。");
             // 控制帧的长度与正文分次写入，禁用Nagle避免等待TCP延迟确认后才发出短帧。
-            client.NoDelay=true;
-            bool certificateRejected=false;
-            SslStream stream = new SslStream(client.GetStream(), false, (sender, remote, chain, errors) => {bool accepted=Matches(remote, expectedFingerprint);if(!accepted)certificateRejected=true;return accepted;});
+            client.NoDelay = true;
+            bool certificateRejected = false;
+            Action reject = () => certificateRejected = true;
+            SslStream stream = new SslStream(client.GetStream(), false, Verify(expectedFingerprint, reject), SelectLocal);
             try { using(var timeout=new System.Threading.Timer(_=>client.Close(),null,5000,System.Threading.Timeout.Infinite))stream.AuthenticateAsClient("Feiq", new X509CertificateCollection { certificate }, SslProtocols.Tls12, false); return stream; }
             catch { stream.Dispose();if(certificateRejected)throw new TrustException("设备证书无效或指纹不一致。");throw; }
+        }
+        private static RemoteCertificateValidationCallback Verify(string expectedFingerprint, Action onRejected)
+        {
+            return (sender, remote, chain, errors) =>
+            {
+                bool accepted = Matches(remote, expectedFingerprint);
+                if (!accepted) onRejected();
+                return accepted;
+            };
+        }
+        // Windows 7 等服务端默认在 CertificateRequest 附带系统根 CA 列表；忽略该列表并始终出示本机自签证书。
+        private X509Certificate SelectLocal(object sender, string targetHost,
+            X509CertificateCollection localCertificates, X509Certificate remoteCertificate, string[] acceptableIssuers)
+        {
+            return certificate;
         }
         public SslStream Server(TcpClient client, bool requireClientCertificate)
         {

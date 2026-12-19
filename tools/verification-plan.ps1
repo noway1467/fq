@@ -48,6 +48,7 @@ function Get-VerificationPlan([string[]]$Files) {
                 "${android}TransferMilestoneTest.failureAfterOnlineScanRetriesTextAndFileWithoutAnotherPresenceEvent"); Interop = $true },
         @{ Pattern = '^tests/(android-interop|partial-interop|network-pressure|small-file-transfer|small-file-bench|whole-offer-cancel)\.ps1$'
             Interop = $true; PlanCheck = $true },
+        @{ Pattern = '^tests/AndroidInterop\.(cs|java)$'; Interop = $true },
         @{ Pattern = '^src/(ChatForm(\.(Send|SendRecovery))?|MainForm\.AutoRetry|ChatRecord)\.cs$'
             WindowsSend = @('*'); WindowsRecheck = @('草稿') },
         @{ Pattern = '^src/(MainForm\.TransferActions|CommitPublish)\.cs$'

@@ -1,6 +1,8 @@
 package org.feiqlight.android;
 
+import org.feiqlight.android.core.ConnectionCleanupTest;
 import org.feiqlight.android.core.LanNode;
+import org.feiqlight.android.core.SecureIdentity;
 
 import android.content.*;
 import android.content.pm.ProviderInfo;
@@ -89,5 +91,82 @@ public final class SecureFeaturesTest {
     @Test public void rememberedToolsPairingCannotCrossCertificatesAndRevocationPersists()throws Exception{
         Context context=RuntimeEnvironment.getApplication();ToolsPairings pairings=new ToolsPairings(context);String fingerprint="a".repeat(64),scope="phone-remote|tls="+fingerprint;
         String token=pairings.remember("",scope);pairings.allowAlways(token);assertTrue(new ToolsPairings(context).alwaysAllows(token,scope));assertFalse(pairings.contains(token,"phone-remote|tls="+"b".repeat(64)));pairings.forgetFingerprint(fingerprint);assertFalse(new ToolsPairings(context).contains(token,scope));
+    }
+
+    @Test public void conscryptClientPresentsSelfSignedCertWhenServerSendsTrustedIssuers() throws Exception {
+        File root = Files.createTempDirectory("conscrypt-issuers-").toFile();
+        SecureIdentity client = new SecureIdentity(new File(root, "client"));
+        SecureIdentity server = new SecureIdentity(new File(root, "server"));
+        java.security.cert.X509Certificate unrelatedCa =
+                ConnectionCleanupTest.selfSignedCertificate("Windows7TrustedRootCA");
+        java.lang.reflect.Field keysField = SecureIdentity.class.getDeclaredField("keys");
+        keysField.setAccessible(true);
+        javax.net.ssl.KeyManager[] serverKeys = (javax.net.ssl.KeyManager[]) keysField.get(server);
+        javax.net.ssl.SSLContext serverContext = javax.net.ssl.SSLContext.getInstance("TLS");
+        serverContext.init(serverKeys, new javax.net.ssl.TrustManager[]{new javax.net.ssl.X509TrustManager() {
+            public java.security.cert.X509Certificate[] getAcceptedIssuers() {
+                return new java.security.cert.X509Certificate[]{unrelatedCa};
+            }
+            public void checkClientTrusted(java.security.cert.X509Certificate[] chain, String auth)
+                    throws java.security.cert.CertificateException {
+                if (chain == null || chain.length == 0) {
+                    throw new java.security.cert.CertificateException("缺少客户端证书");
+                }
+                chain[0].checkValidity();
+            }
+            public void checkServerTrusted(java.security.cert.X509Certificate[] chain, String auth) { }
+        }}, new java.security.SecureRandom());
+
+        java.util.concurrent.ExecutorService worker = java.util.concurrent.Executors.newSingleThreadExecutor();
+        java.util.concurrent.atomic.AtomicReference<Throwable> serverError =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        try (java.net.ServerSocket listener = new java.net.ServerSocket(
+                0, 4, java.net.InetAddress.getLoopbackAddress())) {
+            listener.setSoTimeout(10000);
+            int port = listener.getLocalPort();
+            java.util.concurrent.Future<String> seen = worker.submit(() -> {
+                String fp;
+                try (java.net.Socket raw = listener.accept();
+                     javax.net.ssl.SSLSocket tls = (javax.net.ssl.SSLSocket) serverContext.getSocketFactory()
+                             .createSocket(raw, raw.getInetAddress().getHostAddress(), raw.getPort(), true)) {
+                    tls.setEnabledProtocols(new String[]{"TLSv1.2"});
+                    tls.setUseClientMode(false);
+                    tls.setNeedClientAuth(true);
+                    tls.startHandshake();
+                    fp = SecureIdentity.remoteFingerprint(tls);
+                    SecureIdentity.writeText(tls.getOutputStream(), "CONSCRYPT_OK");
+                } catch (Throwable error) {
+                    serverError.set(error);
+                    throw error;
+                }
+                try (java.net.Socket raw = listener.accept();
+                     javax.net.ssl.SSLSocket tls = (javax.net.ssl.SSLSocket) serverContext.getSocketFactory()
+                             .createSocket(raw, raw.getInetAddress().getHostAddress(), raw.getPort(), true)) {
+                    tls.setEnabledProtocols(new String[]{"TLSv1.2"});
+                    tls.setUseClientMode(false);
+                    tls.setNeedClientAuth(true);
+                    try { tls.startHandshake(); } catch (IOException expected) { }
+                }
+                return fp;
+            });
+            try (java.net.Socket raw = new java.net.Socket(java.net.InetAddress.getLoopbackAddress(), port);
+                 javax.net.ssl.SSLSocket tls = client.client(raw, server.fingerprint)) {
+                assertTrue("客户端应走 Conscrypt TLS 引擎：" + tls.getClass().getName(),
+                        tls.getClass().getName().toLowerCase(Locale.ROOT).contains("conscrypt"));
+                assertEquals("CONSCRYPT_OK", SecureIdentity.readText(tls.getInputStream(), 32));
+            } catch (Throwable error) {
+                try { seen.get(5, java.util.concurrent.TimeUnit.SECONDS); } catch (Throwable ignored) { }
+                Throwable srv = serverError.get();
+                if (srv != null) error.addSuppressed(srv);
+                throw error;
+            }
+            try (java.net.Socket raw = new java.net.Socket(java.net.InetAddress.getLoopbackAddress(), port)) {
+                assertThrows(SecureIdentity.TrustException.class, () -> client.client(raw, "0".repeat(64)));
+            }
+            assertEquals(client.fingerprint, seen.get(10, java.util.concurrent.TimeUnit.SECONDS));
+        } finally {
+            worker.shutdownNow();
+            assertTrue(worker.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS));
+        }
     }
 }

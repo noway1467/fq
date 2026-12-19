@@ -83,6 +83,29 @@ public static class AndroidInteropHost
                         if(response!="OK")throw new Exception("Windows→Android 剪贴板未写入");node.SendMessage(message.Peer,"M3_CLIPBOARD_READY",null);return;
                     }
                     if(message.Record.Text=="M3_CLIPBOARD_CHECK") {if(clipboard!="Android 剪贴板😀\n第二行")throw new Exception("Android→Windows 剪贴板内容不一致");node.SendMessage(message.Peer,"M3_CLIPBOARD_OK",null);return;}
+                    if(message.Record.Text.StartsWith("ISSUER_LIST_TLS:",StringComparison.Ordinal)) {
+                        string[] parts = message.Record.Text.Split(':');
+                        int tlsPort = Int32.Parse(parts[1]);
+                        string expectedFingerprint = parts[2];
+                        for (int attempt = 0; attempt < 2; attempt++) {
+                            using (TcpClient client = new TcpClient()) {
+                                client.Connect(IPAddress.Loopback, tlsPort);
+                                using (var tls = node.Security.Client(client, expectedFingerprint)) {
+                                    if (SecureIdentity.ReadText(tls, 32) != "ISSUER_OK")
+                                        throw new Exception("服务端带 CA 列表时 Windows TLS 响应异常");
+                                }
+                            }
+                        }
+                        using (TcpClient wrong = new TcpClient()) {
+                            wrong.Connect(IPAddress.Loopback, tlsPort);
+                            bool rejected = false;
+                            try { node.Security.Client(wrong, new string('0', 64)); }
+                            catch (SecureIdentity.TrustException) { rejected = true; }
+                            if (!rejected) throw new Exception("错误指纹未被 TrustException 拦截");
+                        }
+                        node.SendMessage(message.Peer, "ISSUER_LIST_TLS_OK", null);
+                        return;
+                    }
                     if(message.Record.Text=="REQUEST_CANCEL_CONTROL") {cancelControl=node.SendMessage(message.Peer,"CANCEL_CONTROL",new[]{source});return;}
                     if(message.Record.Text=="CANCEL_CONTROL_START") {
                         message.Peer.Endpoint=new IPEndPoint(IPAddress.Loopback,1);
