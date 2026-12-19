@@ -12,10 +12,50 @@ namespace FeiqLight
     {
         internal Version Version;
         internal string Page;
+        internal string Notes = "";
+        private const int MaxNotesLength = 4000;
+
+        internal static string NormalizeNotes(string raw)
+        {
+            if (String.IsNullOrWhiteSpace(raw)) return "";
+            string normalized = raw.Replace("\r\n", "\n").Replace('\r', '\n');
+            var lines = new List<string>();
+            bool previousBlank = true;
+            foreach (string entry in normalized.Split('\n'))
+            {
+                string line = entry.TrimEnd();
+                if (line.Trim().Length == 0)
+                {
+                    if (!previousBlank)
+                    {
+                        lines.Add("");
+                        previousBlank = true;
+                    }
+                    continue;
+                }
+                line = Regex.Replace(line, @"^\s*#{1,6}\s+", "");
+                line = Regex.Replace(line, @"^(\s*)[-*+]\s+", "$1• ");
+                line = Regex.Replace(line, @"\[([^\[\]]+)\]\(https?://[^)\s]+\)", "$1");
+                line = Regex.Replace(line, @"\*\*([^*\n]+?)\*\*", "$1");
+                line = Regex.Replace(line, @"`([^`\n]+?)`", "$1");
+                lines.Add(line);
+                previousBlank = false;
+            }
+            while (lines.Count > 0 && lines[lines.Count - 1].Length == 0) lines.RemoveAt(lines.Count - 1);
+            string text = String.Join("\n", lines);
+            if (text.Length > MaxNotesLength)
+            {
+                int cut = MaxNotesLength - 1;
+                if (cut > 0 && Char.IsHighSurrogate(text[cut - 1])) cut--;
+                text = text.Substring(0, cut).TrimEnd() + "…";
+            }
+            return text;
+        }
+
         internal static UpdateChecker Parse(string content)
         {
             var release = new JavaScriptSerializer { MaxJsonLength = 1048576 }.Deserialize<Dictionary<string, object>>(content);
-            object tag, page, draft, preview;
+            object tag, page, draft, preview, body;
             if (release == null || !release.TryGetValue("tag_name", out tag) || !(tag is string) ||
                 !release.TryGetValue("html_url", out page) || !(page is string) ||
                 release.TryGetValue("draft", out draft) && (!(draft is bool) || (bool)draft) ||
@@ -26,7 +66,10 @@ namespace FeiqLight
             if (!number.Success || !System.Version.TryParse(number.Groups[1].Value, out version) ||
                 !((string)page).StartsWith(AboutDialog.RepositoryUrl + "/releases/tag/", StringComparison.Ordinal))
                 throw new IOException("更新信息无效，请稍后重试。");
-            return new UpdateChecker { Version = version, Page = (string)page };
+            string notes = release.TryGetValue("body", out body) && body is string
+                ? NormalizeNotes((string)body)
+                : "";
+            return new UpdateChecker { Version = version, Page = (string)page, Notes = notes };
         }
         internal static UpdateChecker Check()
         {

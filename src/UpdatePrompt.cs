@@ -20,10 +20,17 @@ namespace FeiqLight
             return UpdateChecks.Standalone;
         }
 
+        internal static string FormatDetails(string summary, UpdateChecker result, bool includeNotes)
+        {
+            string notes = includeNotes && result != null ? UpdateChecker.NormalizeNotes(result.Notes) : "";
+            return notes.Length == 0 ? summary : summary + "\n\n更新日志\n" + notes;
+        }
+
         internal static void ShowNewVersion(Form owner, UpdateChecker result)
         {
+            string body = FormatDetails("当前版本 " + CurrentVersion, result, true);
             using (var confirm = new ConfirmDialog(
-                "发现新版 " + result.Version, "当前版本 " + CurrentVersion, "打开下载页", false))
+                "发现新版 " + result.Version, body, "打开下载页", false))
             {
                 if (confirm.ShowDialog(owner) == DialogResult.OK)
                     MessageLinks.Open(owner, result.Page);
@@ -43,8 +50,13 @@ namespace FeiqLight
                 if (owner.IsDisposed || owner.Disposing || !owner.Visible) return;
                 if (fetch == null) checks.Notified(result);
                 if (result.Version > CurrentVersion) ShowNewVersion(owner, result);
-                else using (var notice = new NoticeDialog("检查更新", "当前已是最新版本 " + CurrentVersion))
-                    notice.ShowDialog(owner);
+                else
+                {
+                    string body = FormatDetails(
+                        "当前已是最新版本 " + CurrentVersion, result, result.Version == CurrentVersion);
+                    using (var notice = new NoticeDialog("检查更新", body))
+                        notice.ShowDialog(owner);
+                }
             }
             catch (Exception error)
             {

@@ -16,6 +16,7 @@ namespace FeiqLight
             public long SuccessTicks { get; set; }
             public string Version { get; set; }
             public string Page { get; set; }
+            public string Notes { get; set; }
             public string Notified { get; set; }
             public bool LastAttemptFailed { get; set; }
             public string LastFailureMessage { get; set; }
@@ -86,6 +87,7 @@ namespace FeiqLight
                             state.SuccessTicks = currentTicks;
                             state.Version = result.Version.ToString();
                             state.Page = result.Page;
+                            state.Notes = UpdateChecker.NormalizeNotes(result.Notes);
                             state.LastAttemptFailed = false;
                             state.LastFailureMessage = null;
                         }
@@ -163,7 +165,12 @@ namespace FeiqLight
                     || state.Notified == state.Version || String.IsNullOrEmpty(state.Page)
                     || !state.Page.StartsWith(AboutDialog.RepositoryUrl + "/releases/tag/", StringComparison.Ordinal))
                     return null;
-                return new UpdateChecker { Version = version, Page = state.Page };
+                return new UpdateChecker
+                {
+                    Version = version,
+                    Page = state.Page,
+                    Notes = UpdateChecker.NormalizeNotes(state.Notes)
+                };
             }
         }
 

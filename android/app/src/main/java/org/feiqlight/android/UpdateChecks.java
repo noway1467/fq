@@ -63,6 +63,7 @@ final class UpdateChecks {
                             .putLong("success", current)
                             .putString("version", result.version)
                             .putString("page", result.page)
+                            .putString("notes", result.notes)
                             .putBoolean("last_failed", false)
                             .putString("last_error", "");
                     saved.apply();
@@ -123,7 +124,7 @@ final class UpdateChecks {
             if (UpdateChecker.compare(version, BuildConfig.VERSION_NAME) <= 0) return null;
             String page = state.getString("page", "");
             if (!page.startsWith(UpdateChecker.REPOSITORY + "/releases/tag/")) return null;
-            return new UpdateChecker(version, page);
+            return new UpdateChecker(version, page, state.getString("notes", ""));
         } catch (NumberFormatException | ArrayIndexOutOfBoundsException invalid) {
             return null;
         }

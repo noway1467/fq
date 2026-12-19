@@ -26,4 +26,15 @@ public final class UpdateCheckerTest {
         String foreign=release("0.9.10").put("html_url","https://example.com/download").toString();assertThrows(IOException.class,()->UpdateChecker.parse(foreign));
         for(String invalid:new String[]{"{}","[]","not-json",release("future").toString(),release("999999999999999.1.1").toString()})assertThrows(IOException.class,()->UpdateChecker.parse(invalid));
     }
+
+    @Test public void parsesReleaseNotesAndIgnoresMissingOrNullBody() throws Exception {
+        String withBody = release("v1.0.2")
+                .put("body", "### 更新内容\r\n- **修复连接**：兼容 `TLS 1.2` 与 [说明](https://example.com/a)\r\n\r\n\r\n- **切网保护**：旧连接不恢复在线")
+                .toString();
+        UpdateChecker parsed = UpdateChecker.parse(withBody);
+        assertEquals("更新内容\n• 修复连接：兼容 TLS 1.2 与 说明\n\n• 切网保护：旧连接不恢复在线", parsed.notes);
+        assertEquals("", UpdateChecker.parse(release("v1.0.2").toString()).notes);
+        assertEquals("", UpdateChecker.parse(release("v1.0.2").put("body", JSONObject.NULL).toString()).notes);
+        assertEquals(4000, UpdateChecker.normalizeNotes("A".repeat(4050)).length());
+    }
 }

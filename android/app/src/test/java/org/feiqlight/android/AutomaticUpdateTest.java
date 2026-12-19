@@ -48,7 +48,11 @@ public final class AutomaticUpdateTest {
     @org.junit.After public void cleanup() { service.destroy(); }
 
     private UpdateChecker release(String version) {
-        return new UpdateChecker(version, UpdateChecker.REPOSITORY + "/releases/tag/v" + version);
+        return release(version, "");
+    }
+
+    private UpdateChecker release(String version, String notes) {
+        return new UpdateChecker(version, UpdateChecker.REPOSITORY + "/releases/tag/v" + version, notes);
     }
 
     @Test public void automaticAndManualShareRequestAndPersistThrottle() throws Exception {
@@ -157,7 +161,7 @@ public final class AutomaticUpdateTest {
         UpdateChecks checks = new UpdateChecks(state, () -> {
             started.countDown();
             assertTrue(finish.await(5, TimeUnit.SECONDS));
-            return release("9.0.0");
+            return release("9.0.0", "- **修复握手**：兼容 Win7 服务端");
         }, now::get);
         try (ActivityController<MainActivity> controller = activity(checks)) {
             idle(5000);
@@ -171,13 +175,50 @@ public final class AutomaticUpdateTest {
             Dialog prompt = ShadowDialog.getLatestDialog();
             assertNotNull(prompt);
             assertTrue(prompt.isShowing());
-            assertNotNull(find(prompt.getWindow().getDecorView(), "打开下载页"));
+            View root = prompt.getWindow().getDecorView();
+            assertNotNull(find(root, "打开下载页"));
+            assertNotNull(find(root, "更新日志"));
+            TextView notesView = root.findViewWithTag("update-notes");
+            assertNotNull(notesView);
+            assertEquals("• 修复握手：兼容 Win7 服务端", notesView.getText().toString());
             prompt.dismiss();
             controller.windowFocusChanged(false).windowFocusChanged(true);
             idle(5001);
             assertSame(prompt, ShadowDialog.getLatestDialog());
             assertFalse(prompt.isShowing());
         } finally { finish.countDown(); }
+    }
+
+    @Test public void manualCheckShowsReleaseNotesAndHidesCardWhenEmpty() throws Exception {
+        UpdateChecks withNotes = new UpdateChecks(state,
+                () -> release("9.0.0", "- **测试日志**：展示新版更新说明"), now::get);
+        try (ActivityController<MainActivity> controller = activity(withNotes)) {
+            MainActivity a = controller.get();
+            a.navigationMenusUi.checkUpdates();
+            complete();
+            Dialog dialog = a.updateDialog;
+            assertNotNull(dialog);
+            assertTrue(dialog.isShowing());
+            View root = dialog.getWindow().getDecorView();
+            assertEquals(View.VISIBLE, root.findViewWithTag("update-notes-card").getVisibility());
+            assertEquals("• 测试日志：展示新版更新说明",
+                    ((TextView) root.findViewWithTag("update-notes")).getText().toString());
+            assertEquals(View.VISIBLE, find(root, "打开下载页").getVisibility());
+            dialog.dismiss();
+        }
+        state.edit().clear().commit();
+        UpdateChecks sameWithoutNotes = new UpdateChecks(state,
+                () -> release(BuildConfig.VERSION_NAME, ""), now::get);
+        try (ActivityController<MainActivity> controller = activity(sameWithoutNotes)) {
+            MainActivity a = controller.get();
+            a.navigationMenusUi.checkUpdates();
+            complete();
+            Dialog dialog = a.updateDialog;
+            assertNotNull(dialog);
+            View root = dialog.getWindow().getDecorView();
+            assertEquals(View.GONE, root.findViewWithTag("update-notes-card").getVisibility());
+            dialog.dismiss();
+        }
     }
 
     @Test public void manualWorksWhenDisabledAndClosingItsDialogPreventsLatePopup() throws Exception {
