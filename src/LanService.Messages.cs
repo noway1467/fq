@@ -107,12 +107,15 @@ namespace FeiqLight
                 try
                 {
                     IPEndPoint remote = new IPEndPoint(IPAddress.Any, 0);
-                    byte[] bytes = udp.Receive(ref remote); Packet packet;
+                    byte[] bytes = udp.Receive(ref remote);
+                    int epoch = TransportEpoch;
+                    Packet packet;
                     if(!LoopbackOnly&&LanNetwork.Route(links,remote.Address)==null)continue;
                     if (!Protocol.TryParse(bytes, out packet)) continue;
                     if (IsSelf(packet, remote)) continue;
                     lock(gate)foreach(IPEndPoint target in probeCooldowns.Keys.Where(target=>target.Address.Equals(remote.Address)).ToArray())probeCooldowns.Remove(target);
-                    Handle(packet, packet.ReplyPort>0?new IPEndPoint(remote.Address,packet.ReplyPort):remote);
+                    var sender = packet.ReplyPort > 0 ? new IPEndPoint(remote.Address, packet.ReplyPort) : remote;
+                    HandleInEpoch(packet, sender, false, epoch);
                 }
                 catch (ObjectDisposedException) { break; }
                 catch (SocketException e) { if (!disposed) { Report("网络接收错误：" + e.Message); Thread.Sleep(100); } }
@@ -120,6 +123,10 @@ namespace FeiqLight
             }
         }
         private void Handle(Packet packet, IPEndPoint remote, bool secure=false)
+        {
+            HandleInEpoch(packet, remote, secure, TransportEpoch);
+        }
+        private void HandleInEpoch(Packet packet, IPEndPoint remote, bool secure, int epoch)
         {
             bool discovery = packet.Mode == Protocol.Entry || packet.Mode == Protocol.AnswerEntry || packet.Mode == Protocol.Absence || packet.Mode == Protocol.Exit;
             if (!discovery && !(secure && (packet.Mode == Protocol.SendMessage || packet.Mode == Protocol.ReleaseFiles))) return;
@@ -148,7 +155,7 @@ namespace FeiqLight
                     int? fileId;
                     if (!Protocol.TryParseCancellation(packet.Body, out messageId, out fileId)) return;
                     // 已配对设备可能在重启后的首轮发现前重投。沿用认证消息的联系人归属规则。
-                    Peer sender = Upsert(packet, remote, true);
+                    Peer sender = UpsertInEpoch(packet, remote, true, epoch);
                     if (sender == null) throw new IOException("无法接收该联系人的附件取消通知。");
                     if (fileId.HasValue)
                     {
@@ -194,7 +201,7 @@ namespace FeiqLight
                 }
                 return;
             }
-            Peer peer = Upsert(packet, remote, secure);
+            Peer peer = UpsertInEpoch(packet, remote, secure, epoch);
             if (peer == null && packet.Mode == Protocol.SendMessage) throw new IOException("无法接收该联系人的消息。");
             if (peer == null) return;
             if (packet.Mode == Protocol.Entry)

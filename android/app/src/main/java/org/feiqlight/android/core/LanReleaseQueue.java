@@ -54,7 +54,9 @@ final class LanReleaseQueue {
     }
 
     void queueRelease(Peer peer, String body, Runnable confirmed) {
-        PendingRelease item;Peer target;
+        PendingRelease item;
+        Peer target;
+        int epoch;
         synchronized(node.gate) {
             if(node.closed||node.security==null||!node.security.isTrusted(peer.deviceId,peer.fingerprint))return;
             removeReleases(value->System.nanoTime()-value.createdAt>=TimeUnit.MINUTES.toNanos(10));
@@ -72,11 +74,19 @@ final class LanReleaseQueue {
             item=new PendingRelease();item.key=key;item.deviceId=peer.deviceId;item.fingerprint=peer.fingerprint;item.body=body;item.createdAt=System.nanoTime();
             if(peer.endpoint!=null)item.peerHint=new Peer(peer.endpoint,peer.login,peer.host,peer.name,peer.group);
             item.confirmed = confirmed;
-            node.pendingReleases.put(key,item);target=releaseTarget(item,true);
+            node.pendingReleases.put(key, item);
+            target = releaseTarget(item, true);
+            epoch = node.transportEpoch;
         }
-        if(target!=null)attemptRelease(item,target);
+        if (target != null) attemptRelease(item, target, epoch);
         else if(Character.isDigit(body.charAt(0))||body.startsWith("reject:"))node.listener.error("已本地拒收，待网络恢复后自动同步给对方");
-        try {node.timer.schedule(()->{Peer latest;synchronized(node.gate){latest=releaseTarget(item,false);if(item.done)return;}if(latest!=null)node.sessions.scheduleSync(latest);},300,TimeUnit.MILLISECONDS);}
+        try {
+            node.timer.schedule(() -> {
+                synchronized (node.gate) {
+                    if (!item.done) node.sessions.scheduleSync(releaseTarget(item, false));
+                }
+            }, 300, TimeUnit.MILLISECONDS);
+        }
         catch(RejectedExecutionException ignored){ }
     }
 
@@ -86,23 +96,35 @@ final class LanReleaseQueue {
             for(PendingRelease item:new ArrayList<>(node.pendingReleases.values())) {
                 if(item.done||item.sending.get()||item.attempts>=5||item.attempts>0&&System.nanoTime()-item.lastAttempt<
                     TimeUnit.SECONDS.toNanos(LanNode.RELEASE_RETRY_SECONDS[item.attempts-1]))continue;
-                Peer target=releaseTarget(item,false);if(target!=null)attemptRelease(item,target);
+                Peer target = releaseTarget(item, false);
+                if (target != null) attemptRelease(item, target, node.transportEpoch);
             }
         }
     }
 
-    void attemptRelease(PendingRelease item,Peer peer) {
-        synchronized(node.gate){if(node.closed||item.done||!item.sending.compareAndSet(false,true))return;item.attempts++;item.lastAttempt=System.nanoTime();}
+    void attemptRelease(PendingRelease item, Peer peer, int epoch) {
+        synchronized (node.gate) {
+            if (node.closed || epoch != node.transportEpoch || item.done || !item.sending.compareAndSet(false, true)) return;
+            item.attempts++;
+            item.lastAttempt = System.nanoTime();
+        }
         try {node.controlWorkers.execute(()->{
-            try {deliverRelease(peer,item.body,item);}
+            try { deliverRelease(peer, item.body, item, epoch); }
             catch(IOException|RuntimeException failure){if(item.attempts==1&&(Character.isDigit(item.body.charAt(0))||item.body.startsWith("reject:")))node.listener.error("已本地拒收，待网络恢复后自动同步给对方");}
             finally {item.sending.set(false);}
         });}catch(RejectedExecutionException ignored){item.sending.set(false);}
     }
 
     void deliverRelease(Peer peer,String body,PendingRelease item)throws IOException {
+        deliverRelease(peer, body, item, node.transportEpoch());
+    }
+
+    private void deliverRelease(Peer peer, String body, PendingRelease item, int epoch) throws IOException {
         node.sessions.requireSecurePeer(peer);
-        synchronized(node.gate){if(node.closed||!node.security.isTrusted(peer.deviceId,peer.fingerprint)||item!=null&&item.done)return;}
+        synchronized (node.gate) {
+            if (node.closed || epoch != node.transportEpoch || !node.security.isTrusted(peer.deviceId, peer.fingerprint)
+                    || item != null && item.done) return;
+        }
         Socket raw=null;boolean claimed=false;
         java.util.concurrent.atomic.AtomicReference<ScheduledFuture<?>> deadline=new java.util.concurrent.atomic.AtomicReference<>();
         try {
@@ -121,7 +143,7 @@ final class LanReleaseQueue {
                 SecureIdentity.writeText(tls.getOutputStream(),"M\n"+node.port);SecureIdentity.writeFrame(tls.getOutputStream(),node.encode(Protocol.RELEASE,body,null));
                 if(!"OK".equals(SecureIdentity.readText(tls.getInputStream(),16)))throw new IOException("文件通知未送达");
                 if (item != null) confirm(item);
-                node.upsertPeer(remote,peer.endpoint,true);
+                node.discovery.upsertPeer(remote, peer.endpoint, true, epoch);
             }
         } finally {
             ScheduledFuture<?> scheduled=deadline.get();if(scheduled!=null)scheduled.cancel(false);

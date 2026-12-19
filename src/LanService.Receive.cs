@@ -126,7 +126,7 @@ namespace FeiqLight
         }
         private void SendReleaseFiles(Peer peer, string body)
         {
-            DeliverRelease(peer,body,null);
+            DeliverRelease(peer, body, null, TransportEpoch);
         }
         public void RejectFiles(Peer peer, long packet, int? fileId = null, Action confirmed = null, string noticeKey = null)
         {
@@ -250,7 +250,7 @@ namespace FeiqLight
                             connection=SecureConnect(peer.Endpoint,c=>{activePd.DirectClient=c;RegisterConnectionFingerprint(c,peer.Fingerprint);if(cancel.IsCancellationRequested)c.Close();},ConnectionClass.Data);
                             directStream=Security.Client(connection,peer.Fingerprint);
                             Packet remote=AuthenticateSecureClient(directStream,peer.DeviceId,peer.Fingerprint,peer.DisplayName,false,requireTrust);
-                            Upsert(remote,peer.Endpoint,true);
+                            VerifyInEpoch(remote, peer.Endpoint, receiveEpoch);
                             if(Interlocked.CompareExchange(ref pd.Claimed,1,0)==0) {
                                 lock(gate)pendingDownloads.Remove(pd);
                                 if(remote.BatchFiles)channel=CreateFileConnection(connection,directStream,peer);

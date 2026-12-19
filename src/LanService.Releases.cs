@@ -40,7 +40,9 @@ namespace FeiqLight
         }
         private void QueueRelease(Peer peer, string body, Action confirmed = null, string noticeKey = null)
         {
-            PendingRelease item;Peer target;
+            PendingRelease item;
+            Peer target;
+            int epoch;
             lock(gate) {
                 if(disposed||Security==null||!Security.IsTrusted(peer.DeviceId,peer.Fingerprint))return;
                 RemoveReleases(value=>clock.Elapsed-value.CreatedAt>=TimeSpan.FromMinutes(10));
@@ -57,11 +59,18 @@ namespace FeiqLight
                     PeerHint=peer.Endpoint==null?null:new Peer {Endpoint=new IPEndPoint(peer.Endpoint.Address,peer.Endpoint.Port),DeviceId=peer.DeviceId,Fingerprint=peer.Fingerprint,
                         Login=peer.Login,Nickname=peer.DisplayName}};
                 item.Confirmed = confirmed;
-                pendingReleases.Add(key,item);target=ReleaseTarget(item,true);
+                pendingReleases.Add(key, item);
+                target = ReleaseTarget(item, true);
+                epoch = transportEpoch;
             }
-            if(target!=null)AttemptRelease(item,target);
+            if (target != null) AttemptRelease(item, target, epoch);
             else if(Char.IsDigit(body[0])||body.StartsWith("reject:",StringComparison.Ordinal))Report("已本地拒收，待网络恢复后自动同步给对方。");
-            Task.Delay(300).ContinueWith(_=>{Peer latest;lock(gate)latest=ReleaseTarget(item,false);if(latest!=null&&!item.Done)ScheduleSync(latest);},TaskScheduler.Default);
+            Task.Delay(300).ContinueWith(_ => {
+                lock (gate)
+                {
+                    if (!item.Done) ScheduleSync(ReleaseTarget(item, false));
+                }
+            }, TaskScheduler.Default);
         }
         private void RetryReleases()
         {
@@ -71,18 +80,18 @@ namespace FeiqLight
                     if(item.Done||item.Sending!=0||item.Attempts>=5||item.Attempts>0&&
                         clock.Elapsed-item.LastAttempt<TimeSpan.FromSeconds(releaseRetrySeconds[item.Attempts-1]))continue;
                     Peer target=ReleaseTarget(item,false);
-                    if(target!=null)AttemptRelease(item,target);
+                    if (target != null) AttemptRelease(item, target, transportEpoch);
                 }
             }
         }
-        private void AttemptRelease(PendingRelease item,Peer peer)
+        private void AttemptRelease(PendingRelease item, Peer peer, int epoch)
         {
             lock(gate) {
-                if(disposed||item.Done||Interlocked.CompareExchange(ref item.Sending,1,0)!=0)return;
+                if (disposed || epoch != transportEpoch || item.Done || Interlocked.CompareExchange(ref item.Sending, 1, 0) != 0) return;
                 item.Attempts++;item.LastAttempt=clock.Elapsed;
             }
             Task.Run(()=>{
-                try {DeliverRelease(peer,item.Body,item);}
+                try { DeliverRelease(peer, item.Body, item, epoch); }
                 catch(Exception error) {
                     if(!(error is IOException||error is SocketException||error is ObjectDisposedException||error is System.Security.Authentication.AuthenticationException||error is AggregateException))throw;
                     if(item.Attempts==1&&(Char.IsDigit(item.Body[0])||item.Body.StartsWith("reject:",StringComparison.Ordinal)))Report("已本地拒收，待网络恢复后自动同步给对方。");
@@ -90,10 +99,14 @@ namespace FeiqLight
                 finally {Interlocked.Exchange(ref item.Sending,0);}
             });
         }
-        private void DeliverRelease(Peer peer,string body,PendingRelease item)
+        private void DeliverRelease(Peer peer, string body, PendingRelease item, int epoch)
         {
             RequireSecurePeer(peer.DeviceId,peer.Fingerprint);
-            lock(gate)if(disposed||!Security.IsTrusted(peer.DeviceId,peer.Fingerprint)||item!=null&&item.Done)return;
+            lock (gate)
+            {
+                if (disposed || epoch != transportEpoch || !Security.IsTrusted(peer.DeviceId, peer.Fingerprint)
+                    || item != null && item.Done) return;
+            }
             TcpClient connection=null;Timer deadline=null;
             bool claimed=false;
             try {
@@ -111,7 +124,7 @@ namespace FeiqLight
                     SecureIdentity.WriteText(stream,"M\n"+Port);SecureIdentity.WriteFrame(stream,Encode(Protocol.ReleaseFiles,body,null));
                     if(SecureIdentity.ReadText(stream,16)!="OK")throw new IOException("文件通知未送达。");
                     if (item != null) CompleteRelease(item);
-                    Upsert(remote,peer.Endpoint,true);
+                    UpsertInEpoch(remote, peer.Endpoint, true, epoch);
                 }
             } finally {
                 if(deadline!=null)deadline.Dispose();

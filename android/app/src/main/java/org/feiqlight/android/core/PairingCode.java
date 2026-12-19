@@ -37,6 +37,7 @@ public final class PairingCode {
     public static boolean privateAddress(InetAddress address){byte[] b=address.getAddress();return b.length==4&&(b[0]==10||(b[0]&255)==172&&(b[1]&255)>=16&&(b[1]&255)<=31||(b[0]&255)==192&&(b[1]&255)==168);}
     @Override public String toString(){List<String> entries=new ArrayList<>();for(InetSocketAddress endpoint:endpoints)entries.add(endpoint.getAddress().getHostAddress()+":"+endpoint.getPort());return "feiq://pair/v1?id="+deviceId+"&fp="+fingerprint+"&ep="+String.join(",",entries);}
     public LanNode.Peer connect(LanNode node)throws IOException {
+        int epoch = node.transportEpoch();
         node.security.checkScannedIdentity(deviceId,fingerprint);
         if(deviceId.equals(node.deviceId))throw new IOException("这是本机的连接码");
         IOException last=null;
@@ -49,7 +50,7 @@ public final class PairingCode {
                     Protocol.Packet remote=node.sessions.authenticateSecureClient(socket,deviceId,fingerprint,"扫码设备",false,false,true);
                     SecureIdentity.writeText(socket.getOutputStream(),"V\n"+node.port);SecureIdentity.writeFrame(socket.getOutputStream(),node.sessions.secureHello());
                     if(!"OK".equals(SecureIdentity.readText(socket.getInputStream(),16)))throw new IOException("对方未确认连接");
-                    return node.upsertPeer(remote,endpoint,true);
+                    return node.discovery.verifyInEpoch(remote, endpoint, epoch);
                 }
             }catch(SecureIdentity.TrustException denied){throw denied;}
             catch(IOException error){last=error;}

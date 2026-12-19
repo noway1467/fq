@@ -11,6 +11,29 @@ using FeiqLight;
 
 internal static partial class SendPreparationRecoveryTests
 {
+    private static void LateReleaseAck(string root)
+    {
+        using (var f = new Fixture(Path.Combine(root, "late-release")))
+        {
+            f.Remote.Start();
+            f.Target.Endpoint = new IPEndPoint(IPAddress.Loopback, f.Remote.Port);
+            int epoch = f.Local.TransportEpoch;
+            object notice = null;
+            var pending = (System.Collections.IDictionary)Field(f.Local, "pendingReleases");
+            f.Local.RejectFiles(f.Target, 814, 0, () => {
+                // 对方已确认，旧连接尚未刷新联系人。切网后等这次投递完整退出再断言。
+                lock (Field(f.Local, "gate")) notice = pending.Values.Cast<object>().Single();
+                typeof(LanService).GetMethod("ResetNetwork", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(f.Local, null);
+            });
+            Pump(() => f.Local.TransportEpoch > epoch && (int)Field(notice, "Sending") == 0, "拒收确认未完成");
+            lock (Field(f.Local, "gate")) Check(pending.Count == 0, "已确认的通知仍在队列");
+            Check(!f.Local.Peers.Any(p => p.Online), "切网后旧 TLS 回执恢复了在线状态");
+            f.Local.VerifyPeer(f.Target);
+            Check(f.Local.Peers.Single(p => p.DeviceId == f.Target.DeviceId).Online, "新网络认证未恢复在线");
+        }
+    }
+
     private static void RejectionCommitBoundary(string root)
     {
         using (var f = new Fixture(Path.Combine(root, "rejection-commit")))

@@ -149,11 +149,15 @@ final class LanFileTransfer {
         return (int)(45000+Math.min(555,Math.max(0,size)/(8L*1024*1024))*1000);
     }
 
-    void pushSecureFile(Peer peer,long number,long id,long offset) {
+    void pushSecureFile(Peer peer, long number, long id, long offset, int epoch) {
         Offer offer;
-        synchronized(node.gate){offer=node.offers.get(number+":"+id);if(offer==null||offer.canceled||!offer.activeSockets.isEmpty())return;}
-        if(offer==null||offer.deviceId==null||!offer.deviceId.equals(peer.deviceId)||!Objects.equals(offer.fingerprint,peer.fingerprint)||offset<0||offset>offer.size
-            ||offer.expires<System.nanoTime())return;
+        synchronized (node.gate) {
+            offer = node.offers.get(number + ":" + id);
+            if (epoch != node.transportEpoch || offer == null || offer.canceled || !offer.activeSockets.isEmpty()) return;
+        }
+        if (offer.deviceId == null || !offer.deviceId.equals(peer.deviceId)
+                || !Objects.equals(offer.fingerprint, peer.fingerprint) || offset < 0 || offset > offer.size
+                || offer.expires < System.nanoTime()) return;
         if(!offer.pushing.compareAndSet(false,true))return;
         Socket raw=null;
         try {
@@ -161,7 +165,7 @@ final class LanFileTransfer {
             try(SSLSocket socket=node.sessions.authenticatedClient(raw,peer.fingerprint)) {
                 socket.setSoTimeout(45000);
                 Protocol.Packet remote=node.sessions.authenticateSecureClient(socket,peer.deviceId,peer.fingerprint,peer.name);
-                node.upsertPeer(remote,peer.endpoint,true);
+                node.discovery.verifyInEpoch(remote, peer.endpoint, epoch);
                 synchronized(node.gate){if(offer.canceled||!offer.activeSockets.isEmpty())return;}
                 SecureIdentity.writeText(socket.getOutputStream(),"P\n"+node.port);
                 SecureIdentity.writeFrame(socket.getOutputStream(),Protocol.encode(node.sequence.incrementAndGet(),node.login,node.host,Protocol.GET_FILE|Protocol.UTF8,
@@ -279,7 +283,7 @@ final class LanFileTransfer {
                         directTls=node.sessions.authenticatedClient(raw,peer.fingerprint);
                         directTls.setSoTimeout(45000);
                         Protocol.Packet remote=node.sessions.authenticateSecureClient(directTls,peer.deviceId,peer.fingerprint,peer.name,false,transfer.requireTrust);
-                        node.upsertPeer(remote,peer.endpoint,true);
+                        node.discovery.verifyInEpoch(remote, peer.endpoint, receiveEpoch);
                         if(pd.claimed.compareAndSet(false,true)) {
                             synchronized(node.gate){node.pendingDownloads.remove(pd);}
                             if(remote.batchFiles)channel=createFileConnection(raw,directTls,peer);

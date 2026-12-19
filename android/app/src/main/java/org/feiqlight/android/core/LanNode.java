@@ -556,14 +556,15 @@ public final class LanNode implements AutoCloseable {
     private void switchNetwork(Object key) throws IOException { discovery.switchNetwork(key); }
     void send(byte[] bytes, InetSocketAddress to) throws IOException { discovery.send(bytes, to); }
     boolean routeAllowed(InetAddress address) { return discovery.routeAllowed(address); }
-    Peer upsertPeer(Protocol.Packet p, InetSocketAddress from, boolean auth) { return discovery.upsertPeer(p, from, auth); }
     void handle(Protocol.Packet packet, InetSocketAddress from) throws IOException {
         handle(packet, packet.replyPort > 0 ? new InetSocketAddress(from.getAddress(), packet.replyPort) : from, false);
     }
-    void handle(Protocol.Packet p, InetSocketAddress from, boolean secure) throws IOException { discovery.handle(p, from, secure); }
-    private void probeTcp(InetSocketAddress target) { discovery.probeTcp(target); }
+    void handle(Protocol.Packet p, InetSocketAddress from, boolean secure) throws IOException {
+        discovery.handle(p, from, secure, transportEpoch());
+    }
+    private void probeTcp(InetSocketAddress target) { discovery.probeTcp(target, transportEpoch()); }
     static boolean idleSyncDue(Peer peer, long now) { return LanSecureSession.idleSyncDue(peer, now); }
-    private void syncPeer(Peer peer) { sessions.syncPeer(peer); }
+    private void syncPeer(Peer peer) { sessions.syncPeer(peer, transportEpoch()); }
     private void tick() { discovery.tick(); }
 
     boolean registerConnection(Socket s, ConnectionClass k, boolean out) { return pool.registerConnection(s, k, out); }

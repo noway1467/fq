@@ -740,6 +740,7 @@ internal static partial class SendPreparationRecoveryTests
         run("重启后丢弃附件草稿遇到占用可重试", () => DiscardRestoredDraft(args[0]));
         run("附件取消回执等待保存，冷启动重投保留同批文件", () => IncomingCancellationCommit(args[0]));
         run("拒收通知写失败不污染任务，旧确认与撤信不误清新通知", () => RejectionCommitBoundary(args[0]));
+        run("拒收确认期间切网不恢复旧地址，新网络可重新认证", () => LateReleaseAck(args[0]));
         run("保存后拒收跨重启只通知未保存文件，真实字节与确认清理", () => RejectionRestart(args[0]));
         run("清理聊天记录后待发拒收继续补发，已存文件与删除标记保留", () => RejectionRestart(args[0], true));
         run("单一读出口统一历史、附件、归档、接收登记与引用水合", () => UnifiedStoreHydration(args[0]));

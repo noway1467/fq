@@ -112,18 +112,24 @@ namespace FeiqLight
         private void OnNetworkChanged(object sender, EventArgs e) { Interlocked.Exchange(ref networkDirty, 1); }
         private Peer Upsert(Packet packet, IPEndPoint endpoint, bool authenticated=false)
         {
-            return UpsertInEpoch(packet, endpoint, authenticated, null);
+            return UpsertInEpoch(packet, endpoint, authenticated, TransportEpoch);
         }
 
-        private Peer UpsertInEpoch(Packet packet, IPEndPoint endpoint, bool authenticated, int? epoch)
+        private Peer VerifyInEpoch(Packet packet, IPEndPoint endpoint, int epoch)
+        {
+            Peer peer = UpsertInEpoch(packet, endpoint, true, epoch);
+            if (epoch != TransportEpoch) throw new TransportUnavailableException("身份核验期间网络已切换。");
+            return peer;
+        }
+
+        private Peer UpsertInEpoch(Packet packet, IPEndPoint endpoint, bool authenticated, int epoch)
         {
             string legacyId = endpoint + "/" + packet.Login; Peer peer;
             bool entry = packet.Mode == Protocol.Entry || packet.Mode == Protocol.AnswerEntry || packet.Mode == Protocol.Absence;
             lock (gate)
             {
-                if (epoch.HasValue && epoch.Value != transportEpoch)
-                    throw new TransportUnavailableException("身份核验期间网络已切换。");
-                if (disposed) return null;
+                // 旧连接的 ACK 仍有效，只有本代连接可以发布地址和在线状态。
+                if (disposed || epoch != transportEpoch) return null;
                 peer = packet.DeviceId == null ? null : peers.Values.FirstOrDefault(p => p.DeviceId == packet.DeviceId);
                 string pin=Security==null?null:Security.TrustedFingerprint(packet.DeviceId);
                 if(authenticated&&pin==null || pin!=null&&packet.Fingerprint!=pin)return null;
@@ -190,8 +196,10 @@ namespace FeiqLight
                 List<Peer> idleTargets = new List<Peer>();
                 var expired=new List<Tuple<Offer,long,int>>();
                 bool changed = false;
+                int epoch;
                 lock (gate)
                 {
+                    epoch = transportEpoch;
                     DateTime now = DateTime.UtcNow; TimeSpan elapsed = clock.Elapsed;
                     foreach (Pending item in pending.Values.ToList())
                     {
@@ -230,8 +238,8 @@ namespace FeiqLight
                 foreach(var entry in expired)Transfer(entry.Item1,entry.Item2,entry.Item3,"邀请已过期，请重新发送");
                 SchedulePending();
                 foreach (IPEndPoint target in probes) try { Probe(target,false); } catch (SocketException) { } catch(IOException) { }
-                foreach (Peer target in syncTargets) ScheduleSync(target);
-                foreach (Peer target in idleTargets) ScheduleSync(target,false,true);
+                foreach (Peer target in syncTargets) ScheduleSyncInEpoch(target, epoch);
+                foreach (Peer target in idleTargets) ScheduleSyncInEpoch(target, epoch, false, true);
                 RetryReleases();
                 foreach (Pending item in failed) NotifyDelivery(item.Record);
                 if (changed) Changed();
@@ -255,23 +263,25 @@ namespace FeiqLight
             Interlocked.Exchange(ref tcpFallbackScheduled, 0);
             if (disposed || tcp == null) return;
             List<IPEndPoint> batch = new List<IPEndPoint>();
+            int epoch;
             lock (gate)
             {
                 if (pendingTcpTargets.Count == 0) return;
+                epoch = transportEpoch;
                 foreach (IPEndPoint target in pendingTcpTargets)
                     if (activeTcpProbes.Add(target)) batch.Add(target);
                 pendingTcpTargets.Clear();
             }
             foreach (IPEndPoint target in batch)
             {
-                bool cold;int epoch;
-                lock(gate){cold=!peers.Values.Any(peer=>peer.Endpoint.Equals(target));epoch=transportEpoch;}
+                bool cold;
+                lock (gate) cold = !peers.Values.Any(peer => peer.Endpoint.Equals(target));
                 Task.Run(async () =>
                 {
                     if(cold)await coldProbeSlots.WaitAsync().ConfigureAwait(false);
                     try {
                         await probeConcurrency.WaitAsync().ConfigureAwait(false);
-                        try { lock(gate)if(disposed||epoch!=transportEpoch)return;ProbeTcp(target); }
+                        try { ProbeTcpInEpoch(target, epoch); }
                         finally { probeConcurrency.Release(); }
                     }
                     finally {if(cold)coldProbeSlots.Release();lock(gate)activeTcpProbes.Remove(target);}
@@ -280,7 +290,11 @@ namespace FeiqLight
         }
         private void ProbeTcp(IPEndPoint target)
         {
-            if (disposed || tcp == null) return;
+            ProbeTcpInEpoch(target, TransportEpoch);
+        }
+        private void ProbeTcpInEpoch(IPEndPoint target, int epoch)
+        {
+            if (disposed || tcp == null || epoch != TransportEpoch) return;
             if (LoopbackOnly && !IPAddress.IsLoopback(target.Address)) return;
             if (!LoopbackOnly && LanNetwork.Route(links, target.Address) == null) return;
             Peer known = null;
@@ -311,7 +325,15 @@ namespace FeiqLight
                         && (packet.Mode == Protocol.AnswerEntry || packet.Mode == Protocol.Entry || packet.Mode == Protocol.Absence))
                     {
                         IPEndPoint from = new IPEndPoint(target.Address, packet.ReplyPort > 0 ? packet.ReplyPort : target.Port);
-                        if (!IsSelf(packet, from)) { Peer latest = Upsert(packet, from); if (latest != null) { known = latest; discovered = true; } }
+                        if (!IsSelf(packet, from))
+                        {
+                            Peer latest = UpsertInEpoch(packet, from, false, epoch);
+                            if (latest != null)
+                            {
+                                known = latest;
+                                discovered = true;
+                            }
+                        }
                     }
                 }
             }
@@ -319,8 +341,8 @@ namespace FeiqLight
             finally {
                 ReleaseConnection(client);
                 lock(gate){
-                    if(discovered)probeCooldowns.Remove(target);
-                    else if(!disposed){
+                    if (discovered && epoch == transportEpoch) probeCooldowns.Remove(target);
+                    else if (!disposed && epoch == transportEpoch) {
                         ProbeCooldown cooldown;
                         if(!probeCooldowns.TryGetValue(target,out cooldown)&&probeCooldowns.Count<2000)probeCooldowns[target]=cooldown=new ProbeCooldown();
                         if(cooldown!=null){cooldown.Failures=Math.Min(4,cooldown.Failures+1);cooldown.Next=clock.Elapsed+TimeSpan.FromSeconds(3*(1<<(cooldown.Failures-1)));}
@@ -329,18 +351,19 @@ namespace FeiqLight
             }
             if (connected && !discovered && known != null && Security != null && known.Fingerprint != null && Security.IsTrusted(known.DeviceId, known.Fingerprint))
             {
-                ScheduleSync(known);
+                ScheduleSyncInEpoch(known, epoch);
             }
         }
 
         private void ServeDiscovery(TcpClient client, Stream input)
         {
+            int epoch = TransportEpoch;
             Packet packet;
             if (!Protocol.TryParse(SecureIdentity.ReadFrame(input, 60000), out packet)) return;
             if (packet.Mode != Protocol.Entry && packet.Mode != Protocol.AnswerEntry && packet.Mode != Protocol.Absence) return;
             IPEndPoint from = new IPEndPoint(((IPEndPoint)client.Client.RemoteEndPoint).Address, packet.ReplyPort > 0 ? packet.ReplyPort : Port);
             if (IsSelf(packet, from)) return;
-            Peer peer = Upsert(packet, from);
+            Peer peer = UpsertInEpoch(packet, from, false, epoch);
             if (peer == null) return;
             if (packet.Mode == Protocol.Entry)
             {

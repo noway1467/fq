@@ -391,9 +391,16 @@ final class LanDiscovery {
         }
     }
 
-    LanNode.Peer upsertPeer(Protocol.Packet p, InetSocketAddress from, boolean authenticated) {
+    LanNode.Peer verifyInEpoch(Protocol.Packet packet, InetSocketAddress endpoint, int epoch) throws IOException {
+        LanNode.Peer peer = upsertPeer(packet, endpoint, true, epoch);
+        if (epoch != node.transportEpoch()) throw new LanNode.TransportUnavailableException("身份核验期间网络已切换");
+        return peer;
+    }
+
+    LanNode.Peer upsertPeer(Protocol.Packet p, InetSocketAddress from, boolean authenticated, int epoch) {
         synchronized (node.gate) {
-            if (node.closed) return null;
+            // 旧连接的 ACK 仍有效，只有本代连接可以发布地址和在线状态。
+            if (node.closed || epoch != node.transportEpoch) return null;
             String pin = node.security == null ? null : node.security.trustedFingerprint(p.deviceId);
             if ((authenticated && pin == null) || (pin != null && !pin.equals(p.fingerprint))) return null;
             LanNode.Peer peer = new LanNode.Peer(from, p.login, p.host, p.login, "我的局域网");
@@ -474,11 +481,11 @@ final class LanDiscovery {
         }
     }
 
-    void handle(Protocol.Packet p, InetSocketAddress from, boolean secure) throws IOException {
+    void handle(Protocol.Packet p, InetSocketAddress from, boolean secure, int epoch) throws IOException {
         if (secure && p.mode() == Protocol.RELEASE && p.body.startsWith("cancel:")) {
             Protocol.Cancellation cancellation = Protocol.parseCancellation(p.body);
             if (cancellation == null) return;
-            LanNode.Peer sender = upsertPeer(p, from, true);
+            LanNode.Peer sender = upsertPeer(p, from, true, epoch);
             if (sender == null) throw new IOException("无法接收该联系人的附件取消通知");
             if (cancellation.fileId == null) node.listener.offerCanceled(sender, cancellation.packet);
             else node.listener.offerFileCanceled(sender, cancellation.packet, cancellation.fileId);
@@ -499,7 +506,7 @@ final class LanDiscovery {
         }
         LanNode.Peer peer;
         synchronized (node.gate) {
-            peer = upsertPeer(p, from, secure);
+            peer = upsertPeer(p, from, secure, epoch);
             if (peer == null && p.mode() == Protocol.MESSAGE) throw new IOException("无法接收该联系人的消息");
             if (peer == null) return;
             if (p.mode() == Protocol.ENTRY) {
@@ -534,7 +541,9 @@ final class LanDiscovery {
                     : TimeUnit.SECONDS.toNanos(node.networkAvailable ? 30 : 3);
             if (dirty || now - refreshAt >= interval) refreshNow(dirty);
             List<LanNode.Offer> expired = new ArrayList<>();
+            int epoch;
             synchronized (node.gate) {
+                epoch = node.transportEpoch;
                 Iterator<LanNode.Pending> it = node.pending.values().iterator();
                 while (it.hasNext()) {
                     LanNode.Pending item = it.next();
@@ -603,8 +612,8 @@ final class LanDiscovery {
                     probe(target, false, false);
                 } catch (IOException ignored) { }
             }
-            for (LanNode.Peer target : syncTargets) node.sessions.scheduleSync(target);
-            for (LanNode.Peer target : idleTargets) node.sessions.scheduleSync(target, false, true);
+            for (LanNode.Peer target : syncTargets) node.sessions.scheduleSync(target, false, false, epoch);
+            for (LanNode.Peer target : idleTargets) node.sessions.scheduleSync(target, false, true, epoch);
             node.releaseQueue.retryReleases();
             if (changed) node.listener.peersChanged();
         } catch (IOException | RuntimeException error) {
@@ -625,8 +634,10 @@ final class LanDiscovery {
         tcpFallbackScheduled.set(false);
         if (node.closed || !node.started) return;
         List<InetSocketAddress> batch = new ArrayList<>();
+        int epoch;
         synchronized (node.gate) {
             if (pendingTcpTargets.isEmpty()) return;
+            epoch = node.transportEpoch;
             for (InetSocketAddress target : pendingTcpTargets) {
                 if (activeTcpProbes.add(target)) batch.add(target);
             }
@@ -634,10 +645,8 @@ final class LanDiscovery {
         }
         for (InetSocketAddress target : batch) {
             boolean cold;
-            int epoch;
             synchronized (node.gate) {
                 cold = node.peers.values().stream().noneMatch(peer -> peer.endpoint.equals(target));
-                epoch = node.transportEpoch;
             }
             try {
                 (cold ? coldProbeWorkers : node.probeWorkers).execute(() -> {
@@ -645,10 +654,7 @@ final class LanDiscovery {
                     try {
                         probeSlots.acquire();
                         acquired = true;
-                        synchronized (node.gate) {
-                            if (node.closed || epoch != node.transportEpoch) return;
-                        }
-                        probeTcp(target);
+                        probeTcp(target, epoch);
                     } catch (InterruptedException stopped) {
                         Thread.currentThread().interrupt();
                     } finally {
@@ -666,8 +672,8 @@ final class LanDiscovery {
         }
     }
 
-    void probeTcp(InetSocketAddress target) {
-        if (node.closed || !node.started) return;
+    void probeTcp(InetSocketAddress target, int epoch) {
+        if (node.closed || !node.started || epoch != node.transportEpoch()) return;
         if (node.loopback && !target.getAddress().isLoopbackAddress()) return;
         try {
             if (!node.loopback && node.socketBinding != null && !node.socketBinding.allows(target.getAddress())) {
@@ -723,7 +729,7 @@ final class LanDiscovery {
                 int replyPort = packet.replyPort > 0 ? packet.replyPort : target.getPort();
                 InetSocketAddress from = new InetSocketAddress(active.getInetAddress(), replyPort);
                 if (!isSelf(packet, from)) {
-                    LanNode.Peer latest = upsertPeer(packet, from, false);
+                    LanNode.Peer latest = upsertPeer(packet, from, false, epoch);
                     if (latest != null) {
                         known = latest;
                         discovered = true;
@@ -735,9 +741,9 @@ final class LanDiscovery {
             LanNode.closeSocket(socket);
             node.releaseConnection(socket);
             synchronized (node.gate) {
-                if (discovered) {
+                if (discovered && epoch == node.transportEpoch) {
                     probeCooldowns.remove(target);
-                } else if (!node.closed) {
+                } else if (!node.closed && epoch == node.transportEpoch) {
                     ProbeCooldown cooldown = probeCooldowns.get(target);
                     if (cooldown == null && probeCooldowns.size() < 2000) {
                         cooldown = new ProbeCooldown();
@@ -752,11 +758,12 @@ final class LanDiscovery {
         }
         if (connected && !discovered && known != null && node.security != null
                 && known.fingerprint != null && node.security.isTrusted(known.deviceId, known.fingerprint)) {
-            node.sessions.scheduleSync(known);
+            node.sessions.scheduleSync(known, false, false, epoch);
         }
     }
 
     void serveDiscovery(Socket client, InputStream input) throws IOException {
+        int epoch = node.transportEpoch();
         Protocol.Packet packet = Protocol.parse(SecureIdentity.readFrame(input, 60000));
         if (packet == null || (packet.mode() != Protocol.ENTRY
                 && packet.mode() != Protocol.ANSWER && packet.mode() != Protocol.ABSENCE)) {
@@ -765,7 +772,7 @@ final class LanDiscovery {
         int replyPort = packet.replyPort > 0 ? packet.replyPort : node.port;
         InetSocketAddress from = new InetSocketAddress(client.getInetAddress(), replyPort);
         if (isSelf(packet, from)) return;
-        LanNode.Peer peer = upsertPeer(packet, from, false);
+        LanNode.Peer peer = upsertPeer(packet, from, false, epoch);
         if (peer == null) return;
         if (packet.mode() == Protocol.ENTRY) {
             boolean peerUtf8 = (packet.command & (Protocol.UTF8 | Protocol.CAP_UTF8)) != 0 || peer.utf8;

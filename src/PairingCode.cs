@@ -45,6 +45,7 @@ namespace FeiqLight
         }
         internal Peer PairFromCode(PairingCode code)
         {
+            int epoch = TransportEpoch;
             Security.CheckScannedIdentity(code.DeviceId,code.Fingerprint);
             if(code.DeviceId==Settings.DeviceId)throw new IOException("这是本机的连接码。");
             Exception last=null;
@@ -57,7 +58,7 @@ namespace FeiqLight
                             Packet remote=AuthenticateSecureClient(stream,code.DeviceId,code.Fingerprint,target.DisplayName,false,false,true);
                             SecureIdentity.WriteText(stream,"V\n"+Port);SecureIdentity.WriteFrame(stream,SecureHello());
                             if(SecureIdentity.ReadText(stream,16)!="OK")throw new IOException("对方未确认连接。");
-                            return Upsert(remote,endpoint,true);
+                            return VerifyInEpoch(remote, endpoint, epoch);
                         }
                     } finally{ReleaseConnection(client);}
                 }catch(SecureIdentity.TrustException){throw;}

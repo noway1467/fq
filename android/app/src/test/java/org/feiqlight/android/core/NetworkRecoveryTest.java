@@ -45,6 +45,34 @@ public final class NetworkRecoveryTest {
         }
     }
 
+    @Test public void lateReleaseAckDoesNotRestoreOldAddress() throws Exception {
+        try (LanNode local = new LanNode(port(), true, "local", "host", "手机", "", new Events());
+             LanNode remote = new LanNode(port(), true, "remote", "host", "电脑", "", new Events())) {
+            TlsFilePeer.enable(local);
+            TlsFilePeer.enable(remote);
+            local.security().ensureTrusted(remote.deviceId, remote.security().fingerprint, "电脑");
+            remote.security().ensureTrusted(local.deviceId, local.security().fingerprint, "手机");
+            local.start();
+            remote.start();
+            LanNode.Peer peer = new LanNode.Peer(LanNode.endpoint("127.0.0.1:" + remote.port()), "remote", "host", "电脑", "");
+            peer.deviceId = remote.deviceId;
+            peer.fingerprint = remote.security().fingerprint;
+            int epoch = local.transportEpoch();
+            // 在已收到 OK、尚未刷新联系人时切网，确定性地重现迟到回调。
+            LanReleaseQueue.PendingRelease notice = new LanReleaseQueue.PendingRelease();
+            notice.confirmed = () -> {
+                try { local.discovery.switchNetwork(null); }
+                catch (IOException error) { throw new UncheckedIOException(error); }
+            };
+            local.releaseQueue.deliverRelease(peer, "reject:814:0", notice);
+            assertTrue(local.transportEpoch() > epoch);
+            assertTrue("切网后旧 TLS 回执重新添加了联系人", local.peers().isEmpty());
+            local.refresh();
+            local.verifyPeer(peer);
+            assertTrue(local.peers().get(0).online);
+        }
+    }
+
     @Test public void trustedCancellationArrivesBeforeRediscovery() throws Exception {
         List<String> canceled = new CopyOnWriteArrayList<>();
         LanNode.Listener listener = new LanNode.Listener() {

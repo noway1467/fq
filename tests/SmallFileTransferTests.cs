@@ -487,7 +487,8 @@ namespace FeiqLight.Tests
                 Check(!pair.A.CanCancelOutgoing(pair.Target.Id,files[0].Item1),"取消未立即撤授权");
                 Invoke(pair.B,"SyncPeer",pair.Back);Wait(()=>canceled.Contains(files[0].Item1),"单向S未补发取消");
                 pair.Target.Online=false;pair.Target.Endpoint=new IPEndPoint(IPAddress.Parse("192.0.2.1"),pair.B.Port);
-                Invoke(pair.A,"QueueRelease",pair.Target,"cancel:98765");Invoke(pair.A,"QueueRelease",pair.Target,"cancel:98765");
+                Invoke(pair.A, "QueueRelease", pair.Target, "cancel:98765", null, null);
+                Invoke(pair.A, "QueueRelease", pair.Target, "cancel:98765", null, null);
                 lock(Field(pair.A,"gate"))Check(((IDictionary)Field(pair.A,"pendingReleases")).Count==1,"通知未去重");
                 object queued=((IDictionary)Field(pair.A,"pendingReleases")).Values.Cast<object>().Single();
                 pair.Target.Online=true;pair.Target.Endpoint=new IPEndPoint(IPAddress.Loopback,1);
@@ -498,7 +499,8 @@ namespace FeiqLight.Tests
                 pair.Target.Online=false;pair.Target.Endpoint=new IPEndPoint(IPAddress.Parse("192.0.2.1"),pair.B.Port);
                 ChatRecord silent=pair.A.SendMessage(pair.Target,"",new[]{pair.Source});pair.A.CancelOutgoing(pair.Target.Id,silent.Packet,"未确认送达",false);
                 lock(Field(pair.A,"gate"))Check(((IDictionary)Field(pair.A,"pendingReleases")).Count==0,"notify=false仍发送通知");
-                for(int i=0;i<1030;i++)Invoke(pair.A,"QueueRelease",pair.Target,"cancel:"+(200000+i));
+                for (int i = 0; i < 1030; i++)
+                    Invoke(pair.A, "QueueRelease", pair.Target, "cancel:" + (200000 + i), null, null);
                 lock(Field(pair.A,"gate"))Check(((IDictionary)Field(pair.A,"pendingReleases")).Count==1024,"通知队列超上限");
                 pair.A.Security.Forget(BId);lock(Field(pair.A,"gate"))Check(((IDictionary)Field(pair.A,"pendingReleases")).Count==0,"撤信没有清通知");
             }

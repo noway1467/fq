@@ -33,7 +33,10 @@ Case 'Windows 草稿和队列共用入口去重，不拉起 Android 或浏览器
 Case '拒收持久化及重启补发登记双端定向入口' {
     $windows = Get-VerificationPlan @('src/LocalStore.Rejections.cs', 'src/MainForm.Rejections.cs',
         'src/LanService.Releases.cs', 'tests/SendPreparationRecoveryTests.Rejections.cs')
-    Check (!$windows.Unmapped.Count -and $windows.WindowsSend.Count -eq 4 -and $windows.Interop) 'Windows 拒收入口遗漏'
+    Check (!$windows.Unmapped.Count -and $windows.WindowsSend.Count -eq 5 -and $windows.Interop) 'Windows 拒收入口遗漏'
+    Check ($windows.WindowsSend -contains '拒收确认期间切网') '遗漏切网后拒收确认的在线状态回归'
+    $sync = Get-VerificationPlan @('tests/SmallFileTransferTests.cs')
+    Check ($sync.WindowsFileSync -and !$sync.Unmapped.Count) '遗漏小文件同步回归'
     $android = Get-VerificationPlan @('android/app/src/main/java/org/feiqlight/android/RejectionOutbox.java')
     Check (!$android.Unmapped.Count -and $android.AndroidTests.Count -eq 3) 'Android 拒收入口遗漏'
 }
@@ -62,7 +65,9 @@ Case 'Android 远控保留超时及正常输入，整类包含的方法不重复
 Case '双端网络改动只安排一次真实互通，保留两端恢复测试' {
     $plan = Get-VerificationPlan @('src/LanService.Transport.cs',
         'android/app/src/main/java/org/feiqlight/android/core/LanConnectionPool.java')
-    Check ($plan.Interop -and $plan.WindowsSend.Count -eq 1 -and $plan.AndroidTests.Count -eq 2) '双端覆盖遗漏'
+    Check ($plan.Interop -and $plan.WindowsSend.Count -eq 1 -and $plan.AndroidTests.Count -eq 3) '双端覆盖遗漏'
+    $route = 'org.feiqlight.android.core.NetworkRecoveryTest.rejectedRouteExhaustsPendingTextAttempts'
+    Check ($plan.AndroidTests -contains $route) '遗漏拨号前路由拒绝的重试上限'
 }
 Case '真实 Git 合并暂存、未暂存、新增与删除，不遗漏被工作区还原的暂存内容' {
     $repo = Join-Path $temporary 'git'

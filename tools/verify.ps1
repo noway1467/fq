@@ -91,6 +91,11 @@ function Invoke-SelectedRegressions($selection) {
             '-VectorsOnly', '-TemporaryDirectory', "$work/p", '-OutputDirectory', "$report/protocol"
         ) $noCompiler
     }
+    if ($selection.WindowsFileSync) {
+        Invoke-Script 'windows-file-sync' 'tests/small-file-transfer.ps1' @(
+            '-Case', 'sync', '-WindowsOnly', '-TemporaryDirectory', "$work/fs"
+        ) $noCompiler
+    }
     foreach ($case in $selection.WindowsTransfer) {
         Invoke-Script $case 'tests/transfer-features.ps1' @(
             '-Case', $case, '-TemporaryDirectory', "$work/t", '-OutputDirectory', "$report/$case"

@@ -26,6 +26,9 @@ function Get-VerificationPlan([string[]]$Files) {
                 "${android}SendPreparationRecoveryTest.offlineRefusal*") },
         @{ Pattern = '^tests/SendPreparationRecoveryTests\.Rejections\.cs$'
             WindowsSend = @('拒收通知写失败', '保存后拒收', '附件取消回执', '清理聊天记录后待发拒收') },
+        @{ Pattern = '^(src/LanService\.Releases|tests/SendPreparationRecoveryTests\.Rejections)\.cs$'
+            WindowsSend = @('拒收确认期间切网') },
+        @{ Pattern = '^tests/SmallFileTransferTests\.cs$'; WindowsFileSync = $true },
         @{ Pattern = '^src/(LocalStore\.(AttachmentIndex|ReceivedRecovery)|FileStamp|HistoryCompaction|HistoryStorage|Models)\.cs$'
             WindowsTransfer = @('local-files'); WindowsSend = @('单一读出口', '跨端共用入站批次', '普通文本') },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(FileTaskIndex|HistoryArchive|TaskAdapter|TaskPageQuery|TaskSource|core/HistoryCipher)\.java$'
@@ -69,6 +72,13 @@ function Get-VerificationPlan([string[]]$Files) {
         @{ Pattern = '^(src/ToolsService(\.Requests)?|tests/ToolsTests(\.SharedFiles)?)\.cs$'; WindowsShare = $true },
         @{ Pattern = '^src/(LanService\.(Messages|Transport|Discovery|SecureSync)|SecureIdentity|Protocol|MessageText)\.cs$'
             WindowsSend = @('*'); Interop = $true },
+        @{ Pattern = '^src/PairingCode\.cs$'; Interop = $true },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/core/PairingCode\.java$'
+            AndroidTests = @("${android}core.PairingCodeTest"); Interop = $true },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/core/(LanDiscovery|LanSecureSession|LanReleaseQueue)\.java$'
+            AndroidTests = @("${android}core.NetworkRecoveryTest.lateReleaseAckDoesNotRestoreOldAddress") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/core/(LanDiscovery|LanSecureSession|LanConnectionPool)\.java$'
+            AndroidTests = @("${android}core.NetworkRecoveryTest.rejectedRouteExhaustsPendingTextAttempts") },
         @{ Pattern = '^src/(GuestWindow(\..+)?|ModernWindow)\.cs$'; WindowsRecheck = @('A ') },
         @{ Pattern = '^(src/(GuestWindow(\..+)?|GuestLink|GuestShares|GuestTransfer|LanNetwork|ToolsHttp)|tests/GuestLifetimeTests(\..+)?)\.cs$'
             WindowsGuest = $true },
@@ -225,6 +235,7 @@ function Get-VerificationPlan([string[]]$Files) {
         AndroidTests = @(); Browser = @()
         Interop = $false; WindowsShare = $false; WindowsTools = @(); DesktopInput = $false
         GuestQueue = $false; GuestBrowser = $false; WindowsGuest = $false
+        WindowsFileSync = $false
         PlanCheck = $false; ProtocolVectors = $false; WindowsTransfer = @(); Unmapped = @(); Documentation = @(); Reasons = @()
     }
     $listKeys = @('WindowsReview', 'WindowsRecheck', 'WindowsSend', 'WindowsConnection', 'WindowsPerformance',
@@ -247,6 +258,7 @@ function Get-VerificationPlan([string[]]$Files) {
             }
             if ($rule.Interop) { $plan.Interop = $true }
             if ($rule.WindowsShare) { $plan.WindowsShare = $true }
+            if ($rule.WindowsFileSync) { $plan.WindowsFileSync = $true }
             if ($rule.DesktopInput) { $plan.DesktopInput = $true }
             if ($rule.PlanCheck) { $plan.PlanCheck = $true }
             if ($rule.ProtocolVectors) { $plan.ProtocolVectors = $true }
