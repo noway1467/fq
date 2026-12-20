@@ -146,12 +146,14 @@ final class HistoryCleanupUi {
         cardLp.topMargin = host.dp(12);
         box.addView(preview.view, cardLp);
 
-        Button deleteRecords = host.button("删除聊天记录…", false);
-        Button deleteFiles = host.button("清理接收文件…", false);
+        Button deleteRecords = host.button("删除聊天记录", false);
+        Button deleteFiles = host.button("清理接收文件", false);
         Button cancel = host.button("取消", false);
         for (Button action : new Button[]{deleteRecords, deleteFiles}) {
             action.setSingleLine(false);
             action.setMaxLines(2);
+            action.setEllipsize(null);
+            action.setTextSize(14);
             action.setMinHeight(host.dp(44));
             action.setPadding(host.dp(10), host.dp(8), host.dp(10), host.dp(8));
         }
@@ -246,9 +248,7 @@ final class HistoryCleanupUi {
         deleteRecords.setOnClickListener(v -> {
             HistoryCleanup.Preview snapshot = currentPreview;
             if (busy || snapshot == null || snapshot.deletableRecordCount == 0) return;
-            String detail = "范围：" + snapshot.scopeText
-                    + "\n将删除 " + snapshot.deletableRecordCount + " 条本机聊天记录。"
-                    + "\n已接收文件与发送原件保留；在途任务已自动保护。此操作无法撤销。";
+            CharSequence detail = confirmationDetail(snapshot.deletableRecordCount + " 条聊天记录", snapshot.scopeText);
             host.fileActionsUi.confirm("确认删除聊天记录？", detail, "删除记录", () -> {
                 runCleanup(source, dialog, deleteRecords, deleteFiles, cancel, preview, filters, refreshPreview, () -> {
                     int deleted = HistoryCleanup.deleteMatchedRecords(source, snapshot);
@@ -260,10 +260,8 @@ final class HistoryCleanupUi {
         deleteFiles.setOnClickListener(v -> {
             HistoryCleanup.Preview snapshot = currentPreview;
             if (busy || snapshot == null || snapshot.receivedTargets.isEmpty()) return;
-            String detail = "范围：" + snapshot.scopeText
-                    + "\n将删除 " + snapshot.receivedTargets.size() + " 个本机已接收文件（"
-                    + MainActivity.size(snapshot.deletableReceivedBytes) + "）。"
-                    + "\n聊天记录、发送原件、在途任务及未授权目录均保留。此操作无法撤销。";
+            CharSequence detail = confirmationDetail(snapshot.receivedTargets.size() + " 个文件 · "
+                    + MainActivity.size(snapshot.deletableReceivedBytes), snapshot.scopeText);
             host.fileActionsUi.confirm("确认删除本机接收文件？", detail, "删除文件", () -> {
                 runCleanup(source, dialog, deleteRecords, deleteFiles, cancel, preview, filters, refreshPreview, () -> {
                     HistoryCleanup.FilesCleanupResult res =
@@ -278,6 +276,15 @@ final class HistoryCleanupUi {
         });
 
         refreshPreview.run();
+    }
+
+    private CharSequence confirmationDetail(String metric, String scope) {
+        android.text.SpannableString detail = new android.text.SpannableString(
+                metric + "\n" + scope + "\n删除后无法撤销");
+        detail.setSpan(new android.text.style.StyleSpan(Typeface.BOLD), 0, metric.length(), 0);
+        detail.setSpan(new android.text.style.RelativeSizeSpan(1.35f), 0, metric.length(), 0);
+        detail.setSpan(new android.text.style.ForegroundColorSpan(host.INK), 0, metric.length(), 0);
+        return detail;
     }
 
     private void applyActionState(Button button, boolean enabled) {

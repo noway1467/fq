@@ -468,7 +468,7 @@ public class PerformanceExperienceTest {
         assertNull("同版展示后应去重", checks.unseen());
     }
 
-    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    @Test @GraphicsMode(GraphicsMode.Mode.NATIVE) @Config(qualifiers = "w360dp-h800dp-port-mdpi")
     public void nativeUiRendersDiagnosticsAboutAndCleanupInLightAndDark() throws Exception {
         ServiceController<ChatService> sc = Robolectric.buildService(ChatService.class).create();
         ChatService service = sc.get();
@@ -518,8 +518,8 @@ public class PerformanceExperienceTest {
                     assertNotNull("空数据应可打开清理弹窗", emptyCleanup);
                     assertTrue(emptyCleanup.isShowing());
                     waitForCleanupPreview(a, emptyCleanup, 0, "全部联系人");
-                    Button emptyDelRec = findButtonByText(emptyCleanup.getWindow().getDecorView(), "删除聊天记录…");
-                    Button emptyDelFile = findButtonByText(emptyCleanup.getWindow().getDecorView(), "清理接收文件…");
+                    Button emptyDelRec = findButtonByText(emptyCleanup.getWindow().getDecorView(), "删除聊天记录");
+                    Button emptyDelFile = findButtonByText(emptyCleanup.getWindow().getDecorView(), "清理接收文件");
                     Button emptyCancel = findButtonByText(emptyCleanup.getWindow().getDecorView(), "取消");
                     assertNotNull(emptyDelRec);
                     assertNotNull(emptyDelFile);
@@ -592,6 +592,18 @@ public class PerformanceExperienceTest {
                     assertEquals("清理预览", previewView.getText().toString());
                     assertTrue(a.settingsUi.cleanupUi.currentPreview().scopeText.contains(longPeerName));
                     saveDialogScreenshot(d, "android-cleanup-" + (dark ? "dark" : "light") + ".png");
+                    Button cleanFiles = findButtonByText(d.getWindow().getDecorView(), "清理接收文件");
+                    assertNull(cleanFiles.getEllipsize());
+                    assertTrue(cleanFiles.getLayout().getLineWidth(0)
+                            <= cleanFiles.getWidth() - cleanFiles.getCompoundPaddingLeft()
+                            - cleanFiles.getCompoundPaddingRight());
+                    cleanFiles.performClick();
+                    Dialog confirmation = ShadowDialog.getLatestDialog();
+                    assertNotSame(d, confirmation);
+                    saveDialogScreenshot(confirmation, "android-cleanup-confirm-"
+                            + (dark ? "dark" : "light") + ".png");
+                    findButtonByText(confirmation.getWindow().getDecorView(), "取消").performClick();
+                    assertTrue(recv1.exists());
                     peerSpin.setSelection(0);
                     waitForCleanupPreview(a, d, 2, "全部联系人");
                     assertEquals("", a.settingsUi.cleanupUi.currentPreview().filter.peerId);
@@ -618,7 +630,7 @@ public class PerformanceExperienceTest {
                 // 3a) SQLite 写失败注入
                 android.database.sqlite.SQLiteDatabase db = service.store.getWritableDatabase();
                 db.execSQL("CREATE TRIGGER deny_ui_del_msg BEFORE DELETE ON messages BEGIN SELECT RAISE(ABORT,'模拟UI删除失败'); END");
-                Button delRecBtn = findButtonByText(cleanupDialog.getWindow().getDecorView(), "删除聊天记录…");
+                Button delRecBtn = findButtonByText(cleanupDialog.getWindow().getDecorView(), "删除聊天记录");
                 assertNotNull(delRecBtn);
                 assertTrue(delRecBtn.isEnabled());
                 delRecBtn.performClick();
@@ -662,7 +674,7 @@ public class PerformanceExperienceTest {
                     try { blockQueue.await(5, TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
                 });
                 assertTrue(queueEntered.await(5, TimeUnit.SECONDS));
-                Button oldDel = findButtonByText(oldWindow.getWindow().getDecorView(), "删除聊天记录…");
+                Button oldDel = findButtonByText(oldWindow.getWindow().getDecorView(), "删除聊天记录");
                 assertNotNull(oldDel);
                 oldDel.performClick();
                 Dialog oldConfirm = ShadowDialog.getLatestDialog();
@@ -695,7 +707,7 @@ public class PerformanceExperienceTest {
                 Dialog rejectDialog = ShadowDialog.getLatestDialog();
                 assertNotNull(rejectDialog);
                 waitForCleanupPreview(a, rejectDialog, 1, "全部联系人");
-                Button delBtn3 = findButtonByText(rejectDialog.getWindow().getDecorView(), "删除聊天记录…");
+                Button delBtn3 = findButtonByText(rejectDialog.getWindow().getDecorView(), "删除聊天记录");
                 assertNotNull(delBtn3);
                 delBtn3.performClick();
                 Dialog confirm3 = ShadowDialog.getLatestDialog();
@@ -754,13 +766,12 @@ public class PerformanceExperienceTest {
         if (dirPath == null || dirPath.isEmpty()) return;
         File dir = new File(dirPath);
         dir.mkdirs();
-        View root = dialog.findViewById(android.R.id.content);
-        if (root == null) root = dialog.getWindow().getDecorView();
-        int width = 1080;
+        View root = dialog.getWindow().getDecorView();
+        int width = root.getResources().getDisplayMetrics().widthPixels;
+        int height = root.getResources().getDisplayMetrics().heightPixels;
         root.measure(
                 View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
-                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-        int height = Math.max(480, root.getMeasuredHeight());
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
         root.layout(0, 0, width, height);
         Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
         Canvas canvas = new Canvas(bitmap);

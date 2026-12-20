@@ -42,6 +42,15 @@ import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class) @Config(sdk=35) @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public final class QrScanActivityTest {
+    private static final class PreviewTexture extends android.graphics.SurfaceTexture {
+        int width, height;
+        PreviewTexture() { super(0); }
+        @Override public void setDefaultBufferSize(int width, int height) {
+            super.setDefaultBufferSize(width, height);
+            this.width = width;
+            this.height = height;
+        }
+    }
     private static final String CODE="feiq://pair/v1?id="+"a".repeat(32)+"&fp="+"b".repeat(64)+"&ep=192.168.1.2:2425";
     private static Object field(Object target,String name)throws Exception { Field f=target.getClass().getDeclaredField(name); f.setAccessible(true); return f.get(target); }
     private static void set(Object target,String name,Object value)throws Exception { Field f=target.getClass().getDeclaredField(name); f.setAccessible(true); f.set(target,value); }
@@ -146,9 +155,9 @@ public final class QrScanActivityTest {
         try {
             QrScanActivity activity=controller.get();
             TextureView preview=(TextureView)field(activity,"preview");
+            PreviewTexture texture = new PreviewTexture();
+            preview.setSurfaceTexture(texture);
             set(activity,"captureSize",new Size(1280,720));
-            Method transform=QrScanActivity.class.getDeclaredMethod("transformPreview");
-            transform.setAccessible(true);
             int[][] directions={{1,0},{0,-1},{-1,0},{0,1}};
             for (int sensor : new int[]{90,270,0,180}) {
                 for (int rotation = 0; rotation < 4; rotation++) {
@@ -157,7 +166,11 @@ public final class QrScanActivityTest {
                     int width=rotation%2==0?360:600;
                     int height=rotation%2==0?600:360;
                     preview.layout(0,0,width,height);
-                    transform.invoke(activity);
+                    // 模拟 TextureView.onSizeChanged 覆盖缓冲尺寸后再通知应用的真实顺序。
+                    texture.setDefaultBufferSize(width, height);
+                    preview.getSurfaceTextureListener().onSurfaceTextureSizeChanged(texture, width, height);
+                    assertEquals("布局变化不能改掉相机采集宽度", 1280, texture.width);
+                    assertEquals("布局变化不能改掉相机采集高度", 720, texture.height);
                     Matrix matrix=preview.getTransform(new Matrix());
                     float[] center={width/2f,height/2f};
                     matrix.mapPoints(center);

@@ -265,6 +265,9 @@ public final class QrScanActivity extends Activity {
     }
     private void transformPreview() {
         if (captureSize == null || preview.getWidth() == 0 || preview.getHeight() == 0) return;
+        // TextureView 改变尺寸时会把缓冲区改成控件尺寸；相机会话必须始终使用选定的采集比例。
+        SurfaceTexture texture = preview.getSurfaceTexture();
+        if (texture != null) texture.setDefaultBufferSize(captureSize.getWidth(), captureSize.getHeight());
         int rotation = getWindowManager().getDefaultDisplay().getRotation() * 90;
         float width = preview.getWidth(), height = preview.getHeight();
         // TextureView 已按传感器方向显示内容；先还原自然方向比例，再只补偿屏幕旋转。

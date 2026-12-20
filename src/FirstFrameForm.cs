@@ -10,6 +10,7 @@ namespace FeiqLight
         protected const int ExtendedStyle = -20;
         protected const int Composited = 0x02000000;
         private IntPtr cloakedWindow;
+        private FormWindowState presentedState;
 
         protected override void SetVisibleCore(bool value)
         {
@@ -22,16 +23,8 @@ namespace FeiqLight
             // 让 WinForms 按正常顺序创建控件、完成 Load 和激活，合成器等子窗口画完才呈现。
             if (!IsHandleCreated) CreateHandle();
             IntPtr window = Handle;
-            bool cloaked = SetCloak(window, 1);
-            if (cloaked) cloakedWindow = window;
-            bool added = false;
-            if (!cloaked)
-            {
-                // Windows 7 等不支持 DWM 隐藏的环境只在首帧临时启用整树双缓冲。
-                int style = GetWindowLong(window, ExtendedStyle);
-                added = (style & Composited) == 0;
-                if (added) SetWindowLong(window, ExtendedStyle, style | Composited);
-            }
+            bool added;
+            bool cloaked = PrepareFrame(window, out added);
             try
             {
                 base.SetVisibleCore(true);
@@ -39,14 +32,60 @@ namespace FeiqLight
             }
             finally
             {
-                // Load 可以取消显示或销毁句柄，不能在收尾时重建窗口。
-                if (IsHandleCreated && Handle == window)
-                {
-                    if (cloaked) SetCloak(window, 0);
-                    if (added) RemoveComposition();
-                }
-                if (cloakedWindow == window) cloakedWindow = IntPtr.Zero;
+                ReleaseFrame(window, cloaked, added);
             }
+        }
+
+        protected override void WndProc(ref Message message)
+        {
+            // 任务栏和代码恢复都经过 WM_SIZE，但不会再次调用 SetVisibleCore。
+            bool restoring = message.Msg == 0x0005 && message.WParam.ToInt32() != 1 &&
+                presentedState == FormWindowState.Minimized && TopLevel && cloakedWindow == IntPtr.Zero;
+            if (message.Msg == 0x0005) presentedState = (FormWindowState)message.WParam.ToInt32();
+            if (!restoring)
+            {
+                base.WndProc(ref message);
+                return;
+            }
+            IntPtr window = message.HWnd;
+            bool added;
+            bool cloaked = PrepareFrame(window, out added);
+            try
+            {
+                base.WndProc(ref message);
+                Invalidate(true);
+                RedrawLayout(this);
+            }
+            finally
+            {
+                ReleaseFrame(window, cloaked, added);
+            }
+        }
+
+        private bool PrepareFrame(IntPtr window, out bool added)
+        {
+            bool cloaked = SetCloak(window, 1);
+            if (cloaked) cloakedWindow = window;
+            added = false;
+            if (!cloaked)
+            {
+                // Windows 7 等不支持 DWM 隐藏的环境临时启用整树双缓冲。
+                int style = GetWindowLong(window, ExtendedStyle);
+                added = (style & Composited) == 0;
+                if (added) SetWindowLong(window, ExtendedStyle, style | Composited);
+            }
+            return cloaked;
+        }
+
+        private void ReleaseFrame(IntPtr window, bool cloaked, bool added)
+        {
+            // Load 或 Resize 可以关闭并销毁窗口，收尾不能重建句柄。
+            if (IsHandleCreated && Handle == window)
+            {
+                if (cloaked) SetCloak(window, 0);
+                if (added) RemoveComposition();
+            }
+            if (cloakedWindow == window) cloakedWindow = IntPtr.Zero;
         }
 
         protected override void OnLoad(EventArgs e)

@@ -313,8 +313,8 @@ namespace FeiqLight
                 BackColor = Theme.Surface
             };
             closeButton = Theme.Button("取消", delegate { DialogResult = DialogResult.Cancel; Close(); }, false);
-            deleteFilesButton = Theme.Button("清理接收文件…", async delegate { await ConfirmAndDeleteFilesAsync(); }, false);
-            deleteRecordsButton = Theme.Button("删除聊天记录…", async delegate { await ConfirmAndDeleteRecordsAsync(); }, false);
+            deleteFilesButton = Theme.Button("清理接收文件", async delegate { await ConfirmAndDeleteFilesAsync(); }, false);
+            deleteRecordsButton = Theme.Button("删除聊天记录", async delegate { await ConfirmAndDeleteRecordsAsync(); }, false);
             foreach (Button b in new[] { closeButton, deleteFilesButton, deleteRecordsButton })
             {
                 DialogLayout.StyleSecondary(b);
@@ -432,9 +432,8 @@ namespace FeiqLight
         {
             if (busy || currentPreview == null || currentPreview.DeletableRecords.Count == 0) return;
             HistoryCleanupPreview snapshot = currentPreview;
-            string detail = "范围：" + currentPreview.ScopeText
-                + "\n将删除 " + currentPreview.DeletableRecords.Count + " 条本机聊天记录。"
-                + "\n已接收文件与发送原件保留；在途任务已自动保护。此操作无法撤销。";
+            string detail = snapshot.DeletableRecords.Count + " 条聊天记录\n"
+                + snapshot.ScopeText + "\n删除后无法撤销";
             using (var confirm = new ConfirmDialog("确认删除聊天记录？", detail, "删除记录", true))
             {
                 if (confirm.ShowDialog(this) != DialogResult.OK) return;
@@ -477,10 +476,9 @@ namespace FeiqLight
         {
             if (busy || currentPreview == null || currentPreview.DeletableReceivedFileCount == 0) return;
             HistoryCleanupPreview snapshot = currentPreview;
-            string detail = "范围：" + currentPreview.ScopeText
-                + "\n将删除 " + currentPreview.DeletableReceivedFileCount + " 个本机已接收文件（"
-                + Theme.SizeText(currentPreview.DeletableReceivedBytes) + "）。"
-                + "\n聊天记录、发送原件、在途任务及未授权或已修改文件均保留。此操作无法撤销。";
+            string detail = snapshot.DeletableReceivedFileCount + " 个文件 · "
+                + Theme.SizeText(snapshot.DeletableReceivedBytes) + "\n"
+                + snapshot.ScopeText + "\n删除后无法撤销";
             using (var confirm = new ConfirmDialog("确认删除本机接收文件？", detail, "删除文件", true))
             {
                 if (confirm.ShowDialog(this) != DialogResult.OK) return;

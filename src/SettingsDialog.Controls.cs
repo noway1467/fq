@@ -410,8 +410,10 @@ namespace FeiqLight
             unit.PlainHover = true;
             unit.Radius = 0;
             unit.Anchor = AnchorStyles.Right | AnchorStyles.Top | AnchorStyles.Bottom;
-            unit.SetBounds(box.Width - 80, 7, 72, box.Height - 14);
-            box.Padding = new Padding(box.Padding.Left, box.Padding.Top, 90, box.Padding.Bottom);
+            int unitWidth = TextRenderer.MeasureText("MB/s", unit.Font, Size.Empty,
+                TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width + 52;
+            unit.SetBounds(box.Width - unitWidth - 8, 7, unitWidth, box.Height - 14);
+            box.Padding = new Padding(box.Padding.Left, box.Padding.Top, unitWidth + 18, box.Padding.Bottom);
             box.Controls.Add(unit);
             box.Paint += delegate(object sender, PaintEventArgs e)
             {

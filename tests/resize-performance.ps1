@@ -1,5 +1,15 @@
-param([string]$Label='fixed', [switch]$MeasureOnly,[string]$TemporaryDirectory,[string]$ValidationDirectory,[ValidateSet('test','stability','related')][string]$Case='test')
+param(
+    [string]$Label='fixed',
+    [switch]$MeasureOnly,
+    [string]$TemporaryDirectory,
+    [string]$ValidationDirectory,
+    [ValidateSet('test','stability','related')][string]$Case='test',
+    [string]$TestFilter=''
+)
 $ErrorActionPreference='Stop'
+if ($TestFilter -and ($Case -ne 'stability' -or $MeasureOnly)) {
+    throw 'TestFilter 仅用于 stability 单项补测。'
+}
 $projectRoot=Split-Path -Parent $PSScriptRoot
 $temporary=if($TemporaryDirectory){[IO.Path]::GetFullPath($TemporaryDirectory)}else{Join-Path $projectRoot 'build/tmp/resize-performance-20261117'}
 $validation=if($ValidationDirectory){[IO.Path]::GetFullPath($ValidationDirectory)}else{Join-Path $projectRoot 'build/resize-performance-validation-20261117'}
@@ -15,7 +25,9 @@ foreach($asset in @(@('src/emoji-atlas.png','FeiqLight.EmojiAtlas.png'),@('src/e
 foreach($asset in @('index.html','app.css','app.js','terminal.js','remote-input.js')) {$arguments+='/resource:'+(Join-Path $projectRoot "assets/tools/$asset")+",FeiqLight.Tools.$asset"}
 & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" @arguments @sources (Join-Path $PSScriptRoot 'ResizePerformanceTests.cs')
 if($LASTEXITCODE -ne 0){throw '缩放性能回归编译失败'}
-& $binary $testData $validation $Label $(if($MeasureOnly){'measure'}else{$Case}) | Tee-Object -FilePath (Join-Path $validation "$Label.log")
+$mode = if ($MeasureOnly) { 'measure' } else { $Case }
+& $binary $testData $validation $Label $mode $TestFilter |
+    Tee-Object -FilePath (Join-Path $validation "$Label.log")
 $result=$LASTEXITCODE
 Write-Output "隔离测试资料：$testData"
 if($result -ne 0){throw "缩放性能回归失败：$validation/$Label.log"}

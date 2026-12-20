@@ -18,6 +18,7 @@ namespace FeiqLight.Tests
     {
         private static int passed, failed;
         private static string output, label;
+        private static string testFilter = "";
         [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr window,int message,IntPtr wparam,IntPtr lparam);
         [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr window,int index);
         [DllImport("user32.dll")] private static extern int SetWindowLong(IntPtr window,int index,int value);
@@ -25,7 +26,21 @@ namespace FeiqLight.Tests
         private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
         private static IEnumerable<Control> All(Control parent) { yield return parent; foreach(Control child in parent.Controls) foreach(Control nested in All(child)) yield return nested; }
         private static void Check(bool value,string message) { if(!value)throw new Exception(message); }
-        private static void Run(string name,Action action) { try {action();passed++;Console.WriteLine("PASS "+name);} catch(Exception error) {failed++;Console.WriteLine("FAIL "+name+": "+error);} }
+        private static void Run(string name, Action action)
+        {
+            if (testFilter.Length > 0 && name.IndexOf(testFilter, StringComparison.OrdinalIgnoreCase) < 0) return;
+            try
+            {
+                action();
+                passed++;
+                Console.WriteLine("PASS " + name);
+            }
+            catch (Exception error)
+            {
+                failed++;
+                Console.WriteLine("FAIL " + name + ": " + error);
+            }
+        }
         private static void Pump(int milliseconds) { Stopwatch watch=Stopwatch.StartNew(); do {Application.DoEvents();Thread.Sleep(5);}while(watch.ElapsedMilliseconds<milliseconds); }
         private static void Render(Control control,string name) { using(Bitmap image=new Bitmap(control.Width,control.Height)){control.DrawToBitmap(image,new Rectangle(Point.Empty,image.Size));image.Save(Path.Combine(output,label+"-"+name+".png"),ImageFormat.Png);} }
         private sealed class PaintProbe : NativeWindow,IDisposable
@@ -254,6 +269,83 @@ namespace FeiqLight.Tests
         }
         private static void RunStabilityTests()
         {
+            Run("主窗、副窗和浮条从任务栏及代码恢复时完整绘制后显现", () =>
+            {
+                var store = new LocalStore(Path.Combine(Path.GetTempPath(), "restore-ui"));
+                foreach (bool dark in new[] { false, true })
+                {
+                    Theme.Configure(dark, "blue");
+                    using (var network = new LanService(new AppSettings
+                        { CloseToTray = false, DarkMode = dark, FollowSystemTheme = false }, 24878, true, "restore-ui"))
+                    using (var main = new MainForm(network, store))
+                    using (var secondary = new ModernWindow())
+                    using (var banner = new RemoteBanner("127.0.0.1", () => { }))
+                    foreach (FirstFrameForm window in new FirstFrameForm[] { main, secondary, banner })
+                    {
+                        window.Show();
+                        Pump(30);
+                        bool checking = false, protectedPaint = false;
+                        int paints = 0;
+                        window.Paint += delegate
+                        {
+                            if (!checking) return;
+                            paints++;
+                            int cloak;
+                            int result = DwmGetWindowAttribute(window.Handle, 14, out cloak, sizeof(int));
+                            protectedPaint |= (result == 0 && cloak != 0) ||
+                                (GetWindowLong(window.Handle, -20) & 0x02000000) != 0;
+                        };
+                        foreach (FormWindowState target in window == banner
+                            ? new[] { FormWindowState.Normal }
+                            : new[] { FormWindowState.Normal, FormWindowState.Maximized })
+                        foreach (bool taskbar in new[] { true, false })
+                        {
+                            window.WindowState = target;
+                            window.WindowState = FormWindowState.Minimized;
+                            Pump(30);
+                            checking = true;
+                            protectedPaint = false;
+                            paints = 0;
+                            if (taskbar) SendMessage(window.Handle, 0x0112, new IntPtr(0xf120), IntPtr.Zero);
+                            else window.WindowState = target;
+                            checking = false;
+                            string name = window.GetType().Name + " taskbar=" + taskbar + " target=" + target;
+                            Check(window.WindowState == target, name + " 未还原");
+                            Check(paints > 0 && protectedPaint, name + " 还原时未保护整帧绘制");
+                            int cloak;
+                            int result = DwmGetWindowAttribute(window.Handle, 14, out cloak, sizeof(int));
+                            Check(result != 0 || cloak == 0, name + " 还原后仍被隐藏");
+                            Check((GetWindowLong(window.Handle, -20) & 0x02000000) == 0, name + " 遗留合成样式");
+                        }
+                        Render(window, "restored-" + window.GetType().Name + "-" + dark);
+                    }
+                }
+            });
+            Run("限速单位在窄设置窗及明暗主题中完整显示", () =>
+            {
+                foreach (bool dark in new[] { false, true })
+                {
+                    Theme.Configure(dark, "blue");
+                    using (var settings = new SettingsDialog(new AppSettings(), Path.GetTempPath(), 2425,
+                        false, false, SettingsPage.Files))
+                    {
+                        settings.Show();
+                        settings.Size = settings.MinimumSize;
+                        var unit = All(settings).OfType<Button>().Single(c => c.AccessibleName == "下载限速单位");
+                        foreach (string value in new[] { "KB/s", "MB/s" })
+                        {
+                            unit.Text = value;
+                            using (Graphics graphics = unit.CreateGraphics())
+                            {
+                                int width = TextRenderer.MeasureText(graphics, value, unit.Font, Size.Empty,
+                                    TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width;
+                                Check(width + 38 * graphics.DpiX / 96F <= unit.Width, "限速单位文字空间不足");
+                            }
+                            Render(unit.Parent, "speed-" + value.Substring(0, 2) + "-" + dark);
+                        }
+                    }
+                }
+            });
             Run("Load 内模态子窗不会随父窗首帧一起隐藏", () =>
             {
                 bool childVisible = false;
@@ -348,12 +440,15 @@ namespace FeiqLight.Tests
         }
         [STAThread] public static int Main(string[] args)
         {
+            if (args.Length > 4) testFilter = args[4];
             Console.OutputEncoding=new System.Text.UTF8Encoding(false);
             string root=Path.GetFullPath(args[0]);output=Path.GetFullPath(args[1]);label=args[2];
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);Theme.Configure(false,"rose");
             if(args.Length>3&&(args[3]=="stability"||args[3]=="wallpaper-worker")) {
                 if(args[3]=="wallpaper-worker")Run("壁纸 scale 渲染矩阵",WallpaperScales);else RunStabilityTests();
-                Console.WriteLine("RESIZE STABILITY: "+passed+" passed, "+failed+" failed");return failed==0?0:1;
+                Console.WriteLine("RESIZE STABILITY: "+passed+" passed, "+failed+" failed");
+                if (passed + failed == 0) Console.WriteLine("FAIL 筛选未匹配任何用例：" + testFilter);
+                return failed == 0 && passed > 0 ? 0 : 1;
             }
             LocalStore store=new LocalStore(root);Peer peer=new Peer {Endpoint=new IPEndPoint(IPAddress.Loopback,24879),Login="resize",Nickname="中文 English 缩放测试"};
             using(LanService node=new LanService(new AppSettings {Notifications=false,CloseToTray=false,AutoReceiveFiles=false,ChatBackground="orbits"},24878,true,"resize-performance"))using(MainForm main=new MainForm(node,store)) {

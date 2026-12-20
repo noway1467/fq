@@ -284,9 +284,10 @@ final class FileActionsUi {
         return dialog;
     }
 
-    Dialog confirm(String title, String body, String action, Runnable confirm) {
+    Dialog confirm(String title, CharSequence body, String action, Runnable confirm) {
         LinearLayout panel = a.column();
-        TextView content = a.text(body, 15, MainActivity.blendColor(a.INK, a.MUTED, .82f));
+        TextView content = a.text("", 15, MainActivity.blendColor(a.INK, a.MUTED, .82f));
+        content.setText(body);
         content.setLineSpacing(a.dp(5), 1f);
         content.setPadding(a.dp(2), a.dp(2), a.dp(2), a.dp(16));
         panel.addView(content);
