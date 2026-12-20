@@ -170,13 +170,14 @@ public final class OfflineChatInstrumentation extends Instrumentation {
             LanNode.Message picture = inbox.stream().filter(m -> m.files.size() == 1).findFirst().orElseThrow(AssertionError::new);
             if (inbox.stream().noneMatch(m -> m.text.equals("离线图文测试 English"))) throw new AssertionError("缺少原文本");
             File saved = new File(context.getFilesDir(), "verified-" + id + ".png");
-            other.receiveFile(other.peers().get(0), picture.number, picture.files.get(0), saved, new LanNode.Transfer(), null);
+            LanNode.Peer recipient = other.peers().stream().filter(item -> localId.equals(item.deviceId))
+                    .findFirst().orElseThrow(AssertionError::new);
+            other.receiveFile(recipient, picture.number, picture.files.get(0), saved, new LanNode.Transfer(), null);
             if (!Arrays.equals(original, Files.readAllBytes(saved.toPath()))) throw new AssertionError("PNG 字节不一致");
 
             File sibling = new File(context.getFilesDir(), "source-" + id + ".txt");
             byte[] expected = "单项取消后保留的文件".getBytes(java.nio.charset.StandardCharsets.UTF_8);
             Files.write(sibling.toPath(), expected);
-            LanNode.Peer recipient = other.peers().get(0);
             LanNode.Message offer = other.sendMessage(recipient, "保留两件附件的配文", Arrays.asList(saved, sibling));
             await("接收邀请未确认", () -> other.pendingMessageCount() == 0);
             if (!other.cancelOutgoingFile(recipient.id(), offer.number, 0, null, true)) throw new AssertionError("无法取消第一项");
@@ -191,7 +192,9 @@ public final class OfflineChatInstrumentation extends Instrumentation {
                         || service.incomingOfferCanceled(peer.id(), offer.number, 1)) throw new AssertionError("取消影响配文或同批附件");
             }
             File copy = new File(context.getFilesDir(), "received-" + id + ".txt");
-            local.receiveFile(local.peers().get(0), offer.number, offer.files.get(1), copy, new LanNode.Transfer(), null);
+            LanNode.Peer currentSource = local.peers().stream().filter(item -> id.equals(item.deviceId))
+                    .findFirst().orElseThrow(AssertionError::new);
+            local.receiveFile(currentSource, offer.number, offer.files.get(1), copy, new LanNode.Transfer(), null);
             if (!Arrays.equals(expected, Files.readAllBytes(copy.toPath()))) throw new AssertionError("同批保留文件字节不一致");
         } finally {
             ui(() -> { service.disconnect(); activity.finish(); return null; });

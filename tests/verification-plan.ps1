@@ -1,4 +1,4 @@
-﻿#requires -Version 7.0
+#requires -Version 7.0
 param([Parameter(Mandatory)][string]$TemporaryDirectory)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -62,12 +62,36 @@ Case 'Android 远控保留超时及正常输入，整类包含的方法不重复
     Check ($plan.AndroidTests -contains 'org.feiqlight.android.RemoteInputDeadlineTest') '遗漏超时回归'
     Check (!$plan.WindowsReview.Count -and !$plan.Browser.Count) '远控服务修改误触发网页套件'
 }
+Case '扫码页面和方向声明登记预览及布局回归' {
+    foreach ($file in @('android/app/src/main/AndroidManifest.xml',
+        'android/app/src/main/java/org/feiqlight/android/QrScanActivity.java')) {
+        $plan = Get-VerificationPlan @($file)
+        Check (!$plan.Unmapped.Count -and $plan.AndroidTests -contains 'org.feiqlight.android.QrScanActivityTest') `
+            '遗漏扫码矩阵、横向窗口或权限回归'
+    }
+}
+Case '弹窗拆分和聊天异步验证入口均登记' {
+    $plan = Get-VerificationPlan @('src/UpdateDialog.cs', 'src/UpdateDialog.Notes.cs',
+        'tests/PerformanceExperienceTests.Update.cs', 'tests/ChatRegressionTests.Runner.cs',
+        'tests/chat-regression.ps1')
+    Check (!$plan.Unmapped.Count -and $plan.WindowsPerformance -contains 'U4') '遗漏更新弹窗验证'
+    Check ($plan.WindowsChat.Count -eq 1) '聊天退出用例未登记或重复选择'
+}
+Case '设备夹具变化明确要求设备验证' {
+    $plan = Get-VerificationPlan @('android/app/src/androidTest/java/org/feiqlight/android/OfflineChatInstrumentation.java')
+    Check (!$plan.Unmapped.Count -and $plan.DeviceTests -contains 'offline-chat') '设备验证入口未登记'
+    Check (!$plan.AndroidTests.Count) '用宿主测试冒充设备夹具验收'
+}
 Case '双端网络改动只安排一次真实互通，保留两端恢复测试' {
     $plan = Get-VerificationPlan @('src/LanService.Transport.cs',
         'android/app/src/main/java/org/feiqlight/android/core/LanConnectionPool.java')
     Check ($plan.Interop -and $plan.WindowsSend.Count -eq 1 -and $plan.AndroidTests.Count -eq 3) '双端覆盖遗漏'
     $route = 'org.feiqlight.android.core.NetworkRecoveryTest.rejectedRouteExhaustsPendingTextAttempts'
     Check ($plan.AndroidTests -contains $route) '遗漏拨号前路由拒绝的重试上限'
+}
+Case 'Windows 版本文件触发当前版本与更新检查' {
+    $plan = Get-VerificationPlan @('src/AssemblyInfo.cs')
+    Check (!$plan.Unmapped.Count -and $plan.WindowsPerformance -contains 'U4') 'Windows 版本文件未登记更新检查'
 }
 Case '真实 Git 合并暂存、未暂存、新增与删除，不遗漏被工作区还原的暂存内容' {
     $repo = Join-Path $temporary 'git'

@@ -107,12 +107,7 @@ final class ActivityResultsUi {
                 return tree;
             },
                     () -> requestId == a.folderRequest,
-                    resultTree -> {
-                        a.receivedStorage.setTree(resultTree);
-                        if (a.folderLabel != null) a.folderLabel.setText(a.receivedStorage.folderLabel());
-                        if (a.service != null) a.service.receiveSettingsChanged();
-                        a.error("保存目录已更新，之后接收的文件会自动保存到此目录");
-                    });
+                    a.receivedDirectoryUi::select);
             return;
         }
         if (request != 20) return;

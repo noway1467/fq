@@ -1,13 +1,11 @@
 package org.feiqlight.android;
 
-import android.Manifest;
 import org.feiqlight.android.core.LanNode;
 import org.feiqlight.android.core.TransferRate;
 import android.app.Dialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
-import android.content.pm.PackageManager;
 import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Color;
@@ -483,60 +481,7 @@ final class SettingsUi {
             autoRetry.setContentDescription("自动重试收发");
             autoRetry.setTooltipText("向已配对设备发送的文字可等待上线，文件继续重试");
             box.addView(autoRetry, new LinearLayout.LayoutParams(-1, -2));
-            a.folderLabel = a.text(a.receivedStorage.folderLabel(), 13, a.MUTED);
-            a.folderLabel.setPadding(0, a.dp(10), 0, a.dp(10));
-            a.folderLabel.setContentDescription("文件保存目录");
-            box.addView(a.folderLabel);
-            Button choose = a.button("选择保存文件夹", false);
-            Button reset = a.button("恢复默认目录", false);
-            box.addView(settingActions(choose, reset));
-            choose.setOnClickListener(v -> a.fileActionsUi.chooseFolder());
-            reset.setOnClickListener(v -> {
-                a.folderRequest++;
-                a.receivedStorage.useDefault();
-                a.folderLabel.setText(a.receivedStorage.folderLabel());
-                if (a.service != null) a.service.receiveSettingsChanged();
-            });
-            Button openFolder = a.button("打开保存文件夹", false);
-            Button migrate = a.button("迁移应用内已接收文件", false);
-            box.addView(settingActions(openFolder, migrate), settingSpacing(8, 0));
-            openFolder.setOnClickListener(v -> a.fileActionsUi.openReceiveFolder(
-                    a.receivedStorage.tree(), ReceivedStorage.DEFAULT_FOLDER));
-            migrate.setOnClickListener(v -> {
-                ChatService source = a.service;
-                if (source == null) {
-                    a.error("连接服务尚未就绪，请稍后重试");
-                    return;
-                }
-                if (!a.fileActionsUi.ensureDownloadPermission()) return;
-                a.fileActionsUi.confirm(
-                        "迁移已接收文件",
-                        "将应用内已接收的文件保存到 " + a.receivedStorage.folderLabel()
-                                + "。复制并校验成功后移除内部副本，聊天与传输记录保留。同名文件另取名字。",
-                        "迁移文件",
-                        () -> source.migrateReceivedFiles(result -> {
-                            if (a.service == source) {
-                                a.error("已迁移 " + result.files + " 个文件"
-                                        + (result.skipped > 0
-                                                ? "；保留 " + result.skipped + " 个正在处理或已变动的文件" : ""));
-                            }
-                        }));
-            });
-            if (Build.VERSION.SDK_INT < 29) {
-                Button grant = a.button("授权默认下载目录", false);
-                box.addView(grant, settingSpacing(8, 0));
-                grant.setOnClickListener(v -> {
-                    if (a.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE)
-                            == PackageManager.PERMISSION_GRANTED) {
-                        a.error("下载目录权限已就绪");
-                    } else {
-                        a.requestPermissions(new String[]{
-                            Manifest.permission.READ_EXTERNAL_STORAGE,
-                            Manifest.permission.WRITE_EXTERNAL_STORAGE
-                        }, 72);
-                    }
-                });
-            }
+            a.receivedDirectoryUi.build(box);
         }
     }
 

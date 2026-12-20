@@ -31,6 +31,10 @@ Windows 的离线通知与发送接口约束共用 [LanService.Transport.cs](../
 
 ## 源码定位
 
+更新检查流程由 `UpdatePrompt` / `UpdateUi` 承载；Windows 弹窗布局位于 [UpdateDialog.cs](../src/UpdateDialog.cs)，日志测量、绘制和滚动共用 [UpdateDialog.Notes.cs](../src/UpdateDialog.Notes.cs) 的像素布局。逐功能检查、修复方案与验收状态见 [全功能检查与修复](全功能检查与修复.md)。
+
+Android 接收目录控件与提交后的界面更新位于 [ReceivedDirectoryUi.java](../android/app/src/main/java/org/feiqlight/android/ReceivedDirectoryUi.java)；`ReceivedStorage.tree/setTree` 串行读写该配置，`MainActivity` 保留目录请求代次和标签引用，系统选择器结果仍由 `ActivityResultsUi` 分发。
+
 Windows 历史、归档和引用的共同读取规则由 `LocalStore.HydrateRecord` 维护，覆盖五个入口的用例在 [SendPreparationRecoveryTests.History.cs](../tests/SendPreparationRecoveryTests.History.cs)。Android 聊天、传输任务和重试从 `ChatStore` 读取逐项终态，临时重发进度由 `TransferCoordinator` 管理。
 
 Windows 的取消标记由 [IncomingCancellationStore.cs](../src/IncomingCancellationStore.cs) 保存，双端共用的入站批次状态纯函数位于 [ChatRecord.cs](../src/ChatRecord.cs)（`IncomingBatchState`）与 [IncomingBatchState.java](../android/app/src/main/java/org/feiqlight/android/core/IncomingBatchState.java)，跨端共用向量为 [incoming-batch-vectors.json](../tests/incoming-batch-vectors.json)。Android 的附件终态与消息汇总由 [IncomingOfferCompletion.java](../android/app/src/main/java/org/feiqlight/android/IncomingOfferCompletion.java) 事务提交，[ReceiveScheduler.java](../android/app/src/main/java/org/feiqlight/android/ReceiveScheduler.java) 接管提交后的在途任务。双端「先提交再发布」公共助手在 [CommitPublish.cs](../src/CommitPublish.cs) 与 [CommitPublish.java](../android/app/src/main/java/org/feiqlight/android/CommitPublish.java)。Android 待确认通知的数据和退避投递逻辑位于 [LanReleaseQueue.java](../android/app/src/main/java/org/feiqlight/android/core/LanReleaseQueue.java)。

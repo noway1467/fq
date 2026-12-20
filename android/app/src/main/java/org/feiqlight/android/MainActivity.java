@@ -163,6 +163,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
     final GuestSharingUi guestSharingUi = new GuestSharingUi(this);
     final HistorySearchUi historySearchUi = new HistorySearchUi(this);
     final SettingsUi settingsUi = new SettingsUi(this);
+    final ReceivedDirectoryUi receivedDirectoryUi = new ReceivedDirectoryUi(this);
     final ClipboardSettingsUi clipboardSettingsUi = new ClipboardSettingsUi(this);
     final BackgroundSettingsUi backgroundSettingsUi = new BackgroundSettingsUi(this);
     final ConnectionRestore connectionRestore = new ConnectionRestore(this);

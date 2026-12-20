@@ -43,7 +43,8 @@
             android:configChanges="orientation|screenSize|smallestScreenSize|keyboard|keyboardHidden"
             android:windowSoftInputMode="adjustResize" />
         <activity android:name=".PhoneRemoteActivity" android:exported="false" />
-        <activity android:name=".QrScanActivity" android:exported="false" />
+        <activity android:name=".QrScanActivity" android:exported="false"
+            android:screenOrientation="portrait" />
         <service android:name=".PhoneRemoteService" android:exported="false" android:foregroundServiceType="mediaProjection" />
         <service android:name=".RemoteInputService" android:exported="true" android:label="@string/remote_accessibility_name" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter><action android:name="android.accessibilityservice.AccessibilityService" /></intent-filter>

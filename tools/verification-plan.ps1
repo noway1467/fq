@@ -52,6 +52,7 @@ function Get-VerificationPlan([string[]]$Files) {
         @{ Pattern = '^tests/(android-interop|partial-interop|network-pressure|small-file-transfer|small-file-bench|whole-offer-cancel)\.ps1$'
             Interop = $true; PlanCheck = $true },
         @{ Pattern = '^tests/AndroidInterop\.(cs|java)$'; Interop = $true },
+        @{ Pattern = '^src/AssemblyInfo\.cs$'; WindowsPerformance = @('U4') },
         @{ Pattern = '^src/(ChatForm(\.(Send|SendRecovery))?|MainForm\.AutoRetry|ChatRecord)\.cs$'
             WindowsSend = @('*'); WindowsRecheck = @('草稿') },
         @{ Pattern = '^src/(MainForm\.TransferActions|CommitPublish)\.cs$'
@@ -152,6 +153,13 @@ function Get-VerificationPlan([string[]]$Files) {
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/core/IncomingBatchState\.java$'
             AndroidTests = @("${android}core.IncomingBatchVectorTest", "${android}ReceiveRejectionTest") },
         @{ Pattern = '^android/app/build\.gradle$'; AndroidTests = @("${android}core.IncomingBatchVectorTest") },
+        @{ Pattern = '^android/app/src/androidTest/java/org/feiqlight/android/OfflineChatInstrumentation\.java$'
+            DeviceTests = @('offline-chat') },
+        @{ Pattern = '^android/app/src/main/(AndroidManifest\.xml|java/org/feiqlight/android/QrScanActivity\.java)$'
+            AndroidTests = @("${android}QrScanActivityTest") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(ReceivedDirectoryUi|ReceivedStorage|ActivityResultsUi)\.java$'
+            AndroidTests = @("${android}SettingsValidationTest", "${android}DownloadStorageTest",
+                "${android}FileFeaturesTest") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/GuestTransfer\.java$'
             AndroidTests = @("${android}GuestLifetimeTest", "${android}GuestRecoveryTest",
                 "${android}GuestArchiveTest.singleGuestDownloadEncodesTheFilenameWithoutChangingItsName") },
@@ -198,12 +206,15 @@ function Get-VerificationPlan([string[]]$Files) {
             WindowsPerformance = @('U3'); WindowsTransfer = @('local-files') },
         @{ Pattern = '^src/HistoryCleanupDialog\.cs$'; WindowsPerformance = @('U3', 'UI') },
         @{ Pattern = '^src/Widgets\.cs$'; WindowsPerformance = @('UI'); WindowsTransfer = @('sources') },
-        @{ Pattern = '^src/(SettingsDialog\.About|UpdatePrompt)\.cs$'
+        @{ Pattern = '^src/(SettingsDialog\.About|UpdatePrompt|UpdateDialog(\.Notes)?)\.cs$'
             WindowsPerformance = @('U4', 'UI'); WindowsReview = @('持久化更新记录') },
         @{ Pattern = '^tests/AutomaticUpdateTests\.cs$'
             WindowsReview = @('持久化更新记录'); WindowsPerformance = @('U4') },
         @{ Pattern = '^tests/performance-experience\.ps1$'; WindowsPerformance = @('*'); PlanCheck = $true },
         @{ Pattern = '^tests/PerformanceExperienceTests\.cs$'; WindowsPerformance = @('*') },
+        @{ Pattern = '^tests/PerformanceExperienceTests\.Update\.cs$'; WindowsPerformance = @('U4') },
+        @{ Pattern = '^tests/(ChatRegressionTests(\.Runner)?\.cs|chat-regression\.ps1)$'
+            WindowsChat = @('手动推送剪贴板期间退出程序不抛出 ObjectDisposedException') },
         @{ Pattern = '^tests/PerformanceExperienceTests\.CleanupUi\.cs$'; WindowsPerformance = @('P1', 'U3', 'UI') },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/ChatRow\.java$'
             AndroidTests = @("${android}PerformanceExperienceTest.p3CoalescesDuplicateProgressAndRefreshesOnlyVisibleCardsAndTerminal",
@@ -232,14 +243,14 @@ function Get-VerificationPlan([string[]]$Files) {
     $plan = [ordered]@{
         Files = @($Files | Sort-Object -Unique)
         WindowsReview = @(); WindowsRecheck = @(); WindowsSend = @(); WindowsConnection = @(); WindowsPerformance = @()
-        AndroidTests = @(); Browser = @()
+        AndroidTests = @(); Browser = @(); WindowsChat = @(); DeviceTests = @()
         Interop = $false; WindowsShare = $false; WindowsTools = @(); DesktopInput = $false
         GuestQueue = $false; GuestBrowser = $false; WindowsGuest = $false
         WindowsFileSync = $false
         PlanCheck = $false; ProtocolVectors = $false; WindowsTransfer = @(); Unmapped = @(); Documentation = @(); Reasons = @()
     }
     $listKeys = @('WindowsReview', 'WindowsRecheck', 'WindowsSend', 'WindowsConnection', 'WindowsPerformance',
-        'WindowsTools', 'WindowsTransfer', 'AndroidTests', 'Browser')
+        'WindowsTools', 'WindowsTransfer', 'AndroidTests', 'Browser', 'WindowsChat', 'DeviceTests')
     foreach ($file in $plan.Files) {
         if ($file -match '\.md$|^LICENSE$|^\.agents/|^\.gitignore$') {
             $plan.Documentation += $file

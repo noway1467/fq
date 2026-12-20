@@ -6,15 +6,24 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.ComponentName;
+import android.content.pm.ActivityInfo;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.graphics.Matrix;
+import android.graphics.RectF;
+import android.hardware.display.DisplayManager;
 import android.net.Uri;
 import android.os.Looper;
 import android.util.Size;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.Surface;
+import android.view.TextureView;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.ScrollView;
+import android.widget.TextView;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.lang.reflect.Field;
@@ -108,6 +117,52 @@ public final class QrScanActivityTest {
         assertNull(QrScanActivity.chooseSize(new Size[]{large},new Size[]{large}));
         assertNull(QrScanActivity.chooseSize(null,new Size[]{a}));
     }
+    @Test public void scanPageRequestsPortraitButPreviewFitsEveryDisplayRotation()throws Exception {
+        ActivityController<QrScanActivity> controller=Robolectric.buildActivity(QrScanActivity.class)
+                .create().start().resume().visible();
+        try {
+            QrScanActivity activity=controller.get();
+            TextureView preview=(TextureView)field(activity,"preview");
+            set(activity,"captureSize",new Size(1280,720));
+            Method transform=QrScanActivity.class.getDeclaredMethod("transformPreview");
+            transform.setAccessible(true);
+            int[][] directions={{1,0},{0,-1},{-1,0},{0,1}};
+            for (int sensor : new int[]{90,270,0,180}) {
+                for (int rotation = 0; rotation < 4; rotation++) {
+                    set(activity,"sensorOrientation",sensor);
+                    shadowOf(activity.getWindowManager().getDefaultDisplay()).setRotation(rotation);
+                    int width=rotation%2==0?360:600;
+                    int height=rotation%2==0?600:360;
+                    preview.layout(0,0,width,height);
+                    transform.invoke(activity);
+                    Matrix matrix=preview.getTransform(new Matrix());
+                    float[] center={width/2f,height/2f};
+                    matrix.mapPoints(center);
+                    assertEquals(width/2f,center[0],0.01f);
+                    assertEquals(height/2f,center[1],0.01f);
+                    float naturalWidth=sensor%180==0?1280:720;
+                    float naturalHeight=sensor%180==0?720:1280;
+                    float[] pixels={width/naturalWidth,0,0,height/naturalHeight};
+                    matrix.mapVectors(pixels);
+                    float scale=(float)Math.hypot(pixels[0],pixels[1]);
+                    assertEquals("等比缩放",scale,Math.hypot(pixels[2],pixels[3]),0.001);
+                    String label="sensor="+sensor+", display="+rotation;
+                    assertEquals(label,directions[rotation][0]*scale,pixels[0],0.001f);
+                    assertEquals(label,directions[rotation][1]*scale,pixels[1],0.001f);
+                    assertEquals(label,-directions[rotation][1]*scale,pixels[2],0.001f);
+                    assertEquals(label,directions[rotation][0]*scale,pixels[3],0.001f);
+                    RectF bounds=new RectF(0,0,width,height);
+                    matrix.mapRect(bounds);
+                    assertTrue(label,bounds.left<=0.01f && bounds.top<=0.01f
+                            && bounds.right>=width-0.01f && bounds.bottom>=height-0.01f);
+                    assertTrue("居中裁切只溢出一个方向",Math.abs(bounds.width()-width)<0.01f
+                            || Math.abs(bounds.height()-height)<0.01f);
+                }
+            }
+            assertEquals(ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,activity.getPackageManager()
+                    .getActivityInfo(new ComponentName(activity,QrScanActivity.class),0).screenOrientation);
+        } finally { controller.pause().stop().destroy(); }
+    }
     @Test public void cameraDeviceAndReaderCloseOnPauseAndLateOpenCannotReviveThem()throws Exception {
         shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(Manifest.permission.CAMERA);
         android.hardware.camera2.CameraManager manager=RuntimeEnvironment.getApplication().getSystemService(android.hardware.camera2.CameraManager.class);
@@ -133,6 +188,37 @@ public final class QrScanActivityTest {
             assertNull(field(activity,"camera")); assertNull(field(activity,"reader"));
         } finally { controller.stop().destroy(); }
     }
+    @Test public void halfTurnRefreshesPreviewWithoutResizeAndLateDisplayCallbackStopsOnPause()throws Exception {
+        ActivityController<QrScanActivity> controller=Robolectric.buildActivity(QrScanActivity.class)
+                .create().start().resume().visible();
+        try {
+            QrScanActivity activity=controller.get();
+            TextureView preview=(TextureView)field(activity,"preview");
+            preview.layout(0,0,360,600);
+            set(activity,"captureSize",new Size(1280,720));
+            set(activity,"sensorOrientation",90);
+            DisplayManager.DisplayListener listener=(DisplayManager.DisplayListener)field(activity,"displayListener");
+            android.view.Display display=activity.getWindowManager().getDefaultDisplay();
+            shadowOf(display).setRotation(Surface.ROTATION_0);
+            listener.onDisplayChanged(display.getDisplayId());
+            float[] upright=new float[9],flipped=new float[9],paused=new float[9];
+            preview.getTransform(new Matrix()).getValues(upright);
+            shadowOf(display).setRotation(Surface.ROTATION_180);
+            listener.onDisplayChanged(display.getDisplayId());
+            preview.getTransform(new Matrix()).getValues(flipped);
+            assertEquals(-upright[Matrix.MSCALE_X],flipped[Matrix.MSCALE_X],0.001f);
+            assertEquals(-upright[Matrix.MSCALE_Y],flipped[Matrix.MSCALE_Y],0.001f);
+            controller.pause();
+            shadowOf(display).setRotation(Surface.ROTATION_0);
+            listener.onDisplayChanged(display.getDisplayId());
+            preview.getTransform(new Matrix()).getValues(paused);
+            assertArrayEquals(flipped,paused,0.001f);
+            controller.resume();
+            listener.onDisplayChanged(display.getDisplayId());
+            preview.getTransform(new Matrix()).getValues(paused);
+            assertArrayEquals(upright,paused,0.001f);
+        } finally { controller.pause().stop().destroy(); }
+    }
     @Test public void nonFeiqImageKeepsRetryAvailable()throws Exception {
         ActivityController<QrScanActivity> controller=Robolectric.buildActivity(QrScanActivity.class).create().start().resume();
         try {
@@ -144,19 +230,68 @@ public final class QrScanActivityTest {
     @Test @Config(qualifiers="w360dp-h640dp-mdpi") public void lightDarkAndLandscapeLayoutsKeepFallbackActionsVisible()throws Exception {
         Context context=RuntimeEnvironment.getApplication();
         for(boolean dark:new boolean[]{false,true}) for(boolean landscape:new boolean[]{false,true}) {
+            RuntimeEnvironment.setQualifiers(landscape?"w800dp-h400dp-land-mdpi":"w360dp-h640dp-port-mdpi");
             context.getSharedPreferences("settings",0).edit().putBoolean("dark_mode",dark).putBoolean("follow_system_theme",false).commit();
             ActivityController<QrScanActivity> controller=Robolectric.buildActivity(QrScanActivity.class).create().start().resume().visible();
             try {
                 QrScanActivity activity=controller.get(); activity.onRequestPermissionsResult(71,new String[]{Manifest.permission.CAMERA},new int[]{-1});
-                View view=activity.findViewById(android.R.id.content); int width=landscape?800:360,height=landscape?400:640;
+                View view=activity.getWindow().getDecorView();
+                int width=landscape?800:360,height=landscape?400:640;
                 view.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY)); view.layout(0,0,width,height);
-                for(String name:new String[]{"retry","pick","paste"}) {
-                    Button button=(Button)field(activity,name); assertTrue(button.getWidth()>0); assertTrue(button.getHeight()>=48);
-                    android.graphics.Rect rect=new android.graphics.Rect(); assertTrue(button.getGlobalVisibleRect(rect)); assertEquals(button.getHeight(),rect.height());
+                Bitmap render=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
+                view.draw(new Canvas(render));
+                File output=new File(System.getProperty("feiq.previewDir"));
+                assertTrue(output.isDirectory()||output.mkdirs());
+                String fileName="qr-scan-"+(dark?"dark":"light")+"-"+(landscape?"landscape":"portrait")+".png";
+                try(FileOutputStream stream=new FileOutputStream(new File(output,fileName))) {
+                    assertTrue(render.compress(Bitmap.CompressFormat.PNG,100,stream));
+                } finally { render.recycle(); }
+                TextureView preview=(TextureView)field(activity,"preview");
+                assertTrue("横向窗口必须保留足够取景高度",!landscape || preview.getHeight()>=height*0.7f);
+                if(landscape) {
+                    int[] cameraPosition=new int[2],buttonPosition=new int[2];
+                    preview.getLocationInWindow(cameraPosition);
+                    ((Button)field(activity,"pick")).getLocationInWindow(buttonPosition);
+                    assertTrue("横向操作区应位于取景框右侧",buttonPosition[0]>=cameraPosition[0]+preview.getWidth());
                 }
-                Bitmap render=Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888); view.draw(new Canvas(render));
-                File output=new File(System.getProperty("feiq.previewDir")); assertTrue(output.isDirectory()||output.mkdirs());
-                try(FileOutputStream stream=new FileOutputStream(new File(output,"qr-scan-"+(dark?"dark":"light")+"-"+(landscape?"landscape":"portrait")+".png"))) { assertTrue(render.compress(Bitmap.CompressFormat.PNG,100,stream)); } finally {render.recycle();}
+                for(String name:new String[]{"retry","pick","paste"}) {
+                    Button button=(Button)field(activity,name);
+                    assertTrue(button.getWidth()>0);
+                    assertTrue(button.getHeight()>=48);
+                    android.graphics.Rect rect=new android.graphics.Rect();
+                    int[] position=new int[2];
+                    button.getLocationInWindow(position);
+                    String label=fileName+" "+name+" at "+java.util.Arrays.toString(position)
+                            +" size="+button.getWidth()+"x"+button.getHeight();
+                    assertTrue(label,button.getGlobalVisibleRect(rect));
+                    assertEquals(label+" visible="+rect,button.getHeight(),rect.height());
+                }
+                TextView status=(TextView)field(activity,"status");
+                ScrollView scroll=(ScrollView)status.getParent().getParent();
+                for(String text:new String[]{"Camera permission is unavailable. Please choose a QR image. ".repeat(8),""}) {
+                    status.setText(text);
+                    view.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),
+                            View.MeasureSpec.makeMeasureSpec(height,View.MeasureSpec.EXACTLY));
+                    view.layout(0,0,width,height);
+                    scroll.scrollTo(0,scroll.getChildAt(0).getHeight());
+                    android.graphics.Rect visible=new android.graphics.Rect();
+                    Button paste=(Button)field(activity,"paste");
+                    assertTrue(paste.getGlobalVisibleRect(visible));
+                    assertEquals(paste.getHeight(),visible.height());
+                    assertTrue(!landscape || preview.getHeight()>=height*0.7f);
+                }
+                int resizedWidth=landscape?360:640,resizedHeight=landscape?640:320;
+                view.measure(View.MeasureSpec.makeMeasureSpec(resizedWidth,View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(resizedHeight,View.MeasureSpec.EXACTLY));
+                view.layout(0,0,resizedWidth,resizedHeight);
+                View body=(View)preview.getParent().getParent();
+                if(resizedWidth>resizedHeight) {
+                    assertEquals("横向取景框占满内容高度",body.getHeight(),preview.getHeight());
+                } else {
+                    assertEquals("竖向操作区以外的高度均用于取景",
+                            body.getHeight()-scroll.getHeight(),preview.getHeight());
+                    assertTrue("竖向保留可用取景区域",preview.getHeight()>=240);
+                }
             } finally {controller.pause().stop().destroy();}
         }
         context.getSharedPreferences("settings",0).edit().clear().commit(); shadowOf(Looper.getMainLooper()).idle();

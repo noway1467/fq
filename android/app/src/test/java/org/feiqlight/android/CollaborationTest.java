@@ -188,16 +188,24 @@ public class CollaborationTest {
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));Thread.sleep(150);assertEquals("重连重复发送了已确认内容",1,delivered.size());
             assertTrue(new ClipboardSync(service).enabled(peer));
             clipboard.clearPrimaryClip();service.clipboardSync.readCurrent();
-            clipboard.setPrimaryClip(ClipData.newPlainText("test","初始 中文😀"));waitFor(()->delivered.size()==2);
-            clipboard.setPrimaryClip(ClipData.newPlainText("test","本机新文本"));waitFor(()->delivered.size()==3);
+            clipboard.setPrimaryClip(ClipData.newPlainText("test","初始 中文😀"));
+            poll.invoke(service.clipboardSync);
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+            assertEquals("空快照后的同文复制不能重投已确认端",1,delivered.size());
+            clipboard.setPrimaryClip(ClipData.newPlainText("test","本机新文本"));
+            waitFor(()->delivered.size()==2);
             service.remove(observer);
             org.robolectric.shadows.ShadowToast.reset();
             CompletableFuture<String> incoming=CompletableFuture.supplyAsync(()->{try{return LanClipboard.push(b,reverse,"后台接收 English");}catch(IOException error){throw new CompletionException(error);}});
             waitFor(incoming::isDone);assertEquals("OK",incoming.get());assertEquals("后台接收 English",clipboard.getPrimaryClip().getItemAt(0).getText().toString());
             assertEquals("后台同步成功不应弹飞Q提示",0,org.robolectric.shadows.ShadowToast.shownToastCount());
-            service.observe(observer);service.clipboardSync.readCurrent();Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));assertEquals(3,delivered.size());
+            service.observe(observer);
+            service.clipboardSync.readCurrent();
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+            assertEquals(2,delivered.size());
             service.clipboardSync.setEnabled(peer,false);clipboard.setPrimaryClip(ClipData.newPlainText("test","关闭后内容"));
-            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));assertEquals(3,delivered.size());
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
+            assertEquals(2,delivered.size());
             assertEquals("DISABLED",LanClipboard.push(b,reverse,"关闭后接收"));assertFalse(new ClipboardSync(service).enabled(peer));
             a.security().forget(peer.deviceId);try{service.clipboardSync.setEnabled(peer,true);fail("撤信后仍开启同步");}catch(IOException expected){}
         }finally{service.node=null;controller.destroy();}

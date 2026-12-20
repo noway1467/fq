@@ -33,6 +33,50 @@ import static org.robolectric.Shadows.shadowOf;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=35)
 public final class SettingsValidationTest {
+    @Test @Config(shadows=CollaborationTest.FailingCommitEditor.class)
+    public void receiveDirectoryWriteFailureKeepsPreviousChoiceAndVisibleLabel() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        SharedPreferences prefs = context.getSharedPreferences("settings", 0);
+        Uri previous = Uri.parse("content://audit-documents/tree/old");
+        Uri selected = Uri.parse("content://audit-documents/tree/new");
+        assertTrue(prefs.edit().clear().putBoolean("auto_connect", false)
+                .putBoolean("connection_enabled", false).putString(ReceivedStorage.TREE, previous.toString())
+                .putString("unrelated", "保留").commit());
+        ServiceController<ChatService> service = Robolectric.buildService(ChatService.class).create();
+        shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(
+                new ComponentName(context, ChatService.class), service.get().onBind(new Intent()));
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity activity = controller.get();
+            activity.settingsUi.settings(2);
+            Dialog dialog = ShadowDialog.getLatestDialog();
+            Button reset = (Button)views(dialog.getWindow().getDecorView()).stream()
+                    .filter(view -> view instanceof Button && "恢复默认目录".contentEquals(((Button)view).getText()))
+                    .findFirst().orElseThrow();
+            String label = activity.folderLabel.getText().toString();
+            CollaborationTest.FailingCommitEditor.failures = 1;
+            reset.performClick();
+            assertEquals(previous, activity.receivedStorage.tree());
+            assertEquals(label, activity.folderLabel.getText().toString());
+            assertTrue(org.robolectric.shadows.ShadowToast.getTextOfLatestToast().contains("保存失败"));
+            CollaborationTest.FailingCommitEditor.failures = 0;
+            reset.performClick();
+            assertNull(activity.receivedStorage.tree());
+            assertFalse(prefs.contains(ReceivedStorage.TREE));
+            assertEquals(ReceivedStorage.DEFAULT_FOLDER, activity.folderLabel.getText().toString());
+            CollaborationTest.FailingCommitEditor.failures = 2;
+            assertThrows(java.io.IOException.class, () -> activity.receivedStorage.setTree(selected));
+            assertFalse("失败应保留原键缺失状态", prefs.contains(ReceivedStorage.TREE));
+            assertEquals("保留", prefs.getString("unrelated", ""));
+            CollaborationTest.FailingCommitEditor.failures = 0;
+            activity.receivedStorage.setTree(selected);
+            assertEquals(selected, new ReceivedStorage(context).tree());
+            dialog.dismiss();
+        } finally {
+            CollaborationTest.FailingCommitEditor.failures = 0;
+            service.destroy();
+        }
+    }
+
     @Test public void backgroundImageSwapUpdatesWallpaperOwnerWithoutOverlayingScroll() throws Exception {
         android.app.Application app = RuntimeEnvironment.getApplication();
         SharedPreferences prefs = app.getSharedPreferences("settings", 0);
@@ -97,6 +141,46 @@ public final class SettingsValidationTest {
             if (activity != null) activity.pause().stop().destroy();
             controller.destroy();
             assertTrue(service.io.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS));
+        }
+    }
+
+    @Test public void defaultDirectoryChoiceDiscardsEarlierValidationResult() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        context.getSharedPreferences("settings", 0).edit().putBoolean("auto_connect", false)
+                .putBoolean("connection_enabled", false).commit();
+        ServiceController<ChatService> service = Robolectric.buildService(ChatService.class).create();
+        shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(
+                new ComponentName(context, ChatService.class), service.get().onBind(new Intent()));
+        java.util.concurrent.CountDownLatch validating = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        try (ActivityController<MainActivity> controller = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity activity = controller.get();
+            ConnectionRestoreTest.settle(service.get());
+            activity.settingsUi.settings(2);
+            Dialog dialog = ShadowDialog.getLatestDialog();
+            long request = ++activity.folderRequest;
+            activity.readFile(() -> {
+                validating.countDown();
+                if (!release.await(5, java.util.concurrent.TimeUnit.SECONDS)) throw new AssertionError("未释放目录校验");
+                return Uri.parse("content://audit-documents/tree/earlier");
+            }, () -> request == activity.folderRequest, activity.receivedDirectoryUi::select);
+            assertTrue(validating.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            Button reset = (Button)views(dialog.getWindow().getDecorView()).stream()
+                    .filter(view -> view instanceof Button && "恢复默认目录".contentEquals(((Button)view).getText()))
+                    .findFirst().orElseThrow();
+            reset.performClick();
+            release.countDown();
+            java.lang.reflect.Field worker = MainActivity.class.getDeclaredField("fileQueries");
+            worker.setAccessible(true);
+            ((java.util.concurrent.ExecutorService)worker.get(activity)).submit(() -> {}).get(5,
+                    java.util.concurrent.TimeUnit.SECONDS);
+            shadowOf(Looper.getMainLooper()).idle();
+            assertNull(activity.receivedStorage.tree());
+            assertEquals(ReceivedStorage.DEFAULT_FOLDER, activity.folderLabel.getText().toString());
+            dialog.dismiss();
+        } finally {
+            release.countDown();
+            service.destroy();
         }
     }
 

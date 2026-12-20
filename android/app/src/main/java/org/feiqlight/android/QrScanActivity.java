@@ -20,6 +20,7 @@ import android.hardware.camera2.CameraDevice;
 import android.hardware.camera2.CameraManager;
 import android.hardware.camera2.CaptureRequest;
 import android.hardware.camera2.params.StreamConfigurationMap;
+import android.hardware.display.DisplayManager;
 import android.media.Image;
 import android.media.ImageReader;
 import android.net.Uri;
@@ -68,6 +69,15 @@ public final class QrScanActivity extends Activity {
     private Surface previewSurface;
     private Size captureSize;
     private AlertDialog pasteDialog;
+    private final DisplayManager.DisplayListener displayListener = new DisplayManager.DisplayListener() {
+        public void onDisplayAdded(int displayId) {}
+        public void onDisplayRemoved(int displayId) {}
+        public void onDisplayChanged(int displayId) {
+            if (resumed && displayId == getWindowManager().getDefaultDisplay().getDisplayId()) {
+                transformPreview();
+            }
+        }
+    };
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
@@ -93,7 +103,6 @@ public final class QrScanActivity extends Activity {
         viewfinderHint.setPadding(dp(12),dp(8),dp(12),dp(8)); viewfinderHint.setBackgroundColor(0x99000000);
         FrameLayout.LayoutParams tip = new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);
         viewfinder.addView(viewfinderHint,tip);
-        root.addView(viewfinder,new LinearLayout.LayoutParams(-1,0,1));
 
         LinearLayout controls = new LinearLayout(this); controls.setOrientation(LinearLayout.VERTICAL);
         controls.setPadding(dp(16),dp(12),dp(16),dp(12));
@@ -110,7 +119,27 @@ public final class QrScanActivity extends Activity {
         controls.addView(retry,buttonLayout());
         pick = action("选择二维码图片",false); pick.setOnClickListener(v->chooseImage()); controls.addView(pick,buttonLayout());
         paste = action("粘贴连接串",false); paste.setOnClickListener(v->showPaste()); controls.addView(paste,buttonLayout());
-        ScrollView scroll = new ScrollView(this); scroll.addView(controls); root.addView(scroll,new LinearLayout.LayoutParams(-1,-2));
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(controls);
+        // 按实际可用窗口测量，兼容大屏或分屏忽略竖屏请求后的窗口尺寸。
+        LinearLayout body = new LinearLayout(this) {
+            @Override protected void onMeasure(int widthSpec, int heightSpec) {
+                int width = View.MeasureSpec.getSize(widthSpec);
+                boolean wide = width > View.MeasureSpec.getSize(heightSpec);
+                setOrientation(wide ? HORIZONTAL : VERTICAL);
+                LinearLayout.LayoutParams frame = (LinearLayout.LayoutParams)viewfinder.getLayoutParams();
+                frame.width = wide ? 0 : LinearLayout.LayoutParams.MATCH_PARENT;
+                frame.height = wide ? LinearLayout.LayoutParams.MATCH_PARENT : 0;
+                LinearLayout.LayoutParams actions = (LinearLayout.LayoutParams)scroll.getLayoutParams();
+                actions.width = wide ? Math.min(dp(280), width / 2) : LinearLayout.LayoutParams.MATCH_PARENT;
+                actions.height = wide ? LinearLayout.LayoutParams.MATCH_PARENT : LinearLayout.LayoutParams.WRAP_CONTENT;
+                super.onMeasure(widthSpec, heightSpec);
+            }
+        };
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.addView(viewfinder,new LinearLayout.LayoutParams(-1,0,1));
+        body.addView(scroll,new LinearLayout.LayoutParams(-1,-2));
+        root.addView(body,new LinearLayout.LayoutParams(-1,0,1));
         setContentView(root); SystemBars.apply(getWindow(),surface,dark);
         if (Build.VERSION.SDK_INT >= 30) {
             getWindow().setDecorFitsSystemWindows(false);
@@ -231,14 +260,23 @@ public final class QrScanActivity extends Activity {
         return best;
     }
     private void transformPreview() {
-        if (captureSize==null || preview.getWidth()==0 || preview.getHeight()==0) return;
-        int rotation=(sensorOrientation-getWindowManager().getDefaultDisplay().getRotation()*90+360)%360;
-        float width=preview.getWidth(),height=preview.getHeight(),bufferWidth=captureSize.getWidth(),bufferHeight=captureSize.getHeight();
-        boolean swap=rotation%180!=0;
-        float scale=Math.max(width/(swap?bufferHeight:bufferWidth),height/(swap?bufferWidth:bufferHeight));
-        Matrix matrix=new Matrix();
-        matrix.setRectToRect(new RectF(0,0,width,height),new RectF(-bufferWidth/2,-bufferHeight/2,bufferWidth/2,bufferHeight/2),Matrix.ScaleToFit.FILL);
-        matrix.postRotate(rotation); matrix.postScale(scale,scale); matrix.postTranslate(width/2,height/2); preview.setTransform(matrix);
+        if (captureSize == null || preview.getWidth() == 0 || preview.getHeight() == 0) return;
+        int rotation = getWindowManager().getDefaultDisplay().getRotation() * 90;
+        float width = preview.getWidth(), height = preview.getHeight();
+        // TextureView 已按传感器方向显示内容；先还原自然方向比例，再只补偿屏幕旋转。
+        boolean sensorSwapsAxes = sensorOrientation % 180 != 0;
+        float bufferWidth = sensorSwapsAxes ? captureSize.getHeight() : captureSize.getWidth();
+        float bufferHeight = sensorSwapsAxes ? captureSize.getWidth() : captureSize.getHeight();
+        boolean displaySwapsAxes = rotation % 180 != 0;
+        float scale = Math.max(width / (displaySwapsAxes ? bufferHeight : bufferWidth),
+                height / (displaySwapsAxes ? bufferWidth : bufferHeight));
+        Matrix matrix = new Matrix();
+        matrix.setRectToRect(new RectF(0,0,width,height),
+                new RectF(-bufferWidth/2,-bufferHeight/2,bufferWidth/2,bufferHeight/2),Matrix.ScaleToFit.FILL);
+        matrix.postRotate(-rotation);
+        matrix.postScale(scale,scale);
+        matrix.postTranslate(width/2,height/2);
+        preview.setTransform(matrix);
     }
     private void cameraFailed(int generation,String message) {
         if (generation!=cameraGeneration) return;
@@ -337,13 +375,21 @@ public final class QrScanActivity extends Activity {
         setResult(RESULT_OK,new Intent().putExtra(EXTRA_TEXT,text.trim())); finish();
     }
     @Override protected void onResume() {
-        super.onResume(); resumed=true;
+        super.onResume();
+        resumed = true;
+        // 180° 翻转不一定改变窗口大小，仍需刷新预览矩阵。
+        getSystemService(DisplayManager.class).registerDisplayListener(displayListener,main);
         if (SystemBars.isDark(this)!=dark) { recreate(); return; }
         if (pendingText!=null || pendingError!=null) { deliverImage(); return; }
         if (!requestedPermission && checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED) requestCamera();
         else startCamera();
     }
-    @Override protected void onPause() { resumed=false; stopCamera(); super.onPause(); }
+    @Override protected void onPause() {
+        resumed = false;
+        getSystemService(DisplayManager.class).unregisterDisplayListener(displayListener);
+        stopCamera();
+        super.onPause();
+    }
     @Override protected void onSaveInstanceState(Bundle out) { out.putBoolean("camera_requested",requestedPermission); super.onSaveInstanceState(out); }
     @Override protected void onDestroy() {
         ++imageGeneration; stopCamera(); images.shutdownNow(); main.removeCallbacksAndMessages(null);

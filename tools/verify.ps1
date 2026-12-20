@@ -1,4 +1,4 @@
-﻿#requires -Version 7.0
+#requires -Version 7.0
 param(
     [ValidateSet('Changed','Fast','Full','Release')][string]$Mode = 'Fast',
     [string]$BaseRef = 'HEAD',
@@ -101,6 +101,14 @@ function Invoke-SelectedRegressions($selection) {
             '-Case', $case, '-TemporaryDirectory', "$work/t", '-OutputDirectory', "$report/$case"
         ) ($noCompiler ?? $noDesktop)
     }
+    $chatIndex = 0
+    foreach ($case in $selection.WindowsChat) {
+        $chatIndex++
+        $name = "windows-chat-$chatIndex"
+        $options = @('-TemporaryDirectory', "$work/$name", '-ValidationDirectory', "$report/$name")
+        if ($case -ne '*') { $options += @('-Case', $case) }
+        Invoke-Script $name 'tests/chat-regression.ps1' $options ($noCompiler ?? $noDesktop)
+    }
     foreach ($entry in @(
         @('WindowsReview', 'review128', 'TestFilter'),
         @('WindowsRecheck', 'recheck128', 'Case'),
@@ -139,6 +147,10 @@ function Invoke-SelectedRegressions($selection) {
     if ($selection.GuestQueue) {
         $missingNode = if (!(Get-Command node -ErrorAction SilentlyContinue)) { '缺少 Node.js' }
         Invoke-Check 'guest-queue' 'node' @("$root/tests/guest-queue.cjs") $missingNode
+    }
+    foreach ($deviceCase in $selection.DeviceTests) {
+        Add-Result "android-device-$deviceCase" 'BLOCKED' (
+            '需要已授权的隔离 Android 设备；按 docs/开发与验证.md 的设备验证入口执行并保存结果') $null
     }
     if ($selection.GuestBrowser) {
         Invoke-GuestBrowser "$work/t/TransferFeatureTests.exe"

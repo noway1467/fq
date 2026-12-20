@@ -35,7 +35,13 @@ final class ReceivedStorage {
     static boolean autoRetryReceiveState(String state,boolean automatic) {
         return org.feiqlight.android.core.ReceiveRetry.legacy(state).eligible(automatic);
     }
-    Uri tree() { String value=settings().getString(TREE,""); return value.isEmpty()?null:Uri.parse(value); }
+    Uri tree() {
+        SharedPreferences prefs = settings();
+        synchronized (prefs) {
+            String value = prefs.getString(TREE, "");
+            return value.isEmpty() ? null : Uri.parse(value);
+        }
+    }
     Uri saved(File file) { String value=locations().getString(file.getName(),""); return value.isEmpty()?null:Uri.parse(value); }
     Uri savedTree(File file) { String value=locations().getString(file.getName()+".tree",""); return value.isEmpty()?null:Uri.parse(value); }
     String savedPath(File file) { return locations().getString(file.getName()+".path",DEFAULT_FOLDER); }
@@ -237,8 +243,26 @@ final class ReceivedStorage {
             if(cursor==null||!cursor.moveToFirst()||!DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(0))||(cursor.getLong(1)&DocumentsContract.Document.FLAG_DIR_SUPPORTS_CREATE)==0) throw new IOException("所选目录不可写，请选择其他文件夹");
         }
     }
-    void setTree(Uri uri){settings().edit().putString(TREE,uri.toString()).apply();}
-    void useDefault() { settings().edit().remove(TREE).apply(); }
+    void setTree(Uri uri) throws IOException {
+        SharedPreferences prefs = settings();
+        synchronized (prefs) {
+            boolean hadSetting = prefs.contains(TREE);
+            String previous = prefs.getString(TREE, "");
+            SharedPreferences.Editor next = prefs.edit();
+            if (uri == null) next.remove(TREE);
+            else next.putString(TREE, uri.toString());
+            // commit 也会先改缓存；读目录与提交共用锁，失败只恢复本次键。
+            if (!next.commit()) {
+                SharedPreferences.Editor rollback = prefs.edit();
+                if (hadSetting) rollback.putString(TREE, previous);
+                else rollback.remove(TREE);
+                boolean restored = rollback.commit();
+                throw new IOException(restored ? "目录设置保存失败，已恢复原选择"
+                        : "目录设置保存失败，已恢复本次选择，请检查存储空间后重试");
+            }
+        }
+    }
+    void useDefault() throws IOException { setTree(null); }
     private void checkReceivedFile(File file) throws IOException {
         File received=new File(context.getFilesDir(),"received").getCanonicalFile();
         if(!received.equals(file.getCanonicalFile().getParentFile())||file.isDirectory()||file.getName().endsWith(".part"))throw new IOException("只能操作应用内接收区的正式文件");

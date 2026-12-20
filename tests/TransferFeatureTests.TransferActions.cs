@@ -321,7 +321,16 @@ namespace FeiqLight.Tests
                         Check(!mixed || committed.Transfers[1].Status == "已拒绝", "未拒收同批剩余项");
                         Pump(() => reject.IsCompleted && !main.ReceivingTask(record, 0), "保存及拒收回调没有结束");
                         reject.GetAwaiter().GetResult();
-                        ChatRecord restored = new LocalStore(store.Root).IncomingAttachments(peer.Id, 202).Single();
+                        ChatRecord restored;
+                        int[] refused;
+                        // 新读取器查磁盘时串行化原实例的后台原子替换，不模拟产品互斥禁止的并行资料实例。
+                        lock (Field<object>(store, "gate"))
+                        {
+                            var persisted = new LocalStore(store.Root);
+                            restored = persisted.IncomingAttachments(peer.Id, 202).Single();
+                            refused = persisted.PendingRejections().Where(item => item.Packet == 202)
+                                .SelectMany(item => item.FileIds).ToArray();
+                        }
                         Check(restored.Transfers[0].Status == "已保存"
                             && File.ReadAllBytes(restored.Transfers[0].LocalPath).SequenceEqual(bytes),
                             "拒收改写了正式文件或重启后的保存态");
@@ -329,8 +338,6 @@ namespace FeiqLight.Tests
                         Check(restored.State == status && Field<Label>(main.ActiveChat, "fileStatus").Text == status,
                             "聊天状态栏与最终历史不一致");
                         Check(Field<Label>(main, "status").Text == (mixed ? status : "文件已保存：" + file.Name), "主窗口状态栏不正确");
-                        var refused = new LocalStore(store.Root).PendingRejections().Where(item => item.Packet == 202)
-                            .SelectMany(item => item.FileIds).ToArray();
                         Check(refused.SequenceEqual(mixed ? new[] { 1 } : new int[0]), "拒收通知包含已保存项或遗漏剩余项");
                         main.ExitApplication();
                     }
