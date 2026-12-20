@@ -36,11 +36,49 @@ final class SharedFolderSettings {
     void save(Uri uri)throws IOException{
         save(Collections.singletonList(uri),true);
     }
-    void save(List<Uri> folders,boolean enabled)throws IOException {
-        List<Uri> unique=new ArrayList<>(new LinkedHashSet<>(folders));
-        if(unique.size()>20)throw new IOException("最多共享 20 个文件夹");
-        JSONArray values=new JSONArray();for(Uri uri:unique){requireGrant(uri);values.put(uri.toString());}
-        if(!preferences.edit().putString("trees",values.toString()).putString("tree",unique.isEmpty()?"":unique.get(0).toString()).putBoolean("enabled",enabled&&!unique.isEmpty()).commit())throw new IOException("共享目录设置未保存");
+    void save(List<Uri> folders, boolean enabled) throws IOException {
+        save(folders, enabled, null);
     }
-    void stop()throws IOException{if(!preferences.edit().putBoolean("enabled",false).commit())throw new IOException("停止共享设置未保存");}
+
+    interface UpdatePairings {
+        void apply() throws IOException;
+    }
+
+    void save(List<Uri> folders, boolean enabled, UpdatePairings update) throws IOException {
+        List<Uri> unique = new ArrayList<>(new LinkedHashSet<>(folders));
+        if (unique.size() > 20) throw new IOException("最多共享 20 个文件夹");
+        JSONArray values = new JSONArray();
+        for (Uri uri : unique) {
+            requireGrant(uri);
+            values.put(uri.toString());
+        }
+        // 配置更新在服务主线程串行执行。commit 返回失败时，内存中也可能已经写入了新值。
+        Map<String, ?> previous = preferences.getAll();
+        try {
+            boolean saved = preferences.edit().putString("trees", values.toString())
+                    .putString("tree", unique.isEmpty() ? "" : unique.get(0).toString())
+                    .putBoolean("enabled", enabled && !unique.isEmpty()).commit();
+            if (!saved) throw new IOException("共享目录设置未保存，请检查存储空间后重试");
+            if (update != null) update.apply();
+        } catch (IOException failure) {
+            SharedPreferences.Editor rollback = preferences.edit();
+            for (String key : new String[]{"tree", "trees", "enabled"}) {
+                Object value = previous.get(key);
+                if (value == null) rollback.remove(key);
+                else if (value instanceof Boolean) rollback.putBoolean(key, (Boolean) value);
+                else rollback.putString(key, (String) value);
+            }
+            if (!rollback.commit()) {
+                throw new IOException("共享设置写入失败，磁盘状态无法确认，请检查存储空间并重试", failure);
+            }
+            throw failure;
+        }
+    }
+
+    void stop() throws IOException {
+        // 停止请求即使写盘失败，本次运行也必须保持关闭，不能把旧开启意愿恢复到内存。
+        if (!preferences.edit().putBoolean("enabled", false).commit()) {
+            throw new IOException("本次共享已停止，关闭设置未保存，重启后可能恢复共享。请检查存储空间后重试");
+        }
+    }
 }

@@ -425,23 +425,26 @@ final class GuestToolsHost {
             List<Uri> trees = settings.trees();
             trees.remove(tree);
             if (sharedFiles != null && !trees.isEmpty()) {
-                shareFolders(trees, success -> {
-                    if (!success) closeSharing();
-                    done.accept(success);
-                });
+                shareFolders(trees, true, done);
                 return;
             }
             closeSharing();
             settings.save(trees, false);
             done.accept(true);
         } catch (IOException error) {
+            stopSharing();
             service.showError(error.getMessage());
             done.accept(false);
         }
     }
 
     void shareFolders(List<Uri> folders, Consumer<Boolean> done) {
+        shareFolders(folders, false, done);
+    }
+
+    private void shareFolders(List<Uri> folders, boolean removing, Consumer<Boolean> done) {
         if (!service.online()) {
+            if (removing) stopSharing();
             service.showError("请先连接局域网");
             done.accept(false);
             return;
@@ -461,7 +464,7 @@ final class GuestToolsHost {
                 SharedFolderSettings settings = new SharedFolderSettings(service);
                 for (Uri tree : trees) settings.requireGrant(tree);
                 if (active != null) {
-                    active.updateFolders(trees);
+                    SharedFiles.FolderUpdate update = active.prepareFolders(trees);
                     service.main.post(() -> {
                         if (service.stopped
                                 || version != sharingEpoch
@@ -471,10 +474,10 @@ final class GuestToolsHost {
                             return;
                         }
                         try {
-                            settings.save(trees, true);
+                            update.commit(settings);
                             done.accept(true);
                         } catch (IOException error) {
-                            closeSharing();
+                            if (removing) stopSharing();
                             service.showError(error.getMessage());
                             done.accept(false);
                         }
@@ -502,10 +505,12 @@ final class GuestToolsHost {
                 });
             } catch (Exception error) {
                 service.main.post(() -> {
-                    if (!service.stopped && version == sharingEpoch) {
-                        service.showError("共享未开启：" + error.getMessage());
-                        done.accept(false);
+                    if (!service.stopped && version == sharingEpoch && connection == service.connectionEpoch()) {
+                        if (removing) stopSharing();
+                        String reason = active == null ? "共享未开启：" : "共享目录未更新：";
+                        service.showError(reason + error.getMessage());
                     }
+                    done.accept(false);
                 });
             }
         });

@@ -126,28 +126,60 @@ final class SharedFiles implements AutoCloseable {
         deadlines=new Timer("shared-files-deadlines",true);
         if(security!=null)security.observeRevocation(revoked);
     }
-    void updateFolders(List<Uri> folders)throws IOException {
-        int before;synchronized(this){if(closed)throw new IOException("共享已关闭");before=revision;}
-        List<Uri> trees=new ArrayList<>(new LinkedHashSet<>(folders));List<Entry> next=new ArrayList<>();
-        if(trees.isEmpty()||trees.size()>20)throw new IOException("请选择 1–20 个共享文件夹");
-        for(Uri tree:trees) {
-            if(tree==null||!"content".equals(tree.getScheme())||!DocumentsContract.isTreeUri(tree))throw new IOException("请选择系统授权的文件夹");
-            Uri root=DocumentsContract.buildDocumentUriUsingTree(tree,DocumentsContract.getTreeDocumentId(tree));
-            try(Cursor cursor=context.getContentResolver().query(root,new String[]{DocumentsContract.Document.COLUMN_MIME_TYPE,DocumentsContract.Document.COLUMN_DISPLAY_NAME,DocumentsContract.Document.COLUMN_LAST_MODIFIED},null,null)) {
-                if(cursor==null||!cursor.moveToFirst()||!DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(0)))throw new IOException("无法读取所选目录，请重新授权");
-                int modified=cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED);
-                next.add(new Entry(tree,root,cursor.getString(1)==null?"共享文件夹":cursor.getString(1),0,true,modified<0||cursor.isNull(modified)?-1:cursor.getLong(modified)));
+    interface FolderUpdate {
+        void commit(SharedFolderSettings settings) throws IOException;
+    }
+
+    void updateFolders(List<Uri> folders) throws IOException {
+        prepareFolders(folders).commit(null);
+    }
+
+    FolderUpdate prepareFolders(List<Uri> folders) throws IOException {
+        int before;
+        synchronized (this) {
+            if (closed) throw new IOException("共享已关闭");
+            before = revision;
+        }
+        List<Uri> trees = new ArrayList<>(new LinkedHashSet<>(folders));
+        List<Entry> next = new ArrayList<>();
+        if (trees.isEmpty() || trees.size() > 20) throw new IOException("请选择 1–20 个共享文件夹");
+        String[] columns = {DocumentsContract.Document.COLUMN_MIME_TYPE, DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_LAST_MODIFIED};
+        for (Uri tree : trees) {
+            if (tree == null || !"content".equals(tree.getScheme()) || !DocumentsContract.isTreeUri(tree)) {
+                throw new IOException("请选择系统授权的文件夹");
+            }
+            Uri root = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree));
+            try (Cursor cursor = context.getContentResolver().query(root, columns, null, null)) {
+                if (cursor == null || !cursor.moveToFirst()
+                        || !DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(0))) {
+                    throw new IOException("无法读取所选目录，请重新授权");
+                }
+                int modified = cursor.getColumnIndex(DocumentsContract.Document.COLUMN_LAST_MODIFIED);
+                String name = cursor.getString(1);
+                next.add(new Entry(tree, root, name == null ? "共享文件夹" : name, 0, true,
+                        modified < 0 || cursor.isNull(modified) ? -1 : cursor.getLong(modified)));
             }
         }
-        String nextScope="share:"+String.join("\n",trees.stream().map(Uri::toString).sorted().collect(java.util.stream.Collectors.toList()));
-        synchronized(this) {
-            if(closed||before!=revision)throw new IOException("共享目录已变化，请重新操作");
-            if(!scope.isEmpty())pairings.changeShareScope(scope,nextScope);
-            roots.clear();roots.addAll(next);scope=nextScope;revision++;
-            for(String id:new ArrayList<>(entries.keySet()))if(!trees.contains(entries.get(id).tree))forgetEntry(id);
-            cancelArchives(archive->!trees.contains(archive.target.tree));
-            invalidateListings();
-        }
+        String nextScope = "share:" + String.join("\n", trees.stream().map(Uri::toString).sorted()
+                .collect(java.util.stream.Collectors.toList()));
+        // SAF 查询在工作线程完成。仅在调用方复核当前连接后才提交配置、配对和目录快照。
+        return settings -> {
+            synchronized (this) {
+                if (closed || before != revision) throw new IOException("共享目录已变化，请重新操作");
+                if (settings != null) settings.save(trees, true, () -> pairings.changeShareScope(scope, nextScope));
+                else if (!scope.isEmpty()) pairings.changeShareScope(scope, nextScope);
+                roots.clear();
+                roots.addAll(next);
+                scope = nextScope;
+                revision++;
+                for (String id : new ArrayList<>(entries.keySet())) {
+                    if (!trees.contains(entries.get(id).tree)) forgetEntry(id);
+                }
+                cancelArchives(archive -> !trees.contains(archive.target.tree));
+                invalidateListings();
+            }
+        };
     }
     String code(){return SystemClock.elapsedRealtime()<codeUntil?code:"已过期，请停止后重新开启";}
     int port(){return http.port();}

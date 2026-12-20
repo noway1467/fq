@@ -609,7 +609,8 @@ final class GuestSharingUi {
                         ChatService expected = a.service;
                         if (expected != null) {
                             expected.removeSharedFolder(folder, success -> {
-                                if (success && !a.isDestroyed()) {
+                                if (dialog.isShowing() && !a.isFinishing() && !a.isDestroyed()
+                                        && a.service == expected && (success || current != expected.sharedFiles())) {
                                     dialog.dismiss();
                                     sharing();
                                 }

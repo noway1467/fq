@@ -43,15 +43,31 @@ final class ToolsPairings {
         }
         if(!editor.commit())throw new IOException("无法清除配对记录");
     }
-    void changeShareScope(String previous,String next)throws IOException {
-        if(previous.equals(next))return;
-        SharedPreferences.Editor editor=preferences.edit();
-        for(Map.Entry<String,?> entry:preferences.getAll().entrySet())if(entry.getValue() instanceof String){
-            String value=(String)entry.getValue();int end=value.lastIndexOf('|');if(end<0)continue;
-            String scope=value.substring(0,end);
-            if(scope.equals(previous)||scope.startsWith(previous+"|tls="))editor.putString(entry.getKey(),next+scope.substring(previous.length())+value.substring(end));
+    void changeShareScope(String previous, String next) throws IOException {
+        if (previous.equals(next)) return;
+        SharedPreferences.Editor editor = preferences.edit();
+        Map<String, String> originals = new HashMap<>();
+        for (Map.Entry<String, ?> entry : preferences.getAll().entrySet()) {
+            if (!(entry.getValue() instanceof String)) continue;
+            String value = (String) entry.getValue();
+            int end = value.lastIndexOf('|');
+            if (end < 0) continue;
+            String scope = value.substring(0, end);
+            if (scope.equals(previous) || scope.startsWith(previous + "|tls=")) {
+                originals.put(entry.getKey(), value);
+                editor.putString(entry.getKey(), next + value.substring(previous.length()));
+            }
         }
-        if(!editor.commit())throw new IOException("共享配对更新失败");
+        if (originals.isEmpty() || editor.commit()) return;
+        SharedPreferences.Editor rollback = preferences.edit();
+        for (Map.Entry<String, String> entry : originals.entrySet()) {
+            String changed = next + entry.getValue().substring(previous.length());
+            if (changed.equals(preferences.getString(entry.getKey(), null))) {
+                rollback.putString(entry.getKey(), entry.getValue());
+            }
+        }
+        if (!rollback.commit()) throw new IOException("共享配对更新失败，请检查存储空间后重新配对");
+        throw new IOException("共享配对更新失败，已保留原目录");
     }
     void forgetFingerprint(String fingerprint)throws IOException{
         SharedPreferences.Editor editor=preferences.edit();String suffix="|tls="+fingerprint;

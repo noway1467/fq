@@ -270,6 +270,67 @@ public final class SharedFilesTest {
         assertTrue(settings.edit().putString("last_remote_target","http://127.0.0.1:2426/#remote").putBoolean("last_remote_phone",false).commit());
         Intent last=RemoteActivity.lastConnection(context);assertNotNull(last);assertEquals("http://127.0.0.1:2426/#remote",last.getData().toString());
     }
+    @Test @Config(shadows = CollaborationTest.FailingCommitEditor.class)
+    public void failedFolderChangeDoesNotReplaceLegacySelectionOrEnableRestore() throws Exception {
+        SharedPreferences prefs = context.getSharedPreferences("shared_folder", 0);
+        assertTrue(prefs.edit().putString("tree", TREE.toString()).putString("other", "保留").commit());
+        SharedFolderSettings settings = new SharedFolderSettings(context);
+        Uri second = DocumentsContract.buildTreeDocumentUri("feiq.shared.test", "folder");
+        int flags = Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION;
+        settings.acquire(TREE, flags);
+        settings.acquire(second, flags);
+        Map<String, ?> previous = prefs.getAll();
+        try {
+            CollaborationTest.FailingCommitEditor.failures = 1;
+            assertThrows(IOException.class, () -> settings.save(Arrays.asList(TREE, second), true));
+            SharedFolderSettings reopened = new SharedFolderSettings(context);
+            assertFalse("保存失败后重连不能开启共享", reopened.enabled());
+            assertEquals(Collections.singletonList(TREE), reopened.trees());
+            assertEquals(previous, prefs.getAll());
+            try (SharedFiles server = new SharedFiles(context, TREE, 0, true)) {
+                String cookie = login(server);
+                int revision = get(server, "/api/share-status", cookie).json().getInt("revision");
+                SharedFiles.FolderUpdate update = server.prepareFolders(Arrays.asList(TREE, second));
+                CollaborationTest.FailingCommitEditor.failures = 1;
+                assertThrows(IOException.class, () -> update.commit(reopened));
+                assertEquals(previous, prefs.getAll());
+                assertEquals(revision, get(server, "/api/share-status", cookie).json().getInt("revision"));
+                SharedPreferences pairings = context.getSharedPreferences("tools_pairings", 0);
+                Map<String, ?> oldPairings = pairings.getAll();
+                CollaborationTest.FailingCommitEditor.failures = 1;
+                assertThrows(IOException.class, () -> new ToolsPairings(context)
+                        .changeShareScope("share:" + TREE, "share:" + second));
+                assertEquals(oldPairings, pairings.getAll());
+                update.commit(reopened);
+                assertTrue(settings.enabled());
+                assertEquals(Arrays.asList(TREE, second), settings.trees());
+                assertThrows(IOException.class, () -> update.commit(reopened));
+                CollaborationTest.FailingCommitEditor.failures = 1;
+                assertThrows(IOException.class, settings::stop);
+                assertFalse("停止共享写失败时本次运行仍须保持关闭", reopened.enabled());
+                reopened.stop();
+                assertFalse(settings.enabled());
+            }
+            reopened.save(Collections.singletonList(TREE), true);
+            var controller = Robolectric.buildService(ChatService.class).create();
+            try {
+                CollaborationTest.FailingCommitEditor.failures = 1;
+                List<Boolean> results = new ArrayList<>();
+                controller.get().removeSharedFolder(TREE, results::add);
+                assertEquals(Collections.singletonList(false), results);
+                assertFalse("移除失败后重连不能恢复原共享", settings.enabled());
+                assertEquals(Collections.singletonList(TREE), settings.trees());
+                controller.get().removeSharedFolder(TREE, results::add);
+                assertEquals(Arrays.asList(false, true), results);
+                assertTrue(settings.trees().isEmpty());
+            } finally {
+                controller.destroy();
+            }
+        } finally {
+            CollaborationTest.FailingCommitEditor.failures = 0;
+        }
+    }
+
     @Test public void unsupportedTemporaryGrantIsNotSilentlySaved()throws Exception{
         SharedFolderSettings settings=new SharedFolderSettings(context);
         try{settings.acquire(TREE,Intent.FLAG_GRANT_READ_URI_PERMISSION);fail("临时授权被当成可恢复");}catch(IOException expected){}

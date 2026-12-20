@@ -131,7 +131,8 @@ function Get-VerificationPlan([string[]]$Files) {
                 '(core/(LanDiscovery|LanNode|LanReleaseQueue|LanSecureSession)|ReceiveScheduler|ServiceConnectionHost|TransferCoordinator)\.java$')
             AndroidTests = @("${android}TransferMilestoneTest.earlySingleCancelKeepsSiblingInvitationAndHistory",
                 "${android}core.NetworkRecoveryTest.trustedCancellationArrivesBeforeRediscovery"); Interop = $true },
-        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/SharedFiles\.java$'
+        @{ Pattern = ('^android/app/src/main/java/org/feiqlight/android/' +
+                '(SharedFiles|SharedFolderSettings|ToolsPairings|GuestToolsHost)\.java$')
             AndroidTests = @("${android}SharedFilesTest") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/ReceivedStorage\.java$'
             AndroidTests = @("${android}DownloadStorageTest", "${android}FileFeaturesTest.missingSavedFilesDiscardOnlyStaleLocations") },
