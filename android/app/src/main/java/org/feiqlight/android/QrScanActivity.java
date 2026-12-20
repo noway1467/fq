@@ -110,10 +110,14 @@ public final class QrScanActivity extends Activity {
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         controls.addView(status,new LinearLayout.LayoutParams(-1,-2));
         retry = action("开启相机",true);
-        retry.setOnClickListener(v->{
+        retry.setOnClickListener(v -> {
             if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera();
             else if (requestedPermission && !shouldShowRequestPermissionRationale(Manifest.permission.CAMERA)) {
-                startActivity(new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+getPackageName())));
+                Intent details = new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                        Uri.parse("package:" + getPackageName()));
+                if (!SettingsUi.openSystemSettings(this, details)) {
+                    showCameraError("无法打开相机权限设置，请在系统设置中允许飞Q使用相机，也可选择二维码图片或粘贴连接串。");
+                }
             } else requestCamera();
         });
         controls.addView(retry,buttonLayout());

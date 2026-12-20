@@ -50,15 +50,20 @@ final class SettingsUi {
     }
 
     boolean openSystemSettings(String unavailableMessage, Intent... choices) {
+        if (openSystemSettings(a, choices)) return true;
+        a.error(unavailableMessage);
+        return false;
+    }
+
+    static boolean openSystemSettings(android.app.Activity owner, Intent... choices) {
         for (Intent intent : choices) {
             try {
-                a.startActivity(intent);
+                owner.startActivity(intent);
                 return true;
             } catch (ActivityNotFoundException | SecurityException unavailable) {
                 // 厂商详情页可能缺失或限制普通应用；依次尝试公开设置入口。
             }
         }
-        a.error(unavailableMessage);
         return false;
     }
 

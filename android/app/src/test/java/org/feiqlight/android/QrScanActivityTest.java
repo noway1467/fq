@@ -68,6 +68,29 @@ public final class QrScanActivityTest {
             assertNull(field(activity,"camera")); assertNull(field(activity,"reader")); assertNull(field(activity,"cameraThread"));
         } finally { controller.stop().destroy(); }
     }
+    @Test @Config(shadows = Recheck128Test.SettingsActivityShadow.class)
+    public void unavailablePermissionSettingsKeepsImageAndPasteFallbacks() throws Exception {
+        shadowOf(RuntimeEnvironment.getApplication()).denyPermissions(Manifest.permission.CAMERA);
+        android.os.Bundle state = new android.os.Bundle();
+        state.putBoolean("camera_requested", true);
+        try (var controller = Robolectric.buildActivity(QrScanActivity.class).create(state).start().resume()) {
+            QrScanActivity activity = controller.get();
+            Button retry = (Button) field(activity, "retry");
+            assertEquals("打开相机权限设置", retry.getText().toString());
+            Recheck128Test.SettingsActivityShadow.allowedAction = null;
+            Recheck128Test.SettingsActivityShadow.securityFailure = true;
+            retry.performClick();
+            assertTrue(((TextView) field(activity, "status")).getText().toString().contains("无法打开相机权限设置"));
+            Recheck128Test.SettingsActivityShadow.securityFailure = false;
+            retry.performClick();
+            assertFalse(activity.isFinishing());
+            assertTrue(((Button) field(activity, "pick")).isEnabled());
+            assertTrue(((Button) field(activity, "paste")).isEnabled());
+        } finally {
+            Recheck128Test.SettingsActivityShadow.securityFailure = false;
+            Recheck128Test.SettingsActivityShadow.attempted.clear();
+        }
+    }
     @Test public void pastingIsExplicitAndReturnsTextWithoutOpeningUrlOrStartingService()throws Exception {
         ActivityController<QrScanActivity> controller=Robolectric.buildActivity(QrScanActivity.class).create().start().resume();
         QrScanActivity activity=controller.get();
