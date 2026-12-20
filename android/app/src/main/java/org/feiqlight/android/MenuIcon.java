@@ -135,7 +135,7 @@ final class MenuIcon extends android.graphics.drawable.Drawable {
             c.drawLine(12,17,12,21,paint);
             c.drawLine(8,21,16,21,paint);
         }
-        else if(label.contains("刷新")||label.contains("重试")) {
+        else if (label.contains("刷新") || label.contains("重试") || label.equals("重新发送") || label.equals("继续剩余")) {
             c.drawArc(4,4,20,20,40,285,false,paint);
             p.moveTo(15,3);
             p.lineTo(20,4);
@@ -196,7 +196,7 @@ final class MenuIcon extends android.graphics.drawable.Drawable {
             c.drawArc(4,4,20,20,-50,280,false,paint);
             c.drawLine(12,2,12,12,paint);
         }
-        else if(label.equals("取消发送")||label.startsWith("拒绝")) {
+        else if (label.equals("取消") || label.equals("取消发送") || label.equals("取消剩余") || label.startsWith("拒绝")) {
             c.drawLine(5,5,19,19,paint);
             c.drawLine(5,19,19,5,paint);
         }

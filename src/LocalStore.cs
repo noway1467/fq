@@ -411,7 +411,36 @@ namespace FeiqLight
                     }
                     drafts.Add(id, record);
                 }
+                RemoveCommittedPreparationDrafts(peerId, drafts);
                 return drafts;
+            }
+        }
+
+        private void RemoveCommittedPreparationDrafts(string peerId, Dictionary<string, ChatRecord> drafts)
+        {
+            var packets = new HashSet<long>(drafts.Values.Where(row => row.Packet > 0).Select(row => row.Packet));
+            string history = HistoryPath(peerId);
+            if (packets.Count == 0 || !File.Exists(history)) return;
+            var committed = new HashSet<long>();
+            // 首批记录可能已离开历史尾部，或只剩删除标记；两者都证明草稿已经交给正式历史。
+            foreach (string line in File.ReadLines(history, Encoding.UTF8))
+            {
+                try
+                {
+                    ChatRecord row = json.Deserialize<ChatRecord>(line);
+                    if (row != null && row.PeerId == peerId && row.Outgoing && packets.Contains(row.Packet))
+                        committed.Add(row.Packet);
+                }
+                catch (ArgumentException) { }
+                catch (InvalidOperationException) { }
+                if (committed.Count == packets.Count) break;
+            }
+            foreach (string id in drafts.Where(item => committed.Contains(item.Value.Packet)).Select(item => item.Key).ToArray())
+            {
+                drafts.Remove(id);
+                try { SavePreparationDraft(peerId, id, null); }
+                catch (IOException error) { Warning = "已提交的附件草稿副本待清理：" + error.Message; }
+                catch (UnauthorizedAccessException error) { Warning = "已提交的附件草稿副本待清理：" + error.Message; }
             }
         }
 

@@ -86,7 +86,8 @@ final class ChatMessageListUi {
                         ? Collections.emptyList()
                         : a.service.preparing(a.selected);
         for (SendPreparationQueue.Preparation item : preparing) {
-            fingerprint.append('\0').append(item.id).append('\0').append(item.state);
+            fingerprint.append('\0').append(item.id).append('\0').append(item.state).append(item.phase)
+                    .append(item.awaitingContinue).append(item.submitted).append(item.previewRevision);
         }
 
         ChatStore.Conversation conversation = a.conversation(a.selected);
@@ -193,7 +194,7 @@ final class ChatMessageListUi {
             nextRows.put(key, built);
         }
 
-        appendPreparationRows(preparing, children, maxWidth, density);
+        SendPreparationCardsUi.append(a, preparing, children, maxWidth, density, Math.max(0, 24 - previewCount));
         reconcileMessageChildren(children);
         a.chatRows.clear();
         a.chatRows.putAll(nextRows);
@@ -451,22 +452,26 @@ final class ChatMessageListUi {
             ChatStore.Conversation conversation,
             final String cardPeer,
             final int cardGeneration) {
+        return buildPortrait(m.outgoing, conversation, cardPeer, cardGeneration);
+    }
+
+    View buildPortrait(boolean outgoing, ChatStore.Conversation conversation, String cardPeer, int cardGeneration) {
         View portrait = new View(a) {
             @Override protected void onDraw(Canvas canvas) {
                 super.onDraw(canvas);
-                AvatarDrawable image = m.outgoing ? a.outgoingMessageAvatar : a.incomingMessageAvatar;
+                AvatarDrawable image = outgoing ? a.outgoingMessageAvatar : a.incomingMessageAvatar;
                 image.setBounds(0, 0, getWidth(), getHeight());
                 image.draw(canvas);
             }
         };
         portrait.setContentDescription(
-                m.outgoing ? "我的资料" : (conversation == null ? "联系人" : conversation.displayName()) + "的资料");
+                outgoing ? "我的资料" : (conversation == null ? "联系人" : conversation.displayName()) + "的资料");
         portrait.setFocusable(true);
         portrait.setBackground(new RippleDrawable(
                 ColorStateList.valueOf(a.accentSoftColor()), null, a.shape(Color.WHITE, 24)));
         portrait.setOnClickListener(v -> {
             if (!cardPeer.equals(a.selected) || cardGeneration != a.editorGeneration) return;
-            if (m.outgoing) {
+            if (outgoing) {
                 a.settingsUi.settings();
             } else {
                 ChatStore.Conversation contact = a.conversation(cardPeer);
@@ -591,75 +596,6 @@ final class ChatMessageListUi {
             bubble.addView(more);
         }
         return content;
-    }
-
-    private void appendPreparationRows(
-            List<SendPreparationQueue.Preparation> preparing,
-            List<View> children,
-            int maxWidth,
-            float density) {
-        Set<String> preparationKeys = new HashSet<>();
-        for (SendPreparationQueue.Preparation item : preparing) {
-            preparationKeys.add(item.id);
-            LinearLayout preparation = a.preparationRows.get(item.id);
-            if (preparation == null) {
-                preparation = a.row();
-                preparation.setGravity(Gravity.END);
-                preparation.setPadding(a.dp(4), 0, a.dp(4), 0);
-                preparation.setTag("preparation:" + item.id);
-                LinearLayout.LayoutParams spacing = new LinearLayout.LayoutParams(-1, -2);
-                spacing.bottomMargin = a.dp(10);
-                preparation.setLayoutParams(spacing);
-                LinearLayout card = a.column();
-                card.setPadding(a.dp(14), a.dp(12), a.dp(21), a.dp(12));
-                card.setBackground(new BubbleDrawable(a.outgoingColor(), density, true));
-                preparation.addView(card, new LinearLayout.LayoutParams(maxWidth, -2));
-                TextView name = a.text(item.title, 15, a.INK);
-                name.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-                name.setSingleLine();
-                name.setEllipsize(TextUtils.TruncateAt.END);
-                name.setTag("preparation-name");
-                card.addView(name);
-                TextView status = a.text("", 13, a.outgoingMeta());
-                status.setTag("preparation-status");
-                status.setMaxLines(2);
-                status.setEllipsize(TextUtils.TruncateAt.END);
-                LinearLayout.LayoutParams detail = new LinearLayout.LayoutParams(-1, -2);
-                detail.topMargin = a.dp(4);
-                card.addView(status, detail);
-                Button resume = a.button("继续剩余", false);
-                resume.setTag("preparation-resume");
-                LinearLayout.LayoutParams resumeParams = new LinearLayout.LayoutParams(-2, -2);
-                resumeParams.gravity = Gravity.END;
-                card.addView(resume, resumeParams);
-                Button cancel = a.button("取消发送", false);
-                cancel.setTag("preparation-cancel");
-                cancel.setMinWidth(0);
-                cancel.setMinimumWidth(0);
-                cancel.setMinHeight(a.dp(32));
-                cancel.setMinimumHeight(a.dp(32));
-                cancel.setPadding(a.dp(10), a.dp(4), a.dp(10), a.dp(4));
-                LinearLayout.LayoutParams action = new LinearLayout.LayoutParams(-2, -2);
-                action.gravity = Gravity.END;
-                action.topMargin = a.dp(8);
-                card.addView(cancel, action);
-                a.preparationRows.put(item.id, preparation);
-            }
-            LinearLayout card = (LinearLayout) preparation.getChildAt(0);
-            card.getLayoutParams().width = maxWidth;
-            ((TextView) card.findViewWithTag("preparation-name")).setText(item.title);
-            ((TextView) card.findViewWithTag("preparation-status")).setText(item.state);
-            View resume = card.findViewWithTag("preparation-resume");
-            resume.setVisibility(item.awaitingContinue ? View.VISIBLE : View.GONE);
-            resume.setOnClickListener(view -> {
-                if (a.service != null) a.service.preparations.continueRemaining(item);
-            });
-            card.findViewWithTag("preparation-cancel").setOnClickListener(view -> {
-                if (a.service != null) a.service.cancelPreparation(item.id);
-            });
-            children.add(preparation);
-        }
-        a.preparationRows.keySet().retainAll(preparationKeys);
     }
 
     private void reconcileMessageChildren(List<View> children) {

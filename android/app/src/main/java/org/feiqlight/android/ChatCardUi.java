@@ -432,7 +432,7 @@ final class ChatCardUi {
         update.run();
     }
 
-    private static int[] mediaBox(
+    static int[] mediaBox(
             int width, int height, int maxWidth, int maxHeight, int minWidth, int minHeight,
             float density) {
         // 普通照片保留比例；极长、极宽和小图才限制最小边，用居中裁切填满圆角框。

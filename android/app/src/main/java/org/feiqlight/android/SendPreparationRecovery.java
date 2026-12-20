@@ -24,13 +24,13 @@ final class SendPreparationRecovery {
     }
 
     boolean allowed(SendPreparationQueue.Preparation item) {
-        return item.trusted && !item.canceled && item.submitted < item.items
+        return item.phase == SendPreparationQueue.Phase.ACTIVE && item.trusted && !item.canceled && item.submitted < item.items
                 && !service.stopped && !service.disconnecting && service.storage.autoRetry()
                 && item.node != null && service.node == item.node && item.node.isPeerTrusted(item.target);
     }
 
     boolean ready(SendPreparationQueue.Preparation item) {
-        if (item.awaitingContinue) return false;
+        if (item.phase != SendPreparationQueue.Phase.ACTIVE || item.awaitingContinue) return false;
         if (!allowed(item)) return true;
         int epoch = item.node.transportEpoch();
         boolean online = item.node.refreshSendTarget(item.target, epoch);

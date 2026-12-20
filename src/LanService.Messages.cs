@@ -397,10 +397,15 @@ namespace FeiqLight
         {
             return SendContent(peer, text, paths, dataRoot, null, TransportEpoch);
         }
-        internal ChatRecord SendContent(Peer peer, string text, IList<string> paths, string dataRoot, Dictionary<string,string> relatives, int epoch, bool requireTrust = false, CancellationToken cancellation = default(CancellationToken), IProgress<TransferProgress> preparation = null,ChatRecord reply=null)
+        internal ChatRecord SendContent(Peer peer, string text, IList<string> paths, string dataRoot,
+            Dictionary<string,string> relatives, int epoch, bool requireTrust = false,
+            CancellationToken cancellation = default(CancellationToken), IProgress<TransferProgress> preparation = null,
+            ChatRecord reply = null, Action<long> beforeCommit = null)
         {
             cancellation.ThrowIfCancellationRequested();
-            if (!MessageText.AsFile(text)) return SendMessage(peer, text, paths, null, relatives, epoch, requireTrust,cancellation,preparation,reply);
+            if (!MessageText.AsFile(text))
+                return SendMessage(peer, text, paths, null, relatives, epoch, requireTrust, cancellation,
+                    preparation, reply, beforeCommit);
             RequireSecurePeer(peer.DeviceId,peer.Fingerprint);
             if (text.Length > MessageText.InputLimit || text.IndexOf('\0') >= 0) throw new ArgumentException("正文超过 1,048,576 个字符或含有空字符，请直接选择文件发送。");
             if (paths != null && paths.Count >= Protocol.MaxAttachmentsPerMessage) throw new ArgumentException("超长正文需要一个 TXT 附件位置，请最多选择 19 个其他文件。");
@@ -422,7 +427,8 @@ namespace FeiqLight
                 }
                 List<string> files = paths == null ? new List<string>() : new List<string>(paths); files.Add(generated);
                 if (relatives != null) { relatives = new Dictionary<string,string>(relatives, StringComparer.OrdinalIgnoreCase); relatives[generated] = null; }
-                return SendMessage(peer, "长文本已转为 TXT，打开附件查看完整内容。", files, null, relatives, epoch, requireTrust,cancellation,preparation,reply);
+                return SendMessage(peer, "长文本已转为 TXT，打开附件查看完整内容。", files, null, relatives, epoch, requireTrust,
+                    cancellation, preparation, reply, beforeCommit);
             }
             catch { if (created) lock (gate) File.Delete(generated); throw; }
         }
@@ -438,7 +444,7 @@ namespace FeiqLight
         internal List<ChatRecord> SendBatchContent(Peer peer, string text, IEnumerable<string> paths, string root,
             Action<ChatRecord,int,int> sent, int epoch, bool requireTrust = false,
             CancellationToken cancellation = default(CancellationToken), IProgress<TransferProgress> preparation = null,
-            ChatRecord reply = null, List<SendBatch.Item> expanded = null, int submitted = 0)
+            ChatRecord reply = null, List<SendBatch.Item> expanded = null, int submitted = 0, Action<long> beforeCommit = null)
         {
             int limit=Settings.BatchFileLimit;
             RequireSecurePeer(peer.DeviceId,peer.Fingerprint);
@@ -464,7 +470,7 @@ namespace FeiqLight
                 var batch = expanded.GetRange(offset, end - offset);
                 ChatRecord record = SendContent(peer, body, batch.Select(f => f.Path).ToArray(), root,
                     batch.ToDictionary(f => f.Path, f => f.Relative, StringComparer.OrdinalIgnoreCase),
-                    epoch, true, cancellation, preparation, offset == 0 ? reply : null);
+                    epoch, true, cancellation, preparation, offset == 0 ? reply : null, offset == 0 ? beforeCommit : null);
                 records.Add(record);
                 offset = end;
                 sent(record, offset, expanded.Count);
@@ -494,7 +500,10 @@ namespace FeiqLight
             string text = original.Transfers != null && original.Transfers.Length > 0 ? original.DisplayText() : original.ForwardText();
             return SendMessage(peer, text, paths, original,null,epoch,requireTrust,cancellation,preparation);
         }
-        private ChatRecord SendMessage(Peer peer, string text, IList<string> paths, ChatRecord original,Dictionary<string,string> relatives=null,int? expectedEpoch=null,bool requireTrust=false,CancellationToken cancellation = default(CancellationToken),IProgress<TransferProgress> preparation=null,ChatRecord reply=null)
+        private ChatRecord SendMessage(Peer peer, string text, IList<string> paths, ChatRecord original,
+            Dictionary<string,string> relatives = null, int? expectedEpoch = null, bool requireTrust = false,
+            CancellationToken cancellation = default(CancellationToken), IProgress<TransferProgress> preparation = null,
+            ChatRecord reply = null, Action<long> beforeCommit = null)
         {
             int epoch = expectedEpoch ?? TransportEpoch;
             if (String.IsNullOrWhiteSpace(text) && (paths == null || paths.Count == 0)) throw new ArgumentException("请先输入消息或选择文件。");
@@ -623,6 +632,8 @@ namespace FeiqLight
                     foreach(string key in trim)nextOffers.Remove(key);foreach(var item in additions)nextOffers[item.Key]=item.Value;
                 }
                 }
+                // 首批的草稿交接必须先落盘，正式历史提交后即使 UI 未回调也能识别已提交草稿。
+                if (beforeCommit != null) beforeCommit(number);
                 if(nextOffers!=null)SaveOffers(nextOffers);
                 if (original == null && CommitOutgoing != null)
                 {

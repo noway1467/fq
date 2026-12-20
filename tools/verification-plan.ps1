@@ -26,6 +26,10 @@ function Get-VerificationPlan([string[]]$Files) {
                 "${android}SendPreparationRecoveryTest.offlineRefusal*") },
         @{ Pattern = '^tests/SendPreparationRecoveryTests\.Rejections\.cs$'
             WindowsSend = @('拒收通知写失败', '保存后拒收', '附件取消回执', '清理聊天记录后待发拒收') },
+        @{ Pattern = '^tests/SendPreparationRecoveryTests\.DraftCommit\.cs$'
+            WindowsSend = @('草稿提交') },
+        @{ Pattern = '^tests/SendPreparationRecoveryTests\.Preview\.cs$'
+            WindowsSend = @('草稿混合预览') },
         @{ Pattern = '^(src/LanService\.Releases|tests/SendPreparationRecoveryTests\.Rejections)\.cs$'
             WindowsSend = @('拒收确认期间切网') },
         @{ Pattern = '^tests/SmallFileTransferTests\.cs$'; WindowsFileSync = $true },
@@ -105,6 +109,8 @@ function Get-VerificationPlan([string[]]$Files) {
             GuestBrowser = $true; WindowsTransfer = @('guest-text') },
         @{ Pattern = '^src/SettingsDialog(\.Controls)?\.cs$'; WindowsSend = @('自动重试开关') },
         @{ Pattern = '^src/BubbleHistory\.Layout\.cs$'; WindowsRecheck = @('草稿') },
+        @{ Pattern = '^src/BubbleHistory\.Preparations\.cs$'
+            WindowsSend = @('自动拖入和转发草稿', '离线切网自动恢复', '重启后丢弃附件草稿', '草稿混合预览') },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/MenuIcon\.java$'
             AndroidTests = @("${android}SettingsValidationTest.invalidConcurrencySelectsItsOwnPageAndKeepsOtherFieldsClear") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/NavigationMenusUi\.java$'
@@ -115,9 +121,10 @@ function Get-VerificationPlan([string[]]$Files) {
         @{ Pattern = '^assets/tools/remote-input\.js$'; Browser = @('interaction') },
         @{ Pattern = ('^android/app/src/main/java/org/feiqlight/android/' +
                 '(SendPreparation.+|SendDocumentBatch|TextOutbox|AutoRetryCoordinator|TransferCoordinator|ChatService|ChatStore)\.java$')
-            AndroidTests = @("${android}SendPreparationRecoveryTest") },
+            AndroidTests = @("${android}SendPreparationRecoveryTest", "${android}SendPreparationCaptureTest",
+                "${android}SendPreparationDraftsTest") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(MainActivity|MainPagesUi|ChatMessageListUi|ChatPageLoader|ChatInput)\.java$'
-            AndroidTests = @("${android}SendPreparationRecoveryTest.waitingCardRendersAndCancelsInBothThemes",
+            AndroidTests = @("${android}SendPreparationCaptureTest.waitingCardRendersAndCancelsInBothThemes",
                 "${android}KeyboardInputTest") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/RemoteInputService\.java$'
             AndroidTests = @("${android}RemoteInputDeadlineTest", "${android}Recheck128Test.remote*") },
@@ -154,7 +161,7 @@ function Get-VerificationPlan([string[]]$Files) {
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/core/IncomingBatchState\.java$'
             AndroidTests = @("${android}core.IncomingBatchVectorTest", "${android}ReceiveRejectionTest") },
         @{ Pattern = '^android/app/build\.gradle$'; AndroidTests = @("${android}core.IncomingBatchVectorTest") },
-        @{ Pattern = '^android/app/src/androidTest/java/org/feiqlight/android/OfflineChatInstrumentation\.java$'
+        @{ Pattern = '^android/app/src/androidTest/java/org/feiqlight/android/(OfflineChatInstrumentation|SendPreparationDeviceScenario)\.java$'
             DeviceTests = @('offline-chat') },
         @{ Pattern = '^android/app/src/main/(AndroidManifest\.xml|java/org/feiqlight/android/QrScanActivity\.java)$'
             AndroidTests = @("${android}QrScanActivityTest") },

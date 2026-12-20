@@ -89,6 +89,7 @@ namespace FeiqLight
             retryHits.Clear();
             avatarHits.Clear();
             preparationCancelHits.Clear();
+            preparationTips.Clear();
             replyHits.Clear();
             g.SmoothingMode = SmoothingMode.AntiAlias;
             g.TextRenderingHint = TextRenderingHint.AntiAliasGridFit;
@@ -139,66 +140,6 @@ namespace FeiqLight
             avatarHits.Add(Tuple.Create(new Rectangle(left, bubble.Bottom - size, size, size), outgoing));
         }
 
-        private void DrawPreparations(Graphics graphics, int offset)
-        {
-            Rectangle card = firstPreparation;
-            card.Offset(0, offset);
-            foreach (Preparation entry in preparations)
-            {
-                if (card.Top > ClientSize.Height) break;
-                if (card.Bottom > 0)
-                {
-                    if (peerIdentity != null) DrawPortrait(graphics, card, true);
-                    using (GraphicsPath path = BubblePath(card, Dp(Theme.BubbleRadius), Dp(7), true))
-                    using (var fill = new SolidBrush(Theme.Outgoing))
-                    {
-                        graphics.FillPath(fill, path);
-                    }
-                    int size = Dp(38);
-                    var badge = new Rectangle(card.Left + Dp(12), card.Top + (card.Height - size) / 2, size, size);
-                    Theme.DrawFileBadge(graphics, badge, entry.Name);
-                    int left = badge.Right + Dp(10);
-                    int width = Math.Max(1, card.Right - left - Dp(entry.Cancel == null ? 10 : 82));
-                    if (entry.Cancel != null)
-                    {
-                        var area = new Rectangle(card.Right - Dp(78), card.Top, Dp(68), card.Height);
-                        Color color = Theme.OnPrimaryContainer;
-                        if (entry.Submit != null)
-                        {
-                            area.Height = Dp(26);
-                            area.Y = card.Top + card.Height / 2 - area.Height;
-                            var face = Rectangle.Inflate(area, -Dp(3), -Dp(1));
-                            using (var path = Theme.RoundedF(face, Dp(8)))
-                            using (var fill = new SolidBrush(Theme.Blend(Theme.Blue, Theme.Outgoing, .12F)))
-                                graphics.FillPath(fill, path);
-                            DrawPreparationAction(graphics, area, entry.ActionText, color, entry.Submit);
-                            area.Y = area.Bottom;
-                            color = Theme.DangerInk;
-                        }
-                        DrawPreparationAction(graphics, area, entry.CancelText ?? "取消发送", color, entry.Cancel);
-                    }
-                    TextFormatFlags flags = Tight | TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter;
-                    int textTop = card.Top + (card.Height - Font.Height - Theme.Small.Height - Dp(4)) / 2;
-                    TextRenderer.DrawText(
-                        graphics, entry.Title, Font, new Rectangle(left, textTop, width, Font.Height), Theme.Ink, flags);
-                    TextRenderer.DrawText(
-                        graphics,
-                        entry.Status,
-                        Theme.Small,
-                        new Rectangle(left, textTop + Font.Height + Dp(4), width, Theme.Small.Height),
-                        Theme.OutgoingMeta,
-                        flags);
-                }
-                card.Offset(0, card.Height + Dp(8));
-            }
-        }
-
-        private void DrawPreparationAction(Graphics graphics, Rectangle area, string text, Color color, Action action)
-        {
-            TextRenderer.DrawText(graphics, text, Theme.Small, area, color,
-                Tight | TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter);
-            preparationCancelHits.Add(Tuple.Create(area, action));
-        }
 
         private int FirstVisible(int top)
         {
@@ -636,7 +577,8 @@ namespace FeiqLight
 
         // 预览按“铺满裁切”显示并圆角；系统缩略图异步生成，未就绪时显示占位而不阻塞绘制。
         private void DrawPreview(
-            Graphics g, Rectangle preview, string path, FileTransferState progress, Item solo, bool outgoing)
+            Graphics g, Rectangle preview, string path, FileTransferState progress, Item solo, bool outgoing,
+            bool registerHit = true, bool compact = false)
         {
             LoadPreview(path);
             using (GraphicsPath shape = solo == null
@@ -662,28 +604,31 @@ namespace FeiqLight
                 }
                 else
                 {
-                    int icon = Dp(34);
+                    int icon = Dp(compact ? 28 : 34);
                     Theme.Glyph(
                         g,
                         MediaPreview.Video(path) ? "play" : "image",
                         new Rectangle(
                             preview.X + (preview.Width - icon) / 2,
-                            preview.Y + (preview.Height - icon) / 2 - Dp(8),
+                            preview.Y + (preview.Height - icon) / 2 - (compact ? 0 : Dp(8)),
                             icon,
                             icon),
                         Theme.Muted);
-                    TextRenderer.DrawText(
-                        g,
-                        previews.ContainsKey(path) ? "预览不可用" : "正在生成预览",
-                        Theme.Small,
-                        new Rectangle(preview.X, preview.Y + preview.Height / 2 + Dp(16), preview.Width, Dp(18)),
-                        Theme.Muted,
-                        TextFormatFlags.HorizontalCenter | Tight);
+                    if (!compact)
+                    {
+                        TextRenderer.DrawText(
+                            g,
+                            previews.ContainsKey(path) ? "预览不可用" : "正在生成预览",
+                            Theme.Small,
+                            new Rectangle(preview.X, preview.Y + preview.Height / 2 + Dp(16), preview.Width, Dp(18)),
+                            Theme.Muted,
+                            TextFormatFlags.HorizontalCenter | Tight);
+                    }
                 }
                 Color rimColor = Color.FromArgb(Theme.Dark ? 36 : 20, Theme.Dark ? Color.White : Color.Black);
                 using (var rim = new Pen(rimColor, Math.Max(1, DpiScale))) g.DrawPath(rim, shape);
             }
-            int button = Dp(46);
+            int button = Dp(compact ? 34 : 46);
             var center = new Rectangle(
                 preview.X + (preview.Width - button) / 2,
                 preview.Y + (preview.Height - button) / 2,
@@ -706,9 +651,10 @@ namespace FeiqLight
             else if (MediaPreview.Video(path) && previews.ContainsKey(path) && previews[path] != null)
             {
                 using (var shade = new SolidBrush(Color.FromArgb(120, 0, 0, 0))) g.FillEllipse(shade, center);
-                Theme.Glyph(g, "play", Rectangle.Inflate(center, -Dp(13), -Dp(13)), Color.White);
+                int inset = Dp(compact ? 8 : 13);
+                Theme.Glyph(g, "play", Rectangle.Inflate(center, -inset, -inset), Color.White);
             }
-            mediaHits.Add(Tuple.Create(preview, path));
+            if (registerHit) mediaHits.Add(Tuple.Create(preview, path));
         }
 
         private Rectangle JumpBounds()

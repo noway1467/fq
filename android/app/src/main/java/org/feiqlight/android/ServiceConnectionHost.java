@@ -72,7 +72,7 @@ final class ServiceConnectionHost {
         service.autoRetry.onSettingsChanged(service.storage.autoRetry());
         if (!service.storage.autoRetry()) {
             for (SendPreparationQueue.Preparation item : service.preparations.preparing) {
-                if (item.waiting) service.cancelPreparation(item.id);
+                if (item.waiting) service.preparations.stop(item, "自动重试已关闭，草稿已保留");
             }
         }
         service.preparations.recovery.close();

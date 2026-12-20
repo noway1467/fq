@@ -31,12 +31,22 @@ import org.feiqlight.android.core.LanNode;
 /** 在隔离 APK 中走真实输入框、列表、聊天服务和 TLS 套接字。网络代次由夹具控制。 */
 public final class OfflineChatInstrumentation extends Instrumentation {
     private MainActivity activity;
+    private String draftStage;
 
-    @Override public void onCreate(Bundle arguments) { super.onCreate(arguments); start(); }
+    @Override public void onCreate(Bundle arguments) {
+        super.onCreate(arguments);
+        draftStage = arguments == null ? null : arguments.getString("draftStage");
+        start();
+    }
 
     @Override public void onStart() {
         Bundle result = new Bundle();
         try {
+            if (draftStage != null) {
+                result.putString("result", new SendPreparationDeviceScenario(this).run(draftStage));
+                finish(Activity.RESULT_OK, result);
+                return;
+            }
             runScenario();
             result.putString("result", "PASS 离线图文、明暗重绘、切网恢复及 PNG 字节；单附件取消持久化，同批另一项可下载");
             finish(Activity.RESULT_OK, result);

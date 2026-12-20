@@ -415,14 +415,11 @@ namespace FeiqLight
             arrangedBubbleWidth = maxBubble;
             if (preparations.Length > 0)
             {
-                int bubbleWidth = Math.Min(maxBubble, Dp(292));
-                int bubbleHeight = Math.Max(Dp(64), Font.Height + Theme.Small.Height + Dp(22));
-                firstPreparation = new Rectangle(
-                    width - side - tail - avatarGutter - bubbleWidth,
-                    y + Dp(8),
-                    bubbleWidth,
-                    bubbleHeight);
-                y += (bubbleHeight + Dp(8)) * preparations.Length;
+                int right = width - side - tail - avatarGutter;
+                int bubbleWidth = Math.Min(Math.Min(maxBubble, Dp(292)), Math.Max(Dp(84), right - Dp(48)));
+                firstPreparation = new Rectangle(right - bubbleWidth, y + Dp(8), bubbleWidth,
+                    PreparationHeight(preparations[0], bubbleWidth));
+                foreach (Preparation entry in preparations) y += PreparationHeight(entry, bubbleWidth) + Dp(8);
             }
             y += Dp(14);
             // 内容不足一屏时贴底显示，与聊天输入区相邻。

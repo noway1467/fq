@@ -81,6 +81,6 @@ Windows 独立聊天记录窗口由 [MainForm.Menus](../src/MainForm.Menus.cs) �
 
 ## 版本管理与本地资料
 
-离线文本、图片暂存、聊天页重建与切网恢复的验证入口见[开发与验证](开发与验证.md#离线图文设备验证)。Android 的短期 URI 副本归 `SendDocumentBatch` 管理，雷电隔离包入口为 `OfflineChatInstrumentation`。
+离线图文和草稿恢复见[开发与验证](开发与验证.md#离线图文设备验证)。Windows [BubbleHistory.Preparations.cs](../src/BubbleHistory.Preparations.cs) 绘制预览及操作区，`ChatForm.Send` 与 `LocalStore` 负责提交交接和恢复。Android 的 `SendDocumentBatch` 管理临时副本，`SendPreparationDrafts` 保存来源，`SendPreparationCardsUi` 与 `SendPreparationPreview` 绘制操作菜单和预览。雷电隔离包入口为 `OfflineChatInstrumentation`，其中 `SendPreparationDeviceScenario` 分阶段验证进程重启。
 
 现行文档随源码提交；验证记录放 `build/`，过期审查和重复计划按用户要求回收，不再累积历史快照目录。密钥、签名、聊天资料和本机记录不提交。新增公开文档按 `.gitignore` 白名单放行；构建所需的 [素材许可](Twemoji-LICENSE-GRAPHICS.txt) 须保留。

@@ -707,6 +707,8 @@ internal static partial class SendPreparationRecoveryTests
         Console.OutputEncoding = System.Text.Encoding.UTF8;
         if (args.Length >= 4 && args[0] == "--r1-crash-child")
             return RunR1CrashChild(args[1], args[2], args[3]);
+        if (args.Length >= 3 && args[0] == "--draft-commit-crash")
+            return RunPreparationCommitCrashChild(args[1], args[2]);
         output = args[1];
         Directory.CreateDirectory(output);
         int failed = 0, executed = 0;
@@ -734,10 +736,15 @@ internal static partial class SendPreparationRecoveryTests
         SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
         run("接收历史保存失败不确认、解除占用后原号只保存一次", () => IncomingCommit(args[0]));
         run("发送记录失败不投递，恢复后只提交一次", () => OutgoingCommit(args[0]));
+        run("草稿提交写失败保留重发，入站同号不误判", () => PreparationCommitWriteFailure(args[0]));
+        run("草稿提交清理被占用，删除历史后也不复活", () => PreparationCommitLockedCleanup(args[0]));
+        run("草稿提交后立即退出，首批和长文本不恢复整批", () => PreparationCommitCrash(args[0]));
         run("普通文本发送回调保留重新编辑的同文草稿，未编辑时正常清理", () => EditedTextDraft(args[0]));
         run("继续剩余文件保留目录和初始清单", () => ContinueBatch(args[0]));
         run("部分提交后取消剩余保留首批邀请", () => CancelRemainingBatch(args[0]));
         run("重启后丢弃附件草稿遇到占用可重试", () => DiscardRestoredDraft(args[0]));
+        run("自动拖入和转发草稿重启后手动重发且不重复", () => ForwardedDraftRestart(args[0]));
+        run("草稿混合预览限高、窄窗口左侧操作和查看全部", () => PreparationPreviewLayout(args[0]));
         run("附件取消回执等待保存，冷启动重投保留同批文件", () => IncomingCancellationCommit(args[0]));
         run("拒收通知写失败不污染任务，旧确认与撤信不误清新通知", () => RejectionCommitBoundary(args[0]));
         run("拒收确认期间切网不恢复旧地址，新网络可重新认证", () => LateReleaseAck(args[0]));

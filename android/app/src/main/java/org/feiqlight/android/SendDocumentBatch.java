@@ -66,8 +66,24 @@ final class SendDocumentBatch {
                     capturedBytes += length;
                     service.preparations.capturedBytes.addAndGet(length);
                 }
+                Map<Uri, Uri> preview = new HashMap<>();
+                List<String> names = new ArrayList<>();
+                for (Uri uri : uris.subList(0, Math.min(uris.size(), SendPreparationPreview.LIMIT))) {
+                    File file = copies.get(uri);
+                    names.add(file == null ? "" : file.getName());
+                    if (file != null) preview.put(uri, ReceivedFileProvider.uri(service, file, file.getName()));
+                }
+                item.names = names;
+                if (!item.canceled) service.preparations.drafts.write(item, true);
+                service.main.post(() -> {
+                    if (item.canceled || service.stopped) return;
+                    item.previews = preview;
+                    item.previewRevision++;
+                });
             } catch (SecurityException expired) {
-                error = "文件读取授权已失效，请重新选择或粘贴图片";
+                error = "临时授权已失效，请重新选择文件或粘贴图片";
+            } catch (FileNotFoundException missing) {
+                error = "原文件不可用，请重新选择";
             } catch (IOException | RuntimeException failure) {
                 error = "文件暂存失败：" + failure.getMessage();
             } finally {
@@ -79,6 +95,7 @@ final class SendDocumentBatch {
                 if (item.canceled || service.stopped || service.disconnecting || item.node != service.node) {
                     cleanup.run();
                 } else if (result != null) {
+                    item.failure = result;
                     cleanup.run();
                     service.transfers.completeOutcome(notice, item.peer, result);
                     service.showError(result);
@@ -127,7 +144,8 @@ final class SendDocumentBatch {
         long limit = Math.min(budget, available);
         String limitError = budget < available ? "待发临时文件合计超过 1 GiB，请减少所选文件"
                 : "暂存空间不足，请释放空间或减少所选文件";
-        String name = "文件";
+        String segment = uri.getLastPathSegment();
+        String name = segment != null && Protocol.safeName(segment) ? segment : "文件";
         long declared = -1;
         try (SendContentAccess access = new SendContentAccess(service, task)) {
             String[] columns = {OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE};

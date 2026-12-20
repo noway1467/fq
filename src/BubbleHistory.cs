@@ -32,6 +32,8 @@ namespace FeiqLight
         internal sealed class Preparation
         {
             internal string Name, Title, Status, ActionText, CancelText;
+            internal string[] Paths, Details;
+            internal string Body;
             internal Action Submit, Cancel;
         }
         private readonly List<Tuple<Rectangle,Action>> preparationCancelHits = new List<Tuple<Rectangle,Action>>();
@@ -43,11 +45,13 @@ namespace FeiqLight
         internal void SetPreparations(Preparation[] next, bool reveal)
         {
             if (preparations.Length == 0 && next.Length == 0) return;
-            bool resized = preparations.Length != next.Length;
+            bool resized = preparations.Length != next.Length ||
+                !preparations.Select(p => p.Paths).SequenceEqual(next.Select(p => p.Paths));
             bool bottom = reveal || AtBottom(Dp(55));
             var anchor = bottom ? null : TopAnchor();
             preparations = next;
             preparationCancelHits.Clear();
+            preparationTips.Clear();
             string description = next.Length == 0 ? null : next[0].Title + " · " + next[0].Status;
             if (next.Length > 1) description += "；另有 " + (next.Length - 1) + " 批，" + next[next.Length - 1].Title + " · " + next[next.Length - 1].Status;
             AccessibleDescription = description;
@@ -737,6 +741,8 @@ namespace FeiqLight
             if(media!=null)tip=Path.GetFileName(media.Item2)+(tip==null?"":"\n"+tip);
             var fileHit=fileHits.FirstOrDefault(h=>h.Item1.Contains(e.Location));
             if(fileHit!=null&&media!=null){FileTransferState file=fileHit.Item2.Transfers.FirstOrDefault(f=>f.Id==fileHit.Item3);if(file!=null)tip=(tip??file.Name)+"\n"+FileProgressLabel(fileHit.Item2,file)+(FileTransferState.MovingBytes(file.DisplayStatus())&&file.BytesPerSecond>0?" · "+Theme.SizeText(file.Size):"");}
+            var preparationTip = preparationTips.FirstOrDefault(hit => hit.Item1.Contains(e.Location));
+            if (preparationTip != null) tip = preparationTip.Item2;
             if (tip != tipText) { tipText = tip; tips.SetToolTip(this, tip); }
             if(e.Button==MouseButtons.Left&&dragFilePath!=null&&!fileDragStarted&&MovedPastDragThreshold(e.Location)) {
                 DataObject data=FileDragData(dragFilePath);fileDragStarted=true;pressedAction=null;Capture=false;

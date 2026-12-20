@@ -43,7 +43,7 @@ final class ChatStore extends SQLiteOpenHelper {
     }
     private static String displayBase(String name,String note) {return note==null||note.trim().isEmpty()?(name==null?"":name):note;}
     final FileTaskIndex taskIndex = new FileTaskIndex(this);
-    ChatStore(Context context) { super(context,"chat.db",null,15); }
+    ChatStore(Context context) { super(context,"chat.db",null,16); }
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE peers (id TEXT PRIMARY KEY, endpoint TEXT, login TEXT, host TEXT, name TEXT, grp TEXT, preview TEXT DEFAULT '', time INTEGER DEFAULT 0, unread INTEGER DEFAULT 0, utf8 INTEGER DEFAULT 0, note TEXT DEFAULT '', pinned INTEGER DEFAULT 0, hidden INTEGER DEFAULT 0, conversation_number INTEGER NOT NULL DEFAULT 0)");
         db.execSQL("CREATE TABLE messages (id INTEGER PRIMARY KEY, peer TEXT, packet INTEGER, outgoing INTEGER, time INTEGER, text TEXT, state TEXT, files TEXT, local_files TEXT DEFAULT '[]', UNIQUE(peer,packet,outgoing))");
@@ -61,6 +61,7 @@ final class ChatStore extends SQLiteOpenHelper {
         createSendRetry(db);
         RejectionOutbox.create(db);
         RejectionOutbox.createReview(db);
+        SendPreparationDrafts.create(db);
     }
     @Override public void onUpgrade(SQLiteDatabase db,int oldVersion,int newVersion) {
         if(oldVersion<2) db.execSQL("ALTER TABLE peers ADD COLUMN utf8 INTEGER DEFAULT 0");
@@ -82,6 +83,7 @@ final class ChatStore extends SQLiteOpenHelper {
         }
         if (oldVersion < 14 && newVersion >= 14) RejectionOutbox.create(db);
         if (oldVersion < 15 && newVersion >= 15) RejectionOutbox.createReview(db);
+        if (oldVersion < 16 && newVersion >= 16) SendPreparationDrafts.create(db);
     }
     private static void createSendRetry(SQLiteDatabase db) {
         db.execSQL("ALTER TABLE messages ADD COLUMN send_retry INTEGER NOT NULL DEFAULT 0");
@@ -321,6 +323,9 @@ final class ChatStore extends SQLiteOpenHelper {
         try {for(LanNode.Peer peer:peers)peer(peer);db.setTransactionSuccessful();}finally{db.endTransaction();}
     }
     boolean message(LanNode.Peer p,LanNode.Message m,boolean update,boolean visible) {
+        return message(p, m, update, visible, null);
+    }
+    boolean message(LanNode.Peer p, LanNode.Message m, boolean update, boolean visible, Runnable beforeCommit) {
         SQLiteDatabase db=getWritableDatabase(); db.beginTransaction();
         boolean contentChanged=false,committed=false;
         try {
@@ -371,6 +376,7 @@ final class ChatStore extends SQLiteOpenHelper {
                 preview=MessageText.normalizeLineBreaks(preview).replace('\n',' ');
                 db.execSQL("UPDATE peers SET preview=?, time=?, unread=unread+?, hidden=0 WHERE id=?",new Object[]{preview,m.time,(!m.outgoing&&!visible)?1:0,p.id()});
             }
+            if (inserted && beforeCommit != null) beforeCommit.run();
             db.setTransactionSuccessful();committed=true;
             return inserted;
         } finally { db.endTransaction();if(committed&&contentChanged)historyChanged.run(); }

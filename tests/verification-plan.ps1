@@ -30,6 +30,17 @@ Case 'Windows 草稿和队列共用入口去重，不拉起 Android 或浏览器
     Check ($plan.WindowsSend.Count -eq 1 -and $plan.WindowsRecheck -contains '*') '未合并同一套测试'
     Check (!$plan.AndroidTests.Count -and !$plan.Browser.Count -and !$plan.Interop) '单端修改误触发其他层'
 }
+Case 'Windows 草稿提交和准备卡片分别选择定向回归' {
+    $commit = Get-VerificationPlan @('tests/SendPreparationRecoveryTests.DraftCommit.cs')
+    Check (!$commit.Unmapped.Count -and ($commit.WindowsSend -join ',') -eq '草稿提交') '草稿提交回归遗漏或范围扩大'
+    $cards = Get-VerificationPlan @('src/BubbleHistory.Preparations.cs')
+    Check (!$cards.Unmapped.Count -and $cards.WindowsSend.Count -eq 4) '准备卡片回归遗漏或范围扩大'
+    foreach ($filter in @('自动拖入和转发草稿', '离线切网自动恢复', '重启后丢弃附件草稿', '草稿混合预览')) {
+        Check ($cards.WindowsSend -contains $filter) "准备卡片遗漏回归：$filter"
+    }
+    $preview = Get-VerificationPlan @('tests/SendPreparationRecoveryTests.Preview.cs')
+    Check (!$preview.Unmapped.Count -and ($preview.WindowsSend -join ',') -eq '草稿混合预览') '草稿预览回归遗漏或范围扩大'
+}
 Case '拒收持久化及重启补发登记双端定向入口' {
     $windows = Get-VerificationPlan @('src/LocalStore.Rejections.cs', 'src/MainForm.Rejections.cs',
         'src/LanService.Releases.cs', 'tests/SendPreparationRecoveryTests.Rejections.cs')

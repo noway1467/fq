@@ -298,7 +298,8 @@ final class TransferCoordinator {
 
     boolean commitOutgoing(LanNode.Peer peer, LanNode.Message message, long epoch) throws IOException {
         if (!service.currentConnection(epoch)) throw new IOException("连接已断开");
-        if (!service.store.message(peer, message, false, peer.id().equals(service.activePeer)))
+        if (!service.store.message(peer, message, false, peer.id().equals(service.activePeer),
+                () -> service.preparations.drafts.committed(peer, message)))
             throw new IOException("消息编号已使用");
         service.queue(() -> afterMessageStored(peer, message, false, epoch, true));
         return true;
@@ -648,10 +649,23 @@ final class TransferCoordinator {
                 try {
                     ChatService.checkTransfer(task);
                     if (preparation != null) service.preparations.validate(preparation);
-                    job.run(task);
+                    service.preparations.drafts.committing.set(preparation);
+                    try {
+                        job.run(task);
+                    } finally {
+                        service.preparations.drafts.committing.remove();
+                    }
                     service.diagnostics.record(Diagnostics.Event.TaskCompleted);
                 } catch (Exception error) {
+                    if (preparation != null && error instanceof SecurityException) {
+                        error = new IOException("临时授权已失效，请重新选择文件或文件夹", error);
+                    } else if (preparation != null && error instanceof FileNotFoundException) {
+                        error = new IOException("原文件不可用，请重新选择", error);
+                    }
                     deferred = service.preparations.recovery.defer(preparation, error);
+                    if (!deferred && preparation != null && !task.isCancelled() && !preparation.canceled) {
+                        preparation.failure = error.getMessage();
+                    }
                     if (deferred) {
                         result = preparation.state;
                     } else {

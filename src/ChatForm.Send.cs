@@ -22,6 +22,7 @@ namespace FeiqLight
             internal string PreparationStatus;
             internal string DraftId;
             internal string[] Paths;
+            internal string[] FileDetails;
             internal List<SendBatch.Item> Expanded;
             internal bool AwaitingContinue;
             internal string[] OrphanedPaste;
@@ -196,19 +197,12 @@ namespace FeiqLight
             SetPreparationTitle(request);
             // 重发卡片交接原草稿，避免生成第二份副本后旧文件删除失败，重启又出现相同批次。
             if (draft != null && draft.DraftId != null) request.DraftId = draft.DraftId;
-            else if (draft != null || fromEditor && (paths.Length > 0 || longText))
+            else if (retry == null && (paths.Length > 0 || longText))
             {
                 request.DraftId = Guid.NewGuid().ToString("N");
                 try
                 {
-                    store.SavePreparationDraft(peer.Id, request.DraftId, new ChatRecord
-                    {
-                        PeerId = peer.Id, Text = text, LocalFiles = paths,
-                        ReplyPacket = request.Reply == null ? 0 : request.Reply.Packet,
-                        ReplyOutgoing = request.Reply != null && request.Reply.Outgoing,
-                        ReplySender = request.Reply == null ? null : request.Reply.Sender,
-                        ReplyPreview = request.Reply == null ? null : request.Reply.ReplySummary()
-                    });
+                    SavePreparationDraft(request, 0);
                 }
                 catch (Exception error)
                 {
@@ -217,8 +211,10 @@ namespace FeiqLight
                     return false;
                 }
             }
+            if (request.DraftId != null) request.DetachedDraft = true;
             if (draft != null) failedPreparations.Remove(draft);
             sendQueue.Enqueue(request);
+            LoadPreparationDetails(request);
             if (fromEditor && (paths.Length > 0 || longText))
             {
                 request.DetachedDraft = true;
@@ -233,6 +229,17 @@ namespace FeiqLight
             UpdatePreparations(true);
             StartNextSend();
             return true;
+        }
+        private void SavePreparationDraft(QueuedSend request, long packet)
+        {
+            store.SavePreparationDraft(peer.Id, request.DraftId, new ChatRecord
+            {
+                PeerId = peer.Id, Packet = packet, Text = request.Text, LocalFiles = request.Paths,
+                ReplyPacket = request.Reply == null ? 0 : request.Reply.Packet,
+                ReplyOutgoing = request.Reply != null && request.Reply.Outgoing,
+                ReplySender = request.Reply == null ? null : request.Reply.Sender,
+                ReplyPreview = request.Reply == null ? null : request.Reply.ReplySummary()
+            });
         }
         private void UpdatePreparations(bool reveal)
         {
@@ -252,7 +259,8 @@ namespace FeiqLight
                 if ((entry.Waiting || entry == activeSend) && entry.PreparationStatus != null) status = entry.PreparationStatus;
                 var row = new BubbleHistory.Preparation
                 {
-                    Name = entry.BadgeName, Title = entry.Title, Status = status
+                    Name = entry.BadgeName, Title = entry.Title, Status = status,
+                    Paths = entry.Paths, Details = entry.FileDetails, Body = entry.Text
                 };
                 if (entry.AwaitingContinue)
                 {
@@ -270,7 +278,9 @@ namespace FeiqLight
                 rows.Add(new BubbleHistory.Preparation
                 {
                     Name = failed.BadgeName, Title = failed.Title ?? failed.BadgeName,
-                    Status = "未发送 · 草稿已保留", ActionText = "重发此批", CancelText = "丢弃草稿",
+                    Paths = failed.Paths, Details = failed.FileDetails, Body = failed.Text,
+                    Status = failed.PreparationStatus ?? "未发送 · 草稿已保留",
+                    ActionText = "重发此批", CancelText = "丢弃草稿",
                     Submit = () => RetryPreparation(failed), Cancel = () => DiscardPreparation(failed)
                 });
             }
@@ -279,8 +289,49 @@ namespace FeiqLight
 
         private void RetryPreparation(QueuedSend draft)
         {
-            if (!failedPreparations.Contains(draft) || main.ActiveChat != this) return;
+            if (!CanRetryDraft(draft)) return;
+            using (var confirm = new ConfirmDialog("重新发送给“" + peer.DisplayName + "”？",
+                PreparationSummary(draft), "重新发送", false))
+            {
+                if (confirm.ShowDialog(main) != System.Windows.Forms.DialogResult.OK) return;
+            }
+            if (!CanRetryDraft(draft)) return;
             EnqueueSend(draft.Text, draft.Paths, false, null, draft);
+        }
+
+        private bool CanRetryDraft(QueuedSend draft)
+        {
+            return !IsDisposed && !Disposing && main.ActiveChat == this && !showingArchive && failedPreparations.Contains(draft);
+        }
+
+        private static string PreparationSummary(QueuedSend request)
+        {
+            string summary = request.Paths.Length == 0 ? request.BadgeName
+                : "共 " + request.Paths.Length + " 项\n" + String.Join("\n", request.Paths.Take(8));
+            if (request.Paths.Length > 8) summary += "\n另有 " + (request.Paths.Length - 8) + " 项，将处理整批。";
+            if (!String.IsNullOrWhiteSpace(request.Text)) summary += "\n" + Protocol.Prefix(request.Text, 160);
+            return summary;
+        }
+
+        private async void LoadPreparationDetails(QueuedSend request)
+        {
+            if (request.Paths.Length == 0) return;
+            EnsureChatContext();
+            string[] details = await Task.Run(() => request.Paths.Take(BubbleHistory.PreviewLimit).Select(path =>
+            {
+                try
+                {
+                    if (Directory.Exists(path)) return "文件夹";
+                    return Theme.SizeText(new FileInfo(path).Length);
+                }
+                catch (IOException) { return "原文件不可用"; }
+                catch (UnauthorizedAccessException) { return "读取权限不足"; }
+                catch (ArgumentException) { return "文件路径无效"; }
+                catch (NotSupportedException) { return "文件路径无效"; }
+            }).ToArray());
+            if (IsDisposed || Disposing || !(sendQueue.Contains(request) || failedPreparations.Contains(request))) return;
+            request.FileDetails = details;
+            UpdatePreparations(false);
         }
 
         private void DiscardPreparation(QueuedSend request)
@@ -290,10 +341,10 @@ namespace FeiqLight
             if (partial ? !sendQueue.Contains(request) : !failedPreparations.Contains(request)) return;
             string action = partial ? "取消剩余" : "丢弃草稿";
             string detail = partial
-                ? "将停止发送剩余的 " + (request.Total - request.Submitted) + " 个文件。已提交的邀请和原文件保留。"
-                : "将删除这批未发送的草稿及其配文。原文件保留。";
-            using (var confirm = new ConfirmDialog(action + "？", (request.Title ?? request.BadgeName) + "\n" + detail,
-                action, true))
+                ? "将停止发送剩余的 " + (request.Total - request.Submitted) + " 个文件。已提交的邀请和原文件保留。\n\n"
+                    + request.Title
+                : "共 " + Math.Max(1, request.Paths.Length) + " 项";
+            using (var confirm = new ConfirmDialog(action + "？", detail, action, true))
             {
                 if (confirm.ShowDialog(main) != System.Windows.Forms.DialogResult.OK) return;
             }
@@ -358,6 +409,8 @@ namespace FeiqLight
                 return;
             }
             Action<ChatRecord,int,int> published = (record, submitted, total) => main.Invoke((Action)(() => PublishSend(request, record, submitted, total)));
+            Action<long> beforeCommit = request.DraftId == null ? (Action<long>)null
+                : packet => SavePreparationDraft(request, packet);
             var preparation=new UiProgress(main,value=>{
                 if(IsDisposed||request!=activeSend||request.Cancellation.IsCancellationRequested)return;
                 request.PreparationStatus=value.Stage+" "+value.Percent+"%"+(value.BytesPerSecond>0?" · "+Theme.SizeText((long)value.BytesPerSecond)+"/s":"");UpdatePreparations(false);
@@ -369,10 +422,13 @@ namespace FeiqLight
                 if (request.Expanded == null)
                     request.Expanded = SendBatch.Expand(request.Paths, network.Settings.BatchFileLimit, request.Cancellation.Token);
                 network.SendBatchContent(request.Target, request.Text, request.Paths, store.Root, published, request.Epoch,
-                    request.WasTrusted, request.Cancellation.Token, preparation, request.Reply, request.Expanded, request.Submitted);
+                    request.WasTrusted, request.Cancellation.Token, preparation, request.Reply, request.Expanded,
+                    request.Submitted, beforeCommit);
             }
             else
-                published(network.SendContent(request.Target, request.Text, request.Paths, store.Root, null, request.Epoch, request.WasTrusted,request.Cancellation.Token,preparation,request.Reply), request.Paths.Length, request.Paths.Length);
+                published(network.SendContent(request.Target, request.Text, request.Paths, store.Root, null,
+                    request.Epoch, request.WasTrusted, request.Cancellation.Token, preparation, request.Reply, beforeCommit),
+                    request.Paths.Length, request.Paths.Length);
         }
         private void StartNextSend()
         {
@@ -479,7 +535,8 @@ namespace FeiqLight
         {
             if (!request.DetachedDraft) return;
             request.DetachedDraft = false;
-            if (String.IsNullOrEmpty(editor.Text) && attachments.Count == 0 && !editor.IsComposing)
+            request.PreparationStatus = null;
+            if (request.FromEditor && String.IsNullOrEmpty(editor.Text) && attachments.Count == 0 && !editor.IsComposing)
             {
                 if (editorPreparationDraft != null && !RemovePreparationDraft(editorPreparationDraft))
                 {
@@ -518,7 +575,11 @@ namespace FeiqLight
             {
                 ChatRecord saved = item.Value;
                 string[] paths = saved.GetLocalFiles();
-                var request = new QueuedSend { Text = saved.Text, Paths = paths, DraftId = item.Key };
+                var request = new QueuedSend
+                {
+                    Text = saved.Text, Paths = paths, DraftId = item.Key,
+                    PreparationStatus = "未发送 · 重启已中断"
+                };
                 SetPreparationTitle(request);
                 if (saved.ReplyPacket > 0)
                 {
@@ -530,6 +591,7 @@ namespace FeiqLight
                 }
                 request.Cancellation.Dispose();
                 failedPreparations.Add(request);
+                LoadPreparationDetails(request);
             }
             UpdatePreparations(false);
         }

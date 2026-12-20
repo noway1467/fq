@@ -87,6 +87,60 @@ internal static partial class SendPreparationRecoveryTests
         }
     }
 
+    private static void ForwardedDraftRestart(string root)
+    {
+        string directory = Path.Combine(root, "forwarded-draft");
+        using (var f = new Fixture(directory))
+        {
+            var editor = (System.Windows.Forms.TextBoxBase)Field(f.Chat, "editor");
+            editor.Text = "输入框草稿不能被拖入或转发带走";
+            f.Send();
+            f.Local.Settings.AutoSendDroppedFiles = true;
+            var data = new System.Windows.Forms.DataObject(System.Windows.Forms.DataFormats.FileDrop, new[] { f.Source });
+            var drop = new System.Windows.Forms.DragEventArgs(data, 0, 0, 0,
+                System.Windows.Forms.DragDropEffects.Copy, System.Windows.Forms.DragDropEffects.None);
+            typeof(ChatForm).GetMethod("FileDropped", System.Reflection.BindingFlags.NonPublic |
+                System.Reflection.BindingFlags.Instance).Invoke(f.Chat, new object[] { f.Chat, drop });
+            Check(f.Store.LoadPreparationDrafts(f.Target.Id).Count == 2, "转发或自动拖入未持久化");
+            Check(f.Store.History(f.Target.Id, 10).Count == 0, "离线准备误写入正式历史");
+            Check(editor.Text == "输入框草稿不能被拖入或转发带走", "发送清空了新草稿");
+        }
+        using (var f = new Fixture(directory))
+        {
+            var cards = Preparations(f.Chat);
+            Check(cards.Length == 2 && cards.All(card => card.Status == "未发送 · 重启已中断"),
+                "重启未恢复两批可操作草稿");
+            f.Online();
+            Check(!f.Chat.HasPreparingSends && f.Inbox.IsEmpty, "重启后的草稿静默发送");
+            foreach (bool dark in new[] { false, true })
+            {
+                f.Local.Settings.FollowSystemTheme = false;
+                f.Local.Settings.DarkMode = dark;
+                typeof(MainForm).GetMethod("ApplyThemeMode", System.Reflection.BindingFlags.NonPublic |
+                    System.Reflection.BindingFlags.Instance).Invoke(f.Main, new object[] { dark });
+                using (var image = new System.Drawing.Bitmap(f.Chat.Width, f.Chat.Height))
+                {
+                    f.Chat.DrawToBitmap(image, new System.Drawing.Rectangle(System.Drawing.Point.Empty, image.Size));
+                    image.Save(Path.Combine(output, "windows-restarted-drafts-" + dark + ".png"));
+                }
+            }
+            ConfirmCardAction(cards[0].Submit, false);
+            Check(f.Inbox.IsEmpty && Preparations(f.Chat).Length == 2, "取消重发确认后误发或丢失草稿");
+            ConfirmCardAction(cards[0].Submit, true);
+            cards[0].Submit();
+            Pump(() => f.Inbox.Count == 1 && !f.Chat.HasPreparingSends, "草稿未成功重发");
+            Check(f.Store.LoadPreparationDrafts(f.Target.Id).Count == 1, "提交后未清理原草稿或误删另一批");
+            ConfirmCardAction(Preparations(f.Chat).Single().Cancel, true);
+            Check(f.Store.LoadPreparationDrafts(f.Target.Id).Count == 0 && File.Exists(f.Source), "丢弃范围不正确");
+            Check(f.Store.History(f.Target.Id, 10).Count == 1 && f.Inbox.Count == 1, "连续重发产生重复消息");
+        }
+        using (var f = new Fixture(directory))
+        {
+            Check(Preparations(f.Chat).Length == 0, "已提交或丢弃的草稿重启后复活");
+            Check(f.Store.LoadDraft(f.Target.Id) == "输入框草稿不能被拖入或转发带走", "重发影响编辑器草稿");
+        }
+    }
+
     private static void ContinueBatch(string root)
     {
         using (var f = new Fixture(Path.Combine(root, "continue")))

@@ -32,7 +32,8 @@ final class ChatPageLoader {
         a.transferStatus.setText(transferLabel.isEmpty() ? ""
                 : transferLabel + (a.service.busy.get() ? " · 点击取消" : " · 点击关闭"));
         a.transferStatus.setVisibility(
-                transferLabel.isEmpty() || !a.service.preparing(a.selected).isEmpty()
+                transferLabel.isEmpty() || a.service.preparing(a.selected).stream()
+                        .anyMatch(batch -> batch.phase == SendPreparationQueue.Phase.ACTIVE)
                         ? View.GONE : View.VISIBLE);
         if (a.chatLoading) {
             a.chatReloadPending = true;

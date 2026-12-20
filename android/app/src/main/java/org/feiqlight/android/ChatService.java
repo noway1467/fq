@@ -448,6 +448,15 @@ public final class ChatService extends Service {
         io.execute(() -> {
             try {
                 store.recoverPending();
+                List<SendPreparationQueue.Preparation> drafts = preparations.drafts.load();
+                main.post(() -> {
+                    if (stopped) return;
+                    for (SendPreparationQueue.Preparation draft : drafts) {
+                        if (preparations.preparing.stream().noneMatch(item -> item.id.equals(draft.id)))
+                            preparations.preparing.add(draft);
+                    }
+                    changed();
+                });
                 synchronized (canceledIncomingOffers) {
                     for (String key : store.incomingCancellations()) canceledIncomingOffers.put(key, true);
                 }
