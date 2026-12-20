@@ -178,9 +178,11 @@ public final class AutomaticUpdateTest {
             View root = prompt.getWindow().getDecorView();
             assertNotNull(find(root, "打开下载页"));
             assertNotNull(find(root, "更新日志"));
-            TextView notesView = root.findViewWithTag("update-notes");
+            View notesView = root.findViewWithTag("update-notes");
             assertNotNull(notesView);
-            assertEquals("• 修复握手：兼容 Win7 服务端", notesView.getText().toString());
+            assertEquals("• 修复握手：兼容 Win7 服务端", notesView.getContentDescription().toString());
+            assertNotNull(find(root, "修复握手"));
+            assertNotNull(find(root, "兼容 Win7 服务端"));
             prompt.dismiss();
             controller.windowFocusChanged(false).windowFocusChanged(true);
             idle(5001);
@@ -202,7 +204,9 @@ public final class AutomaticUpdateTest {
             View root = dialog.getWindow().getDecorView();
             assertEquals(View.VISIBLE, root.findViewWithTag("update-notes-card").getVisibility());
             assertEquals("• 测试日志：展示新版更新说明",
-                    ((TextView) root.findViewWithTag("update-notes")).getText().toString());
+                    root.findViewWithTag("update-notes").getContentDescription().toString());
+            assertNotNull(find(root, "测试日志"));
+            assertNotNull(find(root, "展示新版更新说明"));
             assertEquals(View.VISIBLE, find(root, "打开下载页").getVisibility());
             dialog.dismiss();
         }
@@ -218,6 +222,54 @@ public final class AutomaticUpdateTest {
             View root = dialog.getWindow().getDecorView();
             assertEquals(View.GONE, root.findViewWithTag("update-notes-card").getVisibility());
             dialog.dismiss();
+        }
+    }
+
+    @Test
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    @Config(qualifiers = "zh-rCN-w393dp-h852dp-xhdpi")
+    public void rendersUpdateDialogPreviewsInLightAndDark() throws Exception {
+        String previewDir = System.getProperty("feiq.previewDir");
+        String sampleNotes = "- **Windows 7 双向加密连接兼容**：修复连接 Windows 7 等发送受信任 CA 列表的环境时，双端客户端未出示本机证书导致文件传输、剪贴板同步、扫码配对及共享/远控握手失败的问题（#1）。建议双端同步升级至本版本。\n"
+                + "- **Android 失效地址发送重试**：向已失效的局域网地址发送消息时，路由拒绝计入 4 轮尝试上限，达到上限后释放待发队列，避免持续等待确认并阻塞后续文字发送。\n"
+                + "- **切网在线状态与地址保护**：双端切换网络后，旧连接的发现、同步、消息和文件回执不再将联系人重新标为在线或写回旧地址，已确认的送达与拒收结果继续保留。";
+        UpdateChecker release = release("9.0.0", sampleNotes);
+        for (boolean dark : new boolean[]{false, true}) {
+            settings.edit().putBoolean("follow_system_theme", false).putBoolean("dark_mode", dark).commit();
+            try (ActivityController<MainActivity> controller = activity(
+                    new UpdateChecks(state, () -> release, now::get))) {
+                MainActivity a = controller.get();
+                assertEquals(dark, a.isDarkTheme());
+                Dialog dialog = a.updateUi.showNewVersionDialog(release);
+                try {
+                    View content = dialog.findViewById(android.R.id.content);
+                    assertNotNull(content);
+                    int width = a.dp(393);
+                    content.measure(
+                            View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                            View.MeasureSpec.makeMeasureSpec(a.dp(800), View.MeasureSpec.AT_MOST));
+                    int height = Math.max(1, content.getMeasuredHeight());
+                    content.layout(0, 0, width, height);
+                    assertNotNull(find(content, "更新日志"));
+                    assertNotNull(find(content, "Windows 7 双向加密连接兼容"));
+                    if (previewDir != null && !previewDir.isEmpty()) {
+                        java.io.File dir = new java.io.File(previewDir);
+                        assertTrue(dir.isDirectory() || dir.mkdirs());
+                        android.graphics.Bitmap bmp = android.graphics.Bitmap.createBitmap(
+                                width, height, android.graphics.Bitmap.Config.ARGB_8888);
+                        bmp.eraseColor(dark ? 0xff0d141c : 0xffcfd6de);
+                        content.draw(new android.graphics.Canvas(bmp));
+                        try (java.io.OutputStream out = new java.io.FileOutputStream(
+                                new java.io.File(dir, "android-update-" + (dark ? "dark" : "light") + ".png"))) {
+                            assertTrue(bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out));
+                        } finally {
+                            bmp.recycle();
+                        }
+                    }
+                } finally {
+                    dialog.dismiss();
+                }
+            }
         }
     }
 

@@ -26,13 +26,34 @@ namespace FeiqLight
             return notes.Length == 0 ? summary : summary + "\n\n更新日志\n" + notes;
         }
 
+        internal static UpdateDialog CreateNewVersionDialog(UpdateChecker result)
+        {
+            string notes = result == null ? "" : UpdateChecker.NormalizeNotes(result.Notes);
+            return new UpdateDialog(
+                "发现新版 " + result.Version,
+                "当前版本 " + CurrentVersion,
+                notes,
+                "打开下载页",
+                true);
+        }
+
+        internal static UpdateDialog CreateLatestDialog(UpdateChecker result)
+        {
+            bool sameVersion = result != null && result.Version == CurrentVersion;
+            string notes = sameVersion ? UpdateChecker.NormalizeNotes(result.Notes) : "";
+            return new UpdateDialog(
+                "检查更新",
+                "当前已是最新版本 " + CurrentVersion,
+                notes,
+                "确定",
+                false);
+        }
+
         internal static void ShowNewVersion(Form owner, UpdateChecker result)
         {
-            string body = FormatDetails("当前版本 " + CurrentVersion, result, true);
-            using (var confirm = new ConfirmDialog(
-                "发现新版 " + result.Version, body, "打开下载页", false))
+            using (UpdateDialog dialog = CreateNewVersionDialog(result))
             {
-                if (confirm.ShowDialog(owner) == DialogResult.OK)
+                if (dialog.ShowDialog(owner) == DialogResult.OK)
                     MessageLinks.Open(owner, result.Page);
             }
         }
@@ -52,9 +73,7 @@ namespace FeiqLight
                 if (result.Version > CurrentVersion) ShowNewVersion(owner, result);
                 else
                 {
-                    string body = FormatDetails(
-                        "当前已是最新版本 " + CurrentVersion, result, result.Version == CurrentVersion);
-                    using (var notice = new NoticeDialog("检查更新", body))
+                    using (UpdateDialog notice = CreateLatestDialog(result))
                         notice.ShowDialog(owner);
                 }
             }
@@ -74,4 +93,5 @@ namespace FeiqLight
             }
         }
     }
+
 }

@@ -1,4 +1,4 @@
-﻿param(
+param(
     [string]$TemporaryDirectory = '',
     [string]$OutputDirectory = '',
     [string]$TestFilter = ''
@@ -42,6 +42,7 @@ $argsList = @(
 ) + $resources + $sources + @(
     (Join-Path $PSScriptRoot 'LoopbackPorts.cs'),
     (Join-Path $PSScriptRoot 'PerformanceExperienceTests.CleanupUi.cs'),
+    (Join-Path $PSScriptRoot 'PerformanceExperienceTests.Update.cs'),
     (Join-Path $PSScriptRoot 'PerformanceExperienceTests.cs')
 )
 

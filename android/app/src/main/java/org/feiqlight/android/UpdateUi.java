@@ -3,14 +3,13 @@ package org.feiqlight.android;
 import android.app.Dialog;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
-import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
-import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
+import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -92,32 +91,23 @@ final class UpdateUi {
         }));
     }
 
-    private Dialog showNewVersionDialog(UpdateChecker fresh) {
+    Dialog showNewVersionDialog(UpdateChecker fresh) {
         if (fresh.notes.isEmpty()) {
             return a.fileActionsUi.confirm("发现新版 " + fresh.version, "当前版本 " + BuildConfig.VERSION_NAME,
                     "打开下载页", () -> open(fresh));
         }
         LinearLayout panel = a.column();
-        TextView summary = a.text("当前版本 " + BuildConfig.VERSION_NAME, 15,
-                MainActivity.blendColor(a.INK, a.MUTED, .82f));
-        summary.setPadding(a.dp(2), a.dp(2), a.dp(2), 0);
+        TextView summary = a.text("当前版本 " + BuildConfig.VERSION_NAME, 14, a.MUTED);
+        summary.setPadding(a.dp(2), 0, a.dp(2), 0);
         panel.addView(summary);
-        TextView[] notesView = new TextView[1];
-        LinearLayout notesCard = createNotesCard(notesView);
-        notesView[0].setText(fresh.notes);
-        panel.addView(notesCard, a.settingsUi.settingSpacing(10, 0));
-        LinearLayout actions = a.row();
+        LinearLayout[] notesList = new LinearLayout[1];
+        LinearLayout notesCard = createNotesCard(notesList);
+        populateNotes(notesList[0], fresh.notes);
+        panel.addView(notesCard, a.settingsUi.settingSpacing(12, 0));
         Button cancel = a.button("取消", false);
-        GradientDrawable cancelBg = a.shape(a.PALE, MainActivity.CONTROL_RADIUS);
-        cancelBg.setStroke(a.dp(1), a.LINE);
-        cancel.setBackground(new RippleDrawable(ColorStateList.valueOf(a.accentSoftColor()), cancelBg, null));
         Button done = a.button("打开下载页", true);
         done.setTag("sheet-primary");
-        LinearLayout.LayoutParams left = a.weight();
-        left.rightMargin = a.dp(10);
-        actions.addView(cancel, left);
-        actions.addView(done, a.weight());
-        panel.addView(actions, a.settingsUi.settingSpacing(14, 0));
+        panel.addView(a.settingsUi.settingActions(cancel, done), a.settingsUi.settingSpacing(16, 0));
         Dialog dialog = a.sheet("发现新版 " + fresh.version, panel, null, null);
         cancel.setOnClickListener(v -> dialog.dismiss());
         done.setOnClickListener(v -> {
@@ -127,15 +117,17 @@ final class UpdateUi {
         return dialog;
     }
 
-    private LinearLayout createNotesCard(TextView[] bodyOut) {
+    private LinearLayout createNotesCard(LinearLayout[] listOut) {
         LinearLayout card = a.column();
         card.setTag("update-notes-card");
-        card.setBackground(a.shape(a.PALE, MainActivity.CONTROL_RADIUS));
-        card.setPadding(a.dp(12), a.dp(10), a.dp(12), a.dp(10));
-        TextView heading = a.text("更新日志", 13, a.MUTED);
+        GradientDrawable cardBg = a.shape(a.PALE, 14);
+        cardBg.setStroke(a.dp(1), a.LINE);
+        card.setBackground(cardBg);
+        card.setPadding(a.dp(14), a.dp(12), a.dp(10), a.dp(12));
+        TextView heading = a.text("更新日志", 12, a.MUTED);
         heading.setTypeface(null, Typeface.BOLD);
         card.addView(heading);
-        int maxHeight = a.dp(240);
+        int maxHeight = a.dp(360);
         ScrollView scroll = new ScrollView(a) {
             @Override protected void onMeasure(int width, int height) {
                 int cap = maxHeight;
@@ -158,17 +150,86 @@ final class UpdateUi {
                 return super.dispatchTouchEvent(event);
             }
         };
+        scroll.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        scroll.setScrollbarFadingEnabled(true);
         a.themeScrollbar(scroll);
-        TextView notesView = a.text("", 14, MainActivity.blendColor(a.INK, a.MUTED, .86f));
-        notesView.setLineSpacing(a.dp(4), 1f);
-        notesView.setTag("update-notes");
-        scroll.addView(notesView, new ViewGroup.LayoutParams(
+        LinearLayout list = a.column();
+        list.setTag("update-notes");
+        list.setPadding(0, a.dp(2), a.dp(8), a.dp(2));
+        scroll.addView(list, new ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         LinearLayout.LayoutParams scrollParams = new LinearLayout.LayoutParams(-1, -2);
-        scrollParams.topMargin = a.dp(6);
+        scrollParams.topMargin = a.dp(8);
         card.addView(scroll, scrollParams);
-        bodyOut[0] = notesView;
+        listOut[0] = list;
         return card;
+    }
+
+    private void populateNotes(LinearLayout list, String notes) {
+        list.removeAllViews();
+        list.setContentDescription(notes);
+        String[] lines = notes.split("\n");
+        java.util.List<String> nonEmpty = new java.util.ArrayList<>(lines.length);
+        for (String line : lines) {
+            String trimmed = line.trim();
+            if (!trimmed.isEmpty()) nonEmpty.add(trimmed);
+        }
+        int bodyColor = MainActivity.blendColor(a.INK, a.MUTED, .82f);
+        int dotColor = MainActivity.blendColor(a.BLUE, a.INK, .86f);
+        for (int i = 0; i < nonEmpty.size(); i++) {
+            String line = nonEmpty.get(i);
+            View itemView;
+            if (line.startsWith("• ")) {
+                String content = line.substring(2).trim();
+                int colon = findTitleSeparator(content);
+                LinearLayout row = new LinearLayout(a);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(Gravity.TOP);
+                View dot = new View(a);
+                dot.setBackground(a.shape(dotColor, 99));
+                LinearLayout.LayoutParams dotParams = new LinearLayout.LayoutParams(a.dp(6), a.dp(6));
+                dotParams.topMargin = a.dp(7);
+                dotParams.rightMargin = a.dp(10);
+                row.addView(dot, dotParams);
+                LinearLayout textColumn = a.column();
+                if (colon > 0) {
+                    TextView itemTitle = a.text(content.substring(0, colon).trim(), 14, a.INK);
+                    itemTitle.setTypeface(null, Typeface.BOLD);
+                    textColumn.addView(itemTitle);
+                    String detail = content.substring(colon + 1).trim();
+                    if (!detail.isEmpty()) {
+                        TextView itemBody = a.text(detail, 13.5f, bodyColor);
+                        itemBody.setLineSpacing(a.dp(4), 1f);
+                        textColumn.addView(itemBody, a.settingsUi.settingSpacing(3, 0));
+                    }
+                } else {
+                    TextView itemBody = a.text(content, 14, bodyColor);
+                    itemBody.setLineSpacing(a.dp(4), 1f);
+                    textColumn.addView(itemBody);
+                }
+                row.addView(textColumn, a.weight());
+                itemView = row;
+            } else {
+                boolean headingStyle = line.length() <= 24;
+                TextView paragraph = a.text(line, 14, headingStyle ? a.INK : bodyColor);
+                if (headingStyle) paragraph.setTypeface(null, Typeface.BOLD);
+                else paragraph.setLineSpacing(a.dp(4), 1f);
+                itemView = paragraph;
+            }
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+            if (i + 1 < nonEmpty.size()) params.bottomMargin = a.dp(11);
+            list.addView(itemView, params);
+        }
+    }
+
+    private static int findTitleSeparator(String text) {
+        int limit = Math.min(text.length() - 1, 28);
+        for (int index = 1; index < limit; index++) {
+            char ch = text.charAt(index);
+            if (ch == '：') return index;
+            if (ch == ':' && index + 1 < text.length() && text.charAt(index + 1) == ' ') return index;
+        }
+        return -1;
     }
 
     void checkManually() {
@@ -177,13 +238,17 @@ final class UpdateUi {
         LinearLayout content = a.column();
         TextView state = a.text("正在检查更新…", 15, a.INK);
         content.addView(state);
-        TextView[] notesView = new TextView[1];
-        LinearLayout notesCard = createNotesCard(notesView);
+        TextView subtitle = a.text("", 13.5f, a.MUTED);
+        subtitle.setVisibility(View.GONE);
+        content.addView(subtitle, a.settingsUi.settingSpacing(4, 0));
+        LinearLayout[] notesList = new LinearLayout[1];
+        LinearLayout notesCard = createNotesCard(notesList);
         notesCard.setVisibility(View.GONE);
-        content.addView(notesCard, a.settingsUi.settingSpacing(10, 0));
-        Button download = a.button("打开下载页", false);
+        content.addView(notesCard, a.settingsUi.settingSpacing(12, 0));
+        Button download = a.button("打开下载页", true);
+        download.setTag("sheet-primary");
         download.setVisibility(View.GONE);
-        content.addView(download, a.settingsUi.settingSpacing(12, 0));
+        content.addView(download, a.settingsUi.settingSpacing(16, 0));
         Dialog dialog = a.sheet("检查更新", content, null, null);
         a.updateDialog = dialog;
         UpdateChecks source = checks();
@@ -197,9 +262,12 @@ final class UpdateUi {
                 source.notified(result);
                 int compared = UpdateChecker.compare(result.version, BuildConfig.VERSION_NAME);
                 if (compared > 0) {
-                    state.setText("发现新版 " + result.version + "\n当前版本 " + BuildConfig.VERSION_NAME);
+                    state.setText("发现新版 " + result.version);
+                    state.setTypeface(null, Typeface.BOLD);
+                    subtitle.setText("当前版本 " + BuildConfig.VERSION_NAME);
+                    subtitle.setVisibility(View.VISIBLE);
                     if (!result.notes.isEmpty()) {
-                        notesView[0].setText(result.notes);
+                        populateNotes(notesList[0], result.notes);
                         notesCard.setVisibility(View.VISIBLE);
                     }
                     download.setOnClickListener(v -> open(result));
@@ -207,7 +275,7 @@ final class UpdateUi {
                 } else {
                     state.setText("当前已是最新版本 " + BuildConfig.VERSION_NAME);
                     if (compared == 0 && !result.notes.isEmpty()) {
-                        notesView[0].setText(result.notes);
+                        populateNotes(notesList[0], result.notes);
                         notesCard.setVisibility(View.VISIBLE);
                     }
                 }
