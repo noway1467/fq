@@ -305,6 +305,27 @@ public final class GuestLifetimeTest {
                 settle(service);node.start();set(service,"node",node);MainActivity activity=ac.get();invoke(activity,"showGuest");Dialog dialog=ShadowDialog.getLatestDialog();
                 EditText input=input(dialog);assertEquals("60",input.getText().toString());
                 Button unitBtn=unitButton(dialog);assertEquals("分钟",unitBtn.getText().toString());
+                input.setText("37");
+                button(dialog, "选择文件").performClick();
+                activity.onActivityResult(27, MainActivity.RESULT_CANCELED, null);
+                assertTrue("取消选择应回到原面板", dialog.isShowing());
+                assertEquals("37", input(dialog).getText().toString());
+                android.net.Uri tree = android.provider.DocumentsContract
+                        .buildTreeDocumentUri("feiq.documents", "root");
+                FileFeaturesTest.provider(context);
+                button(dialog, "添加文件夹").performClick();
+                activity.onActivityResult(28, MainActivity.RESULT_OK, new Intent().setData(tree));
+                assertSame(dialog, ShadowDialog.getLatestDialog());
+                assertEquals(Collections.singletonList(tree), service.guestHost.guestFiles());
+                assertEquals("37", input(dialog).getText().toString());
+                assertEquals("选择文件夹不能提前保存有效期", 60, GuestTransfer.lifetimeMinutes(context));
+                button(dialog, "重新选择").performClick();
+                activity.onActivityResult(27, MainActivity.RESULT_OK, new Intent().setData(android.net.Uri.EMPTY));
+                assertEquals(Collections.singletonList(tree), service.guestHost.guestFiles());
+                button(dialog, "清空").performClick();
+                assertTrue(service.guestHost.guestFiles().isEmpty());
+                assertSame(dialog, ShadowDialog.getLatestDialog());
+                assertEquals("37", input(dialog).getText().toString());
                 input.setText("0");
                 button(dialog, "保存").performClick();
                 assertNotNull(input.getError());
@@ -322,7 +343,10 @@ public final class GuestLifetimeTest {
                 assertEquals(120, GuestTransfer.lifetimeMinutes(context));
                 screenshot(dialog,"android-guest-settings-"+(dark?"dark":"light"));
                 Button folderButton=button(dialog,"添加文件夹");assertTrue(folderButton.getWidth()>0);assertTrue(folderButton.getRight()<=((View)folderButton.getParent()).getWidth());
+                button(dialog, "添加文件夹").performClick();
                 dialog.dismiss();
+                activity.onActivityResult(28, MainActivity.RESULT_OK, new Intent().setData(tree));
+                assertTrue("关闭面板后不能接管迟到的文件夹", service.guestHost.guestFiles().isEmpty());
                 invoke(activity,"settings");Dialog settings=ShadowDialog.getLatestDialog();button(settings,"保存").performClick();settle(service);assertEquals(120,GuestTransfer.lifetimeMinutes(context));assertTrue(GuestTransfer.allowUpload(context));assertTrue(GuestTransfer.allowText(context));if(settings.isShowing())settings.dismiss();
                 invoke(activity,"showGuest");dialog=ShadowDialog.getLatestDialog();assertEquals("120",input(dialog).getText().toString());
                 Switch reopenedText = (Switch) views(dialog.getWindow().getDecorView()).stream()

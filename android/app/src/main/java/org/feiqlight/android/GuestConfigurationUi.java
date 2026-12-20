@@ -8,6 +8,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
+import android.provider.DocumentsContract;
 import android.text.InputType;
 import android.view.Gravity;
 import android.widget.Button;
@@ -17,22 +18,65 @@ import android.widget.PopupMenu;
 import android.widget.Switch;
 import android.widget.TextView;
 import java.io.IOException;
-import java.util.ArrayList;
 import java.util.List;
 
 /** 临时传输的选择、配置持久化、有效期与启动反馈，异步结果只更新当前窗口。 */
 final class GuestConfigurationUi {
     private final MainActivity a;
+    private final ChatService source;
+    private Dialog dialog;
+    private LinearLayout card;
+    private LinearLayout pickRow;
+    private List<Uri> selection;
+    private int pickerRequest;
 
-    GuestConfigurationUi(MainActivity activity) {
+    GuestConfigurationUi(MainActivity activity, ChatService source) {
         a = activity;
+        this.source = source;
     }
 
-    void show(ChatService source, LinearLayout box, LinearLayout card) {
-        GuestSessions sessions = source.guestHost.sessions;
-        Button pendingBtn = GuestListUi.addPendingButton(a, box);
+    void dismiss() {
+        dialog.dismiss();
+    }
 
-        List<Uri> selectedFiles = new ArrayList<>(a.guestFiles);
+    private void pick(Intent intent, int request) {
+        if (pickerRequest != 0 || !dialog.isShowing()) return;
+        pickerRequest = request;
+        if (!DocumentPicker.open(a, intent, request, a::error)) pickerRequest = 0;
+    }
+
+    void pickerResult(int request, int result, Intent data) {
+        if (request != pickerRequest) return;
+        pickerRequest = 0;
+        if (result != MainActivity.RESULT_OK || !dialog.isShowing() || a.isFinishing() || a.isDestroyed()) return;
+        if (source != a.service || !source.online()) {
+            a.error("连接已变化，请重新选择文件");
+            return;
+        }
+        try {
+            if (data == null) throw new IOException("未取得有效内容，请重新选择");
+            List<Uri> chosen;
+            if (request == 28) {
+                Uri tree = data.getData();
+                if (tree == null || !DocumentsContract.isTreeUri(tree)) throw new IOException("请选择系统授权的文件夹");
+                chosen = source.guestHost.guestFiles();
+                if (!chosen.contains(tree)) chosen.add(tree);
+            } else {
+                chosen = MainActivity.selectedFiles(data);
+            }
+            source.guestHost.selectGuestFiles(chosen);
+        } catch (IOException | RuntimeException e) {
+            a.error((request == 28 ? "文件夹授权失败：" : "文件授权失败：") + e.getMessage());
+            return;
+        }
+        refreshFiles();
+    }
+
+    private void refreshFiles() {
+        // 选择器只替换文件区域，保留当前有效期、单位、焦点和输入错误。
+        card.removeAllViews();
+        List<Uri> selectedFiles = source.guestHost.guestFiles();
+        selection = selectedFiles;
         TextView listPreview = a.text("正在读取文件名…", 12, a.MUTED);
         if (!selectedFiles.isEmpty()) {
             TextView fileSummary = a.text("已选 " + selectedFiles.size() + " 项", 14, a.INK);
@@ -44,8 +88,8 @@ final class GuestConfigurationUi {
             card.addView(listPreview);
         }
 
-        LinearLayout pickRow = a.row();
-        Button pickBtn = a.button(a.guestFiles.isEmpty() ? "选择文件" : "重新选择", false);
+        pickRow = a.row();
+        Button pickBtn = a.button(selectedFiles.isEmpty() ? "选择文件" : "重新选择", false);
         pickBtn.setTextSize(13.5f);
         pickBtn.setTextColor(a.BLUE);
         pickBtn.setMinimumWidth(0);
@@ -71,12 +115,11 @@ final class GuestConfigurationUi {
         folderBg.setStroke(a.dp(1), a.LINE);
         folderBtn.setBackground(new RippleDrawable(ColorStateList.valueOf(a.accentSoftColor()), folderBg, null));
         LinearLayout.LayoutParams folderParams = a.weight();
-        if (!a.guestFiles.isEmpty()) folderParams.rightMargin = a.dp(8);
+        if (!selectedFiles.isEmpty()) folderParams.rightMargin = a.dp(8);
         pickRow.addView(folderBtn, folderParams);
 
-        Button clearBtn = null;
-        if (!a.guestFiles.isEmpty()) {
-            clearBtn = a.button("清空", false);
+        if (!selectedFiles.isEmpty()) {
+            Button clearBtn = a.button("清空", false);
             clearBtn.setTextSize(13.5f);
             clearBtn.setTextColor(0xffd24e54);
             clearBtn.setMinimumWidth(0);
@@ -88,8 +131,37 @@ final class GuestConfigurationUi {
             clearBg.setStroke(a.dp(1), a.LINE);
             clearBtn.setBackground(new RippleDrawable(ColorStateList.valueOf(a.accentSoftColor()), clearBg, null));
             pickRow.addView(clearBtn, new LinearLayout.LayoutParams(-2, -2));
+            clearBtn.setOnClickListener(v -> {
+                source.guestHost.clearGuestFiles();
+                refreshFiles();
+            });
         }
         card.addView(pickRow);
+        pickBtn.setOnClickListener(v -> pick(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
+                .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION), 27));
+        folderBtn.setOnClickListener(v -> pick(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+                        | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION), 28));
+        if (!selectedFiles.isEmpty()) {
+            a.readFile(() -> {
+                StringBuilder preview = new StringBuilder();
+                int show = Math.min(3, selectedFiles.size());
+                for (int index = 0; index < show; index++) {
+                    if (index > 0) preview.append('\n');
+                    preview.append("· ").append(a.guestSharingUi.guestFileName(selectedFiles.get(index)));
+                }
+                if (selectedFiles.size() > show)
+                    preview.append("\n等共 ").append(selectedFiles.size()).append(" 项");
+                return preview.toString();
+            }, () -> dialog.isShowing() && selection == selectedFiles, listPreview::setText);
+        }
+    }
+
+    void show(LinearLayout box, LinearLayout card) {
+        this.card = card;
+        GuestSessions sessions = source.guestHost.sessions;
+        Button pendingBtn = GuestListUi.addPendingButton(a, box);
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(-1, -2);
         cp.bottomMargin = a.dp(10);
         box.addView(card, cp);
@@ -177,8 +249,17 @@ final class GuestConfigurationUi {
         box.addView(lifetimeRow, new LinearLayout.LayoutParams(-1, -2));
 
         boolean[] starting = {false};
-        Dialog dialog = a.sheet("临时浏览器传输", box, "开启临时传输", d -> {
+        dialog = a.sheet("临时浏览器传输", box, "开启临时传输", d -> {
             if (starting[0]) return;
+            if (a.service != source || !source.online()) {
+                a.error("请先连接局域网");
+                return;
+            }
+            if (!selection.equals(source.guestHost.guestFiles())) {
+                refreshFiles();
+                a.error("所选文件已变化，请重新确认");
+                return;
+            }
             if (!saveGuestConfig(lifetime, selectedUnit[0], receive.isChecked(), allowText.isChecked())) return;
             starting[0] = true;
             Button primary = d.getWindow().getDecorView().findViewWithTag("sheet-primary");
@@ -193,7 +274,7 @@ final class GuestConfigurationUi {
             for (int index = 0; index < pickRow.getChildCount(); index++)
                 pickRow.getChildAt(index).setEnabled(false);
             source.guestHost.startGuestForResult(
-                    new ArrayList<>(a.guestFiles), receive.isChecked(), allowText.isChecked(),
+                    selection, receive.isChecked(), allowText.isChecked(),
                     created -> {
                         starting[0] = false;
                         if (a.isDestroyed() || a.isFinishing() || a.service != source || !d.isShowing()) return;
@@ -227,44 +308,11 @@ final class GuestConfigurationUi {
             @Override public void onViewAttachedToWindow(android.view.View view) { }
             @Override public void onViewDetachedFromWindow(android.view.View view) {
                 sessions.unobserve(refreshPending);
+                if (a.guestConfiguration == GuestConfigurationUi.this) a.guestConfiguration = null;
             }
         });
         refreshPending.run();
-        if (!selectedFiles.isEmpty()) {
-            a.readFile(() -> {
-                StringBuilder preview = new StringBuilder();
-                int show = Math.min(3, selectedFiles.size());
-                for (int index = 0; index < show; index++) {
-                    if (index > 0) preview.append('\n');
-                    preview.append("· ").append(a.guestSharingUi.guestFileName(selectedFiles.get(index)));
-                }
-                if (selectedFiles.size() > show)
-                    preview.append("\n等共 ").append(selectedFiles.size()).append(" 项");
-                return preview.toString();
-            }, () -> dialog.isShowing() && selectedFiles.equals(a.guestFiles), listPreview::setText);
-        }
-        pickBtn.setOnClickListener(v -> {
-            dialog.dismiss();
-            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*")
-                    .addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-            DocumentPicker.open(a, pick, 27, a::error);
-        });
-        folderBtn.setOnClickListener(v -> {
-            dialog.dismiss();
-            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
-                            | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION);
-            DocumentPicker.open(a, pick, 28, a::error);
-        });
-        if (clearBtn != null) {
-            clearBtn.setOnClickListener(v -> {
-                dialog.dismiss();
-                source.guestHost.clearGuestFiles();
-                a.guestFiles.clear();
-                a.guestSharingUi.showPanel(null);
-            });
-        }
+        refreshFiles();
     }
 
     private Button buildLifetimeUnitSelector(EditText lifetime, String[] selectedUnit, String[] lastFinite) {

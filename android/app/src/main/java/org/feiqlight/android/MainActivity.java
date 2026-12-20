@@ -131,7 +131,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
     Dialog historyDialog, tasksDialog, guestTextDialog;
     TaskAdapter taskAdapter;
     boolean loadingTasks, reloadTasksPending;
-    final List<Uri> guestFiles = new ArrayList<>();
+    GuestConfigurationUi guestConfiguration;
     private OnBackInvokedCallback backCallback;
     ConversationAdapter adapter;
     final ExecutorService avatarLoader = Executors.newSingleThreadExecutor();
@@ -386,6 +386,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         connectionRestore.pause();
         historyStorageUi.close();
         if (systemSharePicker != null) systemSharePicker.dismiss();
+        if (guestConfiguration != null) guestConfiguration.dismiss();
         if (guestTextDialog != null) guestTextDialog.dismiss();
         if (tasksDialog != null) tasksDialog.dismiss();
         avatarLoader.shutdownNow();

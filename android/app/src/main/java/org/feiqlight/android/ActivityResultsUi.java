@@ -4,7 +4,6 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
-import android.provider.DocumentsContract;
 import android.widget.RadioGroup;
 import java.io.IOException;
 import java.util.List;
@@ -29,33 +28,12 @@ final class ActivityResultsUi {
             a.avatarImageRequest = null;
             return;
         }
+        if (request == 27 || request == 28) {
+            if (a.guestConfiguration != null) a.guestConfiguration.pickerResult(request, result, data);
+            return;
+        }
         if (result != MainActivity.RESULT_OK || data == null) return;
-        if (request != 20 && request != 27 && data.getData() == null) return;
-        if (request == 28) {
-            try {
-                Uri tree = data.getData();
-                if (!DocumentsContract.isTreeUri(tree)) throw new IllegalArgumentException("请选择系统授权的文件夹");
-                if (a.service == null) throw new IOException("连接服务未就绪，请重新选择");
-                List<Uri> chosen = a.service.guestHost.guestFiles();
-                if (!chosen.contains(tree)) chosen.add(tree);
-                a.service.guestHost.selectGuestFiles(chosen);
-                a.guestSharingUi.showPanel(null);
-            } catch (IOException | RuntimeException e) {
-                a.error("文件夹授权失败：" + e.getMessage());
-            }
-            return;
-        }
-        if (request == 27) {
-            try {
-                List<Uri> chosen = MainActivity.selectedFiles(data);
-                if (a.service == null) throw new IOException("连接服务未就绪，请重新选择");
-                a.service.guestHost.selectGuestFiles(chosen);
-                a.guestSharingUi.showPanel(null);
-            } catch (IOException | RuntimeException e) {
-                a.error("文件授权失败：" + e.getMessage());
-            }
-            return;
-        }
+        if (request != 20 && data.getData() == null) return;
         if (request == 25) {
             handleAvatarResult(data.getData());
             return;

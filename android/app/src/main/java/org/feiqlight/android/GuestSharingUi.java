@@ -93,8 +93,6 @@ final class GuestSharingUi {
             return;
         }
         ChatService source = a.service;
-        a.guestFiles.clear();
-        a.guestFiles.addAll(source.guestHost.guestFiles());
         boolean running = active != null && active.active();
         LinearLayout box = a.column();
         LinearLayout card = a.column();
@@ -104,7 +102,9 @@ final class GuestSharingUi {
         card.setPadding(a.dp(14), a.dp(12), a.dp(14), a.dp(12));
 
         if (!running) {
-            new GuestConfigurationUi(a).show(source, box, card);
+            if (a.guestConfiguration != null) a.guestConfiguration.dismiss();
+            a.guestConfiguration = new GuestConfigurationUi(a, source);
+            a.guestConfiguration.show(box, card);
             return;
         }
         String badgeText = active.neverExpires ? "开放中 · 不过期"
