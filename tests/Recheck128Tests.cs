@@ -181,6 +181,7 @@ internal static class Recheck128Tests
             Action<string, object> set = (name, value) => queuedType.GetField(name,
                 BindingFlags.Instance | BindingFlags.NonPublic).SetValue(request, value);
             set("DraftId", draftId);
+            set("FromEditor", true);
             set("DetachedDraft", true);
             set("Text", "恢复配文");
             set("Paths", new[] { source });
@@ -223,7 +224,7 @@ internal static class Recheck128Tests
         var reply = new ChatRecord {PeerId = peer.Id, Packet = replyPacket, Sender = "引用者", Text = "引用" + replyPacket};
         foreach (var item in new Dictionary<string, object>
         {
-            {"DraftId", id}, {"DetachedDraft", true}, {"Text", text}, {"Paths", new string[0]},
+            {"DraftId", id}, {"FromEditor", true}, {"DetachedDraft", true}, {"Text", text}, {"Paths", new string[0]},
             {"Reply", reply}, {"Title", "未发送批次"}, {"BadgeName", "长文本.txt"}
         }) type.GetField(item.Key, BindingFlags.Instance | BindingFlags.NonPublic).SetValue(request, item.Value);
         store.SavePreparationDraft(peer.Id, id, new ChatRecord

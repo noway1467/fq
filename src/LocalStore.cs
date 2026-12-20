@@ -399,17 +399,34 @@ namespace FeiqLight
                     string id = name.Substring(prefix.Length);
                     Guid key;
                     if (!Guid.TryParseExact(id, "N", out key)) continue;
-                    if (drafts.Count >= 100 || new FileInfo(path).Length > 32L * 1024 * 1024)
+                    if (drafts.Count >= 100)
                     {
-                        throw new IOException("未发送附件草稿超过读取限制，原文件保留。");
+                        Warning = "未发送附件草稿超过 100 批，超出部分保留在原目录。";
+                        break;
                     }
-                    ChatRecord record = json.Deserialize<ChatRecord>(File.ReadAllText(path, Encoding.UTF8));
-                    if (record == null || record.PeerId != peerId ||
-                        record.Text == null || record.Text.Length > MessageText.InputLimit)
+                    try
                     {
-                        throw new IOException("未发送附件草稿无效，原文件保留。");
+                        if (new FileInfo(path).Length > 32L * 1024 * 1024)
+                        {
+                            Warning = "未发送附件草稿超过大小限制，原文件保留。";
+                            continue;
+                        }
+                        ChatRecord record = json.Deserialize<ChatRecord>(File.ReadAllText(path, Encoding.UTF8));
+                        if (record == null || record.PeerId != peerId || record.Text == null ||
+                            record.Text.Length > MessageText.InputLimit ||
+                            record.GetLocalFiles().Any(file => file.IndexOfAny(Path.GetInvalidPathChars()) >= 0))
+                        {
+                            Warning = "未发送附件草稿无效，原文件保留。";
+                            continue;
+                        }
+                        drafts.Add(id, record);
                     }
-                    drafts.Add(id, record);
+                    catch (Exception error)
+                    {
+                        if (!(error is IOException || error is UnauthorizedAccessException || error is ArgumentException ||
+                            error is InvalidOperationException || error is FormatException || error is OverflowException)) throw;
+                        Warning = "部分未发送附件草稿无法读取，原文件保留。";
+                    }
                 }
                 RemoveCommittedPreparationDrafts(peerId, drafts);
                 return drafts;

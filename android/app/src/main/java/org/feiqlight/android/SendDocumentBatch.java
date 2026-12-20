@@ -75,9 +75,10 @@ final class SendDocumentBatch {
                 }
                 item.names = names;
                 if (!item.canceled) service.preparations.drafts.write(item, true);
+                Map<Uri, Uri> previewSources = Collections.unmodifiableMap(preview);
                 service.main.post(() -> {
                     if (item.canceled || service.stopped) return;
-                    item.previews = preview;
+                    item.previews = previewSources;
                     item.previewRevision++;
                 });
             } catch (SecurityException expired) {

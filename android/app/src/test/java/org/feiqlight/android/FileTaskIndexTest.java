@@ -3,12 +3,17 @@ package org.feiqlight.android;
 import android.content.Context;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteException;
+import android.os.Looper;
 import java.util.*;
+import java.util.concurrent.TimeUnit;
 import org.feiqlight.android.core.*;
 import org.junit.Test;
 import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
+import org.robolectric.Shadows;
+import org.robolectric.android.controller.ServiceController;
 import org.robolectric.annotation.Config;
 import static org.junit.Assert.*;
 
@@ -62,6 +67,51 @@ public class FileTaskIndexTest {
             assertTrue(store.transfer(key, peer, 17, 31, "接收失败", false, ReceiveRetry.STOPPED));
             assertTrue(store.taskIndex.retry(peer, false).isEmpty());
             assertEquals(0, store.taskIndex.retry(peer, true).get(0).file.id);
+        }
+    }
+
+    @Test public void brokenDraftsDoNotBlockStartupRecovery() throws Exception {
+        LanNode.Peer peer = new LanNode.Peer(LanNode.endpoint("127.0.0.1:31234"), "test", "host", "设备", "");
+        String key = ChatService.fileKey(peer.id(), 17, 0, false);
+        try (ChatStore store = new ChatStore(RuntimeEnvironment.getApplication())) {
+            store.peer(peer);
+            store.incomingCancellation(peer.id() + ":18");
+            assertTrue(store.transfer(key, peer.id(), 17, 100, "已保存"));
+            SQLiteDatabase db = store.getWritableDatabase();
+            String insert = "INSERT INTO preparation_drafts(id,peer,payload) VALUES(?,?,?)";
+            String valid = "{\"endpoint\":\"127.0.0.1:31234\",\"title\":\"草稿\",\"tree\":null,"
+                    + "\"uris\":[\"content://fixture/file.txt\"]}";
+            db.execSQL(insert, new Object[]{"first", peer.id(), valid});
+            db.execSQL(insert, new Object[]{"missing", peer.id(), "{}"});
+            db.execSQL(insert, new Object[]{"address", peer.id(), valid.replace("127.0.0.1", "invalid")});
+            db.execSQL(insert, new Object[]{"last", peer.id(), valid});
+        }
+        ServiceController<ChatService> controller = Robolectric.buildService(ChatService.class);
+        ChatService service = controller.get();
+        List<String> errors = new ArrayList<>();
+        service.observe(new ChatService.Observer() {
+            public void changed() { }
+            public void error(String text) { errors.add(text); }
+        });
+        controller.create();
+        try {
+            service.io.submit(() -> {}).get(5, TimeUnit.SECONDS);
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            List<SendPreparationQueue.Preparation> drafts = service.preparing(peer.id());
+            assertEquals(2, drafts.size());
+            assertEquals("first", drafts.get(0).id);
+            assertEquals("last", drafts.get(1).id);
+            assertNull(drafts.get(0).tree);
+            assertEquals(4, android.database.DatabaseUtils.queryNumEntries(
+                    service.store.getReadableDatabase(), "preparation_drafts"));
+            assertEquals(1, errors.size());
+            assertTrue(errors.get(0).contains("草稿"));
+            assertTrue(service.incomingOfferCanceled(peer.id(), 18));
+            assertEquals("已保存", service.fileProgress.get(key).state);
+            assertEquals(peer.id(), service.conversations().get(0).peer.id());
+            assertEquals(0, service.queuedTransfers());
+        } finally {
+            controller.destroy();
         }
     }
 

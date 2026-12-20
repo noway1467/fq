@@ -46,7 +46,9 @@ namespace FeiqLight
         {
             if (preparations.Length == 0 && next.Length == 0) return;
             bool resized = preparations.Length != next.Length ||
-                !preparations.Select(p => p.Paths).SequenceEqual(next.Select(p => p.Paths));
+                !preparations.Select(p => p.Paths).SequenceEqual(next.Select(p => p.Paths)) ||
+                !preparations.Select(p => String.IsNullOrWhiteSpace(p.Body))
+                    .SequenceEqual(next.Select(p => String.IsNullOrWhiteSpace(p.Body)));
             bool bottom = reveal || AtBottom(Dp(55));
             var anchor = bottom ? null : TopAnchor();
             preparations = next;

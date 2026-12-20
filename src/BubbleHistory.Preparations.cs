@@ -64,7 +64,7 @@ namespace FeiqLight
                 int height = path == null ? Dp(52) : PreparationFileHeight(path, card.Width, count > 1);
                 if (top < ClientSize.Height && top + height > 0)
                 {
-                    string detail = entry.Details == null ? "" : entry.Details[i];
+                    string detail = entry.Details == null || i >= entry.Details.Length ? "" : entry.Details[i];
                     DrawPreparationFile(g, new Rectangle(left, top, width, height), path, entry.Name, detail, count > 1);
                 }
                 top += height;

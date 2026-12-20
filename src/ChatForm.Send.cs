@@ -351,8 +351,10 @@ namespace FeiqLight
             if (IsDisposed || Disposing || main.ActiveChat != this || showingArchive) return;
             if (partial)
             {
-                if (request.AwaitingContinue && sendQueue.Contains(request) && RemovePreparationDraft(request))
-                    CancelPreparingSend(request);
+                if (!request.AwaitingContinue || !sendQueue.Contains(request)) return;
+                CancelPreparingSend(request);
+                // 首批消息号已写入正式历史，草稿副本清理失败不能阻止取消剩余文件。
+                RemovePreparationDraft(request);
                 return;
             }
             if (!failedPreparations.Contains(request) || !RemovePreparationDraft(request)) return;
@@ -565,7 +567,10 @@ namespace FeiqLight
             }
             catch (Exception error)
             {
-                main.FileReceiveStatus("未发送草稿副本未清理，原副本保留：" + error.Message);
+                string status = request.Submitted > 0
+                    ? "已提交的附件草稿副本待清理："
+                    : "未发送草稿副本未清理，原副本保留：";
+                main.FileReceiveStatus(status + error.Message);
                 return false;
             }
         }

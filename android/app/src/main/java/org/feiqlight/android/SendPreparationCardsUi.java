@@ -20,10 +20,12 @@ final class SendPreparationCardsUi extends LinearLayout {
     private final MainActivity a;
     private final Preparation item;
     private final ChatService source;
-    private final int generation, revision, width, first, budget;
+    private final int generation, revision, width, first;
+    private final Phase phase;
     private final boolean draft, partial;
     private final TextView status;
-    private final int slots;
+    private final LinearLayout previews;
+    private int slots;
     Dialog menu;
 
     static void append(MainActivity a, List<Preparation> preparing, List<View> children,
@@ -33,13 +35,14 @@ final class SendPreparationCardsUi extends LinearLayout {
             keys.add(item.id);
             SendPreparationCardsUi row = (SendPreparationCardsUi) a.preparationRows.get(item.id);
             int width = Math.min(maxWidth, a.dp(290));
-            if (row == null || row.item != item || row.revision != item.previewRevision || row.width != width
-                    || row.draft != (item.phase == Phase.DRAFT) || row.partial != item.awaitingContinue
-                    || row.first != item.submitted || row.budget != budget) {
+            if (row == null || row.item != item || !row.current() || row.width != width) {
                 row = new SendPreparationCardsUi(a, item, width, density, budget);
                 a.preparationRows.put(item.id, row);
+            } else if (row.slots != SendPreparationPreview.slots(item, budget)) {
+                // 媒体额度只更新预览区，菜单与确认操作仍属于原卡片。
+                row.bindPreviews(budget);
             }
-            budget -= row.slots;
+            budget = Math.max(0, budget - row.slots);
             row.status.setText(item.state);
             children.add(row);
         }
@@ -51,12 +54,12 @@ final class SendPreparationCardsUi extends LinearLayout {
         this.a = a;
         this.item = item;
         this.width = width;
-        this.budget = budget;
         generation = a.editorGeneration;
         revision = item.previewRevision;
         first = item.submitted;
         source = a.service;
-        draft = item.phase == Phase.DRAFT;
+        phase = item.phase;
+        draft = phase == Phase.DRAFT;
         partial = item.awaitingContinue;
         setGravity(Gravity.END | Gravity.BOTTOM);
         setPadding(a.dp(4), 0, a.dp(4), 0);
@@ -74,7 +77,9 @@ final class SendPreparationCardsUi extends LinearLayout {
             quote.setEllipsize(TextUtils.TruncateAt.END);
             card.addView(quote);
         }
-        slots = SendPreparationPreview.bind(a, item, card, width - a.dp(23), budget, this::actions);
+        previews = a.column();
+        card.addView(previews);
+        bindPreviews(budget);
         LinearLayout footer = a.row();
         footer.setGravity(Gravity.CENTER_VERTICAL);
         status = a.text(item.state, 12, a.outgoingMeta());
@@ -113,8 +118,14 @@ final class SendPreparationCardsUi extends LinearLayout {
     private boolean current() {
         return a.service == source && a.editorGeneration == generation && a.selected.equals(item.peer)
                 && a.preparationRows.get(item.id) == this
-                && (item.phase == Phase.DRAFT) == draft && partial == item.awaitingContinue
+                && item.phase == phase && partial == item.awaitingContinue && first == item.submitted
+                && revision == item.previewRevision
                 && !item.canceled && source.preparations.preparing.contains(item);
+    }
+
+    private void bindPreviews(int budget) {
+        previews.removeAllViews();
+        slots = SendPreparationPreview.bind(a, item, previews, width - a.dp(23), budget, this::actions, this::current);
     }
 
     private void actions() {
@@ -136,7 +147,8 @@ final class SendPreparationCardsUi extends LinearLayout {
         String action = draft ? "删除草稿" : partial ? "取消剩余" : "取消发送";
         a.fileActionsUi.fileAction(options, menu, action, () -> {
             if (!current()) return;
-            String detail = draft ? scope : name + " · " + scope + "\n已提交的邀请和原文件保留。";
+            String detail = draft ? scope : name + " · " + scope
+                    + (partial ? "\n已提交的邀请和原文件保留。" : "\n原文件保留。");
             menu = a.fileActionsUi.confirm(action + "？", detail, action, () -> {
                 if (current()) source.cancelPreparation(item.id);
             });
@@ -146,7 +158,12 @@ final class SendPreparationCardsUi extends LinearLayout {
     }
 
     @Override protected void onDetachedFromWindow() {
-        if (menu != null) menu.dismiss();
+        // 列表重排会同步移除再插入同一行；下一轮只关闭真正离页或已失效的操作。
+        if (menu != null && menu.isShowing()) {
+            source.main.post(() -> {
+                if (!isAttachedToWindow() || !current()) menu.dismiss();
+            });
+        }
         super.onDetachedFromWindow();
     }
 }

@@ -29,28 +29,46 @@ internal static partial class SendPreparationRecoveryTests
     {
         using (var f = new Fixture(Path.Combine(root, "cancel-remaining")))
         {
-            f.Online();
             var folder = Directory.CreateDirectory(Path.Combine(f.Store.Root, "批次")).FullName;
             for (int i = 0; i < 21; i++) File.WriteAllText(Path.Combine(folder, i + ".txt"), i.ToString());
+            Check(f.Chat.ForwardContent("首批配文", new[] { folder }), "文件夹未进入队列");
+            string draft = Directory.GetFiles(f.Store.HistoryRoot, "*.prepare-*.json").Single();
             int calls = 0;
+            FileStream held = null;
             f.Local.CommitOutgoing = row =>
             {
                 if (++calls == 2) throw new IOException("第二批失败");
                 f.Store.Append(row);
+                held = File.Open(draft, FileMode.Open, FileAccess.Read, FileShare.Read);
             };
-            Check(f.Chat.ForwardContent("首批配文", new[] { folder }), "文件夹未进入队列");
-            Pump(() => f.Inbox.Count == 1 && Preparations(f.Chat).Any(p => p.Submit != null), "未进入部分提交");
-            var card = Preparations(f.Chat).Single();
-            Check(card.CancelText == "取消剩余", "缺少单独的取消剩余操作");
-            ConfirmCardAction(card.Cancel, false);
-            Check(f.Chat.HasPreparingSends, "返回时误删了剩余批次");
-            ConfirmCardAction(card.Cancel, true);
-            card.Submit();
-            Check(!f.Chat.HasPreparingSends && Preparations(f.Chat).Length == 0, "取消后仍占用准备队列");
-            Check(calls == 2 && f.Inbox.Single().Files.Count == 20 && Directory.GetFiles(folder).Length == 21,
-                "取消后多发、撤回已提交文件或误删原文件");
-            var sent = f.Store.History(f.Target.Id, 10).Single();
-            Check(f.Local.CanCancelOutgoingFile(f.Target.Id, sent.Packet, sent.Transfers[0].Id), "首批邀请已失效");
+            try
+            {
+                f.Online();
+                Pump(() => f.Inbox.Count == 1 && Preparations(f.Chat).Any(p => p.Submit != null), "未进入部分提交");
+                var card = Preparations(f.Chat).Single();
+                Check(card.CancelText == "取消剩余", "缺少单独的取消剩余操作");
+                Check(held != null && File.Exists(draft), "未建立首批发布后草稿清理被锁定的场景");
+                ConfirmCardAction(card.Cancel, false);
+                Check(f.Chat.HasPreparingSends, "返回时误删了剩余批次");
+                ConfirmCardAction(card.Cancel, true);
+                card.Submit();
+                Check(!f.Chat.HasPreparingSends && Preparations(f.Chat).Length == 0,
+                    "草稿清理被占用导致取消剩余文件失败");
+                Check(calls == 2 && f.Inbox.Single().Files.Count == 20 && Directory.GetFiles(folder).Length == 21,
+                    "取消后多发、撤回已提交文件或误删原文件");
+                var sent = f.Store.History(f.Target.Id, 10).Single();
+                Check(f.Local.CanCancelOutgoingFile(f.Target.Id, sent.Packet, sent.Transfers[0].Id), "首批邀请已失效");
+                lock (Field(f.Store, "gate"))
+                    Check(new LocalStore(f.Store.Root).LoadPreparationDrafts(f.Target.Id).Count == 0 && File.Exists(draft),
+                        "已取消的部分批次因锁定草稿副本在冷读时复活");
+            }
+            finally
+            {
+                if (held != null) held.Dispose();
+            }
+            lock (Field(f.Store, "gate"))
+                Check(new LocalStore(f.Store.Root).LoadPreparationDrafts(f.Target.Id).Count == 0 && !File.Exists(draft),
+                    "解除占用后未清理已提交的草稿副本");
         }
     }
 

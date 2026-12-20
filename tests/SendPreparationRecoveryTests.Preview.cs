@@ -115,6 +115,32 @@ internal static partial class SendPreparationRecoveryTests
             Pump(() => ((Dictionary<string, Bitmap>)Field(history, "previews")).ContainsKey(unavailableVideo),
                 "不可解码视频未结束缩略图请求");
             SavePreparationPreview(history, "draft-preview-unavailable-video.png");
+            string[] textPaths = { empty, last };
+            string[] shortDetails = { "0 B" };
+            history.SetPreparations(new[] { new BubbleHistory.Preparation
+            {
+                Paths = textPaths, Details = shortDetails, Status = card.Status, Name = empty
+            } }, true);
+            SavePreparationPreview(history, "draft-preview-short-details.png");
+            Rectangle withoutCaption = (Rectangle)Field(history, "firstPreparation");
+            Check(((List<Tuple<Rectangle, string>>)Field(history, "preparationTips"))
+                .Count(tip => textPaths.Contains(tip.Item2)) == textPaths.Length, "详情未齐时未绘制全部文件");
+            foreach (string body in new[] { caption, " \r\n " })
+            {
+                history.SetPreparations(new[] { new BubbleHistory.Preparation
+                {
+                    Paths = textPaths, Details = shortDetails, Status = card.Status, Name = empty, Body = body
+                } }, false);
+                bool hasCaption = !String.IsNullOrWhiteSpace(body);
+                SavePreparationPreview(history, "draft-preview-caption-" + hasCaption + ".png");
+                Rectangle current = (Rectangle)Field(history, "firstPreparation");
+                int captionHeight = hasCaption ? history.Font.Height +
+                    (int)Math.Round(5 * history.DeviceDpi / 96.0) : 0;
+                Check(current.Height == withoutCaption.Height + captionHeight &&
+                    current.Bottom == withoutCaption.Bottom, "切换配文有无未重排气泡高度或贴底位置");
+                Check(((List<Tuple<Rectangle, string>>)Field(history, "preparationTips"))
+                    .All(tip => current.Contains(tip.Item1)), "切换配文后内容溢出气泡");
+            }
             history.SetPreparations(new[] { card }, true);
             ClickPreparationConfirmation(history, card.CancelText, true, "丢弃草稿", paths, null);
             Check(Preparations(f.Chat).Length == 0 && f.Store.LoadPreparationDrafts(f.Target.Id).Count == 0,

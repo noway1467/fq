@@ -41,6 +41,12 @@ public final class SendPreparationCaptureTest {
             waitFor(f.service, () -> released.get() == 1 && !f.service.busy());
             f.target.endpoint = other.peer.endpoint;
             f.enqueue();
+            SendPreparationQueue.Preparation captured = f.service.preparing(f.target.id()).get(0);
+            Uri preview = captured.previews.get(f.uri);
+            assertNotNull(preview);
+            assertThrows(UnsupportedOperationException.class, () -> captured.previews.put(f.uri, f.uri));
+            assertEquals(preview, f.service.preparations.captureWorker.submit(
+                    () -> captured.previews.get(f.uri)).get(3, TimeUnit.SECONDS));
             f.service.send(f.target, "图文同时等待", ok -> assertTrue(ok));
             f.canRead = false;
             waitFor(f.service, () -> f.service.store.history(f.target.id()).size() == 1);

@@ -1,6 +1,7 @@
 package org.feiqlight.android;
 
 import android.app.Dialog;
+import android.content.res.AssetFileDescriptor;
 import android.database.Cursor;
 import android.graphics.Typeface;
 import android.net.Uri;
@@ -11,6 +12,8 @@ import android.view.Gravity;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import java.io.IOException;
+import java.util.function.BooleanSupplier;
 import org.feiqlight.android.SendPreparationQueue.Preparation;
 
 /** 暂存副本只用于本次预览，重启后仍按原 URI 的授权读取。 */
@@ -36,24 +39,38 @@ final class SendPreparationPreview {
             Uri document = directory ? DocumentsContract.buildDocumentUriUsingTree(uri,
                     DocumentsContract.getTreeDocumentId(uri)) : uri;
             String[] columns = {OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE};
+            boolean metadata = false;
             try (Cursor cursor = a.getContentResolver().query(document, columns, null, null, null)) {
                 if (cursor != null && cursor.moveToFirst()) {
+                    metadata = true;
                     int label = cursor.getColumnIndex(columns[0]);
                     int bytes = cursor.getColumnIndex(columns[1]);
                     if (label >= 0 && !TextUtils.isEmpty(cursor.getString(label))) name = cursor.getString(label);
                     if (bytes >= 0 && !cursor.isNull(bytes)) size = cursor.getLong(bytes);
                 }
             }
+            if (!directory && !metadata) {
+                try (AssetFileDescriptor file = a.getContentResolver().openAssetFileDescriptor(uri, "r")) {
+                    if (file == null) throw new IOException("来源不可用");
+                }
+            }
             if (media && !directory && MediaPreview.supported(name) && !MediaPreview.video(name)) {
                 bounds = MediaPreview.bounds(a, uri);
             }
-        } catch (RuntimeException denied) {
+        } catch (IOException | RuntimeException denied) {
             unavailable = true;
         }
         return this;
     }
 
-    static int bind(MainActivity a, Preparation item, LinearLayout card, int width, int budget, Runnable actions) {
+    static int slots(Preparation item, int budget) {
+        if (item.tree != null) return 0;
+        int remaining = Math.max(0, item.uris.size() - item.submitted);
+        return Math.min(remaining, Math.min(LIMIT, budget));
+    }
+
+    static int bind(MainActivity a, Preparation item, LinearLayout card, int width, int budget,
+            Runnable actions, BooleanSupplier current) {
         boolean directory = item.tree != null;
         int start = directory ? 0 : item.submitted;
         int total = directory ? 1 : item.uris.size();
@@ -65,7 +82,7 @@ final class SendPreparationPreview {
             file.label(a, slot, directory, null, false);
             boolean allowMedia = !directory && i < budget;
             a.readFile(() -> file.read(a, directory, allowMedia),
-                    () -> card.getParent() == a.preparationRows.get(item.id), result -> {
+                    () -> current.getAsBoolean() && slot.getParent() == card, result -> {
                 boolean bottom = a.scroll.getChildAt(0).getHeight() - a.scroll.getScrollY() - a.scroll.getHeight() < a.dp(80);
                 slot.removeAllViews();
                 boolean show = allowMedia && !file.unavailable && MediaPreview.supported(file.name);
@@ -82,7 +99,7 @@ final class SendPreparationPreview {
             all.setOnClickListener(view -> showNames(a, item, start));
             card.addView(all);
         }
-        return Math.min(count, budget);
+        return slots(item, budget);
     }
 
     private static void showNames(MainActivity a, Preparation item, int start) {

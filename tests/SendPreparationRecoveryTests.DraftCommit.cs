@@ -83,8 +83,17 @@ internal static partial class SendPreparationRecoveryTests
             {
                 if (held != null) held.Dispose();
             }
-            Check(new LocalStore(f.Store.Root).LoadPreparationDrafts(f.Target.Id).Count == 0 && !File.Exists(draft),
-                "解除占用后没有清理已提交草稿副本");
+            string broken = draft.Substring(0, draft.LastIndexOf('-') + 1) + Guid.NewGuid().ToString("N") + ".json";
+            File.WriteAllText(broken, "{", new System.Text.UTF8Encoding(false));
+            string valid = Guid.NewGuid().ToString("N");
+            f.Store.SavePreparationDraft(f.Target.Id, valid, new ChatRecord
+            {
+                PeerId = f.Target.Id, Text = "保留的配文", LocalFiles = new[] { f.Source }
+            });
+            var reopened = new LocalStore(f.Store.Root);
+            var restored = reopened.LoadPreparationDrafts(f.Target.Id);
+            Check(restored.Single().Key == valid && !File.Exists(draft), "损坏副本阻断正常恢复或已提交草稿清理");
+            Check(File.ReadAllText(broken) == "{" && reopened.Warning != null, "损坏副本未保留或缺少提示");
         }
     }
 

@@ -41,7 +41,7 @@ final class SendPreparationQueue {
         volatile Phase phase = Phase.ACTIVE;
         List<Uri> uris = Collections.emptyList();
         volatile List<String> names = Collections.emptyList();
-        Map<Uri, Uri> previews = Collections.emptyMap();
+        volatile Map<Uri, Uri> previews = Collections.emptyMap();
         int previewRevision;
         volatile String failure;
         Uri tree;

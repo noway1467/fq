@@ -88,45 +88,65 @@ final class SendPreparationDrafts {
 
     List<SendPreparationQueue.Preparation> load() throws IOException {
         List<SendPreparationQueue.Preparation> result = new ArrayList<>();
+        Exception firstError = null;
         try (Cursor rows = service.store.getReadableDatabase().rawQuery(
                 "SELECT id,peer,payload FROM preparation_drafts ORDER BY rowid", null)) {
             while (rows.moveToNext()) {
-                JSONObject data = new JSONObject(rows.getString(2));
-                LanNode.Peer peer = new LanNode.Peer(LanNode.endpoint(data.getString("endpoint")),
-                        data.optString("login", ""), data.optString("host", ""),
-                        data.optString("name", ""), data.optString("group", ""));
-                peer.conversationId = rows.getString(1);
-                peer.deviceId = data.optString("device", null);
-                peer.fingerprint = data.optString("fingerprint", null);
-                JSONArray sources = data.getJSONArray("uris");
-                List<Uri> uris = new ArrayList<>();
-                for (int i = 0; i < sources.length(); i++) uris.add(Uri.parse(sources.getString(i)));
-                LanNode.Message reply = null;
-                if (data.has("reply")) {
-                    JSONObject saved = data.getJSONObject("reply");
-                    reply = new LanNode.Message();
-                    reply.number = saved.getLong("packet");
-                    reply.outgoing = saved.getBoolean("outgoing");
-                    reply.text = saved.getString("text");
+                String id = rows.getString(0);
+                String peerId = rows.getString(1);
+                String payload = rows.getString(2);
+                try {
+                    result.add(parse(id, peerId, payload));
+                } catch (JSONException | IOException | RuntimeException error) {
+                    if (firstError == null) firstError = error;
                 }
-                Uri tree = data.has("tree") ? Uri.parse(data.getString("tree")) : null;
-                SendPreparationQueue.Preparation item = new SendPreparationQueue.Preparation(
-                        service, peer, data.getString("title"), tree == null ? uris.size() : 1, rows.getString(0), reply);
-                item.uris = uris;
-                JSONArray names = data.optJSONArray("names");
-                if (names != null) {
-                    item.names = new ArrayList<>();
-                    for (int i = 0; i < names.length(); i++) item.names.add(names.getString(i));
-                }
-                item.tree = tree;
-                item.mime = data.optString("mime", null);
-                item.phase = SendPreparationQueue.Phase.DRAFT;
-                item.state = "未发送 · 重启已中断";
-                result.add(item);
             }
-        } catch (JSONException | RuntimeException error) {
+        } catch (RuntimeException error) {
             throw new IOException("未发送草稿读取失败，原记录保留", error);
         }
+        if (firstError != null) {
+            service.fail(new IOException("部分未发送草稿无法恢复，原记录已保留", firstError));
+        }
         return result;
+    }
+
+    private SendPreparationQueue.Preparation parse(String id, String peerId, String payload)
+            throws JSONException, IOException {
+        JSONObject data = new JSONObject(payload);
+        LanNode.Peer peer = new LanNode.Peer(LanNode.endpoint(data.getString("endpoint")),
+                data.optString("login", ""), data.optString("host", ""),
+                data.optString("name", ""), data.optString("group", ""));
+        peer.conversationId = peerId;
+        peer.deviceId = data.optString("device", null);
+        peer.fingerprint = data.optString("fingerprint", null);
+        JSONArray sources = data.getJSONArray("uris");
+        List<Uri> uris = new ArrayList<>();
+        for (int i = 0; i < sources.length(); i++) {
+            if (sources.isNull(i)) throw new JSONException("缺少文件来源");
+            uris.add(Uri.parse(sources.getString(i)));
+        }
+        LanNode.Message reply = null;
+        if (!data.isNull("reply")) {
+            JSONObject saved = data.getJSONObject("reply");
+            reply = new LanNode.Message();
+            reply.number = saved.getLong("packet");
+            reply.outgoing = saved.getBoolean("outgoing");
+            reply.text = saved.getString("text");
+        }
+        Uri tree = data.isNull("tree") ? null : Uri.parse(data.getString("tree"));
+        if (tree == null && uris.isEmpty()) throw new JSONException("缺少草稿来源");
+        SendPreparationQueue.Preparation item = new SendPreparationQueue.Preparation(
+                service, peer, data.getString("title"), tree == null ? uris.size() : 1, id, reply);
+        item.uris = uris;
+        JSONArray names = data.optJSONArray("names");
+        if (names != null) {
+            item.names = new ArrayList<>();
+            for (int i = 0; i < names.length(); i++) item.names.add(names.getString(i));
+        }
+        item.tree = tree;
+        item.mime = data.optString("mime", null);
+        item.phase = SendPreparationQueue.Phase.DRAFT;
+        item.state = "未发送 · 重启已中断";
+        return item;
     }
 }
