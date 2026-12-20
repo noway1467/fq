@@ -89,6 +89,8 @@ function Get-VerificationPlan([string[]]$Files) {
             WindowsGuest = $true },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(GuestLink|GuestListUi|GuestSessions|GuestToolsHost|GuestConfigurationUi|GuestSharingUi|DocumentSource)\.java$'
             AndroidTests = @("${android}GuestLifetimeTest", "${android}GuestRecoveryTest") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(GuestLink|GuestListUi|GuestSessions|LanNetwork)[.]java$'
+            AndroidTests = @("${android}GuestWifiRecoveryTest") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/core/ToolsHttp\.java$'
             AndroidTests = @("${android}GuestLifetimeTest", "${android}GuestRecoveryTest",
                 "${android}GuestArchiveTest", "${android}SharedFilesTest", "${android}PhoneRemoteTest") },

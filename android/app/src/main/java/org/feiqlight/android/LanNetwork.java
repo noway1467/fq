@@ -105,9 +105,43 @@ final class LanNetwork implements LanNode.SocketBinding {
     }
     @Override public synchronized Object networkKey() throws IOException {select();return cachedKey;}
 
-    synchronized String guestNetworkKey() throws IOException {
+    static final class GuestNetwork {
+        static final GuestNetwork LOOPBACK = new GuestNetwork("loopback", false, null);
+        final String key;
+        private final boolean wifi;
+        private final Object connectionKey;
+
+        GuestNetwork(String key, boolean wifi, Object connectionKey) {
+            this.key = key;
+            this.wifi = wifi;
+            this.connectionKey = connectionKey;
+        }
+
+        boolean sameConnection(GuestNetwork other) {
+            return wifi == other.wifi && key.equals(other.key) && Objects.equals(connectionKey, other.connectionKey);
+        }
+
+        // 旧清单把身份、接口、网关、带前缀的 IPv4 列表写在同一行。只允许人工核对缺失的 Wi-Fi 身份。
+        boolean canConfirm(String saved) {
+            if (!wifi || key.equals(saved)) return false;
+            int split = saved.indexOf('/');
+            int current = key.indexOf('/');
+            if (split < 0 || current < 0 || !saved.substring(split).equals(key.substring(current))) return false;
+            String identity = saved.substring(0, split);
+            if (identity.matches("network:-?[0-9]+")) return true;
+            return identity.matches("wifi:[0-9]+") && key.startsWith("network:");
+        }
+
+        static String originalAddress(String saved) {
+            String[] parts = saved.split("/", 5);
+            if (parts.length != 5 || !parts[0].matches("(network:-?|wifi:)[0-9]+")) return "";
+            return parts[3].matches("[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+") ? parts[3] : "";
+        }
+    }
+
+    synchronized GuestNetwork guestNetwork() throws IOException {
         Network network = select();
-        if (cachedLocal) return cachedKey.toString();
+        if (cachedLocal) return new GuestNetwork(cachedKey.toString(), false, cachedKey);
         if (network == null) throw new IOException("没有可用于分享的局域网地址");
         List<String> routes = new ArrayList<>();
         for (RouteInfo route : cachedLinks.getRoutes()) {
@@ -115,10 +149,11 @@ final class LanNetwork implements LanNode.SocketBinding {
                 routes.add(route.getGateway().getHostAddress());
         }
         Collections.sort(routes);
-        // 系统能提供 Wi-Fi 配置身份时支持断网后恢复，身份被隐藏时只认原 Network。
+        // Network 句柄只在本次连接内稳定，不能仅凭相同子网自动认定是原 Wi-Fi。
         String identity = "network:" + network.getNetworkHandle();
         NetworkCapabilities caps = manager.getNetworkCapabilities(network);
-        if (android.os.Build.VERSION.SDK_INT >= 29 && caps != null
+        if (!physical(caps)) throw new IOException("局域网已切换，请稍后重试");
+        if (android.os.Build.VERSION.SDK_INT >= 29
                 && caps.getTransportInfo() instanceof android.net.wifi.WifiInfo) {
             int id = ((android.net.wifi.WifiInfo) caps.getTransportInfo()).getNetworkId();
             if (id >= 0) identity = "wifi:" + id;
@@ -126,7 +161,10 @@ final class LanNetwork implements LanNode.SocketBinding {
         String addresses = cachedLinks.getLinkAddresses().stream()
                 .filter(link -> link.getAddress() instanceof Inet4Address)
                 .map(LinkAddress::toString).sorted().collect(java.util.stream.Collectors.joining(","));
-        return identity + "/" + cachedLinks.getInterfaceName() + "/" + routes + "/" + addresses;
+        String name = cachedLinks.getInterfaceName();
+        boolean wifi = caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                && !caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) && name != null && !name.isEmpty();
+        return new GuestNetwork(identity + "/" + name + "/" + routes + "/" + addresses, wifi, cachedKey);
     }
     private void scan() throws IOException {
         Network chosen=null; LinkProperties chosenLinks=null; int best=-1;

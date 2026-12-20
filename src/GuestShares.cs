@@ -436,7 +436,7 @@ namespace FeiqLight
             {
                 PutSuspendedIfCurrent(expected, pathRev, normPath, new SuspendedGuestShare(
                     normPath, link.Title, link.Port, link.Address, link.UntilTicks,
-                    "等待原局域网和地址恢复", false, false));
+                    "请连回原局域网，确认本机地址为 " + link.Address + " 后重试", false, false));
                 return;
             }
 

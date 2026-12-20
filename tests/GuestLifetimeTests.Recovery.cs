@@ -254,7 +254,8 @@ namespace FeiqLight.Tests
                 var itemNet = pending.Single(x => string.Equals(x.StoragePath, netDiffPath, StringComparison.OrdinalIgnoreCase));
                 var itemC = pending.Single(x => string.Equals(x.StoragePath, pathC, StringComparison.OrdinalIgnoreCase));
                 var itemBad = pending.Single(x => string.Equals(x.StoragePath, corruptPath, StringComparison.OrdinalIgnoreCase));
-                Check(itemNet.Reason.Contains("局域网"), "G03 网络不匹配原因错误：" + itemNet.Reason);
+                Check(itemNet.Reason.Contains("局域网") && itemNet.Reason.Contains(netDiffLink.Address),
+                    "G03 网络不匹配时未指明原地址：" + itemNet.Reason);
                 Check(itemC.Reason.Contains("更改") || itemC.Reason.Contains("替换"), "G03 文件变化原因未独立显示：" + itemC.Reason);
                 Check(itemNet.Reason != itemC.Reason, "G03 两条待恢复记录原因未独立");
                 Check(itemBad.Corrupted && !itemBad.CanRetryAt(DateTime.UtcNow.Ticks), "G06 损坏项不应允许重试");
@@ -286,6 +287,27 @@ namespace FeiqLight.Tests
                 // 结束 C，保留 netDiffPath；同时确认只有暂停项时仍可新建
                 main.GuestShares.EndSuspended(pathC);
                 Check(!File.Exists(pathC) && main.GuestShares.Suspended().Length == 1, "G03 结束 C 后网络不匹配项应保留");
+                // 同一地址上的不同网络保持暂停，系统重新识别原网络后按旧链接恢复。
+                main.GuestShares.Retry(netDiffPath);
+                WaitUntil(() => !main.GuestShares.IsRestoring, "G03 异网重试未完成");
+                Check(main.GuestShares.Suspended().Length == 1, "G03 异网同地址误恢复");
+                GuestNetwork.OverrideLookup = _ => new Dictionary<string, string>
+                {
+                    { netDiffLink.Address, netDiffLink.Network }
+                };
+                try
+                {
+                    var row = rowsPanel.Controls.Cast<Control>().Single(c => c.Tag is SuspendedGuestShare);
+                    FindButton(row, "重试恢复").PerformClick();
+                    WaitUntil(() => !main.GuestShares.IsRestoring, "G03 切回原网络重试未完成");
+                    var recovered = main.GuestShares.Active().Single(link => link.StoragePath == netDiffPath);
+                    Check(recovered.Port == netDiffLink.Port && recovered.Token == netDiffLink.Token
+                        && Get(recovered.Server, netDiffLink.Token).Contains("upload"), "G03 原链接不可访问");
+                }
+                finally
+                {
+                    GuestNetwork.OverrideLookup = null;
+                }
                 main.GuestShares.EndSuspended(netDiffPath);
                 Check(!File.Exists(netDiffPath) && main.GuestShares.Suspended().Length == 0, "G03 结束全部待恢复后未清空");
                 list.Close();

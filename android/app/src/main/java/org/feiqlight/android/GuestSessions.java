@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.function.Consumer;
 import org.feiqlight.android.core.LanNode;
 
 /** 服务拥有所有开放链接与待恢复快照。切网同步切断访问，原网络就绪后串行恢复保存的清单。 */
@@ -49,6 +50,22 @@ final class GuestSessions {
         }
     }
 
+    static final class WifiConfirmation {
+        final LanNetwork.GuestNetwork network;
+        final long generation;
+        private final Map<String, String> origins = new HashMap<>();
+
+        WifiConfirmation(LanNetwork.GuestNetwork network, long generation) {
+            this.network = network;
+            this.generation = generation;
+        }
+
+        int count() { return origins.size(); }
+
+        // 旧清单可能只有临时句柄，也不能把不同连接的分享合并成一次授权。
+        boolean hasDifferentWifiOrigins() { return new HashSet<>(origins.values()).size() > 1; }
+    }
+
     private static final class RestoreRun {
         final LanNode node;
         final int epoch;
@@ -56,13 +73,19 @@ final class GuestSessions {
         final LanNode.Transfer task = new LanNode.Transfer();
         final long generation;
         final String singleId;
+        final Consumer<WifiConfirmation> prompt;
+        final WifiConfirmation approved;
+        WifiConfirmation requested;
 
-        RestoreRun(LanNode node, int epoch, LanNetwork route, long generation, String singleId) {
+        RestoreRun(LanNode node, int epoch, LanNetwork route, long generation, String singleId,
+                   Consumer<WifiConfirmation> prompt, WifiConfirmation approved) {
             this.node = node;
             this.epoch = epoch;
             this.route = route;
             this.generation = generation;
             this.singleId = singleId;
+            this.prompt = prompt;
+            this.approved = approved;
         }
     }
 
@@ -265,50 +288,59 @@ final class GuestSessions {
     }
 
     void restore() {
+        startRestore(null, null, null);
+    }
+
+    void retry(String id) {
+        if (id != null) startRestore(id, null, null);
+    }
+
+    void retry(String id, Consumer<WifiConfirmation> prompt) {
+        startRestore(id, prompt, null);
+    }
+
+    boolean confirmWifi(WifiConfirmation approved) {
+        if (approved.hasDifferentWifiOrigins()) return false;
+        String id = approved.count() == 1 ? approved.origins.keySet().iterator().next() : null;
+        return startRestore(id, null, approved);
+    }
+
+    private boolean startRestore(String id, Consumer<WifiConfirmation> prompt, WifiConfirmation approved) {
+        LanNode node = service.node;
+        if (node == null) return false;
+        // 切网回调持有节点锁再进入本对象，恢复侧不能反向嵌套这两把锁。
+        int epoch = node.transportEpoch();
         RestoreRun run;
         Set<String> ids;
         Map<String, Integer> startRevisions = new HashMap<>();
         synchronized (this) {
-            if (!service.online() || service.stopped || isRestoring()) return;
-            ids = new HashSet<>(GuestLink.index(service).getAll().keySet());
-            for (GuestLink link : opened.values()) ids.remove(link.id);
-            if (ids.isEmpty()) {
-                suspended.clear();
-                notice = null;
-                notifyChanged();
-                return;
+            if (!service.online() || service.stopped || node != service.node || activeRun != null) return false;
+            if (approved != null && approved.generation != generation) return false;
+            if (id == null) {
+                if (!singleRuns.isEmpty()) return false;
+                ids = new HashSet<>(GuestLink.index(service).getAll().keySet());
+                if (approved != null) ids.retainAll(approved.origins.keySet());
+                for (GuestLink link : opened.values()) ids.remove(link.id);
+                if (ids.isEmpty()) {
+                    pruneStaleSuspendedLocked();
+                    refreshNoticeLocked();
+                    notifyChanged();
+                    return false;
+                }
+                generation++;
+            } else {
+                if (singleRuns.containsKey(id) || hasOpenedIdLocked(id)) return false;
+                ids = Collections.singleton(id);
             }
-            LanNode node = service.node;
-            if (node == null) return;
-            run = new RestoreRun(node, node.transportEpoch(), service.lanNetwork(), ++generation, null);
-            activeRun = run;
-            for (String id : ids) startRevisions.put(id, idRevisionLocked(id));
-            notice = "正在恢复分享…";
+            run = new RestoreRun(node, epoch, service.lanNetwork(), generation, id, prompt, approved);
+            if (id == null) activeRun = run;
+            else singleRuns.put(id, run);
+            for (String target : ids) startRevisions.put(target, idRevisionLocked(target));
+            refreshNoticeLocked();
         }
         notifyChanged();
         enqueueRun(run, ids, startRevisions);
-    }
-
-    void retry(String id) {
-        if (id == null) return;
-        RestoreRun run;
-        Map<String, Integer> startRevisions = new HashMap<>();
-        synchronized (this) {
-            if (!service.online() || service.stopped || activeRun != null || singleRuns.containsKey(id)) return;
-            if (hasOpenedIdLocked(id)) {
-                suspended.remove(id);
-                refreshNoticeLocked();
-                notifyChanged();
-                return;
-            }
-            LanNode node = service.node;
-            if (node == null) return;
-            run = new RestoreRun(node, node.transportEpoch(), service.lanNetwork(), generation, id);
-            singleRuns.put(id, run);
-            startRevisions.put(id, idRevisionLocked(id));
-        }
-        notifyChanged();
-        enqueueRun(run, Collections.singleton(id), startRevisions);
+        return true;
     }
 
     private void enqueueRun(RestoreRun run, Set<String> ids, Map<String, Integer> startRevisions) {
@@ -332,29 +364,29 @@ final class GuestSessions {
 
     private void executeRestore(RestoreRun run, Set<String> ids, Map<String, Integer> startRevisions) {
         try {
-            String currentNetworkKey = null;
-            IOException networkLookupError = null;
+            LanNetwork.GuestNetwork network;
             if (run.route == null) {
-                currentNetworkKey = "loopback";
+                network = LanNetwork.GuestNetwork.LOOPBACK;
             } else {
                 try {
-                    currentNetworkKey = run.route.guestNetworkKey();
+                    if (run.prompt != null || run.approved != null) run.route.changed();
+                    network = run.route.guestNetwork();
                 } catch (IOException error) {
-                    networkLookupError = error;
+                    // 仍逐条核对到期与损坏记录，其余分享显示网络等待原因。
+                    network = null;
                 }
             }
             for (String id : ids) {
                 if (!isRunCurrent(run)) break;
                 int expectedRev = startRevisions.getOrDefault(id, 0);
-                restoreOne(run, id, expectedRev, currentNetworkKey, networkLookupError);
+                restoreOne(run, id, expectedRev, network);
             }
         } finally {
             finishRun(run, true);
         }
     }
 
-    private void restoreOne(RestoreRun run, String id, int expectedRev,
-                            String currentNetworkKey, IOException networkLookupError) {
+    private void restoreOne(RestoreRun run, String id, int expectedRev, LanNetwork.GuestNetwork network) {
         synchronized (this) {
             if (!isRunCurrentLocked(run) || idRevisionLocked(id) != expectedRev) return;
             if (hasOpenedIdLocked(id)) {
@@ -380,12 +412,7 @@ final class GuestSessions {
             tryCleanExpired(run, id, expectedRev, link);
             return;
         }
-        if (networkLookupError != null || !link.network.equals(currentNetworkKey)) {
-            putSuspendedIfCurrent(run, id, expectedRev, new SuspendedShare(
-                    id, link.title(), link.port, link.until,
-                    "等待原局域网和地址恢复", false, false));
-            return;
-        }
+        if (!checkNetwork(run, link, expectedRev, network)) return;
         GuestTransfer server;
         try {
             server = link.reopen(service, run.route, run.task);
@@ -423,16 +450,49 @@ final class GuestSessions {
             server.close();
             return;
         }
-        service.main.post(() -> publishRestoredOnMain(run, id, expectedRev, link, server));
+        service.main.post(() -> publishRestoredOnMain(run, id, expectedRev, link, server, network));
+    }
+
+    private boolean checkNetwork(RestoreRun run, GuestLink link, int expectedRev, LanNetwork.GuestNetwork network) {
+        if (run.approved != null && (network == null || !run.approved.network.sameConnection(network)
+                || !link.network.equals(run.approved.origins.get(link.id)))) {
+            putSuspendedIfCurrent(run, link.id, expectedRev, new SuspendedShare(link.id, link.title(), link.port,
+                    link.until, "网络或分享状态已变化，请重新检查后重试", false, false));
+            return false;
+        }
+        if (network != null && link.network.equals(network.key)) return true;
+        String original = LanNetwork.GuestNetwork.originalAddress(link.network);
+        String reason = original.isEmpty() ? "等待原局域网和地址恢复"
+                : "请连回原局域网，确认本机地址为 " + original + " 后重试";
+        if (network != null && network.canConfirm(link.network)) {
+            if (run.approved != null) return true;
+            reason = "无法识别原 Wi-Fi，连回原网络后点重试确认";
+            if (run.prompt != null) {
+                if (run.requested == null) run.requested = new WifiConfirmation(network, run.generation);
+                run.requested.origins.put(link.id, link.network);
+            }
+        }
+        putSuspendedIfCurrent(run, link.id, expectedRev,
+                new SuspendedShare(link.id, link.title(), link.port, link.until, reason, false, false));
+        return false;
     }
 
     private void publishRestoredOnMain(RestoreRun run, String id, int expectedRev,
-                                       GuestLink link, GuestTransfer server) {
+                                       GuestLink link, GuestTransfer server, LanNetwork.GuestNetwork network) {
+        boolean sameNetwork;
+        try {
+            // 系统网络可能先变化、节点切网回调稍后才到；开放前还须核对实际连接快照。
+            sameNetwork = network.sameConnection(run.route == null
+                    ? LanNetwork.GuestNetwork.LOOPBACK : run.route.guestNetwork());
+        } catch (IOException error) {
+            sameNetwork = false;
+        }
+        boolean sameEpoch = run.node.transportEpoch() == run.epoch;
         boolean publish;
         synchronized (this) {
             // 若 suspend() 已从 pending 摘走该实例并负责关闭，直接退出避免重复关闭或复活。
             if (!pending.remove(server)) return;
-            publish = isRunCurrentLocked(run)
+            publish = sameNetwork && sameEpoch && isRunCurrentLocked(run)
                     && service.online()
                     && idRevisionLocked(id) == expectedRev
                     && GuestLink.index(service).contains(id)
@@ -444,6 +504,10 @@ final class GuestSessions {
             }
         }
         if (!publish) {
+            if (!sameNetwork) {
+                putSuspendedIfCurrent(run, id, expectedRev, new SuspendedShare(
+                        id, link.title(), link.port, link.until, "网络已变化，请重新检查后重试", false, false));
+            }
             close(server);
             return;
         }
@@ -482,6 +546,7 @@ final class GuestSessions {
     private void finishRun(RestoreRun run, boolean postToMain) {
         Runnable done = () -> {
             boolean changed = false;
+            WifiConfirmation requested = null;
             synchronized (this) {
                 run.task.close();
                 if (run.singleId == null) {
@@ -499,8 +564,13 @@ final class GuestSessions {
                         changed = true;
                     }
                 }
+                if (changed && run.requested != null && run.generation == generation) {
+                    run.requested.origins.keySet().retainAll(suspended.keySet());
+                    if (run.requested.count() > 0) requested = run.requested;
+                }
             }
             if (changed) notifyChanged();
+            if (requested != null) run.prompt.accept(requested);
         };
         if (postToMain) service.main.post(done);
         else done.run();
@@ -524,13 +594,16 @@ final class GuestSessions {
         notice = suspended.values().iterator().next().reason;
     }
 
-    private synchronized boolean isRunCurrent(RestoreRun run) {
-        return isRunCurrentLocked(run);
+    private boolean isRunCurrent(RestoreRun run) {
+        if (run.node.transportEpoch() != run.epoch) return false;
+        synchronized (this) {
+            return isRunCurrentLocked(run);
+        }
     }
 
     private boolean isRunCurrentLocked(RestoreRun run) {
         if (service.stopped || run.task.isCancelled() || run.generation != generation) return false;
-        if (service.node != run.node || run.node == null || run.node.transportEpoch() != run.epoch) return false;
+        if (service.node != run.node || service.lanNetwork() != run.route) return false;
         if (run.singleId == null) return activeRun == run;
         return singleRuns.get(run.singleId) == run;
     }

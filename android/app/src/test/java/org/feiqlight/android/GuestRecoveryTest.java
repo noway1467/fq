@@ -35,7 +35,7 @@ public final class GuestRecoveryTest {
         GuestLink.indexOverride = null;
     }
 
-    private static LanNode.Listener quietListener() {
+    static LanNode.Listener quietListener() {
         return new LanNode.Listener() {
             public void peersChanged() { }
             public void error(String message) { }
@@ -54,7 +54,7 @@ public final class GuestRecoveryTest {
         return result;
     }
 
-    private static Button findButton(Dialog dialog, String text) {
+    static Button findButton(Dialog dialog, String text) {
         for (View v : views(dialog.getWindow().getDecorView())) {
             if (v instanceof Button && v.getVisibility() == View.VISIBLE && text.contentEquals(((Button) v).getText())) {
                 return (Button) v;
@@ -63,7 +63,7 @@ public final class GuestRecoveryTest {
         return null;
     }
 
-    private static boolean hasText(Dialog dialog, String snippet) {
+    static boolean hasText(Dialog dialog, String snippet) {
         for (View v : views(dialog.getWindow().getDecorView())) {
             if (v instanceof TextView && v.getVisibility() == View.VISIBLE) {
                 CharSequence t = ((TextView) v).getText();
@@ -73,7 +73,7 @@ public final class GuestRecoveryTest {
         return false;
     }
 
-    private static void settleShares(ChatService service) throws Exception {
+    static void settleShares(ChatService service) throws Exception {
         for (int i = 0; i < 4; i++) {
             if (!service.guestCleanup.isShutdown()) service.guestCleanup.submit(() -> { }).get(5, TimeUnit.SECONDS);
             if (!service.guestTasks.isShutdown()) service.guestTasks.submit(() -> { }).get(5, TimeUnit.SECONDS);
@@ -81,7 +81,7 @@ public final class GuestRecoveryTest {
         }
     }
 
-    private static String httpGetGuest(GuestTransfer server) throws Exception {
+    static String httpGetGuest(GuestTransfer server) throws Exception {
         HttpURLConnection conn = (HttpURLConnection) new URL("http://127.0.0.1:" + server.port() + "/api/guest")
                 .openConnection(java.net.Proxy.NO_PROXY);
         conn.setConnectTimeout(3000);
@@ -115,7 +115,7 @@ public final class GuestRecoveryTest {
         }
     }
 
-    private static void screenshot(Dialog dialog, String name) throws Exception {
+    static void screenshot(Dialog dialog, String name) throws Exception {
         String dirPath = System.getProperty("feiq.previewDir");
         if (dirPath == null || dirPath.isEmpty()) return;
         View view = dialog.getWindow().getDecorView();

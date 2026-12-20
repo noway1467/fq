@@ -78,7 +78,7 @@ final class GuestLink {
                     .put("identity", document.identityKey()));
         }
         JSONObject data = new JSONObject().put("token", server.token).put("port", server.port()).put("until", server.until)
-                .put("network", server.loopback ? "loopback" : route.guestNetworkKey()).put("upload", server.allowUpload)
+                .put("network", server.loopback ? "loopback" : route.guestNetwork().key).put("upload", server.allowUpload)
                 .put("text", server.allowText).put("files", files);
         GuestLink link = new GuestLink(UUID.randomUUID().toString(), data);
         try (FileOutputStream output = new FileOutputStream(file(context, link.id))) {

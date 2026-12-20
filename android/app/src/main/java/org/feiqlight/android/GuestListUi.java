@@ -238,11 +238,7 @@ final class GuestListUi {
             retryAll.setTextColor(a.BLUE);
             retryAll.setEnabled(!restoring);
             retryAll.setPadding(a.dp(10), a.dp(6), a.dp(10), a.dp(6));
-            retryAll.setOnClickListener(v -> {
-                clearError();
-                sessions.restore();
-                refresh(true);
-            });
+            retryAll.setOnClickListener(v -> retry(null));
             LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(-2, -2);
             rp.leftMargin = a.dp(8);
             top.addView(retryAll, rp);
@@ -256,6 +252,25 @@ final class GuestListUi {
             return;
         }
         for (GuestSessions.SuspendedShare item : pending) addSuspendedRow(item, now);
+    }
+
+    private void retry(String id) {
+        if (service != a.service || !dialog.isShowing()) return;
+        clearError();
+        sessions.retry(id, confirmation -> {
+            if (service != a.service || !dialog.isShowing() || !showingSuspended || a.isDestroyed()) return;
+            if (confirmation.hasDifferentWifiOrigins()) {
+                showError("无法确认这些分享来自同一 Wi-Fi，请逐条重试");
+                return;
+            }
+            String detail = "系统无法识别原 Wi-Fi。请确认已连回创建分享时的网络。恢复后，持有原链接的人可再次访问这 "
+                    + confirmation.count() + " 条分享。";
+            a.fileActionsUi.confirm("已连回原 Wi-Fi？", detail, "恢复分享", () -> {
+                if (service != a.service || !dialog.isShowing() || a.isDestroyed()) return;
+                if (!sessions.confirmWifi(confirmation)) showError("网络或分享状态已变化，请重新检查后重试");
+            });
+        });
+        refresh(true);
     }
 
     private Button action(String text) {
@@ -344,12 +359,7 @@ final class GuestListUi {
             Button retry = action(busy ? "恢复中…" : "重试恢复");
             retry.setTextColor(a.BLUE);
             retry.setEnabled(!busy);
-            retry.setOnClickListener(v -> {
-                if (service != a.service) return;
-                clearError();
-                sessions.retry(item.id);
-                refresh(true);
-            });
+            retry.setOnClickListener(v -> retry(item.id));
             LinearLayout.LayoutParams left = a.weight();
             left.rightMargin = a.dp(8);
             actions.addView(retry, left);
