@@ -21,6 +21,8 @@ namespace FeiqLight.Tests
         [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr window,int message,IntPtr wparam,IntPtr lparam);
         [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr window,int index);
         [DllImport("user32.dll")] private static extern int SetWindowLong(IntPtr window,int index,int value);
+        [DllImport("dwmapi.dll")]
+        private static extern int DwmGetWindowAttribute(IntPtr window, int attribute, out int value, int size);
         private static IEnumerable<Control> All(Control parent) { yield return parent; foreach(Control child in parent.Controls) foreach(Control nested in All(child)) yield return nested; }
         private static void Check(bool value,string message) { if(!value)throw new Exception(message); }
         private static void Run(string name,Action action) { try {action();passed++;Console.WriteLine("PASS "+name);} catch(Exception error) {failed++;Console.WriteLine("FAIL "+name+": "+error);} }
@@ -252,6 +254,55 @@ namespace FeiqLight.Tests
         }
         private static void RunStabilityTests()
         {
+            Run("Load 内模态子窗不会随父窗首帧一起隐藏", () =>
+            {
+                bool childVisible = false;
+                using (var owner = new ModernWindow())
+                {
+                    owner.Load += delegate
+                    {
+                        using (var child = new ModernWindow())
+                        using (var timer = new System.Windows.Forms.Timer { Interval = 50 })
+                        {
+                            int ticks = 0;
+                            timer.Tick += delegate
+                            {
+                                if (++ticks < 6) return;
+                                timer.Stop();
+                                int cloak;
+                                int result = DwmGetWindowAttribute(child.Handle, 14, out cloak, sizeof(int));
+                                childVisible = child.Visible && (result != 0 || cloak == 0);
+                                child.Close();
+                            };
+                            timer.Start();
+                            child.ShowDialog(owner);
+                        }
+                    };
+                    owner.Show();
+                    Check(childVisible, "Load 内的模态子窗被 DWM 持续隐藏，无法操作");
+                    int ownerCloak;
+                    int status = DwmGetWindowAttribute(owner.Handle, 14, out ownerCloak, sizeof(int));
+                    Check(status != 0 || ownerCloak == 0, "Load 返回后父窗未释放隐藏状态");
+                }
+            });
+            Run("副窗首次打开和重新显示时整树绘制完成且释放临时合成", () =>
+            {
+                using (var window = new ModernWindow())
+                using (var child = new Panel { Dock = DockStyle.Fill })
+                {
+                    window.Surface.Controls.Add(child);
+                    int paints = 0;
+                    child.Paint += delegate { paints++; };
+                    window.Show();
+                    Check(paints > 0, "首次 Show 返回时子控件仍未绘制");
+                    window.Hide();
+                    child.Invalidate();
+                    int before = paints;
+                    window.Show();
+                    Check(paints > before, "再次显示时未刷新子控件");
+                    Check((GetWindowLong(window.Handle, -20) & 0x02000000) == 0, "首帧后仍占用合成样式");
+                }
+            });
             Run("缩放捕获失败不启用合成",ResizeCaptureAcquisition);
             Run("缩放合成仅撤销本次样式且松手不重复重绘",ResizeCompositionCleanup);
             Run("失活清除缩放捕获、合成与待执行帧",ResizeDeactivationCleanup);

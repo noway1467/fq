@@ -138,7 +138,20 @@ namespace FeiqLight
             action = Theme.Button("继续接收", delegate { RunAction(); }, true); action.Dock = DockStyle.Fill; action.Margin = new Padding(8, 0, 4, 0); footer.Controls.Add(action, 1, 0);
             secondary = Theme.Button("打开文件", delegate { RunSecondary(); }, false); secondary.Dock = DockStyle.Fill; secondary.Margin = new Padding(4, 0, 4, 0); DialogLayout.StyleSecondary(secondary); footer.Controls.Add(secondary, 2, 0);
             more = Theme.IconButton("more", "任务操作", delegate { contextPoint=null;ShowActions(); }, false); more.Dock = DockStyle.Fill; more.Margin = Padding.Empty; footer.Controls.Add(more, 3, 0); body.Controls.Add(footer, 0, 5);
-            Shown += async delegate { ApplyColors();try { await main.LoadTransfers(); if(!IsDisposed){RefreshRows();main.CheckLocalFilesAsync(main.TransferRecords);} } catch(Exception error){if(!IsDisposed)summary.Text="读取失败："+error.Message;} };
+            Shown += async delegate
+            {
+                try
+                {
+                    await main.LoadTransfers();
+                    if (IsDisposed) return;
+                    RefreshRows();
+                    main.CheckLocalFilesAsync(main.TransferRecords);
+                }
+                catch (Exception error)
+                {
+                    if (!IsDisposed) summary.Text = "读取失败：" + error.Message;
+                }
+            };
             main.LocalFilesChanged += OnLocalFilesChanged;
             Activated += delegate { RefreshRows(); main.CheckLocalFilesAsync(main.TransferRecords); };
             Theme.Changed += ApplyColors;
@@ -630,28 +643,18 @@ namespace FeiqLight
             placement = saved;
             if (saved != null && saved.Width > 0 && saved.Height > 0)
             {
-                Rectangle requested = new Rectangle(Math.Max(-100000, Math.Min(100000, saved.X)), Math.Max(-100000, Math.Min(100000, saved.Y)), Math.Min(100000, saved.Width), Math.Min(100000, saved.Height));
-                Rectangle area = Screen.FromRectangle(requested).WorkingArea;
-                MinimumSize = new Size(Math.Min(MinimumSize.Width, area.Width), Math.Min(MinimumSize.Height, area.Height));
-                int width = Math.Min(area.Width, Math.Max(MinimumSize.Width, requested.Width));
-                int height = Math.Min(area.Height, Math.Max(MinimumSize.Height, requested.Height));
-                StartPosition = FormStartPosition.Manual;
-                Bounds = new Rectangle(Math.Max(area.Left, Math.Min(requested.X, area.Right - width)), Math.Max(area.Top, Math.Min(requested.Y, area.Bottom - height)), width, height);
-                if (saved.Maximized) WindowState = FormWindowState.Maximized;
+                WindowGeometry.Restore(this, saved);
             }
+            ApplyColors();
             windowLoaded = true;
             TrackWindowPlacement(this, EventArgs.Empty);
         }
         private void TrackWindowPlacement(object sender, EventArgs e)
         {
-            if (!windowLoaded || !Visible || WindowState == FormWindowState.Minimized) return;
-            Rectangle normal = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
-            if (normal.Width <= 0 || normal.Height <= 0) return;
-            bool maximized = WindowState == FormWindowState.Maximized;
-            if (placement != null && placement.X == normal.X && placement.Y == normal.Y && placement.Width == normal.Width && placement.Height == normal.Height && placement.Maximized == maximized) return;
-            placement = new WindowPlacement { X = normal.X, Y = normal.Y, Width = normal.Width, Height = normal.Height, Maximized = maximized };
+            if (!windowLoaded || !WindowGeometry.Track(this, ref placement)) return;
             placementPending = true;
-            windowSaveTimer.Stop(); windowSaveTimer.Start();
+            windowSaveTimer.Stop();
+            windowSaveTimer.Start();
         }
         private void SaveWindowPlacement()
         {

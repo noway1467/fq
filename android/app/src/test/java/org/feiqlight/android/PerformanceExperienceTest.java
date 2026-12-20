@@ -504,13 +504,22 @@ public class PerformanceExperienceTest {
                     about.dismiss();
 
                     // 清理弹窗空预览 (U3)
-                    a.historyStorageUi.cleanupUi.show();
+                    a.settingsUi.settings(2);
+                    Dialog settings = ShadowDialog.getLatestDialog();
+                    View page = settings.getWindow().getDecorView().findViewWithTag("settings-page:2");
+                    findButtonByText(page, "聊天记录保存、导入与导出").performClick();
+                    Dialog storage = ShadowDialog.getLatestDialog();
+                    assertNotSame(settings, storage);
+                    assertNull(findButtonByText(storage.getWindow().getDecorView(), "按条件筛选清理…"));
+                    assertNull(findButtonByText(storage.getWindow().getDecorView(), "按条件清理聊天记录"));
+                    storage.dismiss();
+                    findButtonByText(page, "按条件清理聊天记录").performClick();
                     Dialog emptyCleanup = ShadowDialog.getLatestDialog();
                     assertNotNull("空数据应可打开清理弹窗", emptyCleanup);
                     assertTrue(emptyCleanup.isShowing());
-                    waitForCleanupPreview(service, emptyCleanup, "0 条可删除");
+                    waitForCleanupPreview(a, emptyCleanup, 0, "全部联系人");
                     Button emptyDelRec = findButtonByText(emptyCleanup.getWindow().getDecorView(), "删除聊天记录…");
-                    Button emptyDelFile = findButtonByText(emptyCleanup.getWindow().getDecorView(), "清理本机接收文件…");
+                    Button emptyDelFile = findButtonByText(emptyCleanup.getWindow().getDecorView(), "清理接收文件…");
                     Button emptyCancel = findButtonByText(emptyCleanup.getWindow().getDecorView(), "取消");
                     assertNotNull(emptyDelRec);
                     assertNotNull(emptyDelFile);
@@ -519,6 +528,7 @@ public class PerformanceExperienceTest {
                     assertFalse("空预览清理文件按钮应禁用", emptyDelFile.isEnabled());
                     emptyCancel.performClick();
                     assertFalse("取消应关闭空预览弹窗", emptyCleanup.isShowing());
+                    settings.dismiss();
                 }
             }
 
@@ -555,17 +565,17 @@ public class PerformanceExperienceTest {
                 try (ActivityController<MainActivity> ac = Robolectric.buildActivity(MainActivity.class).create().start().resume()) {
                     MainActivity a = ac.get();
                     a.service = service;
-                    a.historyStorageUi.cleanupUi.show();
+                    a.settingsUi.cleanupUi.show();
                     Dialog d = ShadowDialog.getLatestDialog();
                     assertNotNull(d);
-                    waitForCleanupPreview(service, d, "2 条可删除");
+                    waitForCleanupPreview(a, d, 2, "全部联系人");
                     android.widget.Spinner peerSpin = (android.widget.Spinner) findByDescription(
                             d.getWindow().getDecorView(), "清理筛选联系人");
                     assertNotNull(peerSpin);
                     assertEquals(2, peerSpin.getCount());
                     peerSpin.setSelection(1);
-                    waitForCleanupPreview(service, d, longPeerName);
-                    assertEquals(longPeerId, a.historyStorageUi.cleanupUi.currentPreview().filter.peerId);
+                    waitForCleanupPreview(a, d, 2, longPeerName);
+                    assertEquals(longPeerId, a.settingsUi.cleanupUi.currentPreview().filter.peerId);
                     ViewGroup contact = (ViewGroup) peerSpin.getAdapter().getDropDownView(1, null, peerSpin);
                     assertTrue(contact.getChildAt(0).getBackground() instanceof AvatarDrawable);
                     assertEquals("✓", ((TextView) contact.getChildAt(contact.getChildCount() - 1)).getText());
@@ -574,17 +584,17 @@ public class PerformanceExperienceTest {
                     dates.setSelection(1);
                     java.time.ZoneId zone = java.time.ZoneId.systemDefault();
                     java.time.LocalDate cutoff = java.time.LocalDate.now(zone).minusDays(7);
-                    waitForCleanupPreview(service, d, cutoff + " 之前");
+                    waitForCleanupPreview(a, d, 2, cutoff + " 之前");
                     assertEquals(cutoff.atStartOfDay(zone).toInstant().toEpochMilli(),
-                            a.historyStorageUi.cleanupUi.currentPreview().filter.beforeMillis.longValue());
+                            a.settingsUi.cleanupUi.currentPreview().filter.beforeMillis.longValue());
                     TextView previewView = (TextView) findByDescription(d.getWindow().getDecorView(), "清理预览");
                     assertNotNull(previewView);
-                    assertTrue(previewView.getText().toString().contains("命中聊天记录：2 条可删除"));
-                    assertTrue(previewView.getText().toString().contains(longPeerName));
+                    assertEquals("清理预览", previewView.getText().toString());
+                    assertTrue(a.settingsUi.cleanupUi.currentPreview().scopeText.contains(longPeerName));
                     saveDialogScreenshot(d, "android-cleanup-" + (dark ? "dark" : "light") + ".png");
                     peerSpin.setSelection(0);
-                    waitForCleanupPreview(service, d, "全部联系人");
-                    assertEquals("", a.historyStorageUi.cleanupUi.currentPreview().filter.peerId);
+                    waitForCleanupPreview(a, d, 2, "全部联系人");
+                    assertEquals("", a.settingsUi.cleanupUi.currentPreview().filter.peerId);
                     Button cancelBtn = findButtonByText(d.getWindow().getDecorView(), "取消");
                     assertNotNull(cancelBtn);
                     cancelBtn.performClick();
@@ -600,10 +610,10 @@ public class PerformanceExperienceTest {
             try (ActivityController<MainActivity> ac = Robolectric.buildActivity(MainActivity.class).create().start().resume()) {
                 MainActivity a = ac.get();
                 a.service = service;
-                a.historyStorageUi.cleanupUi.show();
+                a.settingsUi.cleanupUi.show();
                 Dialog cleanupDialog = ShadowDialog.getLatestDialog();
                 assertNotNull(cleanupDialog);
-                waitForCleanupPreview(service, cleanupDialog, "2 条可删除");
+                waitForCleanupPreview(a, cleanupDialog, 2, "全部联系人");
 
                 // 3a) SQLite 写失败注入
                 android.database.sqlite.SQLiteDatabase db = service.store.getWritableDatabase();
@@ -619,7 +629,7 @@ public class PerformanceExperienceTest {
                 assertNotNull(confirmFailOk);
                 confirmFailOk.performClick();
                 waitForIdle(service);
-                waitForCleanupPreview(service, cleanupDialog, "2 条可删除");
+                waitForCleanupPreview(a, cleanupDialog, 2, "全部联系人");
                 assertEquals("SQLite失败后记录数仍为2", 2, service.store.allMessagesForPeer(longPeerId).size());
                 assertTrue("失败后按钮必须恢复可用不锁死", delRecBtn.isEnabled());
 
@@ -632,7 +642,7 @@ public class PerformanceExperienceTest {
                 assertNotNull(confirmOkBtn);
                 confirmOkBtn.performClick();
                 waitForIdle(service);
-                waitForCleanupPreview(service, cleanupDialog, "0 条可删除");
+                waitForCleanupPreview(a, cleanupDialog, 0, "全部联系人");
                 assertEquals("恢复后再次操作应成功删除记录", 0, service.store.allMessagesForPeer(longPeerId).size());
                 assertTrue("仅删记录时接收文件仍保留", recv1.exists());
 
@@ -641,10 +651,10 @@ public class PerformanceExperienceTest {
                 mClose.number = 9; mClose.outgoing = false; mClose.time = oldTime + 9; mClose.text = "旧窗口关闭隔离"; mClose.state = "已收到";
                 service.store.message(lp, mClose, false, true);
                 cleanupDialog.dismiss();
-                a.historyStorageUi.cleanupUi.show();
+                a.settingsUi.cleanupUi.show();
                 Dialog oldWindow = ShadowDialog.getLatestDialog();
                 assertNotNull(oldWindow);
-                waitForCleanupPreview(service, oldWindow, "1 条可删除");
+                waitForCleanupPreview(a, oldWindow, 1, "全部联系人");
                 java.util.concurrent.CountDownLatch blockQueue = new java.util.concurrent.CountDownLatch(1);
                 java.util.concurrent.CountDownLatch queueEntered = new java.util.concurrent.CountDownLatch(1);
                 service.queue(() -> {
@@ -666,7 +676,7 @@ public class PerformanceExperienceTest {
                 assertFalse(oldWindow.isShowing());
 
                 // 旧回调尚在排队时立刻重开新窗口
-                a.historyStorageUi.cleanupUi.show();
+                a.settingsUi.cleanupUi.show();
                 Dialog newWindow = ShadowDialog.getLatestDialog();
                 assertNotNull(newWindow);
                 assertNotSame(oldWindow, newWindow);
@@ -681,10 +691,10 @@ public class PerformanceExperienceTest {
                 LanNode.Message m3 = new LanNode.Message();
                 m3.number = 3; m3.outgoing = false; m3.time = oldTime + 3; m3.text = "测试排队拒绝"; m3.state = "已收到";
                 service.store.message(lp, m3, false, true);
-                a.historyStorageUi.cleanupUi.show();
+                a.settingsUi.cleanupUi.show();
                 Dialog rejectDialog = ShadowDialog.getLatestDialog();
                 assertNotNull(rejectDialog);
-                waitForCleanupPreview(service, rejectDialog, "1 条可删除");
+                waitForCleanupPreview(a, rejectDialog, 1, "全部联系人");
                 Button delBtn3 = findButtonByText(rejectDialog.getWindow().getDecorView(), "删除聊天记录…");
                 assertNotNull(delBtn3);
                 delBtn3.performClick();
@@ -719,17 +729,24 @@ public class PerformanceExperienceTest {
         Shadows.shadowOf(service.main.getLooper()).idle();
     }
 
-    private static void waitForCleanupPreview(ChatService service, Dialog dialog, String expectedPart)
+    private static void waitForCleanupPreview(MainActivity host, Dialog dialog, int count, String scope)
             throws InterruptedException {
         long deadline = System.currentTimeMillis() + 5000;
+        View root = dialog.getWindow().getDecorView();
         while (System.currentTimeMillis() < deadline) {
-            Shadows.shadowOf(service.main.getLooper()).idle();
-            TextView view = (TextView) findByDescription(dialog.getWindow().getDecorView(), "清理预览");
-            if (view != null && view.getText().toString().contains(expectedPart)) return;
+            Shadows.shadowOf(host.service.main.getLooper()).idle();
+            HistoryCleanup.Preview result = host.settingsUi.cleanupUi.currentPreview();
+            if (result != null && result.deletableRecordCount == count && result.scopeText.contains(scope)) {
+                assertEquals(count + " 条", ((TextView) root.findViewWithTag("聊天记录")).getText());
+                assertEquals(result.receivedTargets.size() + " 个", ((TextView) root.findViewWithTag("接收文件")).getText());
+                assertEquals(MainActivity.size(result.deletableReceivedBytes),
+                        ((TextView) root.findViewWithTag("可释放空间")).getText());
+                return;
+            }
             Thread.sleep(20);
         }
-        TextView view = (TextView) findByDescription(dialog.getWindow().getDecorView(), "清理预览");
-        fail("等待清理预览包含[" + expectedPart + "]超时，当前=" + (view == null ? "null" : view.getText()));
+        TextView view = (TextView) findByDescription(root, "清理预览");
+        fail("等待清理预览 " + scope + " / " + count + " 条超时，当前=" + view.getText());
     }
 
     private static void saveDialogScreenshot(Dialog dialog, String fileName) throws IOException {

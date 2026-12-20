@@ -262,9 +262,12 @@ namespace FeiqLight
                 int gap = (int)Math.Round(6 * scale);
                 int totalW = (int)Math.Round(icon) + gap + label.Width;
                 int left = Math.Max((int)Math.Round(8 * scale), (Width - totalW) / 2);
-                Theme.Glyph(g, Glyph, new RectangleF(left, (Height - icon) / 2F, icon, icon), color);
-                int labelLeft = left + (int)Math.Round(icon) + gap;
-                int labelWidth = Math.Max(1, Width - labelLeft - (int)Math.Round(6 * scale));
+                bool trailing = Glyph == "chevron-down";
+                Color glyphColor = Enabled ? Theme.Blend(Theme.Muted, color, .8F) : color;
+                int labelWidth = Math.Max(1, Width - left - (int)Math.Round(icon + 8 * scale) - gap);
+                int iconLeft = trailing ? left + Math.Min(label.Width, labelWidth) + gap : left;
+                Theme.Glyph(g, Glyph, new RectangleF(iconLeft, (Height - icon) / 2F, icon, icon), glyphColor);
+                int labelLeft = trailing ? left : left + (int)Math.Round(icon) + gap;
                 var labelRect = new Rectangle(labelLeft, 0, labelWidth, Height);
                 TextRenderer.DrawText(
                     g,
@@ -272,7 +275,7 @@ namespace FeiqLight
                     Font,
                     labelRect,
                     color,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding |
                     TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
                 return;
             }
@@ -512,7 +515,7 @@ namespace FeiqLight
                 Height - halo * 2 - stroke);
             if (box.Width < 4 || box.Height < 4) return;
             float radius = Math.Min(8 * scale, Math.Min(box.Width, box.Height) / 2F);
-            Color rest = Theme.Blend(Theme.Ink, Input.BackColor, Theme.Dark ? .15F : .11F);
+            Color rest = Theme.Blend(Theme.Muted, Theme.Line, Theme.Dark ? .4F : .24F);
             Color hovered = Theme.Blend(Theme.Ink, Input.BackColor, Theme.Dark ? .28F : .24F);
             Color edge = Enabled
                 ? Motion.Mix(Motion.Mix(rest, hovered, hover.Value), Theme.Blue, f)
@@ -648,7 +651,7 @@ namespace FeiqLight
                 h);
             if (detail.Height == 0) track.Y = (Height - h) / 2F;
             track.Y = Math.Max(3 * scale, Math.Min(Height - h - 3 * scale, track.Y));
-            Color off = Theme.Blend(Theme.Muted, BackColor, Theme.Dark ? .48F : .36F);
+            Color off = Theme.Blend(Theme.Muted, BackColor, Theme.Dark ? .58F : .54F);
             Color fill = Motion.Mix(off, Theme.Blue, k);
             if (!Enabled)
             {

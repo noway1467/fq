@@ -75,7 +75,29 @@ namespace FeiqLight
             scale=NormalizeScale(scale);
             GraphicsState state=g.Save();
             try {
-                g.SetClip(area,CombineMode.Intersect);g.TranslateTransform(area.X,area.Y);area=new Rectangle(Point.Empty,area.Size);
+                g.SetClip(area, CombineMode.Intersect);
+                if (pattern == "aurora")
+                {
+                    if (area.X == 0 && area.Y == 0)
+                    {
+                        DrawAurora(g, area, Theme.Wallpaper, Theme.Blue, Theme.Dark);
+                    }
+                    else
+                    {
+                        // 非零偏移下 GDI+ 双三次放大存在 1 LSB 舍入差；先在原点采样再整像素贴回，保证拖动与缓存逐像素一致。
+                        using (Bitmap frame = new Bitmap(area.Width, area.Height, PixelFormat.Format32bppPArgb))
+                        {
+                            using (Graphics fg = Graphics.FromImage(frame))
+                            {
+                                DrawAurora(fg, new Rectangle(Point.Empty, area.Size), Theme.Wallpaper, Theme.Blue, Theme.Dark);
+                            }
+                            g.DrawImageUnscaled(frame, area.Location);
+                        }
+                    }
+                    return;
+                }
+                g.TranslateTransform(area.X, area.Y);
+                area = new Rectangle(Point.Empty, area.Size);
                 if(pattern=="image"&&image!=null) {
                     g.InterpolationMode=fast?InterpolationMode.Bilinear:InterpolationMode.HighQualityBicubic;
                     double ratio=Math.Max((double)area.Width/image.Width,(double)area.Height/image.Height);
@@ -85,8 +107,10 @@ namespace FeiqLight
                     return;
                 }
                 if(pattern=="none") {using(SolidBrush solid=new SolidBrush(Theme.Wallpaper))g.FillRectangle(solid,area);return;}
-                Gradient(g,area);
-                if(pattern=="lines")Waves(g,area,scale);else if(pattern=="grid")Grid(g,area,scale);else if(pattern=="aurora")Aurora(g,area,scale);else Doodles(g,area,scale);
+                Gradient(g, area);
+                if (pattern == "lines") Waves(g, area, scale);
+                else if (pattern == "grid") Grid(g, area, scale);
+                else Doodles(g, area, scale);
             } finally {g.Restore(state);}
         }
         // 四色自由渐变：低分辨率逐点混色后双三次放大，柔和且与窗口尺寸无关。
@@ -113,11 +137,16 @@ namespace FeiqLight
                 if(gradientSmall!=null)gradientSmall.Dispose();
                 gradientSmall=small;gradientKey=key;
             }
+            DrawGradient(g, area, gradientSmall);
+        }
+
+        private static void DrawGradient(Graphics g, Rectangle area, Bitmap sample)
+        {
             // GDI+ 大倍率放大时双三次反而比双线性快（约 6ms 对 18ms，760×600），拖动与静止共用同一模式，松手不跳色。
             g.InterpolationMode=InterpolationMode.HighQualityBicubic;g.PixelOffsetMode=PixelOffsetMode.HighQuality;
             using(ImageAttributes attributes=new ImageAttributes()) {
                 attributes.SetWrapMode(WrapMode.TileFlipXY);
-                g.DrawImage(gradientSmall,area,0,0,w,h,GraphicsUnit.Pixel,attributes);
+                g.DrawImage(sample, area, 0, 0, sample.Width, sample.Height, GraphicsUnit.Pixel, attributes);
             }
         }
         private static Color PatternColor(int alpha) { return Theme.Dark?Color.FromArgb(alpha*2/3,255,255,255):Color.FromArgb(alpha,Theme.Blend(Color.Black,Theme.Blue,.55F)); }
@@ -181,21 +210,53 @@ namespace FeiqLight
                 for(int y=0;y<area.Height;y+=cell*4)for(int x=0;x<area.Width;x+=cell*4) g.FillEllipse(dot,x-r,y-r,r*2,r*2);
             }
         }
-        private static void Aurora(Graphics g,Rectangle area,float scale)
+        private static Bitmap aurora;
+        private static Color auroraWall, auroraAccent;
+        private static bool auroraDark;
+
+        internal static void DrawAurora(Graphics g, Rectangle area, Color wall, Color accent, bool dark)
         {
-            g.SmoothingMode=SmoothingMode.AntiAlias;
-            float w=Math.Max(1,area.Width),h=Math.Max(1,area.Height);
-            Color c0=Color.FromArgb(Theme.Dark?34:42,Theme.WallpaperColors[1]);
-            Color c1=Color.FromArgb(Theme.Dark?28:36,Theme.WallpaperColors[3]);
-            using(SolidBrush b0=new SolidBrush(c0))using(SolidBrush b1=new SolidBrush(c1))
-            using(Pen ring=new Pen(PatternColor(24),Math.Max(1.2F,1.4F*scale)))
+            // 光带按归一化坐标采样，缩放和聊天滚动复用小位图。预览传入尚未保存的配色。
+            if (aurora == null || auroraWall != wall || auroraAccent != accent || auroraDark != dark)
             {
-                g.FillEllipse(b0,-w*.15F,-h*.08F,w*.72F,h*.48F);
-                g.FillEllipse(b1,w*.42F,h*.28F,w*.76F,h*.52F);
-                g.FillEllipse(b0,w*.10F,h*.64F,w*.68F,h*.46F);
-                g.DrawEllipse(ring,-w*.08F,h*.04F,w*.68F,h*.42F);
-                g.DrawEllipse(ring,w*.32F,h*.36F,w*.74F,h*.48F);
+                if (aurora != null) aurora.Dispose();
+                aurora = AuroraSample(wall, accent, dark);
+                auroraWall = wall;
+                auroraAccent = accent;
+                auroraDark = dark;
             }
+            DrawGradient(g, area, aurora);
+        }
+
+        private static Bitmap AuroraSample(Color wall, Color accent, bool dark)
+        {
+            const int width = 128, height = 144;
+            var sample = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+            bool warm = accent.R > accent.B && accent.R > accent.G;
+            Color sky = Theme.Blend(dark ? Color.FromArgb(10, 21, 47) : Color.FromArgb(198, 215, 251), wall, .58F);
+            Color mist = Theme.Blend(dark ? Color.FromArgb(38, 40, 85) : Color.FromArgb(234, 228, 252), wall, .54F);
+            Color light = warm ? Color.FromArgb(255, 213, 157) : Color.FromArgb(104, 238, 209);
+            Color edge = warm ? Color.FromArgb(255, 147, 156) : Color.FromArgb(137, 138, 251);
+            for (int x = 0; x < width; x++)
+            {
+                double u = (x + .5) / width;
+                double arc = .68 - .56 * u + .105 * Math.Sin(6.3 * u - .65) + .035 * Math.Sin(12 * u + .3);
+                double sweep = .96 - .48 * u - .14 * Math.Sin(5.4 * u + .55);
+                Color ribbon = Theme.Blend(light, accent, (float)(.64 + .28 * Math.Sin(4.9 * u + .4)));
+                for (int y = 0; y < height; y++)
+                {
+                    double v = (y + .5) / height;
+                    double d = v - arc;
+                    double glow = Math.Exp(-Math.Abs(d) * (d < 0 ? 6 : 24));
+                    double veil = Math.Exp(-Math.Abs(v - sweep) * (v < sweep ? 8 : 32));
+                    Color pixel = Theme.Blend(mist, sky, (float)v);
+                    pixel = Theme.Blend(edge, pixel, (float)(veil * (dark ? .27 : .25)));
+                    pixel = Theme.Blend(ribbon, pixel, (float)(glow * (dark ? .42 : .47)));
+                    float rim = (float)(Math.Exp(-Math.Abs(d) * 85) * (dark ? .09 : .35));
+                    sample.SetPixel(x, y, Theme.Blend(Color.White, pixel, rim));
+                }
+            }
+            return sample;
         }
     }
 }

@@ -126,7 +126,9 @@ namespace FeiqLight
             Check(preview.ProtectedBusyRecords.Count == 1, "U3: 在途记录应受保护，实际=" + preview.ProtectedBusyRecords.Count);
             Check(preview.ProtectedOriginalFiles == 1, "U3: 发送原件应被标记受保护，实际=" + preview.ProtectedOriginalFiles);
             Check(preview.DeletableReceivedFileCount == 1,
-                "U3: 预览命中已登记接收文件应为 1，实际=" + preview.DeletableReceivedFileCount + " | " + preview.SummaryText());
+                "U3: 预览命中已登记接收文件应为 1，实际=" + preview.DeletableReceivedFileCount);
+            Check(preview.ProtectedSummary() == "已保护  待处理记录 1 条 · 发送原件 1 个 · 未授权或已变更文件 1 个",
+                "U3: 受保护分类或数量不正确：" + preview.ProtectedSummary());
             Check(preview.DeletableReceivedBytes == 2 * 1024 * 1024 && !preview.ReviewedReceivedPaths.ContainsKey(sibling),
                 "U3: 同批小文件进入了大文件清理预览");
             Check(preview.ProtectedUnauthorizedFiles == 1, "U3: 长度不符/未登记文件应受保护，实际=" + preview.ProtectedUnauthorizedFiles);
@@ -393,6 +395,10 @@ namespace FeiqLight
             }
             Check(cleanup.CurrentPreview.Filter.BeforeLocal == DateTime.Today.AddDays(-7) &&
                 cleanup.CurrentPreview.Filter.MinAttachmentBytes == 1, "筛选条件没有正确应用");
+            Check(GetField<Label>(cleanup, "recordCount").Text == cleanup.CurrentPreview.DeletableRecords.Count + " 条" &&
+                GetField<Label>(cleanup, "fileCount").Text == cleanup.CurrentPreview.DeletableReceivedFileCount + " 个" &&
+                GetField<Label>(cleanup, "fileSize").Text == Theme.SizeText(cleanup.CurrentPreview.DeletableReceivedBytes),
+                "清理预览三项统计与筛选结果不一致");
             CaptureCleanup(cleanup, "cleanup", dark);
         }
 
@@ -426,13 +432,31 @@ namespace FeiqLight
                         {
                             if (form is SettingsDialog)
                             {
-                                Descendants(form).OfType<Button>().Single(b => b.Text == "聊天记录保存、导入与导出").PerformClick();
+                                var actions = Descendants(form).OfType<Button>().ToArray();
+                                Button open = actions.Single(b => b.Text == "按条件清理聊天记录");
+                                Check(open.Visible && open.Enabled, "存储管理缺少可用的条件清理入口");
+                                var grid = (TableLayoutPanel)open.Parent;
+                                Check(grid.ColumnCount == 2 && grid.RowCount == 2 && grid.Controls.Count == 4,
+                                    "存储管理应为两行两列");
+                                var body = GetField<Panel>(form, "body");
+                                body.AutoScrollPosition = new Point(0, body.DisplayRectangle.Height);
+                                Check(grid.Controls.Cast<Button>().All(b => b.BackColor != grid.BackColor &&
+                                    b.Width >= TextRenderer.MeasureText(b.Text, b.Font).Width), "操作按钮底色或宽度异常");
+                                CaptureCleanup(form, "storage", dark);
+                                form.Size = form.MinimumSize;
+                                body.AutoScrollPosition = new Point(0, body.DisplayRectangle.Height);
+                                CaptureCleanup(form, "storage-narrow", dark);
+                                Check(grid.Controls.Cast<Button>().All(b => b.Width >=
+                                    TextRenderer.MeasureText(b.Text, b.Font, Size.Empty, TextFormatFlags.NoPadding).Width + 24),
+                                    "窄窗存储管理按钮文字被截断：" + grid.Size);
+                                actions.Single(b => b.Text == "聊天记录保存、导入与导出").PerformClick();
+                                open.PerformClick();
+                                if (failure == null) open.PerformClick();
                             }
                             else if (form is HistoryStorageDialog)
                             {
-                                Button open = Descendants(form).OfType<Button>().Single(b => b.Text == "按条件清理…");
-                                open.PerformClick();
-                                if (failure == null) open.PerformClick();
+                                Check(!Descendants(form).OfType<Button>().Any(b => b.Text.Contains("清理")),
+                                    "导入导出页仍显示清理入口");
                             }
                             else if (form is HistoryCleanupDialog)
                             {
@@ -448,8 +472,8 @@ namespace FeiqLight
                     timer.Start();
                     main.OpenSettings(SettingsPage.Files);
                     timer.Stop();
-                    if (failure != null) throw new Exception("从聊天记录管理操作清理弹窗失败", failure);
-                    Check(opened == 2, "未能从聊天记录管理连续两次打开清理弹窗");
+                    if (failure != null) throw new Exception("从存储管理操作清理弹窗失败", failure);
+                    Check(opened == 2, "未能从存储管理连续两次打开清理弹窗");
                 }
             }
             finally { Application.ThreadException -= capture; }

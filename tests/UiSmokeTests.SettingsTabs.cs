@@ -71,7 +71,7 @@ namespace FeiqLight.Tests
                         var visible = All(dialog).Where(c => c.Visible &&
                             (c.AccessibleName ?? "").StartsWith("设置内容：")).Single();
                         Check(visible.AccessibleName == "设置内容：" + names[i], "设置分类混在一起");
-                        foreach (string action in new[] { "清理已接收文件", "整理聊天记录索引", "聊天记录保存、导入与导出" })
+                        foreach (string action in new[] { "清理已接收文件", "按条件清理聊天记录", "整理聊天记录索引", "聊天记录保存、导入与导出" })
                             Check(Button(dialog, action).Visible == (names[i] == "文件"), "文件管理入口归属错误：" + action);
                         Check(nickname.Text == "标签页修改", "切换丢失修改");
                         Render(dialog, "preview-settings-tab-" + i + (night ? "-dark" : ""));

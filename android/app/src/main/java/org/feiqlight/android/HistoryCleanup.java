@@ -100,18 +100,12 @@ final class HistoryCleanup {
             this.scopeText = scopeText;
         }
 
-        String summaryText() {
-            return "筛选范围：" + scopeText
-                    + "\n命中聊天记录：" + deletableRecordCount + " 条可删除"
-                    + (protectedBusyRecords > 0
-                            ? "（已保护 " + protectedBusyRecords + " 条在途/待处理记录）" : "")
-                    + "\n命中本机接收文件：" + receivedTargets.size() + " 个可清理（"
-                    + MainActivity.size(deletableReceivedBytes) + "）"
-                    + (protectedUnauthorizedFiles > 0
-                            ? "，已保护 " + protectedUnauthorizedFiles + " 个未授权或已变更文件" : "")
-                    + (protectedOriginalFiles > 0
-                            ? "；已保护 " + protectedOriginalFiles + " 个发送原件" : "")
-                    + "\n说明：删除记录与清理接收文件需分别确认，发送原件与在途任务均受保护。";
+        String protectedSummary() {
+            List<String> items = new ArrayList<>();
+            if (protectedBusyRecords > 0) items.add("待处理记录 " + protectedBusyRecords + " 条");
+            if (protectedOriginalFiles > 0) items.add("发送原件 " + protectedOriginalFiles + " 个");
+            if (protectedUnauthorizedFiles > 0) items.add("未授权或已变更文件 " + protectedUnauthorizedFiles + " 个");
+            return items.isEmpty() ? "" : "已保护  " + String.join(" · ", items);
         }
     }
 

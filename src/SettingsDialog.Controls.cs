@@ -9,7 +9,7 @@ namespace FeiqLight
 {
     public sealed partial class SettingsDialog
     {
-        // 侧栏导航项：图标 + 文字；选中项为与内容卡片同色的浮起胶囊，左侧强调色指示条标示当前分类；方向键在标签之间移动。
+        // 左侧强调色条和填充色共同标示当前分类，方向键可在标签间移动。
         private sealed class SettingsTabButton : Button
         {
             public bool Active;
@@ -62,7 +62,7 @@ namespace FeiqLight
                 var area = new RectangleF(12 * scale, 3 * scale, Width - 24 * scale, Height - 6 * scale);
                 float radius = 10 * scale;
                 Color hoverBack = Theme.Blend(Theme.Ink, BackColor, Theme.Dark ? .07F : .045F);
-                Color fill = Active ? Theme.Surface : Motion.Mix(BackColor, hoverBack, hover.Value);
+                Color fill = Active ? Theme.Sky : Motion.Mix(BackColor, hoverBack, hover.Value);
                 if (Active && !Theme.Dark)
                 {
                     RectangleF drop = area;
@@ -236,6 +236,11 @@ namespace FeiqLight
                     using (var b = new SolidBrush(wall)) g.FillRectangle(b, rect);
                     return;
                 }
+                if (pattern == "aurora")
+                {
+                    ChatWallpaper.DrawAurora(g, Rectangle.Ceiling(rect), wall, blue, previewDark);
+                    return;
+                }
                 using (var grad = new LinearGradientBrush(rect, c0, c3, 35F))
                 {
                     grad.InterpolationColors = new ColorBlend
@@ -281,32 +286,6 @@ namespace FeiqLight
                         {
                             g.DrawLine(pen, rect.Left, y, rect.Right, y);
                         }
-                    }
-                }
-                else if (pattern == "aurora")
-                {
-                    using (var glow0 = new SolidBrush(Color.FromArgb(previewDark ? 42 : 48, c1)))
-                    using (var glow1 = new SolidBrush(Color.FromArgb(previewDark ? 36 : 42, c3)))
-                    using (var ring = new Pen(motif, Math.Max(1F, 1.2F * scale)))
-                    {
-                        g.FillEllipse(
-                            glow0,
-                            rect.Left - rect.Width * .1F,
-                            rect.Top - rect.Height * .2F,
-                            rect.Width * .68F,
-                            rect.Height * .85F);
-                        g.FillEllipse(
-                            glow1,
-                            rect.Left + rect.Width * .42F,
-                            rect.Top + rect.Height * .25F,
-                            rect.Width * .72F,
-                            rect.Height * .88F);
-                        g.DrawEllipse(
-                            ring,
-                            rect.Left + rect.Width * .04F,
-                            rect.Top + rect.Height * .08F,
-                            rect.Width * .62F,
-                            rect.Height * .78F);
                     }
                 }
                 else if (pattern == "orbits")
@@ -427,13 +406,19 @@ namespace FeiqLight
             unit.AccessibleName = "下载限速单位";
             unit.Glyph = "chevron-down";
             unit.ShowLabel = true;
-            unit.Font = Theme.Small;
+            unit.Font = Theme.Body;
             unit.PlainHover = true;
             unit.Radius = 0;
-            unit.Anchor = AnchorStyles.Right | AnchorStyles.Top;
-            unit.SetBounds(box.Width - 120, 7, 112, box.Height - 14);
-            box.Padding = new Padding(box.Padding.Left, box.Padding.Top, 128, box.Padding.Bottom);
+            unit.Anchor = AnchorStyles.Right | AnchorStyles.Top | AnchorStyles.Bottom;
+            unit.SetBounds(box.Width - 80, 7, 72, box.Height - 14);
+            box.Padding = new Padding(box.Padding.Left, box.Padding.Top, 90, box.Padding.Bottom);
             box.Controls.Add(unit);
+            box.Paint += delegate(object sender, PaintEventArgs e)
+            {
+                int inset = RoundedInputBase.HaloWidth(e.Graphics.DpiX / 96F) + 1;
+                using (var pen = new Pen(Theme.Line))
+                    e.Graphics.DrawLine(pen, unit.Left - 1, inset, unit.Left - 1, box.Height - inset - 1);
+            };
             box.Enter += delegate { body.ScrollControlIntoView(box); };
             var menu = Theme.Menu(116);
             var kb = new ToolStripMenuItem("KB/s");
@@ -452,8 +437,8 @@ namespace FeiqLight
             unit.Click += delegate { menu.Show(unit, new Point(unit.Width, unit.Height), ToolStripDropDownDirection.BelowLeft); };
             Action recolor = delegate
             {
-                unit.BackColor = Theme.Dark ? Theme.Canvas : Theme.SurfaceContainerLow;
-                unit.ForeColor = Theme.Muted;
+                unit.BackColor = FieldColor;
+                unit.ForeColor = Theme.Ink;
                 unit.HoverFore = Theme.Blue;
             };
             recolor();
@@ -467,13 +452,13 @@ namespace FeiqLight
 
         private TextBox Input(string title, string value, int y, int max)
         {
-            Label label = Theme.Label(title, Theme.Small, Theme.Muted);
+            Label label = Theme.Label(title, Theme.Body, Theme.Ink);
             label.SetBounds(26, y, 458, 24);
             body.Controls.Add(label);
-            // 描边输入框：高度含上下各约 3 像素的聚焦光晕，可见外框仍约 40 像素；深色用 Canvas 营造内凹槽，浅色用 SurfaceContainerLow。
+            // 高度含上下各 3 像素的聚焦光晕，正文与右侧单位共用同一底色。
             var input = new RoundedInput { Outlined = true };
             input.SetBounds(26, y + 28, 458, 46);
-            input.Input.BackColor = Theme.Dark ? Theme.Canvas : Theme.SurfaceContainerLow;
+            input.Input.BackColor = FieldColor;
             input.Input.Text = value;
             input.Input.MaxLength = max;
             input.Input.AccessibleName = title;
@@ -482,24 +467,90 @@ namespace FeiqLight
             return input.Input;
         }
 
-        // 设置页操作按钮：浅色为纯白细边框加底缘投影，深色为微凸容器底色，与内凹输入框形成直观对比。
+        private static Color FieldColor
+        {
+            get { return Theme.Dark ? Theme.Canvas : Theme.Surface; }
+        }
+
+        private TableLayoutPanel StorageActions(params Button[] buttons)
+        {
+            var grid = new BufferedLayoutTable
+            {
+                Height = 90,
+                BackColor = Theme.Surface, AccessibleName = "存储管理操作"
+            };
+            string[] glyphs = { "trash", "filter", "list", "transfer" };
+            for (int i = 0; i < buttons.Length; i++)
+            {
+                var button = (RoundedButton)buttons[i];
+                button.Glyph = glyphs[i];
+                button.ShowLabel = true;
+                StyleAction(button);
+                button.Dock = DockStyle.Fill;
+                grid.Controls.Add(button);
+            }
+            LayoutStorageActions(grid, 458, 1F);
+            return grid;
+        }
+
+        private static void LayoutStorageActions(TableLayoutPanel grid, int availableWidth, float scale)
+        {
+            if (grid == null || grid.Controls.Count == 0) return;
+            int maxButton = 0;
+            int iconReserve = (int)Math.Ceiling(38 * scale);
+            foreach (Control item in grid.Controls)
+            {
+                int text = TextRenderer.MeasureText(
+                    item.Text, item.Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width;
+                if (text + iconReserve > maxButton) maxButton = text + iconReserve;
+            }
+            int gap = Math.Max(8, (int)Math.Round(10 * scale));
+            int cols = availableWidth >= maxButton * 2 + gap ? 2 : 1;
+            int rows = (grid.Controls.Count + cols - 1) / cols;
+            int rowHeight = (int)Math.Round(40 * scale);
+            int targetHeight = rowHeight * rows + gap * Math.Max(0, rows - 1);
+            if (grid.ColumnCount == cols && grid.RowCount == rows && grid.Height == targetHeight) return;
+
+            grid.SuspendLayout();
+            grid.ColumnCount = cols;
+            grid.RowCount = rows;
+            grid.ColumnStyles.Clear();
+            grid.RowStyles.Clear();
+            for (int c = 0; c < cols; c++) grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F / cols));
+            for (int r = 0; r < rows; r++)
+            {
+                grid.RowStyles.Add(new RowStyle(SizeType.Absolute, rowHeight + (r > 0 ? gap : 0)));
+            }
+            int half = gap / 2;
+            int otherHalf = gap - half;
+            for (int i = 0; i < grid.Controls.Count; i++)
+            {
+                Control item = grid.Controls[i];
+                int col = i % cols;
+                int row = i / cols;
+                grid.SetCellPosition(item, new TableLayoutPanelCellPosition(col, row));
+                item.Margin = new Padding(
+                    cols == 2 && col == 1 ? otherHalf : 0,
+                    row > 0 ? gap : 0,
+                    cols == 2 && col == 0 ? half : 0,
+                    0);
+            }
+            grid.Height = targetHeight;
+            grid.ResumeLayout(true);
+        }
+
         private void StyleAction(Button button)
         {
             DialogLayout.StyleSecondary(button);
-            RoundedButton rounded = button as RoundedButton;
-            if (rounded != null)
-            {
-                rounded.Raised = true;
-                rounded.BackColor = Theme.Dark ? Theme.SurfaceContainerLow : Theme.Surface;
-                actionButtons.Add(rounded);
-            }
+            ((RoundedButton)button).Raised = true;
+            actionButtons.Add((RoundedButton)button);
         }
 
         private static void StyleChoice(Button button, bool selected)
         {
             RoundedButton rounded = button as RoundedButton;
             if (rounded == null) return;
-            rounded.BackColor = selected ? Theme.Sky : (Theme.Dark ? Theme.SurfaceContainerLow : Theme.Surface);
+            rounded.BackColor = selected ? Theme.Sky : Theme.Ice;
             rounded.ForeColor = selected ? Theme.OnPrimaryContainer : Theme.Ink;
             rounded.Border = selected ? Theme.Blue : Theme.OutlineVariant;
             rounded.Radius = 8;

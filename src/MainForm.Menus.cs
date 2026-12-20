@@ -64,7 +64,8 @@ namespace FeiqLight
         }
 
         internal WindowPlacement GuestWindowPlacement { get { return network.Settings.GuestWindow; } }
-        internal WindowPlacement HistoryWindowPlacement { get { return network.Settings.HistoryWindow; } }
+        private WindowPlacement pendingHistoryWindow;
+        internal WindowPlacement HistoryWindowPlacement { get { return pendingHistoryWindow ?? network.Settings.HistoryWindow; } }
 
         private readonly Dictionary<string, HistoryDialog> historyWindows = new Dictionary<string, HistoryDialog>();
 
@@ -96,16 +97,19 @@ namespace FeiqLight
             if (historyWindows.TryGetValue(peerId, out window)) window.RefreshHistory();
         }
 
-        internal void SaveHistoryWindowPlacement(WindowPlacement placement)
+        internal void TrackHistoryWindow(WindowPlacement placement)
         {
-            WindowPlacement previous = network.Settings.HistoryWindow;
-            network.Settings.HistoryWindow = placement;
-            try { store.SaveSettings(network.Settings); }
-            catch (Exception error)
-            {
-                network.Settings.HistoryWindow = previous;
-                FileReceiveStatus("聊天记录窗口尺寸保存失败：" + error.Message);
-            }
+            // 不同联系人可同时打开，最后一次实际移动或缩放决定下一次的位置。
+            pendingHistoryWindow = placement;
+            windowSaveTimer.Stop();
+            windowSaveTimer.Start();
+        }
+
+        internal void FlushHistoryWindow(WindowPlacement placement)
+        {
+            if (placement == null || pendingHistoryWindow != placement) return;
+            windowSaveTimer.Stop();
+            SaveWindowPlacement();
         }
 
         internal void SaveGuestLifetime(int minutes, string unit = AppSettings.GuestUnitMinutes)
@@ -484,22 +488,16 @@ namespace FeiqLight
                 () => Task.Run(() => store.CompactHistories()),
                 owner =>
                 {
-                    using (var manager = new HistoryStorageDialog(
-                        store,
-                        network,
-                        RefreshImportedHistory,
-                        () =>
-                        {
-                            using (var cleanup = new HistoryCleanupDialog(store, network, this))
-                            {
-                                cleanup.ShowDialog(owner);
-                            }
-                        }))
+                    using (var manager = new HistoryStorageDialog(store, network, RefreshImportedHistory))
                     {
                         manager.ShowDialog(owner);
                     }
                 },
-                ConnectionDetailsText))
+                ConnectionDetailsText,
+                owner =>
+                {
+                    using (var cleanup = new HistoryCleanupDialog(store, network, this)) cleanup.ShowDialog(owner);
+                }))
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK)
                 {

@@ -223,7 +223,13 @@ namespace FeiqLight
             LocationChanged += TrackWindowPlacement;
             SizeChanged += TrackWindowPlacement;
             Surface.SizeChanged += delegate { Relayout(); };
-            Shown += delegate { ApplyColors(); Relayout(); UpdateActions(); };
+            VisibleChanged += delegate
+            {
+                if (!Visible) return;
+                ApplyColors();
+                Relayout();
+                UpdateActions();
+            };
             DpiChangedAfterParent += delegate { ApplyColors(); Relayout(); };
             Theme.Changed += ApplyColors;
             main.GuestShares.Changed += SharesChanged;

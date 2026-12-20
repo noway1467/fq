@@ -416,6 +416,24 @@ namespace FeiqLight
                         }
                         break;
                     case "refresh": g.DrawArc(p, 4.5F, 4.5F, 15, 15, 35, 285); g.DrawLines(p, new[] { new PointF(19.6F, 4.4F), new PointF(19.4F, 8.9F), new PointF(15F, 8.6F) }); break;
+                    case "file-transfer":
+                        g.DrawLines(p, new[] { new PointF(6, 10), new PointF(6, 3), new PointF(14, 3),
+                            new PointF(20, 9), new PointF(20, 21), new PointF(6, 21), new PointF(6, 18) });
+                        g.DrawLines(p, new[] { new PointF(14, 3), new PointF(14, 9), new PointF(20, 9) });
+                        g.DrawLine(p, 2, 14, 13, 14);
+                        g.DrawLines(p, new[] { new PointF(10, 11), new PointF(13, 14), new PointF(10, 17) });
+                        break;
+                    case "filter":
+                        g.DrawPolygon(p, new[] { new PointF(3, 4), new PointF(21, 4), new PointF(14, 13),
+                            new PointF(14, 18), new PointF(10, 21), new PointF(10, 13) });
+                        break;
+                    case "list":
+                        foreach (int y in new[] { 6, 12, 18 })
+                        {
+                            g.FillEllipse(b, 3, y - 1.3F, 2.6F, 2.6F);
+                            g.DrawLine(p, 9, y, 21, y);
+                        }
+                        break;
                     case "transfer":
                         g.DrawLine(p, 4, 7, 20, 7); g.DrawLines(p, new[] { new PointF(16, 3), new PointF(20, 7), new PointF(16, 11) });
                         g.DrawLine(p, 20, 17, 4, 17); g.DrawLines(p, new[] { new PointF(8, 13), new PointF(4, 17), new PointF(8, 21) }); break;

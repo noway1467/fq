@@ -162,8 +162,9 @@ namespace FeiqLight
                 refresh.Tick += delegate { RenderList(false); };
                 Theme.Changed += OnTheme;
                 owner.main.GuestShares.Changed += OnSharesChanged;
-                Shown += delegate
+                VisibleChanged += delegate
                 {
+                    if (!Visible) return;
                     RenderList(true);
                     refresh.Start();
                 };

@@ -124,7 +124,7 @@ namespace FeiqLight
                 await UpdatePrompt.Check(this, update, FetchUpdate);
                 refreshUpdateStatus();
             };
-            Shown += delegate
+            Load += delegate
             {
                 refreshUpdateStatus();
                 UpdateChecks checks = UpdatePrompt.Session(this);
@@ -144,16 +144,16 @@ namespace FeiqLight
             };
             Label license = Theme.Label("内置表情与头像：Twemoji · CC BY 4.0\n© Twitter, Inc. 及贡献者", Theme.Small, Theme.Muted);
             license.Height = 64;
-            var fields = new List<Control> { brand, intro, repository, autoCheckUpdates, update, updateStatus, license };
-            foreach (Control field in fields)
+            StyleAction(update);
+            var updateHolder = new Panel { Height = 40, BackColor = Theme.Surface };
+            update.Dock = DockStyle.Fill;
+            update.Margin = Padding.Empty;
+            updateHolder.Controls.Add(update);
+            var fields = new List<Control> { brand, intro, repository, autoCheckUpdates, updateHolder, updateStatus, license };
+            for (int i = 0; i < fields.Count; i++)
             {
-                field.Margin = new Padding(18, 8, 18, 4);
-                Button button = field as Button;
-                if (button != null && button != repository)
-                {
-                    button.Height = 40;
-                    StyleAction(button);
-                }
+                Control field = fields[i];
+                field.Margin = new Padding(18, i == 0 ? 16 : 8, 18, i == fields.Count - 1 ? 16 : 4);
                 page.Controls.Add(field);
             }
             page.Cards.Add(fields);

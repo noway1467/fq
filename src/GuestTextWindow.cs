@@ -188,7 +188,15 @@ namespace FeiqLight
             body.Controls.Add(summary);body.Controls.Add(privacy);body.Controls.Add(historyShell);body.Controls.Add(composer);body.Controls.Add(status);body.Controls.Add(copy);body.Controls.Add(send);Surface.Controls.Add(body);
             body.SizeChanged+=delegate{Relayout();};DpiChangedAfterParent+=delegate{Relayout();};
             Theme.Changed+=ApplyColors;session.TextEnded+=SessionEnded;
-            timer.Tick+=delegate{RefreshTexts();};timer.Start();Shown+=delegate{Relayout();RefreshTexts();};ApplyColors();Relayout();
+            timer.Tick += delegate { RefreshTexts(); };
+            timer.Start();
+            Load += delegate
+            {
+                Relayout();
+                RefreshTexts();
+            };
+            ApplyColors();
+            Relayout();
         }
         private void Relayout()
         {

@@ -96,22 +96,13 @@ namespace FeiqLight
         internal int ProtectedUnauthorizedFiles;
         internal int ProtectedOriginalFiles;
 
-        internal string SummaryText()
+        internal string ProtectedSummary()
         {
-            return "筛选范围：" + ScopeText
-                + "\n命中聊天记录：" + DeletableRecords.Count + " 条可删除"
-                + (ProtectedBusyRecords.Count > 0
-                    ? "（已保护 " + ProtectedBusyRecords.Count + " 条在途/待处理记录）"
-                    : "")
-                + "\n命中本机接收文件：" + DeletableReceivedFileCount + " 个可清理（"
-                + Theme.SizeText(DeletableReceivedBytes) + "）"
-                + (ProtectedUnauthorizedFiles > 0
-                    ? "，已保护 " + ProtectedUnauthorizedFiles + " 个未授权或已变更文件"
-                    : "")
-                + (ProtectedOriginalFiles > 0
-                    ? "；已保护 " + ProtectedOriginalFiles + " 个发送原件"
-                    : "")
-                + "\n说明：删除记录与清理接收文件需分别确认，发送原件与在途任务均受保护。";
+            var items = new List<string>();
+            if (ProtectedBusyRecords.Count > 0) items.Add("待处理记录 " + ProtectedBusyRecords.Count + " 条");
+            if (ProtectedOriginalFiles > 0) items.Add("发送原件 " + ProtectedOriginalFiles + " 个");
+            if (ProtectedUnauthorizedFiles > 0) items.Add("未授权或已变更文件 " + ProtectedUnauthorizedFiles + " 个");
+            return items.Count == 0 ? "" : "已保护  " + String.Join(" · ", items);
         }
     }
 

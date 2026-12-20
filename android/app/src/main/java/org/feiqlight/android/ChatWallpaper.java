@@ -24,6 +24,10 @@ final class ChatWallpaper extends Drawable {
     }
     // 渐变取决于宽高比、波纹取决于尺寸：只在尺寸变化时重算，绘制时直接复用。
     @Override protected void onBoundsChange(Rect bounds) {
+        if (pattern.equals("aurora")) {
+            if (gradient == null && !bounds.isEmpty()) gradient = auroraSample();
+            return;
+        }
         if(gradient!=null){gradient.recycle();gradient=null;}
         if(bounds.isEmpty()||pattern.equals("none")||pattern.equals("image"))return;
         gradient=gradient(bounds.width(),bounds.height());
@@ -44,12 +48,14 @@ final class ChatWallpaper extends Drawable {
             return;
         }
         if(pattern.equals("grid")){drawGrid(canvas,area);return;}
-        if(pattern.equals("aurora")){drawAurora(canvas,area);return;}
+        if (pattern.equals("aurora")) return;
         if(tile==null)tile=doodles();
         paint.setShader(new BitmapShader(tile,Shader.TileMode.REPEAT,Shader.TileMode.REPEAT));canvas.drawRect(area,paint);paint.setShader(null);
     }
-    // 涂鸦块只取决于密度与配色：各会话页共用一份，切换会话不重复分配位图。
+    // 涂鸦块与极光采样只取决于配色：各会话页与预览共用，避免重复分配和手动 recycle 共享位图。
     private static Bitmap sharedTile;private static String sharedKey="";
+    private static Bitmap sharedAurora;
+    private static String sharedAuroraKey = "";
     // 四色自由渐变：低分辨率逐点按距离混色后平滑放大，与窗口尺寸无关。
     private static final float[][] ANCHORS={{.80f,.10f},{.30f,.28f},{.18f,.92f},{.70f,.74f}};
     private Bitmap gradient(int width,int height) {
@@ -132,15 +138,42 @@ final class ChatWallpaper extends Drawable {
         Paint dot=new Paint(Paint.ANTI_ALIAS_FLAG);dot.setColor(ink(34));float r=Math.max(1.6f,1.8f*density);
         for(int y=0;y<area.height();y+=cell*4)for(int x=0;x<area.width();x+=cell*4)canvas.drawCircle(x,y,r,dot);
     }
-    private void drawAurora(Canvas canvas,Rect area) {
-        float w=Math.max(1,area.width()),h=Math.max(1,area.height());
-        Paint fill=new Paint(Paint.ANTI_ALIAS_FLAG);fill.setStyle(Paint.Style.FILL);
-        int a0=dark?34:42,a1=dark?28:36;
-        int c0=(a0<<24)|(colors[1]&0x00ffffff),c1=(a1<<24)|(colors[3]&0x00ffffff);
-        fill.setColor(c0);canvas.drawOval(-w*.15f,-h*.08f,w*.57f,h*.40f,fill);canvas.drawOval(w*.10f,h*.64f,w*.78f,h*1.10f,fill);
-        fill.setColor(c1);canvas.drawOval(w*.42f,h*.28f,w*1.18f,h*.80f,fill);
-        Paint ring=new Paint(Paint.ANTI_ALIAS_FLAG);ring.setStyle(Paint.Style.STROKE);ring.setColor(ink(24));ring.setStrokeWidth(Math.max(1.2f,1.4f*density));
-        canvas.drawOval(-w*.08f,h*.04f,w*.60f,h*.46f,ring);canvas.drawOval(w*.32f,h*.36f,w*1.06f,h*.84f,ring);
+    // 与 Windows 共用归一化光带曲线，一次批量上传像素，同配色下复用静态采样图。
+    private Bitmap auroraSample() {
+        String key = wall + "|" + accent + "|" + dark;
+        synchronized (ChatWallpaper.class) {
+            if (sharedAurora != null && key.equals(sharedAuroraKey)) return sharedAurora;
+        }
+        int width = 128, height = 144;
+        int[] pixels = new int[width * height];
+        boolean warm = Color.red(accent) > Color.blue(accent) && Color.red(accent) > Color.green(accent);
+        int sky = blend(dark ? 0xff0a152f : 0xffc6d7fb, wall, .58f);
+        int mist = blend(dark ? 0xff262855 : 0xffeae4fc, wall, .54f);
+        int light = warm ? 0xffffd59d : 0xff68eed1;
+        int edge = warm ? 0xffff939c : 0xff898afb;
+        for (int x = 0; x < width; x++) {
+            double u = (x + .5) / width;
+            double arc = .68 - .56 * u + .105 * Math.sin(6.3 * u - .65) + .035 * Math.sin(12 * u + .3);
+            double sweep = .96 - .48 * u - .14 * Math.sin(5.4 * u + .55);
+            int ribbon = blend(light, accent, (float) (.64 + .28 * Math.sin(4.9 * u + .4)));
+            for (int y = 0; y < height; y++) {
+                double v = (y + .5) / height;
+                double d = v - arc;
+                double glow = Math.exp(-Math.abs(d) * (d < 0 ? 6 : 24));
+                double veil = Math.exp(-Math.abs(v - sweep) * (v < sweep ? 8 : 32));
+                int pixel = blend(mist, sky, (float) v);
+                pixel = blend(edge, pixel, (float) (veil * (dark ? .27 : .25)));
+                pixel = blend(ribbon, pixel, (float) (glow * (dark ? .42 : .47)));
+                float rim = (float) (Math.exp(-Math.abs(d) * 85) * (dark ? .09 : .35));
+                pixels[y * width + x] = blend(Color.WHITE, pixel, rim);
+            }
+        }
+        Bitmap result = Bitmap.createBitmap(pixels, width, height, Bitmap.Config.ARGB_8888);
+        synchronized (ChatWallpaper.class) {
+            sharedAurora = result;
+            sharedAuroraKey = key;
+        }
+        return result;
     }
     private static int blend(int a,int b,float t){return Color.rgb((int)(Color.red(a)*t+Color.red(b)*(1-t)),(int)(Color.green(a)*t+Color.green(b)*(1-t)),(int)(Color.blue(a)*t+Color.blue(b)*(1-t)));}
     @Override public void setAlpha(int alpha) { }

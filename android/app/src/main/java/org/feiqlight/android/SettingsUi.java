@@ -44,9 +44,11 @@ import org.feiqlight.android.core.Protocol;
 /** 负责全屏设置页（通用/外观/文件/诊断）、头像选择器、Shizuku 后台剪贴板面板与设置控件构建。 */
 final class SettingsUi {
     private final MainActivity a;
+    final HistoryCleanupUi cleanupUi;
 
     SettingsUi(MainActivity activity) {
         this.a = activity;
+        cleanupUi = new HistoryCleanupUi(activity);
     }
 
     boolean openSystemSettings(String unavailableMessage, Intent... choices) {
@@ -93,7 +95,7 @@ final class SettingsUi {
         portrait.setContentDescription("个人头像");
         a.bindAvatar(portrait, self, "个人头像", false, avatarValue[0]);
         avatarRow.addView(portrait, new LinearLayout.LayoutParams(a.dp(64), a.dp(64)));
-        Button changeAvatar = a.button("更换头像", false);
+        Button changeAvatar = a.viewsUi.styleCardAction(a.button("更换头像", false), null);
         LinearLayout.LayoutParams avatarButton = a.weight();
         avatarButton.leftMargin = a.dp(12);
         avatarRow.addView(changeAvatar, avatarButton);
@@ -113,15 +115,15 @@ final class SettingsUi {
         Switch autoConnect = settingSwitch("打开应用时自动恢复连接", prefs.getBoolean("auto_connect", true));
         box.addView(autoConnect, settingSpacing(6, 0));
         Switch keepBackground = settingSwitch("息屏保持连接", prefs.getBoolean("keep_background", true));
-        Button backgroundClipboard = a.button("后台剪贴板与截图", false);
-        Button backgroundRuntime = a.button("后台常驻", false);
+        Button backgroundClipboard = a.viewsUi.styleCardAction(a.button("后台剪贴板与截图", false), null);
+        Button backgroundRuntime = a.viewsUi.styleCardAction(a.button("后台常驻", false), null);
         box.addView(backgroundRuntime, settingSpacing(8, 0));
         backgroundRuntime.setOnClickListener(view -> a.backgroundSettingsUi.show());
         box.addView(backgroundClipboard, settingSpacing(8, 8));
         backgroundClipboard.setOnClickListener(view -> showShizukuClipboard());
         box.addView(keepBackground, new LinearLayout.LayoutParams(-1, -2));
         box.addView(a.text("保持局域网收发，耗电会增加；系统回收后尝试恢复。开启剪贴板同步期间也会保持连接。", 12, a.MUTED));
-        Button battery = a.button("电池与后台权限", false);
+        Button battery = a.viewsUi.styleCardAction(a.button("电池与后台权限", false), null);
         box.addView(battery, settingSpacing(4, 8));
         battery.setOnClickListener(v -> openBatterySettings());
 
@@ -158,16 +160,22 @@ final class SettingsUi {
         });
 
         settingHeading(box, "存储管理");
+        Button cleanup = a.button("按条件清理聊天记录", false);
+        cleanup.setOnClickListener(v -> cleanupUi.show());
         Button historyStorage = a.button("聊天记录保存、导入与导出", false);
-        historyStorage.setSingleLine(false);
-        box.addView(historyStorage, settingSpacing(8, 8));
         historyStorage.setOnClickListener(v -> a.historyStorageUi.show());
         Button clear = a.button("清理已接收文件", false);
         Button clearOffers = a.button("清理发送缓存", false);
-        box.addView(settingActions(clear, clearOffers), settingSpacing(6, 8));
+        box.addView(storageActions(clear, "trash", cleanup, "filter"), settingSpacing(0, 0));
+        box.addView(storageActions(clearOffers, "cache", historyStorage, "transfer"), settingSpacing(8, 10));
         clear.setOnClickListener(v -> a.fileActionsUi.clearReceivedFiles(clear));
-        box.addView(a.text("仅清理飞Q接收的文件，包含以前保存目录中的文件；其他文件保留。", 12, a.MUTED),
-                settingSpacing(0, 8));
+        TextView cleanHint = a.text("仅清理飞Q登记的接收文件，包含以前保存目录中的文件。", 12, a.MUTED);
+        MenuIcon infoGlyph = new MenuIcon(a, "info", a.MUTED, 14);
+        infoGlyph.setBounds(0, 0, a.dp(14), a.dp(14));
+        cleanHint.setCompoundDrawables(infoGlyph, null, null, null);
+        cleanHint.setCompoundDrawablePadding(a.dp(6));
+        cleanHint.setGravity(Gravity.CENTER_VERTICAL);
+        box.addView(cleanHint, settingSpacing(0, 0));
         clearOffers.setOnClickListener(v -> a.fileActionsUi.confirm(
                 "清理发送缓存", "撤销尚未接收的文件邀请并删除暂存副本？原文件不受影响。", "清理", () -> {
                     if (a.service == null) {
@@ -222,8 +230,8 @@ final class SettingsUi {
         diagnosticsPage.addView(a.text("仅记时间与事件码（限 128 KiB），不含聊天与路径", 12, a.MUTED));
         Diagnostics journal = new Diagnostics(a);
         LinearLayout logRow = a.row();
-        Button viewLog = a.button("查看诊断记录", false);
-        Button clearLog = a.button("清除诊断记录", false);
+        Button viewLog = a.viewsUi.styleCardAction(a.button("查看诊断记录", false), null);
+        Button clearLog = a.viewsUi.styleCardAction(a.button("清除诊断记录", false), null);
         LinearLayout.LayoutParams vlP = a.weight();
         vlP.rightMargin = a.dp(8);
         logRow.addView(viewLog, vlP);
@@ -496,6 +504,26 @@ final class SettingsUi {
         return p;
     }
 
+    private LinearLayout storageActions(Button left, String leftIcon, Button right, String rightIcon) {
+        LinearLayout row = a.row();
+        row.setBaselineAligned(false);
+        Button[] buttons = {left, right};
+        String[] icons = {leftIcon, rightIcon};
+        for (int i = 0; i < buttons.length; i++) {
+            Button button = buttons[i];
+            button.setSingleLine(false);
+            button.setTextSize(13.5f);
+            button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+            button.setMinHeight(a.dp(46));
+            button.setPadding(a.dp(10), a.dp(10), a.dp(8), a.dp(10));
+            a.viewsUi.styleCardAction(button, icons[i]);
+            LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(0, -1, 1f);
+            if (i == 0) slot.rightMargin = a.dp(8);
+            row.addView(button, slot);
+        }
+        return row;
+    }
+
     LinearLayout settingActions(Button... buttons) {
         LinearLayout actions = new LinearLayout(a) {
             @Override protected void onMeasure(int width, int height) {
@@ -529,6 +557,7 @@ final class SettingsUi {
         actions.setBaselineAligned(false);
         for (Button button : buttons) {
             button.setSingleLine(false);
+            a.viewsUi.styleCardAction(button, null);
             actions.addView(button);
         }
         return actions;
@@ -544,10 +573,10 @@ final class SettingsUi {
             p.bottomMargin = a.dp(16);
             box.addView(line, p);
         }
-        TextView heading = a.text(title, 14, a.INK);
+        TextView heading = a.text(title, 15, a.INK);
         heading.setTag("section:" + title);
         heading.setTypeface(null, Typeface.BOLD);
-        heading.setPadding(0, a.dp(6), 0, a.dp(8));
+        heading.setPadding(0, a.dp(4), 0, a.dp(2));
         box.addView(heading, new LinearLayout.LayoutParams(-1, -2));
     }
 
@@ -588,7 +617,7 @@ final class SettingsUi {
     }
 
     ColorStateList switchTrackColors() {
-        int off = MainActivity.blendColor(a.MUTED, a.SURFACE, a.isDarkTheme() ? .45f : .38f);
+        int off = MainActivity.blendColor(a.MUTED, a.SURFACE, a.isDarkTheme() ? .58f : .54f);
         return new ColorStateList(
                 new int[][]{
                     new int[]{-android.R.attr.state_enabled, android.R.attr.state_checked},
@@ -661,7 +690,7 @@ final class SettingsUi {
         for (int i = 0; i < original.getChildCount(); i++) fields.add(original.getChildAt(i));
         original.removeAllViews();
         for (int i = 0; i < pages.length; i++) {
-            pages[i] = a.column();
+            pages[i] = a.viewsUi.settingsCardPage();
             pages[i].setTag("settings-page:" + i);
             pages[i].setVisibility(i == 0 ? View.VISIBLE : View.GONE);
             original.addView(pages[i], new LinearLayout.LayoutParams(-1, -2));
@@ -674,16 +703,15 @@ final class SettingsUi {
             else if ("section:文件接收".equals(tag) || "section:存储管理".equals(tag)) page = 2;
             else if ("section:故障诊断".equals(tag)) page = 3;
             else if ("section:关于".equals(tag)) page = 4;
-            if (tag instanceof String && ((String) tag).startsWith("section:") && pages[page].getChildCount() > 0) {
-                ((LinearLayout.LayoutParams) field.getLayoutParams()).topMargin = a.dp(24);
-            }
             pages[page].addView(field);
         }
+        for (LinearLayout cardPage : pages) a.viewsUi.layoutSettingsCards(cardPage);
         ScrollView scroller = new ScrollView(a);
         scroller.setFillViewport(false);
+        scroller.setBackgroundColor(a.viewsUi.settingsCanvas());
         a.themeScrollbar(scroller);
         LinearLayout inset = a.column();
-        inset.setPadding(a.dp(22), a.dp(16), a.dp(22), a.dp(24));
+        inset.setPadding(a.dp(14), a.dp(12), a.dp(14), a.dp(20));
         inset.addView(content, new LinearLayout.LayoutParams(-1, -2));
         scroller.addView(inset);
 
@@ -703,6 +731,7 @@ final class SettingsUi {
                 field.setTag(null);
                 create.run();
             }
+            if (!lazy.isEmpty()) a.viewsUi.layoutSettingsCards(pages[index]);
             for (int i = 0; i < pages.length; i++) {
                 pages[i].setVisibility(i == index ? View.VISIBLE : View.GONE);
                 tabs[i].setSelected(i == index);
@@ -751,6 +780,9 @@ final class SettingsUi {
         }
         frame.addView(navigation);
         frame.addView(scroller, new LinearLayout.LayoutParams(-1, 0, 1));
+        View footerLine = new View(a);
+        footerLine.setBackgroundColor(a.LINE);
+        frame.addView(footerLine, new LinearLayout.LayoutParams(-1, Math.max(1, a.dp(1))));
         LinearLayout footer = a.row();
         footer.setPadding(a.dp(20), a.dp(10), a.dp(20), a.dp(14));
         footer.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);

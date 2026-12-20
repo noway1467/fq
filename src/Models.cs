@@ -123,6 +123,12 @@ namespace FeiqLight
         public WindowPlacement TransferWindow { get; set; }
         public WindowPlacement GuestWindow { get; set; }
         public WindowPlacement HistoryWindow { get; set; }
+        internal AppSettings WithHistoryWindow(WindowPlacement placement)
+        {
+            var copy = (AppSettings)MemberwiseClone();
+            copy.HistoryWindow = placement;
+            return copy;
+        }
         public const int DefaultSidebarWidth = 240;
         public int SidebarWidth { get; set; }
         public string[] KnownPeers { get; set; }
@@ -346,6 +352,8 @@ namespace FeiqLight
 
     public sealed class WindowPlacement
     {
+        // 旧版聊天记录只写宽高，序列化的 (0, 0) 与用户主动贴到屏幕左上角要能区分。
+        public bool HasPosition { get; set; }
         public int X { get; set; }
         public int Y { get; set; }
         public int Width { get; set; }

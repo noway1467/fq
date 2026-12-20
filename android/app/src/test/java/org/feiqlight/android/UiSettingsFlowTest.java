@@ -189,7 +189,8 @@ public final class UiSettingsFlowTest extends UiTestSupport {
                 try {
                     View decor=dialog.getWindow().getDecorView();clickDialogButton("文件");
                     View files=decor.findViewWithTag("settings-page:2");
-                    String[] names={"选择保存文件夹","恢复默认目录","打开保存文件夹","迁移应用内已接收文件","聊天记录保存、导入与导出","清理已接收文件","清理发送缓存"};
+                    String[] names = {"选择保存文件夹", "恢复默认目录", "打开保存文件夹", "迁移应用内已接收文件",
+                            "按条件清理聊天记录", "聊天记录保存、导入与导出", "清理已接收文件", "清理发送缓存"};
                     List<Button> actions=new ArrayList<>();
                     for(String name:names)actions.add((Button)descendants(files).stream().filter(view->view instanceof Button&&name.contentEquals(((Button)view).getText())).findFirst().orElseThrow());
                     TextView location=(TextView)descendants(files).stream().filter(view->"文件保存目录".contentEquals(view.getContentDescription()==null?"":view.getContentDescription())).findFirst().orElseThrow();

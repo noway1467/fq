@@ -544,14 +544,7 @@ namespace FeiqLight
                 if (!IsHandleCreated) CreateHandle();
                 value = false;
             }
-            if (!value || windowLoaded)
-            {
-                base.SetVisibleCore(value);
-                return;
-            }
-            // 首次显示期间把标题、侧栏和聊天区合成一帧，托盘静默启动不触发绘制。
-            if (!IsHandleCreated) CreateHandle();
-            ShowComposed();
+            base.SetVisibleCore(value);
         }
 
         private void TrackWindowPlacement(object sender, EventArgs e)
@@ -598,8 +591,18 @@ namespace FeiqLight
 
         private void SaveWindowPlacement()
         {
-            if (!windowLoaded) return;
-            try { store.SaveSettings(network.Settings); }
+            if (!windowLoaded && pendingHistoryWindow == null) return;
+            try
+            {
+                AppSettings settings = network.Settings;
+                if (pendingHistoryWindow == null) store.SaveSettings(settings);
+                else
+                {
+                    store.SaveSettings(settings.WithHistoryWindow(pendingHistoryWindow));
+                    settings.HistoryWindow = pendingHistoryWindow;
+                    pendingHistoryWindow = null;
+                }
+            }
             catch (Exception e) { status.Text = "窗口状态保存失败：" + e.Message; }
         }
 

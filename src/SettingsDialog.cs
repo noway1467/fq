@@ -26,6 +26,7 @@ namespace FeiqLight
         };
         private Label pageTitle;
         private Label pageSubtitle;
+        private TableLayoutPanel storageActionsGrid;
         private Panel previewPanel;
         private string backgroundMode;
         private string backgroundPath;
@@ -49,7 +50,8 @@ namespace FeiqLight
             Func<Keys, string> applyHotkey = null,
             Func<Task<HistoryCompactionResult>> compactHistory = null,
             Action<IWin32Window> manageHistory = null,
-            Func<string> connectionDetails = null)
+            Func<string> connectionDetails = null,
+            Action<IWin32Window> cleanupHistory = null)
         {
             Text = "设置";
             ClientSize = new Size(740, 720);
@@ -57,7 +59,6 @@ namespace FeiqLight
             UseUnifiedChrome(Theme.Canvas);
             MinimumSize = new Size(560, 500);
             StartPosition = FormStartPosition.CenterParent;
-            // 全窗统一使用柔和画布底色：顶栏、侧栏、页标题与操作栏连成一体，设置项承托在卡片上，形成“画布 → 卡片 → 控件”三层。
             var footer = new Panel
             {
                 Dock = DockStyle.Bottom,
@@ -67,6 +68,12 @@ namespace FeiqLight
                 AccessibleName = "设置操作栏"
             };
             var nav = new Panel { Dock = DockStyle.Left, Width = 192, BackColor = Theme.Canvas };
+            Surface.SizeChanged += delegate
+            {
+                int preferred = (int)Math.Round(192 * WindowScale);
+                int narrow = (int)Math.Round(128 * WindowScale);
+                nav.Width = Math.Max(narrow, Math.Min(preferred, Surface.Width - (int)Math.Round(428 * WindowScale)));
+            };
             nav.Paint += delegate(object sender, PaintEventArgs e)
             {
                 using (var pen = new Pen(Color.FromArgb(Theme.Dark ? 24 : 18, Theme.Ink)))
@@ -85,6 +92,13 @@ namespace FeiqLight
             };
             pageTitle.Dock = DockStyle.Top;
             pageTitle.Height = 32;
+            pageTitle.Padding = new Padding(27, 0, 0, 0);
+            pageTitle.Paint += delegate(object sender, PaintEventArgs e)
+            {
+                int size = (int)Math.Round(21 * e.Graphics.DpiX / 96F);
+                string glyph = selectedTab == (int)SettingsPage.Files ? "file-transfer" : tabIcons[selectedTab];
+                Theme.Glyph(e.Graphics, glyph, new Rectangle(0, (pageTitle.Height - size) / 2, size, size), Theme.Blue);
+            };
             pageSubtitle.Dock = DockStyle.Top;
             pageSubtitle.Height = 20;
             header.Controls.Add(pageSubtitle);
@@ -281,9 +295,6 @@ namespace FeiqLight
             Button clearReceived = Theme.Button("清理已接收文件", null, false);
             clearReceived.AccessibleName = "清理已接收文件";
             clearReceived.Enabled = cleanReceived != null;
-            clearReceived.SetBounds(26, 740, 180, 40);
-            StyleAction(clearReceived);
-            body.Controls.Add(clearReceived);
             clearReceived.Click += async delegate
             {
                 clearReceived.Enabled = false;
@@ -291,27 +302,33 @@ namespace FeiqLight
                 finally { if (!IsDisposed) clearReceived.Enabled = true; }
             };
             Label cleanHint = Theme.Label(
-                "仅清理飞Q登记的接收文件（含以前目录）；保留其他文件。", Theme.Small, Theme.Muted);
+                "仅清理飞Q登记的接收文件，包含以前保存目录中的文件。", Theme.Small, Theme.Muted);
             cleanHint.Top = 741;
             cleanHint.Height = 54;
             cleanHint.AutoSize = false;
+            cleanHint.Padding = new Padding(16, 0, 0, 0);
+            cleanHint.Paint += delegate(object sender, PaintEventArgs e)
+            {
+                int size = (int)Math.Round(13 * e.Graphics.DpiX / 96F);
+                int lineH = TextRenderer.MeasureText(e.Graphics, "高", cleanHint.Font).Height;
+                int top = Math.Max(0, (Math.Min(cleanHint.Height, lineH) - size) / 2);
+                Theme.Glyph(e.Graphics, "info", new Rectangle(0, top, size, size), Theme.Muted);
+            };
             body.Controls.Add(cleanHint);
 
+            Button cleanupButton = Theme.Button("按条件清理聊天记录", delegate { cleanupHistory(this); }, false);
+            cleanupButton.Enabled = cleanupHistory != null;
             Button compactButton = Theme.Button("整理聊天记录索引", null, false);
-            compactButton.Top = 820;
-            compactButton.Height = 40;
             compactButton.Enabled = compactHistory != null;
-            StyleAction(compactButton);
-            body.Controls.Add(compactButton);
             Button historyButton = Theme.Button("聊天记录保存、导入与导出", delegate
             {
                 if (manageHistory != null) manageHistory(this);
             }, false);
-            historyButton.Top = 821;
-            historyButton.Height = 40;
             historyButton.Enabled = manageHistory != null;
-            StyleAction(historyButton);
-            body.Controls.Add(historyButton);
+            storageActionsGrid = StorageActions(clearReceived, cleanupButton, compactButton, historyButton);
+            var storage = storageActionsGrid;
+            storage.Top = 740;
+            body.Controls.Add(storage);
             compactButton.Click += async delegate
             {
                 compactButton.Enabled = false;
@@ -652,8 +669,7 @@ namespace FeiqLight
             foreach (Control field in fields)
             {
                 if (field == dark) page = 1;
-                else if (field == auto || field == clearReceived || field == cleanHint ||
-                    field == compactButton || field == historyButton) page = 2;
+                else if (field == auto || field == storage || field == cleanHint) page = 2;
                 else if (field == diagnostics || field == info || field == viewLog || field == clearLog) page = 3;
                 var layout = (SettingsCardPage)pages[page];
                 if (field == reset || field == clearLog) continue;
@@ -704,7 +720,7 @@ namespace FeiqLight
                         : field is Label && field.Text == "端口" ? "连接"
                         : field == close ? "消息与窗口"
                         : field == auto ? "文件接收"
-                        : field == clearReceived ? "存储管理"
+                        : field == storage ? "存储管理"
                         : field == autoDrop ? "文件发送"
                         : field == dark ? "主题与配色"
                         : field == appearance ? "预览与背景"
@@ -713,8 +729,8 @@ namespace FeiqLight
                         : null;
                     if (section != null)
                     {
-                        Label heading = Theme.Label(section, Theme.Section, Theme.Muted);
-                        heading.Height = 22;
+                        Label heading = Theme.Label(section, Theme.Strong, Theme.Ink);
+                        heading.Height = 24;
                         heading.Margin = new Padding(4, layout.Controls.Count > 0 ? 22 : 2, 4, 8);
                         layout.Controls.Add(heading);
                         layout.Cards.Add(new List<Control>());
@@ -736,20 +752,6 @@ namespace FeiqLight
                     {
                         field.Margin = new Padding(cardInset - 3, 2, cardInset - 3, 6);
                     }
-                    // 直接放在页面里的圆角按钮会用页面底色清角；套一层卡片色容器，圆角外露出的是卡片而不是页面底色。
-                    if (field == clearReceived || field == compactButton || field == historyButton)
-                    {
-                        var holder = new Panel
-                        {
-                            Height = field.Height,
-                            Margin = field.Margin,
-                            BackColor = Theme.Surface
-                        };
-                        field.Dock = DockStyle.Fill;
-                        field.Margin = Padding.Empty;
-                        holder.Controls.Add(field);
-                        row = holder;
-                    }
                 }
                 layout.Controls.Add(row);
                 layout.Cards[layout.Cards.Count - 1].Add(row);
@@ -766,7 +768,7 @@ namespace FeiqLight
             }
 
             BuildAboutPage(current.AutoCheckUpdates);
-            BindPages(nav, footer, refreshAccent, info, cleanHint, portHint, initialPage);
+            BindPages(nav, header, footer, refreshAccent, info, cleanHint, portHint, initialPage);
         }
 
         // 预览底色取壁纸四个取色点的平均值；主题预设色板的底色半圆同样使用该色。

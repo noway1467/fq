@@ -166,7 +166,7 @@ namespace FeiqLight
             remoteCode = Theme.Label("", codeFont, Theme.Ink); remoteCode.Dock=DockStyle.Fill;remoteCode.TextAlign=ContentAlignment.MiddleRight;remoteCode.Margin=Padding.Empty; remoteCode.AccessibleName = "远控连接码";
             remoteHeader.Controls.Add(remoteTitleRow, 0, 0);
             remoteHeader.Controls.Add(remoteCode, 1, 0);
-            Shown += delegate { MeasureRemoteCode(); }; DpiChanged += delegate { MeasureRemoteCode(); };
+            DpiChanged += delegate { MeasureRemoteCode(); };
             remoteBody.Controls.Add(remoteHeader, 0, 0);
             tips.SetToolTip(remotePill, "连接需本机确认，已信任的设备除外。Ctrl+Alt+F12 停止。");
             FlowLayoutPanel remoteActions = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(0, 10, 0, 0), WrapContents = false, BackColor = Theme.Ice };
@@ -187,7 +187,12 @@ namespace FeiqLight
             connection = Theme.Label("", Theme.Small, Theme.Muted); connection.Dock = DockStyle.Fill; connection.AutoEllipsis = true; connection.Padding = new Padding(0, 0, 12, 0); footer.Controls.Add(connection); connection.BringToFront();
             body.Controls.Add(footer, 0, 4);
 
-            Shown += delegate { using (Graphics graphics = folders.CreateGraphics()) folders.ItemHeight = (int)(62 * graphics.DpiX / 96F); UpdateState(); };
+            Load += delegate
+            {
+                MeasureRemoteCode();
+                using (Graphics graphics = folders.CreateGraphics()) folders.ItemHeight = (int)(62 * graphics.DpiX / 96F);
+                UpdateState();
+            };
             SystemEvents.SessionSwitch += OnSessionSwitch;
             SystemEvents.DisplaySettingsChanging += OnDisplayChange;
             SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
@@ -434,7 +439,7 @@ namespace FeiqLight
             base.Dispose(disposing);
         }
     }
-    internal sealed class RemoteBanner : Form
+    internal sealed class RemoteBanner : FirstFrameForm
     {
         private readonly ToolTip tips = new ToolTip();
         private readonly Timer noticeTimer = new Timer { Interval = 3000 };

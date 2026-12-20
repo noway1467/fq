@@ -1,8 +1,11 @@
 package org.feiqlight.android;
 
 import android.content.res.ColorStateList;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.InsetDrawable;
@@ -145,24 +148,137 @@ final class MainActivityViews {
     Button unitSelector(String label, String description) {
         Button unit = button(label, false);
         unit.setContentDescription(description);
-        unit.setTextSize(13);
+        unit.setTextSize(14);
         unit.setTypeface(Typeface.DEFAULT, Typeface.NORMAL);
         unit.setMaxLines(1);
         unit.setHorizontallyScrolling(false);
         unit.setGravity(Gravity.CENTER_VERTICAL);
-        unit.setTextColor(a.MUTED);
+        unit.setTextColor(a.INK);
         unit.setMinWidth(0);
         unit.setMinimumWidth(0);
-        unit.setMinHeight(dp(38));
-        unit.setMinimumHeight(dp(38));
-        unit.setPadding(dp(10), dp(6), dp(8), dp(6));
+        unit.setMinHeight(dp(40));
+        unit.setMinimumHeight(dp(40));
+        unit.setPadding(dp(12), dp(6), dp(10), dp(6));
         unit.setBackground(new RippleDrawable(
                 ColorStateList.valueOf(a.accentSoftColor()), null, shape(Color.WHITE, 6)));
-        MenuIcon arrow = new MenuIcon(a, "chevron-down", a.MUTED);
-        arrow.setBounds(0, 0, dp(16), dp(16));
+        MenuIcon arrow = new MenuIcon(a, "chevron-down", a.MUTED, 15);
+        arrow.setBounds(0, 0, dp(15), dp(15));
         unit.setCompoundDrawables(null, null, arrow, null);
-        unit.setCompoundDrawablePadding(dp(2));
+        unit.setCompoundDrawablePadding(dp(4));
         return unit;
+    }
+
+    int settingsCanvas() {
+        return a.isDarkTheme()
+                ? blend(Color.BLACK, a.SURFACE, .28f)
+                : blend(a.BLUE, blend(a.PALE, a.SURFACE, .70f), .042f);
+    }
+
+    Button styleCardAction(Button button, String iconKind) {
+        boolean dark = a.isDarkTheme();
+        int fill = dark ? a.PALE : blend(a.PALE, a.SURFACE, .52f);
+        int border = blend(a.MUTED, a.LINE, dark ? .34f : .21f);
+        GradientDrawable face = shape(fill, 8);
+        face.setStroke(Math.max(1, dp(1)), border);
+        button.setTextColor(a.INK);
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(a.accentSoftColor()), face, null));
+        if (iconKind != null) {
+            int glyph = blend(a.MUTED, a.INK, .80f);
+            MenuIcon icon = new MenuIcon(a, iconKind, glyph, 16);
+            icon.setBounds(0, 0, dp(16), dp(16));
+            button.setCompoundDrawables(icon, null, null, null);
+            button.setCompoundDrawablePadding(dp(6));
+        }
+        return button;
+    }
+
+    LinearLayout settingsCardPage() {
+        int pad = dp(14);
+        float radius = dp(12);
+        Paint fill = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Paint rim = new Paint(Paint.ANTI_ALIAS_FLAG);
+        rim.setStyle(Paint.Style.STROKE);
+        rim.setStrokeWidth(Math.max(1f, dp(1)));
+        Paint shade = new Paint(Paint.ANTI_ALIAS_FLAG);
+        RectF rect = new RectF();
+        LinearLayout page = new LinearLayout(a) {
+            @Override protected void onDraw(Canvas canvas) {
+                super.onDraw(canvas);
+                int count = getChildCount();
+                int index = 0;
+                boolean dark = a.isDarkTheme();
+                fill.setColor(a.SURFACE);
+                rim.setColor(dark ? 0x18ffffff : 0x14142030);
+                while (index < count) {
+                    View child = getChildAt(index);
+                    if (child.getVisibility() == GONE || isSectionHeading(child)) {
+                        index++;
+                        continue;
+                    }
+                    View first = child;
+                    View last = child;
+                    index++;
+                    while (index < count) {
+                        View next = getChildAt(index);
+                        if (next.getVisibility() == GONE) {
+                            index++;
+                            continue;
+                        }
+                        if (isSectionHeading(next)) break;
+                        last = next;
+                        index++;
+                    }
+                    float top = Math.max(dp(1), first.getTop() - pad);
+                    float bottom = Math.min(getHeight() - dp(1), last.getBottom() + pad);
+                    if (bottom - top < radius * 2 || getWidth() < radius * 2) continue;
+                    rect.set(dp(1), top, getWidth() - dp(1), bottom);
+                    if (!dark) {
+                        shade.setColor(0x0c142030);
+                        rect.offset(0, dp(1));
+                        canvas.drawRoundRect(rect, radius, radius, shade);
+                        rect.offset(0, -dp(1));
+                    }
+                    canvas.drawRoundRect(rect, radius, radius, fill);
+                    canvas.drawRoundRect(rect, radius, radius, rim);
+                }
+            }
+        };
+        page.setOrientation(LinearLayout.VERTICAL);
+        page.setWillNotDraw(false);
+        return page;
+    }
+
+    void layoutSettingsCards(LinearLayout page) {
+        int count = page.getChildCount();
+        int pad = dp(14);
+        int headingGap = dp(18);
+        int headingBottom = dp(8);
+        for (int i = 0; i < count; i++) {
+            View child = page.getChildAt(i);
+            LinearLayout.LayoutParams lp = child.getLayoutParams() instanceof LinearLayout.LayoutParams
+                    ? (LinearLayout.LayoutParams) child.getLayoutParams()
+                    : new LinearLayout.LayoutParams(-1, -2);
+            if (isSectionHeading(child)) {
+                lp.leftMargin = dp(4);
+                lp.rightMargin = dp(4);
+                lp.topMargin = i == 0 ? dp(2) : headingGap;
+                lp.bottomMargin = headingBottom;
+            } else {
+                boolean first = i == 0 || isSectionHeading(page.getChildAt(i - 1));
+                boolean last = i == count - 1 || isSectionHeading(page.getChildAt(i + 1));
+                lp.leftMargin = pad;
+                lp.rightMargin = pad;
+                if (first && lp.topMargin < pad) lp.topMargin = pad;
+                if (last && lp.bottomMargin < pad) lp.bottomMargin = pad;
+            }
+            child.setLayoutParams(lp);
+        }
+        page.invalidate();
+    }
+
+    private static boolean isSectionHeading(View view) {
+        Object tag = view.getTag();
+        return tag instanceof String && ((String) tag).startsWith("section:");
     }
 
     void dismissSelectionOutside(MotionEvent event) {

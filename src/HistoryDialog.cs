@@ -14,12 +14,11 @@ namespace FeiqLight
         private CancellationTokenSource reading;
         private readonly MainForm main;
         private readonly ToolTip tips = new ToolTip();
-        private readonly System.Windows.Forms.Timer sizeSave = new System.Windows.Forms.Timer { Interval = 500 };
         private bool loaded;
         private WindowPlacement placement;
         private readonly Action render;
         private readonly Action<string> search;
-        internal bool RestoreMaximized { get; private set; }
+        internal bool RestoreMaximized { get { return placement != null && placement.Maximized; } }
 
         public HistoryDialog(
             LocalStore store,
@@ -35,20 +34,9 @@ namespace FeiqLight
             ClientSize = new Size(960, 680);
             MinimumSize = new Size(560, 480);
             StartPosition = FormStartPosition.CenterScreen;
-            sizeSave.Tick += delegate
-            {
-                sizeSave.Stop();
-                SaveSize();
-            };
-            SizeChanged += delegate
-            {
-                if (!loaded || WindowState == FormWindowState.Minimized) return;
-                RestoreMaximized = WindowState == FormWindowState.Maximized;
-                Rectangle bounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
-                placement = new WindowPlacement { Width = bounds.Width, Height = bounds.Height };
-                sizeSave.Stop();
-                sizeSave.Start();
-            };
+            LocationChanged += TrackWindowPlacement;
+            SizeChanged += TrackWindowPlacement;
+            VisibleChanged += TrackWindowPlacement;
             Surface.BackColor = Theme.Wallpaper;
             var top = new Panel
             {
@@ -225,7 +213,7 @@ namespace FeiqLight
                 if (changed) categoryTabs.PerformLayout();
             };
             searchRow.SizeChanged += fitSearch;
-            Shown += fitSearch;
+            Load += fitSearch;
 
             Button last = Theme.Button("末页", delegate
             {
@@ -473,41 +461,38 @@ namespace FeiqLight
         protected override void OnLoad(EventArgs e)
         {
             base.OnLoad(e);
-            Rectangle area = Screen.FromControl(main ?? (Control)this).WorkingArea;
             WindowPlacement saved = main == null ? null : main.HistoryWindowPlacement;
-            MinimumSize = new Size(
-                Math.Min(MinimumSize.Width, area.Width),
-                Math.Min(MinimumSize.Height, area.Height));
-            int targetWidth = saved != null && saved.Width > 0 ? saved.Width : Width;
-            int targetHeight = saved != null && saved.Height > 0
-                ? saved.Height
-                : Math.Min(Height, (int)(area.Height * .84));
-            Size = new Size(
-                Math.Min(area.Width, Math.Max(MinimumSize.Width, targetWidth)),
-                Math.Min(area.Height, Math.Max(MinimumSize.Height, targetHeight)));
-            Location = new Point(
-                Math.Max(area.Left, Math.Min(Left, area.Right - Width)),
-                Math.Max(area.Top, Math.Min(Top, area.Bottom - Height)));
+            if (saved != null && saved.Width > 0 && saved.Height > 0 &&
+                (saved.HasPosition || saved.X != 0 || saved.Y != 0 || saved.Maximized))
+            {
+                placement = saved;
+                WindowGeometry.Restore(this, saved);
+            }
+            else
+            {
+                Rectangle area = Screen.FromControl(main ?? (Control)this).WorkingArea;
+                MinimumSize = new Size(Math.Min(MinimumSize.Width, area.Width), Math.Min(MinimumSize.Height, area.Height));
+                int width = saved != null && saved.Width > 0 ? saved.Width : Width;
+                int height = saved != null && saved.Height > 0 ? saved.Height : Math.Min(Height, (int)(area.Height * .84));
+                Size = new Size(Math.Min(area.Width, width), Math.Min(area.Height, height));
+                Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2);
+            }
             loaded = true;
         }
 
-        private void SaveSize()
+        private void TrackWindowPlacement(object sender, EventArgs e)
         {
-            if (placement != null && main != null && !main.IsDisposed && !main.Disposing)
-            {
-                main.SaveHistoryWindowPlacement(placement);
-                placement = null;
-            }
+            if (!loaded || main == null || main.IsDisposed || main.Disposing) return;
+            bool initial = placement == null;
+            if (WindowGeometry.Track(this, ref placement) && !initial) main.TrackHistoryWindow(placement);
         }
 
         protected override void Dispose(bool disposing)
         {
-            if (disposing)
+            if (disposing && !IsDisposed)
             {
                 if (reading != null) reading.Cancel();
-                sizeSave.Stop();
-                SaveSize();
-                sizeSave.Dispose();
+                if (main != null && !main.IsDisposed && !main.Disposing) main.FlushHistoryWindow(placement);
                 tips.Dispose();
             }
             base.Dispose(disposing);

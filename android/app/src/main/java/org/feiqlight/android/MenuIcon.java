@@ -10,17 +10,22 @@ import android.graphics.Rect;
 final class MenuIcon extends android.graphics.drawable.Drawable {
     private final String label; private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
     private final MainActivity host;
+    private final int sizeDp;
     MenuIcon(MainActivity host,String label,int color) {
+        this(host, label, color, 22);
+    }
+    MenuIcon(MainActivity host, String label, int color, int sizeDp) {
         this.host=host;
         this.label=label;
+        this.sizeDp = sizeDp;
         paint.setColor(color);
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(1.7f);
         paint.setStrokeCap(Paint.Cap.ROUND);
         paint.setStrokeJoin(Paint.Join.ROUND);
     }
-    @Override public int getIntrinsicWidth() { return host.dp(22); }
-    @Override public int getIntrinsicHeight() { return host.dp(22); }
+    @Override public int getIntrinsicWidth() { return host.dp(sizeDp); }
+    @Override public int getIntrinsicHeight() { return host.dp(sizeDp); }
     @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
     @Override public void setColorFilter(ColorFilter filter) { paint.setColorFilter(filter); }
     @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
@@ -40,7 +45,7 @@ final class MenuIcon extends android.graphics.drawable.Drawable {
             c.drawCircle(10.5f,10.5f,6.5f,paint);
             c.drawLine(15.5f,15.5f,20.5f,20.5f,paint);
         }
-        else if(label.contains("传输任务")) {
+        else if (label.equals("transfer") || label.contains("传输任务")) {
             c.drawLine(4,7,20,7,paint);
             p.moveTo(16,3);
             p.lineTo(20,7);
@@ -86,7 +91,31 @@ final class MenuIcon extends android.graphics.drawable.Drawable {
         else if(label.contains("多选")||label.contains("选择多条")) {
             c.drawCircle(12,12,9,paint);p.moveTo(7,12);p.lineTo(10.5f,15.5f);p.lineTo(17,8.5f);c.drawPath(p,paint);
         }
-        else if(label.startsWith("删除")) {
+        else if (label.equals("filter")) {
+            p.moveTo(3, 4);
+            p.lineTo(21, 4);
+            p.lineTo(14, 13);
+            p.lineTo(14, 18);
+            p.lineTo(10, 21);
+            p.lineTo(10, 13);
+            p.close();
+            c.drawPath(p, paint);
+        }
+        else if (label.equals("cache")) {
+            p.moveTo(12, 3);
+            p.lineTo(21, 8);
+            p.lineTo(12, 13);
+            p.lineTo(3, 8);
+            p.close();
+            p.moveTo(3, 12.5f);
+            p.lineTo(12, 17.5f);
+            p.lineTo(21, 12.5f);
+            p.moveTo(3, 17);
+            p.lineTo(12, 22);
+            p.lineTo(21, 17);
+            c.drawPath(p, paint);
+        }
+        else if (label.equals("trash") || label.startsWith("删除")) {
             c.drawLine(4,6.5f,20,6.5f,paint);p.moveTo(9,6.5f);p.lineTo(9,3.5f);p.lineTo(15,3.5f);p.lineTo(15,6.5f);
             p.moveTo(6,6.5f);p.lineTo(7,21);p.lineTo(17,21);p.lineTo(18,6.5f);c.drawPath(p,paint);
             c.drawLine(10,10,10,17,paint);c.drawLine(14,10,14,17,paint);
@@ -171,7 +200,7 @@ final class MenuIcon extends android.graphics.drawable.Drawable {
             c.drawLine(5,5,19,19,paint);
             c.drawLine(5,19,19,5,paint);
         }
-        else if(label.equals("关于")) {
+        else if (label.equals("info") || label.equals("关于")) {
             c.drawCircle(12,12,9,paint);
             c.drawLine(12,11,12,17,paint);
             c.drawPoint(12,7,paint);

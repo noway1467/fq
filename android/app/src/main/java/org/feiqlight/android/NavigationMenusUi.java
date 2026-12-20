@@ -294,7 +294,7 @@ final class NavigationMenusUi {
         note.setLineSpacing(a.dp(3), 1);
         content.addView(note);
         content.addView(automatic, a.settingsUi.settingSpacing(16, 0));
-        Button update = a.button("检查更新", false);
+        Button update = a.viewsUi.styleCardAction(a.button("检查更新", false), null);
         update.setContentDescription("关于：检查更新");
         update.setOnClickListener(v -> checkUpdates());
         content.addView(update, a.settingsUi.settingSpacing(16, 0));

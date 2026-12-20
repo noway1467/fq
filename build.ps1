@@ -29,7 +29,9 @@ if($IsWindows -and $TemporaryDirectory){
 }
 $sources = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Filter '*.cs' | ForEach-Object FullName)
 $common = @('/nologo','/utf8output','/optimize+','/warn:4','/warnaserror+','/platform:anycpu','/r:System.dll','/r:System.Core.dll','/r:System.Drawing.dll','/r:System.Windows.Forms.dll','/r:System.Web.Extensions.dll')
-& $compiler @common '/target:exe' "/out:$testOut\MakeIcon.exe" "$root\src\Theme.cs" "$root\src\ThemedControls.cs" "$root\src\ModernWindow.cs" "$root\src\MessageText.cs" "$root\src\Motion.cs" "$root\src\EmojiAvatars.cs" "$root\tools\MakeIcon.cs"
+$iconSources = @('Theme.cs','ThemedControls.cs','FirstFrameForm.cs','ModernWindow.cs',
+    'MessageText.cs','Motion.cs','EmojiAvatars.cs') | ForEach-Object { Join-Path (Join-Path $root 'src') $_ }
+& $compiler @common '/target:exe' "/out:$testOut\MakeIcon.exe" @iconSources "$root\tools\MakeIcon.cs"
 if ($LASTEXITCODE -ne 0) { throw '图标生成工具编译失败' }
 & "$testOut\MakeIcon.exe" "$testOut\app.ico"
 if ($LASTEXITCODE -ne 0) { throw '图标生成失败' }

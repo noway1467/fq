@@ -175,7 +175,11 @@ namespace FeiqLight
         private readonly PickerButton<Peer> peerPicker = new PickerButton<Peer>("清理筛选联系人");
         private readonly PickerButton<int> datePicker = new PickerButton<int>("清理筛选日期");
         private readonly PickerButton<long> sizePicker = new PickerButton<long>("清理筛选附件大小");
-        private readonly Label previewLabel = Theme.Label("正在统计命中范围…", Theme.Body, Theme.Ink);
+        private readonly Label previewLabel = Theme.Label("正在统计…", Theme.Body, Theme.Muted);
+        private readonly Label recordCount = Theme.Label("—", Theme.Title, Theme.Ink);
+        private readonly Label fileCount = Theme.Label("—", Theme.Title, Theme.Ink);
+        private readonly Label fileSize = Theme.Label("—", Theme.Title, Theme.OnPrimaryContainer);
+        private readonly Label protectedItems = Theme.Label("", Theme.Small, Theme.Muted);
         private readonly Button deleteRecordsButton;
         private readonly Button deleteFilesButton;
         private readonly Button closeButton;
@@ -190,13 +194,13 @@ namespace FeiqLight
             this.store = store;
             this.network = network;
             this.main = main;
-            Text = "按条件筛选清理";
-            ClientSize = new Size(640, 480);
+            Text = "按条件清理聊天记录";
+            ClientSize = new Size(620, 454);
             MinimumSize = new Size(580, 440);
             StartPosition = FormStartPosition.CenterParent;
             UseSecondaryChrome();
 
-            var body = new TableLayoutPanel
+            var body = new BufferedLayoutTable
             {
                 Dock = DockStyle.Fill,
                 ColumnCount = 2,
@@ -251,19 +255,52 @@ namespace FeiqLight
                 Radius = 12,
                 Fill = Theme.SurfaceContainerLow,
                 Border = Theme.OutlineVariant,
-                Padding = new Padding(16, 14, 16, 14),
-                Margin = new Padding(0, 12, 0, 12)
+                Padding = new Padding(18, 10, 18, 10),
+                Margin = new Padding(0, 12, 0, 6)
             };
-            var previewHeader = Theme.Label("清理预览", Theme.Section, Theme.Muted);
-            previewHeader.Dock = DockStyle.Top;
-            previewHeader.Height = 24;
-            previewLabel.AutoSize = false;
+            var metrics = new BufferedLayoutTable
+            {
+                Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 4,
+                BackColor = previewCard.Fill, AccessibleName = "清理预览"
+            };
+            metrics.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
+            metrics.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
+            metrics.RowStyles.Add(new RowStyle(SizeType.Percent, 55));
+            metrics.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             previewLabel.Dock = DockStyle.Fill;
-            previewLabel.TextAlign = ContentAlignment.TopLeft;
-            previewLabel.Padding = new Padding(0, 6, 0, 0);
-            previewLabel.AccessibleName = "清理预览";
-            previewCard.Controls.Add(previewLabel);
-            previewCard.Controls.Add(previewHeader);
+            previewLabel.Margin = Padding.Empty;
+            previewLabel.AutoEllipsis = true;
+            previewLabel.Font = Theme.Section;
+            metrics.Controls.Add(previewLabel, 0, 0);
+            metrics.SetColumnSpan(previewLabel, 3);
+            string[] titles = { "聊天记录", "接收文件", "可释放空间" };
+            Label[] values = { recordCount, fileCount, fileSize };
+            for (int i = 0; i < titles.Length; i++)
+            {
+                metrics.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, i == 2 ? 38 : 31));
+                var label = Theme.Label(titles[i], Theme.Body, Theme.Muted);
+                label.TextAlign = ContentAlignment.BottomLeft;
+                label.Dock = DockStyle.Fill;
+                label.Margin = Padding.Empty;
+                metrics.Controls.Add(label, i, 1);
+                values[i].TextAlign = ContentAlignment.TopLeft;
+                values[i].Dock = DockStyle.Fill;
+                values[i].Margin = new Padding(0, 3, 0, 0);
+                values[i].AccessibleName = titles[i];
+                metrics.Controls.Add(values[i], i, 2);
+            }
+            protectedItems.Dock = DockStyle.Fill;
+            protectedItems.AutoSize = true;
+            protectedItems.Margin = new Padding(0, 4, 0, 0);
+            protectedItems.Padding = new Padding(0, 5, 0, 0);
+            protectedItems.Paint += delegate(object sender, PaintEventArgs e)
+            {
+                using (var pen = new Pen(Theme.Line)) e.Graphics.DrawLine(pen, 0, 0, protectedItems.Width, 0);
+            };
+            protectedItems.Visible = false;
+            metrics.Controls.Add(protectedItems, 0, 3);
+            metrics.SetColumnSpan(protectedItems, 3);
+            previewCard.Controls.Add(metrics);
             body.Controls.Add(previewCard, 0, 3);
             body.SetColumnSpan(previewCard, 2);
 
@@ -301,7 +338,17 @@ namespace FeiqLight
         private static void ApplyDangerButtonState(Button button, bool enabled)
         {
             button.Enabled = enabled;
-            button.ForeColor = enabled ? Theme.Danger : Theme.Muted;
+            button.ForeColor = enabled ? Theme.DangerInk : Theme.Muted;
+        }
+
+        private void ShowPreviewStatus(string text)
+        {
+            currentPreview = null;
+            ApplyDangerButtonState(deleteRecordsButton, false);
+            ApplyDangerButtonState(deleteFilesButton, false);
+            previewLabel.Text = text;
+            recordCount.Text = fileCount.Text = fileSize.Text = "—";
+            protectedItems.Visible = false;
         }
 
         private static Label RowLabel(string text)
@@ -321,7 +368,7 @@ namespace FeiqLight
             int days = dateChoice == null ? 0 : dateChoice.Value;
             return new HistoryCleanupFilter
             {
-                PeerId = peerChoice.Value == null ? "" : peerChoice.Value.Id,
+                PeerId = peerChoice == null || peerChoice.Value == null ? "" : peerChoice.Value.Id,
                 BeforeLocal = days > 0 ? DateTime.Now.Date.AddDays(-days) : (DateTime?)null,
                 MinAttachmentBytes = sizeChoice == null ? 0 : sizeChoice.Value
             };
@@ -339,29 +386,46 @@ namespace FeiqLight
 
         private async void RefreshPreviewAsync()
         {
-            if (IsDisposed || Disposing) return;
+            if (IsDisposed || Disposing || busy) return;
             int version = ++previewVersion;
             string peerLabel;
             HistoryCleanupFilter filter = BuildFilter(out peerLabel);
             string[] peerIds = network.Peers.Select(p => p.Id).ToArray();
-            ApplyDangerButtonState(deleteRecordsButton, false);
-            ApplyDangerButtonState(deleteFilesButton, false);
-            previewLabel.Text = "正在统计命中范围…";
+            ShowPreviewStatus("正在统计…");
             try
             {
                 HistoryCleanupPreview preview = await Task.Run(() =>
                     HistoryCleanupEngine.Preview(store, peerIds, filter, peerLabel, IsRecordBusy, IsFileBusy));
                 if (IsDisposed || Disposing || version != previewVersion) return;
                 currentPreview = preview;
-                previewLabel.Text = preview.SummaryText();
+                previewLabel.Text = preview.DeletableRecords.Count == 0 && preview.DeletableReceivedFileCount == 0
+                    ? "没有可清理的记录或文件" : "清理预览";
+                recordCount.Text = preview.DeletableRecords.Count + " 条";
+                fileCount.Text = preview.DeletableReceivedFileCount + " 个";
+                fileSize.Text = Theme.SizeText(preview.DeletableReceivedBytes);
+                protectedItems.Text = preview.ProtectedSummary();
+                protectedItems.Visible = protectedItems.Text.Length > 0;
                 ApplyDangerButtonState(deleteRecordsButton, !busy && preview.DeletableRecords.Count > 0);
                 ApplyDangerButtonState(deleteFilesButton, !busy && preview.DeletableReceivedFileCount > 0);
             }
             catch (Exception error)
             {
                 if (IsDisposed || Disposing || version != previewVersion) return;
-                previewLabel.Text = "预览失败：" + error.Message;
+                ShowPreviewStatus("预览失败：" + error.Message);
             }
+        }
+
+        private void SetCleaning(bool cleaning)
+        {
+            busy = cleaning;
+            peerPicker.Enabled = datePicker.Enabled = sizePicker.Enabled = !cleaning;
+            closeButton.Text = cleaning ? "关闭窗口" : "取消";
+            if (cleaning)
+            {
+                previewVersion++;
+                ShowPreviewStatus("正在清理…");
+            }
+            else RefreshPreviewAsync();
         }
 
         private async Task ConfirmAndDeleteRecordsAsync()
@@ -375,10 +439,7 @@ namespace FeiqLight
             {
                 if (confirm.ShowDialog(this) != DialogResult.OK) return;
             }
-            busy = true;
-            closeButton.Text = "关闭窗口";
-            ApplyDangerButtonState(deleteRecordsButton, false);
-            ApplyDangerButtonState(deleteFilesButton, false);
+            SetCleaning(true);
             try
             {
                 var removed = new List<HistoryCleanupEngine.RemovedBatch>();
@@ -408,12 +469,7 @@ namespace FeiqLight
             }
             finally
             {
-                busy = false;
-                if (!IsDisposed)
-                {
-                    closeButton.Text = "取消";
-                    RefreshPreviewAsync();
-                }
+                if (!IsDisposed) SetCleaning(false);
             }
         }
 
@@ -429,10 +485,7 @@ namespace FeiqLight
             {
                 if (confirm.ShowDialog(this) != DialogResult.OK) return;
             }
-            busy = true;
-            closeButton.Text = "关闭窗口";
-            ApplyDangerButtonState(deleteRecordsButton, false);
-            ApplyDangerButtonState(deleteFilesButton, false);
+            SetCleaning(true);
             try
             {
                 var changed = new Dictionary<ChatRecord, List<string>>();
@@ -465,12 +518,7 @@ namespace FeiqLight
             }
             finally
             {
-                busy = false;
-                if (!IsDisposed)
-                {
-                    closeButton.Text = "取消";
-                    RefreshPreviewAsync();
-                }
+                if (!IsDisposed) SetCleaning(false);
             }
         }
     }

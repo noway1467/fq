@@ -181,6 +181,65 @@ namespace FeiqLight.Tests
                     }
                 }
             });
+            Run("聊天记录窗口：兼容旧宽高，仅移动、写入失败重试与最大化跨重启恢复", () =>
+            {
+                var store = new LocalStore(Path.Combine(root, "history-placement"));
+                Rectangle area = Screen.PrimaryScreen.WorkingArea;
+                var size = new Size(Math.Min(760, area.Width - 64), Math.Min(570, area.Height - 64));
+                var wanted = new Rectangle(area.Left + 25, area.Top + 26, size.Width, size.Height);
+                Peer peer = Contact("peer");
+                using (var node = Node(store))
+                using (var main = new MainForm(node, store))
+                {
+                    node.Settings.HistoryWindow = new WindowPlacement { Width = size.Width, Height = size.Height };
+                    main.Show();
+                    main.OpenHistory(peer);
+                    HistoryDialog dialog = Application.OpenForms.OfType<HistoryDialog>().Single();
+                    Check(dialog.Size == size && dialog.Location != Point.Empty, "旧版仅宽高配置没有居中恢复");
+                    dialog.Location = wanted.Location;
+                    Pump(650);
+                    WindowPlacement saved = store.LoadSettings().HistoryWindow;
+                    Check(saved.HasPosition && saved.X == wanted.X && saved.Y == wanted.Y, "仅移动没有自动保存");
+                    string blocked = Path.Combine(store.Root, "settings.json.tmp");
+                    WindowPlacement committed = node.Settings.HistoryWindow;
+                    using (File.Open(blocked, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                    {
+                        wanted.Offset(5, 7);
+                        dialog.Location = wanted.Location;
+                        Pump(650);
+                        Check(node.Settings.HistoryWindow == committed && store.LoadSettings().HistoryWindow.X == saved.X,
+                            "写入失败后覆盖了已提交的位置");
+                    }
+                    dialog.Close();
+                    Check(store.LoadSettings().HistoryWindow.X == wanted.X, "关闭时没有补存失败的位置");
+                    main.OpenHistory(peer);
+                    dialog = Application.OpenForms.OfType<HistoryDialog>().Single();
+                    Check(dialog.Bounds == wanted, "重开丢失普通窗口位置");
+                    dialog.WindowState = FormWindowState.Maximized;
+                    dialog.WindowState = FormWindowState.Minimized;
+                    dialog.Close();
+                    main.ExitApplication();
+                }
+                using (var node = new LanService(store.LoadSettings(), Port(), true, "history-restart"))
+                using (var main = new MainForm(node, store))
+                {
+                    main.Show();
+                    main.OpenHistory(peer);
+                    var dialog = Application.OpenForms.OfType<HistoryDialog>().Single();
+                    Check(dialog.WindowState == FormWindowState.Maximized, "重启丢失最大化状态");
+                    dialog.WindowState = FormWindowState.Normal;
+                    Check(dialog.Bounds == wanted, "最大化还原位置错误：" + dialog.Bounds);
+                    main.OpenHistory(Contact("second"));
+                    var second = Application.OpenForms.OfType<HistoryDialog>().Single(w => w != dialog);
+                    dialog.Location = new Point(wanted.X + 2, wanted.Y + 1);
+                    second.Bounds = new Rectangle(area.Location, new Size(size.Width + 10, size.Height + 10));
+                    Rectangle last = second.Bounds;
+                    main.ExitApplication();
+                    WindowPlacement saved = store.LoadSettings().HistoryWindow;
+                    Check(!saved.Maximized && new Rectangle(saved.X, saved.Y, saved.Width, saved.Height) == last,
+                        "退出时旧会话覆盖了最后一次移动或缩放");
+                }
+            });
             Run("聊天记录窗口：四边等粗、同色且标题分隔线完整",()=>{
                 foreach(bool dark in new[]{false,true}) {
                     Theme.Configure(dark,"blue");LocalStore store=new LocalStore(Path.Combine(root,"border-"+dark));

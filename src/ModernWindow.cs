@@ -160,7 +160,7 @@ namespace FeiqLight
         }
     }
 
-    public class ModernWindow : Form
+    public class ModernWindow : FirstFrameForm
     {
         internal static void ShowOrActivate(Form window, IWin32Window owner = null,
             FormWindowState restoreState = FormWindowState.Normal)
@@ -547,15 +547,6 @@ namespace FeiqLight
             if (resizeTimer != null) resizeTimer.Stop();
         }
 
-        internal static void RedrawLayout(Control control)
-        {
-            // 同步处理布局实际弄脏的区域，避免连续鼠标消息推迟 WM_PAINT；不再强制擦除整棵控件树。
-            if (control.IsHandleCreated && control.Visible)
-            {
-                RedrawWindow(control.Handle, IntPtr.Zero, IntPtr.Zero, 0x0080 | 0x0100);
-            }
-        }
-
         protected override void OnMouseDown(MouseEventArgs e)
         {
             ResizeEdges edge = e.Button == MouseButtons.Left ? ResizeEdgeAt(e.Location) : ResizeEdges.None;
@@ -579,37 +570,14 @@ namespace FeiqLight
             base.OnMouseDown(e);
         }
 
-        // 首次显示与拖动期间临时使用 WS_EX_COMPOSITED，避免子控件逐个露出；常态保留原生编辑器的绘制方式。
-        protected void ShowComposed()
-        {
-            int style = GetWindowLong(Handle, -20);
-            bool added = (style & 0x02000000) == 0;
-            if (added) SetWindowLong(Handle, -20, style | 0x02000000);
-            try
-            {
-                base.SetVisibleCore(true);
-                RedrawLayout(this);
-            }
-            finally
-            {
-                if (added && IsHandleCreated && !composedResize) RemoveComposition();
-            }
-        }
-
-        private void RemoveComposition()
-        {
-            SetWindowLong(Handle, -20, GetWindowLong(Handle, -20) & ~0x02000000);
-            SetWindowPos(Handle, IntPtr.Zero, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020);
-        }
-
         private void ComposeWhileResizing(bool enable)
         {
             if (!IsHandleCreated || composedResize == enable) return;
-            int style = GetWindowLong(Handle, -20);
+            int style = GetWindowLong(Handle, ExtendedStyle);
             // 已有的合成位不归本次缩放所有，收尾时不能撤销它。
-            if (enable && (style & 0x02000000) != 0) return;
+            if (enable && (style & Composited) != 0) return;
             composedResize = enable;
-            if (enable) SetWindowLong(Handle, -20, style | 0x02000000);
+            if (enable) SetWindowLong(Handle, ExtendedStyle, style | Composited);
             else RemoveComposition();
         }
 
@@ -745,15 +713,6 @@ namespace FeiqLight
         private static extern bool EnableWindow(IntPtr hWnd, bool bEnable);
         [DllImport("user32.dll")]
         private static extern IntPtr SetActiveWindow(IntPtr hWnd);
-        [DllImport("user32.dll")]
-        private static extern bool RedrawWindow(IntPtr window, IntPtr rect, IntPtr region, uint flags);
-        [DllImport("user32.dll")]
-        private static extern int GetWindowLong(IntPtr window, int index);
-        [DllImport("user32.dll")]
-        private static extern int SetWindowLong(IntPtr window, int index, int value);
-        [DllImport("user32.dll")]
-        private static extern bool SetWindowPos(
-            IntPtr window, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
     }
 
     public sealed class SkyPanel : Panel

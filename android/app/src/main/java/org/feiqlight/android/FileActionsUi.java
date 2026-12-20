@@ -124,8 +124,8 @@ final class FileActionsUi {
     }
 
     EditText formField(LinearLayout parent, String label, String value, View suffix) {
-        TextView title = a.text(label, 12, a.MUTED);
-        title.setPadding(a.dp(4), a.dp(10), 0, a.dp(7));
+        TextView title = a.text(label, 14, a.INK);
+        title.setPadding(a.dp(2), a.dp(10), 0, a.dp(6));
         parent.addView(title);
         EditText field = new EditText(a);
         configureInput(field);
@@ -133,19 +133,30 @@ final class FileActionsUi {
         field.setTextSize(16);
         field.setTextColor(a.INK);
         field.setText(value);
-        field.setPadding(a.dp(15), a.dp(10), a.dp(15), a.dp(10));
-        field.setMinHeight(a.dp(48));
+        field.setPadding(a.dp(14), a.dp(10), a.dp(14), a.dp(10));
+        field.setMinHeight(a.dp(46));
         field.setContentDescription(label);
+        int fill = a.isDarkTheme() ? MainActivity.blendColor(Color.BLACK, a.SURFACE, .28f) : a.SURFACE;
+        int rest = MainActivity.blendColor(a.MUTED, a.LINE, a.isDarkTheme() ? .40f : .24f);
+        GradientDrawable background = a.shape(fill, 8);
+        background.setStroke(Math.max(1, a.dp(1)), new ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_focused}, new int[]{}},
+                new int[]{a.BLUE, rest}));
         if (suffix == null) {
-            field.setBackground(a.shape(a.PALE, MainActivity.CONTROL_RADIUS));
+            field.setBackground(background);
             parent.addView(field, new LinearLayout.LayoutParams(-1, -2));
         } else {
             LinearLayout row = a.row();
-            row.setBackground(a.shape(a.PALE, MainActivity.CONTROL_RADIUS));
+            row.setAddStatesFromChildren(true);
+            row.setBackground(background);
             row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(0, 0, a.dp(5), 0);
+            row.setPadding(0, 0, a.dp(2), 0);
             field.setBackground(null);
             row.addView(field, new LinearLayout.LayoutParams(0, -2, 1));
+            View divider = new View(a);
+            divider.setBackgroundColor(a.LINE);
+            LinearLayout.LayoutParams line = new LinearLayout.LayoutParams(Math.max(1, a.dp(1)), a.dp(26));
+            row.addView(divider, line);
             row.addView(suffix, new LinearLayout.LayoutParams(-2, -2));
             parent.addView(row, new LinearLayout.LayoutParams(-1, -2));
         }

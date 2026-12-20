@@ -47,14 +47,18 @@ namespace FeiqLight
             if(contacts.Length==0){list.Visible=false;var empty=Theme.Label("暂无可选择的联系人",Theme.Body,Theme.Muted);empty.Dock=DockStyle.Fill;empty.TextAlign=ContentAlignment.MiddleCenter;empty.BackColor=Theme.SurfaceContainerLow;shell.Controls.Add(empty);}
             Button accept=Theme.Button(importing?"导入所选":"导出所选",delegate{DialogResult=DialogResult.OK;},true),cancel=Theme.Button("取消",delegate{DialogResult=DialogResult.Cancel;},false);DialogLayout.Actions(this,accept,cancel);frame.BringToFront();
             Action update=()=>{count.Text="已选 "+list.SelectedIndices.Count+" / "+list.Items.Count;accept.Enabled=list.SelectedIndices.Count>0;};list.SelectedIndexChanged+=delegate{update();};
-            for(int i=0;i<list.Items.Count;i++)list.SetSelected(i,true);update();Shown+=delegate{
+            for (int i = 0; i < list.Items.Count; i++) list.SetSelected(i, true);
+            update();
+            Load += delegate
+            {
                 list.ItemHeight=(int)Math.Round(64*DeviceDpi/96F);
                 // 标题栏、底栏和容器内边距均已完成 DPI 缩放；以实际列表高度补足整行，避免第二行半露。
                 int visibleRows=Math.Max(1,Math.Min(6,contacts.Length));
                 int desired=ClientSize.Height+visibleRows*list.ItemHeight-list.ClientSize.Height;
                 ClientSize=new Size(ClientSize.Width,Math.Min(desired,(int)(Screen.FromControl(this).WorkingArea.Height*.85)));
-                PerformLayout();list.Focus();
+                PerformLayout();
             };
+            Shown += delegate { list.Focus(); };
         }
     }
     internal sealed class HistoryStorageDialog : ModernWindow
@@ -101,7 +105,8 @@ namespace FeiqLight
         }
 
         private bool busy;
-        internal HistoryStorageDialog(LocalStore store, LanService network, Action imported, Action openCleanup = null) {
+        internal HistoryStorageDialog(LocalStore store, LanService network, Action imported)
+        {
             Text="聊天记录管理";ClientSize=new Size(620,380);MinimumSize=new Size(540,360);StartPosition=FormStartPosition.CenterParent;
             var body=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=6,Padding=new Padding(24),BackColor=Theme.Surface};body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
             foreach(int height in new[]{28,60,54,56,54})body.RowStyles.Add(new RowStyle(SizeType.Absolute,height));body.RowStyles.Add(new RowStyle(SizeType.Percent,100));
@@ -115,10 +120,9 @@ namespace FeiqLight
             Button export = Theme.Button(HistoryBackup.ExportLabel, null, false);
             Button locked = Theme.Button(HistoryBackup.ProtectedLabel, null, true);
             Button import = Theme.Button(HistoryBackup.ImportLabel, null, false);
-            Button cleanup = openCleanup == null ? null : Theme.Button("按条件清理…", delegate { openCleanup(); }, false);
-            foreach (Button action in new[] { export, locked, import, cleanup }.Where(b => b != null))
+            foreach (Button action in new[] { export, locked, import })
             {
-                action.Width = cleanup == null ? 146 : 126;
+                action.Width = 146;
                 action.Margin = new Padding(0, 4, 10, 4);
                 actions.Controls.Add(action);
             }

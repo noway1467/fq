@@ -9,7 +9,7 @@ using System.Windows.Forms;
 
 namespace FeiqLight
 {
-    public sealed partial class ChatForm : Form
+    public sealed partial class ChatForm : FirstFrameForm
     {
         private sealed class ReceivedFile { public long Packet; public Attachment File; public ChatRecord Record; public readonly HashSet<string> PartialPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase); public readonly Dictionary<string, string> PartialRoots = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase); public bool AutomaticPending = true, AutoRetry, OfferCanceled, Rejected, CancelRequested, PauseRequested, ShutdownRequested, NetworkInterrupted; public int NetworkEpoch; public ReceiveCoordinator.Source Origin = ReceiveCoordinator.Source.AutoReceive; public long QueueOrder; public CancellationTokenSource Cancellation; public TaskCompletionSource<bool> Finished; public string Status = "待接收"; public override string ToString() { return File.Name; } }
         private readonly Peer peer;

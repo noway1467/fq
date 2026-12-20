@@ -37,6 +37,70 @@ final class HistoryCleanupUi {
         return currentPreview;
     }
 
+    private final class PreviewCard {
+        final LinearLayout view = host.column();
+        final TextView header = host.text("正在统计…", 14, host.INK);
+        final TextView records;
+        final TextView files;
+        final TextView size;
+        final TextView protectedItems = host.text("", 12, host.MUTED);
+        final View divider = new View(host);
+
+        PreviewCard() {
+            view.setPadding(host.dp(16), host.dp(12), host.dp(16), host.dp(12));
+            view.setBackground(host.shape(host.PALE, 12));
+            header.setContentDescription("清理预览");
+            header.setTypeface(null, Typeface.BOLD);
+            header.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            view.addView(header);
+            records = addMetric("聊天记录", host.INK);
+            files = addMetric("接收文件", host.INK);
+            size = addMetric("可释放空间", MainActivity.blendColor(host.BLUE, host.INK, .6f));
+            divider.setBackgroundColor(host.LINE);
+            LinearLayout.LayoutParams line = new LinearLayout.LayoutParams(-1, Math.max(1, host.dp(.5f)));
+            line.setMargins(0, host.dp(10), 0, host.dp(8));
+            view.addView(divider, line);
+            protectedItems.setLineSpacing(host.dp(2), 1f);
+            view.addView(protectedItems);
+            status("正在统计…");
+        }
+
+        private TextView addMetric(String title, int color) {
+            LinearLayout row = host.row();
+            row.setPadding(0, host.dp(6), 0, 0);
+            row.addView(host.text(title, 14, host.MUTED));
+            TextView value = host.text("—", 16, color);
+            value.setGravity(Gravity.END);
+            value.setTypeface(null, Typeface.BOLD);
+            value.setTag(title);
+            row.addView(value, host.weight());
+            view.addView(row, new LinearLayout.LayoutParams(-1, -2));
+            return value;
+        }
+
+        void status(String message) {
+            header.setText(message);
+            records.setText("—");
+            files.setText("—");
+            size.setText("—");
+            divider.setVisibility(View.GONE);
+            protectedItems.setVisibility(View.GONE);
+        }
+
+        void render(HistoryCleanup.Preview result) {
+            header.setText(result.deletableRecordCount == 0 && result.receivedTargets.isEmpty()
+                    ? "没有可清理的记录或文件" : "清理预览");
+            records.setText(result.deletableRecordCount + " 条");
+            files.setText(result.receivedTargets.size() + " 个");
+            size.setText(MainActivity.size(result.deletableReceivedBytes));
+            String protectedText = result.protectedSummary();
+            protectedItems.setText(protectedText);
+            int visibility = protectedText.isEmpty() ? View.GONE : View.VISIBLE;
+            divider.setVisibility(visibility);
+            protectedItems.setVisibility(visibility);
+        }
+    }
+
     void show() {
         if (currentDialog != null && currentDialog.isShowing()) return;
         ChatService source = host.service;
@@ -77,24 +141,13 @@ final class HistoryCleanupUi {
         filterRow.addView(sizeCol, new LinearLayout.LayoutParams(0, -2, 1f));
         box.addView(filterRow, rowLp);
 
-        LinearLayout previewCard = host.column();
-        previewCard.setPadding(host.dp(14), host.dp(12), host.dp(14), host.dp(12));
-        previewCard.setBackground(host.shape(host.PALE, 12));
-        TextView previewHeader = host.text("清理预览", 12, host.MUTED);
-        previewHeader.setTypeface(null, Typeface.BOLD);
-        previewCard.addView(previewHeader);
-        TextView previewText = host.text("正在统计命中范围…", 13, host.INK);
-        previewText.setContentDescription("清理预览");
-        previewText.setLineSpacing(host.dp(3), 1f);
-        LinearLayout.LayoutParams textLp = new LinearLayout.LayoutParams(-1, -2);
-        textLp.topMargin = host.dp(6);
-        previewCard.addView(previewText, textLp);
+        PreviewCard preview = new PreviewCard();
         LinearLayout.LayoutParams cardLp = new LinearLayout.LayoutParams(-1, -2);
         cardLp.topMargin = host.dp(12);
-        box.addView(previewCard, cardLp);
+        box.addView(preview.view, cardLp);
 
         Button deleteRecords = host.button("删除聊天记录…", false);
-        Button deleteFiles = host.button("清理本机接收文件…", false);
+        Button deleteFiles = host.button("清理接收文件…", false);
         Button cancel = host.button("取消", false);
         for (Button action : new Button[]{deleteRecords, deleteFiles}) {
             action.setSingleLine(false);
@@ -120,18 +173,18 @@ final class HistoryCleanupUi {
         cancelLp.bottomMargin = host.dp(4);
         box.addView(cancel, cancelLp);
 
-        Dialog dialog = host.sheet("按条件筛选清理", box, null, null);
+        Dialog dialog = host.sheet("按条件清理聊天记录", box, null, null);
         currentDialog = dialog;
         cancel.setOnClickListener(v -> dialog.dismiss());
 
         Runnable refreshPreview = () -> {
-            if (currentDialog != dialog || !dialog.isShowing()) return;
+            if (currentDialog != dialog || !dialog.isShowing() || busy) return;
             int version = ++previewVersion;
             currentPreview = null;
             applyActionState(deleteRecords, false);
             applyActionState(deleteFiles, false);
             if (host.service != source || source.stopped) {
-                previewText.setText("文件服务已停止，请重新连接后清理");
+                preview.status("文件服务已停止，请重新连接后清理");
                 return;
             }
             int peerIdx = Math.max(0, peerSpinner.getSelectedItemPosition());
@@ -146,40 +199,49 @@ final class HistoryCleanupUi {
             }
             filter.minAttachmentBytes = sizeThresholds[sizeIdx];
             String peerLabel = peerLabels.get(peerIdx);
-            previewText.setText("正在统计命中范围…");
+            preview.status("正在统计…");
             Runnable load = () -> {
                 try (ChatStore reader = new ChatStore(host)) {
                     HistoryCleanup.Preview result = HistoryCleanup.preview(source, reader, filter, peerLabel);
                     source.main.post(() -> {
-                        if (version != previewVersion || host.service != source || !dialog.isShowing()) return;
+                        if (version != previewVersion || !dialog.isShowing()) return;
+                        if (host.service != source || source.stopped) {
+                            preview.status("文件服务已停止，请重新连接后清理");
+                            return;
+                        }
                         currentPreview = result;
-                        previewText.setText(result.summaryText());
+                        preview.render(result);
                         applyActionState(deleteRecords, !busy && result.deletableRecordCount > 0);
                         applyActionState(deleteFiles, !busy && !result.receivedTargets.isEmpty());
                     });
                 } catch (RuntimeException error) {
                     source.main.post(() -> {
                         if (version != previewVersion || !dialog.isShowing()) return;
-                        previewText.setText("预览失败：" + error.getMessage());
+                        preview.status("预览失败：" + error.getMessage());
                     });
                 }
             };
             try {
                 source.archive.execute(load);
             } catch (RejectedExecutionException stopped) {
-                previewText.setText("文件服务已停止，请重新连接后清理");
+                preview.status("文件服务已停止，请重新连接后清理");
             }
         };
 
         AdapterView.OnItemSelectedListener onPick = new AdapterView.OnItemSelectedListener() {
             @Override public void onItemSelected(AdapterView<?> parent, View view, int pos, long id) {
+                // Spinner 初次布局会分别回调默认项，只在用户改动筛选后重新扫描。
+                if (Integer.valueOf(pos).equals(parent.getTag())) return;
+                parent.setTag(pos);
                 refreshPreview.run();
             }
             @Override public void onNothingSelected(AdapterView<?> parent) {}
         };
-        peerSpinner.setOnItemSelectedListener(onPick);
-        dateSpinner.setOnItemSelectedListener(onPick);
-        sizeSpinner.setOnItemSelectedListener(onPick);
+        Spinner[] filters = {peerSpinner, dateSpinner, sizeSpinner};
+        for (Spinner picker : filters) {
+            picker.setTag(picker.getSelectedItemPosition());
+            picker.setOnItemSelectedListener(onPick);
+        }
 
         deleteRecords.setOnClickListener(v -> {
             HistoryCleanup.Preview snapshot = currentPreview;
@@ -188,7 +250,7 @@ final class HistoryCleanupUi {
                     + "\n将删除 " + snapshot.deletableRecordCount + " 条本机聊天记录。"
                     + "\n已接收文件与发送原件保留；在途任务已自动保护。此操作无法撤销。";
             host.fileActionsUi.confirm("确认删除聊天记录？", detail, "删除记录", () -> {
-                runCleanup(source, dialog, deleteRecords, deleteFiles, cancel, previewText, refreshPreview, () -> {
+                runCleanup(source, dialog, deleteRecords, deleteFiles, cancel, preview, filters, refreshPreview, () -> {
                     int deleted = HistoryCleanup.deleteMatchedRecords(source, snapshot);
                     return "已删除 " + deleted + " 条聊天记录，已接收文件与原件保留";
                 });
@@ -203,7 +265,7 @@ final class HistoryCleanupUi {
                     + MainActivity.size(snapshot.deletableReceivedBytes) + "）。"
                     + "\n聊天记录、发送原件、在途任务及未授权目录均保留。此操作无法撤销。";
             host.fileActionsUi.confirm("确认删除本机接收文件？", detail, "删除文件", () -> {
-                runCleanup(source, dialog, deleteRecords, deleteFiles, cancel, previewText, refreshPreview, () -> {
+                runCleanup(source, dialog, deleteRecords, deleteFiles, cancel, preview, filters, refreshPreview, () -> {
                     HistoryCleanup.FilesCleanupResult res =
                             HistoryCleanup.deleteMatchedReceivedFiles(source, snapshot);
                     return "已删除 " + res.deleted + " 个本机接收文件"
@@ -225,13 +287,19 @@ final class HistoryCleanupUi {
     }
 
     private void runCleanup(ChatService source, Dialog dialog, Button records, Button files, Button cancel,
-            TextView preview, Runnable refresh, Supplier<String> operation) {
-        if (busy || host.service != source || !dialog.isShowing()) return;
-        busy = true;
+            PreviewCard preview, Spinner[] filters, Runnable refresh, Supplier<String> operation) {
+        if (busy || currentDialog != dialog || !dialog.isShowing()) return;
+        currentPreview = null;
         applyActionState(records, false);
         applyActionState(files, false);
+        if (host.service != source || source.stopped) {
+            preview.status("文件服务已停止，请重新连接后清理");
+            return;
+        }
+        busy = true;
+        for (Spinner picker : filters) picker.setEnabled(false);
         cancel.setText("关闭窗口");
-        preview.setText("正在处理已确认的清理范围…");
+        preview.status("正在清理…");
         boolean queued = source.queue(() -> {
             String feedback = null;
             try {
@@ -247,8 +315,9 @@ final class HistoryCleanupUi {
                 source.main.post(() -> {
                     if (currentDialog != dialog) return;
                     busy = false;
+                    for (Spinner picker : filters) picker.setEnabled(true);
                     cancel.setText("取消");
-                    if (!dialog.isShowing() || host.service != source) return;
+                    if (!dialog.isShowing()) return;
                     if (result != null) host.error(result);
                     refresh.run();
                 });
@@ -256,8 +325,9 @@ final class HistoryCleanupUi {
         });
         if (!queued) {
             busy = false;
+            for (Spinner picker : filters) picker.setEnabled(true);
             cancel.setText("取消");
-            preview.setText("文件服务已停止，请重新连接后清理");
+            preview.status("文件服务已停止，请重新连接后清理");
         }
     }
 

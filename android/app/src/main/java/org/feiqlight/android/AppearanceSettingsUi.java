@@ -88,21 +88,23 @@ final class AppearanceSettingsUi {
             accent.setOnCheckedChangeListener((groupView, checked) -> {
                 for (int i = 0; i < groupView.getChildCount(); i++) {
                     View choice = groupView.getChildAt(i);
-                    choice.setBackground(a.shape(
-                            choice.getId() == checked ? a.accentSoftColor() : a.PALE,
-                            MainActivity.CONTROL_RADIUS));
+                    choice.setBackground(choicePill(choice.getId() == checked));
                 }
             });
             for (int i = 0; i < accent.getChildCount(); i++) {
                 View choice = accent.getChildAt(i);
-                choice.setBackground(a.shape(
-                        choice.getId() == accent.getCheckedRadioButtonId() ? a.accentSoftColor() : a.PALE,
-                        MainActivity.CONTROL_RADIUS));
+                choice.setBackground(choicePill(choice.getId() == accent.getCheckedRadioButtonId()));
             }
             box.addView(a.text("主题颜色", 14, a.INK), a.settingsUi.settingSpacing(12, 0));
             box.addView(accent, a.settingsUi.settingSpacing(8, 20));
 
             LinearLayout preview = a.column();
+            preview.setClipToOutline(true);
+            preview.setOutlineProvider(new android.view.ViewOutlineProvider() {
+                @Override public void getOutline(View view, android.graphics.Outline outline) {
+                    outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), a.dp(MainActivity.CONTROL_RADIUS));
+                }
+            });
             preview.setPadding(a.dp(14), a.dp(12), a.dp(14), a.dp(12));
             TextView sampleIn = a.text("今天也保持联系", a.messageSize(), a.INK);
             TextView sampleOut = a.text("消息与输入字号预览", a.messageSize(), a.INK);
@@ -122,7 +124,13 @@ final class AppearanceSettingsUi {
                 int[] p = MainActivity.paletteFor(
                         selectedColor == null ? "blue" : selectedColor.getTag().toString(),
                         dark.isChecked());
-                preview.setBackground(a.shape(MainActivity.wallFor(p), MainActivity.CONTROL_RADIUS));
+                View background = backgrounds == null ? null : backgrounds.findViewById(backgrounds.getCheckedRadioButtonId());
+                if (background != null && "aurora".equals(background.getTag())) {
+                    preview.setBackground(new ChatWallpaper(a, new int[]{p[6], p[7], p[8], p[9]},
+                            MainActivity.wallFor(p), p[0], dark.isChecked(), "aurora", null));
+                } else {
+                    preview.setBackground(a.shape(MainActivity.wallFor(p), MainActivity.CONTROL_RADIUS));
+                }
                 sampleIn.setBackground(a.shape(p[1], MainActivity.CONTROL_RADIUS));
                 sampleOut.setBackground(a.shape(
                         MainActivity.outgoingFor(p, dark.isChecked()),
@@ -143,8 +151,6 @@ final class AppearanceSettingsUi {
             for (int i = 0; i < accent.getChildCount(); i++) {
                 accent.getChildAt(i).setOnClickListener(v -> updatePreview.run());
             }
-            updatePreview.run();
-
             TextView sizeCaption = a.text("聊天字号 · " + a.messageSize() + " sp", 14, a.INK);
             sizeCaption.setPadding(0, a.dp(14), 0, 0);
             box.addView(sizeCaption);
@@ -193,23 +199,21 @@ final class AppearanceSettingsUi {
             box.addView(backgrounds, a.settingsUi.settingSpacing(0, 12));
             backgrounds.setOnCheckedChangeListener((groupView, checked) -> {
                 a.wallpaperRequest++;
+                updatePreview.run();
                 for (int i = 0; i < groupView.getChildCount(); i++) {
                     View choice = groupView.getChildAt(i);
-                    choice.setBackground(a.shape(
-                            choice.getId() == checked ? a.accentSoftColor() : a.PALE,
-                            MainActivity.CONTROL_RADIUS));
+                    choice.setBackground(choicePill(choice.getId() == checked));
                 }
             });
             for (int i = 0; i < backgrounds.getChildCount(); i++) {
                 View choice = backgrounds.getChildAt(i);
-                choice.setBackground(a.shape(
-                        choice.getId() == backgrounds.getCheckedRadioButtonId() ? a.accentSoftColor() : a.PALE,
-                        MainActivity.CONTROL_RADIUS));
+                choice.setBackground(choicePill(choice.getId() == backgrounds.getCheckedRadioButtonId()));
             }
 
+            updatePreview.run();
             addPresets(box, preview, keys, swatchEdge, updatePreview);
 
-            Button chooseBackground = a.button("选择背景图片…", false);
+            Button chooseBackground = a.viewsUi.styleCardAction(a.button("选择背景图片…", false), null);
             box.addView(chooseBackground, a.settingsUi.settingSpacing(0, 4));
             chooseBackground.setOnClickListener(v -> {
                 Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*")
@@ -246,12 +250,12 @@ final class AppearanceSettingsUi {
                     Swatch presetSwatch = new Swatch(a.dp(16), a.dp(8))
                             .split(MainActivity.wallFor(presetPalette), presetPalette[0])
                             .edge(swatchEdge);
-                    Button pick = a.styleButton(new Button(a) {
+                    Button pick = a.viewsUi.styleCardAction(a.styleButton(new Button(a) {
                         @Override protected void onDraw(Canvas canvas) {
                             super.onDraw(canvas);
                             presetSwatch.draw(canvas, this, false);
                         }
-                    }, presetNames[preset], false);
+                    }, presetNames[preset], false), null);
                     pick.setPadding(a.dp(12) + presetSwatch.reserve(), a.dp(10), a.dp(12), a.dp(10));
                     LinearLayout.LayoutParams pp = a.weight();
                     pp.setMargins(columnIndex == 0 ? 0 : a.dp(6), 0, columnIndex == 0 ? a.dp(6) : 0, a.dp(12));
@@ -265,6 +269,14 @@ final class AppearanceSettingsUi {
                     });
                 }
             }
+        }
+        private GradientDrawable choicePill(boolean selected) {
+            GradientDrawable pill = a.shape(selected ? a.accentSoftColor() : a.PALE, 8);
+            int stroke = selected
+                    ? a.BLUE
+                    : MainActivity.blendColor(a.MUTED, a.LINE, a.isDarkTheme() ? .34f : .21f);
+            pill.setStroke(Math.max(1, a.dp(1)), stroke);
+            return pill;
         }
     }
 
