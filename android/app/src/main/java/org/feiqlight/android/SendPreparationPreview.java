@@ -162,8 +162,8 @@ final class SendPreparationPreview {
         float r = a.dp(10);
         MediaPreview.Look look = new MediaPreview.Look(box[0], box[1], new float[]{r, r, r, r},
                 a.PALE, a.MUTED, a.isDarkTheme() ? 0x24ffffff : 0x14000000);
-        MediaPreview.Thumbnail frame = a.media.new Thumbnail(uri, name, look, () -> a.media.open(uri, name), actions);
-        frame.getChildAt(0).setTag("preparation-image");
+        MediaPreview.Thumbnail frame = a.media.chatThumbnail(uri, name, look, () -> a.media.open(uri, name), actions);
+        frame.setPictureTag("preparation-image");
         return frame;
     }
 }

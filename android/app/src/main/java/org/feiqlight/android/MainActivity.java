@@ -256,8 +256,9 @@ public final class MainActivity extends Activity implements ChatService.Observer
     CharSequence messageMeta(String prefix, LanNode.Message message, boolean includeDelivery, boolean onScrim) {
         boolean canceled = message.outgoing && message.state.contains("取消");
         if (!message.outgoing || (!includeDelivery && !canceled)) return prefix;
-        if (!canceled) return prefix + "  " + message.state;
-        SpannableStringBuilder value = new SpannableStringBuilder(prefix).append("  ");
+        String sep = prefix.isEmpty() ? "" : "  ";
+        if (!canceled) return prefix + sep + message.state;
+        SpannableStringBuilder value = new SpannableStringBuilder(prefix).append(sep);
         int start = value.length();
         value.append("● ").append(message.state);
         value.setSpan(new ForegroundColorSpan(DARK || onScrim ? 0xffff6e6e : 0xffd24e54),

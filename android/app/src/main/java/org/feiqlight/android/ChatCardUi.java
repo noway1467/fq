@@ -174,14 +174,14 @@ final class ChatCardUi {
                     : new float[]{groupFirst ? round : sharp, round, round, sharp};
         }
         int back = m.outgoing ? a.outgoingColor() : a.SURFACE;
-        FrameLayout frame = a.media.new Thumbnail(
+        MediaPreview.Thumbnail frame = a.media.chatThumbnail(
                 uri, f.name,
                 new MediaPreview.Look(
                         box[0], box[1], corners,
                         MainActivity.blendColor(a.INK, back, a.isDarkTheme() ? .14f : .07f),
                         a.MUTED, a.isDarkTheme() ? 0x24ffffff : 0x14000000),
                 () -> a.openFile(uri, f.name, false), longActions);
-        if (solo) ((MediaPreview.Picture) frame.getChildAt(0)).reserveBadges(badgeBand);
+        if (solo) frame.reserveBadges(badgeBand);
         LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(box[0], box[1]);
         layout.topMargin = gap;
         bubble.addView(frame, layout);
@@ -373,8 +373,11 @@ final class ChatCardUi {
             LinearLayout bubble, LanNode.Message m, boolean solo, FrameLayout soloFrame, int maxWidth) {
         // 时间行保留整行点击高度并延伸到气泡底边，文字在行内垂直居中，气泡底部不再空出一截。
         TextView stamp = a.text("", 10, solo ? Color.WHITE : m.outgoing ? a.outgoingMeta() : a.MUTED);
-        String timeText = new SimpleDateFormat("HH:mm", Locale.CHINA).format(new Date(m.time));
-        stamp.setText(LanNode.Message.WAITING_TEXT.equals(m.state) ? timeText + " · " + m.state
+        String timeText = m.time > 0
+                ? new SimpleDateFormat("HH:mm", Locale.CHINA).format(new Date(m.time))
+                : "";
+        stamp.setText(LanNode.Message.WAITING_TEXT.equals(m.state)
+                ? (timeText.isEmpty() ? m.state : timeText + " · " + m.state)
                 : a.messageMeta(timeText, m, true, solo));
         stamp.setMaxWidth(maxWidth - a.dp(35));
         if (soloFrame != null) {
@@ -396,13 +399,12 @@ final class ChatCardUi {
     }
 
     private void addMediaStatus(
-            FrameLayout frame,
+            MediaPreview.Thumbnail frame,
             LanNode.Message message,
             Protocol.Attachment file,
             ChatStore.Conversation conversation) {
         String peer = a.selected;
         ChatService source = a.service;
-        MediaPreview.Picture picture = (MediaPreview.Picture) frame.getChildAt(0);
         TextView label = a.text("", 11, Color.WHITE);
         label.setSingleLine();
         label.setEllipsize(TextUtils.TruncateAt.END);
@@ -426,7 +428,7 @@ final class ChatCardUi {
                 label.setText(state.label);
                 label.setContentDescription(file.name + "，" + state.label);
             }
-            picture.progress(shownPercent);
+            frame.setProgress(shownPercent);
         };
         a.fileProgressViews.add(new ProgressBinding(frame, update));
         update.run();

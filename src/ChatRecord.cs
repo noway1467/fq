@@ -118,11 +118,26 @@ namespace FeiqLight
         public string Sender { get; set; }
         public string Text { get; set; }
         public DateTime Time { get; set; }
+
+        private static readonly DateTime LocalUnixEpoch = DateTimeOffset.FromUnixTimeMilliseconds(0).LocalDateTime;
+
+        internal static DateTime LocalTime(DateTime time)
+        {
+            // 旧历史可能已给 MinValue 加过时区偏移，跨端备份则以 Unix 毫秒 0 表示缺失。
+            if (time.Year == 1) return DateTime.MinValue;
+            DateTime local = time.Kind == DateTimeKind.Utc ? time.ToLocalTime() : time;
+            return local == LocalUnixEpoch ? DateTime.MinValue : local;
+        }
+
+        internal string FormatLocalTime(string format)
+        {
+            DateTime local = LocalTime(Time);
+            return local == DateTime.MinValue ? null : local.ToString(format);
+        }
+
         internal void RestoreLocalTime()
         {
-            // JavaScriptSerializer 也会把缺失时间的零值读成 UTC，套用时区偏移会显示虚假的时刻。
-            if (Time.Kind != DateTimeKind.Utc) return;
-            Time = Time == DateTime.MinValue ? DateTime.MinValue : Time.ToLocalTime();
+            Time = LocalTime(Time);
         }
         public bool Outgoing { get; set; }
         private string messageState;

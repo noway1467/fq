@@ -19,7 +19,8 @@ namespace FeiqLight
             {
                 return false;
             }
-            DateTime local = record.Time.Kind == DateTimeKind.Utc ? record.Time.ToLocalTime() : record.Time;
+            DateTime local = ChatRecord.LocalTime(record.Time);
+            if (local == DateTime.MinValue && (BeforeLocal.HasValue || AfterLocal.HasValue)) return false;
             if (BeforeLocal.HasValue && local >= BeforeLocal.Value) return false;
             if (AfterLocal.HasValue && local < AfterLocal.Value) return false;
             if (MinAttachmentBytes > 0)

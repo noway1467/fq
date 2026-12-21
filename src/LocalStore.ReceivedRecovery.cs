@@ -94,8 +94,9 @@ namespace FeiqLight
             var latest = File.Exists(path)
                 ? ReadReceivedHistory(path, false).FirstOrDefault(row => row.Packet == undo.Original.Packet) : null;
             if (latest == null) return;
+            // 同批其余附件的取消可能还只在取消表中，恢复路径重算汇总前先合并。
+            HydrateRecord(latest);
             if (!RestoreReceivedPath(latest, undo.Original, undo.Path)) return;
-            latest.RestoreLocalTime();
             Append(latest);
             var notify = ReceivedFileRecovered;
             if (notify != null) notify(latest, undo.Path);

@@ -433,6 +433,12 @@ namespace FeiqLight.Tests
             File.WriteAllBytes(pathToKeep, bytes);
             ChatRecord original = make(7, new[] { pathToKeep });
             original.Transfers[0].Size = bytes.Length;
+            original.Transfers = new[] {
+                original.Transfers[0],
+                new FileTransferState { Id = 1, Name = "取消.bin", Status = "等待接收" },
+                new FileTransferState { Id = 2, Name = "待收.bin", Status = "等待接收" }
+            };
+            original.State = ChatRecord.ReceivedBatchStatus(original.Transfers);
             store.Append(original);
             string registry = Path.Combine(store.Root, "received-files.json");
             string history = Directory.GetFiles(store.Root, "history-*.jsonl").Single();
@@ -460,6 +466,8 @@ namespace FeiqLight.Tests
             var later = recovered.History(original.PeerId, 10).Single(r => r.Packet == original.Packet);
             later.Text = "目录离线期间更新的正文";
             recovered.Append(later);
+            // 第三项仍待收时，写回阶段的取消处理不会自动重算整批汇总。
+            recovered.CommitIncomingCancellation(later.PeerId, later.Packet, 1);
             string independent = Path.Combine(keep, "同一时段的其他文件.txt");
             File.WriteAllText(independent, "x");
             recovered.DeleteReceivedFile(make(8, new[] { independent }), independent);
@@ -467,16 +475,21 @@ namespace FeiqLight.Tests
             Directory.CreateDirectory(removable);
             File.WriteAllBytes(pathToKeep, bytes);
             File.SetLastWriteTimeUtc(pathToKeep, new DateTime(entry.WriteUtcTicks, DateTimeKind.Utc));
-            DateTime recoveredTime = default(DateTime);
-            recovered.ReceivedFileRecovered += (record, path) => recoveredTime = record.Time;
+            ChatRecord notification = null;
+            recovered.ReceivedFileRecovered += (record, path) => notification = record.Snapshot();
             using (new FileStream(registry, FileMode.Open, FileAccess.Read, FileShare.Read)) {
                 recovered.History(original.PeerId, 10);
                 Check(recovered.HasPendingReceivedDeletion && File.Exists(pathToKeep), "登记写失败提前消费了恢复日志");
-                Check(recoveredTime == default(DateTime), "登记写失败提前发布了恢复通知");
+                Check(notification == null, "登记写失败提前发布了恢复通知");
             }
             var row = recovered.History(original.PeerId, 10).Single(r => r.Packet == original.Packet);
+            Check(notification != null, "恢复成功后未发布通知");
+            DateTime recoveredTime = notification.Time;
             Check(recoveredTime.Kind == DateTimeKind.Local && recoveredTime == later.Time,
                 "重挂载恢复回调未使用本机时间：" + recoveredTime.ToString("o") + "，历史 " + later.Time.ToString("o"));
+            Check(notification.Transfers[1].Status == IncomingBatchState.Canceled &&
+                notification.Transfers[2].Status == "等待接收" && notification.State == "已接收 1 / 3 · 对方已取消发送 1" &&
+                row.State == notification.State, "恢复后的取消项或批次汇总错误：" + notification.State);
             Check(!recovered.HasPendingReceivedDeletion && row.Text == later.Text, "恢复覆盖了后续消息或遗留日志");
             Check(row.Transfers[0].LocalPath == pathToKeep && File.ReadAllBytes(pathToKeep).SequenceEqual(bytes),
                 "重启未恢复仍存在的原件");

@@ -175,6 +175,10 @@ namespace FeiqLight
             };
             store.Append(lateText);
             var recheckFilter = new HistoryCleanupFilter { PeerId = peerA, BeforeLocal = DateTime.Now.Date.AddDays(-30) };
+            var undated = new ChatRecord { PeerId = peerA,
+                Time = DateTimeOffset.FromUnixTimeMilliseconds(0).UtcDateTime };
+            Check(!recheckFilter.Matches(undated) && new HistoryCleanupFilter().Matches(undated),
+                "U3: 空时间只能在全部日期范围内清理");
             HistoryCleanupPreview recheckPreview = HistoryCleanupEngine.Preview(
                 store, new[] { peerA }, recheckFilter, "联系人A", r => false, (r, f) => false);
             Check(recheckPreview.DeletableReceivedFileCount >= 1, "U3: 预览应包含 changed-after-preview.bin");

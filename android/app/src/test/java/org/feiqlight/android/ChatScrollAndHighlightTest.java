@@ -304,6 +304,12 @@ public final class ChatScrollAndHighlightTest {
                 assertEquals(nextMax, activity.scroll.getScrollY());
                 assertEquals(0, activity.scrollToBottom.unseenCount());
                 assertEquals(View.INVISIBLE, activity.scrollToBottom.getVisibility());
+
+                // 定位已排入绘制回调时，内容视图仍可能先被移除。
+                activity.messageListUi.scrollToLatest();
+                activity.scroll.removeAllViews();
+                activity.scroll.getViewTreeObserver().dispatchOnPreDraw();
+                assertEquals(View.INVISIBLE, activity.scrollToBottom.getVisibility());
             }
         } finally {
             sc.destroy();
@@ -418,6 +424,62 @@ public final class ChatScrollAndHighlightTest {
                 assertTrue(marked.getBackground() instanceof ColorDrawable);
                 assertEquals("多选沿用原底色", 42, Color.alpha(((ColorDrawable) marked.getBackground()).getColor()));
                 assertNull(activity.messageViews.get("5:true").getForeground());
+            }
+        } finally {
+            sc.destroy();
+            assertTrue(service.io.awaitTermination(5, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test
+    public void zeroTimestampMessagesHideEpochDateAndClockWhileKeepingStatus() throws Exception {
+        disableAutoConnect();
+        ServiceController<ChatService> sc = Robolectric.buildService(ChatService.class).create();
+        ChatService service = sc.get();
+        LanNode.Peer peer = new LanNode.Peer(LanNode.endpoint("127.0.0.1:32429"), "zerotime", "host", "空时间测试", "");
+        try {
+            service.io.submit(() -> {
+                LanNode.Message imported = new LanNode.Message();
+                imported.number = 1;
+                imported.outgoing = true;
+                imported.time = 0;
+                imported.state = "已导入记录";
+                imported.text = "无时间历史记录";
+                service.store.message(peer, imported, false, false);
+                service.publish();
+            }).get(5, TimeUnit.SECONDS);
+            bind(service);
+            try (ActivityController<MainActivity> ac = Robolectric.buildActivity(MainActivity.class).setup()) {
+                MainActivity activity = ac.get();
+                settle(service);
+                activity.open(peer.id());
+                settle(service);
+                layout(activity.root, 786, 1704);
+                activity.scroll.getViewTreeObserver().dispatchOnPreDraw();
+
+                assertEquals("", ChatMessageListUi.dayKey(0));
+                assertEquals("", ChatMessageListUi.dayLabel(0));
+                for (View view : descendants(activity.messages)) {
+                    if (view instanceof TextView) {
+                        String text = ((TextView) view).getText().toString();
+                        assertFalse("零时间不应展示 1970 日期：" + text, text.contains("1970"));
+                    }
+                }
+                View bubble = activity.messageViews.get("1:true");
+                assertNotNull(bubble);
+                boolean foundStatus = false;
+                for (View view : descendants(bubble)) {
+                    if (view instanceof TextView) {
+                        String text = ((TextView) view).getText().toString();
+                        if (text.contains("已导入记录")) {
+                            foundStatus = true;
+                            assertFalse("零时间气泡不应带 08:00/00:00 假时钟：" + text,
+                                    text.contains("08:00") || text.contains("00:00"));
+                            assertTrue("应保留消息菜单入口", text.contains("···"));
+                        }
+                    }
+                }
+                assertTrue("零时间消息应保留状态文本", foundStatus);
             }
         } finally {
             sc.destroy();

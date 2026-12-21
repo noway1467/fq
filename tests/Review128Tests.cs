@@ -120,8 +120,12 @@ internal static class Review128Tests
                 var backup = new HistoryBackup.Bundle {contacts = new[] {
                     new HistoryBackup.Contact {id = "review128", name = "测试联系人", messages = new[] {entry}}
                 }};
-                Check(HistoryBackup.Decode(HistoryBackup.Encode(backup)).contacts[0].messages[0].time == 0,
-                    "默认时间仍导致整份备份失败");
+                var contact = HistoryBackup.Decode(HistoryBackup.Encode(backup)).contacts.Single();
+                Check(contact.messages.Single().time == 0, "默认时间仍导致整份备份失败");
+                var imported = HistoryBackup.ToRecord(contact, contact.messages.Single());
+                imported.RestoreLocalTime();
+                Check(imported.Time == DateTime.MinValue && HistoryBackup.FromRecord(imported).time == 0,
+                    "导入零时间后出现虚假日期或再次导出改变了零值");
             }
             DateTime normal = new DateTime(2026, 12, 8, 1, 2, 3, DateTimeKind.Utc).AddMilliseconds(456);
             Check(HistoryBackup.FromRecord(new ChatRecord {Packet = 1, Text = "正常时间", Time = normal}).time

@@ -745,7 +745,11 @@ namespace FeiqLight
             bool textHover = !hand && !multiSelectMode && RecordActivated == null && HitTextBubble(e.Location) >= 0;
             Cursor = hand ? Cursors.Hand : textHover ? Cursors.IBeam : Cursors.Default;
             var stamp = stampHits.FirstOrDefault(h => h.Item1.Contains(e.Location));
-            string tip = stamp == null ? null : stamp.Item2.Time.ToString("yyyy-MM-dd HH:mm:ss") + (String.IsNullOrEmpty(stamp.Item2.State) ? "" : " · " + StateDescription(stamp.Item2));
+            string tip = stamp == null ? null : stamp.Item2.FormatLocalTime("yyyy-MM-dd HH:mm:ss");
+            if (stamp != null && !String.IsNullOrEmpty(stamp.Item2.State))
+            {
+                tip = (tip == null ? "" : tip + " · ") + StateDescription(stamp.Item2);
+            }
             var media=mediaHits.FirstOrDefault(h=>h.Item1.Contains(e.Location));
             if(media!=null)tip=Path.GetFileName(media.Item2)+(tip==null?"":"\n"+tip);
             var fileHit=fileHits.FirstOrDefault(h=>h.Item1.Contains(e.Location));

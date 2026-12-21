@@ -44,6 +44,7 @@ final class ChatMessageListUi {
     }
 
     void resetScrollTracking(boolean preserveState) {
+        a.media.clearChat();
         displayedIncoming.clear();
         latestDisplayedTime = Long.MIN_VALUE;
         if (!preserveState) unseenIncoming = 0;
@@ -164,13 +165,13 @@ final class ChatMessageListUi {
             final LanNode.Message m = rows.get(index);
             LanNode.Message next = index + 1 < rows.size() ? rows.get(index + 1) : null;
             String date = dayKey(m.time);
-            boolean newDay = !date.equals(lastDate);
+            boolean newDay = !date.isEmpty() && !date.equals(lastDate);
             if (newDay) {
                 children.add(buildDateChip(dates, date, m.time, lastDate.isEmpty()));
                 lastDate = date;
             }
             // 与 Windows 一致：同侧且相隔 5 分钟内的消息成组，组内间距收紧，只有组尾带尾巴。
-            boolean groupFirst = newDay || !continues(rows.get(index - 1), m);
+            boolean groupFirst = newDay || index == 0 || !continues(rows.get(index - 1), m);
             boolean groupLast = next == null || !continues(m, next) || !dayKey(next.time).equals(date);
             String key = MainActivity.messageKey(m);
             String rowSignature = rowSignatures.get(key) + "\0" + maxWidth + "/" + groupFirst + "/" + groupLast;
@@ -424,7 +425,7 @@ final class ChatMessageListUi {
             }
             return true;
         });
-        stamp.append("  ···");
+        stamp.append(stamp.length() == 0 ? "···" : "  ···");
         stamp.setContentDescription("消息操作：复制、转发、引用、删除、删除文件、多选");
         stamp.setMinHeight(a.dp(solo ? 36 : m.files.isEmpty() ? 40 : 32));
         stamp.setOnClickListener(v -> {
@@ -608,11 +609,12 @@ final class ChatMessageListUi {
     }
 
     static String dayKey(long time) {
-        return new SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(new Date(time));
+        return time <= 0 ? "" : new SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(new Date(time));
     }
 
-    // 日期胶囊文案与 Windows 相同：今天、昨天，其余显示月日，跨年时带年份。
+    // 日期胶囊文案与 Windows 相同：今天、昨天，其余显示月日，跨年时带年份；缺失时间不展示假日期。
     static String dayLabel(long time) {
+        if (time <= 0) return "";
         Calendar now = Calendar.getInstance();
         Calendar day = Calendar.getInstance();
         day.setTimeInMillis(time);
@@ -626,6 +628,7 @@ final class ChatMessageListUi {
     }
 
     static boolean continues(LanNode.Message previous, LanNode.Message next) {
+        if (previous.time <= 0 || next.time <= 0) return false;
         long gap = next.time - previous.time;
         return previous.outgoing == next.outgoing && gap > -60000 && gap < 300000;
     }
@@ -676,7 +679,8 @@ final class ChatMessageListUi {
                         target.scrollTo(0, a.messages.getTop() + bounds.top - offset);
                         a.messageActionsUi.highlightLocatedMessage(key);
                     } else {
-                        target.scrollTo(0, latest ? target.getChildAt(0).getHeight() : previousY);
+                        int height = target.getChildCount() == 0 ? 0 : target.getChildAt(0).getHeight();
+                        target.scrollTo(0, latest ? height : previousY);
                         if (latest) unseenIncoming = 0;
                     }
                     updateScrollToBottom();

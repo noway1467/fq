@@ -193,8 +193,8 @@ namespace FeiqLight
         }
         internal static string FormatTime(DateTime time, DateTime now)
         {
-            if (time.Year == 1 || time.ToUniversalTime() == new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)) return "";
-            DateTime local = time.Kind == DateTimeKind.Utc ? time.ToLocalTime() : time;
+            DateTime local = ChatRecord.LocalTime(time);
+            if (local == DateTime.MinValue) return "";
             string format = local.Date == now.Date ? "HH:mm" : local.Year == now.Year ? "MM-dd HH:mm" : "yyyy-MM-dd HH:mm";
             return local.ToString(format, CultureInfo.InvariantCulture);
         }
@@ -245,14 +245,32 @@ namespace FeiqLight
         private void RefreshRowsCore()
         {
             Item previous=list.SelectedItem as Item;
-            // 历史反序列化保留 UTC，当前会话使用本地时间；先归到同一时区再比较最近记录。
-            lastRecords=main.TransferRecords;
-            var records=lastRecords.OrderByDescending(r=>r.Time.Kind==DateTimeKind.Utc?r.Time.ToLocalTime():r.Time).ThenByDescending(r=>r.Packet).ThenBy(r=>r.PeerId,StringComparer.Ordinal).ToArray();
-            var sourceItems=records.Where(record=>record.Transfers!=null&&record.Transfers.Length>0).GroupBy(record=>record.PeerId,StringComparer.Ordinal).Select(group=>
-            {
-                ChatRecord latest=group.First(); Peer peer=main.TransferPeer(latest.PeerId);
-                return new TransferSourceStrip.Source { Id=latest.PeerId,Name=latest.PeerId=="browser-guests"?"浏览器访客":peer==null?latest.Sender:peer.DisplayName,Avatar=peer==null?null:peer.Avatar,Glyph=latest.PeerId=="browser-guests"?"link":"",LatestTime=latest.Time.Kind==DateTimeKind.Utc?latest.Time.ToLocalTime():latest.Time };
-            }).OrderByDescending(source=>source.LatestTime).ThenBy(source=>source.Name,StringComparer.Ordinal).ThenBy(source=>source.Id,StringComparer.Ordinal).ToList();
+            // 任务和来源按同一口径比较本机时间，缺失时间排在有效记录之后。
+            lastRecords = main.TransferRecords;
+            var records = lastRecords.OrderByDescending(r => ChatRecord.LocalTime(r.Time))
+                .ThenByDescending(r => r.Packet)
+                .ThenBy(r => r.PeerId, StringComparer.Ordinal)
+                .ToArray();
+            var sourceItems = records.Where(record => record.Transfers != null && record.Transfers.Length > 0)
+                .GroupBy(record => record.PeerId, StringComparer.Ordinal)
+                .Select(group =>
+                {
+                    ChatRecord latest = group.First();
+                    Peer peer = main.TransferPeer(latest.PeerId);
+                    bool guest = latest.PeerId == "browser-guests";
+                    return new TransferSourceStrip.Source
+                    {
+                        Id = latest.PeerId,
+                        Name = guest ? "浏览器访客" : peer == null ? latest.Sender : peer.DisplayName,
+                        Avatar = peer == null ? null : peer.Avatar,
+                        Glyph = guest ? "link" : "",
+                        LatestTime = ChatRecord.LocalTime(latest.Time)
+                    };
+                })
+                .OrderByDescending(source => source.LatestTime)
+                .ThenBy(source => source.Name, StringComparer.Ordinal)
+                .ThenBy(source => source.Id, StringComparer.Ordinal)
+                .ToList();
             if(selectedSourceId.Length>0&&!sourceItems.Any(source=>source.Id==selectedSourceId))
             {
                 Peer peer=main.TransferPeer(selectedSourceId); TransferSourceStrip.Source previousSource=sources.Items.FirstOrDefault(source=>source.Id==selectedSourceId);

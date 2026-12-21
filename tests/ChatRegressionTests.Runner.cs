@@ -286,18 +286,40 @@ namespace FeiqLight.Tests
                     using(BubbleHistory history=new BubbleHistory { Dock=DockStyle.Fill }) {
                         host.Controls.Add(history);host.Show();history.SetAvatars("incoming","builtin:1","own","builtin:2");
                         ChatRecord[] records={
-                            new ChatRecord {Packet=1,Text="无时间的历史",Time=default(DateTime)},
+                            new ChatRecord { Packet = 1, Text = "无时间的历史", Outgoing = true, State = "等待确认" },
                             new ChatRecord {Packet=2,Text="0",Time=DateTime.Today.AddHours(13).AddMinutes(10)},
                             new ChatRecord {Packet=3,Text="123",Outgoing=true,State="已送达",Time=DateTime.Now},
                             new ChatRecord {Packet=4,Text="中文消息\nEnglish 第二行 😀",Time=DateTime.Now},
                             new ChatRecord {Packet=5,Text="https://example.com/",Outgoing=true,State="未确认送达",Time=DateTime.Now},
                             new ChatRecord {Packet=6,Text="😀",Time=DateTime.Now},
-                            new ChatRecord {Packet=7,Text="附件",Time=DateTime.Now,Transfers=new[]{new FileTransferState {Id=0,Name="长文件名-中文-English.txt",Size=1024,Status="待接收"}}}
+                            new ChatRecord { Packet = 7, Text = "附件", Time = DateTime.Now, Transfers = new[] {
+                                new FileTransferState { Id = 0, Name = "长文件名-中文-English.txt",
+                                    Size = 1024, Status = "待接收" }
+                            } },
+                            new ChatRecord { Packet = 8, Text = "导入的零时间", Outgoing = true, State = "已取消发送",
+                                Time = DateTimeOffset.FromUnixTimeMilliseconds(0).UtcDateTime }
                         };
                         history.SetRecords(records);Application.DoEvents();history.Refresh();
                         using(Bitmap image=new Bitmap(history.Width,history.Height)) {
                             history.DrawToBitmap(image,new Rectangle(Point.Empty,image.Size));
                             var bounds=(List<Rectangle>)Field(history,"bounds");var items=(System.Collections.IList)Field(history,"items");
+                            var stamps = (List<Tuple<Rectangle, ChatRecord>>)Field(history, "stampHits");
+                            var move = typeof(BubbleHistory).GetMethod("OnMouseMove",
+                                BindingFlags.Instance | BindingFlags.NonPublic);
+                            foreach (int index in new[] { 0, 7 })
+                            {
+                                Check(Field(items[index], "DateLabel") == null, "空时间出现日期分隔条");
+                                Rectangle hit = stamps.Single(s => s.Item2 == records[index]).Item1;
+                                var hover = new MouseEventArgs(MouseButtons.None, 0, hit.Left + 1, hit.Top + 1, 0);
+                                move.Invoke(history, new object[] { hover });
+                                string expectedTip = index == 0 ? "等待对方确认" : "已取消发送";
+                                Check((string)Field(history, "tipText") == expectedTip, "空时间的提示应只保留状态说明");
+                            }
+                            var retry = ((List<Tuple<Rectangle, int>>)Field(history, "retryHits")).Single();
+                            var glyph = typeof(BubbleHistory).GetMethod("StatusGlyph",
+                                BindingFlags.Static | BindingFlags.NonPublic);
+                            Check(retry.Item2 == 4 && (string)glyph.Invoke(null, new object[] { records[4] }) == "",
+                                "可重发消息应只在气泡外显示一个感叹号");
                             for(int i=0;i<records.Length;i++) {
                                 Rectangle bubble=bounds[i]; object measure=Field(items[i],"M");Size text=(Size)Field(measure,"TextSize");
                                 int padTop=(int)typeof(BubbleHistory).GetProperty("PadTop",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(history,null);
@@ -307,6 +329,19 @@ namespace FeiqLight.Tests
                                 Check(bubble.Left>=0 && bubble.Right<=history.ClientSize.Width,"气泡横向越界");
                             }
                             image.Save(Path.Combine(output,"bubbles-"+width+"-"+(dark?"dark":"light")+".png"),ImageFormat.Png);
+                            ChatRecord requested = null;
+                            history.RetryRequested += record => requested = record;
+                            var click = new MouseEventArgs(MouseButtons.Left, 1,
+                                retry.Item1.Left + retry.Item1.Width / 2, retry.Item1.Top + retry.Item1.Height / 2, 0);
+                            var down = typeof(BubbleHistory).GetMethod("OnMouseDown",
+                                BindingFlags.Instance | BindingFlags.NonPublic);
+                            down.Invoke(history, new object[] { click });
+                            var resend = history.ContextMenuStrip.Items.Cast<ToolStripItem>()
+                                .Single(item => item.Text == "重新发送（可能重复）");
+                            Check(resend.Visible && requested == null, "点击感叹号应先打开重发菜单");
+                            resend.PerformClick();
+                            Check(requested == records[4], "重发菜单没有选中对应的未确认消息");
+                            history.ContextMenuStrip.Close();
                         }
                         history.SetRecords(new ChatRecord[0]);Application.DoEvents();Check(history.TextLength==0,"空记录未清空");host.Close();
                     }

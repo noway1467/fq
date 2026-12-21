@@ -16,10 +16,21 @@ import java.util.concurrent.*;
 /** 有界后台解码；不读取网络地址、不自动播放，视图销毁后不回写。 */
 final class MediaPreview {
     private final Activity activity;
-    private final ThreadPoolExecutor worker=new ThreadPoolExecutor(1,1,0,TimeUnit.SECONDS,new ArrayBlockingQueue<>(32),r->{Thread t=new Thread(r,"media-preview"); t.setDaemon(true); return t;},new ThreadPoolExecutor.AbortPolicy());
     private final Handler main=new Handler(Looper.getMainLooper());
+    private final ThreadPoolExecutor worker = new ThreadPoolExecutor(
+            1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(32), runnable -> {
+                Thread thread = new Thread(runnable, "media-preview");
+                thread.setDaemon(true);
+                return thread;
+            }, new ThreadPoolExecutor.AbortPolicy()) {
+        @Override protected void beforeExecute(Thread thread, Runnable task) {
+            // 取走任务就有了队列空位，全屏看图等共用线程的任务也能唤醒聊天预览。
+            main.post(MediaPreview.this::dispatchPending);
+        }
+    };
     private static final int CHAT_PREVIEW_LIMIT = 24;
     private final LinkedHashSet<Thumbnail> recent = new LinkedHashSet<>();
+    private final LinkedHashSet<Thumbnail> pending = new LinkedHashSet<>();
     private boolean closed;
     MediaPreview(Activity activity) { this.activity=activity; }
     static boolean supported(String name) { String mime=ReceivedStorage.mime(name); return mime.startsWith("image/")||mime.startsWith("video/"); }
@@ -252,14 +263,36 @@ final class MediaPreview {
         return frame;
     }
 
+    Thumbnail chatThumbnail(Uri uri, String name, Look look, Runnable openFile, Runnable actions) {
+        return new Thumbnail(uri, name, look, openFile, actions);
+    }
+
     // 先确定整屏范围，淘汰时保护所有可见项。离屏任务还在排队时直接撤下，避免阻塞当前页。
     void showInChat(Set<Thumbnail> visible) {
+        if (closed) return;
+        pending.clear();
         recent.removeAll(visible);
         recent.removeIf(Thumbnail::cancelQueued);
         int spare = Math.max(0, CHAT_PREVIEW_LIMIT - visible.size());
         while (recent.size() > spare) recent.iterator().next().discard();
         recent.addAll(visible);
-        for (Thumbnail frame : visible) frame.load();
+        for (Thumbnail frame : visible) {
+            if (frame.request == null) pending.add(frame);
+        }
+        dispatchPending();
+    }
+
+    private void dispatchPending() {
+        // 只保留本屏待加载的视图，给用户主动打开大图留一个队列位置。
+        while (!pending.isEmpty() && worker.getQueue().remainingCapacity() > 1) {
+            Thumbnail frame = pending.iterator().next();
+            pending.remove(frame);
+            if (frame.isAttachedToWindow()) frame.load();
+        }
+    }
+
+    void clearChat() {
+        while (!recent.isEmpty()) recent.iterator().next().discard();
     }
 
     // 聊天气泡先占好尺寸。滚动到可见区域后才解码，离屏淘汰只释放图片，不改变行高。
@@ -271,7 +304,7 @@ final class MediaPreview {
         private final TextView status;
         private Runnable request;
 
-        Thumbnail(Uri uri, String name, Look look, Runnable openFile, Runnable actions) {
+        private Thumbnail(Uri uri, String name, Look look, Runnable openFile, Runnable actions) {
             super(activity);
             this.uri = uri;
             this.name = name;
@@ -295,8 +328,15 @@ final class MediaPreview {
             });
         }
 
+        void reserveBadges(int band) { picture.reserveBadges(band); }
+
+        void setPictureTag(Object tag) { picture.setTag(tag); }
+
+        void setProgress(int percent) { picture.progress(percent); }
+
         private boolean cancelQueued() {
-            if (request == null || picture.bitmap != null || !worker.remove(request)) return false;
+            if (request == null) return true;
+            if (picture.bitmap != null || !worker.remove(request)) return false;
             request = null;
             return true;
         }
@@ -350,6 +390,7 @@ final class MediaPreview {
         }
 
         private void discard() {
+            pending.remove(this);
             recent.remove(this);
             if (request != null) worker.remove(request);
             request = null;
@@ -358,7 +399,12 @@ final class MediaPreview {
         }
 
         @Override protected void onDetachedFromWindow() {
-            if (recent.contains(this)) discard();
+            // 列表重排会在同一轮移除再挂回原行，只有真正离开的视图才释放预览。
+            if (!closed && recent.contains(this)) {
+                main.post(() -> {
+                    if (!isAttachedToWindow() && recent.contains(this)) discard();
+                });
+            }
             super.onDetachedFromWindow();
         }
     }
@@ -381,14 +427,17 @@ final class MediaPreview {
         Button close=new Button(activity);close.setText(closeLabel);close.setAllCaps(false);close.setTextColor(0xffe9eef3);close.setBackgroundColor(0xff22303d);layout.addView(close);
         dialog.setContentView(layout);close.setOnClickListener(v->dialog.dismiss());SystemBars.apply(dialog.getWindow(),Color.BLACK,true);return dialog;
     }
-    void close() {closed=true;worker.shutdownNow();}
+    void close() {
+        closed = true;
+        clearChat();
+        worker.shutdownNow();
+    }
     static void releaseThumbnail(View view) {
-        if(!(view instanceof FrameLayout))return;
-        FrameLayout frame=(FrameLayout)view;
-        if(frame.getChildCount()==0||!(frame.getChildAt(0) instanceof Picture))return;
-        Picture picture=(Picture)frame.getChildAt(0);Bitmap bitmap=picture.bitmap;
-        picture.setImageBitmap(null);
-        if(bitmap!=null&&!bitmap.isRecycled())bitmap.recycle();
+        if (!(view instanceof Thumbnail)) return;
+        Thumbnail frame = (Thumbnail) view;
+        Bitmap bitmap = frame.picture.bitmap;
+        frame.discard();
+        if (bitmap != null && !bitmap.isRecycled()) bitmap.recycle();
     }
     static final class ZoomImage extends ImageView {
         private float zoom=1,base=1,x,y,lastX,lastY,lastSpan;

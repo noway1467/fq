@@ -212,15 +212,11 @@ public final class SecureUpgrade {
                 check(a.node.cancelOutgoing(target.id(),cancelled.number,cancelled.state,true),"离线加密取消发送失败");
                 check(!a.node.canCancelOutgoing(target.id(),cancelled.number)&&!a.node.offering(target.id(),cancelled.number,0),"取消后未撤销加密报价");
                 check(source.isFile(),"取消发送不能删除本机原文件");
-                try(DataInputStream in=new DataInputStream(new FileInputStream(new File(senderRoot,"transfer-offers.dat")))) {
-                    check(in.readInt()==2&&in.readInt()==1,"取消后持久化格式或取消标记条数不正确");
-                }
+                checkCanceledOffers(senderRoot, cancelled.number);
                 LanNode.Message directDeleted=a.node.sendMessage(target,"离线直删加密",Collections.singletonList(source));
                 check(a.node.cancelUndeliveredOutgoing(target.id(),directDeleted.number,"等待确认",false),"删除未送达加密消息未撤销报价");
                 check(!a.node.offering(target.id(),directDeleted.number,0),"未送达加密报价仍残留");
-                try(DataInputStream in=new DataInputStream(new FileInputStream(new File(senderRoot,"transfer-offers.dat")))) {
-                    check(in.readInt()==2&&in.readInt()==2,"直删未送达后持久化取消标记条数不正确");
-                }
+                checkCanceledOffers(senderRoot, cancelled.number, directDeleted.number);
                 LanNode.Message deliveredMsg;
                 try(Node b=new Node(receiverRoot,bp,bid)) {
                     LanNode.Peer back=find(b,a);
@@ -257,6 +253,32 @@ public final class SecureUpgrade {
         });
         System.out.println("ANDROID SECURE: "+passed+" passed, "+failed+" failed");System.exit(failed==0&&passed>0?0:1);
     }
+    private static void checkCanceledOffers(File root, Long... packets) throws IOException {
+        File snapshot = new File(root, "transfer-offers.dat");
+        try (DataInputStream in = new DataInputStream(new FileInputStream(snapshot))) {
+            check(in.readInt() == 2 && in.readInt() == packets.length, "取消后快照格式或报价条数不正确");
+            Set<Long> remaining = new HashSet<>(Arrays.asList(packets));
+            for (int i = 0; i < packets.length; i++) {
+                check(remaining.remove(in.readLong()) && in.readInt() == 0, "取消后快照的消息号或附件号不正确");
+                // 版本 2 先写来源、大小、修改时间、到期时间和九个身份及联系人字段，再单独写入状态表。
+                in.readUTF();
+                in.readLong();
+                in.readLong();
+                in.readLong();
+                for (int field = 0; field < 9; field++) in.readUTF();
+            }
+            check(in.readInt() == 0x46515331 && in.readInt() == packets.length, "取消标记格式或条数不正确");
+            remaining.addAll(Arrays.asList(packets));
+            for (int i = 0; i < packets.length; i++) {
+                long packet = in.readLong();
+                check(remaining.remove(packet) && in.readInt() == 0, "取消标记未对应原消息和附件");
+                check("已取消发送".equals(in.readUTF()), "消息 " + packet + " 的附件未持久化为已取消发送");
+                in.readInt();
+                in.readUTF();
+            }
+        }
+    }
+
     private static void quotaTest(Path root){
         run("文件额度：完成释放、扩大额度及千项邀请重启",()->{
             File source=root.resolve("quota.txt").toFile();Files.write(source.toPath(),new byte[]{1,2,3});File profile=root.resolve("quota-a").toFile();

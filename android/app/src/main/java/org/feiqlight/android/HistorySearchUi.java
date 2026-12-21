@@ -184,8 +184,10 @@ final class HistorySearchUi {
             final List<CharSequence> files = new ArrayList<>();
 
             Presentation(LanNode.Message message, String query, SimpleDateFormat date) {
-                String prefix = date.format(new Date(message.time)) + " · "
-                        + (message.outgoing ? "我" : conversation.displayName());
+                String sender = message.outgoing ? "我" : conversation.displayName();
+                String prefix = message.time > 0
+                        ? date.format(new Date(message.time)) + " · " + sender
+                        : sender;
                 stamp = a.messageMeta(prefix, message, false);
                 content = searchHighlight(searchPreview(message.text, query), query);
                 for (Protocol.Attachment file : message.files) {

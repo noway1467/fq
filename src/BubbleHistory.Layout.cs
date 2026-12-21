@@ -40,7 +40,7 @@ namespace FeiqLight
 
         private static string StampTime(ChatRecord r)
         {
-            return r.Time == default(DateTime) ? "" : r.Time.ToString("HH:mm");
+            return r.FormatLocalTime("HH:mm") ?? "";
         }
 
         private int StampWidth(ChatRecord r)
@@ -82,14 +82,15 @@ namespace FeiqLight
             return r.Outgoing && (r.State ?? "").Contains("取消") ? "已取消发送" : "";
         }
 
-        // 状态图标只表达本机能确认的事实：时钟=等待 ACK，单勾=对方程序已收到（不是已读），红色感叹号=未确认送达。
+        // 可重发消息在气泡外已有感叹号入口，时间旁只画其余状态。单勾表示对方程序已收到。
         private static string StatusGlyph(ChatRecord r)
         {
             if (!r.Outgoing) return "";
             string state = r.State ?? "";
             if (state == ChatRecord.WaitingText) return "clock";
             if (StatusLabel(r).Length > 0) return "canceled";
-            if (r.CanRetryManually || state.Contains("失败")) return "error";
+            if (Failed(r)) return "";
+            if (state.Contains("失败") || state.Contains("未确认送达")) return "error";
             if (state == "等待确认") return "clock";
             if (state.Contains("送达")) return "check";
             return "";
@@ -126,6 +127,8 @@ namespace FeiqLight
 
         private static string DateLabel(DateTime time)
         {
+            time = ChatRecord.LocalTime(time);
+            if (time == DateTime.MinValue) return "";
             DateTime today = DateTime.Today;
             if (time.Date == today) return "今天";
             if (time.Date == today.AddDays(-1)) return "昨天";
@@ -327,6 +330,7 @@ namespace FeiqLight
 
         private Size PillSize(string text, Font font)
         {
+            if (String.IsNullOrEmpty(text)) return Size.Empty;
             Size size = TextRenderer.MeasureText(text, font, Size.Empty, Tight);
             return new Size(size.Width + Dp(20), size.Height + Dp(8));
         }
@@ -357,12 +361,11 @@ namespace FeiqLight
             {
                 ChatRecord r = records[i];
                 var item = new Item();
-                // 时间为空（旧记录或导入数据）时不画“0001年”日期胶囊，也不显示 00:00。
-                bool newDay = r.Time != default(DateTime) && (i == 0 || r.Time.Date != day);
-                if (newDay)
+                DateTime local = ChatRecord.LocalTime(r.Time);
+                if (local != DateTime.MinValue && local.Date != day)
                 {
-                    item.DateLabel = DateLabel(r.Time);
-                    day = r.Time.Date;
+                    item.DateLabel = DateLabel(local);
+                    day = local.Date;
                     if (i > 0) y += Dp(10);
                     Size pill = PillSize(item.DateLabel, Theme.Small);
                     item.DateBounds = new Rectangle((width - pill.Width) / 2, y, pill.Width, pill.Height);
