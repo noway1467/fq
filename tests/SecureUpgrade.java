@@ -213,13 +213,13 @@ public final class SecureUpgrade {
                 check(!a.node.canCancelOutgoing(target.id(),cancelled.number)&&!a.node.offering(target.id(),cancelled.number,0),"取消后未撤销加密报价");
                 check(source.isFile(),"取消发送不能删除本机原文件");
                 try(DataInputStream in=new DataInputStream(new FileInputStream(new File(senderRoot,"transfer-offers.dat")))) {
-                    check(in.readInt()==2&&in.readInt()==0,"取消后持久化格式或条数不正确");
+                    check(in.readInt()==2&&in.readInt()==1,"取消后持久化格式或取消标记条数不正确");
                 }
                 LanNode.Message directDeleted=a.node.sendMessage(target,"离线直删加密",Collections.singletonList(source));
                 check(a.node.cancelUndeliveredOutgoing(target.id(),directDeleted.number,"等待确认",false),"删除未送达加密消息未撤销报价");
                 check(!a.node.offering(target.id(),directDeleted.number,0),"未送达加密报价仍残留");
                 try(DataInputStream in=new DataInputStream(new FileInputStream(new File(senderRoot,"transfer-offers.dat")))) {
-                    check(in.readInt()==2&&in.readInt()==0,"直删未送达后持久化报价未清空");
+                    check(in.readInt()==2&&in.readInt()==2,"直删未送达后持久化取消标记条数不正确");
                 }
                 LanNode.Message deliveredMsg;
                 try(Node b=new Node(receiverRoot,bp,bid)) {

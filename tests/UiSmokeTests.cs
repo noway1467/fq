@@ -116,12 +116,19 @@ namespace FeiqLight.Tests
                     main.OpenChat(other); Find<RichTextBox>(main.ActiveChat, "消息输入框").Text = "另一个会话的草稿";
                 }
                 finally { resume.Set(); }
-                Pump(() => !chat.HasPreparingSends && delivered.Count == 2, "失败或切会话后后续批次未各提交一次");
+                var activeSendField = typeof(ChatForm).GetField("activeSend", BindingFlags.Instance | BindingFlags.NonPublic);
+                var sendQueueField = typeof(ChatForm).GetField("sendQueue", BindingFlags.Instance | BindingFlags.NonPublic);
+                Func<bool> partialWaiting = () => activeSendField.GetValue(chat) == null &&
+                    ((System.Collections.ICollection)sendQueueField.GetValue(chat)).Count == 1;
+                Pump(() => (failure ? partialWaiting() : !chat.HasPreparingSends) && delivered.Count == 2,
+                    "失败或切会话后后续批次未各提交一次");
                 var sent = new LocalStore(store.Root).History(target.Id, 30);
                 Check(sent.Count == 2 && sent.Select(record => record.Packet).Distinct().Count() == 2 && sent.Last().AttachmentNames.SequenceEqual(new[]{Path.GetFileName(second)}), "持久化顺序错误或有重复/幽灵历史");
                 var invites = delivered.SelectMany(message => message.Files).ToArray();
                 Check(invites.Length == (failure ? 21 : 2) && invites.GroupBy(file => file.Name).All(group => group.Count() == 1), "丢失、重复提交或重新发送部分成功的批次");
-                Check(String.IsNullOrEmpty(history.AccessibleDescription) && main.ActiveChat != chat && Find<RichTextBox>(main.ActiveChat, "消息输入框").Text == "另一个会话的草稿", "旧会话回调抢占界面或遗留准备气泡");
+                Check((failure ? (history.AccessibleDescription ?? "").Contains("20 / 21") : String.IsNullOrEmpty(history.AccessibleDescription))
+                    && main.ActiveChat != chat && Find<RichTextBox>(main.ActiveChat, "消息输入框").Text == "另一个会话的草稿",
+                    "旧会话回调抢占界面或准备气泡状态异常");
                 Check(All(chat).OfType<Label>().Any(label=>label.Text=="Enter 发送") && Find<Button>(chat,"发送消息").Enabled,"队列结束后未恢复发送按钮与快捷键提示");
                 Check(crossThreadUpdates==0,"拖放回调没有 WinForms 同步上下文时从线程池操作了发送队列和按钮");
                 Check(editor.Text == "我的原草稿" && ((List<string>)typeof(ChatForm).GetField("attachments", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(chat)).SequenceEqual(new[]{second}), "自动拖放改动了草稿或手动待发附件");
@@ -137,8 +144,13 @@ namespace FeiqLight.Tests
                 }
                 if (failure)
                 {
-                    var status = (Label)typeof(MainForm).GetField("status", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(main);
-                    Check(status.Text.Contains("20 / 21") && status.Text.Contains("请勿整批重发"), "部分成功的批次没有明确说明已提交的数量");
+                    object remaining = ((System.Collections.IEnumerable)sendQueueField.GetValue(chat)).Cast<object>().Single();
+                    bool awaiting = (bool)remaining.GetType().GetField("AwaitingContinue", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(remaining);
+                    Check(awaiting && (history.AccessibleDescription ?? "").Contains("20 / 21"),
+                        "部分成功的批次没有保留待继续状态与已提交数量：" + history.AccessibleDescription);
+                    typeof(ChatForm).GetMethod("CancelPreparingSend", BindingFlags.Instance | BindingFlags.NonPublic)
+                        .Invoke(chat, new[] { remaining });
+                    Check(!chat.HasPreparingSends && String.IsNullOrEmpty(history.AccessibleDescription), "取消剩余后仍残留准备气泡");
                     foreach (bool revoke in new[]{false,true})
                     {
                         if (!target.Online)

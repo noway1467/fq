@@ -33,6 +33,8 @@ function Get-VerificationPlan([string[]]$Files) {
         @{ Pattern = '^(src/LanService\.Releases|tests/SendPreparationRecoveryTests\.Rejections)\.cs$'
             WindowsSend = @('拒收确认期间切网') },
         @{ Pattern = '^tests/SmallFileTransferTests\.cs$'; WindowsFileSync = $true },
+        @{ Pattern = '^src/(LanService\.Offers|LocalStore\.History|ChatRecord)\.cs$'
+            WindowsSend = @('重启后附件气泡') },
         @{ Pattern = '^src/(LocalStore\.(AttachmentIndex|ReceivedRecovery)|FileStamp|HistoryCompaction|HistoryStorage|Models)\.cs$'
             WindowsTransfer = @('local-files'); WindowsSend = @('单一读出口', '跨端共用入站批次', '普通文本') },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(FileTaskIndex|HistoryArchive|TaskAdapter|TaskPageQuery|TaskSource|core/HistoryCipher)\.java$'
@@ -130,6 +132,11 @@ function Get-VerificationPlan([string[]]$Files) {
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(MainActivity|MainPagesUi|ChatMessageListUi|ChatPageLoader|ChatInput)\.java$'
             AndroidTests = @("${android}SendPreparationCaptureTest.waitingCardRendersAndCancelsInBothThemes",
                 "${android}KeyboardInputTest") },
+        @{ Pattern = ('^android/app/src/main/java/org/feiqlight/android/' +
+                '(ChatScroll|ChatRow|ChatCardUi|ChatMessageListUi|MediaPreview|SendPreparationPreview)\.java$')
+            AndroidTests = @("${android}ChatScrollAndHighlightTest.longChatShowsBothDirectionsAndReloadsOldPreviewsWhenScrolling",
+                "${android}MediaPreviewRegressionTest", "${android}UiTest.sentImagePreviewPersistsAndMissingCacheKeepsFileActions",
+                "${android}UiTest.mediaBubblesKeepAspectRatioOverlayMenuAndStableDecodedLayout") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/RemoteInputService\.java$'
             AndroidTests = @("${android}RemoteInputDeadlineTest", "${android}Recheck128Test.remote*") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(DocumentGrants|ActivityResultsUi)\.java$'
@@ -189,13 +196,18 @@ function Get-VerificationPlan([string[]]$Files) {
                 '(core/(LanConnectionPool|LanDiscovery|LanSecureSession|Protocol|SecureIdentity)|LanNetwork)\.java$')
             AndroidTests = @("${android}core.ConnectionCleanupTest", "${android}SendPreparationRecoveryTest")
             Interop = $true },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/core/SecureIdentity\.java$'
+            AndroidTests = @(
+                "${android}SecureFeaturesTest.conscryptClientPresentsSelfSignedCertWhenServerSendsTrustedIssuers") },
         @{ Pattern = '^tests/(Review128Tests\.cs|review128\.ps1)$'; WindowsReview = @('*') },
         @{ Pattern = '^tests/(Recheck128Tests\.cs|recheck128\.ps1)$'; WindowsRecheck = @('*') },
         @{ Pattern = '^tests/(ConnectionStatusTests\.cs|connection-status\.ps1)$'; WindowsConnection = @('*') },
         @{ Pattern = '^tests/(SendPreparationRecoveryTests(\.History)?\.cs|send-preparation-recovery\.ps1)$'
             WindowsSend = @('*') },
         @{ Pattern = '^tests/(IncomingBatchVectorTests\.cs|incoming-batch-vectors\.json)$'
-            WindowsSend = @('跨端共用入站批次'); AndroidTests = @("${android}core.IncomingBatchVectorTest") },
+            WindowsSend = @('跨端共用入站批次')
+            AndroidTests = @("${android}core.IncomingBatchVectorTest",
+                "${android}HistoryArchiveTest.backupAndRecoveryContractMatchesWindows") },
         @{ Pattern = '^(build\.ps1|tests/(ProtocolVectorTests\.cs|protocol-guest\.ps1|package-smoke\.ps1|incoming-batch-vectors\.json))$'
             ProtocolVectors = $true },
         @{ Pattern = ('^(src/(ChatForm(\.Receive)?|IncomingCancellationStore)\.cs|' +

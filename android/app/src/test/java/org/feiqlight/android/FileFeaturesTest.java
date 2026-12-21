@@ -234,8 +234,11 @@ public final class FileFeaturesTest {
             }
             File offers=new File(service.getFilesDir(),"offers");int before=Objects.requireNonNull(offers.list()).length;
             service.sendFiles(sender.peers().get(0),Arrays.asList(uris.get(0),Uri.parse("content://feiq.documents/document/missing")));
-            // 读取失败后，暂存线程删除未提交副本，最后才移除准备卡片。
-            waitFor(service, () -> service.preparing(sender.peers().get(0).id()).isEmpty());
+            // 读取失败后，暂存线程删除未提交副本，并将未提交批次转为手动草稿等待用户重试或删除。
+            waitFor(service, () -> !service.busy()
+                    && service.preparing(sender.peers().get(0).id()).size() == 1
+                    && service.preparing(sender.peers().get(0).id()).get(0).phase
+                            == SendPreparationQueue.Phase.DRAFT);
             assertEquals(before, Objects.requireNonNull(offers.list()).length);
             assertEquals(1, received.size());
             assertTrue(docs.files.values().stream().allMatch(File::isFile));
