@@ -63,13 +63,7 @@ final class SendPreparationPreview {
         return this;
     }
 
-    static int slots(Preparation item, int budget) {
-        if (item.tree != null) return 0;
-        int remaining = Math.max(0, item.uris.size() - item.submitted);
-        return Math.min(remaining, Math.min(LIMIT, budget));
-    }
-
-    static int bind(MainActivity a, Preparation item, LinearLayout card, int width, int budget,
+    static void bind(MainActivity a, Preparation item, LinearLayout card, int width,
             Runnable actions, BooleanSupplier current) {
         boolean directory = item.tree != null;
         int start = directory ? 0 : item.submitted;
@@ -80,12 +74,11 @@ final class SendPreparationPreview {
             LinearLayout slot = a.column();
             card.addView(slot, new LinearLayout.LayoutParams(width, -2));
             file.label(a, slot, directory, null, false);
-            boolean allowMedia = !directory && i < budget;
-            a.readFile(() -> file.read(a, directory, allowMedia),
+            a.readFile(() -> file.read(a, directory, !directory),
                     () -> current.getAsBoolean() && slot.getParent() == card, result -> {
                 boolean bottom = a.scroll.getChildAt(0).getHeight() - a.scroll.getScrollY() - a.scroll.getHeight() < a.dp(80);
                 slot.removeAllViews();
-                boolean show = allowMedia && !file.unavailable && MediaPreview.supported(file.name);
+                boolean show = !directory && !file.unavailable && MediaPreview.supported(file.name);
                 boolean compact = total - start > 1;
                 View preview = show ? file.picture(a, width, compact, actions) : null;
                 file.label(a, slot, directory, preview, compact);
@@ -99,7 +92,6 @@ final class SendPreparationPreview {
             all.setOnClickListener(view -> showNames(a, item, start));
             card.addView(all);
         }
-        return slots(item, budget);
     }
 
     private static void showNames(MainActivity a, Preparation item, int start) {
@@ -170,7 +162,7 @@ final class SendPreparationPreview {
         float r = a.dp(10);
         MediaPreview.Look look = new MediaPreview.Look(box[0], box[1], new float[]{r, r, r, r},
                 a.PALE, a.MUTED, a.isDarkTheme() ? 0x24ffffff : 0x14000000);
-        android.widget.FrameLayout frame = a.media.thumbnail(uri, name, look, () -> a.media.open(uri, name), actions);
+        MediaPreview.Thumbnail frame = a.media.new Thumbnail(uri, name, look, () -> a.media.open(uri, name), actions);
         frame.getChildAt(0).setTag("preparation-image");
         return frame;
     }

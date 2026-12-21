@@ -9,6 +9,8 @@ import android.os.*;
 import android.view.*;
 import android.widget.*;
 import java.io.*;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.concurrent.*;
 
 /** 有界后台解码；不读取网络地址、不自动播放，视图销毁后不回写。 */
@@ -16,6 +18,8 @@ final class MediaPreview {
     private final Activity activity;
     private final ThreadPoolExecutor worker=new ThreadPoolExecutor(1,1,0,TimeUnit.SECONDS,new ArrayBlockingQueue<>(32),r->{Thread t=new Thread(r,"media-preview"); t.setDaemon(true); return t;},new ThreadPoolExecutor.AbortPolicy());
     private final Handler main=new Handler(Looper.getMainLooper());
+    private static final int CHAT_PREVIEW_LIMIT = 24;
+    private final LinkedHashSet<Thumbnail> recent = new LinkedHashSet<>();
     private boolean closed;
     MediaPreview(Activity activity) { this.activity=activity; }
     static boolean supported(String name) { String mime=ReceivedStorage.mime(name); return mime.startsWith("image/")||mime.startsWith("video/"); }
@@ -242,32 +246,121 @@ final class MediaPreview {
     }
     View thumbnail(Uri uri,String name,int width,Runnable actions) { return thumbnail(uri,name,width,()->open(uri,name),actions); }
     View thumbnail(Uri uri,String name,int width,Runnable openFile,Runnable actions) { return thumbnail(uri,name,new Look(width,width*2/3,new float[4],0xffe9edf1,0xff17212b,0),openFile,actions); }
-    /** 第 0 个子视图是 {@link Picture}，第 1 个是占位说明文字；调用方可以继续往返回的容器里叠加状态角标。 */
-    FrameLayout thumbnail(Uri uri,String name,Look look,Runnable openFile,Runnable actions) {
-        FrameLayout frame=new FrameLayout(activity); Picture picture=new Picture(activity,look); frame.addView(picture,new FrameLayout.LayoutParams(-1,-1));
-        int pad=Math.round(8*activity.getResources().getDisplayMetrics().density);
-        TextView status=new TextView(activity); status.setText("正在生成预览…"); status.setTextSize(12); status.setTextColor(look.ink); status.setGravity(Gravity.CENTER); status.setPadding(pad,pad,pad,pad); frame.addView(status,new FrameLayout.LayoutParams(-1,-1));
-        frame.setContentDescription(name+"，媒体预览"); frame.setLayoutParams(new LinearLayout.LayoutParams(look.width,look.height));
-        frame.setOnClickListener(v->openFile.run()); frame.setOnLongClickListener(v->{actions.run();return true;});
-        try { worker.execute(()->{
-            Bitmap result=null; String caption="",length=null;
-            try {
-                if(video(name)) {
-                    MediaMetadataRetriever retriever=new MediaMetadataRetriever();
-                    try {
-                        retriever.setDataSource(activity,uri); String duration=retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
-                        long seconds=duration==null?0:Long.parseLong(duration)/1000;
-                        result = videoThumbnail(retriever, look.width, look.height);
-                        length=duration==null?"":String.format(java.util.Locale.ROOT,"%d:%02d",seconds/60,seconds%60);
-                    } finally {retriever.release();}
-                } else result = image(activity, uri, look.width, look.height);
-                if(result==null) caption="预览不可用 · 点击尝试打开";
-            } catch(Exception|OutOfMemoryError e) { caption="预览不可用 · 长按文件操作"; }
-            Bitmap bitmap=result; String text=caption,time=length;
-            // 预览框尺寸在绑定时已经确定，解码完成只换图，不改变气泡高度和阅读位置。
-            main.post(()->{if(closed||!frame.isAttachedToWindow()) {if(bitmap!=null)bitmap.recycle();return;} picture.setImageBitmap(bitmap);status.setText(text);if(bitmap!=null&&time!=null)picture.play(time);});
-        }); } catch(RejectedExecutionException e) {status.setText("预览队列繁忙 · 点击查看");}
+    FrameLayout thumbnail(Uri uri, String name, Look look, Runnable openFile, Runnable actions) {
+        Thumbnail frame = new Thumbnail(uri, name, look, openFile, actions);
+        frame.load();
         return frame;
+    }
+
+    // 先确定整屏范围，淘汰时保护所有可见项。离屏任务还在排队时直接撤下，避免阻塞当前页。
+    void showInChat(Set<Thumbnail> visible) {
+        recent.removeAll(visible);
+        recent.removeIf(Thumbnail::cancelQueued);
+        int spare = Math.max(0, CHAT_PREVIEW_LIMIT - visible.size());
+        while (recent.size() > spare) recent.iterator().next().discard();
+        recent.addAll(visible);
+        for (Thumbnail frame : visible) frame.load();
+    }
+
+    // 聊天气泡先占好尺寸。滚动到可见区域后才解码，离屏淘汰只释放图片，不改变行高。
+    final class Thumbnail extends FrameLayout {
+        private final Uri uri;
+        private final String name;
+        private final Look look;
+        private final Picture picture;
+        private final TextView status;
+        private Runnable request;
+
+        Thumbnail(Uri uri, String name, Look look, Runnable openFile, Runnable actions) {
+            super(activity);
+            this.uri = uri;
+            this.name = name;
+            this.look = look;
+            picture = new Picture(activity, look);
+            addView(picture, new LayoutParams(-1, -1));
+            int pad = Math.round(8 * getResources().getDisplayMetrics().density);
+            status = new TextView(activity);
+            status.setText("正在生成预览…");
+            status.setTextSize(12);
+            status.setTextColor(look.ink);
+            status.setGravity(Gravity.CENTER);
+            status.setPadding(pad, pad, pad, pad);
+            addView(status, new LayoutParams(-1, -1));
+            setContentDescription(name + "，媒体预览");
+            setLayoutParams(new LinearLayout.LayoutParams(look.width, look.height));
+            setOnClickListener(v -> openFile.run());
+            setOnLongClickListener(v -> {
+                actions.run();
+                return true;
+            });
+        }
+
+        private boolean cancelQueued() {
+            if (request == null || picture.bitmap != null || !worker.remove(request)) return false;
+            request = null;
+            return true;
+        }
+
+        private void load() {
+            if (closed || request != null) return;
+            request = new Runnable() {
+                @Override public void run() { decode(this); }
+            };
+            try {
+                worker.execute(request);
+                status.setText("正在生成预览…");
+            } catch (RejectedExecutionException busy) {
+                request = null;
+                status.setText("预览队列繁忙 · 点击查看");
+            }
+        }
+
+        private void decode(Runnable owner) {
+            Bitmap result = null;
+            String caption = "", length = null;
+            try {
+                if (video(name)) {
+                    MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+                    try {
+                        retriever.setDataSource(activity, uri);
+                        String duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION);
+                        long seconds = duration == null ? 0 : Long.parseLong(duration) / 1000;
+                        result = videoThumbnail(retriever, look.width, look.height);
+                        length = duration == null ? "" : String.format(java.util.Locale.ROOT, "%d:%02d", seconds / 60, seconds % 60);
+                    } finally {
+                        retriever.release();
+                    }
+                } else result = image(activity, uri, look.width, look.height);
+                if (result == null) caption = "预览不可用 · 点击尝试打开";
+            } catch (Exception | OutOfMemoryError e) {
+                caption = "预览不可用 · 长按文件操作";
+            }
+            Bitmap bitmap = result;
+            String text = caption, time = length;
+            main.post(() -> {
+                if (closed || request != owner || !isAttachedToWindow()) {
+                    if (request == owner) request = null;
+                    if (bitmap != null) bitmap.recycle();
+                    return;
+                }
+                picture.setImageBitmap(bitmap);
+                status.setText(text);
+                if (bitmap != null && time != null) picture.play(time);
+            });
+        }
+
+        private void discard() {
+            recent.remove(this);
+            if (request != null) worker.remove(request);
+            request = null;
+            picture.setImageBitmap(null);
+            status.setText("正在生成预览…");
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            if (recent.contains(this)) discard();
+            super.onDetachedFromWindow();
+        }
     }
     void open(Uri uri,String name) {
         if(video(name)) {

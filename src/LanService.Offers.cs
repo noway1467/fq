@@ -186,6 +186,7 @@ namespace FeiqLight
                     if(key.Length==2&&Int64.TryParse(key[0],out packet)&&records.TryGetValue(packet,out record))item.Record=record;
                 }
                 if(item==null||item.Record==null)continue;
+                item.Record.RestoreLocalTime();
                 StoredCompletion completion;
                 bool stored=completed.TryGetValue(item.Key??"",out completion)&&completion.Sha256==item.Sha256&&
                     completion.DeviceId==item.DeviceId&&completion.Fingerprint==item.Fingerprint;

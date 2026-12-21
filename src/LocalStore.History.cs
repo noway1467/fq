@@ -267,7 +267,7 @@ namespace FeiqLight
         // 返回 true 表示聊天页需要把上次退出遗留的等待态写回。
         private bool HydrateRecord(ChatRecord record, HashSet<string> canceled = null, HashSet<string> pending = null)
         {
-            if (record.Time.Kind == DateTimeKind.Utc) record.Time = record.Time.ToLocalTime();
+            record.RestoreLocalTime();
             ApplyIncomingCancellations(record, canceled);
             if (!record.Outgoing || record.DeliveryPolicy != SendRetry.AwaitingAck) return false;
             string key = record.PeerId + "/" + record.Packet;

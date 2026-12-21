@@ -491,10 +491,15 @@ namespace FeiqLight
         }
         protected override void OnResize(EventArgs e)
         {
-            bool bottom = previousHeight == 0 || -AutoScrollPosition.Y + previousHeight >= AutoScrollMinSize.Height - Dp(55);
-            Tuple<ChatRecord,int> anchor = bottom ? null : TopAnchor();
-            base.OnResize(e); Arrange(true); previousHeight = ClientSize.Height;
-            if (bottom) JumpTo(AutoScrollMinSize.Height); else Restore(anchor); Invalidate();
+            // 收起到零高度时仍有有效的滚动位置，首次载入由 SetRecords 定位到底部。
+            bool bottom = -AutoScrollPosition.Y + previousHeight >= AutoScrollMinSize.Height - Dp(55);
+            var anchor = bottom ? null : TopAnchor();
+            base.OnResize(e);
+            Arrange(true);
+            previousHeight = ClientSize.Height;
+            if (bottom) JumpTo(AutoScrollMinSize.Height);
+            else Restore(anchor);
+            Invalidate();
         }
         private string DisplayText(ChatRecord record)
         {

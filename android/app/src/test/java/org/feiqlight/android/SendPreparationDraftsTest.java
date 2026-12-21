@@ -261,7 +261,7 @@ public final class SendPreparationDraftsTest {
         }
     }
 
-    @Test public void mediaBudgetChangesKeepMenusAndConfirmationsUntilTheirPreparationExpires() throws Exception {
+    @Test public void longMediaHistoryKeepsDraftPreviewAndMenusUntilTheirPreparationExpires() throws Exception {
         try (SendPreparationRecoveryTest.Fixture f = new SendPreparationRecoveryTest.Fixture()) {
             f.enqueue();
             f.service.cancelQueuedTransfers();
@@ -283,18 +283,17 @@ public final class SendPreparationDraftsTest {
                 Dialog menu = row.menu;
                 renderMedia(a, image, 1);
                 assertSame(row, a.preparationRows.get(item.id));
-                assertSame("实际槽位未变时不重建预览", name, row.findViewWithTag("preparation-name"));
+                assertSame("历史刷新不重建草稿预览", name, row.findViewWithTag("preparation-name"));
                 assertTrue(menu.isShowing());
                 renderMedia(a, image, 24);
                 assertSame(row, a.preparationRows.get(item.id));
-                assertEquals(0, field(row, "slots"));
                 assertTrue(menu.isShowing());
-                assertNull(row.findViewWithTag("preparation-image"));
+                assertNotNull("历史图片不能挤掉草稿预览", row.findViewWithTag("preparation-image"));
                 menu.getWindow().getDecorView().findViewWithTag("preparation-delete").performClick();
                 Dialog confirmation = row.menu;
                 renderMedia(a, image, 23);
                 assertSame(row, a.preparationRows.get(item.id));
-                assertEquals(1, field(row, "slots"));
+                assertSame(name, row.findViewWithTag("preparation-name"));
                 assertTrue(confirmation.isShowing());
                 settlePreviews(a, f.service);
                 assertNotNull(row.findViewWithTag("preparation-image"));
@@ -465,7 +464,7 @@ public final class SendPreparationDraftsTest {
             a.chatFiles.put(ChatService.fileKey(a.selected, message.number, i, true), uri);
         }
         a.messageListUi.renderMessages(count == 0 ? Collections.emptyList() : Collections.singletonList(message));
-        // 缩略图改变高度时 ChatScroll 会延后刷新，等实际列表提交后再检查菜单和槽位。
+        // ChatScroll 会延后刷新，等实际列表提交后再检查菜单和预览。
         Shadows.shadowOf(Looper.getMainLooper()).idle();
         waitFor(a.service, () -> a.deferredChatRows == null && !((ChatScroll) a.scroll).moving());
     }

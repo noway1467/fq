@@ -736,6 +736,7 @@ internal static partial class SendPreparationRecoveryTests
         SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
         run("接收历史保存失败不确认、解除占用后原号只保存一次", () => IncomingCommit(args[0]));
         run("发送记录失败不投递，恢复后只提交一次", () => OutgoingCommit(args[0]));
+        run("重启后附件气泡和历史使用本机时间", () => RestoredOfferLocalTime(args[0]));
         run("草稿提交写失败保留重发，入站同号不误判", () => PreparationCommitWriteFailure(args[0]));
         run("草稿提交清理被占用，删除历史后也不复活", () => PreparationCommitLockedCleanup(args[0]));
         run("草稿提交后立即退出，首批和长文本不恢复整批", () => PreparationCommitCrash(args[0]));

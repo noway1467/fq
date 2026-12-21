@@ -1,9 +1,11 @@
 package org.feiqlight.android;
 
 import android.view.MotionEvent;
+import android.view.View;
 import android.view.ViewConfiguration;
 import android.view.ViewGroup;
 import android.widget.ScrollView;
+import java.util.LinkedHashSet;
 import java.util.List;
 import org.feiqlight.android.core.LanNode;
 
@@ -16,6 +18,8 @@ final class ChatScroll extends ScrollView {
     private long movedAt = -1000;
     private final MainActivity host;
     private final Runnable settled;
+    private final LinkedHashSet<MediaPreview.Thumbnail> visiblePreviews = new LinkedHashSet<>();
+    private long positioningVersion = -1;
 
     ChatScroll(MainActivity host) {
         super(host);
@@ -75,11 +79,41 @@ final class ChatScroll extends ScrollView {
         host.chatUpdates.removeCallbacks(settled);
         host.chatUpdates.postDelayed(settled, 120);
         host.messageListUi.updateScrollToBottom();
+        loadVisiblePreviews();
     }
 
     @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
         super.onLayout(changed, l, t, r, b);
         host.messageListUi.updateScrollToBottom();
+        loadVisiblePreviews();
+    }
+
+    void awaitPosition(long version) { positioningVersion = version; }
+
+    void positionApplied() {
+        positioningVersion = -1;
+        loadVisiblePreviews();
+    }
+
+    private void loadVisiblePreviews() {
+        if (positioningVersion == host.scrollPositionVersion || host.scroll != this
+                || host.messages == null || getHeight() <= 0 || !isAttachedToWindow()) return;
+        int top = getScrollY() - host.messages.getTop();
+        collectPreviews(host.messages, top, top + getHeight());
+        host.media.showInChat(visiblePreviews);
+        visiblePreviews.clear();
+    }
+
+    private void collectPreviews(ViewGroup group, int top, int bottom) {
+        for (int i = 0; i < group.getChildCount(); i++) {
+            View child = group.getChildAt(i);
+            if (child.getTop() >= bottom || child.getBottom() <= top || child.getVisibility() != VISIBLE) continue;
+            if (child instanceof MediaPreview.Thumbnail) {
+                visiblePreviews.add((MediaPreview.Thumbnail) child);
+            } else if (child instanceof ViewGroup) {
+                collectPreviews((ViewGroup) child, top - child.getTop(), bottom - child.getTop());
+            }
+        }
     }
 
     @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {

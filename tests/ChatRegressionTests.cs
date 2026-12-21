@@ -146,6 +146,31 @@ namespace FeiqLight.Tests
                     .Select(hit => hit.Item3).SequenceEqual(new[] { 0, 1 }), "恢复后双图气泡或点击区域不完整");
                 main.ExitApplication();
             }
+            // 主窗最小化时系统可能保留 1 像素，另用实际控件覆盖高度归零的布局过程。
+            using (var history = new BubbleHistory { Size = new Size(480, 0) })
+            {
+                history.CreateControl();
+                Func<int, ChatRecord> message = packet => new ChatRecord
+                {
+                    Packet = packet, Text = "消息 Message " + packet, Time = DateTime.Today
+                };
+                history.SetRecords(Enumerable.Range(1, 30).Select(message));
+                history.Height = 320;
+                Check(-history.AutoScrollPosition.Y + 320 == history.AutoScrollMinSize.Height, "首次展开未到底部");
+                history.Height = 0;
+                history.Append(message(31));
+                history.Height = 320;
+                Check(-history.AutoScrollPosition.Y + 320 == history.AutoScrollMinSize.Height, "收起前在底部却未跟随新消息");
+
+                history.AutoScrollPosition = new Point(0, 180);
+                history.Height = 0;
+                Check(history.IsHandleCreated && history.ClientSize.Height == 0, "聊天控件未实际收起到零高度");
+                history.Append(message(32));
+                history.Height = 320;
+                int unseen = (int)Field(history, "unseen");
+                Console.WriteLine("零高度收信后阅读偏移 " + -history.AutoScrollPosition.Y + "，新消息 " + unseen);
+                Check(history.AutoScrollPosition.Y == -180 && unseen == 1, "零高度还原后丢失阅读位置或新消息计数");
+            }
         }
         private static void MediaProgressStages()
         {

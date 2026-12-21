@@ -24,32 +24,26 @@ final class SendPreparationCardsUi extends LinearLayout {
     private final Phase phase;
     private final boolean draft, partial;
     private final TextView status;
-    private final LinearLayout previews;
-    private int slots;
     Dialog menu;
 
     static void append(MainActivity a, List<Preparation> preparing, List<View> children,
-            int maxWidth, float density, int budget) {
+            int maxWidth, float density) {
         Set<String> keys = new HashSet<>();
         for (Preparation item : preparing) {
             keys.add(item.id);
             SendPreparationCardsUi row = (SendPreparationCardsUi) a.preparationRows.get(item.id);
             int width = Math.min(maxWidth, a.dp(290));
             if (row == null || row.item != item || !row.current() || row.width != width) {
-                row = new SendPreparationCardsUi(a, item, width, density, budget);
+                row = new SendPreparationCardsUi(a, item, width, density);
                 a.preparationRows.put(item.id, row);
-            } else if (row.slots != SendPreparationPreview.slots(item, budget)) {
-                // 媒体额度只更新预览区，菜单与确认操作仍属于原卡片。
-                row.bindPreviews(budget);
             }
-            budget = Math.max(0, budget - row.slots);
             row.status.setText(item.state);
             children.add(row);
         }
         a.preparationRows.keySet().retainAll(keys);
     }
 
-    private SendPreparationCardsUi(MainActivity a, Preparation item, int width, float density, int budget) {
+    private SendPreparationCardsUi(MainActivity a, Preparation item, int width, float density) {
         super(a);
         this.a = a;
         this.item = item;
@@ -77,9 +71,9 @@ final class SendPreparationCardsUi extends LinearLayout {
             quote.setEllipsize(TextUtils.TruncateAt.END);
             card.addView(quote);
         }
-        previews = a.column();
+        LinearLayout previews = a.column();
         card.addView(previews);
-        bindPreviews(budget);
+        SendPreparationPreview.bind(a, item, previews, width - a.dp(23), this::actions, this::current);
         LinearLayout footer = a.row();
         footer.setGravity(Gravity.CENTER_VERTICAL);
         status = a.text(item.state, 12, a.outgoingMeta());
@@ -121,11 +115,6 @@ final class SendPreparationCardsUi extends LinearLayout {
                 && item.phase == phase && partial == item.awaitingContinue && first == item.submitted
                 && revision == item.previewRevision
                 && !item.canceled && source.preparations.preparing.contains(item);
-    }
-
-    private void bindPreviews(int budget) {
-        previews.removeAllViews();
-        slots = SendPreparationPreview.bind(a, item, previews, width - a.dp(23), budget, this::actions, this::current);
     }
 
     private void actions() {

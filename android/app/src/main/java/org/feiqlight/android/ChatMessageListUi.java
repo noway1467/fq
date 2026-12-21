@@ -156,7 +156,6 @@ final class ChatMessageListUi {
         int maxWidth = computeMaxBubbleWidth();
         int avatarGap = a.dp(6);
         String lastDate = "";
-        int previewCount = 0;
         float density = a.getResources().getDisplayMetrics().density;
         final String cardPeer = a.selected;
         final int cardGeneration = a.editorGeneration;
@@ -174,8 +173,7 @@ final class ChatMessageListUi {
             boolean groupFirst = newDay || !continues(rows.get(index - 1), m);
             boolean groupLast = next == null || !continues(m, next) || !dayKey(next.time).equals(date);
             String key = MainActivity.messageKey(m);
-            String rowSignature = rowSignatures.get(key) + "\0" + maxWidth + "/" + groupFirst + "/"
-                    + groupLast + "/" + Math.max(0, 24 - previewCount);
+            String rowSignature = rowSignatures.get(key) + "\0" + maxWidth + "/" + groupFirst + "/" + groupLast;
             ChatRow cached = a.chatRows.get(key);
             if (cached != null && rowSignature.equals(cached.signature)) {
                 children.add(cached.row);
@@ -183,18 +181,16 @@ final class ChatMessageListUi {
                 a.messageViews.put(key, cached.bubble);
                 a.messageAvatarViews.add(cached.portrait);
                 a.fileProgressViews.addAll(cached.progress);
-                previewCount += cached.previews;
                 continue;
             }
             ChatRow built = buildMessageRow(
                     m, conversation, rowSignature, maxWidth, avatarGap,
-                    groupFirst, groupLast, previewCount, density, cardPeer, cardGeneration);
-            previewCount += built.previews;
+                    groupFirst, groupLast, density, cardPeer, cardGeneration);
             children.add(built.row);
             nextRows.put(key, built);
         }
 
-        SendPreparationCardsUi.append(a, preparing, children, maxWidth, density, Math.max(0, 24 - previewCount));
+        SendPreparationCardsUi.append(a, preparing, children, maxWidth, density);
         reconcileMessageChildren(children);
         a.chatRows.clear();
         a.chatRows.putAll(nextRows);
@@ -301,14 +297,12 @@ final class ChatMessageListUi {
             int avatarGap,
             boolean groupFirst,
             boolean groupLast,
-            int previewCount,
             float density,
             final String cardPeer,
             final int cardGeneration) {
         ChatRow built = new ChatRow();
         built.signature = rowSignature;
         int firstProgress = a.fileProgressViews.size();
-        int firstPreview = previewCount;
 
         LinearLayout messageRow = a.row();
         messageRow.setGravity((m.outgoing ? Gravity.END : Gravity.START) | Gravity.BOTTOM);
@@ -343,8 +337,7 @@ final class ChatMessageListUi {
                 && m.text.isEmpty()
                 && m.files.size() == 1
                 && !retryRow
-                && (m.outgoing || conversation != null)
-                && previewCount < 24;
+                && (m.outgoing || conversation != null);
         if (solo) {
             Protocol.Attachment file = m.files.get(0);
             solo = MediaPreview.supported(file.name)
@@ -391,8 +384,7 @@ final class ChatMessageListUi {
             int gap = bubble.getChildCount() == 0 ? 0 : a.dp(fileIndex == 0 ? 6 : 4);
             if (uri != null
                     && (m.outgoing || conversation != null)
-                    && MediaPreview.supported(f.name)
-                    && previewCount++ < 24) {
+                    && MediaPreview.supported(f.name)) {
                 FrameLayout frame = a.cardUi.addMediaPreview(
                         bubble, m, f, conversation, uri, fileKey, solo, groupFirst,
                         maxWidth, mediaInset, tail, gap, density, actions, longActions);
@@ -442,7 +434,6 @@ final class ChatMessageListUi {
         built.row = messageRow;
         built.bubble = bubble;
         built.portrait = portrait;
-        built.previews = previewCount - firstPreview;
         built.progress.addAll(a.fileProgressViews.subList(firstProgress, a.fileProgressViews.size()));
         return built;
     }
@@ -657,15 +648,15 @@ final class ChatMessageListUi {
         final String peer = a.selected;
         if (target == null) return;
         final long version = ++a.scrollPositionVersion;
+        ChatScroll chat = target instanceof ChatScroll ? (ChatScroll) target : null;
+        if (chat != null) chat.awaitPosition(version);
         // post 不保证在布局后执行；在首帧绘制前定位，避免先展示顶部再跳到末尾。
         target.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
             @Override public boolean onPreDraw() {
                 if (target.getViewTreeObserver().isAlive()) {
                     target.getViewTreeObserver().removeOnPreDrawListener(this);
                 }
-                if (!a.isDestroyed()
-                        && a.scroll == target
-                        && a.selected.equals(peer)
+                if (!a.isDestroyed() && a.scroll == target && a.selected.equals(peer)
                         && version == a.scrollPositionVersion) {
                     if (a.pendingMessageLocation != null) {
                         String key = a.pendingMessageLocation;
@@ -673,6 +664,7 @@ final class ChatMessageListUi {
                         View message = a.messageViews.get(key);
                         if (message == null) {
                             a.error("该消息已删除或不在当前可加载的聊天记录中。");
+                            if (chat != null) chat.positionApplied();
                             return true;
                         }
                         Rect bounds = new Rect(0, 0, message.getWidth(), message.getHeight());
@@ -688,6 +680,7 @@ final class ChatMessageListUi {
                         if (latest) unseenIncoming = 0;
                     }
                     updateScrollToBottom();
+                    if (chat != null) chat.positionApplied();
                 }
                 return true;
             }

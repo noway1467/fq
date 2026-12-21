@@ -174,7 +174,7 @@ final class ChatCardUi {
                     : new float[]{groupFirst ? round : sharp, round, round, sharp};
         }
         int back = m.outgoing ? a.outgoingColor() : a.SURFACE;
-        FrameLayout frame = a.media.thumbnail(
+        FrameLayout frame = a.media.new Thumbnail(
                 uri, f.name,
                 new MediaPreview.Look(
                         box[0], box[1], corners,

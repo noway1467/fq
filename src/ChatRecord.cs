@@ -118,6 +118,12 @@ namespace FeiqLight
         public string Sender { get; set; }
         public string Text { get; set; }
         public DateTime Time { get; set; }
+        internal void RestoreLocalTime()
+        {
+            // JavaScriptSerializer 也会把缺失时间的零值读成 UTC，套用时区偏移会显示虚假的时刻。
+            if (Time.Kind != DateTimeKind.Utc) return;
+            Time = Time == DateTime.MinValue ? DateTime.MinValue : Time.ToLocalTime();
+        }
         public bool Outgoing { get; set; }
         private string messageState;
         public string State {

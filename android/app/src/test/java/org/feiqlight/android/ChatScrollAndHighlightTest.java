@@ -6,16 +6,21 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.drawable.ColorDrawable;
+import android.net.Uri;
 import android.os.Looper;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import java.io.File;
+import java.io.FileOutputStream;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.ThreadPoolExecutor;
 import org.feiqlight.android.core.LanNode;
+import org.feiqlight.android.core.Protocol;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
@@ -93,6 +98,122 @@ public final class ChatScrollAndHighlightTest {
             for (int i = 0; i < group.getChildCount(); i++) all.addAll(descendants(group.getChildAt(i)));
         }
         return all;
+    }
+
+    @Test
+    public void longChatShowsBothDirectionsAndReloadsOldPreviewsWhenScrolling() throws Exception {
+        disableAutoConnect();
+        ServiceController<ChatService> sc = Robolectric.buildService(ChatService.class).create();
+        ChatService service = sc.get();
+        LanNode.Peer peer = new LanNode.Peer(LanNode.endpoint("127.0.0.1:32425"), "photos", "host", "图片", "");
+        try {
+            File source = new File(service.getCacheDir(), "image.png");
+            Bitmap bitmap = Bitmap.createBitmap(128, 80, Bitmap.Config.ARGB_8888);
+            bitmap.eraseColor(Color.BLUE);
+            try (FileOutputStream stream = new FileOutputStream(source)) {
+                assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream));
+            } finally {
+                bitmap.recycle();
+            }
+            List<LanNode.Message> rows = new ArrayList<>();
+            for (int i = 0; i < 26; i++) {
+                LanNode.Message message = new LanNode.Message();
+                message.number = i + 1;
+                message.time = System.currentTimeMillis() + i;
+                message.text = "";
+                message.outgoing = i != 25;
+                message.state = message.outgoing ? "已送达" : "已保存";
+                message.files.add(new Protocol.Attachment(0, "图片 " + i + ".png", source.length(), 0));
+                if (i == 24) message.files.add(new Protocol.Attachment(1, "second.JPG", source.length(), 0));
+                rows.add(message);
+            }
+            service.io.submit(() -> {
+                service.store.message(peer, rows.get(0), false, false);
+                service.publish();
+            }).get(5, TimeUnit.SECONDS);
+            bind(service);
+            try (ActivityController<MainActivity> ac = Robolectric.buildActivity(MainActivity.class).setup()) {
+                MainActivity a = ac.get();
+                settle(service);
+                a.open(peer.id());
+                settle(service);
+                service.remove(a);
+                for (LanNode.Message message : rows) {
+                    for (Protocol.Attachment file : message.files) {
+                        String key = ChatService.fileKey(peer.id(), message.number, file.id, message.outgoing);
+                        a.chatFiles.put(key, Uri.fromFile(source));
+                    }
+                }
+                a.messageListUi.renderMessages(rows);
+                layout(a.root, 786, 1704);
+                ThreadPoolExecutor worker = (ThreadPoolExecutor) UiTestSupport.field(a.media, "worker");
+                assertEquals("定位前抢先解码了顶部旧图", 0, worker.getTaskCount());
+                a.scroll.getViewTreeObserver().dispatchOnPreDraw();
+                int bottom = a.messages.getHeight() - a.scroll.getHeight();
+                assertTrue(bottom > 0);
+                for (int offset : new int[]{bottom, 0, bottom}) {
+                    a.scroll.scrollTo(0, offset);
+                    a.scroll.getViewTreeObserver().dispatchOnPreDraw();
+                    shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(200));
+                    worker.submit(() -> { }).get(10, TimeUnit.SECONDS);
+                    shadowOf(Looper.getMainLooper()).idle();
+                    layout(a.root, 786, 1704);
+                    assertEquals(offset, a.scroll.getScrollY());
+                    assertEquals("旧图占满额度后新图片退成文件卡", 27, descendants(a.messages).stream()
+                            .filter(v -> v instanceof MediaPreview.Picture).count());
+                    assertTrue(descendants(a.messages).stream().filter(v -> v instanceof MediaPreview.Picture
+                            && ((MediaPreview.Picture) v).getDrawable() != null).count() <= 24);
+                    for (String key : offset == 0 ? new String[]{"1:true"} : new String[]{"25:true", "26:false"}) {
+                        long ready = descendants(a.chatRows.get(key).bubble).stream()
+                                .filter(v -> v instanceof MediaPreview.Picture && ((MediaPreview.Picture) v).getDrawable() != null)
+                                .count();
+                        assertEquals("可见图片没有解码 " + key, key.equals("25:true") ? 2 : 1, ready);
+                    }
+                }
+                snapshot(a.root, "long-chat-photos");
+                int contentHeight = a.messages.getHeight();
+                a.open("");
+                assertTrue(((java.util.Set<?>) UiTestSupport.field(a.media, "recent")).isEmpty());
+
+                // 在真实大屏窗口下验证同屏超过 24 张图片时不会互相淘汰或重复解码。
+                String qualifiers = RuntimeEnvironment.getQualifiers();
+                int tall = contentHeight + 1200;
+                try {
+                    RuntimeEnvironment.setQualifiers("w393dp-h" + ((tall + 1) / 2) + "dp-xhdpi");
+                    try (ActivityController<MainActivity> tallAc = Robolectric.buildActivity(MainActivity.class).setup()) {
+                        MainActivity wide = tallAc.get();
+                        settle(service);
+                        wide.open(peer.id());
+                        settle(service);
+                        service.remove(wide);
+                        for (LanNode.Message message : rows) {
+                            for (Protocol.Attachment file : message.files) {
+                                String key = ChatService.fileKey(peer.id(), message.number, file.id, message.outgoing);
+                                wide.chatFiles.put(key, Uri.fromFile(source));
+                            }
+                        }
+                        wide.messageListUi.renderMessages(rows);
+                        layout(wide.root, 786, tall);
+                        wide.scroll.getViewTreeObserver().dispatchOnPreDraw();
+                        ThreadPoolExecutor wideWorker = (ThreadPoolExecutor) UiTestSupport.field(wide.media, "worker");
+                        wideWorker.submit(() -> { }).get(10, TimeUnit.SECONDS);
+                        shadowOf(Looper.getMainLooper()).idle();
+                        assertTrue(wide.scroll.getHeight() >= contentHeight);
+                        long loaded = wideWorker.getTaskCount();
+                        layout(wide.root, 786, tall - 100);
+                        assertEquals("同屏可见图片互相淘汰", loaded, wideWorker.getTaskCount());
+                        assertEquals(27, descendants(wide.messages).stream().filter(v -> v instanceof MediaPreview.Picture
+                                && ((MediaPreview.Picture) v).getDrawable() != null).count());
+                        wide.open("");
+                        assertTrue(((java.util.Set<?>) UiTestSupport.field(wide.media, "recent")).isEmpty());
+                    }
+                } finally {
+                    RuntimeEnvironment.setQualifiers(qualifiers);
+                }
+            }
+        } finally {
+            sc.destroy();
+        }
     }
 
     @Test

@@ -467,11 +467,16 @@ namespace FeiqLight.Tests
             Directory.CreateDirectory(removable);
             File.WriteAllBytes(pathToKeep, bytes);
             File.SetLastWriteTimeUtc(pathToKeep, new DateTime(entry.WriteUtcTicks, DateTimeKind.Utc));
+            DateTime recoveredTime = default(DateTime);
+            recovered.ReceivedFileRecovered += (record, path) => recoveredTime = record.Time;
             using (new FileStream(registry, FileMode.Open, FileAccess.Read, FileShare.Read)) {
                 recovered.History(original.PeerId, 10);
                 Check(recovered.HasPendingReceivedDeletion && File.Exists(pathToKeep), "登记写失败提前消费了恢复日志");
+                Check(recoveredTime == default(DateTime), "登记写失败提前发布了恢复通知");
             }
             var row = recovered.History(original.PeerId, 10).Single(r => r.Packet == original.Packet);
+            Check(recoveredTime.Kind == DateTimeKind.Local && recoveredTime == later.Time,
+                "重挂载恢复回调未使用本机时间：" + recoveredTime.ToString("o") + "，历史 " + later.Time.ToString("o"));
             Check(!recovered.HasPendingReceivedDeletion && row.Text == later.Text, "恢复覆盖了后续消息或遗留日志");
             Check(row.Transfers[0].LocalPath == pathToKeep && File.ReadAllBytes(pathToKeep).SequenceEqual(bytes),
                 "重启未恢复仍存在的原件");

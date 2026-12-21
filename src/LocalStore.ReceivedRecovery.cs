@@ -95,6 +95,7 @@ namespace FeiqLight
                 ? ReadReceivedHistory(path, false).FirstOrDefault(row => row.Packet == undo.Original.Packet) : null;
             if (latest == null) return;
             if (!RestoreReceivedPath(latest, undo.Original, undo.Path)) return;
+            latest.RestoreLocalTime();
             Append(latest);
             var notify = ReceivedFileRecovered;
             if (notify != null) notify(latest, undo.Path);

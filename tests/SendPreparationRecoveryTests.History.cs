@@ -265,6 +265,53 @@ internal static partial class SendPreparationRecoveryTests
         }
     }
 
+    private static void RestoredOfferLocalTime(string root)
+    {
+        string directory = Path.Combine(root, "local-time");
+        string source = Path.Combine(directory, "clock.txt");
+        DateTime expected = DateTime.Today.AddHours(12).AddMinutes(28);
+        using (var f = new Fixture(directory))
+        {
+            f.Online();
+            File.WriteAllText(source, "time");
+            var target = f.Local.Peers.Single(p => p.Id == f.Target.Id);
+            f.Local.CommitOutgoing = row =>
+            {
+                row.Time = expected;
+                f.Store.Append(row);
+            };
+            var sent = f.Local.SendMessage(target, "本机时间", new[] { source });
+            Pump(() => sent.State == "已送达", "测试附件未送达");
+        }
+        using (var f = new Fixture(directory))
+        {
+            var stored = f.Store.History(f.Target.Id, 10).Single();
+            var restored = f.Local.OutgoingRecord(f.Target.Id, stored.Packet);
+            var history = (BubbleHistory)Field(f.Chat, "history");
+            var shown = history.Records.Single();
+            Check(restored != null && ReferenceEquals(restored, shown), "未使用重启恢复的附件邀请");
+            Console.WriteLine("本地历史 " + stored.Time.ToString("o") + "，气泡 " + shown.Time.ToString("o"));
+            Check(shown.Time.Kind == DateTimeKind.Local && shown.Time == expected && stored.Time == expected,
+                "重启后发出的附件时间与本机历史不一致");
+            var stamp = typeof(BubbleHistory).GetMethod("StampTime",
+                System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic);
+            Check((string)stamp.Invoke(null, new object[] { shown }) == "12:28", "附件气泡未显示本机时间");
+            f.Store.Append(shown);
+            Check(new LocalStore(directory).History(f.Target.Id, 1).Single().Time.ToUniversalTime() == expected.ToUniversalTime(),
+                "再次写回改变了原始时间");
+
+            DateTime early = expected.Date.AddMinutes(28);
+            f.Store.Append(new ChatRecord { PeerId = "clock", Packet = 1, Text = "跨日", Time = early });
+            f.Store.Append(new ChatRecord { PeerId = "clock", Packet = 2, Text = "缺失时间" });
+            var rows = f.Store.History("clock", 2);
+            Console.WriteLine("凌晨历史 " + rows[0].Time.ToString("o") + "，缺失时间 " + rows[1].Time.ToString("o"));
+            Check(rows[0].Time == early && (string)stamp.Invoke(null, new object[] { rows[0] }) == "00:28",
+                "凌晨消息恢复后跨日或时刻错误");
+            Check(rows[1].Time == default(DateTime) && (string)stamp.Invoke(null, new object[] { rows[1] }) == "",
+                "历史中缺失的时间被转换成了可见时刻");
+        }
+    }
+
     private static void UnifiedStoreHydration(string root)
     {
         string dir = Path.Combine(root, "hydrate-" + Guid.NewGuid().ToString("N").Substring(0, 8));
