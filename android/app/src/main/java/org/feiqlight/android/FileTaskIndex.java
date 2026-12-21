@@ -123,6 +123,19 @@ final class FileTaskIndex {
         return read(peer, automatic, null, after, limit, "", Collections.emptyList());
     }
 
+    List<ChatStore.FileTask> selected(Set<String> chosen) {
+        List<String> keys = new ArrayList<>(chosen);
+        List<ChatStore.FileTask> selected = new ArrayList<>();
+        // 沿用历史查询的分批参数预算，选择跨越多少页都只加载实际勾选的附件。
+        for (int offset = 0; offset < keys.size(); offset += 400) {
+            List<String> chunk = keys.subList(offset, Math.min(offset + 400, keys.size()));
+            String slots = String.join(",", Collections.nCopies(chunk.size(), "?"));
+            String sql = "SELECT message_id,file_id,task,seq FROM attachment_tasks WHERE task IN (" + slots + ")";
+            selected.addAll(readRows(sql, chunk, null));
+        }
+        return selected;
+    }
+
     private List<ChatStore.FileTask> read(String peer, Boolean retry, TaskPageQuery.Key after,
             RetryCursor retryAfter, int limit, String word, List<String> matchingPeers) {
         List<String> args = new ArrayList<>();
@@ -156,6 +169,10 @@ final class FileTaskIndex {
         }
         sql += retry == null ? " ORDER BY time DESC,packet DESC,peer,message_id DESC,seq" : " ORDER BY time,message_id,seq";
         if (limit >= 0) { sql += " LIMIT ?"; args.add(Integer.toString(limit)); }
+        return readRows(sql, args, retry);
+    }
+
+    private List<ChatStore.FileTask> readRows(String sql, List<String> args, Boolean retry) {
         SQLiteDatabase db = store.getReadableDatabase();
         List<ChatStore.FileTask> result = new ArrayList<>();
         // 同一读快照内按消息分组水合。大量同批附件共用一次正文解码。

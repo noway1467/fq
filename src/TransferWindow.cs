@@ -106,7 +106,7 @@ namespace FeiqLight
             search = new SearchBox { Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 8), Placeholder = "搜索文件或设备" };
             query = search.Input; query.AccessibleName = "搜索传输任务";
             query.TextChanged += delegate {
-                batchGeneration++;
+                ChangeScope();
                 RefreshRows();
             };
             body.Controls.Add(search, 0, 1);
@@ -114,7 +114,7 @@ namespace FeiqLight
             for (int i = 0; i < labels.Length; i++) {
                 int selected = i;
                 filters[i] = (RoundedButton)Theme.Button(labels[i], delegate {
-                    if (filter != selected) batchGeneration++;
+                    if (filter != selected) ChangeScope();
                     filter = selected;
                     UpdateTabs();
                     RefreshRows();
@@ -124,12 +124,7 @@ namespace FeiqLight
             body.Controls.Add(tabs, 0, 2); summary.Dock = DockStyle.Fill; summary.AutoEllipsis = true; body.Controls.Add(summary, 0, 3);
             list.Dock = DockStyle.Fill; list.BorderStyle = BorderStyle.None; list.DrawMode = DrawMode.OwnerDrawFixed; list.ItemHeight = 96;
             list.IntegralHeight = false; list.AccessibleName = "传输任务列表"; list.DrawItem += DrawItem; list.SelectedIndexChanged += delegate { localFileSignature = null; UpdateActions(); };
-            list.DoubleClick += delegate { RunAction(); }; list.KeyDown += (sender, e) => { if(e.KeyCode==Keys.Enter){e.Handled=true;RunAction();} };
-            list.MouseDown += (sender,e) => {
-                if(e.Button!=MouseButtons.Right)return;
-                int index=list.IndexFromPoint(e.Location);if(index<0)return;
-                list.SelectedIndex=index;contextPoint=e.Location;ShowActions();
-            };
+            AttachSelectionEvents();
             var listFrame=new Panel { Dock=DockStyle.Fill,Margin=Padding.Empty };list.AttachTo(listFrame);empty.Dock=DockStyle.Fill;empty.TextAlign=ContentAlignment.MiddleCenter;listFrame.Controls.Add(empty);empty.BringToFront();body.Controls.Add(listFrame, 0, 4);
             var footer = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Padding = new Padding(0, 10, 0, 0), Margin = Padding.Empty };
             footer.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -137,7 +132,11 @@ namespace FeiqLight
             detail.Dock = DockStyle.Fill; detail.AutoEllipsis = true; footer.Controls.Add(detail, 0, 0);
             action = Theme.Button("继续接收", delegate { RunAction(); }, true); action.Dock = DockStyle.Fill; action.Margin = new Padding(8, 0, 4, 0); footer.Controls.Add(action, 1, 0);
             secondary = Theme.Button("打开文件", delegate { RunSecondary(); }, false); secondary.Dock = DockStyle.Fill; secondary.Margin = new Padding(4, 0, 4, 0); DialogLayout.StyleSecondary(secondary); footer.Controls.Add(secondary, 2, 0);
-            more = Theme.IconButton("more", "任务操作", delegate { contextPoint=null;ShowActions(); }, false); more.Dock = DockStyle.Fill; more.Margin = Padding.Empty; footer.Controls.Add(more, 3, 0); body.Controls.Add(footer, 0, 5);
+            more = Theme.IconButton("more", "任务操作", delegate { contextPoint=null;ShowActions(); }, false);
+            more.Dock = DockStyle.Fill;
+            more.Margin = Padding.Empty;
+            footer.Controls.Add(more, 3, 0);
+            body.Controls.Add(CreateFooter(footer), 0, 5);
             Shown += async delegate
             {
                 try
@@ -176,18 +175,24 @@ namespace FeiqLight
             storageTimer.Start(); UpdateTabs(); ApplyColors();
         }
         internal void NotifyRecordsChanged() { if (!IsDisposed && !Disposing && Visible && WindowState != FormWindowState.Minimized) timer.Start(); }
-        private void OnLocalFilesChanged(string[] paths) { if (!IsDisposed && !Disposing) RefreshLocalFiles(); }
+        private void OnLocalFilesChanged(string[] paths)
+        {
+            if (IsDisposed || Disposing) return;
+            ResetThumbnails();
+            RefreshLocalFiles();
+        }
         internal void RefreshLocalFiles() { localFileSignature = null; RefreshRows(); }
         internal void SelectSource(string id)
         {
             selectedSourceId = id ?? "";
-            batchGeneration++;
+            ChangeScope();
             RefreshRows();
             sources.EnsureSelectedVisible();
         }
         protected override bool ProcessCmdKey(ref Message message, Keys keyData)
         {
             if (keyData == (Keys.Control | Keys.F)) { query.Focus(); return true; }
+            if (keyData == Keys.Escape && marked.Count > 0) { EndSelection(); return true; }
             if (keyData == Keys.Escape && query.TextLength > 0) { query.Clear(); return true; }
             return base.ProcessCmdKey(ref message, keyData);
         }
@@ -204,6 +209,8 @@ namespace FeiqLight
             list.BackColor = empty.BackColor = Theme.Surface;
             list.ForeColor = Theme.Ink;
             summary.ForeColor = detail.ForeColor = empty.ForeColor = Theme.Muted;
+            selectedCount.ForeColor = Theme.Ink;
+            deleteSelected.ForeColor = Theme.DangerInk;
             using (Graphics g = list.CreateGraphics()) list.ItemHeight = (int)(92 * g.DpiX / 96F);
             LayoutSections();
             list.Invalidate();
@@ -300,6 +307,8 @@ namespace FeiqLight
             }
             string next=String.Join("|",rows.Select(i=>i.Key));
             if(signature!=next) {
+                CancelPress();
+                if (marked.Count > 0) marked.IntersectWith(rows.Select(row => row.Key));
                 signature=next;int top=list.TopIndex;list.BeginUpdate();list.Items.Clear();list.Items.AddRange(rows);
                 if(previous!=null)list.SelectedIndex=Array.FindIndex(rows,i=>i.Key==previous.Key);
                 if(list.Items.Count>0)list.TopIndex=Math.Max(0,Math.Min(top,list.Items.Count-1));list.EndUpdate();
@@ -307,9 +316,9 @@ namespace FeiqLight
             else for (int i = 0; i < rows.Length; i++)
             {
                 Item item = (Item)list.Items[i];
-                if (item.Fingerprint == rows[i].Fingerprint) continue;
                 item.Record = rows[i].Record;
                 item.File = rows[i].File;
+                if (item.Fingerprint == rows[i].Fingerprint) continue;
                 item.LocalMissing = rows[i].LocalMissing;
                 item.Peer = rows[i].Peer;
                 item.Meta = rows[i].Meta;
@@ -349,7 +358,7 @@ namespace FeiqLight
         {
             int x = bounds.Left + (int)(12 * scale);
             int y = bounds.Top + (int)(8 * scale);
-            int icon = (int)(42 * scale);
+            int icon = (int)(56 * scale);
             int left = x + icon + (int)(14 * scale);
             int fullWidth = Math.Max(0, bounds.Right - left - (int)(20 * scale));
             int rawMetaWidth = Math.Max(Math.Max(0, sizeWidth), hasTime ? Math.Max(0, timeWidth) : 0);
@@ -381,7 +390,7 @@ namespace FeiqLight
             Item item = (Item)list.Items[e.Index];
             Graphics g = e.Graphics;
             float s = g.DpiX / 96F;
-            bool selected = (e.State & DrawItemState.Selected) != 0;
+            bool selected = marked.Count > 0 ? marked.Contains(item.Key) : (e.State & DrawItemState.Selected) != 0;
             // 必须先在默认无抗锯齿模式下填满整行背景，否则 GDI+ 抗锯齿会将边缘 1px 与未擦除的黑色底色混合成灰黑边框。
             g.SmoothingMode = SmoothingMode.Default;
             using (var clear = new SolidBrush(Theme.Surface)) g.FillRectangle(clear, e.Bounds);
@@ -396,16 +405,7 @@ namespace FeiqLight
                 using (var path = Theme.RoundedF(card, 10F * s))
                 using (var brush = new SolidBrush(Theme.Sky)) g.FillPath(brush, path);
             }
-            int x = e.Bounds.Left + (int)(12 * s);
-            int icon = (int)(42 * s);
-            bool dimmed = item.Ended && !item.Complete;
-            Theme.DrawFileBadge(
-                g,
-                new Rectangle(x, e.Bounds.Top + (e.Bounds.Height - icon) / 2 - (item.Ended ? 0 : (int)(3 * s)), icon, icon),
-                item.File.Name,
-                dimmed,
-                item.Active,
-                item.DisplayPercent);
+            DrawTaskIcon(g, e.Bounds, item, s, selected);
             string sizeText = item.SizeText ?? Theme.SizeText(item.File.Size);
             string timeText = item.TimeText ?? "";
             bool hasTime = timeText.Length > 0;
@@ -498,6 +498,7 @@ namespace FeiqLight
             updatingActions = true;
             try
             {
+            if (UpdateSelectionBar()) return;
             Item item = list.SelectedItem as Item;
             bool actionVisible = item != null, moreVisible = item != null;
             if (action.Visible != actionVisible) action.Visible = actionVisible;
@@ -606,6 +607,7 @@ namespace FeiqLight
         }
         private void ShowActions()
         {
+            if (marked.Count > 0 || batchOperationPending) return;
             foreach(ToolStripItem entry in menu.Items.Cast<ToolStripItem>().ToArray())entry.Dispose();menu.Items.Clear();Item item=list.SelectedItem as Item;if(item==null)return;
             bool local=!String.IsNullOrEmpty(item.File.LocalPath)&&File.Exists(item.File.LocalPath);
             if (!FileTransferState.ActiveStage(item.RawState) || local) main.ReportMissingLocalFile(item.Record, item.File.LocalPath);
@@ -625,12 +627,10 @@ namespace FeiqLight
                 menu.Items.Add("拒绝此文件",null,async delegate {await RunTaskOperation(item,true);}).ForeColor=Theme.Danger;
             }
             else if(!item.Record.Outgoing&&item.State=="本机文件已删除"&&item.Record.PeerId!="browser-guests")menu.Items.Add("重新接收",null,delegate {RunTransferAction(item,false);});
-            Item[] incoming = list.Items.Cast<Item>().Where(i => !i.Record.Outgoing && !i.Ended).ToArray();
-            Item[] resumable = incoming.Where(i => !i.Queued && !main.ReceivingTask(i.Record, i.File.Id)).ToArray();
-            Item[] pausable = incoming.Where(i => i.Queued || main.ReceivingTask(i.Record, i.File.Id)).ToArray();
-            if (resumable.Length > 0)
+            menu.Items.Add("多选", null, delegate { ToggleTask(item); });
+            if (list.Items.Cast<Item>().Any(i => CanChangeReceive(i, false)))
                 menu.Items.Add("继续当前列表中的接收", null, delegate { ResumeCurrentScope(); });
-            if (pausable.Length > 0)
+            if (list.Items.Cast<Item>().Any(i => CanChangeReceive(i, true)))
                 menu.Items.Add("暂停当前列表中的接收", null, delegate { PauseCurrentScope(); });
             if (HasRetryableFailedInScope())
                 menu.Items.Add("只重试当前列表中的失败项", null, delegate { RetryFailedCurrentScope(); });
@@ -690,6 +690,8 @@ namespace FeiqLight
         {
             if (disposing && !IsDisposed)
             {
+                longPress.Dispose();
+                ResetThumbnails();
                 windowSaveTimer.Stop(); if (placementPending && !main.IsDisposed && !main.Disposing) SaveWindowPlacement(); windowSaveTimer.Dispose();
                 main.LocalFilesChanged -= OnLocalFilesChanged; Theme.Changed -= ApplyColors; timer.Dispose(); storageTimer.Dispose(); tips.Dispose(); menu.Dispose();
             }

@@ -77,24 +77,27 @@ final class TransferBatchActions {
         ui.currentScopeTasks(rows -> {
             try {
                 if (a.service != source) return;
-                List<ChatStore.FileTask> pausable = new ArrayList<>();
-                for (ChatStore.FileTask item : rows) {
-                    if (item.guestFile != null || item.message.outgoing) continue;
-                    String state = ui.taskState(item);
-                    if (TransferTasksUi.taskEnded(state) || TransferTasksUi.taskComplete(state)) continue;
-                    ChatService.FileProgress p = ui.taskProgress(item);
-                    boolean activeOrQueued = "排队中".equals(state)
-                            || (p != null && p.task != null)
-                            || source.activeReceives.containsKey(
-                                    ChatService.fileKey(item.peer, item.message.number, item.file.id, false));
-                    if (activeOrQueued) pausable.add(item);
-                }
-                if (!pausable.isEmpty()) source.pauseReceives(pausable);
+                pauseReceives(rows);
             } finally {
                 busy = false;
                 if (a.taskAdapter != null) a.taskAdapter.requestImmediateRefresh();
             }
         }, () -> busy = false);
+    }
+
+    int pauseReceives(List<ChatStore.FileTask> rows) {
+        ChatService source = a.service;
+        List<ChatStore.FileTask> pausable = new ArrayList<>();
+        for (ChatStore.FileTask item : rows) {
+            if (item.guestFile != null || item.message.outgoing) continue;
+            String state = ui.taskState(item);
+            if (TransferTasksUi.taskEnded(state)) continue;
+            ChatService.FileProgress progress = ui.taskProgress(item);
+            if ("排队中".equals(state) || progress != null && progress.task != null
+                    || source.activeReceives.containsKey(TaskPageQuery.taskKey(item))) pausable.add(item);
+        }
+        if (!pausable.isEmpty()) source.pauseReceives(pausable);
+        return pausable.size();
     }
 
     void retryFailedCurrentScope() {
@@ -181,13 +184,14 @@ final class TransferBatchActions {
             }
             busy = false;
             long generation = adapter.selectionGeneration;
+            long selection = adapter.selected.generation();
             String detail = "将取消当前筛选范围内 " + total + " 项未完成任务"
                     + "（接收 " + incomingTargets.size() + " 项、已发邀请 " + outgoingTargets.size()
                     + " 项）。\n"
                     + "已保存、已拒绝及其他会话的任务不受影响，本机原文件保留。";
             a.fileActionsUi.confirm("取消当前范围未完成任务？", detail, "取消任务", () -> {
                 if (busy || a.service != source || a.taskAdapter != adapter || !adapter.dialog.isShowing()
-                        || adapter.selectionGeneration != generation) return;
+                        || adapter.selectionGeneration != generation || adapter.selected.generation() != selection) return;
                 busy = true;
                 execute.run();
             });

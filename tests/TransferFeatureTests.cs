@@ -178,10 +178,11 @@ namespace FeiqLight.Tests
                 SettingsCleanupRegressions(args[2]=="ui-corrections");
                 Console.WriteLine("TOTAL "+passed+" passed, "+failed+" failed");return failed==0?0:1;
             }
-            if(args.Length>2&&(args[2]=="sources"||args[2]=="source-layout"||args[2]=="source-location"||args[2]=="scrollbar"))
+            if (args.Length > 2 && new[] { "sources", "source-layout", "source-location", "scrollbar", "selection" }.Contains(args[2]))
             {
                 Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);WindowsFormsSynchronizationContext.AutoInstall=false;SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
-                if(args[2]=="scrollbar")ScrollbarRegressions();
+                if (args[2] == "selection") SelectionRegressions();
+                else if(args[2]=="scrollbar")ScrollbarRegressions();
                 else if(args[2]=="source-layout")Run("来源横排渲染：明暗主题、860与620最小尺寸、头像、搜索展开与溢出滚动",TransferSourceLayoutRegression);
                 else if(args[2]=="source-location")Run("文件会话定位：旧历史异步读取、收发身份、已删除提示和旧回调隔离",TransferMessageLocationRegression);
                 else TransferSourceRegressions();
@@ -334,6 +335,7 @@ namespace FeiqLight.Tests
             Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);WindowsFormsSynchronizationContext.AutoInstall=false;SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
             GuestTextUiRegression();
             ScrollbarRegressions();
+            SelectionRegressions();
             TransferSourceRegressions();
             LocalFileRegressions();
             Run("多选删除：入站文件统计、出站保护、断点保留、确认取消及重启状态",BatchDeleteRegression);

@@ -304,13 +304,23 @@ namespace FeiqLight
                 };
                 if (onContentHeight != null)
                 {
-                    bool adjusting = false;
+                    bool pending = false;
+                    int height = 0;
                     details.ContentsResized += delegate(object sender, ContentsResizedEventArgs e)
                     {
-                        if (adjusting || e.NewRectangle.Height <= 0) return;
-                        adjusting = true;
-                        try { onContentHeight(e.NewRectangle.Height + wrap.Padding.Vertical); }
-                        finally { adjusting = false; }
+                        if (e.NewRectangle.Height <= 0 || !wrap.IsHandleCreated || details.RecreatingHandle) return;
+                        height = e.NewRectangle.Height + wrap.Padding.Vertical;
+                        if (pending) return;
+                        // 消息可能来自 RichEdit 创建过程。切换滚动条会重建句柄，等原生控件创建结束后再合并处理。
+                        pending = true;
+                        wrap.BeginInvoke((MethodInvoker)delegate
+                        {
+                            try
+                            {
+                                if (!wrap.IsDisposed && !details.IsDisposed) onContentHeight(height);
+                            }
+                            finally { pending = false; }
+                        });
                     };
                 }
                 wrap.Controls.Add(details);

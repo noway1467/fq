@@ -30,6 +30,7 @@ namespace FeiqLight.Tests
                 failed++;
                 Console.WriteLine("FAIL UI CALLBACK " + error.Exception);
             };
+            Run("WebP 有损、透明、动画首帧和损坏文件", WebpImages);
             Run("高 DPI 气泡缓存重建和实际缩略图像素", BubbleDpi);
             Run("媒体网格尺寸变更与离屏释放", GridResize);
             Run("聊天预览容量用完后仍可加载新图片", CacheCapacity);
@@ -67,6 +68,35 @@ namespace FeiqLight.Tests
                 Thread.Sleep(10);
             }
             Check(ready(), "等待实际界面回调超时");
+        }
+
+        private static void WebpImages()
+        {
+            // 独立编码的 VP8、含透明度的 VP8L、首帧绿色而末帧红色的动画。
+            string file = Path.Combine(directory, "中文 English 图片.WEBP");
+            File.WriteAllBytes(file, Convert.FromBase64String(
+                "UklGRnYAAABXRUJQVlA4IGoAAABwCACdASp4ALQAPpFIoUylpCMiIGgAsBIJaW7hdflwAADuh1VJsmIdVSbJiHVUmyYh1VJs" +
+                "mIdVSbJiHVUmyYh1VJsmIdVSbJiHVTYAAP7/J4f//9QZ/4mz/ibPnt//oUbKJfMAAAAAAAAA"));
+            using (Bitmap picture = MediaPreview.Thumbnail(file, 64, 60))
+            {
+                Check(picture != null && picture.Size == new Size(40, 60), "有损图未按比例缩放");
+                Color color = picture.GetPixel(20, 30);
+                Check(color.B > 190 && color.R < 40 && color.A == 255, "有损图蓝色通道异常");
+            }
+            File.WriteAllBytes(file, Convert.FromBase64String("UklGRh4AAABXRUJQVlA4TBEAAAAvH8ADEAdQm64Xon+BiOh/AAA="));
+            using (Bitmap picture = MediaPreview.Thumbnail(file))
+            {
+                Check(picture != null && picture.Size == new Size(32, 16), "无损图解码失败");
+                Color color = picture.GetPixel(8, 8);
+                Check(color.A >= 126 && color.A <= 129 && color.R == 235 && color.B == 16, "透明度或颜色异常");
+            }
+            File.WriteAllBytes(file, Convert.FromBase64String(
+                "UklGRoQAAABXRUJQVlA4WAoAAAACAAAAHwAAFwAAQU5JTQYAAAD/////AABBTk1GKAAAAAAAAAAAAB8AABcAACgAAAJWUDhM" +
+                "DwAAAC8fwAUAB1D/iP4HIqL/AQBBTk1GKAAAAAAAAAAAAB8AABcAACgAAABWUDhMDwAAAC8fwAUABxDtj/4HIqL/AQA="));
+            using (Bitmap picture = MediaPreview.Thumbnail(file))
+                Check(picture != null && picture.GetPixel(16, 12).G > 245, "动画首帧错误");
+            File.WriteAllBytes(file, File.ReadAllBytes(file).Take(33).ToArray());
+            using (Bitmap picture = MediaPreview.Thumbnail(file)) Check(picture == null, "截断的图片未回退");
         }
 
         private static string Picture()

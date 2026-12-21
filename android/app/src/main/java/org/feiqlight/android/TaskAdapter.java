@@ -20,6 +20,8 @@ final class TaskAdapter extends BaseAdapter {
     final TextView count;
     final EditText input;
     final ListView rows;
+    final TaskThumbnails thumbnails;
+    final TaskSelection selected;
     int filter;
     int page;
     private int targetPage;
@@ -57,6 +59,8 @@ final class TaskAdapter extends BaseAdapter {
         this.count=count;
         this.input=input;
         this.dialog=dialog;
+        thumbnails = new TaskThumbnails(host, this);
+        selected = new TaskSelection(host, this);
         selectedSource=sourceKey;
         deferredRefresh=()->{
             refreshScheduled=false;
@@ -86,6 +90,7 @@ final class TaskAdapter extends BaseAdapter {
         sourceItems.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol)showSelectedSource();});
     }
     void requestSearch() {
+        selected.exit();
         selectionGeneration++;
         if (searchRefresh == null) searchRefresh = this::resetPage;
         else clockHandler.removeCallbacks(searchRefresh);
@@ -115,6 +120,7 @@ final class TaskAdapter extends BaseAdapter {
     }
 
     private void resetPage(boolean reload) {
+        selected.exit();
         if (searchRefresh != null) {
             clockHandler.removeCallbacks(searchRefresh);
             searchRefresh = null;
@@ -152,6 +158,7 @@ final class TaskAdapter extends BaseAdapter {
         updatePaging();
         if (moved) showFromTop();
         else if (!scrolling) refresh();
+        thumbnails.schedule();
         scheduleStorageRefresh();
     }
     void retreatTo(int number) {
@@ -215,6 +222,8 @@ final class TaskAdapter extends BaseAdapter {
     }
 
     void stop() {
+        selected.exit();
+        thumbnails.stop();
         selectionGeneration++;
         scrolling = false;
         // 保留 searchRefresh 标记以便回到前台时落实尚未执行的搜索并复位分页。
@@ -326,6 +335,9 @@ final class TaskAdapter extends BaseAdapter {
             String name=item.guestFile!=null?"浏览器访客":contact==null?"已移除的设备":contact.displayName();
             if (!selection.matchesText(item, name) || !selection.matchesState(state)) continue;
             next.add(item);
+            if (MediaPreview.supported(item.file.name)) {
+                content.append(TaskThumbnails.origin(host, item)).append('\0');
+            }
             if(MainActivity.taskComplete(state))completed++;
             ChatService.FileProgress p=host.taskProgress(item);
             int percent=MainActivity.taskComplete(state)?100:state.equals("本机文件已删除")?0:p==null?0:p.percent;
@@ -347,6 +359,7 @@ final class TaskAdapter extends BaseAdapter {
                 + (batch.isEmpty() ? "" : "\n" + batch);
         boolean rowsChanged=!signature.equals(contentSignature),summaryChanged=!summary.equals(summaryText);
         items=next;
+        if (rowsChanged) selected.reconcile();
         String emptyText=!query.isEmpty()?"没有匹配的文件或设备":!selectedSource.isEmpty()||
                 filter!=0?"当前筛选下没有传输任务":"暂无传输任务\n收到或发送的文件会显示在这里";
         if(empty!=null&&!emptyText.contentEquals(empty.getText()))empty.setText(emptyText);
@@ -366,8 +379,7 @@ final class TaskAdapter extends BaseAdapter {
             LinearLayout mainRow=host.row();mainRow.setTag("task-main");
             mainRow.setGravity(Gravity.CENTER_VERTICAL);
             box.addView(mainRow,new LinearLayout.LayoutParams(-1,-2));
-            ImageView icon=new ImageView(host);icon.setTag("task-icon");
-            icon.setImageDrawable(new FileBadge.TileDrawable(host.dp(38)));
+            ImageView icon = thumbnails.createIcon();
             mainRow.addView(icon,new LinearLayout.LayoutParams(host.dp(38),host.dp(38)));
             LinearLayout info=host.column();info.setTag("task-info");
             LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(0,-2,1);ip.leftMargin=host.dp(10);
@@ -394,6 +406,7 @@ final class TaskAdapter extends BaseAdapter {
             actions.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
             LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(-2,-2);ap.leftMargin=host.dp(8);
             mainRow.addView(actions,ap);
+            selected.addCheck(mainRow);
             ProgressBar bar=new ProgressBar(host,null,android.R.attr.progressBarStyleHorizontal);
             bar.setTag("task-progress");
             bar.setMax(100);
@@ -410,10 +423,9 @@ final class TaskAdapter extends BaseAdapter {
         String time=time(item,clock.getAsLong());
         TextView nameView=box.findViewWithTag("task-name");
         nameView.setText(item.file.name);
-        ImageView icon=box.findViewWithTag("task-icon");
-        boolean dimmed=MainActivity.taskEnded(state)&&!MainActivity.taskComplete(state);
+        TaskThumbnails.Icon icon = box.findViewWithTag("task-icon");
         int percent=MainActivity.taskComplete(state)?100:state.equals("本机文件已删除")||p==null?0:p.percent;
-        ((FileBadge.TileDrawable)icon.getDrawable()).bind(item.file.name,host.isDarkTheme(),dimmed,host.PALE,host.MUTED,MainActivity.taskActive(state)?Math.max(0,percent):-1);
+        icon.bind(item, state, percent);
         ((TextView)box.findViewWithTag("task-meta")).setText((item.message.outgoing?"发送给 ":"来自 ")
                 +(item.guestFile!=null?"浏览器访客":contact==null?"已移除的设备":contact.displayName())
                 +" · "+MainActivity.size(item.file.size)+(time.isEmpty()?"":" · "+time));
@@ -430,8 +442,8 @@ final class TaskAdapter extends BaseAdapter {
         boolean showProgress = !MainActivity.taskEnded(state) && (percent > 0 || MainActivity.taskActive(state));
         bar.setVisibility(showProgress ? View.VISIBLE : View.GONE);
         LinearLayout actions=box.findViewWithTag("task-actions");ChatService source=host.service;
-        List<String> labels=host.taskQuickActions(item,state,p,contact);
-        String key=ChatService.fileKey(item.peer,item.message.number,item.file.id,item.message.outgoing);
+        List<String> labels = selected.active() ? Collections.emptyList() : host.taskQuickActions(item, state, p, contact);
+        String key = TaskPageQuery.taskKey(item);
         // 两个按钮上下右对齐，窄屏和大字号时也为文件信息保留宽度；闲置按钮留在复用池。
         for(int index=labels.size();index<actions.getChildCount();index++)actions.getChildAt(index).setVisibility(View.GONE);
         for(int index=0;index<labels.size();index++) {
@@ -446,7 +458,7 @@ final class TaskAdapter extends BaseAdapter {
             button.setTextColor(host.taskButtonInk(danger));
             button.setBackground(host.taskButtonBackground(danger));
             button.setOnClickListener(v->{
-                if(host.service!=source)return;
+                if (host.service != source || selected.active()) return;
                 int request=++openRequest;
                 switch(action) {
                     case "暂停":case "暂停排队":source.pauseFile(item.peer,item.message.number,item.file.id);break;
@@ -459,7 +471,7 @@ final class TaskAdapter extends BaseAdapter {
             });
         }
         actions.setVisibility(labels.isEmpty()?View.GONE:View.VISIBLE);
-        box.setContentDescription(item.file.name+"，"+label);
+        selected.bind(box, key, item.file.name + "，" + label);
         return box;
     }
     private void openFileAsync(ChatStore.FileTask item,ChatService source,Button button,String key,int request) {
@@ -472,7 +484,8 @@ final class TaskAdapter extends BaseAdapter {
             return uri;
         }).whenComplete((uri,error)->host.runOnUiThread(()->{
             if(openRequest!=request||host.service!=source||host.taskAdapter!=this||!host.resumed||!dialog.isShowing()||host.isDestroyed())return;
-            if(!button.isShown()||!key.equals(button.getTag())||!"打开".contentEquals(button.getText()))return;
+            if (selected.active() || !button.isShown() || !key.equals(button.getTag())
+                    || !"打开".contentEquals(button.getText())) return;
             if(error!=null){
                 Throwable cause=error.getCause()==null?error:error.getCause();
                 host.error(cause instanceof SecurityException?ReceivedStorage.UNAVAILABLE:"无法检查已接收文件："+cause.getMessage());

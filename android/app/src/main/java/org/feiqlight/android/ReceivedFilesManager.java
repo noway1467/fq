@@ -47,6 +47,7 @@ final class ReceivedFilesManager {
                         continue;
                     }
                     File local = new File(new File(service.getFilesDir(), "received"), entry.getKey());
+                    if (!query.chosen.isEmpty() && !query.chosen.contains(TaskPageQuery.guestKey(local))) continue;
                     long size = local.length();
                     long time = local.lastModified();
                     String relative = null;
@@ -446,7 +447,7 @@ final class ReceivedFilesManager {
         }, "文件任务已完成", "已取消，可重新操作");
     }
 
-    private boolean reserveDeletion(File local) {
+    boolean reserveDeletion(File local) {
         ChatService.ReceiveRequest pending = service.waiting.get(local.getName());
         if (pending != null && pending.admission != ReceiveScheduler.Admission.AUTOMATIC) return false;
         ChatService.FileProgress progress = pending == null

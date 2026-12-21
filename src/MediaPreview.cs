@@ -15,13 +15,18 @@ namespace FeiqLight
         private interface ImageFactory { [PreserveSig] int GetImage(NativeSize size, int flags, out IntPtr bitmap); }
         [DllImport("shell32.dll", CharSet=CharSet.Unicode, PreserveSig=true)] private static extern int SHCreateItemFromParsingName(string path,IntPtr context,ref Guid iid,[MarshalAs(UnmanagedType.Interface)] out ImageFactory factory);
         [DllImport("gdi32.dll")] private static extern bool DeleteObject(IntPtr handle);
-        // 系统缩略图提供方负责图片/视频格式，不在 UI 线程解码或加载整个大图。
+        // WebP 首帧由内嵌解码器生成，其他格式交给系统缩略图提供方。
         public static Bitmap Thumbnail(string path)
         {
             return Thumbnail(path, 480, 320);
         }
 
         public static Bitmap Thumbnail(string path, int width, int height)
+        {
+            return Thumbnail(path, width, height, false);
+        }
+
+        internal static Bitmap Thumbnail(string path, int width, int height, bool compact)
         {
             if (!File.Exists(path) || !Supported(path)) return null;
             width = Math.Max(1, Math.Min(1536, width));
@@ -30,15 +35,22 @@ namespace FeiqLight
             IntPtr handle = IntPtr.Zero;
             try
             {
+                if (String.Equals(Path.GetExtension(path), ".webp", StringComparison.OrdinalIgnoreCase))
+                {
+                    Bitmap webp = WebpPreview.Read(path, width, height);
+                    if (webp != null) return webp;
+                }
                 Guid iid = typeof(ImageFactory).GUID;
                 if (SHCreateItemFromParsingName(Path.GetFullPath(path), IntPtr.Zero, ref iid, out factory) != 0)
                     return null;
-                // BIGGERSIZEOK 保留较大缓存的细节；请求尺寸由实际显示像素决定。
-                if (factory.GetImage(new NativeSize { Width = width, Height = height }, 9, out handle) != 0
+                // 任务行只保留显示尺寸。聊天和历史沿用 BIGGERSIZEOK 的较大缓存。
+                int flags = compact ? 8 : 9;
+                if (factory.GetImage(new NativeSize { Width = width, Height = height }, flags, out handle) != 0
                     || handle == IntPtr.Zero) return null;
                 using (Bitmap source = Image.FromHbitmap(handle))
                 {
                     double scale = Math.Min(1, 1536.0 / Math.Max(source.Width, source.Height));
+                    if (compact) scale = Math.Min(scale, Math.Min((double)width / source.Width, (double)height / source.Height));
                     scale = Math.Min(scale, Math.Sqrt(1048576.0 / source.Width / source.Height));
                     if (scale >= 1) return new Bitmap(source);
                     Bitmap result = new Bitmap(
@@ -100,8 +112,10 @@ namespace FeiqLight
                 if(!File.Exists(path)||!Supported(path)) throw new IOException("媒体文件已移动、删除或格式不支持。");
                 if(Video(path)) { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Path.GetFullPath(path)) { UseShellExecute=true }); return; }
                 using(Form form=new Form { Text=Path.GetFileName(path)+" · 滚轮缩放",Width=960,Height=720,StartPosition=FormStartPosition.CenterParent })
-                using(Image original=Image.FromFile(path))
+                using (Image original = String.Equals(Path.GetExtension(path), ".webp", StringComparison.OrdinalIgnoreCase)
+                    ? (Image)Thumbnail(path, 1536, 1536) : Image.FromFile(path))
                 {
+                    if (original == null) throw new IOException("无法读取图片，请检查文件或使用系统图片查看器。");
                     if((long)original.Width*original.Height>100000000) throw new IOException("图片过大，请使用系统图片查看器。");
                     Panel area=new Panel { Dock=DockStyle.Fill,AutoScroll=true,BackColor=Color.FromArgb(32,32,32) };
                     PictureBox picture=new PictureBox { Image=original,SizeMode=PictureBoxSizeMode.Zoom }; area.Controls.Add(picture);form.Controls.Add(area);

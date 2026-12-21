@@ -33,6 +33,15 @@ final class MediaPreview {
     private final LinkedHashSet<Thumbnail> pending = new LinkedHashSet<>();
     private boolean closed;
     MediaPreview(Activity activity) { this.activity=activity; }
+    boolean submitTaskPreview(Runnable request) {
+        if (closed || worker.getQueue().remainingCapacity() <= 1) return false;
+        worker.execute(request);
+        return true;
+    }
+
+    boolean cancelTaskPreview(Runnable request) {
+        return worker.remove(request);
+    }
     static boolean supported(String name) { String mime=ReceivedStorage.mime(name); return mime.startsWith("image/")||mime.startsWith("video/"); }
     static boolean video(String name) { return ReceivedStorage.mime(name).startsWith("video/"); }
     static Bitmap image(Context context,Uri uri,int edge) throws IOException {
@@ -123,7 +132,7 @@ final class MediaPreview {
         return result;
     }
 
-    private static Bitmap videoThumbnail(MediaMetadataRetriever retriever, int width, int height) {
+    static Bitmap videoThumbnail(MediaMetadataRetriever retriever, int width, int height) {
         int[] target = previewSize(width, height);
         Bitmap bitmap;
         if (Build.VERSION.SDK_INT >= 27) {
@@ -197,7 +206,7 @@ final class MediaPreview {
     }
     /** 圆角铺满裁切的预览图。用 BitmapShader 画圆角路径，软件画布与硬件画布都有抗锯齿边缘；
      *  视频叠加播放标记与时长，传输中叠加居中进度环。 */
-    static final class Picture extends ImageView {
+    static class Picture extends ImageView {
         private final Paint image=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG),fill=new Paint(Paint.ANTI_ALIAS_FLAG),rim=new Paint(Paint.ANTI_ALIAS_FLAG),scrim=new Paint(Paint.ANTI_ALIAS_FLAG),mark=new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path shape=new Path(),glyph=new Path();
         private final Matrix matrix=new Matrix();

@@ -45,7 +45,7 @@ public final class TaskSourceTest {
         batch.clear();
         assertEquals("", batch.summary());
     }
-    private static final class Fixture implements AutoCloseable {
+    static final class Fixture implements AutoCloseable {
         final ServiceController<ChatService> serviceController;
         final ActivityController<MainActivity> activityController;
         final ChatService service;
@@ -733,8 +733,21 @@ public final class TaskSourceTest {
     }
 
     private static final class Changes extends android.database.DataSetObserver {int count;@Override public void onChanged(){count++;}}
-    private static LanNode.Peer peer(String id,String name)throws Exception {LanNode.Peer peer=new LanNode.Peer(LanNode.endpoint("127.0.0.1:31234"),id,"test",name,"");peer.conversationId="device:"+id;return peer;}
-    private static ChatStore.FileTask file(String peer,long packet,String name,long time) {LanNode.Message message=new LanNode.Message();message.number=packet;message.time=time;message.text="[文件] "+name;message.state="已收到";Protocol.Attachment file=new Protocol.Attachment(0,name,1,1);message.files.add(file);return new ChatStore.FileTask(peer,message,file);}
+    static LanNode.Peer peer(String id, String name) throws Exception {
+        LanNode.Peer peer = new LanNode.Peer(LanNode.endpoint("127.0.0.1:31234"), id, "test", name, "");
+        peer.conversationId = "device:" + id;
+        return peer;
+    }
+    static ChatStore.FileTask file(String peer, long packet, String name, long time) {
+        LanNode.Message message = new LanNode.Message();
+        message.number = packet;
+        message.time = time;
+        message.text = "[文件] " + name;
+        message.state = "已收到";
+        Protocol.Attachment file = new Protocol.Attachment(0, name, 1, 1);
+        message.files.add(file);
+        return new ChatStore.FileTask(peer, message, file);
+    }
     @SuppressWarnings("unchecked") private static Map<String,ChatService.FileProgress> progress(ChatService service)throws Exception {return (Map<String,ChatService.FileProgress>)field(service,"fileProgress");}
     @SuppressWarnings("unchecked") private static Map<String,Object> waiting(ChatService service)throws Exception {return (Map<String,Object>)field(service,"waiting");}
     private static Object request(LanNode.Peer peer,ChatStore.FileTask item)throws Exception {Class<?> type=Class.forName(ChatService.class.getName()+"$ReceiveRequest");Constructor<?> constructor=type.getDeclaredConstructor(LanNode.Peer.class,long.class,Protocol.Attachment.class);constructor.setAccessible(true);return constructor.newInstance(peer,item.message.number,item.file);}

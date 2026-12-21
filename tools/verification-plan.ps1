@@ -59,6 +59,17 @@ function Get-VerificationPlan([string[]]$Files) {
             Interop = $true; PlanCheck = $true },
         @{ Pattern = '^tests/AndroidInterop\.(cs|java)$'; Interop = $true },
         @{ Pattern = '^src/AssemblyInfo\.cs$'; WindowsPerformance = @('U4') },
+        @{ Pattern = ('^(src/(MediaPreview|WebpPreview|MediaBrowserGrid)[.]cs|src/third_party/webp/.*|' +
+                'tools/webp-resources[.]ps1|tests/(media-preview[.]ps1|MediaPreviewRegressionTests[.]cs))$')
+            WindowsMedia = $true; WindowsTransfer = @('selection') },
+        @{ Pattern = '^src/Dialogs[.]cs$'; WindowsTransfer = @('local-files', 'selection') },
+        @{ Pattern = '^src/TransferWindow([.](Selection|Thumbnails|Batch))?[.]cs$'
+            WindowsTransfer = @('selection', 'scrollbar') },
+        @{ Pattern = '^(src/MainForm[.]TransferActions|src/LocalStore[.]ReceivedRecovery|tests/TransferFeatureTests[.]Selection)[.]cs$'
+            WindowsTransfer = @('selection', 'local-files') },
+        @{ Pattern = ('^android/app/src/main/java/org/feiqlight/android/(TaskSelection|TaskThumbnails|TaskFileDeletion|' +
+                'TaskAdapter|TransferTasksUi|TransferBatchActions|ReceivedFilesManager|TaskPageQuery|FileTaskIndex)[.]java$')
+            AndroidTests = @("${android}TaskSelectionTest", "${android}TaskSourceTest") },
         @{ Pattern = '^src/(ChatForm(\.(Send|SendRecovery))?|MainForm\.AutoRetry|ChatRecord)\.cs$'
             WindowsSend = @('*'); WindowsRecheck = @('草稿') },
         @{ Pattern = '^src/(MainForm\.TransferActions|CommitPublish)\.cs$'
@@ -270,7 +281,7 @@ function Get-VerificationPlan([string[]]$Files) {
         AndroidTests = @(); Browser = @(); WindowsChat = @(); DeviceTests = @()
         Interop = $false; WindowsShare = $false; WindowsTools = @(); DesktopInput = $false
         GuestQueue = $false; GuestBrowser = $false; WindowsGuest = $false
-        WindowsFileSync = $false
+        WindowsFileSync = $false; WindowsMedia = $false
         PlanCheck = $false; ProtocolVectors = $false; WindowsTransfer = @(); Unmapped = @(); Documentation = @(); Reasons = @()
     }
     $listKeys = @('WindowsReview', 'WindowsRecheck', 'WindowsSend', 'WindowsConnection', 'WindowsPerformance',
@@ -294,6 +305,7 @@ function Get-VerificationPlan([string[]]$Files) {
             if ($rule.Interop) { $plan.Interop = $true }
             if ($rule.WindowsShare) { $plan.WindowsShare = $true }
             if ($rule.WindowsFileSync) { $plan.WindowsFileSync = $true }
+            if ($rule.WindowsMedia) { $plan.WindowsMedia = $true }
             if ($rule.DesktopInput) { $plan.DesktopInput = $true }
             if ($rule.PlanCheck) { $plan.PlanCheck = $true }
             if ($rule.ProtocolVectors) { $plan.ProtocolVectors = $true }

@@ -31,10 +31,12 @@ import java.io.File;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Collections;
 import java.util.Date;
 import java.util.GregorianCalendar;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 import java.util.function.BooleanSupplier;
 import org.feiqlight.android.core.LanNode;
 import org.feiqlight.android.core.Protocol;
@@ -55,7 +57,13 @@ final class TransferTasksUi {
             a.tasksDialog.dismiss();
             return;
         }
-        Dialog dialog = new Dialog(a);
+        Dialog dialog = new Dialog(a) {
+            // 系统返回手势和旧版返回键都经过 Dialog.cancel，主动关闭页面仍直接 dismiss。
+            @Override public void cancel() {
+                if (a.tasksDialog == this && a.taskAdapter != null && a.taskAdapter.selected.exit()) return;
+                super.cancel();
+            }
+        };
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         a.tasksDialog = dialog;
         LinearLayout page = a.column();
@@ -98,6 +106,7 @@ final class TransferTasksUi {
         count.setPadding(0, a.dp(9), 0, a.dp(7));
         TaskAdapter tasks = new TaskAdapter(a, count, input, dialog, sourceKey);
         a.taskAdapter = tasks;
+        tasks.selected.install(header, back, caption, queueMenu);
         controls.addView(tasks.sourceBar, 0);
 
         LinearLayout filters = buildFilterBar(tasks);
@@ -134,16 +143,18 @@ final class TransferTasksUi {
         page.addView(area, new LinearLayout.LayoutParams(-1, 0, 1));
 
         rows.setOnScrollListener(new AbsListView.OnScrollListener() {
-            public void onScroll(AbsListView view, int first, int visible, int total) { }
+            public void onScroll(AbsListView view, int first, int visible, int total) {
+                tasks.thumbnails.schedule();
+            }
 
             public void onScrollStateChanged(AbsListView view, int state) {
                 boolean moving = state != SCROLL_STATE_IDLE;
                 if (tasks.scrolling == moving) return;
                 tasks.scrolling = moving;
                 if (!moving) tasks.refresh();
+                tasks.thumbnails.schedule();
             }
         });
-        rows.setOnItemClickListener((parent, view, position, id) -> taskActions(tasks.items.get(position)));
         input.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int n, int after) { }
             public void onTextChanged(CharSequence s, int start, int before, int n) { tasks.requestSearch(); }
@@ -513,46 +524,62 @@ final class TransferTasksUi {
     }
 
     void continueCurrentReceives() {
-        ChatService source = a.service;
-        if (source == null || a.taskAdapter == null) return;
-        currentReceives(rows -> {
-            ResumeProgress batch = source.transfers.resumed;
-            batch.clear();
-            for (ChatStore.FileTask item : rows) {
-                ChatStore.Conversation contact = a.conversation(item.peer);
-                String state = taskState(item);
-                if (item.guestFile != null || item.message.outgoing || taskEnded(state) || taskActive(state)) continue;
-                String key = ChatService.fileKey(item.peer, item.message.number, item.file.id, false);
-                if (contact != null) source.receive(contact.peer, item.message.number, item.file);
-                File target = source.receivedFile(item.peer, item.message.number, item.file);
-                batch.add(key, source.activeReceives.containsKey(key) || source.waiting.containsKey(target.getName()));
-            }
-            a.taskAdapter.requestRefresh();
-        });
+        currentScopeTasks(this::continueReceives, null);
     }
 
-    private void currentReceives(java.util.function.Consumer<List<ChatStore.FileTask>> action) {
-        currentScopeTasks(action, null);
+    int continueReceives(List<ChatStore.FileTask> rows) {
+        ChatService source = a.service;
+        ResumeProgress batch = null;
+        int count = 0;
+        for (ChatStore.FileTask item : rows) {
+            if (item.guestFile != null || item.message.outgoing) continue;
+            String state = taskState(item);
+            if (taskEnded(state) || taskActive(state)) continue;
+            if (batch == null) {
+                batch = source.transfers.resumed;
+                batch.clear();
+            }
+            ChatStore.Conversation contact = a.conversation(item.peer);
+            String key = ChatService.fileKey(item.peer, item.message.number, item.file.id, false);
+            if (contact != null) {
+                source.receive(contact.peer, item.message.number, item.file);
+                count++;
+            }
+            File target = source.receivedFile(item.peer, item.message.number, item.file);
+            batch.add(key, source.activeReceives.containsKey(key) || source.waiting.containsKey(target.getName()));
+        }
+        a.taskAdapter.requestRefresh();
+        return count;
     }
 
     void currentScopeTasks(
             java.util.function.Consumer<List<ChatStore.FileTask>> action,
             Runnable onAbort) {
+        currentScopeTasks(Collections.emptySet(), action, onAbort);
+    }
+
+    void currentScopeTasks(Set<String> chosen,
+            java.util.function.Consumer<List<ChatStore.FileTask>> action, Runnable onAbort) {
         TaskAdapter expected = a.taskAdapter;
         ChatService source = a.service;
-        if (expected == null || source == null) {
+        if (expected == null || source == null || chosen.isEmpty() && expected.selected.active()) {
             if (onAbort != null) onAbort.run();
             return;
         }
         expected.refreshForBatch();
-        TaskPageQuery query = expected.selection();
+        TaskPageQuery scope = expected.selection();
+        TaskPageQuery query = new TaskPageQuery(scope.source, scope.search, scope.filter, 0, null, chosen);
         long generation = expected.selectionGeneration;
+        long selection = expected.selected.generation();
         if (expected.completeCatalog && !a.loadingTasks) {
-            action.accept(new ArrayList<>(expected.items));
+            List<ChatStore.FileTask> items = new ArrayList<>(expected.items);
+            if (!chosen.isEmpty()) items.removeIf(item -> !chosen.contains(TaskPageQuery.taskKey(item)));
+            action.accept(items);
             return;
         }
         BooleanSupplier current = () -> a.service == source && a.taskAdapter == expected && expected.dialog.isShowing()
-                && generation == expected.selectionGeneration && query.sameFilter(expected.selection());
+                && generation == expected.selectionGeneration && selection == expected.selected.generation()
+                && query.sameFilter(expected.selection());
         source.receivedFiles.fileTasks(query, true, result -> {
             if (!current.getAsBoolean()) {
                 if (onAbort != null) onAbort.run();

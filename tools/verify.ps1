@@ -91,6 +91,11 @@ function Invoke-SelectedRegressions($selection) {
             '-VectorsOnly', '-TemporaryDirectory', "$work/p", '-OutputDirectory', "$report/protocol"
         ) $noCompiler
     }
+    if ($selection.WindowsMedia) {
+        Invoke-Script 'media-preview' 'tests/media-preview.ps1' @(
+            '-TemporaryDirectory', "$work/media", '-OutputDirectory', "$report/media"
+        ) ($noCompiler ?? $noDesktop)
+    }
     if ($selection.WindowsFileSync) {
         Invoke-Script 'windows-file-sync' 'tests/small-file-transfer.ps1' @(
             '-Case', 'sync', '-WindowsOnly', '-TemporaryDirectory', "$work/fs"

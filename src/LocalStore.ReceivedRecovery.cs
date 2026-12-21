@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using System.Text;
 
 namespace FeiqLight
@@ -211,6 +212,67 @@ namespace FeiqLight
                 });
             }
             if (next != null) SaveReceivedFiles(next);
+        }
+
+        internal sealed class TransferFileVersion
+        {
+            internal FileStamp Stamp;
+            internal long ChangeTime;
+
+            internal bool Matches(TransferFileVersion other)
+            {
+                return other != null && Stamp.Same(other.Stamp) && ChangeTime == other.ChangeTime;
+            }
+        }
+
+        // 重试不能把刚发现的替换件当成原件。登记被新接收取代后，旧核验结果随之失效。
+        private readonly ConditionalWeakTable<ReceivedFileRegistration, TransferFileVersion> reviewedTransfers =
+            new ConditionalWeakTable<ReceivedFileRegistration, TransferFileVersion>();
+
+        internal static TransferFileVersion ReviewTransferFile(string path)
+        {
+            if (path == null) return null;
+            try
+            {
+                if (ReceiveStorage.LinkedDirectory(Path.GetDirectoryName(path)) ||
+                    (File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) != 0) return null;
+                using (var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete))
+                {
+                    var version = new TransferFileVersion();
+                    if (FileStamp.Read(file, out version.Stamp, out version.ChangeTime)) return version;
+                }
+            }
+            // 确认前无法核对的条目只允许订正已缺失记录，不能删除后来出现的文件。
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
+            return null;
+        }
+
+        internal bool DeleteRegisteredTransfer(ChatRecord record, string path, TransferFileVersion reviewed)
+        {
+            lock (gate)
+            {
+                LoadReceivedFiles();
+                ReceivedFileRegistration registration;
+                if (!receivedFiles.TryGetValue(path, out registration))
+                    throw new IOException("未找到可靠的接收文件登记，已保留。");
+                if (registration.PeerId != record.PeerId || registration.Packet != record.Packet)
+                    throw new IOException("文件登记已变更，已保留。");
+                try { ValidateReceivedFile(path); }
+                catch (FileNotFoundException)
+                {
+                    string parent = Path.GetDirectoryName(path);
+                    if (!Directory.Exists(parent) || ReceiveStorage.LinkedDirectory(parent)) throw;
+                    DeleteReceivedFile(record, path, false);
+                    return false;
+                }
+                if (reviewed == null) throw new IOException("选择时无法核对文件，请检查文件占用和读取权限后重试。");
+                TransferFileVersion original = reviewedTransfers.GetValue(registration, entry => reviewed);
+                if (!original.Matches(reviewed) || !reviewed.Matches(ReviewTransferFile(path)))
+                    throw new IOException("文件已变更或无法核对，已保留。");
+                DeleteReceivedFile(record, path);
+                return true;
+            }
         }
 
         private void ValidateReceivedFile(string path)

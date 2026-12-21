@@ -18,6 +18,8 @@ $common = @('/nologo', '/utf8output', '/optimize+', '/warn:4', '/warnaserror+', 
     '/main:FeiqLight.Tests.MediaPreviewRegressionTests', '/r:System.dll', '/r:System.Core.dll',
     '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll', '/r:System.Web.Extensions.dll')
 $common += "/win32manifest:$(Join-Path $root 'src/app.manifest')"
+. "$root/tools/webp-resources.ps1"
+$common += Get-WebpResources $root
 foreach ($resource in @(
     @('src/emoji-atlas.png', 'FeiqLight.EmojiAtlas.png'),
     @('src/emoji-atlas.txt', 'FeiqLight.EmojiAtlas.txt'),

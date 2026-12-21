@@ -6,6 +6,14 @@ import java.util.*;
 /** 文件任务的来源、筛选和页边界。后台查询和前台刷新使用同一匹配规则。 */
 final class TaskPageQuery {
     static final int SIZE = 50;
+
+    static String taskKey(ChatStore.FileTask item) {
+        if (item.guestFile != null) return guestKey(item.guestFile);
+        return ChatService.fileKey(item.peer, item.message.number, item.file.id, item.message.outgoing);
+    }
+
+    static String guestKey(File file) { return "guest:" + file.getAbsolutePath(); }
+
     static final class Key implements Comparable<Key> {
         final long time, packet, messageId;
         final int ordinal;
@@ -27,16 +35,22 @@ final class TaskPageQuery {
     final String source, search;
     final int filter, page;
     final Key after;
+    final Set<String> chosen;
 
     TaskPageQuery(String source, String search, int filter, int page) {
         this(source, search, filter, page, null);
     }
     TaskPageQuery(String source, String search, int filter, int page, Key after) {
+        this(source, search, filter, page, after, Collections.emptySet());
+    }
+
+    TaskPageQuery(String source, String search, int filter, int page, Key after, Set<String> chosen) {
         this.source = source;
         this.search = search.trim().toLowerCase(Locale.ROOT);
         this.filter = filter;
         this.page = page;
         this.after = after;
+        this.chosen = chosen;
     }
 
     boolean same(TaskPageQuery other) {
@@ -71,7 +85,7 @@ final class TaskPageQuery {
 
     Page read(ChatService service, ChatStore reader, List<ChatStore.FileTask> guests, Map<String, String> names,
             Map<String, ChatService.FileProgress> progress, boolean all) {
-        Page result = new Page(reader.taskIndex.sources(), page);
+        Page result = new Page(chosen.isEmpty() ? reader.taskIndex.sources() : new HashMap<>(), page);
         for (ChatStore.FileTask guest : guests) result.sources.merge("guest", guest.message.time, Math::max);
         String peer = source.startsWith("peer:") ? source.substring(5) : null;
         if (peer != null) guests.clear();
@@ -90,6 +104,12 @@ final class TaskPageQuery {
         while (cursor != null && guest < guests.size() && new Key(guests.get(guest)).compareTo(cursor) <= 0) guest++;
         boolean dbDone = "guest".equals(source);
         List<ChatStore.FileTask> batch = Collections.emptyList();
+        if (!dbDone && !chosen.isEmpty()) {
+            batch = reader.taskIndex.selected(chosen);
+            if (peer != null) batch.removeIf(item -> !peer.equals(item.peer));
+            batch.sort(ORDER);
+            dbDone = true;
+        }
         while (!service.stopped) {
             if (next == batch.size() && !dbDone) {
                 batch = reader.taskIndex.searchPage(peer, cursor, SIZE + 1, word, matchingPeers);

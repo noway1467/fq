@@ -13,6 +13,82 @@ namespace FeiqLight
         private bool collectingResumes;
         private bool resumeRefreshPosted;
 
+        internal sealed class SelectedTransfer
+        {
+            internal readonly string RecordKey, Path;
+            internal readonly int FileId;
+            internal readonly LocalStore.TransferFileVersion Version;
+
+            internal SelectedTransfer(ChatRecord record, FileTransferState file)
+            {
+                RecordKey = TransferKey(record);
+                FileId = file.Id;
+                Path = NormalizeLocalPath(file.LocalPath);
+                Version = LocalStore.ReviewTransferFile(Path);
+            }
+        }
+
+        internal ReceivedFilesDeletionResult DeleteSelectedTransferFiles(SelectedTransfer[] targets)
+        {
+            var result = new ReceivedFilesDeletionResult();
+            var changed = new Dictionary<ChatRecord, List<string>>();
+            // 已接收文件可能又被用作正在发送的原件。先按最新快照排除两种方向的占用。
+            var busy = new HashSet<string>(TransferRecords
+                .SelectMany(record => record.Transfers.Where(file => record.Outgoing
+                    ? FileTransferState.ActiveStage(file.DisplayStatus()) || CanCancelTransfer(record, file.Id)
+                    : ReceivingAttachment(record, file)))
+                .Select(file => NormalizeLocalPath(file.LocalPath)), StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                foreach (var target in targets)
+                {
+                    ChatRecord current;
+                    if (!transferRecords.TryGetValue(target.RecordKey, out current) || current.Outgoing || current.Deleted)
+                    {
+                        result.SkippedDeletedCount++;
+                        continue;
+                    }
+                    FileTransferState file = current.Transfers.FirstOrDefault(f => f.Id == target.FileId);
+                    string path = target.Path;
+                    if (file == null || file.DisplayStatus() == IncomingBatchState.Deleted)
+                    {
+                        result.SkippedDeletedCount++;
+                        continue;
+                    }
+                    if (path == null || !String.Equals(NormalizeLocalPath(file.LocalPath), path, StringComparison.OrdinalIgnoreCase))
+                    {
+                        result.FailedCount++;
+                        if (result.FirstError == null) result.FirstError = file.Name + " — 保存路径已变更，请重新选择。";
+                        continue;
+                    }
+                    if (!IncomingBatchState.WasStored(file.DisplayStatus()) || busy.Contains(path))
+                    {
+                        result.SkippedBusyCount++;
+                        continue;
+                    }
+                    try
+                    {
+                        if (store.DeleteRegisteredTransfer(current, path, target.Version)) result.DeletedCount++;
+                        else result.SkippedDeletedCount++;
+                        List<string> paths;
+                        if (!changed.TryGetValue(current, out paths)) changed.Add(current, paths = new List<string>());
+                        paths.Add(path);
+                    }
+                    catch (Exception error)
+                    {
+                        if (!(error is System.IO.IOException || error is UnauthorizedAccessException)) throw;
+                        result.FailedCount++;
+                        if (result.FirstError == null) result.FirstError = file.Name + " — " + error.Message;
+                    }
+                }
+            }
+            finally
+            {
+                NotifyCleanupFilesChanged(changed);
+            }
+            return result;
+        }
+
         // 任务窗口在同一菜单事件内逐项调用 TransferAction，下一条 UI 消息到达时批次已经完整。
         private void CollectResume(ChatRecord record, int fileId, bool scheduled)
         {

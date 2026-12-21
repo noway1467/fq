@@ -80,43 +80,34 @@ namespace FeiqLight
 
         internal int ResumeCurrentScope()
         {
-            if (batchOperationPending || IsDisposed) return 0;
-            batchOperationPending = true;
-            int count = 0;
-            try
-            {
-                Item[] targets = CurrentScopeItems()
-                    .Where(i => !i.Record.Outgoing && !i.Ended && !i.Complete &&
-                        !i.Queued && !main.ReceivingTask(i.Record, i.File.Id))
-                    .ToArray();
-                foreach (Item pending in targets)
-                {
-                    if (!RunTransferAction(pending, false)) break;
-                    count++;
-                }
-            }
-            finally
-            {
-                batchOperationPending = false;
-                if (!IsDisposed) RefreshRows();
-            }
-            return count;
+            return ChangeReceives(CurrentScopeItems(), false);
         }
 
         internal int PauseCurrentScope()
         {
-            if (batchOperationPending || IsDisposed) return 0;
+            return ChangeReceives(CurrentScopeItems(), true);
+        }
+
+        private bool CanChangeReceive(Item item, bool pause)
+        {
+            if (item.Record.Outgoing || item.Ended || item.Record.PeerId == "browser-guests"
+                || !String.IsNullOrEmpty(item.File.LocalPath)) return false;
+            return (item.Queued || main.ReceivingTask(item.Record, item.File.Id)) == pause;
+        }
+
+        private int ChangeReceives(Item[] targets, bool pause)
+        {
+            if (batchOperationPending || taskOperationPending || IsDisposed) return 0;
             batchOperationPending = true;
+            int generation = batchGeneration;
             int count = 0;
             try
             {
-                Item[] targets = CurrentScopeItems()
-                    .Where(i => !i.Record.Outgoing && !i.Ended && !i.Complete &&
-                        (i.Queued || main.ReceivingTask(i.Record, i.File.Id)))
-                    .ToArray();
-                foreach (Item active in targets)
+                foreach (Item item in targets)
                 {
-                    if (!RunTransferAction(active, true)) break;
+                    if (IsDisposed || generation != batchGeneration) break;
+                    if (!CanChangeReceive(item, pause)) continue;
+                    if (!RunTransferAction(item, pause)) break;
                     count++;
                 }
             }
