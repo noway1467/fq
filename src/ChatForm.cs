@@ -100,7 +100,7 @@ namespace FeiqLight
             head = new BufferedLayoutTable { Dock = DockStyle.Fill, ColumnCount = 6, RowCount = 1, Padding = new Padding(16, 8, 12, 8), Margin = Padding.Empty, BackColor = Theme.Surface };
             head.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 58)); head.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); for (int i = 0; i < 4; i++) head.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 44)); head.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             avatar = new PictureBox { Image = Theme.ContactAvatar(46, peer.Id, peer.Online, peer.Avatar), AccessibleName = "聊天联系人头像", Size = new Size(56, 56), Margin = Padding.Empty, SizeMode = PictureBoxSizeMode.Zoom, Anchor = AnchorStyles.Left }; head.Controls.Add(avatar, 0, 0);
-            TableLayoutPanel identity = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1, Margin = Padding.Empty }; identity.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); identity.RowStyles.Add(new RowStyle(SizeType.Percent, 56)); identity.RowStyles.Add(new RowStyle(SizeType.Percent, 44));
+            TableLayoutPanel identity = new BufferedLayoutTable { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1, Margin = Padding.Empty }; identity.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); identity.RowStyles.Add(new RowStyle(SizeType.Percent, 56)); identity.RowStyles.Add(new RowStyle(SizeType.Percent, 44));
             peerName.Dock = DockStyle.Fill; peerName.AutoEllipsis = true; peerName.AccessibleName = "聊天联系人昵称"; identity.Controls.Add(peerName, 0, 0);
             peerStatus.Dock = DockStyle.Fill; peerStatus.AccessibleName = "聊天联系人状态"; identity.Controls.Add(peerStatus, 0, 1); head.Controls.Add(identity, 1, 0);
             avatarIdentity = peer.Id; avatarValue = peer.Avatar; avatarOnline = peer.Online; RefreshPeer();
@@ -113,7 +113,7 @@ namespace FeiqLight
             foreach (Button button in new[] { guestButton, transferButton, search, menu }) headTips.SetToolTip(button, button.AccessibleName);
             root.Controls.Add(head, 0, 0);
             head.Paint += delegate(object sender, PaintEventArgs e) { using (Pen line = new Pen(Theme.Line)) e.Graphics.DrawLine(line, 0, head.Height - 1, head.Width, head.Height - 1); };
-            middle = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty, BackColor = Theme.Wallpaper };
+            middle = new BufferedPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, BackColor = Theme.Wallpaper };
             history.RetryRequested += RetryMessage;
             history.CanCancelSend = record => record != null && record.Outgoing && CanCancelSend(record);
             history.CancelSendRequested += CancelSendMessage;
@@ -166,7 +166,7 @@ namespace FeiqLight
             dropOverlay.Dock = DockStyle.Fill; middle.Controls.Add(dropOverlay); dropOverlay.BringToFront();
             // ListBox 仅保留旧接收状态机的任务集合，不再加入聊天控件树。
             files.Visible = false;
-            TableLayoutPanel selectionBar = new TableLayoutPanel { Dock = DockStyle.Top, Height = 50, ColumnCount = 5, RowCount = 1, Padding = new Padding(12, 7, 12, 7), Visible = false, BackColor = Theme.SurfaceContainerLow, AccessibleName = "消息多选操作栏" };
+            TableLayoutPanel selectionBar = new BufferedLayoutTable { Dock = DockStyle.Top, Height = 50, ColumnCount = 5, RowCount = 1, Padding = new Padding(12, 7, 12, 7), Visible = false, BackColor = Theme.SurfaceContainerLow, AccessibleName = "消息多选操作栏" };
             selectionBar.Paint += delegate(object sender, PaintEventArgs e) { using (Pen line = new Pen(Theme.Line)) e.Graphics.DrawLine(line, 0, selectionBar.Height - 1, selectionBar.Width, selectionBar.Height - 1); };
             selectionBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             foreach(int width in new[] { 68, 88, 68, 68 }) selectionBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width));
@@ -181,7 +181,7 @@ namespace FeiqLight
             history.SelectionChanged += delegate { selectionBar.Visible = history.SelectionMode; selectedCount.Text = "已选 " + history.SelectionCount + " 条"; deleteSelected.Enabled = history.SelectionCount > 0; deleteFiles.Enabled = history.SelectionCount > 0 && history.HasSelectedReceivedFiles; };
             middle.Controls.Add(selectionBar);
             root.Controls.Add(middle, 0, 1);
-            queue = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(18, 2, 10, 2), Margin = Padding.Empty, Visible = false, BackColor = Theme.SurfaceContainerLow }; queue.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); queue.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 36)); queue.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            queue = new BufferedLayoutTable { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(18, 2, 10, 2), Margin = Padding.Empty, Visible = false, BackColor = Theme.SurfaceContainerLow }; queue.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); queue.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 36)); queue.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             queue.Paint += delegate(object sender, PaintEventArgs e) { using (Pen line = new Pen(Theme.Line)) e.Graphics.DrawLine(line, 0, 0, queue.Width, 0); };
             queued.Dock = DockStyle.Fill; queued.AutoEllipsis = true; queue.Controls.Add(queued, 0, 0); Button remove = Theme.IconButton("close", "移除附件", delegate { attachments.Clear(); ClearPastedImages(true); UpdateQueued(); SaveDraft(); }, false); remove.Dock = DockStyle.Fill; remove.Margin = Padding.Empty; queue.Controls.Add(remove, 1, 0); root.Controls.Add(queue, 0, 2);
             compose = new BufferedLayoutTable { Dock = DockStyle.Bottom, ColumnCount = 4, RowCount = 1, Height = 46, Padding = new Padding(0, 6, 0, 0), Margin = Padding.Empty };
@@ -301,7 +301,12 @@ namespace FeiqLight
         }
         private void ResizeComposer()
         {
-            if(resizingComposer || IsDisposed || Disposing || editor.IsDisposed || editor.Disposing || editor.IsComposing || root==null || root.RowStyles.Count<4 || !editor.IsHandleCreated)return;
+            if (resizingComposer || IsDisposed || Disposing || editor.IsDisposed || editor.Disposing ||
+                editor.IsComposing || root == null || root.RowStyles.Count < 4 || !editor.IsHandleCreated ||
+                ClientSize.Width <= 0 || ClientSize.Height <= 0)
+            {
+                return;
+            }
             resizingComposer=true;
             try {
                 float scale = Math.Max(DeviceDpi / 96F, main.WindowScale);

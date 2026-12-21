@@ -30,7 +30,7 @@ namespace FeiqLight
         private readonly Label status = Theme.Label("连接中", Theme.Small, Theme.Muted);
         private readonly RoundedButton refresh;
         private readonly ChatHost chatHost = new ChatHost { Dock = DockStyle.Fill, BackColor = Theme.Wallpaper };
-        private readonly Panel homeHeader = new Panel
+        private readonly Panel homeHeader = new BufferedPanel
         {
             Dock = DockStyle.Top,
             Height = 74,
@@ -198,7 +198,10 @@ namespace FeiqLight
             int lastSidebarWidth = -1;
             sidebar.SizeChanged += delegate
             {
-                if (sidebar.Width == lastSidebarWidth) return;
+                if (WindowState == FormWindowState.Minimized || sidebar.Width <= 0 || sidebar.Width == lastSidebarWidth)
+                {
+                    return;
+                }
                 lastSidebarWidth = sidebar.Width;
                 float scale = WindowScale;
                 bool compact = sidebar.Width < 280 * scale;
@@ -237,13 +240,13 @@ namespace FeiqLight
             contacts.Margin = Padding.Empty;
             contacts.PeerActivated += OpenChat;
             contacts.PeerMenuRequested += ShowConversationMenu;
-            var contactArea = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+            var contactArea = new BufferedPanel { Dock = DockStyle.Fill, Margin = Padding.Empty };
             globalSearch = new GlobalHistorySearch(store, this);
             contactArea.Controls.Add(contacts);
             contactArea.Controls.Add(globalSearch);
             sidebar.Controls.Add(contactArea, 0, 2);
 
-            var footer = new Panel
+            var footer = new BufferedPanel
             {
                 Dock = DockStyle.Fill,
                 Padding = new Padding(14, 1, 10, 0),

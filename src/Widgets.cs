@@ -11,6 +11,10 @@ namespace FeiqLight
     {
         internal BufferedLayoutTable() { DoubleBuffered = true; ResizeRedraw = true; }
     }
+    internal sealed class BufferedPanel : Panel
+    {
+        internal BufferedPanel() { DoubleBuffered = true; ResizeRedraw = true; }
+    }
     internal sealed class SidebarDivider : Control
     {
         internal event Action<int> WidthRequested;

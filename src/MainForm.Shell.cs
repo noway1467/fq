@@ -393,22 +393,24 @@ namespace FeiqLight
         {
             peer.Hidden = false;
             ChatForm chat = GetOrCreateChat(peer);
-            if (ActiveChat != null && ActiveChat != chat)
+            FreezeRedraw(chatHost, delegate
             {
-                ActiveChat.OnChatDeactivated();
-                ActiveChat.SaveDraft();
-                ActiveChat.Hide();
-            }
-            ActiveChat = chat;
-            homeHeader.Hide();
-            chat.RefreshPeer();
-            chat.Show();
-            chat.OnChatActivated();
-            chat.BringToFront();
+                if (ActiveChat != null && ActiveChat != chat)
+                {
+                    ActiveChat.OnChatDeactivated();
+                    ActiveChat.SaveDraft();
+                    ActiveChat.Hide();
+                }
+                ActiveChat = chat;
+                homeHeader.Hide();
+                chat.RefreshPeer();
+                chat.Show();
+                chat.OnChatActivated();
+                chat.BringToFront();
+            });
             chat.FocusEditor();
             unread.Remove(peer.Id);
             contacts.SelectedId = peer.Id;
-            chatHost.Invalidate();
             RefreshPeers();
             contacts.Invalidate();
             chat.RefreshLocalFilesAsync();
@@ -566,6 +568,7 @@ namespace FeiqLight
 
         private void ApplySidebarWidth()
         {
+            if (WindowState == FormWindowState.Minimized || layout.ClientSize.Width <= 0) return;
             float scale = WindowScale;
             int requested = network.Settings.SidebarWidth > 0
                 ? network.Settings.SidebarWidth
@@ -608,13 +611,18 @@ namespace FeiqLight
 
         internal void Restore()
         {
-            Show();
-            if (WindowState == FormWindowState.Minimized)
+            Action apply = delegate
             {
-                WindowState = network.Settings.Window != null && network.Settings.Window.Maximized
-                    ? FormWindowState.Maximized
-                    : FormWindowState.Normal;
-            }
+                if (!Visible) Show();
+                if (WindowState == FormWindowState.Minimized)
+                {
+                    WindowState = network.Settings.Window != null && network.Settings.Window.Maximized
+                        ? FormWindowState.Maximized
+                        : FormWindowState.Normal;
+                }
+            };
+            if (Visible && WindowState == FormWindowState.Minimized) RunWithFrameGuard(apply);
+            else apply();
             Activate();
         }
 

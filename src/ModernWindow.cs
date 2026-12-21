@@ -195,6 +195,15 @@ namespace FeiqLight
             }
         }
 
+        private sealed class BufferedFlowLayoutPanel : FlowLayoutPanel
+        {
+            public BufferedFlowLayoutPanel()
+            {
+                DoubleBuffered = true;
+                ResizeRedraw = true;
+            }
+        }
+
         public readonly Panel Surface = new BufferedPanel { Dock = DockStyle.Fill, BackColor = Theme.Surface };
         private readonly TableLayoutPanel chrome = new BufferedTable
         {
@@ -219,6 +228,8 @@ namespace FeiqLight
         private double resizeFrameAt;
         private bool resizeWindow = true;
         private bool composedResize;
+
+        protected override bool IsManualResizing { get { return manualResize != ResizeEdges.None; } }
 
         internal static bool IsResizing(Control control)
         {
@@ -328,11 +339,14 @@ namespace FeiqLight
 
         private void UpdateResizePadding()
         {
+            // 最小化期间不改边距，避免最小化/还原来回触发多余整树布局。
+            if (WindowState == FormWindowState.Minimized) return;
             // 子控件会先收到命中测试；让四边属于顶层窗口，系统才能显示缩放光标并开始拖拽。
             int border = ResizeWindow && WindowState == FormWindowState.Normal
                 ? ResizeBorder
                 : secondaryWindow ? 3 : 1;
-            Padding = new Padding(border);
+            Padding next = new Padding(border);
+            if (Padding != next) Padding = next;
         }
 
         protected override CreateParams CreateParams
@@ -365,7 +379,7 @@ namespace FeiqLight
             caption.Padding = new Padding(15, 0, 0, 0);
             caption.Margin = Padding.Empty;
             chrome.Controls.Add(caption, 0, 0);
-            var actions = new FlowLayoutPanel
+            var actions = new BufferedFlowLayoutPanel
             {
                 Dock = DockStyle.Right,
                 Width = 138,
@@ -378,9 +392,12 @@ namespace FeiqLight
             {
                 if (ResizeWindow)
                 {
-                    WindowState = WindowState == FormWindowState.Maximized
-                        ? FormWindowState.Normal
-                        : FormWindowState.Maximized;
+                    RunWithFrameGuard(delegate
+                    {
+                        WindowState = WindowState == FormWindowState.Maximized
+                            ? FormWindowState.Normal
+                            : FormWindowState.Maximized;
+                    });
                 }
             }, false);
             var close = (RoundedButton)Theme.IconButton("close", "关闭窗口", delegate { Close(); }, false);
@@ -404,9 +421,12 @@ namespace FeiqLight
             {
                 if (ResizeWindow)
                 {
-                    WindowState = WindowState == FormWindowState.Maximized
-                        ? FormWindowState.Normal
-                        : FormWindowState.Maximized;
+                    RunWithFrameGuard(delegate
+                    {
+                        WindowState = WindowState == FormWindowState.Maximized
+                            ? FormWindowState.Normal
+                            : FormWindowState.Maximized;
+                    });
                 }
             };
             TextChanged += delegate { caption.Text = Text; };

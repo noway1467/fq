@@ -20,6 +20,7 @@ namespace FeiqLight.Tests
         private static string output, label;
         private static string testFilter = "";
         [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr window,int message,IntPtr wparam,IntPtr lparam);
+        [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr window, int command);
         [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr window,int index);
         [DllImport("user32.dll")] private static extern int SetWindowLong(IntPtr window,int index,int value);
         [DllImport("dwmapi.dll")]
@@ -319,6 +320,78 @@ namespace FeiqLight.Tests
                         }
                         Render(window, "restored-" + window.GetType().Name + "-" + dark);
                     }
+                }
+            });
+            Run("任务栏连续点击最小化还原、ShowWindow 恢复与最大化切换均提前保护且不遗留隐藏", () =>
+            {
+                using (var window = new ResizeStateWindow { ClientSize = new Size(760, 520) })
+                {
+                    window.Show();
+                    Pump(30);
+                    // 连续 3 轮 最小化 -> 还原（分别覆盖 SC_RESTORE 与不经 WM_SYSCOMMAND 的 ShowWindow(SW_RESTORE)）
+                    for (int round = 0; round < 3; round++)
+                    {
+                        SendMessage(window.Handle, 0x0112, new IntPtr(0xF020), IntPtr.Zero);
+                        Pump(20);
+                        Check(window.WindowState == FormWindowState.Minimized, "第 " + round + " 轮未最小化");
+                        bool cloakedAtPosChanged = false;
+                        bool checkingPos = true;
+                        EventHandler onResize = delegate
+                        {
+                            if (!checkingPos) return;
+                            int value;
+                            int hr = DwmGetWindowAttribute(window.Handle, 14, out value, sizeof(int));
+                            cloakedAtPosChanged |= (hr == 0 && value != 0) ||
+                                (GetWindowLong(window.Handle, -20) & 0x02000000) != 0;
+                        };
+                        window.Resize += onResize;
+                        try
+                        {
+                            if (round % 2 == 0) SendMessage(window.Handle, 0x0112, new IntPtr(0xF120), IntPtr.Zero);
+                            else ShowWindow(window.Handle, 9);
+                        }
+                        finally
+                        {
+                            checkingPos = false;
+                            window.Resize -= onResize;
+                        }
+                        Check(window.WindowState == FormWindowState.Normal, "第 " + round + " 轮未还原");
+                        Check(cloakedAtPosChanged, "第 " + round + " 轮在 Resize/PosChanged 前未提前保护");
+                        int cloak;
+                        int status = DwmGetWindowAttribute(window.Handle, 14, out cloak, sizeof(int));
+                        Check(status != 0 || cloak == 0, "第 " + round + " 轮还原后残留 DWM 隐藏");
+                        Check((GetWindowLong(window.Handle, -20) & 0x02000000) == 0, "第 " + round + " 轮遗留合成样式");
+                    }
+                    // SIZE_MAXSHOW(3)/SIZE_MAXHIDE(4) 不应破坏本窗状态，随后最大化与还原仍受保护
+                    SendMessage(window.Handle, 0x0005, new IntPtr(3), IntPtr.Zero);
+                    SendMessage(window.Handle, 0x0005, new IntPtr(4), IntPtr.Zero);
+                    bool protectedMax = false;
+                    PaintEventHandler checkMax = delegate
+                    {
+                        int value;
+                        int hr = DwmGetWindowAttribute(window.Handle, 14, out value, sizeof(int));
+                        protectedMax |= (hr == 0 && value != 0) ||
+                            (GetWindowLong(window.Handle, -20) & 0x02000000) != 0;
+                    };
+                    window.Paint += checkMax;
+                    try
+                    {
+                        SendMessage(window.Handle, 0x0112, new IntPtr(0xF030), IntPtr.Zero);
+                        Check(window.WindowState == FormWindowState.Maximized, "SC_MAXIMIZE 未最大化");
+                        Check(protectedMax, "最大化切换未保护整帧绘制");
+                        protectedMax = false;
+                        SendMessage(window.Handle, 0x0112, new IntPtr(0xF120), IntPtr.Zero);
+                        Check(window.WindowState == FormWindowState.Normal, "从最大化 SC_RESTORE 未还原");
+                        Check(protectedMax, "从最大化还原未保护整帧绘制");
+                    }
+                    finally
+                    {
+                        window.Paint -= checkMax;
+                    }
+                    int finalCloak;
+                    int finalStatus = DwmGetWindowAttribute(window.Handle, 14, out finalCloak, sizeof(int));
+                    Check(finalStatus != 0 || finalCloak == 0, "最大化切换后残留 DWM 隐藏");
+                    Check((GetWindowLong(window.Handle, -20) & 0x02000000) == 0, "最大化切换后遗留合成样式");
                 }
             });
             Run("限速单位在窄设置窗及明暗主题中完整显示", () =>
