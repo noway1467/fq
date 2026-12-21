@@ -43,6 +43,7 @@ namespace FeiqLight.Tests
                 }
             });
             Run("媒体传输进度：等待、续传、校验与重收不丢百分比", MediaProgressStages);
+            Run("聊天区收起时连续收信与双图入队", CollapsedIncomingImages);
             Run("媒体外部移走与恢复：卡片高度、缩略图清理、阅读锚点与占位路径", MissingMediaLayoutRegression);
             Run("早到取消不触发接收，切网清理重收覆盖",()=>{
                 string folder=Directory.CreateDirectory(Path.Combine(root,"cancel-order")).FullName;

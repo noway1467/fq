@@ -88,6 +88,65 @@ namespace FeiqLight.Tests
                 return white;
             }
         }
+        private static void CollapsedIncomingImages()
+        {
+            var store = new LocalStore(Path.Combine(root, "collapsed"));
+            var settings = new AppSettings
+            {
+                AutoReceiveFiles = false, AutoCheckUpdates = false, Notifications = false,
+                ReceiveFolder = Path.Combine(store.Root, "received")
+            };
+            var peer = new Peer
+            {
+                DeviceId = new string('6', 32), Endpoint = new IPEndPoint(IPAddress.Loopback, 24499),
+                Login = "android", Nickname = "安卓 Android"
+            };
+            using (var node = new LanService(settings, 24498, true, "collapsed"))
+            using (var main = new MainForm(node, store))
+            {
+                main.Show();
+                main.OpenChat(peer);
+                Application.DoEvents();
+                var chat = main.ActiveChat;
+                var history = (BubbleHistory)Field(chat, "history");
+                main.WindowState = FormWindowState.Minimized;
+                Application.DoEvents();
+                Console.WriteLine("最小化时聊天区 " + history.ClientSize + "，动画开启=" + Motion.Enabled);
+                var receive = typeof(MainForm).GetMethod("OnMessage", BindingFlags.Instance | BindingFlags.NonPublic);
+                for (int packet = 1; packet <= 2; packet++)
+                {
+                    var message = new IncomingMessage
+                    {
+                        Peer = peer,
+                        Record = new ChatRecord
+                        {
+                            PeerId = peer.Id, Sender = peer.Nickname, Packet = packet, Time = DateTime.Now,
+                            Text = packet == 1 ? "先发文字" : "", State = "已收到"
+                        }
+                    };
+                    if (packet == 2)
+                    {
+                        message.Files.Add(new Attachment
+                            { Id = 0, Name = "照片.png", Size = 123, Sha256 = new string('a', 64) });
+                        message.Files.Add(new Attachment
+                            { Id = 1, Name = "photo.jpg", Size = 456, Sha256 = new string('b', 64) });
+                    }
+                    receive.Invoke(main, new object[] { message });
+                    Application.DoEvents();
+                }
+                Check(chat.PendingFileCount == 2, "双图邀请没有完整进入接收队列");
+                Check(store.History(peer.Id, 10).Single(row => row.Packet == 2).Transfers.Length == 2, "双图历史不完整");
+                Check(((List<Rectangle>)Field(history, "bounds")).Count == history.Records.Length,
+                    "最小化期间消息与气泡位置不同步");
+                main.WindowState = FormWindowState.Normal;
+                Application.DoEvents();
+                history.Refresh();
+                var hits = (List<Tuple<Rectangle, ChatRecord, int>>)Field(history, "fileHits");
+                Check(history.Records.Length == 2 && hits.Where(hit => hit.Item2.Packet == 2)
+                    .Select(hit => hit.Item3).SequenceEqual(new[] { 0, 1 }), "恢复后双图气泡或点击区域不完整");
+                main.ExitApplication();
+            }
+        }
         private static void MediaProgressStages()
         {
             string folder=Directory.CreateDirectory(Path.Combine(root,"media-progress")).FullName;

@@ -111,6 +111,8 @@ function Get-VerificationPlan([string[]]$Files) {
             GuestBrowser = $true; WindowsTransfer = @('guest-text') },
         @{ Pattern = '^src/SettingsDialog(\.Controls)?\.cs$'; WindowsSend = @('自动重试开关') },
         @{ Pattern = '^src/BubbleHistory\.Layout\.cs$'; WindowsRecheck = @('草稿') },
+        @{ Pattern = '^(src/BubbleHistory(\.Layout)?|tests/ChatRegressionTests(\.Runner)?)\.cs$'
+            WindowsChat = @('聊天区收起时连续收信与双图入队') },
         @{ Pattern = '^src/BubbleHistory\.Preparations\.cs$'
             WindowsSend = @('自动拖入和转发草稿', '离线切网自动恢复', '重启后丢弃附件草稿', '草稿混合预览') },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/MenuIcon\.java$'

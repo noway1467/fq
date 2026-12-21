@@ -331,10 +331,14 @@ namespace FeiqLight
             return new Size(size.Width + Dp(20), size.Height + Dp(8));
         }
 
+        private const int MinimumLayoutWidth = 50;
+        private int layoutWidth = MinimumLayoutWidth;
+
         private void Arrange(bool resizing = false)
         {
-            if (ClientSize.Width < 50) return;
-            int width = ClientSize.Width;
+            // 最小化时聊天区可能只有 1 像素。沿用上次可用宽度，收信和裁剪后仍逐条更新布局。
+            if (ClientSize.Width >= MinimumLayoutWidth) layoutWidth = ClientSize.Width;
+            int width = layoutWidth;
             int side = Dp(14);
             int tail = Dp(7);
             int avatarGutter = peerIdentity == null ? 0 : AvatarSize + Dp(8);

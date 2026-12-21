@@ -86,7 +86,9 @@ Case '弹窗拆分和聊天异步验证入口均登记' {
         'tests/PerformanceExperienceTests.Update.cs', 'tests/ChatRegressionTests.Runner.cs',
         'tests/chat-regression.ps1')
     Check (!$plan.Unmapped.Count -and $plan.WindowsPerformance -contains 'U4') '遗漏更新弹窗验证'
-    Check ($plan.WindowsChat.Count -eq 1) '聊天退出用例未登记或重复选择'
+    Check ($plan.WindowsChat.Count -eq 2 -and
+        $plan.WindowsChat -contains '手动推送剪贴板期间退出程序不抛出 ObjectDisposedException' -and
+        $plan.WindowsChat -contains '聊天区收起时连续收信与双图入队') '聊天退出或双图入队用例未登记或重复选择'
 }
 Case '设备夹具变化明确要求设备验证' {
     $plan = Get-VerificationPlan @('android/app/src/androidTest/java/org/feiqlight/android/OfflineChatInstrumentation.java')

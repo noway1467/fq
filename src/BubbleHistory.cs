@@ -168,8 +168,10 @@ namespace FeiqLight
         public BubbleHistory()
         {
             TabStop = true; BackColor = Theme.Wallpaper;
-            Font=Theme.Body; AccessibleRole = AccessibleRole.List; AccessibleName = "聊天记录";
             jump = new Tween(this, 180, 0);
+            Font = Theme.Body;
+            AccessibleRole = AccessibleRole.List;
+            AccessibleName = "聊天记录";
             appearStep = delegate { if (IsDisposed) return false; Invalidate(); return Motion.Now - appearStart < 280; };
             longPress.Tick += delegate {
                 ChatRecord record = pressedRecord; CancelLongPress();
@@ -459,7 +461,7 @@ namespace FeiqLight
             {
                 JumpTo(AutoScrollMinSize.Height);
                 int index = last == null ? -1 : records.IndexOf(last);
-                if (index >= 0 && Motion.Enabled && IsHandleCreated && Visible)
+                if (index >= 0 && ClientSize.Width >= MinimumLayoutWidth && Motion.Enabled && IsHandleCreated && Visible)
                 {
                     int moved = before - (bounds[index].Y - ScrollOffset);
                     if (moved > 0 && moved < ClientSize.Height * 2) { appearFrom = moved; appearStart = Motion.Now; Motion.Run(appearStep); }
