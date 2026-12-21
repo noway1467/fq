@@ -1,6 +1,6 @@
 # 飞Q项目文档
 
-本次整理：2026-12-09，清理过期审查、计划与交接快照，保留现行说明、验证入口和原始证据。当前版本以 [Windows](../src/AssemblyInfo.cs) / [Android](../android/app/build.gradle) 为准，版本变化见 [变更记录](变更记录.md)；安装包与设备验收状态按实际交付记录核对。
+当前版本以 [Windows](../src/AssemblyInfo.cs) 和 [Android](../android/app/build.gradle) 为准。各版功能和修复见[变更记录](变更记录.md)，安装包与设备验收状态查对应交付记录。
 
 ## 阅读入口
 
@@ -14,12 +14,11 @@ Windows 的离线通知与发送接口约束共用 [LanService.Transport.cs](../
 | --- | --- |
 | 功能与使用 | [项目 README](../README.md) |
 | 行为、权限与限制 | [设计与边界](设计与边界.md) |
-| 设置、数据与升级 | [配置与数据](配置与数据.md) |
+| 设置、数据与升级 | [配置与数据](配置与数据.md) · [配置与测试一致性](开发与验证.md#配置与测试一致性) |
+| 功能设计与重构 | [功能设计规范](开发与验证.md#功能设计规范) · [改动范围与受控重构](开发与验证.md#改动范围与受控重构) · [架构不变量](审查与验收标准.md#架构不变量) |
 | 构建、测试与交付 | [开发与验证](开发与验证.md) |
 | 缺陷审查、验收判据和进度记录 | [审查与验收标准](审查与验收标准.md) |
-| 历史迁移、弱网恢复和任务分页 | [后续优化计划与验收](后续优化计划与验收.md) |
-| 1.0.0 后的收发与体验优化 | [实施方案](双端收发与体验实施方案.md) · [验收场景](双端收发与体验验收.md) |
-| 1.0.0 同版修订的用户操作检查 | [用户操作审查](用户操作审查.md) · [修复与发布验收](修复与发布验收.md) |
+| 历史迁移、弱网恢复、任务分页及清理 | [配置与数据](配置与数据.md) · [重点验收场景](审查与验收标准.md#重点验收场景) |
 | 1.0.1 临时分享暂停、恢复与撤销 | [修复计划](临时分享修复计划.md) · [验收方案](临时分享验收方案.md) |
 | 按改动选择回归、控制测试成本 | [验证策略与命令](开发与验证.md#控制回归成本)、[验证入口](../tools/verify.ps1)、[用例映射](../tools/verification-plan.ps1) |
 | 通信格式与兼容 | [协议](协议.md) |
@@ -35,7 +34,7 @@ Windows 的离线通知与发送接口约束共用 [LanService.Transport.cs](../
 
 Android 接收目录控件与提交后的界面更新位于 [ReceivedDirectoryUi.java](../android/app/src/main/java/org/feiqlight/android/ReceivedDirectoryUi.java)；`ReceivedStorage.tree/setTree` 串行读写该配置，`MainActivity` 保留目录请求代次和标签引用，系统选择器结果仍由 `ActivityResultsUi` 分发。
 
-Windows 历史、归档和引用的共同读取规则由 `LocalStore.HydrateRecord` 维护，覆盖五个入口的用例在 [SendPreparationRecoveryTests.History.cs](../tests/SendPreparationRecoveryTests.History.cs)。Android 聊天、传输任务和重试从 `ChatStore` 读取逐项终态，临时重发进度由 `TransferCoordinator` 管理。
+Windows 历史、归档和引用共用 `LocalStore.HydrateRecord`，用例见 [SendPreparationRecoveryTests.History.cs](../tests/SendPreparationRecoveryTests.History.cs)。核对气泡时间还要追到 [ChatForm.ProjectRecord](../src/ChatForm.HistoryLoad.cs) 选用的[发送邀请](../src/LanService.Offers.cs)及[接收目录恢复通知](../src/LocalStore.ReceivedRecovery.cs)。Android 聊天、传输任务和重试从 `ChatStore` 读取逐项终态，临时重发进度由 `TransferCoordinator` 管理。
 
 Windows 的取消标记由 [IncomingCancellationStore.cs](../src/IncomingCancellationStore.cs) 保存，双端共用的入站批次状态纯函数位于 [ChatRecord.cs](../src/ChatRecord.cs)（`IncomingBatchState`）与 [IncomingBatchState.java](../android/app/src/main/java/org/feiqlight/android/core/IncomingBatchState.java)，跨端共用向量为 [incoming-batch-vectors.json](../tests/incoming-batch-vectors.json)。Android 的附件终态与消息汇总由 [IncomingOfferCompletion.java](../android/app/src/main/java/org/feiqlight/android/IncomingOfferCompletion.java) 事务提交，[ReceiveScheduler.java](../android/app/src/main/java/org/feiqlight/android/ReceiveScheduler.java) 接管提交后的在途任务。双端「先提交再发布」公共助手在 [CommitPublish.cs](../src/CommitPublish.cs) 与 [CommitPublish.java](../android/app/src/main/java/org/feiqlight/android/CommitPublish.java)。Android 待确认通知的数据和退避投递逻辑位于 [LanReleaseQueue.java](../android/app/src/main/java/org/feiqlight/android/core/LanReleaseQueue.java)。
 
@@ -68,7 +67,7 @@ Windows 独立聊天记录窗口由 [MainForm.Menus](../src/MainForm.Menus.cs) �
 | 发送准备恢复、接收与 SAF 授权 | [ChatForm.SendRecovery.cs](../src/ChatForm.SendRecovery.cs)、[ChatForm.Receive.cs](../src/ChatForm.Receive.cs) | [SendPreparationRecovery.java](../android/app/src/main/java/org/feiqlight/android/SendPreparationRecovery.java)、[SendContentAccess.java](../android/app/src/main/java/org/feiqlight/android/SendContentAccess.java)、[DocumentGrants.java](../android/app/src/main/java/org/feiqlight/android/DocumentGrants.java) |
 | 设置、外观与关于更新 | [SettingsDialog.cs](../src/SettingsDialog.cs)、[SettingsDialog.Navigation.cs](../src/SettingsDialog.Navigation.cs)、[SettingsDialog.Controls.cs](../src/SettingsDialog.Controls.cs)、[SettingsDialog.Appearance.cs](../src/SettingsDialog.Appearance.cs)、[SettingsDialog.About.cs](../src/SettingsDialog.About.cs)、[UpdatePrompt.cs](../src/UpdatePrompt.cs) | [SettingsUi.java](../android/app/src/main/java/org/feiqlight/android/SettingsUi.java)、[AppearanceSettingsUi.java](../android/app/src/main/java/org/feiqlight/android/AppearanceSettingsUi.java)、[UpdateUi.java](../android/app/src/main/java/org/feiqlight/android/UpdateUi.java) |
 | 主题、基础控件与联系人弹窗 | [Theme.cs](../src/Theme.cs)、[ThemedControls.cs](../src/ThemedControls.cs)、[ModernWindow.cs](../src/ModernWindow.cs)、[ContactDialogs.cs](../src/ContactDialogs.cs) | [MainActivityViews.java](../android/app/src/main/java/org/feiqlight/android/MainActivityViews.java)（状态仍由 `MainActivity` 持有） |
-| 消息列表、绘制、回底与操作 | [BubbleHistory.cs](../src/BubbleHistory.cs)、[BubbleHistory.Layout.cs](../src/BubbleHistory.Layout.cs)、[BubbleHistory.Paint.cs](../src/BubbleHistory.Paint.cs)、[BubbleHistory.Media.cs](../src/BubbleHistory.Media.cs) | [ChatMessageListUi.java](../android/app/src/main/java/org/feiqlight/android/ChatMessageListUi.java)、[ChatPageLoader.java](../android/app/src/main/java/org/feiqlight/android/ChatPageLoader.java)、[ChatCardUi.java](../android/app/src/main/java/org/feiqlight/android/ChatCardUi.java)、[ChatMessageActionsUi.java](../android/app/src/main/java/org/feiqlight/android/ChatMessageActionsUi.java)、[ScrollBottomButton.java](../android/app/src/main/java/org/feiqlight/android/ScrollBottomButton.java) |
+| 消息列表、绘制、回底与操作 | [BubbleHistory.cs](../src/BubbleHistory.cs)、[BubbleHistory.Layout.cs](../src/BubbleHistory.Layout.cs)、[BubbleHistory.Paint.cs](../src/BubbleHistory.Paint.cs)、[BubbleHistory.Media.cs](../src/BubbleHistory.Media.cs) | [ChatMessageListUi.java](../android/app/src/main/java/org/feiqlight/android/ChatMessageListUi.java)、[ChatScroll.java](../android/app/src/main/java/org/feiqlight/android/ChatScroll.java)、[ChatPageLoader.java](../android/app/src/main/java/org/feiqlight/android/ChatPageLoader.java)、[ChatCardUi.java](../android/app/src/main/java/org/feiqlight/android/ChatCardUi.java)、[ChatMessageActionsUi.java](../android/app/src/main/java/org/feiqlight/android/ChatMessageActionsUi.java)、[ScrollBottomButton.java](../android/app/src/main/java/org/feiqlight/android/ScrollBottomButton.java) |
 | 历史、任务和文件界面 | [HistoryDialog.cs](../src/HistoryDialog.cs)、[ChatForm.HistoryLoad.cs](../src/ChatForm.HistoryLoad.cs)、[HistoryCleanup.cs](../src/HistoryCleanup.cs)、[HistoryCleanupDialog.cs](../src/HistoryCleanupDialog.cs) | [HistorySearchUi.java](../android/app/src/main/java/org/feiqlight/android/HistorySearchUi.java)、[HistoryCleanup.java](../android/app/src/main/java/org/feiqlight/android/HistoryCleanup.java)、[HistoryCleanupUi.java](../android/app/src/main/java/org/feiqlight/android/HistoryCleanupUi.java)、[TransferTasksUi.java](../android/app/src/main/java/org/feiqlight/android/TransferTasksUi.java)、[ResumeProgress.java](../android/app/src/main/java/org/feiqlight/android/ResumeProgress.java)、[FileActionsUi.java](../android/app/src/main/java/org/feiqlight/android/FileActionsUi.java)、[ChatRow.java](../android/app/src/main/java/org/feiqlight/android/ChatRow.java) |
 | 连接、发现、服务托管与剪贴板回连 | `LanService` 同名部分类型 | [ServiceConnectionHost.java](../android/app/src/main/java/org/feiqlight/android/ServiceConnectionHost.java)（状态仍归 `ChatService`）、[LanConnectionPool.java](../android/app/src/main/java/org/feiqlight/android/core/LanConnectionPool.java)、[LanDiscovery.java](../android/app/src/main/java/org/feiqlight/android/core/LanDiscovery.java)、[LanOfferStore.java](../android/app/src/main/java/org/feiqlight/android/core/LanOfferStore.java)、[LanClipboard.java](../android/app/src/main/java/org/feiqlight/android/core/LanClipboard.java) |
 | 应用恢复与媒体预览 | [MediaPreview.cs](../src/MediaPreview.cs)、[MediaBrowserGrid.cs](../src/MediaBrowserGrid.cs) | [ConnectionRestore.java](../android/app/src/main/java/org/feiqlight/android/ConnectionRestore.java)、[MediaPreview.java](../android/app/src/main/java/org/feiqlight/android/MediaPreview.java) |
