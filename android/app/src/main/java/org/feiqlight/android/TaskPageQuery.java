@@ -130,6 +130,16 @@ final class TaskPageQuery {
             }
             if (!all && result.rows.size() == SIZE) { result.more = true; break; }
             if (filter == 0) inspectStorage(service, task);
+            // 原件只影响显示。在筛选和分页之后查，避免为一个页面遍历所有发送原件。
+            if (!all && task.message.outgoing && task.message.localPaths.size() == task.message.files.size()) {
+                int index = task.message.files.indexOf(task.file);
+                String key = taskKey(task);
+                ChatService.FileProgress current = TransferTasksUi.taskProgress(task, progress.get(key));
+                if (index >= 0 && !task.message.localPaths.get(index).isEmpty()
+                        && current != null && "对方已校验保存".equals(current.state)) {
+                    task.sourceState = service.storage.outgoingState(task.message, index);
+                }
+            }
             result.rows.add(task);
         }
         if (result.rows.isEmpty()) result.number = Math.max(0, page - 1);

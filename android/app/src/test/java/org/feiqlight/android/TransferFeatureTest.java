@@ -572,12 +572,23 @@ public final class TransferFeatureTest {
             for(boolean legacyCopy:new boolean[]{false,true}) {
                 String id=(legacyCopy?"5":"4").repeat(64);File local=guestFile(context,id,"guest.txt",new byte[]{1,2,3},900);
                 android.net.Uri exported=storage.save(local,"guest.txt",new LanNode.Transfer());assertFalse(local.exists());if(legacyCopy)Files.write(local.toPath(),new byte[]{1,2,3});ChatStore.FileTask task=fileTasks(service).stream().filter(row->local.equals(row.guestFile)).findFirst().get();
-                taskActions(activity,task);Button delete=findButton(ShadowDialog.getLatestDialog().getWindow().getDecorView(),"删除本机文件");assertNotNull(delete);delete.performClick();Dialog confirm=ShadowDialog.getLatestDialog();assertTrue(dialogText(confirm).contains("将删除本机保存的文件"));confirm.dismiss();
+                taskActions(activity, task);
+                Button delete = findButton(ShadowDialog.getLatestDialog().getWindow().getDecorView(), "删除文件");
+                assertNotNull(delete);
+                delete.performClick();
+                Dialog confirm = ShadowDialog.getLatestDialog();
+                assertTrue(dialogText(confirm).contains("将删除已保存的文件"));
+                confirm.dismiss();
                 assertEquals(exported,storage.existingSaved(local));assertTrue(docs.files.containsKey(android.provider.DocumentsContract.getDocumentId(exported)));assertEquals(legacyCopy,local.isFile());
-                taskActions(activity,task);findButton(ShadowDialog.getLatestDialog().getWindow().getDecorView(),"删除本机文件").performClick();findButton(ShadowDialog.getLatestDialog().getWindow().getDecorView(),"删除文件").performClick();transferDone(service);
+                taskActions(activity, task);
+                findButton(ShadowDialog.getLatestDialog().getWindow().getDecorView(), "删除文件").performClick();
+                findButton(ShadowDialog.getLatestDialog().getWindow().getDecorView(), "删除文件").performClick();
+                transferDone(service);
                 assertFalse(local.exists());assertNull(storage.saved(local));assertFalse(docs.files.containsKey(android.provider.DocumentsContract.getDocumentId(exported)));assertEquals("guest.txt",context.getSharedPreferences("guest_received",0).getString(id,""));
                 ChatStore.FileTask deleted=fileTasks(service).stream().filter(row->local.equals(row.guestFile)).findFirst().get();assertEquals(3,deleted.file.size);assertEquals(900,deleted.message.time);assertEquals("本机文件已删除",taskState(activity,deleted));
-                taskActions(activity,deleted);assertNull(findButton(ShadowDialog.getLatestDialog().getWindow().getDecorView(),"删除本机文件"));ShadowDialog.getLatestDialog().dismiss();
+                taskActions(activity, deleted);
+                assertNull(findButton(ShadowDialog.getLatestDialog().getWindow().getDecorView(), "删除文件"));
+                ShadowDialog.getLatestDialog().dismiss();
             }
             assertTrue("删除后没有刷新传输任务",changed.get()>=2);File outside=new File(context.getFilesDir(),"outside.txt");Files.write(outside.toPath(),new byte[]{9});assertThrows(IOException.class,()->storage.delete(outside));assertTrue(outside.isFile());
         }finally{controller.destroy();}
@@ -593,7 +604,11 @@ public final class TransferFeatureTest {
                     MainActivity activity=activityController.get();settle(service);
                     for(String name:new String[]{"访客.png","访客.mp4","访客.txt"}) {
                         String id=SharedFiles.random(32);File local=guestFile(context,id,name,new byte[]{1,2,3,4},800);ChatStore.FileTask task=fileTasks(service).stream().filter(row->local.equals(row.guestFile)).findFirst().get();taskActions(activity,task);Dialog menu=ShadowDialog.getLatestDialog();View decor=menu.getWindow().getDecorView();measure(decor,786,1500);
-                        for(String label:new String[]{"打开文件","打开方式…","分享文件","查看保存位置","删除本机文件","复制文件名"}){Button action=findButton(decor,label);assertNotNull(label,action);assertTrue(label,action.getHeight()>=104);}
+                        for (String label : new String[]{"打开文件", "打开方式…", "分享文件", "查看保存位置", "删除文件", "复制文件名"}) {
+                            Button action = findButton(decor, label);
+                            assertNotNull(label, action);
+                            assertTrue(label, action.getHeight() >= 104);
+                        }
                         for(String removed:new String[]{"另存为…","保存到设置目录","保存到相册"})assertNull(findButton(decor,removed));
                         preview(decor,"guest-actions-"+(dark?"dark":"light")+"-"+name.substring(name.lastIndexOf('.')+1)+".png",(Integer)field(activity,"SURFACE"));
                         findButton(decor,"分享文件").performClick();Intent chooser=Shadows.shadowOf(activity).getNextStartedActivity();assertEquals(Intent.ACTION_CHOOSER,chooser.getAction());Intent share=chooser.getParcelableExtra(Intent.EXTRA_INTENT);assertEquals(Intent.ACTION_SEND,share.getAction());assertNotNull(share.getClipData());assertTrue(local.isFile());
@@ -632,7 +647,10 @@ public final class TransferFeatureTest {
                     ChatStore.FileTask item=fileTasks(service).stream().filter(row->local.equals(row.guestFile)).findFirst().get();assertEquals("已保存",taskState(activity,item));
                     Files.delete(docs.files.get(android.provider.DocumentsContract.getDocumentId(saved)).toPath());item=fileTasks(service).stream().filter(row->local.equals(row.guestFile)).findFirst().get();assertEquals("本机文件已删除",taskState(activity,item));assertNull(storage.saved(local));assertFalse(storage.exists(local));
                     taskActions(activity,item);Dialog dialog=ShadowDialog.getLatestDialog();View decor=dialog.getWindow().getDecorView();
-                    for(String label:new String[]{"打开文件","打开方式…","分享文件","删除本机文件"})assertNull(label,findButton(decor,label));assertNotNull(findButton(decor,"复制文件名"));
+                    for (String label : new String[]{"打开文件", "打开方式…", "分享文件", "删除文件"}) {
+                        assertNull(label, findButton(decor, label));
+                    }
+                    assertNotNull(findButton(decor, "复制文件名"));
                     measure(decor,786,1500);preview(decor,"guest-deleted-actions-"+(dark?"dark":"light")+".png",(Integer)field(activity,"SURFACE"));dialog.dismiss();
                 }
             }
@@ -856,9 +874,22 @@ public final class TransferFeatureTest {
                 Intent opened=Shadows.shadowOf(activity).getNextStartedActivity();assertEquals(Intent.ACTION_VIEW,opened.getAction());assertNotNull(opened.getData());assertTrue((opened.getFlags()&Intent.FLAG_GRANT_READ_URI_PERMISSION)!=0);
                 findButton(taskRow(activity,deleted),"接收").performClick();waitUntil(service,()->service.storage.exists(deletedLocal)&&!service.busy()&&"已保存".equals(service.progress(peer.id(),deleted.message.number,deleted.file.id,false).state));
                 taskActions(activity,deleted);View menu=ShadowDialog.getLatestDialog().getWindow().getDecorView();
-                for(String label:new String[]{"打开文件","打开方式…","分享文件","查看保存位置","删除本机文件","查看所在会话","复制文件名"})assertNotNull(label,findButton(menu,label));assertNull(findButton(menu,"文件与保存位置"));
-                findButton(menu,"删除本机文件").performClick();findButton(ShadowDialog.getLatestDialog().getWindow().getDecorView(),"删除文件").performClick();transferDone(service);assertFalse(service.storage.exists(deletedLocal));assertTrue(deletedOriginal.isFile());
-                taskActions(activity,deleted);menu=ShadowDialog.getLatestDialog().getWindow().getDecorView();assertNotNull(findButton(menu,"重新接收"));assertNull(findButton(menu,"删除本机文件"));findButton(menu,"重新接收").performClick();waitUntil(service,()->service.storage.exists(deletedLocal)&&!service.busy()&&"已保存".equals(service.progress(peer.id(),deleted.message.number,deleted.file.id,false).state));
+                for (String label : new String[]{"打开文件", "打开方式…", "分享文件", "查看保存位置", "删除文件", "查看所在会话", "复制文件名"}) {
+                    assertNotNull(label, findButton(menu, label));
+                }
+                assertNull(findButton(menu, "文件与保存位置"));
+                findButton(menu, "删除文件").performClick();
+                findButton(ShadowDialog.getLatestDialog().getWindow().getDecorView(), "删除文件").performClick();
+                transferDone(service);
+                assertFalse(service.storage.exists(deletedLocal));
+                assertTrue(deletedOriginal.isFile());
+                taskActions(activity, deleted);
+                menu = ShadowDialog.getLatestDialog().getWindow().getDecorView();
+                assertNotNull(findButton(menu, "重新接收"));
+                assertNull(findButton(menu, "删除文件"));
+                findButton(menu, "重新接收").performClick();
+                waitUntil(service, () -> service.storage.exists(deletedLocal) && !service.busy()
+                        && "已保存".equals(service.progress(peer.id(), deleted.message.number, deleted.file.id, false).state));
                 for(boolean dark:new boolean[]{false,true}) {
                     ((Dialog)field(activity,"tasksDialog")).dismiss();settle(service);context.getSharedPreferences("settings",0).edit().putBoolean("dark_mode",dark).commit();invokeNoArgs(activity,"rerenderPreservingState");showTasks(activity);settle(service);
                     View view=((Dialog)field(activity,"tasksDialog")).getWindow().getDecorView();measure(view,786,1500);preview(view,"transfers-direct-actions-"+(dark?"dark":"light")+".png",(Integer)field(activity,"SURFACE"));

@@ -79,6 +79,7 @@ namespace FeiqLight.Tests
                 window.Location = Screen.FromControl(window).WorkingArea.Location;
                 window.ClientSize = new Size(760, Math.Min(840, Screen.FromControl(window).WorkingArea.Height - 8));
                 var list = Field<ListBox>(window, "list");
+                window.Height -= Math.Max(0, list.ClientSize.Height - list.ItemHeight * 3);
                 var cache = Field<Dictionary<string, Bitmap>>(window, "thumbnails");
                 try { Pump(() => paths.Take(3).All(path => cache.ContainsKey(path)), "三张图片没有全部完成解码"); }
                 catch
@@ -94,7 +95,7 @@ namespace FeiqLight.Tests
                 list.TopIndex = list.Items.Count - 1;
                 Pump(() => cache.ContainsKey(paths[4]) && cache.ContainsKey(paths[3]), "滚动后未处理末行");
                 Check(cache[paths[4]] == null && cache[paths[3]] != null, "损坏图未回落或发送原图缺失");
-                if (list.TopIndex > 0) Check(!cache.ContainsKey(paths[0]), "滚动后未释放离屏预览");
+                Check(list.TopIndex > 0 && !cache.ContainsKey(paths[0]), "滚动后未释放离屏预览");
                 list.TopIndex = 0;
                 Pump(() => cache.ContainsKey(paths[0]) && cache[paths[0]] != null, "返回开头未重载 WebP");
                 PressRow(window, 0, true);
@@ -105,19 +106,21 @@ namespace FeiqLight.Tests
                 outgoing.Time = DateTime.Now.AddHours(1);
                 window.RefreshLocalFiles();
                 Check(marked.Count == 3 && list.Items[0].ToString().Contains("发送原件"), "刷新换序后丢失选择");
+                SaveSnapshot(window, "task-selected-light");
                 Theme.Change(true, "blue");
                 window.ClientSize = new Size(620, 680);
                 SaveSnapshot(window, "task-selected-dark");
                 var delete = Field<Button>(window, "deleteSelected");
+                Check(delete.AccessibleName == "删除文件" && ((RoundedButton)delete).Glyph == "trash", "删除图标或操作名称错误");
                 Check(delete.Enabled && !Field<Button>(window, "resumeSelected").Enabled, "多选动作状态错误");
                 using (File.Open(paths[2], FileMode.Open, FileAccess.Read, FileShare.Read))
                 {
-                    string notice = FinishDialogs(delete.PerformClick, "删除所选本机文件？", "删除文件");
+                    string notice = FinishDialogs(delete.PerformClick, "删除所选文件？", "删除文件");
                     Check(notice.Contains("部分文件未删除") && !File.Exists(paths[0]) && File.Exists(paths[2]),
                         "部分删除失败时提交范围错误：" + notice);
                 }
                 Check(delete.Enabled, "部分失败后无法重试");
-                FinishDialogs(delete.PerformClick, "删除所选本机文件？", "删除文件");
+                FinishDialogs(delete.PerformClick, "删除所选文件？", "删除文件");
                 Check(!File.Exists(paths[2]) && File.Exists(paths[1]) && File.Exists(paths[3]), "重试误删或未提交");
                 var reopened = new LocalStore(store.Root).History(record.PeerId, 10).Single(r => r.Packet == record.Packet);
                 Check(reopened.Transfers.Select(f => f.Status).SequenceEqual(new[] { "本机文件已删除", "已保存", "本机文件已删除" }),
@@ -127,12 +130,12 @@ namespace FeiqLight.Tests
                 var menu = Field<ContextMenuStrip>(window, "menu");
                 menu.Items.Cast<ToolStripItem>().Single(item => item.Text == "多选").PerformClick();
                 menu.Close();
-                FinishDialogs(delete.PerformClick, "删除所选本机文件？", "删除文件", null,
+                FinishDialogs(delete.PerformClick, "删除所选文件？", "删除文件", null,
                     () => Field<TextBox>(window, "query").Text = "发送原件");
                 Check(File.Exists(paths[1]) && marked.Count == 0, "确认期间改筛选仍删除旧范围");
                 Field<TextBox>(window, "query").Clear();
                 PressRow(window, TransferIndex(list, 186, 1), true);
-                string changed = FinishDialogs(delete.PerformClick, "删除所选本机文件？", "删除文件", null,
+                string changed = FinishDialogs(delete.PerformClick, "删除所选文件？", "删除文件", null,
                     () => File.WriteAllText(paths[1], "替换后的新文件"));
                 Check(changed.Contains("部分文件未删除") && File.ReadAllText(paths[1]) == "替换后的新文件",
                     "确认期间替换的文件未保留");
@@ -167,7 +170,7 @@ namespace FeiqLight.Tests
                 PressRow(window, TransferIndex(list, 301, 0), true);
                 PressRow(window, TransferIndex(list, 302, 0), false);
                 PressRow(window, TransferIndex(list, 303, 0), false);
-                string notice = FinishDialogs(delete.PerformClick, "删除所选本机文件？", "删除文件", null, () =>
+                string notice = FinishDialogs(delete.PerformClick, "删除所选文件？", "删除文件", null, () =>
                 {
                     peer.Nickname = "新设备名";
                     File.Move(moved, moved + ".bak");
@@ -187,7 +190,7 @@ namespace FeiqLight.Tests
                         + "/" + removed.Status + "，" + notice);
                 var shown = Field<BubbleHistory>(main.ActiveChat, "history").Records.Single(r => r.Packet == 302);
                 Check(shown.Transfers.Single().LocalPath == null, "聊天仍保留已移走文件的路径");
-                FinishDialogs(delete.PerformClick, "删除所选本机文件？", "删除文件");
+                FinishDialogs(delete.PerformClick, "删除所选文件？", "删除文件");
                 Check(File.Exists(replaced), "部分失败后直接重试误删了确认期间的同名替换件");
                 var outgoing = LocalFileRecord(peer, 305, kept, true, "已送达");
                 main.TrackTransfer(outgoing);
@@ -292,16 +295,21 @@ namespace FeiqLight.Tests
                 main.Show();
                 window.Show();
                 Pump(() => Field<ListBox>(window, "list").Items.Count == 3, "未显示接收任务");
+                var list = Field<ListBox>(window, "list");
+                // 原生列表会先滚动再通知 MouseDown，保证实际按到只露出一半的第三行。
+                window.Height += list.ItemHeight * 5 / 2 - list.ClientSize.Height;
+                Check(list.GetItemRectangle(2).Top + 24 < list.Height && list.GetItemRectangle(2).Bottom > list.Height,
+                    "未覆盖半可见末行");
                 PressRow(window, 0, true);
                 PressRow(window, 2, false);
+                Check(Field<HashSet<string>>(window, "marked").Count == 2, "点击半可见末行漏选");
                 Field<Button>(window, "resumeSelected").PerformClick();
                 Check(record.Transfers.Select(file => file.Status).SequenceEqual(new[] { "排队中", "已暂停", "排队中" }),
-                    "继续未准确命中两项");
+                    "继续未准确命中两项：" + String.Join(",", record.Transfers.Select(file => file.Status)));
                 PressRow(window, 2, false);
                 Field<Button>(window, "pauseSelected").PerformClick();
                 Check(record.Transfers.Select(file => file.Status).SequenceEqual(new[] { "已暂停", "已暂停", "排队中" }),
                     "暂停越过所选范围");
-                var list = Field<ListBox>(window, "list");
                 Check(CommandKey(list, Keys.Escape) && !Field<Label>(window, "selectedCount").Visible, "Esc 未退出");
                 PressRow(window, 1, true);
                 Field<RoundedButton[]>(window, "filters")[3].PerformClick();

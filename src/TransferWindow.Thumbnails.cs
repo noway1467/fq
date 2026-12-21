@@ -27,7 +27,7 @@ namespace FeiqLight
 
         private void DrawTaskIcon(Graphics g, Rectangle row, Item item, float scale, bool selected)
         {
-            int edge = (int)(56 * scale);
+            int edge = (int)(48 * scale);
             var bounds = new Rectangle(row.Left + (int)(12 * scale), row.Top + (row.Height - edge) / 2, edge, edge);
             string path = PreviewPath(item);
             Bitmap picture = null;
@@ -35,7 +35,7 @@ namespace FeiqLight
             if (path != null || thumbnails.Count != 0) ScheduleThumbnails(edge);
             if (picture == null)
             {
-                Rectangle badge = Rectangle.Inflate(bounds, -(int)(7 * scale), -(int)(7 * scale));
+                Rectangle badge = Rectangle.Inflate(bounds, -(int)(4 * scale), -(int)(4 * scale));
                 Theme.DrawFileBadge(g, badge, item.File.Name, item.Ended && !item.Complete, item.Active, item.DisplayPercent);
             }
             else

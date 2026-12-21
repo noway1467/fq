@@ -63,6 +63,8 @@ function Get-VerificationPlan([string[]]$Files) {
                 'tools/webp-resources[.]ps1|tests/(media-preview[.]ps1|MediaPreviewRegressionTests[.]cs))$')
             WindowsMedia = $true; WindowsTransfer = @('selection') },
         @{ Pattern = '^src/Dialogs[.]cs$'; WindowsTransfer = @('local-files', 'selection') },
+        @{ Pattern = '^src/Theme[.]cs$'; WindowsTransfer = @('selection', 'source-layout') },
+        @{ Pattern = '^tests/ScrollbarTests[.]cs$'; WindowsTransfer = @('scrollbar') },
         @{ Pattern = '^src/TransferWindow([.](Selection|Thumbnails|Batch))?[.]cs$'
             WindowsTransfer = @('selection', 'scrollbar') },
         @{ Pattern = '^(src/MainForm[.]TransferActions|src/LocalStore[.]ReceivedRecovery|tests/TransferFeatureTests[.]Selection)[.]cs$'

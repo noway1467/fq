@@ -66,12 +66,12 @@ final class TaskFileDeletion {
     int count() { return versions.size(); }
 
     String emptyReason() {
-        return reviewFailure != null ? reviewFailure : "所选任务中没有可删除的本机接收文件，请检查保存位置或稍后重试";
+        return reviewFailure != null ? reviewFailure : "所选任务中没有可删除的接收文件，请检查保存位置或稍后重试";
     }
 
     String detail(int selected) {
         boolean guest = versions.keySet().stream().anyMatch(file -> targets.get(file).guestFile != null);
-        return "已选 " + selected + " 项，将删除 " + count() + " 个已保存的本机接收文件。"
+        return "已选 " + selected + " 项，将删除 " + count() + " 个已保存的接收文件。"
                 + (selected > count() ? "其余 " + (selected - count()) + " 项将跳过。" : "")
                 + (reviewFailure == null ? "" : "\n" + reviewFailure)
                 + "\n聊天记录与发送原件保留。" + (guest ? "访客文件无法重新接收。" : "") + "此操作无法撤销。";
@@ -156,7 +156,7 @@ final class TaskFileDeletion {
             }
             int skipped = count() - deleted - failed;
             String reason = service.receiveCurrent(epoch) ? " 个处理中或已变更的文件" : " 个，连接状态已变更";
-            done.accept("已删除 " + deleted + " 个本机接收文件"
+            done.accept("已删除 " + deleted + " 个接收文件"
                     + (skipped == 0 ? "" : "，跳过 " + skipped + reason)
                     + (failed == 0 ? "" : "，失败 " + failed + " 个")
                     + (failure == null ? "" : " · " + failure));

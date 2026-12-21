@@ -57,8 +57,12 @@ public final class TaskSelectionTest extends UiTestSupport {
     }
 
     private static void action(TaskAdapter tasks, String name) {
-        assertTrue(text(tasks.dialog, "所选操作").performClick());
-        clickDialogButton(name);
+        View action = descendants(decor(tasks.dialog)).stream().filter(v -> v instanceof IconButton
+                && name.equals(v.getContentDescription()) && v.getVisibility() == View.VISIBLE)
+                .findFirst().orElseThrow(() -> new AssertionError("未找到多选图标 " + name));
+        assertEquals(name, action.getTooltipText());
+        assertTrue(action.isEnabled());
+        assertTrue(action.performClick());
     }
 
     @Test public void selectedReceivesSpanPagesAndRespectSelectionChanges() throws Exception {
@@ -100,7 +104,7 @@ public final class TaskSelectionTest extends UiTestSupport {
             assertTrue(((CheckBox) f.taskRow(0).findViewWithTag("task-check")).isChecked());
             assertFalse(((CheckBox) f.taskRow(1).findViewWithTag("task-check")).isChecked());
             assertEquals(View.GONE, f.taskRow(0).findViewWithTag("task-actions").getVisibility());
-            action(tasks, "暂停所选接收");
+            action(tasks, "暂停接收");
             settle(f.service);
             for (int id : new int[]{0, 52}) assertEquals("已暂停", f.service.progress(sender.id(), 32, id, false).state);
             assertEquals("排队中", f.service.progress(sender.id(), 32, 1, false).state);
@@ -108,7 +112,7 @@ public final class TaskSelectionTest extends UiTestSupport {
             // 占满接收并发，继续后核对手动队列，避免触发真实网络。
             f.service.activeReceives.put("other", new ChatService.ReceiveRequest(sender, 77, batch.files.get(1)));
             select(tasks, 0);
-            action(tasks, "继续所选接收");
+            action(tasks, "继续接收");
             settle(f.service);
             assertEquals("排队中", f.service.progress(sender.id(), 32, 0, false).state);
             assertEquals("已暂停", f.service.progress(sender.id(), 32, 52, false).state);
@@ -148,7 +152,7 @@ public final class TaskSelectionTest extends UiTestSupport {
             TaskAdapter tasks = f.activity.taskAdapter;
             select(tasks, 0);
             select(tasks, 1);
-            action(tasks, "继续所选接收");
+            action(tasks, "继续接收");
             assertTrue(tasks.selected.active());
             assertEquals("所选任务中没有可继续的接收", ShadowToast.getTextOfLatestToast());
             assertEquals("本次接收 0 / 2", batch.summary());
@@ -176,7 +180,7 @@ public final class TaskSelectionTest extends UiTestSupport {
             f.show();
             TaskAdapter tasks = f.activity.taskAdapter;
             for (int i = 0; i < files.size(); i++) select(tasks, i);
-            action(tasks, "删除所选本机文件");
+            action(tasks, "删除文件");
             settle(f.service);
             // 第三项写入 SQLite 后，停在 SAF 摘要核验，第四项还没有开始。
             docs.openedGate = new CountDownLatch(1);
@@ -240,12 +244,12 @@ public final class TaskSelectionTest extends UiTestSupport {
             TaskAdapter tasks = f.activity.taskAdapter;
             assertEquals(6, tasks.getCount());
             for (int i = 0; i < tasks.getCount(); i++) if (tasks.items.get(i).file.id != 1) select(tasks, i);
-            action(tasks, "删除所选本机文件");
+            action(tasks, "删除文件");
             settle(f.service);
             clickDialogButton("取消");
             assertTrue(tasks.selected.active());
             assertTrue(received.get(0).exists());
-            action(tasks, "删除所选本机文件");
+            action(tasks, "删除文件");
             settle(f.service);
             Dialog confirmation = ShadowDialog.getLatestDialog();
             Button confirm = (Button) text(confirmation, "删除文件");
@@ -298,7 +302,7 @@ public final class TaskSelectionTest extends UiTestSupport {
             select(tasks, 0);
             select(tasks, 1);
             select(tasks, 2);
-            action(tasks, "删除所选本机文件");
+            action(tasks, "删除文件");
             settle(f.service);
             clickDialogButton("删除文件");
             settle(f.service);
@@ -312,13 +316,72 @@ public final class TaskSelectionTest extends UiTestSupport {
             db.execSQL("DROP TRIGGER deny_task");
             select(tasks, 0);
             select(tasks, 1);
-            action(tasks, "删除所选本机文件");
+            action(tasks, "删除文件");
             settle(f.service);
             clickDialogButton("删除文件");
             settle(f.service);
             assertFalse(second.exists());
             assertTrue(f.service.receivedFileOperations.isEmpty());
             assertEquals(3, f.store.findMessage(sender.id(), 89, false).files.size());
+        }
+    }
+
+    @Test public void outgoingDeletionKeepsReceiptAndDistinguishesLostAccess() throws Exception {
+        try (Fixture f = new Fixture()) {
+            LanNode.Peer target = peer("stored", "已保存设备");
+            f.contacts(target);
+            LanNode.Message sent = file(target.id(), 102, "原件.txt", 100).message;
+            sent.outgoing = true;
+            File local = new File(f.service.getFilesDir(), "原件.txt");
+            Files.write(local.toPath(), new byte[]{1});
+            sent.localPaths.add(local.getAbsolutePath());
+            FileFeaturesTest.Docs docs = FileFeaturesTest.provider(f.service);
+            docs.forbidMainQueries = true;
+            android.net.Uri tree = DocumentsContract.buildTreeDocumentUri("feiq.documents", "root");
+            f.service.getContentResolver().takePersistableUriPermission(tree, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            String subdir = docs.createDocument("root", DocumentsContract.Document.MIME_TYPE_DIR, "相册");
+            String id = docs.createDocument(subdir, "text/plain", "外部.txt");
+            sent.files.add(new Protocol.Attachment(2, "外部.txt", 1, 1));
+            sent.files.get(1).relativePath = "测试接收目录/相册/外部.txt";
+            sent.localPaths.add("uri:" + DocumentsContract.buildDocumentUriUsingTree(tree, id));
+            String single = docs.createDocument("root", "text/plain", "单文件.txt");
+            android.net.Uri document = DocumentsContract.buildDocumentUri("feiq.documents", single);
+            f.service.getContentResolver().takePersistableUriPermission(document, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            sent.files.add(new Protocol.Attachment(3, "单文件.txt", 1, 1));
+            sent.localPaths.add("uri:" + document);
+            f.io.submit(() -> {
+                f.store.message(target, sent, false, false);
+                for (Protocol.Attachment file : sent.files) {
+                    String key = ChatService.fileKey(target.id(), sent.number, file.id, true);
+                    f.store.transfer(key, target.id(), sent.number, 100, "对方已校验保存");
+                }
+            }).get(5, TimeUnit.SECONDS);
+            f.show();
+            TaskAdapter tasks = f.activity.taskAdapter;
+            text(tasks.dialog, "已完成").performClick();
+            assertEquals(3, tasks.getCount());
+            String receipt = "100% · 对方已校验保存";
+            assertEquals(receipt, ((TextView) f.taskRow(0).findViewWithTag("task-status")).getText());
+            Files.delete(local.toPath());
+            docs.deny = true;
+            f.activity.loadTaskRows();
+            f.awaitPages();
+            assertEquals("本机已删除 · " + receipt, ((TextView) f.taskRow(0).findViewWithTag("task-status")).getText());
+            assertEquals("原文件不可用 · " + receipt, ((TextView) f.taskRow(1).findViewWithTag("task-status")).getText());
+            Files.write(local.toPath(), new byte[]{1});
+            docs.deny = false;
+            docs.deleteDocument(id);
+            docs.deleteDocument(single);
+            f.activity.loadTaskRows();
+            f.awaitPages();
+            assertEquals(receipt, ((TextView) f.taskRow(0).findViewWithTag("task-status")).getText());
+            assertEquals("本机已删除 · " + receipt, ((TextView) f.taskRow(1).findViewWithTag("task-status")).getText());
+            assertEquals("本机已删除 · " + receipt, ((TextView) f.taskRow(2).findViewWithTag("task-status")).getText());
+            assertTrue(tasks.count.getText().toString().contains("3 个已完成"));
+            View root = decor(tasks.dialog);
+            measure(root, 786, 1500, true);
+            snapshotView(root, "transfer-deleted-source");
+            assertEquals("对方已校验保存", f.store.transfer(ChatService.fileKey(target.id(), 102, 2, true)).state);
         }
     }
 

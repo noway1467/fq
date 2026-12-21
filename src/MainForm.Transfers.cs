@@ -509,7 +509,7 @@ namespace FeiqLight
             }
             using (var confirm = new ConfirmDialog(
                 "删除这个文件？",
-                path + "\n\n仅删除这个本机文件，聊天记录与对方文件保留。此操作无法撤销。",
+                path + "\n\n将删除这个接收文件，聊天记录与对方文件保留。此操作无法撤销。",
                 "删除文件",
                 true))
             {
@@ -528,7 +528,7 @@ namespace FeiqLight
                 store.DeleteReceivedFile(record, path);
                 TrackTransfer(record);
                 if (chat != null && !chat.IsDisposed) chat.Delivery(record);
-                FileReceiveStatus("已删除本机文件：" + Path.GetFileName(path));
+                FileReceiveStatus("已删除文件：" + Path.GetFileName(path));
             }
             catch (Exception error)
             {

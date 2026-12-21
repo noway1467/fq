@@ -103,7 +103,7 @@ final class TransferTasksUi {
         controls.addView(input, ip);
 
         TextView count = a.text("正在读取传输记录…", 12, a.MUTED);
-        count.setPadding(0, a.dp(9), 0, a.dp(7));
+        count.setPadding(0, a.dp(8), 0, a.dp(6));
         TaskAdapter tasks = new TaskAdapter(a, count, input, dialog, sourceKey);
         a.taskAdapter = tasks;
         tasks.selected.install(header, back, caption, queueMenu);
@@ -243,7 +243,11 @@ final class TransferTasksUi {
 
     private LinearLayout buildFilterBar(TaskAdapter tasks) {
         LinearLayout filters = a.row();
-        filters.setPadding(a.dp(16), 0, a.dp(16), 0);
+        filters.setPadding(a.dp(3), a.dp(3), a.dp(3), a.dp(3));
+        filters.setBackground(a.shape(a.PALE, 12));
+        LinearLayout.LayoutParams strip = new LinearLayout.LayoutParams(-1, -2);
+        strip.setMargins(a.dp(16), a.dp(2), a.dp(16), 0);
+        filters.setLayoutParams(strip);
         String[] names = {"全部", "进行中", "待处理", "已完成"};
         List<Button> picks = new ArrayList<>();
         for (int i = 0; i < names.length; i++) {
@@ -263,9 +267,12 @@ final class TransferTasksUi {
                 boolean changed = tasks.filter != index;
                 tasks.filter = index;
                 for (int j = 0; j < picks.size(); j++) {
-                    picks.get(j).setTextColor(j == index ? a.BLUE : a.MUTED);
-                    picks.get(j).setBackground(a.shape(
-                            j == index ? a.accentSoftColor() : a.SURFACE, MainActivity.CONTROL_RADIUS));
+                    Button tab = picks.get(j);
+                    boolean selected = j == index;
+                    tab.setSelected(selected);
+                    tab.setTextColor(selected ? a.INK : a.MUTED);
+                    tab.setTypeface(null, selected ? Typeface.BOLD : Typeface.NORMAL);
+                    tab.setBackground(a.shape(selected ? a.SURFACE : android.graphics.Color.TRANSPARENT, 9));
                 }
                 if (changed) tasks.resetPage();
                 else tasks.refresh();
@@ -374,10 +381,14 @@ final class TransferTasksUi {
     }
 
     String taskLabel(ChatStore.FileTask item, String state, ChatService.FileProgress progress) {
-        int percent = taskComplete(state) ? 100
-                : progress == null || state.equals("本机文件已删除") ? 0 : progress.percent;
+        if (state.equals("本机文件已删除")) return "本机已删除";
+        int percent = taskComplete(state) ? 100 : progress == null ? 0 : progress.percent;
         String stage = progress == null ? state : progress.displayStage(state);
         String label = TransferStage.showsPercent(state, percent) ? percent + "% · " + stage : stage;
+        if (item.message.outgoing && taskComplete(state)) {
+            if (item.sourceState == ReceivedStorage.SourceState.MISSING) return "本机已删除 · " + label;
+            if (item.sourceState == ReceivedStorage.SourceState.UNAVAILABLE) return "原文件不可用 · " + label;
+        }
         if (progress != null && progress.bytesPerSecond > 0 && TransferStage.movingBytes(state)) {
             double seconds = item.file.size * (1 - progress.percent / 100.0) / progress.bytesPerSecond;
             String remaining = seconds >= 60
@@ -462,13 +473,15 @@ final class TransferTasksUi {
     }
 
     Drawable taskButtonBackground(boolean danger) {
-        int fill = danger ? a.SURFACE : a.accentSoftColor();
-        GradientDrawable bg = a.shape(fill, 8);
-        return new RippleDrawable(ColorStateList.valueOf(a.accentSoftColor()), bg, null);
+        int color = taskButtonInk(danger);
+        int fill = MainActivity.blendColor(color, a.SURFACE, a.isDarkTheme() ? .14f : .09f);
+        GradientDrawable bg = a.shape(fill, MainActivity.CONTROL_RADIUS);
+        return new RippleDrawable(ColorStateList.valueOf(color & 0x00ffffff | 0x24000000), bg, null);
     }
 
     int taskButtonInk(boolean danger) {
-        return danger ? (a.isDarkTheme() ? 0xffffa0a5 : 0xffb42330) : a.BLUE;
+        return danger ? (a.isDarkTheme() ? 0xffffa0a5 : 0xffb42330)
+                : MainActivity.blendColor(a.BLUE, a.INK, a.isDarkTheme() ? .64f : .74f);
     }
 
     Button taskButton(LinearLayout row) {
@@ -643,7 +656,8 @@ final class TransferTasksUi {
         String state = taskState(item);
         Uri uri = item.openUri;
         LinearLayout content = a.column();
-        content.addView(a.text(state + " · " + MainActivity.size(item.file.size), 13, a.MUTED));
+        String status = taskLabel(item, state, taskProgress(item));
+        content.addView(a.text(status + " · " + MainActivity.size(item.file.size), 13, a.MUTED));
         Dialog actions = a.sheet(item.file.name, content, null, null);
         if (!item.message.outgoing && uri != null) {
             File local = source.receivedFile(item.peer, item.message.number, item.file);
@@ -653,9 +667,9 @@ final class TransferTasksUi {
             a.fileActionsUi.fileAction(content, actions, "分享文件", () -> a.openFile(uri, item.file.name, true));
             a.fileActionsUi.fileAction(content, actions, "查看保存位置",
                     () -> a.fileActionsUi.showFileLocation(local, item.file));
-            a.fileActionsUi.fileAction(content, actions, "删除本机文件", () -> a.fileActionsUi.confirm(
+            a.fileActionsUi.fileAction(content, actions, "删除文件", () -> a.fileActionsUi.confirm(
                     "删除这个文件？",
-                    item.file.name + "\n将删除本机保存的文件，聊天记录与对方文件保留。此操作无法撤销。",
+                    item.file.name + "\n将删除已保存的文件，聊天记录与对方文件保留。此操作无法撤销。",
                     "删除文件",
                     () -> {
                         if (a.service == source) {
@@ -705,7 +719,7 @@ final class TransferTasksUi {
 
     private void showGuestTaskActions(ChatStore.FileTask item) {
         LinearLayout box = a.column();
-        box.addView(a.text("浏览器访客 · " + taskState(item), 13, a.MUTED));
+        box.addView(a.text("浏览器访客 · " + taskLabel(item, taskState(item), null), 13, a.MUTED));
         Dialog dialog = a.sheet(item.file.name, box, null, null);
         Uri uri = item.openUri;
         if (uri != null) {
@@ -714,9 +728,9 @@ final class TransferTasksUi {
                     () -> a.fileActionsUi.openFileWith(uri, item.file.name, false, true));
             a.fileActionsUi.fileAction(box, dialog, "分享文件", () -> a.openFile(uri, item.file.name, true));
             ChatService source = a.service;
-            a.fileActionsUi.fileAction(box, dialog, "删除本机文件", () -> a.fileActionsUi.confirm(
+            a.fileActionsUi.fileAction(box, dialog, "删除文件", () -> a.fileActionsUi.confirm(
                     "删除这个文件？",
-                    item.file.name + "\n将删除本机保存的文件，接收记录保留，无法重新接收。此操作无法撤销。",
+                    item.file.name + "\n将删除已保存的文件，接收记录保留，无法重新接收。此操作无法撤销。",
                     "删除文件",
                     () -> {
                         if (source != null && a.service == source) source.deleteGuestFile(item.guestFile);

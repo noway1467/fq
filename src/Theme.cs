@@ -379,6 +379,10 @@ namespace FeiqLight
                     case "more": foreach (float y in new[] { 5.5F, 12F, 18.5F }) g.FillEllipse(b, 10.2F, y - 1.8F, 3.6F, 3.6F); break;
                     case "plus": g.DrawLine(p, 12, 5, 12, 19); g.DrawLine(p, 5, 12, 19, 12); break;
                     case "close": g.DrawLine(p, 6.5F, 6.5F, 17.5F, 17.5F); g.DrawLine(p, 17.5F, 6.5F, 6.5F, 17.5F); break;
+                    case "pause":
+                        using (var left = RoundedF(new RectangleF(5.5F, 4.5F, 4.5F, 15), 1.5F)) g.FillPath(b, left);
+                        using (var right = RoundedF(new RectangleF(14, 4.5F, 4.5F, 15), 1.5F)) g.FillPath(b, right);
+                        break;
                     case "min": using (Pen thin = new Pen(color, 1.2F)) g.DrawLine(thin, 6.5F, 12.5F, 17.5F, 12.5F); break;
                     case "max": using (Pen thin = new Pen(color, 1.2F)) using (GraphicsPath path = RoundedF(new RectangleF(6.5F, 6.5F, 11, 11), 1.5F)) g.DrawPath(thin, path); break;
                     case "code": g.DrawLines(p, new[] { new PointF(8, 7), new PointF(3, 12), new PointF(8, 17) }); g.DrawLines(p, new[] { new PointF(16, 7), new PointF(21, 12), new PointF(16, 17) }); g.DrawLine(p, 13.5F, 5, 10.5F, 19); break;

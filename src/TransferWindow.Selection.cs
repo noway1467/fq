@@ -11,32 +11,37 @@ namespace FeiqLight
         private readonly HashSet<string> marked = new HashSet<string>(StringComparer.Ordinal);
         private readonly Timer longPress = new Timer { Interval = 500 };
         private Point pressedPoint;
+        private int pressedTop;
         private string pressedKey;
         private bool selectionClick;
         private readonly Label selectedCount = Theme.Label("", Theme.Section, Theme.Ink);
-        private readonly Button pauseSelected = Theme.Button("暂停接收", null, false);
-        private readonly Button resumeSelected = Theme.Button("继续接收", null, false);
-        private readonly Button deleteSelected = Theme.Button("删除本机文件", null, false);
-        private readonly Button exitSelection = Theme.Button("退出多选", null, false);
+        private readonly Button pauseSelected = Theme.IconButton("pause", "暂停接收", null, false);
+        private readonly Button resumeSelected = Theme.IconButton("play", "继续接收", null, false);
+        private readonly Button deleteSelected = Theme.IconButton("trash", "删除文件", null, false);
+        private readonly Button exitSelection = Theme.IconButton("close", "退出多选", null, false);
 
         private Control CreateFooter(Control regular)
         {
             var host = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
-            var bar = new TableLayoutPanel
+            var bar = new BufferedLayoutTable
             {
                 Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = regular.Padding,
                 RowCount = 1, ColumnCount = 5, Visible = false
             };
+            bar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            bar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 48));
             bar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             selectedCount.Dock = DockStyle.Fill;
-            bar.Controls.Add(selectedCount, 0, 0);
-            int column = 1;
-            foreach (Button button in new[] { pauseSelected, resumeSelected, deleteSelected, exitSelection })
+            selectedCount.Margin = new Padding(8, 0, 0, 0);
+            bar.Controls.Add(selectedCount, 1, 0);
+            int column = 2;
+            foreach (Button button in new[] { exitSelection, pauseSelected, resumeSelected, deleteSelected })
             {
-                bar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, button == deleteSelected ? 128 : 98));
+                if (button != exitSelection) bar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 50));
                 button.Dock = DockStyle.Fill;
-                button.Margin = new Padding(4, 0, 4, 0);
-                bar.Controls.Add(button, column++, 0);
+                button.Margin = new Padding(4, 2, 4, 2);
+                tips.SetToolTip(button, button.AccessibleName);
+                bar.Controls.Add(button, button == exitSelection ? 0 : column++, 0);
             }
             pauseSelected.Click += delegate { ChangeSelectedReceives(true); };
             resumeSelected.Click += delegate { ChangeSelectedReceives(false); };
@@ -61,8 +66,8 @@ namespace FeiqLight
             list.MouseDown += (sender, e) =>
             {
                 CancelPress();
-                int index = list.IndexFromPoint(e.Location);
-                if (index < 0 || batchOperationPending || taskOperationPending) return;
+                int index = e.Button == MouseButtons.Left ? list.PressIndex : list.IndexFromPoint(e.Location);
+                if (index < 0 || index >= list.Items.Count || batchOperationPending || taskOperationPending) return;
                 if (e.Button == MouseButtons.Right && marked.Count == 0)
                 {
                     list.SelectedIndex = index;
@@ -78,6 +83,7 @@ namespace FeiqLight
                     return;
                 }
                 pressedPoint = e.Location;
+                pressedTop = list.TopIndex;
                 pressedKey = item.Key;
                 longPress.Start();
             };
@@ -95,8 +101,9 @@ namespace FeiqLight
             {
                 string key = pressedKey;
                 CancelPress();
-                int index = list.IndexFromPoint(pressedPoint);
-                if (!list.Capture || index < 0 || key != ((Item)list.Items[index]).Key) return;
+                int index = list.PressIndex;
+                if (!list.Capture || pressedTop != list.TopIndex || index < 0 || index >= list.Items.Count
+                    || key != ((Item)list.Items[index]).Key) return;
                 ToggleTask((Item)list.Items[index]);
             };
         }
@@ -171,11 +178,11 @@ namespace FeiqLight
             int generation = batchGeneration;
             var reviewed = targets.ToDictionary(item => item.Key,
                 item => new MainForm.SelectedTransfer(item.Record, item.File));
-            string message = "已选 " + marked.Count + " 项，将删除其中 " + reviewed.Count + " 个已保存的本机接收文件。"
+            string message = "已选 " + marked.Count + " 项，将删除其中 " + reviewed.Count + " 个已保存的接收文件。"
                 + "\n聊天记录保留，此操作无法撤销。";
             if (targets.Any(item => item.Record.PeerId == "browser-guests"))
                 message += "\n浏览器访客的文件删除后无法重新接收。";
-            using (var confirm = new ConfirmDialog("删除所选本机文件？", message, "删除文件", true))
+            using (var confirm = new ConfirmDialog("删除所选文件？", message, "删除文件", true))
                 if (confirm.ShowDialog(this) != DialogResult.OK) return;
             if (IsDisposed || generation != batchGeneration) return;
             // 确认期间设备改名或任务状态变化也会让行离开筛选，搜索词本身可能没有变化。

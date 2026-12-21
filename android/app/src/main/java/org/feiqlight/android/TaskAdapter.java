@@ -375,7 +375,6 @@ final class TaskAdapter extends BaseAdapter {
         ChatStore.FileTask item=items.get(position);LinearLayout box;
         if(old==null){
             box=host.column();
-            box.setPadding(host.dp(16),host.dp(10),host.dp(16),host.dp(10));
             LinearLayout mainRow=host.row();mainRow.setTag("task-main");
             mainRow.setGravity(Gravity.CENTER_VERTICAL);
             box.addView(mainRow,new LinearLayout.LayoutParams(-1,-2));
@@ -384,7 +383,7 @@ final class TaskAdapter extends BaseAdapter {
             LinearLayout info=host.column();info.setTag("task-info");
             LinearLayout.LayoutParams ip=new LinearLayout.LayoutParams(0,-2,1);ip.leftMargin=host.dp(10);
             mainRow.addView(info,ip);
-            TextView name = host.text("", 14, host.INK);
+            TextView name = host.text("", 15, host.INK);
             name.setTag("task-name");
             name.setTypeface(Typeface.create("sans-serif-medium", Typeface.NORMAL));
             name.setSingleLine();
@@ -435,7 +434,11 @@ final class TaskAdapter extends BaseAdapter {
         boolean failed=state.contains("失败")||state.contains("拒绝")||state.contains("取消")||state.equals("本机文件已删除");
         int color = failed ? host.taskButtonInk(true) : host.MUTED;
         if (MainActivity.taskActive(state)) color = host.BLUE;
-        if (MainActivity.taskComplete(state)) color = host.ONLINE;
+        if (MainActivity.taskComplete(state)) {
+            color = MainActivity.blendColor(host.ONLINE, host.INK, host.isDarkTheme() ? .90f : .70f);
+            if (item.sourceState == ReceivedStorage.SourceState.MISSING
+                    || item.sourceState == ReceivedStorage.SourceState.UNAVAILABLE) color = host.MUTED;
+        }
         status.setTextColor(color);
         ProgressBar bar=box.findViewWithTag("task-progress");
         bar.setProgress(percent);

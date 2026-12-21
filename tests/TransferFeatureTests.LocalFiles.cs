@@ -171,6 +171,7 @@ namespace FeiqLight.Tests
                     CheckGrayCard(history, 0, "local-missing-card-" + dark);
                     object row = list.Items[0];
                     Check(Property<string>(row, "State") == "本机文件已删除" && Property<int>(row, "DisplayPercent") == 0 &&
+                        Property<string>(row, "StatusText") == "本机已删除" &&
                         !Property<bool>(row, "Complete") && Property<bool>(row, "Ended"), "传输行没有同步缺失终态");
                     Check(Field<Label>(window, "summary").Text.Contains("0 个已完成") && Field<Label>(window,
                         "detail").Text == "本机文件已移动或删除：" + path, "缺失文件计数或路径提示错误");
@@ -385,6 +386,7 @@ namespace FeiqLight.Tests
                     list.SelectedIndex = TransferIndex(list, complete.Packet, 0);
                     row = list.SelectedItem;
                     Check(Property<bool>(row, "Complete") && Property<int>(row, "DisplayPercent") == 100 &&
+                        Property<string>(row, "StatusText") == "本机已删除 · 100% · 对方已校验保存" &&
                         Field<Label>(window, "detail").Text == "本机原文件已移动或删除：" + path, "出站原文件缺失覆盖了对方保存证明");
                     File.WriteAllText(path, "source");
                     CheckStorage(main);
@@ -461,7 +463,7 @@ namespace FeiqLight.Tests
                 RightClickTransfer(list, TransferIndex(list, 407, 0));
                 ContextMenuStrip menu = Field<ContextMenuStrip>(window, "menu");
                 Check(menu.Items.Cast<ToolStripItem>().Any(item => item.Text == "重新接收") &&
-                    !menu.Items.Cast<ToolStripItem>().Any(item => item.Text == "删除本机文件" || item.Text == "打开文件"), "传输右键缺失操作错误");
+                    !menu.Items.Cast<ToolStripItem>().Any(item => item.Text == "删除文件" || item.Text == "打开文件"), "传输右键缺失操作错误");
                 menu.Items.Cast<ToolStripItem>().Single(item => item.Text == "重新接收").PerformClick();
                 menu.Close();
                 Check(second.Transfers[0].Status == "排队中" && second.Transfers[0].SavedBefore, "传输右键重收未入队");

@@ -98,6 +98,33 @@ final class IconButton extends View {
         else if(kind.equals("more")) { for(int y=5;y<=19;y+=7) canvas.drawCircle(12,y,1,p); }
         else if(kind.equals("search")) { canvas.drawCircle(10,10,6,p);canvas.drawLine(14.5f,14.5f,21,21,p); }
         else if(kind.equals("close")) { canvas.drawLine(5,5,19,19,p); canvas.drawLine(19,5,5,19,p); }
+        else if (kind.equals("pause")) {
+            p.setStyle(Paint.Style.FILL);
+            canvas.drawRoundRect(5.5f, 4.5f, 10, 19.5f, 1.5f, 1.5f, p);
+            canvas.drawRoundRect(14, 4.5f, 18.5f, 19.5f, 1.5f, 1.5f, p);
+            p.setStyle(Paint.Style.STROKE);
+        } else if (kind.equals("play")) {
+            path.moveTo(7, 5);
+            path.lineTo(18, 12);
+            path.lineTo(7, 19);
+            path.close();
+            p.setStyle(Paint.Style.FILL_AND_STROKE);
+            canvas.drawPath(path, p);
+            p.setStyle(Paint.Style.STROKE);
+        } else if (kind.equals("trash")) {
+            canvas.drawLine(4, 6, 20, 6, p);
+            path.moveTo(9, 6);
+            path.lineTo(9, 3.5f);
+            path.lineTo(15, 3.5f);
+            path.lineTo(15, 6);
+            path.moveTo(6, 6);
+            path.lineTo(7, 20);
+            path.lineTo(17, 20);
+            path.lineTo(18, 6);
+            canvas.drawPath(path, p);
+            canvas.drawLine(10, 10, 10, 16, p);
+            canvas.drawLine(14, 10, 14, 16, p);
+        }
         else if(kind.equals("add")) { canvas.drawLine(12,3,12,21,p); canvas.drawLine(3,12,21,12,p); }
         else if(kind.equals("image")) {
             canvas.drawRoundRect(3,4,21,20,2,2,p);canvas.drawCircle(8,9,1.5f,p);

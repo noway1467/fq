@@ -68,6 +68,17 @@ namespace FeiqLight.Tests
 
                 int selected = list.SelectedIndex, opened = 0;
                 list.DoubleClick += delegate { opened++; };
+                var sample = new Point(list.Width / 2, list.ItemHeight + list.ItemHeight / 2);
+                int selectedColor = SamplePixel(list, sample);
+                Check(selectedColor != list.BackColor.ToArgb(), "选中行没有底色");
+                MouseMessage(list, 0x0200, 0, sample.X, sample.Y);
+                list.TopIndex = 1;
+                list.Update();
+                Check(SamplePixel(list, new Point(sample.X, sample.Y - list.ItemHeight)) == selectedColor &&
+                    SamplePixel(list, sample) == list.BackColor.ToArgb(), "滚动后选中底色丢失或残留在鼠标下");
+                list.TopIndex = 0;
+                list.Update();
+                Check(SamplePixel(list, sample) == selectedColor, "滚回后选中底色变化");
                 MouseMessage(edge, 0x0201, 1, thumb.X, thumb.Y);
                 Check(edge.Capture, "按住滑块没有捕获鼠标");
                 MouseMessage(edge, 0x0200, 1, thumb.X, edge.Height - 1);

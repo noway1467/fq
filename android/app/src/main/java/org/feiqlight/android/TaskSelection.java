@@ -2,12 +2,12 @@ package org.feiqlight.android;
 
 import android.app.Dialog;
 import android.content.res.ColorStateList;
-import android.graphics.Color;
+import android.graphics.drawable.InsetDrawable;
 import android.view.View;
-import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -16,10 +16,13 @@ import java.util.Set;
 /** 每个任务窗口独立持有跨页选择，批量操作时从当前范围重新读取附件。 */
 final class TaskSelection {
     private enum Action {
-        PAUSE("暂停所选接收"), RESUME("继续所选接收"), DELETE("删除所选本机文件");
+        PAUSE("pause", "暂停接收"), RESUME("play", "继续接收"), DELETE("trash", "删除文件");
 
-        final String label;
-        Action(String label) { this.label = label; }
+        final String icon, label;
+        Action(String icon, String label) {
+            this.icon = icon;
+            this.label = label;
+        }
     }
 
     private final MainActivity host;
@@ -27,7 +30,8 @@ final class TaskSelection {
     private final Set<String> keys = new LinkedHashSet<>();
     private TextView caption;
     private View back, queueMenu;
-    private Button exit, actions;
+    private IconButton exit;
+    private final List<IconButton> actions = new ArrayList<>();
     private Dialog sheet;
     private long generation;
     private boolean loading;
@@ -41,13 +45,23 @@ final class TaskSelection {
         this.caption = caption;
         this.back = back;
         queueMenu = menu;
-        exit = button("退出多选");
-        actions = button("所选操作");
-        header.addView(exit, 0);
-        header.addView(actions);
-        caption.setPaddingRelative(host.dp(8), 0, host.dp(8), 0);
+        exit = new IconButton(host, "close", "退出多选", host.INK);
+        exit.setTooltipText(exit.getContentDescription());
+        exit.setVisibility(View.GONE);
+        int size = host.dp(48);
+        header.addView(exit, 0, new LinearLayout.LayoutParams(size, size));
+        caption.setPaddingRelative(host.dp(4), 0, host.dp(4), 0);
         exit.setOnClickListener(v -> exit());
-        actions.setOnClickListener(v -> menu());
+        for (Action action : Action.values()) {
+            boolean danger = action == Action.DELETE;
+            IconButton button = new IconButton(host, action.icon, action.label, host.taskButtonInk(danger));
+            button.setBackground(new InsetDrawable(host.taskButtonBackground(danger), host.dp(4)));
+            button.setTooltipText(action.label);
+            button.setVisibility(View.GONE);
+            button.setOnClickListener(v -> start(action));
+            actions.add(button);
+            header.addView(button, new LinearLayout.LayoutParams(size, size));
+        }
         adapter.rows.setOnItemLongClickListener((parent, row, position, id) -> {
             toggle(row, position);
             return true;
@@ -56,17 +70,6 @@ final class TaskSelection {
             if (active()) toggle(row, position);
             else if (matches(row, position)) host.transferTasksUi.taskActions(adapter.items.get(position));
         });
-    }
-
-    private Button button(String text) {
-        Button button = host.button(text, false);
-        button.setTextSize(14);
-        button.setMinWidth(0);
-        button.setMinimumWidth(0);
-        button.setPadding(host.dp(8), 0, host.dp(8), 0);
-        button.setTextColor(host.BLUE);
-        button.setVisibility(View.GONE);
-        return button;
     }
 
     void addCheck(LinearLayout row) {
@@ -82,7 +85,10 @@ final class TaskSelection {
     void bind(LinearLayout row, String key, String description) {
         boolean checked = keys.contains(key);
         row.setTag(key);
-        row.setBackgroundColor(checked ? host.accentSoftColor() : Color.TRANSPARENT);
+        row.setBackground(checked ? new InsetDrawable(host.shape(
+                MainActivity.blendColor(host.BLUE, host.SURFACE, host.isDarkTheme() ? .18f : .10f), 12),
+                host.dp(6), host.dp(2), host.dp(6), host.dp(2)) : null);
+        row.setPadding(host.dp(16), host.dp(10), host.dp(16), host.dp(10));
         CheckBox check = row.findViewWithTag("task-check");
         check.setVisibility(active() ? View.VISIBLE : View.GONE);
         check.setChecked(checked);
@@ -137,22 +143,11 @@ final class TaskSelection {
             sheet = null;
         }
         ready(generation);
-        caption.setText(active() ? "已选 " + keys.size() + " 项" : "传输任务");
         back.setVisibility(active() ? View.GONE : View.VISIBLE);
         queueMenu.setVisibility(back.getVisibility());
         exit.setVisibility(active() ? View.VISIBLE : View.GONE);
-        actions.setVisibility(exit.getVisibility());
+        for (IconButton action : actions) action.setVisibility(exit.getVisibility());
         adapter.notifyDataSetChanged();
-    }
-
-    private void menu() {
-        if (!active() || loading || host.service == null || sheet != null && sheet.isShowing()) return;
-        LinearLayout options = host.column();
-        sheet = host.sheet("已选 " + keys.size() + " 项", options, null, null);
-        long version = ++generation;
-        for (Action action : Action.values()) {
-            host.fileActionsUi.fileAction(options, sheet, action.label, () -> start(action, version));
-        }
     }
 
     private boolean current(ChatService service, long version) {
@@ -160,12 +155,12 @@ final class TaskSelection {
                 && host.resumed && !host.isDestroyed() && generation == version;
     }
 
-    private void start(Action action, long version) {
+    private void start(Action action) {
         ChatService service = host.service;
-        if (loading || service == null || !current(service, version)) return;
-        loading = true;
-        actions.setEnabled(false);
-        actions.setText("正在读取…");
+        if (!active() || loading || service == null || !current(service, generation)
+                || sheet != null && sheet.isShowing()) return;
+        long version = ++generation;
+        setLoading(true);
         host.transferTasksUi.currentScopeTasks(new HashSet<>(keys), selected -> {
             if (!current(service, version)) {
                 ready(version);
@@ -188,9 +183,17 @@ final class TaskSelection {
 
     private void ready(long version) {
         if (generation != version) return;
-        loading = false;
-        actions.setEnabled(true);
-        actions.setText("所选操作");
+        setLoading(false);
+    }
+
+    private void setLoading(boolean busy) {
+        loading = busy;
+        caption.setText(busy ? "正在读取…" : active() ? "已选 " + keys.size() + " 项" : "传输任务");
+        caption.setTextSize(active() ? 15 : 18);
+        for (IconButton action : actions) {
+            action.setEnabled(!busy);
+            action.setAlpha(busy ? .4f : 1f);
+        }
     }
 
     private void review(ChatService service, long version, List<ChatStore.FileTask> rows) {
@@ -202,7 +205,7 @@ final class TaskSelection {
                 host.error(deletion.emptyReason());
                 return;
             }
-            sheet = host.fileActionsUi.confirm("删除所选本机文件？", deletion.detail(keys.size()), "删除文件", () -> {
+            sheet = host.fileActionsUi.confirm("删除所选文件？", deletion.detail(keys.size()), "删除文件", () -> {
                 if (!current(service, version) || loading) return;
                 exit();
                 deletion.execute(result -> {

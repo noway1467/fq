@@ -142,6 +142,41 @@ final class ReceivedStorage {
     }
     Uri readableUri(File file,String name) {return file.isFile()?ReceivedFileProvider.uri(context,file,name):existingSaved(file);}
     boolean exists(File file) { return file.isFile()||existingSaved(file)!=null; }
+    enum SourceState { AVAILABLE, MISSING, UNAVAILABLE }
+
+    SourceState outgoingState(LanNode.Message message, int index) {
+        String origin = message.localPaths.get(index);
+        if (!origin.startsWith("uri:")) {
+            File file = new File(origin);
+            if (Files.notExists(file.toPath())) return SourceState.MISSING;
+            return file.isFile() ? SourceState.AVAILABLE : SourceState.UNAVAILABLE;
+        }
+        try {
+            Uri uri = outgoingUri(message, index);
+            if (uri == null) return SourceState.UNAVAILABLE;
+            String[] columns = {DocumentsContract.Document.COLUMN_DOCUMENT_ID};
+            try (Cursor row = context.getContentResolver().query(uri, columns, null, null)) {
+                if (row != null && row.moveToFirst()) return SourceState.AVAILABLE;
+                if (row != null && !complete(row)) return SourceState.UNAVAILABLE;
+            }
+            if (DocumentsContract.isTreeUri(uri)) {
+                // 文件夹发送保存的相对路径含所选根目录名，授权树已经从这个目录开始。
+                String relative = message.files.get(index).relativePath;
+                if (relative != null) relative = relative.substring(relative.indexOf('/') + 1);
+                return missingFromParent(uri, uri, null, relative) ? SourceState.MISSING : SourceState.UNAVAILABLE;
+            }
+            // 单文档授权不能枚举父目录。提供方可能把文件不存在转换为 null，复核只读句柄。
+            try (android.os.ParcelFileDescriptor descriptor = context.getContentResolver().openFileDescriptor(uri, "r")) {
+                return descriptor == null ? SourceState.UNAVAILABLE : SourceState.AVAILABLE;
+            } catch (FileNotFoundException missing) {
+                return SourceState.MISSING;
+            }
+        } catch (IOException | RuntimeException unavailable) {
+            // 第三方文档提供方离线、撤权或元数据异常只影响当前原件，整页仍应正常加载。
+            return SourceState.UNAVAILABLE;
+        }
+    }
+
     Uri outgoingUri(LanNode.Message message,int index) {
         if(index<0||index>=message.localPaths.size())return null;
         String origin=message.localPaths.get(index);

@@ -45,6 +45,8 @@ final class TaskThumbnails {
             Uri uri = host.taskUri(item);
             return uri == null ? null : uri.toString();
         }
+        if (item.sourceState == ReceivedStorage.SourceState.MISSING
+                || item.sourceState == ReceivedStorage.SourceState.UNAVAILABLE) return null;
         // 索引的 ordinal 在删除同批附件后可能有空洞，按当前消息的文件顺序匹配来源。
         if (item.message.localPaths.size() != item.message.files.size()) return null;
         int index = item.message.files.indexOf(item.file);

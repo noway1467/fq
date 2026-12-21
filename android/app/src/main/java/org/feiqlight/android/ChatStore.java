@@ -536,6 +536,7 @@ final class ChatStore extends SQLiteOpenHelper {
         java.io.File guestFile;
         android.net.Uri openUri;
         boolean stored,unavailable;
+        ReceivedStorage.SourceState sourceState;
         TransferState savedProgress;
         long messageId = -1;
         int ordinal;

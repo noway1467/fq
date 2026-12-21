@@ -219,7 +219,7 @@ namespace FeiqLight.Tests
                         "打开文件",
                         "打开方式…",
                         "打开文件位置",
-                        "删除本机文件",
+                        "删除文件",
                         "查看所在会话"
                     }
 
@@ -227,7 +227,7 @@ namespace FeiqLight.Tests
                         Check(menu.Items.Cast<ToolStripItem>().Any(item => item.Text == text), "已存任务缺少菜单：" + text);
                     SaveMenu(menu, "transfer-saved-menu-" + (dark ? "dark" : "light"));
                     FinishDialogs(() => menu.Items.Cast<ToolStripItem>().Single(item =>
-                        item.Text == "删除本机文件").PerformClick(), "删除这个文件？", "删除文件");
+                        item.Text == "删除文件").PerformClick(), "删除这个文件？", "删除文件");
                     menu.Close();
                     Check(!File.Exists(saved) && store.IncomingAttachments(peer.Id,
                         101).Single().Transfers[1].Status == "本机文件已删除", "任务菜单删除文件未执行或未落盘");
@@ -249,7 +249,7 @@ namespace FeiqLight.Tests
                         !menu.Items.Cast<ToolStripItem>().Any(item => item.Text == "查看所在会话"), "访客文件菜单缺失或显示了假会话操作");
                     SaveMenu(menu, "transfer-guest-menu-" + (dark ? "dark" : "light"));
                     FinishDialogs(() => menu.Items.Cast<ToolStripItem>().Single(item =>
-                        item.Text == "删除本机文件").PerformClick(), "删除这个文件？", "删除文件");
+                        item.Text == "删除文件").PerformClick(), "删除这个文件？", "删除文件");
                     menu.Close();
                     Check(!File.Exists(guestFile) &&
                         new LocalStore(store.Root).AttachmentHistory("browser-guests").Single(
