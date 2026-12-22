@@ -273,7 +273,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
     ChatWallpaper chatWallpaper() {
         SharedPreferences prefs = getSharedPreferences("settings", MODE_PRIVATE);
         String mode = prefs.getString("chat_background", "orbits");
-        String uri = prefs.getString("background_image", "");
+        String uri = "image".equals(mode) ? prefs.getString("background_image", "") : "";
         if (!uri.equals(loadedBackground)) {
             Bitmap old = backgroundBitmap;
             backgroundBitmap = null;

@@ -580,6 +580,8 @@ namespace FeiqLight
             Graphics g, Rectangle preview, string path, FileTransferState progress, Item solo, bool outgoing,
             bool registerHit = true, bool compact = false)
         {
+            // 一条多图消息可以跨好几屏，离屏预览不能占用可见图片的解码位置。
+            if (!ClientRectangle.IntersectsWith(preview)) return;
             LoadPreview(path);
             using (GraphicsPath shape = solo == null
                 ? Theme.RoundedF(preview, Dp(10))

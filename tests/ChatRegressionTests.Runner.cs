@@ -73,6 +73,30 @@ namespace FeiqLight.Tests
                     g.Clear(Color.FromArgb(213,201,175));using(SolidBrush b=new SolidBrush(Color.FromArgb(69,107,100)))g.FillRectangle(b,0,image.Height/2,image.Width,image.Height/2);
                     using(SolidBrush b=new SolidBrush(Color.FromArgb(231,185,102)))g.FillEllipse(b,image.Width*.53F,image.Height*.18F,image.Width*.24F,image.Width*.24F);image.Save(paths[n],ImageFormat.Png);
                 }
+                using (var host = new Form { ClientSize = new Size(550, 260) })
+                using (var history = new BubbleHistory { Dock = DockStyle.Fill })
+                {
+                    host.Controls.Add(history);
+                    host.Show();
+                    var batch = Enumerable.Range(0, 20).Select(id =>
+                    {
+                        string path = Path.Combine(folder, "同条消息-" + id + ".png");
+                        File.Copy(landscape, path);
+                        return new FileTransferState { Id = id, Name = Path.GetFileName(path), LocalPath = path, Status = "已保存" };
+                    }).ToArray();
+                    history.SetRecords(new[] { new ChatRecord { Packet = 10, Transfers = batch, Time = DateTime.Now } });
+                    history.ScrollToLatest();
+                    history.Refresh();
+                    var pending = (HashSet<string>)Field(history, "pending");
+                    var loaded = (Dictionary<string, Bitmap>)Field(history, "previews");
+                    Func<string, bool> scheduled = path => pending.Contains(path) || loaded.ContainsKey(path);
+                    Console.WriteLine("单条 20 图首帧调度 " + (pending.Count + loaded.Count) + " 张，末图已调度 "
+                        + scheduled(batch.Last().LocalPath));
+                    Check(scheduled(batch.Last().LocalPath) && !scheduled(batch[0].LocalPath), "离屏图片抢占末图的解码位置");
+                    history.AutoScrollPosition = Point.Empty;
+                    history.Refresh();
+                    Check(scheduled(batch[0].LocalPath), "滚回顶部未调度首图");
+                }
                 foreach(bool dark in new[]{false,true})using(Form host=new Form {ClientSize=new Size(760,860)})using(BubbleHistory history=new BubbleHistory {Dock=DockStyle.Fill}) {
                     Theme.Change(dark,"blue");host.Controls.Add(history);host.Show();Application.DoEvents();history.SetAvatars("media-peer",null,"media-self",null);
                     List<ChatRecord> rows=new List<ChatRecord>();for(int n=0;n<paths.Length;n++)rows.Add(new ChatRecord {Packet=n+1,Outgoing=n!=1,Time=DateTime.Now,State=n==1?"已保存":"已送达",Transfers=new[]{new FileTransferState {Id=0,Name=Path.GetFileName(paths[n]),LocalPath=paths[n],Size=new FileInfo(paths[n]).Length,Status=n==1?"已保存":"等待对方接收"}}});

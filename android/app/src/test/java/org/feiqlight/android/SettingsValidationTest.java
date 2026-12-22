@@ -80,7 +80,9 @@ public final class SettingsValidationTest {
     @Test public void backgroundImageSwapUpdatesWallpaperOwnerWithoutOverlayingScroll() throws Exception {
         android.app.Application app = RuntimeEnvironment.getApplication();
         SharedPreferences prefs = app.getSharedPreferences("settings", 0);
-        prefs.edit().clear().putBoolean("auto_connect", false).commit();
+        String unused = "content://review128/document/missing-wallpaper";
+        prefs.edit().clear().putBoolean("auto_connect", false).putString("chat_background", "orbits")
+                .putString("background_image", unused).commit();
         ServiceController<ChatService> controller = Robolectric.buildService(ChatService.class).create();
         ChatService service = controller.get();
         ActivityController<MainActivity> activity = null;
@@ -106,6 +108,9 @@ public final class SettingsValidationTest {
             activity.get().open(peer.id());
             ConnectionRestoreTest.settle(service);
             MainActivity page = activity.get();
+            assertEquals(unused, prefs.getString("background_image", ""));
+            assertNotEquals("背景图片不可用，已使用内置背景", org.robolectric.shadows.ShadowToast.getTextOfLatestToast());
+            assertEquals("", UiTestSupport.field(page, "loadedBackground"));
             View root = page.root;
             View messages = page.messages;
             android.graphics.drawable.Drawable previous = page.body.getBackground();
