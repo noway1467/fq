@@ -89,6 +89,79 @@ namespace FeiqLight
             return result;
         }
 
+        internal int DeleteMissingTransferRecords(Dictionary<ChatRecord, List<int>> targets)
+        {
+            int deleted = 0;
+            foreach (var group in targets.GroupBy(entry => entry.Key.PeerId))
+            {
+                var committed = new HashSet<ChatRecord>();
+                var whole = new List<ChatRecord>();
+                try
+                {
+                    foreach (var entry in group)
+                    {
+                        ChatRecord record = entry.Key;
+                        if (entry.Value.Count == record.Transfers.Length && String.IsNullOrWhiteSpace(record.DisplayText()))
+                        {
+                            whole.Add(record);
+                            continue;
+                        }
+                        int removed = store.DeleteAttachmentRecords(record, entry.Value);
+                        if (removed > 0) committed.Add(record);
+                        deleted += removed;
+                    }
+                    // 整条删除需重写历史文件，同一会话合并为一次提交。
+                    if (whole.Count > 0)
+                    {
+                        store.DeleteRecords(group.Key, whole);
+                        foreach (ChatRecord record in whole)
+                        {
+                            record.Deleted = true;
+                            committed.Add(record);
+                            deleted += targets[record].Count;
+                        }
+                    }
+                }
+                finally
+                {
+                    if (committed.Count > 0) PublishAttachmentChanges(group.Key, committed);
+                }
+            }
+            return deleted;
+        }
+
+        private void PublishAttachmentChanges(string peerId, ICollection<ChatRecord> records)
+        {
+            transferArchiveRevision++;
+            foreach (ChatRecord record in records)
+            {
+                InvalidateRetry(record);
+                TrackTransfer(record);
+            }
+            ChatForm chat;
+            if (chats.TryGetValue(peerId, out chat) && !chat.IsDisposed)
+            {
+                var deleted = records.Where(r => r.Deleted).ToArray();
+                if (deleted.Length > 0) chat.RemoveMessages(deleted);
+                foreach (ChatRecord record in records.Where(r => !r.Deleted)) chat.Delivery(record);
+            }
+            RefreshHistoryWindow(peerId);
+            ChatRecord last = store.History(peerId, 1).LastOrDefault();
+            if (last == null)
+            {
+                previews.Remove(peerId);
+                times.Remove(peerId);
+                recent.Remove(peerId);
+            }
+            else
+            {
+                previews[peerId] = (last.Outgoing ? "你：" : "") + last.Text;
+                times[peerId] = last.Time;
+            }
+            fingerprint = null;
+            RefreshPeers();
+        }
+
         // 任务窗口在同一菜单事件内逐项调用 TransferAction，下一条 UI 消息到达时批次已经完整。
         private void CollectResume(ChatRecord record, int fileId, bool scheduled)
         {
@@ -166,12 +239,13 @@ namespace FeiqLight
             return true;
         }
 
-        internal async void CancelTransfer(ChatRecord record, int fileId)
+        internal async void CancelTransfer(ChatRecord record, int fileId, Form owner = null)
         {
+            owner = owner ?? this;
             using (var confirm = new ConfirmDialog(
                 "取消发送此文件？", "同批其他文件不受影响，本机原文件保留。", "取消此文件", true))
             {
-                if (confirm.ShowDialog(this) != DialogResult.OK) return;
+                if (confirm.ShowDialog(owner) != DialogResult.OK) return;
             }
             // 模态窗在 UI 线程立即释放；保存授权的异步等待不持有窗体，收尾统一回到宿主线程。
             FileReceiveStatus("正在取消发送…");
@@ -183,7 +257,8 @@ namespace FeiqLight
                 error =>
                 {
                     FileReceiveStatus("取消发送未完成：" + error.Message);
-                    using (var notice = new NoticeDialog("取消发送未完成", error.Message)) notice.ShowDialog(this);
+                    if (!owner.IsDisposed && !owner.Disposing)
+                        using (var notice = new NoticeDialog("取消发送未完成", error.Message)) notice.ShowDialog(owner);
                 },
                 Ui);
         }

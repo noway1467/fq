@@ -398,8 +398,8 @@ namespace FeiqLight
             int optionHeight = optionText == null ? 0 : 56;
             Text = title;
             ResizeWindow = false;
-            ClientSize = new Size(width, Math.Max(154, Math.Min(476, 128 + contentHeight + optionHeight)));
             MinimumSize = new Size(340, 150);
+            ClientSize = new Size(width, Math.Max(154, Math.Min(476, 128 + contentHeight + optionHeight)));
             StartPosition = FormStartPosition.CenterParent;
             Panel body = DialogLayout.Body(this);
             Control content = null;
@@ -415,6 +415,20 @@ namespace FeiqLight
                 body.Controls.Add(optionCard);
             }
             AddActions(confirm, danger);
+        }
+
+        internal DialogResult ShowOnOwnerScreen(Form owner)
+        {
+            StartPosition = FormStartPosition.Manual;
+            // 长路径换行会在 RichEdit 创建后异步调整高度，需按最终尺寸重新定位。
+            EventHandler center = delegate
+            {
+                Rectangle area = Screen.FromControl(owner).WorkingArea;
+                Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2);
+            };
+            Load += center;
+            SizeChanged += center;
+            return ShowDialog(owner);
         }
 
         private void AddActions(string confirm, bool danger)

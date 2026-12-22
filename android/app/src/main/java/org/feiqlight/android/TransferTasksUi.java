@@ -540,24 +540,25 @@ final class TransferTasksUi {
         currentScopeTasks(this::continueReceives, null);
     }
 
+    ChatStore.Conversation resumeContact(ChatStore.FileTask item, String state) {
+        if (item.guestFile != null || item.message.outgoing || taskEnded(state) || taskActive(state)) return null;
+        return a.conversation(item.peer);
+    }
+
     int continueReceives(List<ChatStore.FileTask> rows) {
         ChatService source = a.service;
         ResumeProgress batch = null;
         int count = 0;
         for (ChatStore.FileTask item : rows) {
-            if (item.guestFile != null || item.message.outgoing) continue;
-            String state = taskState(item);
-            if (taskEnded(state) || taskActive(state)) continue;
+            ChatStore.Conversation contact = resumeContact(item, taskState(item));
+            if (contact == null) continue;
             if (batch == null) {
                 batch = source.transfers.resumed;
                 batch.clear();
             }
-            ChatStore.Conversation contact = a.conversation(item.peer);
             String key = ChatService.fileKey(item.peer, item.message.number, item.file.id, false);
-            if (contact != null) {
-                source.receive(contact.peer, item.message.number, item.file);
-                count++;
-            }
+            source.receive(contact.peer, item.message.number, item.file);
+            count++;
             File target = source.receivedFile(item.peer, item.message.number, item.file);
             batch.add(key, source.activeReceives.containsKey(key) || source.waiting.containsKey(target.getName()));
         }
@@ -648,7 +649,7 @@ final class TransferTasksUi {
         }
         if (a.service == null) return;
         ChatStore.Conversation contact = a.conversation(item.peer);
-        if (contact == null) {
+        if (contact == null && !TaskRecordDeletion.eligible(item, taskState(item))) {
             a.error("联系人已移除，请重新添加后操作");
             return;
         }
@@ -676,7 +677,7 @@ final class TransferTasksUi {
                             source.deleteReceivedFile(contact.peer, item.message.number, item.file);
                         }
                     }));
-        } else if (!item.message.outgoing && state.equals("本机文件已删除")) {
+        } else if (!item.message.outgoing && state.equals("本机文件已删除") && contact != null) {
             a.fileActionsUi.fileAction(content, actions, "重新接收", () -> {
                 if (a.service == source) source.receive(contact.peer, item.message.number, item.file);
             });
@@ -710,7 +711,8 @@ final class TransferTasksUi {
                 && a.service.canCancelOutgoingFile(item.peer, item.message.number, item.file.id)) {
             a.fileActionsUi.fileAction(content, actions, "取消发送", () -> requestCancelOutgoingTask(item));
         }
-        a.fileActionsUi.fileAction(content, actions, "查看所在会话", () -> {
+        if (a.taskAdapter != null) a.taskAdapter.selected.addRecordAction(content, actions, item);
+        if (contact != null) a.fileActionsUi.fileAction(content, actions, "查看所在会话", () -> {
             if (a.tasksDialog != null) a.tasksDialog.dismiss();
             a.messageListUi.locateHistoryMessage(item.peer, item.message);
         });
@@ -736,6 +738,7 @@ final class TransferTasksUi {
                         if (source != null && a.service == source) source.deleteGuestFile(item.guestFile);
                     }));
         }
+        if (a.taskAdapter != null) a.taskAdapter.selected.addRecordAction(box, dialog, item);
         a.fileActionsUi.fileAction(box, dialog, "查看保存位置",
                 () -> a.fileActionsUi.showFileLocation(item.guestFile, item.file));
         a.fileActionsUi.fileAction(box, dialog, "复制文件名", () -> a.fileActionsUi.copyText("文件名", item.file.name));

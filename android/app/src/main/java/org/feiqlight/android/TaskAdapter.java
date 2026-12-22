@@ -359,7 +359,8 @@ final class TaskAdapter extends BaseAdapter {
                 + (batch.isEmpty() ? "" : "\n" + batch);
         boolean rowsChanged=!signature.equals(contentSignature),summaryChanged=!summary.equals(summaryText);
         items=next;
-        if (rowsChanged) selected.reconcile();
+        // 其他页勾选的任务也会收到进度，当前页没有变化时仍需更新操作栏。
+        selected.reconcile();
         String emptyText=!query.isEmpty()?"没有匹配的文件或设备":!selectedSource.isEmpty()||
                 filter!=0?"当前筛选下没有传输任务":"暂无传输任务\n收到或发送的文件会显示在这里";
         if(empty!=null&&!emptyText.contentEquals(empty.getText()))empty.setText(emptyText);

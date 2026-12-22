@@ -17,6 +17,18 @@ namespace FeiqLight.Tests
 {
     internal static partial class TransferFeatureTests
     {
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetWindow(IntPtr window, int command);
+
+        private static bool Above(Form front, Form back)
+        {
+            const int next = 2;
+            var visited = new HashSet<IntPtr>();
+            for (IntPtr handle = front.Handle; handle != IntPtr.Zero && visited.Add(handle); handle = GetWindow(handle, next))
+                if (handle == back.Handle) return true;
+            return false;
+        }
+
         private static void TransferOperationsRegression()
         {
             foreach (bool dark in new[]
@@ -226,8 +238,32 @@ namespace FeiqLight.Tests
                     )
                         Check(menu.Items.Cast<ToolStripItem>().Any(item => item.Text == text), "已存任务缺少菜单：" + text);
                     SaveMenu(menu, "transfer-saved-menu-" + (dark ? "dark" : "light"));
+                    if (!dark)
+                    {
+                        var entry = menu.Items.Cast<ToolStripItem>().Single(item => item.Text == "删除文件");
+                        string result = FinishDialogs(entry.PerformClick, "删除这个文件？", "删除文件", null, () =>
+                        {
+                            File.Move(saved, saved + ".old");
+                            File.WriteAllText(saved, "同名替换件");
+                        });
+                        Check(result.Contains("文件已变更") && File.ReadAllText(saved) == "同名替换件", "误删了同名替换件");
+                        File.Delete(saved);
+                        File.Move(saved + ".old", saved);
+                        menu.Close();
+                        RightClickTransfer(list, TransferIndex(list, 101, 1));
+                    }
                     FinishDialogs(() => menu.Items.Cast<ToolStripItem>().Single(item =>
-                        item.Text == "删除文件").PerformClick(), "删除这个文件？", "删除文件");
+                        item.Text == "删除文件").PerformClick(), "删除这个文件？", "删除文件", null, () =>
+                        {
+                            var dialog = Application.OpenForms.OfType<ConfirmDialog>().Single();
+                            Check(dialog.Owner == window, "删除确认框没有归属于传输窗口");
+                            Check(Above(dialog, window) && Above(window, main), "窗口顺序应为确认框、传输任务、主窗口");
+                            var work = Screen.FromControl(window).WorkingArea;
+                            Check(Math.Abs(dialog.Left + dialog.Width / 2 - work.Left - work.Width / 2) <= 1
+                                && Math.Abs(dialog.Top + dialog.Height / 2 - work.Top - work.Height / 2) <= 1,
+                                "删除确认框未在当前屏幕工作区居中：" + dialog.Bounds + " / " + work);
+                            SaveSnapshot(dialog, "transfer-delete-" + (dark ? "dark" : "light"));
+                        });
                     menu.Close();
                     Check(!File.Exists(saved) && store.IncomingAttachments(peer.Id,
                         101).Single().Transfers[1].Status == "本机文件已删除", "任务菜单删除文件未执行或未落盘");

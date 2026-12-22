@@ -82,6 +82,7 @@ namespace FeiqLight
             foreach (ChatRecord raw in loaded)
             {
                 ChatRecord shown = ProjectRecord(raw);
+                if (shown.Deleted) continue;
                 string key = (shown.Outgoing ? "1:" : "0:") + shown.Packet;
                 if (seen.Add(key)) projected.Add(shown);
             }
@@ -252,7 +253,8 @@ namespace FeiqLight
         }
         private bool ShowLocation(ChatRecord target, List<ChatRecord> records, bool older)
         {
-            if (!records.Any(record => record.Packet == target.Packet && record.Outgoing == target.Outgoing))
+            var projected = records.Select(ProjectRecord).Where(record => !record.Deleted).ToArray();
+            if (!projected.Any(record => record.Packet == target.Packet && record.Outgoing == target.Outgoing))
                 return false;
             showingArchive = older;
             initialHistoryLoaded = true;
@@ -261,7 +263,7 @@ namespace FeiqLight
             history.SetLoadingHint(null);
             history.RecordLimit = 500;
             history.CharacterLimit = Int32.MaxValue;
-            history.SetRecords(records.Select(ProjectRecord));
+            history.SetRecords(projected);
             RefreshLocalFilesAsync();
             return history.RevealRecord(target);
         }

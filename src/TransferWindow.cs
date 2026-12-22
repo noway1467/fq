@@ -349,11 +349,19 @@ namespace FeiqLight
             sourceItems.Insert(0,new TransferSourceStrip.Source { Id="",Name="全部",Glyph="transfer" }); sources.SetItems(sourceItems.ToArray(),selectedSourceId);
             DateTime now=LocalNow();
             lastListDate=now.Date;
-            var rows=records.SelectMany(r=>(r.Transfers??new FileTransferState[0]).Select(f=>new Item{Record=r,File=f,LocalMissing=main.IsLocalFileMissing(f.LocalPath),Peer=main.TransferPeer(r.PeerId)==null?r.Sender:main.TransferPeer(r.PeerId).DisplayName}))
-                .Where(i=>selectedSourceId.Length==0||i.Record.PeerId==selectedSourceId)
+            string searchText = query.Text.Trim();
+            var rows = records.Where(r => selectedSourceId.Length == 0 || r.PeerId == selectedSourceId)
+                .SelectMany(record =>
+                {
+                    Peer peer = main.TransferPeer(record.PeerId);
+                    string name = peer == null ? record.Sender : peer.DisplayName;
+                    return (record.Transfers ?? new FileTransferState[0]).Select(file => new Item { Record = record, File = file,
+                        LocalMissing = main.IsLocalFileMissing(file.LocalPath), Peer = name });
+                })
                 .Where(i => filter == 0 || filter == 1 && i.Active
                     || filter == 2 && !i.Active && !i.Ended || filter == 3 && i.Complete)
-                .Where(i=>(i.File.Name+" "+i.Peer).IndexOf(query.Text.Trim(),StringComparison.OrdinalIgnoreCase)>=0).ToArray();
+                .Where(i => searchText.Length == 0 || (i.File.Name + " " + i.Peer).IndexOf(searchText,
+                    StringComparison.OrdinalIgnoreCase) >= 0).ToArray();
             // 文件状态会在原对象上变化，因此缓存字符串快照，而不是对比共享对象的当前字段。
             foreach (Item row in rows)
             {
@@ -369,12 +377,10 @@ namespace FeiqLight
                 });
             }
             string next=String.Join("|",rows.Select(i=>i.Key));
-            if(signature!=next) {
-                CancelPress();
-                if (marked.Count > 0) marked.IntersectWith(rows.Select(row => row.Key));
-                signature=next;int top=list.TopIndex;list.BeginUpdate();list.Items.Clear();list.Items.AddRange(rows);
-                if(previous!=null)list.SelectedIndex=Array.FindIndex(rows,i=>i.Key==previous.Key);
-                if(list.Items.Count>0)list.TopIndex=Math.Max(0,Math.Min(top,list.Items.Count-1));list.EndUpdate();
+            if (signature != next)
+            {
+                signature = next;
+                ReplaceRows(rows, previous);
             }
             else for (int i = 0; i < rows.Length; i++)
             {
@@ -455,14 +461,15 @@ namespace FeiqLight
             {
                 // GDI 文字与 GDI+ 图形共用从零开始的行坐标，输出时再定位到列表中的实际位置。
                 frame.Graphics.ResetTransform();
-                DrawTaskRow(frame.Graphics, new Rectangle(Point.Empty, e.Bounds.Size), e.Index, e.Graphics.DpiX / 96F);
+                DrawTaskRow(frame.Graphics, new Rectangle(Point.Empty, e.Bounds.Size), e.Index, e.Graphics.DpiX / 96F, e.State);
                 frame.Render();
             }
         }
-        private void DrawTaskRow(Graphics g, Rectangle bounds, int index, float s)
+        private void DrawTaskRow(Graphics g, Rectangle bounds, int index, float s, DrawItemState state)
         {
             Item item = (Item)list.Items[index];
-            bool selected = marked.Count > 0 ? marked.Contains(item.Key) : list.SelectedIndex == index;
+            // 原生列表先要求旧行取消高亮，随后才更新 SelectedIndex。
+            bool selected = marked.Count > 0 ? marked.Contains(item.Key) : (state & DrawItemState.Selected) != 0;
             // 必须先在默认无抗锯齿模式下填满整行背景，否则 GDI+ 抗锯齿会将边缘 1px 与未擦除的黑色底色混合成灰黑边框。
             g.SmoothingMode = SmoothingMode.Default;
             using (var clear = new SolidBrush(Theme.Surface)) g.FillRectangle(clear, bounds);
@@ -643,7 +650,8 @@ namespace FeiqLight
             Item item=list.SelectedItem as Item;if(item==null||taskOperationPending)return;
             try
             {
-                if(item.Record.Outgoing&&main.CanCancelTransfer(item.Record,item.File.Id))main.CancelTransfer(item.Record,item.File.Id);
+                if (item.Record.Outgoing && main.CanCancelTransfer(item.Record, item.File.Id))
+                    main.CancelTransfer(item.Record, item.File.Id, this);
                 else if(secondary.Text == "打开文件")OpenLocalFile(item,false);
                 else if(!item.Record.Outgoing&&!item.Ended)await RunTaskOperation(item,!main.ReceivingTask(item.Record,item.File.Id));
             }
@@ -690,10 +698,10 @@ namespace FeiqLight
                 menu.Items.Add("打开文件",null,delegate {OpenLocalFile(item,false);});
                 menu.Items.Add("打开方式…",null,delegate {OpenLocalFile(item,true);});
                 menu.Items.Add("打开文件位置",null,delegate {OpenLocalFile(item,false,true);});
-                if (!item.Record.Outgoing)
+                if (CanDeleteTask(item))
                     menu.Items.Add("删除文件", null, delegate
                     {
-                        main.DeleteTransferFile(item.Record, item.File.LocalPath);
+                        main.DeleteTransferFile(item.Record, item.File.LocalPath, this);
                         localFileSignature = null;
                         if (!IsDisposed) RefreshRows();
                     }).ForeColor = Theme.DangerInk;
@@ -706,6 +714,8 @@ namespace FeiqLight
                 menu.Items.Add("拒绝此文件",null,async delegate {await RunTaskOperation(item,true);}).ForeColor=Theme.Danger;
             }
             else if(!item.Record.Outgoing&&item.State=="本机文件已删除"&&item.Record.PeerId!="browser-guests")menu.Items.Add("重新接收",null,delegate {RunTransferAction(item,false);});
+            if (CanDeleteRecord(item))
+                menu.Items.Add("删除记录", null, delegate { DeleteTaskRecords(item); }).ForeColor = Theme.DangerInk;
             menu.Items.Add("多选", null, delegate { ToggleTask(item); });
             if (list.Items.Cast<Item>().Any(i => CanChangeReceive(i, false)))
                 menu.Items.Add("继续当前列表中的接收", null, delegate { ResumeCurrentScope(); });
@@ -716,7 +726,9 @@ namespace FeiqLight
             if (HasCancelableInScope())
                 menu.Items.Add("取消当前列表中的未完成任务", null, async delegate { await CancelCurrentScopeAsync(true); }).ForeColor = Theme.Danger;
             if(item.Record.PeerId!="browser-guests")menu.Items.Add("查看所在会话",null,async delegate {try{await ShowConversation(item);}catch(Exception error){if(IsDisposed||Disposing)main.FileReceiveStatus("无法定位："+error.Message);else using(var notice=new NoticeDialog("无法定位",error.Message))notice.ShowDialog(this);}});
-            if(main.CanCancelTransfer(item.Record,item.File.Id))menu.Items.Add("取消此文件",null,delegate {try{main.CancelTransfer(item.Record,item.File.Id);}catch(Exception error){using(var notice=new NoticeDialog("取消未完成",error.Message))notice.ShowDialog(this);}}).ForeColor=Theme.Danger;
+            if (main.CanCancelTransfer(item.Record, item.File.Id))
+                menu.Items.Add("取消此文件", null, delegate { main.CancelTransfer(item.Record, item.File.Id, this); })
+                    .ForeColor = Theme.Danger;
             Point? point=contextPoint;contextPoint=null;
             if(menu.Items.Count==0)return;
             Theme.StyleMenu(menu); menu.PerformLayout();

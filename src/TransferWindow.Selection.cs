@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
 using System.Linq;
 using System.Windows.Forms;
 
@@ -18,6 +19,7 @@ namespace FeiqLight
         private readonly Button pauseSelected = Theme.IconButton("pause", "暂停接收", null, false);
         private readonly Button resumeSelected = Theme.IconButton("play", "继续接收", null, false);
         private readonly Button deleteSelected = Theme.IconButton("trash", "删除文件", null, false);
+        private bool deleteRecordsOnly;
         private readonly Button exitSelection = Theme.IconButton("close", "退出多选", null, false);
 
         private Control CreateFooter(Control regular)
@@ -45,7 +47,12 @@ namespace FeiqLight
             }
             pauseSelected.Click += delegate { ChangeSelectedReceives(true); };
             resumeSelected.Click += delegate { ChangeSelectedReceives(false); };
-            deleteSelected.Click += delegate { DeleteSelectedFiles(); };
+            deleteSelected.Click += delegate
+            {
+                // 点击后按已显示的操作复核，确认期间状态变化也不能改删另一类对象。
+                if (deleteRecordsOnly) DeleteTaskRecords(null);
+                else DeleteSelectedFiles();
+            };
             exitSelection.Click += delegate { EndSelection(); };
             host.Controls.Add(regular);
             host.Controls.Add(bar);
@@ -114,6 +121,28 @@ namespace FeiqLight
             pressedKey = null;
         }
 
+        private void ReplaceRows(Item[] rows, Item previous)
+        {
+            CancelPress();
+            if (marked.Count > 0) marked.IntersectWith(rows.Select(row => row.Key));
+            int position = list.SelectedIndex;
+            int top = list.TopIndex;
+            list.BeginUpdate();
+            try
+            {
+                list.Items.Clear();
+                list.Items.AddRange(rows);
+                if (previous != null)
+                {
+                    // 删除当前行后留在相邻任务，列表换序时仍跟随原任务。
+                    int found = Array.FindIndex(rows, i => i.Key == previous.Key);
+                    list.SelectedIndex = found >= 0 ? found : Math.Min(position, rows.Length - 1);
+                }
+                if (rows.Length > 0) list.TopIndex = Math.Max(0, Math.Min(top, rows.Length - 1));
+            }
+            finally { list.EndUpdate(); }
+        }
+
         private void ChangeScope()
         {
             CancelPress();
@@ -149,6 +178,77 @@ namespace FeiqLight
                 && !String.IsNullOrEmpty(item.File.LocalPath) && !main.ReceivingTask(item.Record, item.File.Id);
         }
 
+        private bool CanDeleteRecord(Item item)
+        {
+            if (item.Record.Outgoing)
+                return item.LocalMissing && item.State == "对方已校验保存" && !main.CanCancelTransfer(item.Record, item.File.Id);
+            return item.State == IncomingBatchState.Deleted && !main.ReceivingTask(item.Record, item.File.Id);
+        }
+
+        private static bool StillMissing(string path)
+        {
+            if (String.IsNullOrEmpty(path)) return true;
+            // File.Exists 也会把失去访问权限和目录断开报告为 false。
+            try { File.GetAttributes(path); }
+            catch (FileNotFoundException) { return Directory.Exists(Path.GetDirectoryName(path)); }
+            return false;
+        }
+
+        private void DeleteTaskRecords(Item single)
+        {
+            if (batchOperationPending || taskOperationPending) return;
+            int generation = batchGeneration;
+            var selection = single == null ? SelectedTasks() : new[] { single };
+            var missing = selection.Where(CanDeleteRecord).ToArray();
+            var reviewed = missing.ToDictionary(item => item.Key, item => item.File.LocalPath);
+            if (reviewed.Count == 0) return;
+            string title = "删除 " + reviewed.Count + " 条附件记录？";
+            string scope = single == null ? "" : single.File.Name + "\n";
+            if (selection.Length > reviewed.Count)
+                scope = "已选 " + selection.Length + " 项，跳过 " + (selection.Length - reviewed.Count) + " 项。\n";
+            bool guestOnly = missing.All(item => item.Record.PeerId == "browser-guests");
+            string detail = scope + (guestOnly ? "仅删除本机记录，无法撤销。" : "同时从本机聊天中移除，无法撤销。");
+            using (var confirm = new ConfirmDialog(title, detail, "删除记录", true))
+                if (confirm.ShowOnOwnerScreen(this) != DialogResult.OK) return;
+            if (IsDisposed || generation != batchGeneration) return;
+
+            batchOperationPending = true;
+            try
+            {
+                RefreshRows();
+                var targets = new Dictionary<ChatRecord, List<int>>();
+                foreach (Item item in list.Items)
+                {
+                    string path;
+                    if (!reviewed.TryGetValue(item.Key, out path) || single == null && !marked.Contains(item.Key)
+                        || !CanDeleteRecord(item) || item.File.LocalPath != path || !StillMissing(path)) continue;
+                    List<int> ids;
+                    if (!targets.TryGetValue(item.Record, out ids)) targets.Add(item.Record, ids = new List<int>());
+                    ids.Add(item.File.Id);
+                }
+                int deleted = main.DeleteMissingTransferRecords(targets);
+                if (deleted == reviewed.Count)
+                {
+                    if (single == null) EndSelection();
+                    main.FileReceiveStatus("已删除 " + deleted + " 项附件记录。");
+                }
+                else
+                {
+                    string reason = "已删除 " + deleted + " 项，跳过 " + (reviewed.Count - deleted) + " 项已变更的记录。";
+                    using (var notice = new NoticeDialog("记录已变更", reason)) notice.ShowDialog(this);
+                }
+            }
+            catch (Exception error)
+            {
+                using (var notice = new NoticeDialog("记录删除未完成", error.Message)) notice.ShowDialog(this);
+            }
+            finally
+            {
+                batchOperationPending = false;
+                if (!IsDisposed) RefreshLocalFiles();
+            }
+        }
+
         private bool UpdateSelectionBar()
         {
             bool selecting = marked.Count > 0;
@@ -159,7 +259,16 @@ namespace FeiqLight
             selectedCount.Text = "已选 " + items.Length + " 项";
             pauseSelected.Enabled = items.Any(item => CanChangeReceive(item, true));
             resumeSelected.Enabled = items.Any(item => CanChangeReceive(item, false));
-            deleteSelected.Enabled = items.Any(CanDeleteTask);
+            bool hasFiles = items.Any(CanDeleteTask);
+            deleteRecordsOnly = !hasFiles && items.Any(CanDeleteRecord);
+            deleteSelected.Enabled = hasFiles || deleteRecordsOnly;
+            string label = deleteRecordsOnly ? "删除记录" : "删除文件";
+            if (deleteSelected.AccessibleName != label)
+            {
+                deleteSelected.AccessibleName = label;
+                deleteSelected.Text = label;
+                tips.SetToolTip(deleteSelected, label);
+            }
             return true;
         }
 
@@ -183,7 +292,7 @@ namespace FeiqLight
             if (targets.Any(item => item.Record.PeerId == "browser-guests"))
                 message += "\n浏览器访客的文件删除后无法重新接收。";
             using (var confirm = new ConfirmDialog("删除所选文件？", message, "删除文件", true))
-                if (confirm.ShowDialog(this) != DialogResult.OK) return;
+                if (confirm.ShowOnOwnerScreen(this) != DialogResult.OK) return;
             if (IsDisposed || generation != batchGeneration) return;
             // 确认期间设备改名或任务状态变化也会让行离开筛选，搜索词本身可能没有变化。
             RefreshRows();

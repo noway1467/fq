@@ -601,6 +601,23 @@ final class ReceivedFilesManager {
         if (!queued) release.run();
     }
 
+    boolean removeGuestRecord(ChatStore.FileTask row, long epoch) throws IOException {
+        SharedPreferences guests = service.getSharedPreferences("guest_received", ChatService.MODE_PRIVATE);
+        String key = row.guestFile.getName();
+        String metaKey = "meta:" + key;
+        synchronized (guests) {
+            String name = guests.getString(key, null);
+            String meta = guests.getString(metaKey, null);
+            if (!row.file.name.equals(name) || !service.receiveCurrent(epoch)) return false;
+            if (guests.edit().remove(key).remove(metaKey).commit()) return true;
+            // commit 失败时内存可能已经更新，恢复原值后才让下一次任务查询读取。
+            if (!guests.edit().putString(key, name).putString(metaKey, meta).commit()) {
+                throw new IOException("访客记录恢复写入失败，请检查存储空间后重试");
+            }
+            throw new IOException("访客记录删除失败，请检查存储空间后重试");
+        }
+    }
+
     void deleteGuestFile(File guestFile) {
         if (service.stopped || service.disconnecting) {
             service.showError("文件服务已停止，请重新连接");

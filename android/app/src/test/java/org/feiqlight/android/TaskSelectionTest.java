@@ -56,13 +56,18 @@ public final class TaskSelectionTest extends UiTestSupport {
         else assertTrue(tasks.rows.getOnItemLongClickListener().onItemLongClick(tasks.rows, row, index, index));
     }
 
-    private static void action(TaskAdapter tasks, String name) {
+    private static View actionState(TaskAdapter tasks, String name, boolean enabled) {
         View action = descendants(decor(tasks.dialog)).stream().filter(v -> v instanceof IconButton
                 && name.equals(v.getContentDescription()) && v.getVisibility() == View.VISIBLE)
                 .findFirst().orElseThrow(() -> new AssertionError("未找到多选图标 " + name));
         assertEquals(name, action.getTooltipText());
-        assertTrue(action.isEnabled());
-        assertTrue(action.performClick());
+        assertEquals(name, enabled, action.isEnabled());
+        assertEquals(name, enabled, action.getAlpha() == 1f);
+        return action;
+    }
+
+    private static void action(TaskAdapter tasks, String name) {
+        assertTrue(actionState(tasks, name, true).performClick());
     }
 
     @Test public void selectedReceivesSpanPagesAndRespectSelectionChanges() throws Exception {
@@ -95,8 +100,17 @@ public final class TaskSelectionTest extends UiTestSupport {
             settle(f.service);
             assertFalse(f.activity.transferTasksUi.batchActions.isBusy());
             assertEquals("多选后仍执行了旧的全列表暂停", "排队中", f.service.progress(sender.id(), 32, 1, false).state);
+            ChatStore.FileTask first = tasks.items.get(0);
             assertTrue(tasks.next.performClick());
             f.awaitPages();
+            actionState(tasks, "暂停接收", true);
+            f.state(first, 1, "已暂停", null);
+            tasks.refresh();
+            actionState(tasks, "暂停接收", false);
+            actionState(tasks, "继续接收", true);
+            f.state(first, 1, "排队中", null);
+            tasks.refresh();
+            actionState(tasks, "暂停接收", true);
             select(tasks, 2);
             assertNotNull(text(tasks.dialog, "已选 2 项"));
             assertTrue(tasks.previous.performClick());
@@ -104,6 +118,8 @@ public final class TaskSelectionTest extends UiTestSupport {
             assertTrue(((CheckBox) f.taskRow(0).findViewWithTag("task-check")).isChecked());
             assertFalse(((CheckBox) f.taskRow(1).findViewWithTag("task-check")).isChecked());
             assertEquals(View.GONE, f.taskRow(0).findViewWithTag("task-actions").getVisibility());
+            actionState(tasks, "继续接收", false);
+            actionState(tasks, "删除文件", false);
             action(tasks, "暂停接收");
             settle(f.service);
             for (int id : new int[]{0, 52}) assertEquals("已暂停", f.service.progress(sender.id(), 32, id, false).state);
@@ -112,6 +128,7 @@ public final class TaskSelectionTest extends UiTestSupport {
             // 占满接收并发，继续后核对手动队列，避免触发真实网络。
             f.service.activeReceives.put("other", new ChatService.ReceiveRequest(sender, 77, batch.files.get(1)));
             select(tasks, 0);
+            actionState(tasks, "暂停接收", false);
             action(tasks, "继续接收");
             settle(f.service);
             assertEquals("排队中", f.service.progress(sender.id(), 32, 0, false).state);
@@ -151,10 +168,28 @@ public final class TaskSelectionTest extends UiTestSupport {
             f.rows(sent, saved);
             TaskAdapter tasks = f.activity.taskAdapter;
             select(tasks, 0);
+            actionState(tasks, "暂停接收", false);
+            actionState(tasks, "继续接收", false);
+            actionState(tasks, "删除文件", false).performClick();
             select(tasks, 1);
-            action(tasks, "继续接收");
+            actionState(tasks, "暂停接收", false);
+            actionState(tasks, "继续接收", false).performClick();
+            actionState(tasks, "删除文件", true);
+            select(tasks, 0);
+            actionState(tasks, "暂停接收", false);
+            actionState(tasks, "继续接收", false);
+            actionState(tasks, "删除文件", true);
+            f.activity.service = null;
+            try {
+                tasks.selected.reconcile();
+                actionState(tasks, "删除文件", false);
+                actionState(tasks, "退出多选", true);
+            } finally {
+                f.activity.service = f.service;
+            }
+            tasks.selected.reconcile();
+            actionState(tasks, "删除文件", true);
             assertTrue(tasks.selected.active());
-            assertEquals("所选任务中没有可继续的接收", ShadowToast.getTextOfLatestToast());
             assertEquals("本次接收 0 / 2", batch.summary());
         }
     }
@@ -326,6 +361,143 @@ public final class TaskSelectionTest extends UiTestSupport {
         }
     }
 
+    @Test public void recordMenuKeepsRedownloadAndProtectsRestoredFile() throws Exception {
+        try (Fixture f = new Fixture()) {
+            LanNode.Peer sender = peer("missing", "接收设备");
+            f.contacts(sender);
+            LanNode.Message message = file(sender.id(), 63, "报告 English.txt", 200).message;
+            message.state = "本机文件已删除";
+            message.text = "";
+            f.io.submit(() -> f.store.message(sender, message, false, false)).get(5, TimeUnit.SECONDS);
+            File local = f.service.receivedFile(sender, message.number, message.files.get(0));
+            f.show();
+            TaskAdapter tasks = f.activity.taskAdapter;
+            var db = f.store.getWritableDatabase();
+            db.execSQL("CREATE TRIGGER deny_record BEFORE INSERT ON deleted_attachments "
+                    + "BEGIN SELECT RAISE(ABORT,'禁止写入'); END");
+            String key = ChatService.fileKey(sender.id(), message.number, 0, false);
+            f.service.rememberReceivedBefore(key, true);
+            select(tasks, 0);
+            actionState(tasks, "暂停接收", false);
+            actionState(tasks, "继续接收", false);
+            action(tasks, "删除记录");
+            clickDialogButton("删除记录");
+            settle(f.service);
+            f.awaitPages();
+            assertTrue(ShadowToast.getTextOfLatestToast().contains("失败 1 条"));
+            assertTrue(f.service.receivedBefore.contains(key));
+            assertTrue(f.service.receivedFileOperations.isEmpty());
+            assertNotNull(f.store.findMessage(sender.id(), message.number, false));
+            db.execSQL("DROP TRIGGER deny_record");
+            for (boolean restore : new boolean[]{true, false}) {
+                assertTrue(tasks.rows.performItemClick(f.taskRow(0), 0, 0));
+                UiTest.awaitFileQuery(f.activity);
+                assertNotNull(text(ShadowDialog.getLatestDialog(), "重新接收"));
+                clickDialogButton("删除记录");
+                assertNotNull(text(ShadowDialog.getLatestDialog(), "删除 1 条附件记录？"));
+                if (restore) Files.write(local.toPath(), new byte[]{42});
+                clickDialogButton("删除记录");
+                settle(f.service);
+                f.awaitPages();
+                if (restore) {
+                    assertArrayEquals(new byte[]{42}, Files.readAllBytes(local.toPath()));
+                    assertNotNull(f.store.findMessage(sender.id(), message.number, false));
+                    Files.delete(local.toPath());
+                    f.activity.loadTaskRows();
+                    f.awaitPages();
+                    settle(f.service);
+                }
+            }
+            assertNull(f.store.findMessage(sender.id(), message.number, false));
+            assertFalse(f.service.receivedBefore.contains(key));
+            assertEquals(0, tasks.getCount());
+        }
+    }
+
+    @Test public void mixedRecordSelectionUsesOnlyMissingAttachmentsAcrossPages() throws Exception {
+        RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit()
+                .putBoolean("follow_system_theme", false).putBoolean("dark_mode", true).commit();
+        try (Fixture f = new Fixture()) {
+            LanNode.Peer sender = peer("records", "已删除附件");
+            f.contacts(sender);
+            LanNode.Message batch = file(sender.id(), 64, "丢失的附件.txt", 300).message;
+            batch.text = "保留配文";
+            batch.state = "已收到";
+            for (int i = 1; i <= 50; i++) batch.files.add(new Protocol.Attachment(i, "文件" + i, 1, 1));
+            f.io.submit(() -> {
+                f.store.message(sender, batch, false, false);
+                for (int id : new int[]{0, 1, 50}) {
+                    String key = ChatService.fileKey(sender.id(), batch.number, id, false);
+                    f.store.transfer(key, sender.id(), batch.number, 0, id == 1 ? "已保存" : "本机文件已删除");
+                }
+            }).get(5, TimeUnit.SECONDS);
+            File saved = f.service.receivedFile(sender, batch.number, batch.files.get(1));
+            Files.write(saved.toPath(), new byte[]{17});
+            String guest = "b".repeat(64);
+            var guests = f.service.getSharedPreferences("guest_received", 0);
+            assertTrue(guests.edit().putString(guest, "访客.txt").putString("meta:" + guest, "{time:100,size:1}").commit());
+            f.show();
+            TaskAdapter tasks = f.activity.taskAdapter;
+            select(tasks, 0);
+            View trash = actionState(tasks, "删除记录", true);
+            select(tasks, 1);
+            assertSame(trash, actionState(tasks, "删除文件", true));
+            select(tasks, 2);
+            assertTrue(tasks.next.performClick());
+            f.awaitPages();
+            select(tasks, 0);
+            select(tasks, 1);
+            View root = decor(tasks.dialog);
+            measure(root, 640, 1400, true);
+            assertSame(trash, actionState(tasks, "删除文件", true));
+            assertSame(trash.getParent(), actionState(tasks, "退出多选", true).getParent());
+            actionState(tasks, "暂停接收", false);
+            actionState(tasks, "继续接收", true);
+            assertFalse(descendants(root).stream().anyMatch(v -> v instanceof Button
+                    && "删除记录".contentEquals(((Button) v).getText())));
+            assertEquals(0, text(tasks.dialog, "已选 5 项").getLayout().getEllipsisCount(0));
+            snapshotView(root, "transfer-record-mixed-narrow");
+            action(tasks, "删除文件");
+            settle(f.service);
+            Dialog fileConfirm = ShadowDialog.getLatestDialog();
+            assertNotNull(text(fileConfirm, "删除所选文件？"));
+            assertTrue(descendants(decor(fileConfirm)).stream().anyMatch(v -> v instanceof TextView
+                    && ((TextView) v).getText().toString().contains("其余 4 项将跳过。")));
+            clickDialogButton("删除文件");
+            settle(f.service);
+            f.awaitPages();
+            assertFalse(saved.exists());
+            assertEquals(51, f.store.findMessage(sender.id(), batch.number, false).files.size());
+            assertTrue(guests.contains(guest));
+            assertEquals("本机文件已删除", f.store.incomingFile(sender.id(), batch.number, 1).state);
+            select(tasks, 1);
+            actionState(tasks, "暂停接收", false);
+            actionState(tasks, "继续接收", false);
+            select(tasks, 0);
+            assertTrue(tasks.previous.performClick());
+            f.awaitPages();
+            select(tasks, 0);
+            select(tasks, 2);
+            assertSame(trash, actionState(tasks, "删除记录", true));
+            action(tasks, "删除记录");
+            Dialog confirm = ShadowDialog.getLatestDialog();
+            assertNotNull(text(confirm, "删除 3 条附件记录？"));
+            assertTrue(descendants(decor(confirm)).stream().anyMatch(v -> v instanceof TextView
+                    && ((TextView) v).getText().toString().startsWith("已选 4 项，跳过 1 项。")));
+            clickDialogButton("删除记录");
+            settle(f.service);
+            f.awaitPages();
+            LanNode.Message result = f.store.findMessage(sender.id(), batch.number, false);
+            assertEquals("保留配文", result.text);
+            assertEquals(49, result.files.size());
+            assertFalse(result.files.stream().anyMatch(file -> file.id == 0 || file.id == 50));
+            assertTrue(result.files.stream().anyMatch(file -> file.id == 1));
+            assertFalse(guests.contains(guest));
+            assertFalse(guests.contains("meta:" + guest));
+            assertTrue(f.service.receivedFileOperations.isEmpty());
+        }
+    }
+
     @Test public void outgoingDeletionKeepsReceiptAndDistinguishesLostAccess() throws Exception {
         try (Fixture f = new Fixture()) {
             LanNode.Peer target = peer("stored", "已保存设备");
@@ -382,6 +554,28 @@ public final class TaskSelectionTest extends UiTestSupport {
             measure(root, 786, 1500, true);
             snapshotView(root, "transfer-deleted-source");
             assertEquals("对方已校验保存", f.store.transfer(ChatService.fileKey(target.id(), 102, 2, true)).state);
+            select(tasks, 0);
+            actionState(tasks, "删除文件", false);
+            actionState(tasks, "暂停接收", false);
+            actionState(tasks, "继续接收", false);
+            select(tasks, 1);
+            select(tasks, 2);
+            shadowOf(Looper.getMainLooper()).idle();
+            measure(root, 640, 1400, true);
+            actionState(tasks, "删除记录", true);
+            assertEquals(0, text(tasks.dialog, "已选 3 项").getLayout().getEllipsisCount(0));
+            snapshotView(root, "transfer-record-sent-narrow");
+            action(tasks, "删除记录");
+            assertNotNull(text(ShadowDialog.getLatestDialog(), "删除 2 条附件记录？"));
+            f.service.getContentResolver().releasePersistableUriPermission(document, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            clickDialogButton("删除记录");
+            settle(f.service);
+            f.awaitPages();
+            LanNode.Message remaining = f.store.findMessage(target.id(), 102, true);
+            assertEquals(2, remaining.files.size());
+            assertEquals(0, remaining.files.get(0).id);
+            assertEquals(3, remaining.files.get(1).id);
+            assertArrayEquals(new byte[]{1}, Files.readAllBytes(local.toPath()));
         }
     }
 

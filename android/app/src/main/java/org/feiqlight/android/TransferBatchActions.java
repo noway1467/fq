@@ -89,15 +89,19 @@ final class TransferBatchActions {
         ChatService source = a.service;
         List<ChatStore.FileTask> pausable = new ArrayList<>();
         for (ChatStore.FileTask item : rows) {
-            if (item.guestFile != null || item.message.outgoing) continue;
-            String state = ui.taskState(item);
-            if (TransferTasksUi.taskEnded(state)) continue;
-            ChatService.FileProgress progress = ui.taskProgress(item);
-            if ("排队中".equals(state) || progress != null && progress.task != null
-                    || source.activeReceives.containsKey(TaskPageQuery.taskKey(item))) pausable.add(item);
+            if (canPauseReceive(item, ui.taskState(item))) pausable.add(item);
         }
         if (!pausable.isEmpty()) source.pauseReceives(pausable);
         return pausable.size();
+    }
+
+    boolean canPauseReceive(ChatStore.FileTask item, String state) {
+        ChatService source = a.service;
+        if (source == null || item.guestFile != null || item.message.outgoing
+                || TransferTasksUi.taskEnded(state)) return false;
+        ChatService.FileProgress progress = ui.taskProgress(item);
+        return "排队中".equals(state) || progress != null && progress.task != null
+                || source.activeReceives.containsKey(TaskPageQuery.taskKey(item));
     }
 
     void retryFailedCurrentScope() {

@@ -8,9 +8,12 @@ import android.widget.CheckBox;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /** 每个任务窗口独立持有跨页选择，批量操作时从当前范围重新读取附件。 */
@@ -27,7 +30,10 @@ final class TaskSelection {
 
     private final MainActivity host;
     private final TaskAdapter adapter;
-    private final Set<String> keys = new LinkedHashSet<>();
+    private final Map<String, ChatStore.FileTask> selected = new LinkedHashMap<>();
+    private final Set<String> keys = selected.keySet();
+    private final Set<String> records = new LinkedHashSet<>();
+    private final Set<String> files = new LinkedHashSet<>();
     private TextView caption;
     private View back, queueMenu;
     private IconButton exit;
@@ -58,7 +64,12 @@ final class TaskSelection {
             button.setBackground(new InsetDrawable(host.taskButtonBackground(danger), host.dp(4)));
             button.setTooltipText(action.label);
             button.setVisibility(View.GONE);
-            button.setOnClickListener(v -> start(action));
+            button.setOnClickListener(v -> {
+                if (!v.isEnabled()) return;
+                if (action == Action.DELETE && files.isEmpty()) {
+                    reviewRecords(new LinkedHashSet<>(records), keys.size(), null);
+                } else start(action);
+            });
             actions.add(button);
             header.addView(button, new LinearLayout.LayoutParams(size, size));
         }
@@ -107,7 +118,7 @@ final class TaskSelection {
     private void toggle(View row, int position) {
         if (!matches(row, position)) return;
         String key = TaskPageQuery.taskKey(adapter.items.get(position));
-        if (!keys.add(key)) keys.remove(key);
+        if (selected.remove(key) == null) selected.put(key, adapter.items.get(position));
         changed();
     }
 
@@ -132,7 +143,12 @@ final class TaskSelection {
                 if (!displayed.contains(id)) keys.remove(id);
             }
         }
+        for (ChatStore.FileTask item : adapter.items) {
+            String key = TaskPageQuery.taskKey(item);
+            selected.replace(key, item);
+        }
         if (keys.size() != previous) changed();
+        else showActions();
     }
 
     private void changed() {
@@ -146,8 +162,39 @@ final class TaskSelection {
         back.setVisibility(active() ? View.GONE : View.VISIBLE);
         queueMenu.setVisibility(back.getVisibility());
         exit.setVisibility(active() ? View.VISIBLE : View.GONE);
-        for (IconButton action : actions) action.setVisibility(exit.getVisibility());
         adapter.notifyDataSetChanged();
+    }
+
+    private void showActions() {
+        boolean pause = false, resume = false;
+        records.clear();
+        files.clear();
+        ChatService service = host.service;
+        if (service != null && !service.stopped) {
+            TaskPageQuery scope = adapter.selection();
+            for (Map.Entry<String, ChatStore.FileTask> entry : selected.entrySet()) {
+                ChatStore.FileTask item = entry.getValue();
+                String state = host.taskState(item);
+                if (!scope.matchesState(state)) continue;
+                pause |= host.transferTasksUi.batchActions.canPauseReceive(item, state);
+                resume |= host.transferTasksUi.resumeContact(item, state) != null;
+                if (TaskFileDeletion.candidate(service, item) != null) files.add(entry.getKey());
+                else if (TaskRecordDeletion.available(service, item, state)) records.add(entry.getKey());
+            }
+        }
+        showAction(Action.PAUSE, pause, Action.PAUSE.label);
+        showAction(Action.RESUME, resume, Action.RESUME.label);
+        boolean recordsOnly = files.isEmpty() && !records.isEmpty();
+        showAction(Action.DELETE, recordsOnly || !files.isEmpty(), recordsOnly ? "删除记录" : Action.DELETE.label);
+    }
+
+    private void showAction(Action action, boolean enabled, String label) {
+        IconButton button = actions.get(action.ordinal());
+        button.setVisibility(active() ? View.VISIBLE : View.GONE);
+        button.setEnabled(!loading && enabled);
+        button.setAlpha(button.isEnabled() ? 1f : .38f);
+        button.setContentDescription(label);
+        button.setTooltipText(label);
     }
 
     private boolean current(ChatService service, long version) {
@@ -159,9 +206,12 @@ final class TaskSelection {
         ChatService service = host.service;
         if (!active() || loading || service == null || !current(service, generation)
                 || sheet != null && sheet.isShowing()) return;
+        // 固定点击时的删除范围，读取期间失效的文件不能转成删除记录或替换为新保存的文件。
+        Set<String> chosen = new HashSet<>(action == Action.DELETE ? files : keys);
+        if (chosen.isEmpty()) return;
         long version = ++generation;
         setLoading(true);
-        host.transferTasksUi.currentScopeTasks(new HashSet<>(keys), selected -> {
+        host.transferTasksUi.currentScopeTasks(chosen, selected -> {
             if (!current(service, version)) {
                 ready(version);
                 return;
@@ -190,10 +240,55 @@ final class TaskSelection {
         loading = busy;
         caption.setText(busy ? "正在读取…" : active() ? "已选 " + keys.size() + " 项" : "传输任务");
         caption.setTextSize(active() ? 15 : 18);
-        for (IconButton action : actions) {
-            action.setEnabled(!busy);
-            action.setAlpha(busy ? .4f : 1f);
+        showActions();
+    }
+
+    void addRecordAction(LinearLayout content, Dialog menu, ChatStore.FileTask item) {
+        if (!TaskRecordDeletion.eligible(item, host.taskState(item))) return;
+        ChatService service = host.service;
+        long version = generation;
+        long scope = adapter.selectionGeneration;
+        host.fileActionsUi.fileAction(content, menu, "删除记录", () -> {
+            if (current(service, version) && scope == adapter.selectionGeneration) {
+                reviewRecords(Collections.singleton(TaskPageQuery.taskKey(item)), 1, item.file.name);
+            }
+        });
+    }
+
+    private void reviewRecords(Set<String> chosen, int selected, String name) {
+        ChatService service = host.service;
+        if (chosen.isEmpty() || loading || service == null || !current(service, generation)
+                || sheet != null && sheet.isShowing()) return;
+        long version = ++generation;
+        long scope = adapter.selectionGeneration;
+        TaskPageQuery query = new TaskPageQuery(adapter.selection(), chosen);
+        TaskRecordDeletion deletion = new TaskRecordDeletion(service);
+        String title = "删除 " + chosen.size() + " 条附件记录？";
+        String summary = name == null ? "" : name + "\n";
+        if (selected > chosen.size()) {
+            summary = "已选 " + selected + " 项，跳过 " + (selected - chosen.size()) + " 项。\n";
         }
+        boolean guestOnly = chosen.stream().allMatch(key -> key.startsWith("guest:"));
+        String detail = summary + (guestOnly ? "仅删除本机记录，无法撤销。" : "同时从本机聊天中移除，无法撤销。");
+        sheet = host.fileActionsUi.confirm(title, detail, "删除记录", () -> {
+            if (!current(service, version) || loading || scope != adapter.selectionGeneration
+                    || !query.sameFilter(adapter.selection())) return;
+            setLoading(true);
+            service.receivedFiles.fileTasks(query, true, page -> {
+                ready(version);
+                if (!current(service, version) || scope != adapter.selectionGeneration
+                        || !query.sameFilter(adapter.selection())) return;
+                page.rows.removeIf(item -> !query.matchesState(host.taskState(item)));
+                if (!exit()) generation++;
+                deletion.execute(page.rows, chosen.size(), result -> {
+                    if (host.service == service && host.taskAdapter == adapter && adapter.dialog.isShowing()
+                            && host.resumed && !host.isDestroyed()) host.error(result);
+                });
+            }, () -> {
+                ready(version);
+                if (current(service, version)) host.error("读取记录失败，请重试");
+            });
+        });
     }
 
     private void review(ChatService service, long version, List<ChatStore.FileTask> rows) {

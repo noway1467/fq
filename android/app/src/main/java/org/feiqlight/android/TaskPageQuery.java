@@ -36,6 +36,7 @@ final class TaskPageQuery {
     final int filter, page;
     final Key after;
     final Set<String> chosen;
+    private final boolean checkOriginals;
 
     TaskPageQuery(String source, String search, int filter, int page) {
         this(source, search, filter, page, null);
@@ -45,7 +46,17 @@ final class TaskPageQuery {
     }
 
     TaskPageQuery(String source, String search, int filter, int page, Key after, Set<String> chosen) {
+        this(source, search, filter, page, after, chosen, false);
+    }
+
+    TaskPageQuery(TaskPageQuery scope, Set<String> records) {
+        this(scope.source, scope.search, scope.filter, 0, null, records, true);
+    }
+
+    private TaskPageQuery(String source, String search, int filter, int page, Key after, Set<String> chosen,
+            boolean checkOriginals) {
         this.source = source;
+        this.checkOriginals = checkOriginals;
         this.search = search.trim().toLowerCase(Locale.ROOT);
         this.filter = filter;
         this.page = page;
@@ -130,8 +141,9 @@ final class TaskPageQuery {
             }
             if (!all && result.rows.size() == SIZE) { result.more = true; break; }
             if (filter == 0) inspectStorage(service, task);
-            // 原件只影响显示。在筛选和分页之后查，避免为一个页面遍历所有发送原件。
-            if (!all && task.message.outgoing && task.message.localPaths.size() == task.message.files.size()) {
+            // 只为当前页和删除记录选中的附件查原件，暂停、继续等批量操作无需访问发送目录。
+            if ((!all || checkOriginals) && task.message.outgoing
+                    && task.message.localPaths.size() == task.message.files.size()) {
                 int index = task.message.files.indexOf(task.file);
                 String key = taskKey(task);
                 ChatService.FileProgress current = TransferTasksUi.taskProgress(task, progress.get(key));

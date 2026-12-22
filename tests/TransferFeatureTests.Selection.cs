@@ -16,6 +16,7 @@ namespace FeiqLight.Tests
         {
             Run("传输列表缩略图、换序长按、多选删除及部分失败重试", TaskPicturesAndDelete);
             Run("多选删除确认期间重查搜索范围、移走的文件和同名替换件", SelectedDeleteChanges);
+            Run("传输页删除缺失记录：混选、取消、写失败重试及迟到的聊天快照", MissingRecords);
             Run("缩略图解码期间关闭任务窗口和缺少同步上下文时的回调", ThumbnailDispatch);
             Run("传输列表仅暂停和继续所选接收，切换范围退出多选", SelectedReceives);
         }
@@ -217,6 +218,110 @@ namespace FeiqLight.Tests
                     && protectedRecords.All(r => r.Transfers[0].LocalPath != null)
                     && new LocalStore(store.Root).History(peer.Id, 10).Single(r => r.Packet == 306).Transfers[0].LocalPath != null,
                     "目录失联、其他消息登记或无登记时误删文件或清除路径");
+                main.ExitApplication();
+            }
+        }
+
+        private static void MissingRecords()
+        {
+            var store = new LocalStore(Path.Combine(root, "missing-records"));
+            using (var network = new LanService(LocalFileSettings(store), FreePort(), true, "missing-records"))
+            using (var main = new MainForm(network, store))
+            {
+                Peer peer = network.Peers.Single();
+                string keep = Path.Combine(store.Root, "剩余 English.txt");
+                string original = Path.Combine(store.Root, "原件.jpg");
+                File.WriteAllText(keep, "保留内容");
+                var batch = LocalFileRecord(peer, 31, keep);
+                batch.Transfers = new[] { batch.Transfers[0],
+                    new FileTransferState { Id = 5, Name = "旧图.jpg", Status = IncomingBatchState.Deleted },
+                    new FileTransferState { Id = 8, Name = "旧视频.mp4", Status = IncomingBatchState.Deleted } };
+                batch.Text = "保留配文\n[文件] 剩余 English.txt、旧图.jpg、旧视频.mp4";
+                var sent = LocalFileRecord(peer, 32, original, true, "对方已校验保存");
+                sent.Text = "[文件] 原件.jpg";
+                var guest = new ChatRecord { Packet = 33, PeerId = "browser-guests", Sender = "浏览器访客",
+                    Time = DateTime.Now, Text = "[文件] 资料.pdf", HasAttachments = true,
+                    Transfers = new[] { new FileTransferState { Id = 0, Name = "资料.pdf", Status = IncomingBatchState.Deleted } } };
+                foreach (var record in new[] { batch, sent, guest }) main.TrySave(record);
+                var stale = store.History(peer.Id, 10);
+                main.Show();
+                main.OpenChat(peer);
+                main.OpenTransfers();
+                var window = Field<TransferWindow>(main, "transferWindow");
+                var list = Field<ListBox>(window, "list");
+                var menu = Field<ContextMenuStrip>(window, "menu");
+                var remove = Field<Button>(window, "deleteSelected");
+                CheckStorage(main);
+                Action<int, string> removeRow = (id, button) =>
+                {
+                    RightClickTransfer(list, TransferIndex(list, 31, id));
+                    Check(menu.Items.Cast<ToolStripItem>().Any(item => item.Text == "重新接收"), "重收入口丢失");
+                    var entry = menu.Items.Cast<ToolStripItem>().Single(item => item.Text == "删除记录");
+                    FinishDialogs(entry.PerformClick, "删除 1 条附件记录？", button);
+                    menu.Close();
+                };
+                removeRow(5, "取消");
+                Check(list.Items.Count == 5, "取消后任务消失");
+                removeRow(5, "删除记录");
+                Check(list.Items.Count == 4 && batch.Transfers.Length == 2, "删除记录未按附件生效");
+                PressRow(window, TransferIndex(list, 31, 8), true);
+                Check(remove.Visible && remove.Enabled && remove.AccessibleName == "删除记录"
+                    && !Field<Button>(window, "pauseSelected").Enabled && !Field<Button>(window, "resumeSelected").Enabled,
+                    "仅勾选缺失文件时操作错误");
+                PressRow(window, TransferIndex(list, 31, 0), false);
+                PressRow(window, TransferIndex(list, 32, 0), false);
+                PressRow(window, TransferIndex(list, 33, 0), false);
+                Check(remove.Enabled && remove.AccessibleName == "删除文件", "混选时缺少原有的文件删除");
+                FinishDialogs(remove.PerformClick, "删除所选文件？", "取消");
+                Check(File.Exists(keep) && list.Items.Count == 4, "取消删除文件后文件或记录消失");
+                PressRow(window, TransferIndex(list, 31, 0), false);
+                Check(remove.AccessibleName == "删除记录" && Field<ToolTip>(window, "tips").GetToolTip(remove) == "删除记录",
+                    "取消勾选接收文件后垃圾桶没有切回删除记录");
+                foreach (bool dark in new[] { false, true })
+                {
+                    Theme.Change(dark, "blue");
+                    window.ClientSize = new Size(620, 620);
+                    SaveSnapshot(window, "missing-records-" + (dark ? "dark" : "light"));
+                    Check(((RoundedButton)remove).Glyph == "trash" && remove.Parent.Controls.OfType<Button>().Count() == 4,
+                        "多选栏应该只有退出、暂停、继续和一个垃圾桶");
+                }
+                Theme.Change(false, "blue");
+                string historyPath = (string)typeof(LocalStore).GetMethod("HistoryPath",
+                    BindingFlags.Instance | BindingFlags.NonPublic).Invoke(store, new object[] { peer.Id });
+                using (File.Open(historyPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    string feedback = FinishDialogs(remove.PerformClick, "删除 3 条附件记录？", "删除记录", null, () =>
+                    {
+                        var confirm = Application.OpenForms.OfType<ConfirmDialog>().Single();
+                        Check(!Controls(confirm).OfType<TextBoxBase>().Single().Text.Contains("跳过"), "全选缺失项时多余提示");
+                        SaveSnapshot(confirm, "missing-records-confirm");
+                    });
+                    Check(feedback.Contains("删除未完成") && remove.Visible && batch.Transfers.Length == 2,
+                        "写失败后错误发布或无法重试");
+                }
+                Check(store.History(guest.PeerId, 10).Count == 0, "后续写失败时已提交的访客记录未清理");
+                string skipped = FinishDialogs(remove.PerformClick, "删除 2 条附件记录？", "删除记录", null,
+                    () => File.WriteAllText(original, "恢复的原件"));
+                Check(skipped.Contains("跳过 1 项") && File.ReadAllText(original) == "恢复的原件", "确认期间恢复的原件未保留");
+                CheckStorage(main);
+                Check(!remove.Enabled && !Field<Button>(window, "pauseSelected").Enabled
+                    && !Field<Button>(window, "resumeSelected").Enabled, "已完成的发送原件仍可批量操作");
+                Check(CommandKey(list, Keys.Escape), "部分完成后应能退出多选");
+                File.Delete(original);
+                CheckStorage(main);
+                PressRow(window, TransferIndex(list, 32, 0), true);
+                FinishDialogs(remove.PerformClick, "删除 1 条附件记录？", "删除记录");
+                var reopened = new LocalStore(store.Root);
+                var last = reopened.History(peer.Id, 10).Single();
+                Check(last.DisplayText() == "保留配文" && last.Transfers.Single().Id == 0 && File.ReadAllText(keep) == "保留内容",
+                    "误删配文、同批未选附件或保存内容");
+                Check(reopened.History(guest.PeerId, 10).Count == 0 && list.Items.Count == 1, "访客或发出记录未清理");
+                var history = Field<BubbleHistory>(main.ActiveChat, "history");
+                Check(history.Records.Single().Transfers.Length == 1, "已打开的聊天未同步");
+                typeof(ChatForm).GetMethod("ApplyLoadedHistory", BindingFlags.Instance | BindingFlags.NonPublic)
+                    .Invoke(main.ActiveChat, new object[] { stale, true });
+                Check(history.Records.Single().Transfers.Single().Id == 0, "迟到的历史快照恢复了已删除消息");
+                window.Close();
                 main.ExitApplication();
             }
         }

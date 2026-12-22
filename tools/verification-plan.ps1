@@ -69,7 +69,8 @@ function Get-VerificationPlan([string[]]$Files) {
             WindowsTransfer = @('selection', 'scrollbar') },
         @{ Pattern = '^(src/MainForm[.]TransferActions|src/LocalStore[.]ReceivedRecovery|tests/TransferFeatureTests[.]Selection)[.]cs$'
             WindowsTransfer = @('selection', 'local-files') },
-        @{ Pattern = ('^android/app/src/main/java/org/feiqlight/android/(TaskSelection|TaskThumbnails|TaskFileDeletion|' +
+        @{ Pattern = ('^android/app/src/main/java/org/feiqlight/android/' +
+                '(TaskSelection|TaskThumbnails|TaskFileDeletion|TaskRecordDeletion|' +
                 'TaskAdapter|TransferTasksUi|TransferBatchActions|ReceivedFilesManager|TaskPageQuery|FileTaskIndex)[.]java$')
             AndroidTests = @("${android}TaskSelectionTest", "${android}TaskSourceTest") },
         @{ Pattern = '^src/(ChatForm(\.(Send|SendRecovery))?|MainForm\.AutoRetry|ChatRecord)\.cs$'
@@ -93,6 +94,10 @@ function Get-VerificationPlan([string[]]$Files) {
         @{ Pattern = '^src/(LanService\.(Messages|Transport|Discovery|SecureSync)|SecureIdentity|Protocol|MessageText)\.cs$'
             WindowsSend = @('*'); Interop = $true },
         @{ Pattern = '^src/PairingCode\.cs$'; Interop = $true },
+        @{ Pattern = '^src/(ContactDialogs|LanService[.]SecureSync|MainForm[.](Menus|Shell))[.]cs$'
+            WindowsRecheck = @('扫码配对成功') },
+        @{ Pattern = '^src/(LanService|ChatForm[.]HistoryLoad|MainForm[.]TransferActions|LocalStore)[.]cs$'
+            WindowsTransfer = @('selection', 'sources') },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/core/PairingCode\.java$'
             AndroidTests = @("${android}core.PairingCodeTest"); Interop = $true },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/core/(LanDiscovery|LanSecureSession|LanReleaseQueue)\.java$'
@@ -126,6 +131,8 @@ function Get-VerificationPlan([string[]]$Files) {
             GuestBrowser = $true; WindowsTransfer = @('guest-text') },
         @{ Pattern = '^src/SettingsDialog(\.Controls)?\.cs$'; WindowsSend = @('自动重试开关') },
         @{ Pattern = '^src/BubbleHistory\.Layout\.cs$'; WindowsRecheck = @('草稿') },
+        @{ Pattern = '^src/BubbleHistory[.](Paint|Media)[.]cs$'
+            WindowsChat = @('图片气泡：比例、贴边、状态标签、文件命中与异步阅读位置') },
         @{ Pattern = '^(src/BubbleHistory(\.Layout)?|tests/ChatRegressionTests(\.Runner)?)\.cs$'
             WindowsChat = @('聊天区收起时连续收信与双图入队') },
         @{ Pattern = '^src/BubbleHistory\.Preparations\.cs$'
@@ -134,6 +141,12 @@ function Get-VerificationPlan([string[]]$Files) {
             AndroidTests = @("${android}SettingsValidationTest.invalidConcurrencySelectsItsOwnPageAndKeepsOtherFieldsClear") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/NavigationMenusUi\.java$'
             AndroidTests = @("${android}Recheck128Test.hiddenOnlineContactsStayOutOfForwardAndSystemShare") },
+        @{ Pattern = ('^android/app/src/main/java/org/feiqlight/android/' +
+                '(MainActivity|NavigationMenusUi|core/(PairingCode|LanSecureSession))[.]java$')
+            AndroidTests = @("${android}UiSettingsFlowTest.addContactActionsKeepGapsInBothThemes",
+                "${android}core.PairingCodeTest.scannedTlsRequiresReceiverConsentAndPinnedCertificate") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(MainActivity|ChatWallpaper)[.]java$'
+            AndroidTests = @("${android}SettingsValidationTest.backgroundImageSwapUpdatesWallpaperOwnerWithoutOverlayingScroll") },
         @{ Pattern = '^src/UpdateChecks\.cs$'; WindowsReview = @('持久化更新记录') },
         @{ Pattern = '^assets/tools/(terminal\.js|app\.js|index\.html|app\.css)$'
             Browser = @('interaction', 'terminal-errors', 'terminal-lifecycle') },

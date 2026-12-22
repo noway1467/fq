@@ -44,6 +44,25 @@ namespace FeiqLight.Tests
                 Check(edge != null && list.Items.Count == files.Length, "未命中长任务列表的右边缘");
                 int scale = list.DeviceDpi;
                 Point thumb = new Point(edge.Width - (int)Math.Round(7 * scale / 96.0), (int)Math.Round(16 * scale / 96.0));
+                // DrawToBitmap 会重新画全表，掩盖原生控件切换选择时留在屏上的旧底色。
+                var painted = new System.Collections.Generic.HashSet<int>();
+                list.DrawItem += (sender, e) =>
+                {
+                    if (e.Index < 0 || e.Index > 2) return;
+                    IntPtr dc = e.Graphics.GetHdc();
+                    int color;
+                    try { color = GetPixel(dc, e.Bounds.Width / 2, e.Bounds.Top + e.Bounds.Height / 2); }
+                    finally { e.Graphics.ReleaseHdc(dc); }
+                    if (color == ColorTranslator.ToWin32(list.BackColor)) painted.Remove(e.Index);
+                    else if (color == ColorTranslator.ToWin32(Theme.Blend(Theme.Sky, Theme.Surface, .68F)))
+                        painted.Add(e.Index);
+                };
+                list.Refresh();
+                foreach (int row in new[] { 1, 2, 0 })
+                {
+                    PressRow(window, row, false);
+                    Check(painted.SetEquals(new[] { row }), "连续点击后底色残留，目标 " + row + "，高亮 " + String.Join(",", painted));
+                }
                 MouseMessage(list, 0x0201, 1, 18, list.ItemHeight + 15);
                 MouseMessage(list, 0x0202, 0, 18, list.ItemHeight + 15);
                 Check(list.SelectedIndex == 1, "点行没有保留原生选择行为");
@@ -117,6 +136,9 @@ namespace FeiqLight.Tests
                 window.Close(); main.ExitApplication();
             }
         }
+        [DllImport("gdi32.dll")]
+        private static extern int GetPixel(IntPtr dc, int x, int y);
+
         private static void ScrollbarRegressions()
         {
             Run("传输滚动条：浅色悬停零重绘、进度、拖动、翻页、键鼠与空态", () => TaskScrollbar(false));

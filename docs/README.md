@@ -42,7 +42,7 @@ Windows 的取消标记由 [IncomingCancellationStore.cs](../src/IncomingCancell
 
 Windows 接收操作的回归按职责分在 [接收与历史](../tests/TransferFeatureTests.Receive.cs)、[传输窗口操作](../tests/TransferFeatureTests.TransferActions.cs)、[本机文件](../tests/TransferFeatureTests.LocalFiles.cs) 和 [任务多选与缩略图](../tests/TransferFeatureTests.Selection.cs)，由 `tests/transfer-features.ps1` 编译。
 
-传输任务的选择和缩略图分别见 Windows [TransferWindow.Selection](../src/TransferWindow.Selection.cs) 与 [TransferWindow.Thumbnails](../src/TransferWindow.Thumbnails.cs)，Android [TaskSelection](../android/app/src/main/java/org/feiqlight/android/TaskSelection.java)、[TaskFileDeletion](../android/app/src/main/java/org/feiqlight/android/TaskFileDeletion.java) 与 [TaskThumbnails](../android/app/src/main/java/org/feiqlight/android/TaskThumbnails.java)。Windows 聊天、草稿、历史和任务共用 [MediaPreview](../src/MediaPreview.cs) 与 [WebpPreview](../src/WebpPreview.cs)。
+传输任务的选择和缩略图分别见 Windows [TransferWindow.Selection](../src/TransferWindow.Selection.cs) 与 [TransferWindow.Thumbnails](../src/TransferWindow.Thumbnails.cs)，Android [TaskSelection](../android/app/src/main/java/org/feiqlight/android/TaskSelection.java)、[TaskFileDeletion](../android/app/src/main/java/org/feiqlight/android/TaskFileDeletion.java)、[TaskRecordDeletion](../android/app/src/main/java/org/feiqlight/android/TaskRecordDeletion.java) 与 [TaskThumbnails](../android/app/src/main/java/org/feiqlight/android/TaskThumbnails.java)。Windows 聊天、草稿、历史和任务共用 [MediaPreview](../src/MediaPreview.cs) 与 [WebpPreview](../src/WebpPreview.cs)。
 
 | 领域 | Windows | Android / 共用资源 |
 | --- | --- | --- |

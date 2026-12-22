@@ -31,10 +31,8 @@ final class TaskFileDeletion {
 
     void review(List<ChatStore.FileTask> rows, Runnable done) {
         for (ChatStore.FileTask row : rows) {
-            if (row.message.outgoing || row.unavailable || !saved(row)) continue;
-            File target = row.guestFile != null ? row.guestFile
-                    : service.receivedFile(row.peer, row.message.number, row.file);
-            if (!service.receivedFileOperations.contains(target)) targets.put(target, row);
+            File target = candidate(service, row);
+            if (target != null) targets.put(target, row);
         }
         if (targets.isEmpty() || !service.queue(() -> {
             try {
@@ -55,12 +53,17 @@ final class TaskFileDeletion {
         })) done.run();
     }
 
-    private boolean saved(ChatStore.FileTask row) {
-        if (row.guestFile != null) return row.stored;
-        if (service.activeReceives.containsKey(TaskPageQuery.taskKey(row))) return false;
-        ChatService.FileProgress live = service.progress(row.peer, row.message.number, row.file.id, false);
-        String state = TransferTasksUi.taskState(row, TransferTasksUi.taskProgress(row, live));
-        return IncomingBatchState.SAVED.equals(state);
+    static File candidate(ChatService service, ChatStore.FileTask row) {
+        if (row.message.outgoing || row.unavailable) return null;
+        File target = row.guestFile;
+        if (target == null) {
+            if (service.activeReceives.containsKey(TaskPageQuery.taskKey(row))) return null;
+            ChatService.FileProgress live = service.progress(row.peer, row.message.number, row.file.id, false);
+            String state = TransferTasksUi.taskState(row, TransferTasksUi.taskProgress(row, live));
+            if (!IncomingBatchState.SAVED.equals(state)) return null;
+            target = service.receivedFile(row.peer, row.message.number, row.file);
+        } else if (!row.stored) return null;
+        return service.receivedFileOperations.contains(target) ? null : target;
     }
 
     int count() { return versions.size(); }
@@ -85,7 +88,7 @@ final class TaskFileDeletion {
         List<Reservation> reserved = new ArrayList<>();
         for (File target : versions.keySet()) {
             ChatStore.FileTask row = targets.get(target);
-            if (!saved(row) || !service.receivedFiles.reserveDeletion(target)) continue;
+            if (!target.equals(candidate(service, row)) || !service.receivedFiles.reserveDeletion(target)) continue;
             reserved.add(new Reservation(target, service.waiting.get(target.getName()),
                     service.fileProgress.get(TaskPageQuery.taskKey(row))));
         }

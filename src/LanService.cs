@@ -183,6 +183,13 @@ namespace FeiqLight
         }
 
         public List<Peer> Peers { get { lock (gate) return peers.Values.OrderByDescending(p => p.Online).ThenBy(p => p.Nickname).ToList(); } }
+        internal Peer FindPeer(string id)
+        {
+            // 任务列表按会话取联系人，逐个附件排序整个联系人表会阻塞界面。
+            Peer peer;
+            lock (gate) return id != null && peers.TryGetValue(id, out peer) ? peer : null;
+        }
+
         internal void RestoreHistoryContacts(IEnumerable<SavedConversation> contacts) {
             lock(gate)foreach(SavedConversation contact in SavedConversation.Normalize(contacts))if(!peers.ContainsKey(contact.Id))peers[contact.Id]=contact.OfflinePeer();
         }

@@ -669,18 +669,21 @@ namespace FeiqLight
 
         internal void DeleteAttachmentRecord(ChatRecord record, int fileId)
         {
+            DeleteAttachmentRecords(record, new[] { fileId });
+        }
+
+        internal int DeleteAttachmentRecords(ChatRecord record, ICollection<int> fileIds)
+        {
             lock (gate)
             {
                 FilterDeletedAttachments(record);
-                if (record.Deleted ||
-                    !(record.Transfers ?? new FileTransferState[0]).Any(file => file.Id == fileId))
-                {
-                    return;
-                }
+                if (record.Deleted || record.Transfers == null) return 0;
+                var selected = record.Transfers.Where(file => fileIds.Contains(file.Id)).Select(file => file.Id).ToArray();
+                if (selected.Length == 0) return 0;
                 CheckpointPendingRejections(record.PeerId, new HashSet<string> { RecordKey(record) });
                 RegisterReceivedFiles(record);
                 var removed = new HashSet<int>(record.DeletedAttachmentIds ?? new int[0]);
-                removed.Add(fileId);
+                removed.UnionWith(selected);
                 ChatRecord next = record.Snapshot();
                 next.RemoveAttachments(removed);
                 if (!next.HasAttachments && String.IsNullOrWhiteSpace(next.Text))
@@ -699,6 +702,7 @@ namespace FeiqLight
                 replyRevision++;
                 replyTargets.Remove(record.PeerId);
                 CacheReply(record);
+                return selected.Length;
             }
         }
 

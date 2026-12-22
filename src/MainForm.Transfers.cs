@@ -39,7 +39,7 @@ namespace FeiqLight
         }
 
         internal ChatRecord[] TransferRecords { get { return transferRecords.Values.ToArray(); } }
-        internal Peer TransferPeer(string id) { return network.Peers.FirstOrDefault(p => p.Id == id); }
+        internal Peer TransferPeer(string id) { return network.FindPeer(id); }
 
         internal async Task LoadTransfers()
         {
@@ -450,31 +450,8 @@ namespace FeiqLight
                 }
                 if (IsDisposed) return;
                 record = CurrentTransferRecord(record);
-                InvalidateRetry(record);
                 store.DeleteAttachmentRecord(record, fileId);
-                RefreshHistoryWindow(peer.Id);
-                TrackTransfer(record);
-                transferArchiveRevision++;
-                ChatForm chat;
-                if (chats.TryGetValue(peer.Id, out chat) && !chat.IsDisposed)
-                {
-                    if (record.Deleted) chat.RemoveMessages(new[] { record });
-                    else chat.Delivery(record);
-                }
-                ChatRecord last = store.History(peer.Id, 1).LastOrDefault();
-                if (last == null)
-                {
-                    previews.Remove(peer.Id);
-                    times.Remove(peer.Id);
-                    recent.Remove(peer.Id);
-                }
-                else
-                {
-                    previews[peer.Id] = (last.Outgoing ? "你：" : "") + last.Text;
-                    times[peer.Id] = last.Time;
-                }
-                fingerprint = null;
-                RefreshPeers();
+                PublishAttachmentChanges(peer.Id, new[] { record });
                 FileReceiveStatus("已删除此附件记录，本机文件保留。");
             }
             catch (Exception error)
@@ -489,9 +466,10 @@ namespace FeiqLight
             DeleteTransferFile(record, path);
         }
 
-        internal void DeleteTransferFile(ChatRecord record, string path)
+        internal void DeleteTransferFile(ChatRecord record, string path, Form owner = null)
         {
             if (record.Outgoing) return;
+            owner = owner ?? this;
             ChatRecord current;
             if (transferRecords.TryGetValue(TransferKey(record), out current)) record = current;
             ChatForm chat;
@@ -503,28 +481,33 @@ namespace FeiqLight
             {
                 using (var notice = new NoticeDialog("请先处理文件", "此文件仍在接收，请等待完成或取消后再删除。"))
                 {
-                    notice.ShowDialog(this);
+                    notice.ShowDialog(owner);
                 }
                 return;
             }
+            var reviewed = LocalStore.ReviewTransferFile(path);
             using (var confirm = new ConfirmDialog(
                 "删除这个文件？",
                 path + "\n\n将删除这个接收文件，聊天记录与对方文件保留。此操作无法撤销。",
                 "删除文件",
                 true))
             {
-                if (confirm.ShowDialog(this) != DialogResult.OK) return;
+                var result = owner == this ? confirm.ShowDialog(owner) : confirm.ShowOnOwnerScreen(owner);
+                if (result != DialogResult.OK) return;
             }
+            record = CurrentTransferRecord(record);
             if (fileReceiving())
             {
                 using (var notice = new NoticeDialog("请先处理文件", "此文件仍在接收，请等待完成或取消后再删除。"))
                 {
-                    notice.ShowDialog(this);
+                    notice.ShowDialog(owner);
                 }
                 return;
             }
             try
             {
+                if (reviewed == null || !reviewed.Matches(LocalStore.ReviewTransferFile(path)))
+                    throw new IOException("文件已变更或无法核对，请刷新后重试。");
                 store.DeleteReceivedFile(record, path);
                 TrackTransfer(record);
                 if (chat != null && !chat.IsDisposed) chat.Delivery(record);
@@ -532,7 +515,7 @@ namespace FeiqLight
             }
             catch (Exception error)
             {
-                using (var notice = new NoticeDialog("文件删除未完成", error.Message)) notice.ShowDialog(this);
+                using (var notice = new NoticeDialog("文件删除未完成", error.Message)) notice.ShowDialog(owner);
             }
         }
 
