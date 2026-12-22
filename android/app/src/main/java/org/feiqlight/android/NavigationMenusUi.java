@@ -41,12 +41,15 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.feiqlight.android.core.LanNode;
+import org.feiqlight.android.core.PairingCode;
 import org.feiqlight.android.core.Protocol;
 import org.feiqlight.android.core.ToolsHttp;
 
 /** 负责主菜单、关于、检查更新、联系人资料与头像大图、会话菜单、添加/删除联系人、系统分享及配对确认。 */
 final class NavigationMenusUi {
     private final MainActivity a;
+    private Dialog connectionCodeDialog;
+    private int connectionCodeRequest;
 
     NavigationMenusUi(MainActivity activity) {
         this.a = activity;
@@ -643,6 +646,10 @@ final class NavigationMenusUi {
         });
     }
 
+    void closeConnectionCode() {
+        if (connectionCodeDialog != null) connectionCodeDialog.dismiss();
+    }
+
     void addPeer() {
         if (a.service == null || !a.service.online()) {
             a.error("请先连接");
@@ -659,9 +666,13 @@ final class NavigationMenusUi {
         Button own = a.button("我的连接二维码", false);
         content.addView(own, a.settingsUi.settingSpacing(10, 0));
         own.setOnClickListener(v -> {
-            if (a.service == null) return;
-            a.service.connectionCode(code -> {
-                if (a.isFinishing() || a.isDestroyed()) return;
+            ChatService source = a.service;
+            if (source == null || (connectionCodeDialog != null && connectionCodeDialog.isShowing())) return;
+            int request = ++connectionCodeRequest;
+            source.connectionCode(code -> {
+                LanNode node = source.node;
+                if (a.isFinishing() || a.isDestroyed() || a.service != source || node == null
+                        || request != connectionCodeRequest || !own.isAttachedToWindow()) return;
                 LinearLayout box = a.column();
                 Bitmap bitmap = QrImages.create(code, a.dp(280));
                 ImageView picture = new ImageView(a);
@@ -672,7 +683,13 @@ final class NavigationMenusUi {
                 box.addView(picture, new LinearLayout.LayoutParams(-1, a.dp(300)));
                 box.addView(a.text("让另一台设备扫码；本机确认允许后完成配对。", 13, a.INK));
                 Dialog dialog = a.sheet("我的连接二维码", box, "复制连接码串", d -> a.fileActionsUi.copyText("连接码", code));
+                connectionCodeDialog = dialog;
+                Runnable stopWatching = PairingCode.watchScannedPairing(node, () -> a.mainHandler().post(() -> {
+                    if (connectionCodeDialog == dialog && a.service == source && source.node == node) dialog.dismiss();
+                }));
                 dialog.setOnDismissListener(d -> {
+                    stopWatching.run();
+                    if (connectionCodeDialog == dialog) connectionCodeDialog = null;
                     picture.setImageDrawable(null);
                     bitmap.recycle();
                 });

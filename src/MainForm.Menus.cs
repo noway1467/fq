@@ -409,11 +409,29 @@ namespace FeiqLight
             }
         }
 
+        private ConnectionCodeDialog connectionCodeWindow;
+
+        private void WatchConnectionCode(ConnectionCodeDialog window)
+        {
+            connectionCodeWindow = window;
+            network.ScannedPairingCompleted = () => Ui(() =>
+            {
+                if (connectionCodeWindow == window) window.DialogResult = DialogResult.OK;
+            });
+            window.FormClosed += delegate
+            {
+                if (connectionCodeWindow != window) return;
+                network.ScannedPairingCompleted = null;
+                connectionCodeWindow = null;
+            };
+        }
+
         private async void AddPeer()
         {
             if (!started) return;
             using (var dialog = new AddressDialog(network.Port, network.ConnectionCode))
             {
+                dialog.ConnectionCodeShown = WatchConnectionCode;
                 if (dialog.ShowDialog(this) != DialogResult.OK) return;
                 try
                 {

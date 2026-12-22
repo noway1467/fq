@@ -246,6 +246,7 @@ namespace FeiqLight
     public sealed class AddressDialog : ModernWindow
     {
         private readonly TextBox address;
+        internal Action<ConnectionCodeDialog> ConnectionCodeShown { get; set; }
         public IPEndPoint Endpoint { get; private set; }
         public string ConnectionString { get; private set; }
 
@@ -325,7 +326,12 @@ namespace FeiqLight
                 {
                     try
                     {
-                        using (var dialog = new ConnectionCodeDialog(connectionCode())) dialog.ShowDialog(this);
+                        using (var dialog = new ConnectionCodeDialog(connectionCode()))
+                        {
+                            if (ConnectionCodeShown != null)
+                                dialog.Shown += delegate { ConnectionCodeShown(dialog); };
+                            dialog.ShowDialog(this);
+                        }
                     }
                     catch (Exception failure)
                     {

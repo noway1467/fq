@@ -6,6 +6,7 @@ using System.Linq;
 using System.Net;
 using System.Reflection;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows.Forms;
 using FeiqLight;
 
@@ -129,6 +130,131 @@ internal static class Recheck128Tests
         try { PairingCode.Parse(code.Replace("pair/v1", "pair/ v1")); }
         catch (IOException) { rejected = true; }
         Check(rejected, "连接码内部空白被错误放行");
+    }
+    private static LanService PairingNode(string root, string name)
+    {
+        int port;
+        using (var socket = new System.Net.Sockets.UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
+            port = ((IPEndPoint)socket.Client.LocalEndPoint).Port;
+        var settings = new AppSettings
+        {
+            CloseToTray = false, Notifications = false, AutoCheckUpdates = false,
+            ReceiveFolder = Path.Combine(root, name + "-received"), Nickname = name
+        };
+        return new LanService(settings, port, true, name);
+    }
+
+    private static void ScannedPairingWindow(string root, string output)
+    {
+        var store = new LocalStore(Path.Combine(root, "pairing-" + Guid.NewGuid().ToString("N")));
+        using (var receiver = PairingNode(store.Root, "receiver"))
+        using (var main = new MainForm(receiver, store))
+        {
+            main.Show();
+            receiver.ConfigureSecurity(store.Root, main.ConfirmSecurity);
+            receiver.Start();
+            // 仅用于生成展示码，通信仍走实际回环监听端口。
+            Field<List<LanNetwork.Link>>(receiver, "links").Add(new LanNetwork.Link
+            {
+                Address = IPAddress.Parse("192.168.1.8"), Mask = IPAddress.Parse("255.255.255.0")
+            });
+            typeof(MainForm).GetField("started", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(main, true);
+            using (var scanner = PairingNode(store.Root, "scanner"))
+            {
+                scanner.ConfigureSecurity(Path.Combine(store.Root, "scanner"), (name, digits) => false);
+                scanner.Start();
+                var code = new PairingCode
+                {
+                    DeviceId = receiver.Settings.DeviceId, Fingerprint = receiver.Security.Fingerprint,
+                    Endpoints = new[] { new IPEndPoint(IPAddress.Loopback, receiver.Port) }
+                };
+                Exception failure = null;
+                bool completed = false;
+                main.BeginInvoke((Action)delegate
+                {
+                    var address = Application.OpenForms.OfType<AddressDialog>().Single();
+                    try
+                    {
+                        var own = Controls(address).OfType<Button>().Single(b => b.Text == "我的连接二维码");
+                        var input = Field<TextBox>(address, "address");
+                        input.Text = "保留 English 123";
+                        Action previous = null;
+                        Action<Action<ConnectionCodeDialog>> inspect = check =>
+                        {
+                            address.BeginInvoke((Action)delegate
+                            {
+                                var qr = Application.OpenForms.OfType<ConnectionCodeDialog>().Single();
+                                try
+                                {
+                                    Pump(() => receiver.ScannedPairingCompleted != null, "二维码没有登记成功通知");
+                                    check(qr);
+                                }
+                                catch (Exception error) { failure = error; }
+                                finally { if (qr.DialogResult == DialogResult.None) qr.DialogResult = DialogResult.Cancel; }
+                            });
+                            own.PerformClick();
+                            if (failure != null) throw failure;
+                            Check(receiver.ScannedPairingCompleted == null, "关闭二维码后仍保留回调");
+                            Check(address.Visible && input.Text == "保留 English 123" && main.Visible, "关闭二维码影响了父窗口");
+                        };
+                        Theme.Configure(true, "blue");
+                        inspect(qr =>
+                        {
+                            previous = receiver.ScannedPairingCompleted;
+                            Snapshot(qr, Path.Combine(output, "pairing-qr-dark.png"));
+                        });
+                        Theme.Configure(false, "blue");
+                        Peer peer = null;
+                        inspect(qr =>
+                        {
+                            previous();
+                            Application.DoEvents();
+                            Check(qr.DialogResult == DialogResult.None, "旧回调关闭了新二维码");
+                            Snapshot(qr, Path.Combine(output, "pairing-qr.png"));
+                            bool owned = false;
+                            bool allow = false;
+                            using (var timer = new System.Windows.Forms.Timer { Interval = 30 })
+                            {
+                                timer.Tick += delegate
+                                {
+                                    var prompt = Application.OpenForms.OfType<ConfirmDialog>().FirstOrDefault();
+                                    if (prompt == null) return;
+                                    owned = prompt.Owner == qr && prompt.Text == "扫码配对请求";
+                                    ((Button)(allow ? prompt.AcceptButton : prompt.CancelButton)).PerformClick();
+                                };
+                                timer.Start();
+                                Task<Peer> denied = Task.Run(() => scanner.PairFromCode(code));
+                                Pump(() => denied.IsCompleted, "拒绝扫码配对超时");
+                                Check(denied.IsFaulted && denied.Exception.GetBaseException() is SecureIdentity.TrustException,
+                                    "取消后仍完成配对或未正确识别拒绝");
+                                Application.DoEvents();
+                                Check(qr.DialogResult == DialogResult.None && owned, "拒绝配对后二维码被关闭或确认框归属错误");
+                                allow = true;
+                                owned = false;
+                                Task<Peer> pairing = Task.Run(() => scanner.PairFromCode(code));
+                                Pump(() => pairing.IsCompleted, "回环扫码配对超时");
+                                peer = pairing.GetAwaiter().GetResult();
+                            }
+                            Check(owned && peer != null, "扫码确认窗口归属或配对结果错误");
+                            Pump(() => qr.DialogResult == DialogResult.OK, "连接成功后二维码没有自动关闭");
+                        });
+                        inspect(qr =>
+                        {
+                            scanner.VerifyPeer(peer);
+                            Application.DoEvents();
+                            Check(qr.DialogResult == DialogResult.None, "普通身份核验关闭了二维码");
+                        });
+                        completed = true;
+                    }
+                    catch (Exception error) { failure = error; }
+                    finally { address.DialogResult = DialogResult.Cancel; }
+                });
+                Invoke(main, "AddPeer");
+                if (failure != null) throw failure;
+                Check(completed, "未执行扫码窗口检查");
+            }
+            main.ExitApplication();
+        }
     }
     private static void LegacyMedia(string root, string output)
     {
@@ -403,6 +529,7 @@ internal static class Recheck128Tests
         run("A 文本互传重复打开、最小化恢复与关闭后重开", () => GuestTextReopen(root, output));
         run("C Windows 转发和系统分享排除隐藏联系人", () => VisibleRecipients(root));
         run("C 连接码首尾空白与 IP 分流", PaddedPairingCode);
+        run("C 扫码配对成功仅关闭本次二维码", () => ScannedPairingWindow(root, output));
         run("C 旧格式历史媒体渲染与定位", () => LegacyMedia(root, output));
         run("C 恢复草稿改引用及粘图立即写盘", () => RestoredDraftChanges(root));
         run("D 三批恢复草稿连续取消不串写且清理旧副本", () => DraftHandoff(root, false, false));

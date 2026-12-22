@@ -4,6 +4,9 @@ import org.junit.Test;
 import org.feiqlight.android.TestPorts;
 import java.io.*;
 import java.util.*;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.Assert.*;
 
@@ -38,10 +41,34 @@ public class PairingCodeTest {
             LanNode b=new LanNode(TestPorts.chat(),true,"scan-b","test","乙","",QUIET)){
             TlsFilePeer.enable(a);TlsFilePeer.enable(b);AtomicInteger asked=new AtomicInteger();
             a.security().confirmation=(name,code)->{throw new AssertionError("扫码方弹出核对");};
-            b.security().confirmation=(name,code)->{assertTrue(code.startsWith("QR\n"));asked.incrementAndGet();return true;};
+            BlockingQueue<String> completed = new LinkedBlockingQueue<>();
+            PairingCode.watchScannedPairing(a, () -> completed.add("扫码方"));
+            Runnable stopFirst = PairingCode.watchScannedPairing(b, () -> completed.add("原窗口"));
+            b.security().confirmation = (name, digits) -> {
+                assertTrue(digits.startsWith("QR\n"));
+                if (asked.incrementAndGet() == 1) return false;
+                // 模拟核对期间重开二维码，旧窗口的异步清理也不能取消新窗口的通知。
+                PairingCode.watchScannedPairing(b, () -> completed.add("新窗口"));
+                stopFirst.run();
+                return true;
+            };
             a.start();b.start();
             PairingCode code=new PairingCode(b.deviceId,b.security().fingerprint,List.of(LanNode.endpoint("127.0.0.1:"+b.port())));
-            assertNotNull(code.connect(a));assertEquals(1,asked.get());assertTrue(a.security().isTrusted(b.deviceId,b.security().fingerprint));assertTrue(b.security().isTrusted(a.deviceId,a.security().fingerprint));
+            assertThrows(SecureIdentity.TrustException.class, () -> code.connect(a));
+            assertTrue(completed.isEmpty());
+            assertFalse(b.security().isTrusted(a.deviceId, a.security().fingerprint));
+            LanNode.Peer peer = code.connect(a);
+            assertNotNull(peer);
+            assertEquals(2, asked.get());
+            assertEquals("原窗口", completed.poll(5, TimeUnit.SECONDS));
+            assertTrue(a.security().isTrusted(b.deviceId, b.security().fingerprint));
+            assertTrue(b.security().isTrusted(a.deviceId, a.security().fingerprint));
+            a.verifyPeer(peer);
+            assertTrue("普通身份核验触发了扫码通知", completed.isEmpty());
+            assertNotNull(code.connect(a));
+            assertEquals("新窗口", completed.poll(5, TimeUnit.SECONDS));
+            assertEquals(2, asked.get());
+            assertTrue(completed.isEmpty());
             String pin=b.security().fingerprint,changed=(pin.charAt(0)=='a'?"b":"a")+pin.substring(1);
             PairingCode forged=new PairingCode(b.deviceId,changed,code.endpoints);
             try{forged.connect(a);fail("扫码覆盖旧指纹");}catch(SecureIdentity.TrustException expected){}

@@ -386,6 +386,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
         updateUi.close();
         connectionRestore.pause();
         historyStorageUi.close();
+        navigationMenusUi.closeConnectionCode();
         if (systemSharePicker != null) systemSharePicker.dismiss();
         if (guestConfiguration != null) guestConfiguration.dismiss();
         if (guestTextDialog != null) guestTextDialog.dismiss();

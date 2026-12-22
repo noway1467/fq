@@ -17,6 +17,7 @@ import java.lang.reflect.*;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.Assert.*;
 import static org.robolectric.Shadows.shadowOf;
 
@@ -147,10 +148,54 @@ public final class UiSettingsFlowTest extends UiTestSupport {
                 Button own=(Button)descendants(decor).stream().filter(v->v instanceof Button&&"我的连接二维码".contentEquals(((Button)v).getText())).findFirst().get();
                 LinearLayout body=(LinearLayout)scan.getParent();View input=body.getChildAt(body.indexOfChild(scan)-1);
                 assertTrue(scan.getTop()-input.getBottom()>=activity.dp(12));assertTrue(own.getTop()-scan.getBottom()>=activity.dp(10));
-                snapshotView(decor,"android-add-contact-"+(dark?"dark":"light"));dialog.dismiss();
+                snapshotView(decor,"android-add-contact-"+(dark?"dark":"light"));
+                checkPairingWindow(service, node, dialog, own, dark);
+                dialog.dismiss();
             }finally{service.node=null;sc.destroy();}
         }
     }
+    private static void checkPairingWindow(ChatService service, LanNode node, Dialog address, Button own, boolean dark)
+            throws Exception {
+        service.getSharedPreferences("settings", 0).edit().putString("device_id", "a".repeat(32)).commit();
+        var link = new LanNetwork.LocalLink((java.net.Inet4Address) java.net.InetAddress.getByName("192.168.1.8"), 24);
+        service.lanNetwork = new LanNetwork(null, () -> List.of(
+                new LanNetwork.LocalInterface("ap0", true, false, false, false, List.of(link))));
+        EditText input = (EditText) descendants(address.getWindow().getDecorView()).stream()
+                .filter(v -> v instanceof EditText).findFirst().orElseThrow();
+        input.setText("保留 English 123");
+        @SuppressWarnings("unchecked") AtomicReference<Runnable> callback =
+                (AtomicReference<Runnable>) field(field(node, "sessions"), "scannedPairingCompleted");
+        own.performClick();
+        own.performClick();
+        service.discovery.submit(() -> { }).get(5, TimeUnit.SECONDS);
+        shadowOf(Looper.getMainLooper()).idle();
+        Dialog first = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        assertNotSame(address, first);
+        assertTrue(first.isShowing());
+        Runnable old = callback.get();
+        assertNotNull(old);
+        dialogScreenshot(first, "android-pairing-qr-" + (dark ? "dark" : "light"));
+        first.dismiss();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertNull(callback.get());
+        own.performClick();
+        service.discovery.submit(() -> { }).get(5, TimeUnit.SECONDS);
+        shadowOf(Looper.getMainLooper()).idle();
+        Dialog current = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        assertNotSame(first, current);
+        old.run();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue("旧配对回调关闭了重开的二维码", current.isShowing());
+        Runnable completed = callback.get();
+        assertNotNull(completed);
+        service.discovery.submit(completed).get(5, TimeUnit.SECONDS);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertFalse(current.isShowing());
+        assertNull(callback.get());
+        assertTrue(address.isShowing());
+        assertEquals("保留 English 123", input.getText().toString());
+    }
+
     @Test public void settingsTabsShowOnlySelectedPageAndKeepUnsavedChanges() throws Exception {
         ServiceController<ChatService> sc=Robolectric.buildService(ChatService.class).create();ChatService service=sc.get();shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(new ComponentName(service,ChatService.class),service.onBind(new Intent()));
         ActivityController<MainActivity> ac=Robolectric.buildActivity(MainActivity.class).create().start().resume().visible();MainActivity activity=ac.get();android.app.Dialog dialog=null;

@@ -6,6 +6,11 @@ import java.util.*;
 import javax.net.ssl.SSLSocket;
 
 public final class PairingCode {
+    public static Runnable watchScannedPairing(LanNode node, Runnable completed) {
+        node.sessions.scannedPairingCompleted.set(completed);
+        return () -> node.sessions.scannedPairingCompleted.compareAndSet(completed, null);
+    }
+
     public final String deviceId,fingerprint;
     public final List<InetSocketAddress> endpoints;
     PairingCode(String id,String fingerprint,List<InetSocketAddress> endpoints){this.deviceId=id;this.fingerprint=fingerprint;this.endpoints=Collections.unmodifiableList(new ArrayList<>(endpoints));}

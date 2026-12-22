@@ -354,8 +354,12 @@ namespace FeiqLight
             Task.Delay(1200).ContinueWith(_ => ScheduleSyncInEpoch(peer, epoch), TaskScheduler.Default);
         }
 
+        internal volatile Action ScannedPairingCompleted = null;
+
         private bool ServeSecure(TcpClient client)
         {
+            // 身份核对期间用户可能关闭并重开二维码，只通知请求开始时的窗口。
+            Action pairingCompleted = ScannedPairingCompleted;
             int epoch = TransportEpoch;
             bool handedOff=false;
             SslStream stream;
@@ -389,8 +393,10 @@ namespace FeiqLight
                 }
                 if (header[0] == "V" && packet.Mode == Protocol.Entry)
                 {
-                    VerifyInEpoch(packet, endpoint, epoch);
+                    Peer verified = VerifyInEpoch(packet, endpoint, epoch);
                     SecureIdentity.WriteText(stream, "OK");
+                    if (identity.ScannedPairing && verified != null && pairingCompleted != null)
+                        pairingCompleted();
                     return false;
                 }
                 if(header[0]=="S"&&(packet.Mode==Protocol.Entry||packet.Mode==Protocol.Absence))

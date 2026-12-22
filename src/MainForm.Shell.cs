@@ -324,7 +324,8 @@ namespace FeiqLight
                 {
                     timeout.Tick += delegate { dialog.DialogResult = DialogResult.Cancel; };
                     timeout.Start();
-                    return dialog.ShowDialog(this) == DialogResult.OK;
+                    Form owner = scanned ? connectionCodeWindow : null;
+                    return dialog.ShowDialog(owner ?? this) == DialogResult.OK;
                 }
             };
             try { return InvokeRequired ? (bool)Invoke(confirm) : confirm(); }

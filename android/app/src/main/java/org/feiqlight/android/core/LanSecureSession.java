@@ -9,6 +9,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.net.ssl.SSLSocket;
 import org.feiqlight.android.core.LanNode.*;
 import org.feiqlight.android.core.LanReleaseQueue.PendingRelease;
@@ -16,6 +17,7 @@ import org.feiqlight.android.core.LanReleaseQueue.PendingRelease;
 /** 已认证连接上的操作分派、消息投递和对端同步。 */
 final class LanSecureSession {
     private final LanNode node;
+    final AtomicReference<Runnable> scannedPairingCompleted = new AtomicReference<>();
 
     LanSecureSession(LanNode node) { this.node=node; }
 
@@ -260,6 +262,8 @@ final class LanSecureSession {
     }
 
     boolean serveSecure(Socket client)throws IOException {
+        // 配对确认期间可能重新打开二维码，当前请求只能通知原来的窗口。
+        Runnable pairingCompleted = scannedPairingCompleted.get();
         int epoch = node.transportEpoch();
         boolean handedOff=false;
         SSLSocket socket=node.security.server(client,true);try {
@@ -287,8 +291,9 @@ final class LanSecureSession {
                 return false;
             }
             if ("V".equals(header[0]) && packet.mode() == Protocol.ENTRY) {
-                node.discovery.verifyInEpoch(packet, endpoint, epoch);
+                Peer verified = node.discovery.verifyInEpoch(packet, endpoint, epoch);
                 SecureIdentity.writeText(socket.getOutputStream(), "OK");
+                if (identity.scannedPairing && verified != null && pairingCompleted != null) pairingCompleted.run();
                 return false;
             }
             if("S".equals(header[0])&&(packet.mode()==Protocol.ENTRY||packet.mode()==Protocol.ABSENCE)) {
