@@ -63,6 +63,10 @@ namespace FeiqLight
 
         private void CommitReceivedDeletion(ChatRecord original, ChatRecord next, string path, bool removeFromDisk)
         {
+            bool missing = StorageProbe.FileMissing(path);
+            if (!removeFromDisk && !missing)
+                throw new IOException("此路径重新出现了文件，已保留，请刷新后重试。");
+            removeFromDisk = removeFromDisk && !missing;
             string journal = Path.Combine(Root, "received-delete-" + Guid.NewGuid().ToString("N") + ".pending.json");
             ReceivedFileRegistration registration;
             receivedFiles.TryGetValue(path, out registration);
@@ -73,8 +77,12 @@ namespace FeiqLight
                 var info = new FileInfo(path);
                 undo = new ReceivedDeletion { Path = path, Original = original, Registration = registration };
                 try { undo.Length = info.Length; }
-                catch (FileNotFoundException) { removeFromDisk = false; }
-                catch (DirectoryNotFoundException) { removeFromDisk = false; }
+                catch (IOException error)
+                {
+                    if (!(error is FileNotFoundException || error is DirectoryNotFoundException)
+                        || !StorageProbe.FileMissing(path)) throw;
+                    removeFromDisk = false;
+                }
                 if (removeFromDisk)
                 {
                     undo.WriteUtcTicks = info.LastWriteTimeUtc.Ticks;
@@ -104,7 +112,11 @@ namespace FeiqLight
                             throw new IOException("文件在更新记录期间发生变化，已保留。");
                         File.Delete(path);
                     }
-                    catch (FileNotFoundException) { if (!Directory.Exists(Path.GetDirectoryName(path))) throw; }
+                    catch (IOException error)
+                    {
+                        if (!(error is FileNotFoundException || error is DirectoryNotFoundException)
+                            || !StorageProbe.FileMissing(path)) throw;
+                    }
                 }
             }
             catch

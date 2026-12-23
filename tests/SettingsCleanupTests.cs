@@ -19,6 +19,7 @@ namespace FeiqLight.Tests
         private static void SettingsCleanupRegressions(bool layoutOnly = false)
         {
             if (!layoutOnly) {
+            Run("清理保留脱机磁盘的登记、历史路径和删除恢复日志", OfflineReceivedDeletion);
             Run("清理只处理确认前列出的文件，同一条消息后来收完的附件保留", () => {
                 var store = new LocalStore(Path.Combine(root, "cleanup-confirm-range"));
                 using (var network = new LanService(new AppSettings(), FreePort(), true, "cleanup-range"))
@@ -178,6 +179,56 @@ namespace FeiqLight.Tests
                     }
                 });
             }
+        }
+
+        private static void OfflineReceivedDeletion()
+        {
+            string drive = Enumerable.Range('D', 23).Select(letter => (char)letter + @":\")
+                .First(path => !Directory.Exists(path));
+            var store = new LocalStore(Path.Combine(root, "cleanup-offline-disk"));
+            string pathToKeep = Path.Combine(drive, "FeiQ", "离线附件.txt");
+            var record = new ChatRecord
+            {
+                PeerId = "offline-peer", Packet = 910, Time = DateTime.Now, HasAttachments = true, Text = "离线附件",
+                State = IncomingBatchState.Saved, LocalFiles = new[] { pathToKeep },
+                Transfers = new[] { new FileTransferState
+                {
+                    Id = 0, Name = "离线附件.txt", LocalPath = pathToKeep, Size = 7,
+                    Status = IncomingBatchState.Saved, Percent = 100
+                } }
+            };
+            store.Append(record);
+            var entry = new ReceivedFileRegistration
+            {
+                Path = pathToKeep, PeerId = record.PeerId, Packet = record.Packet, Length = 7,
+                WriteUtcTicks = DateTime.UtcNow.Ticks
+            };
+            var json = new System.Web.Script.Serialization.JavaScriptSerializer();
+            string registry = Path.Combine(store.Root, "received-files.json");
+            File.WriteAllText(registry, json.Serialize(new[] { entry }));
+            store = new LocalStore(store.Root);
+            string originalRegistry = File.ReadAllText(registry);
+            foreach (bool apply in new[] { false, true })
+            {
+                var result = store.DeleteReceivedFiles(new[] { record }, apply, null, true);
+                Check(result.FailedCount == 1 && result.SkippedDeletedCount == 0
+                    && record.Transfers[0].LocalPath == pathToKeep
+                    && File.ReadAllText(registry) == originalRegistry,
+                    "脱机磁盘被当作已删文件：" + result.Text);
+            }
+            bool rejected = false;
+            try { store.DeleteReceivedFile(record, pathToKeep); }
+            catch (IOException) { rejected = true; }
+            Check(rejected && File.ReadAllText(registry) == originalRegistry, "单文件删除清除了脱机登记");
+            File.WriteAllText(Path.Combine(store.Root, "received-delete.pending.json"), json.Serialize(new
+            {
+                Path = pathToKeep, Original = record.Snapshot(), Registration = entry,
+                Length = entry.Length, WriteUtcTicks = entry.WriteUtcTicks
+            }));
+            var reopened = new LocalStore(store.Root);
+            Check(reopened.HasPendingReceivedDeletion
+                && reopened.History(record.PeerId, 10).Single().Transfers[0].LocalPath == pathToKeep,
+                "脱机磁盘的历史或恢复日志未保留");
         }
     }
 }

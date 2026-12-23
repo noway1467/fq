@@ -143,17 +143,14 @@ namespace FeiqLight
                             {
                                 continue;
                             }
-                            try
+                            exists = !StorageProbe.FileMissing(fullPath);
+                            if (exists)
                             {
                                 if ((File.GetAttributes(fullPath) & FileAttributes.Directory) != 0)
                                 {
                                     throw new IOException("不能通过附件入口删除文件夹。");
                                 }
-                                exists = true;
                             }
-                            catch (FileNotFoundException) { }
-                            catch (DirectoryNotFoundException) { }
-                            catch (DriveNotFoundException) { }
                             // 1 表示“仅含附件”，零字节文件也在范围内。旧记录可能只有本机路径。
                             if (minimumBytes > 1 && (!exists || new FileInfo(fullPath).Length < minimumBytes)) continue;
                             if (apply && reviewedPaths != null && !existedAtPreview && exists)

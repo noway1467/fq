@@ -13,7 +13,7 @@ $env:TMP = $temporary
 $env:TMPDIR = $temporary
 $sources = @(
     'Protocol.cs', 'Models.cs', 'ChatRecord.cs', 'LocalStore.cs', 'LocalStore.History.cs',
-    'LocalStore.AttachmentIndex.cs','LocalStore.ReceivedRecovery.cs','LocalStore.Rejections.cs','FileStamp.cs',
+    'LocalStore.AttachmentIndex.cs','LocalStore.ReceivedRecovery.cs','LocalStore.Rejections.cs','FileStamp.cs','StorageProbe.cs',
     'IncomingCancellationStore.cs', 'HistoryCompaction.cs',
     'HistoryBackup.cs', 'HistoryStorage.cs', 'ReceiveCoordinator.cs', 'MessageText.cs',
     'RequestInput.cs', 'SecureIdentity.cs', 'LanNetwork.cs', 'SendBatch.cs'

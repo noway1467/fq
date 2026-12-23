@@ -214,10 +214,12 @@ namespace FeiqLight.Tests
                 var reviewed = protectedRecords.Select(r => new MainForm.SelectedTransfer(r, r.Transfers[0])).ToArray();
                 Directory.Move(folder, folder + "-moved");
                 result = main.DeleteSelectedTransferFiles(reviewed);
-                Check(result.FailedCount == 3 && File.Exists(legacyPath) && File.Exists(outside)
-                    && protectedRecords.All(r => r.Transfers[0].LocalPath != null)
-                    && new LocalStore(store.Root).History(peer.Id, 10).Single(r => r.Packet == 306).Transfers[0].LocalPath != null,
-                    "目录失联、其他消息登记或无登记时误删文件或清除路径");
+                Check(result.FailedCount == 2 && result.SkippedDeletedCount == 1
+                    && File.Exists(legacyPath) && File.Exists(outside)
+                    && reused.Transfers[0].LocalPath != null && legacy.Transfers[0].LocalPath != null
+                    && offline.Transfers[0].LocalPath == null
+                    && new LocalStore(store.Root).History(peer.Id, 10).Single(r => r.Packet == 306).Transfers[0].LocalPath == null,
+                    "父目录缺失未订正，或其他消息登记/无登记文件未受保护");
                 main.ExitApplication();
             }
         }

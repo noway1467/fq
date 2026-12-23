@@ -188,17 +188,10 @@ namespace FeiqLight
         private static bool StillMissing(string path)
         {
             if (String.IsNullOrEmpty(path)) return true;
-            // File.Exists 也会把失去访问权限和目录断开报告为 false。
-            try { File.GetAttributes(path); }
-            catch (IOException error)
-            {
-                if (!(error is FileNotFoundException || error is DirectoryNotFoundException)) return false;
-                // 子目录可随文件一起删除；卷或共享根不可访问时仍保留记录，等待存储恢复。
-                return Directory.Exists(Path.GetPathRoot(path));
-            }
+            try { return StorageProbe.FileMissing(path); }
+            catch (IOException) { return false; }
             catch (UnauthorizedAccessException) { return false; }
             catch (System.Security.SecurityException) { return false; }
-            return false;
         }
 
         private void DeleteTaskRecords(Item single)

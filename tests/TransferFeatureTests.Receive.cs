@@ -462,22 +462,24 @@ namespace FeiqLight.Tests
             Directory.Delete(removable);
             File.WriteAllText(Path.Combine(store.Root, "received-delete.pending.json"), recovery);
             var recovered = new LocalStore(store.Root);
-            Check(recovered.HasPendingReceivedDeletion, "目录离线时丢失了恢复日志");
+            Check(!recovered.HasPendingReceivedDeletion, "普通子目录已删除后恢复日志仍永久挂起");
             var later = recovered.History(original.PeerId, 10).Single(r => r.Packet == original.Packet);
-            later.Text = "目录离线期间更新的正文";
+            later.Text = "删除后更新的正文";
             recovered.Append(later);
             // 第三项仍待收时，写回阶段的取消处理不会自动重算整批汇总。
             recovered.CommitIncomingCancellation(later.PeerId, later.Packet, 1);
             string independent = Path.Combine(keep, "同一时段的其他文件.txt");
             File.WriteAllText(independent, "x");
             recovered.DeleteReceivedFile(make(8, new[] { independent }), independent);
-            Check(!File.Exists(independent) && recovered.HasPendingReceivedDeletion, "无关删除覆盖了离线项的恢复日志");
+            Check(!File.Exists(independent), "普通子目录删除后阻塞了无关附件清理");
             Directory.CreateDirectory(removable);
             File.WriteAllBytes(pathToKeep, bytes);
             File.SetLastWriteTimeUtc(pathToKeep, new DateTime(entry.WriteUtcTicks, DateTimeKind.Utc));
+            File.WriteAllText(Path.Combine(store.Root, "received-delete.pending.json"), recovery);
             ChatRecord notification = null;
-            recovered.ReceivedFileRecovered += (record, path) => notification = record.Snapshot();
             using (new FileStream(registry, FileMode.Open, FileAccess.Read, FileShare.Read)) {
+                recovered = new LocalStore(store.Root);
+                recovered.ReceivedFileRecovered += (record, path) => notification = record.Snapshot();
                 recovered.History(original.PeerId, 10);
                 Check(recovered.HasPendingReceivedDeletion && File.Exists(pathToKeep), "登记写失败提前消费了恢复日志");
                 Check(notification == null, "登记写失败提前发布了恢复通知");

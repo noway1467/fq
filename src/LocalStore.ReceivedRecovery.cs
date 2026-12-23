@@ -40,13 +40,10 @@ namespace FeiqLight
         {
             try
             {
+                if (StorageProbe.FileMissing(undo.Path)) return OriginalFile.MissingOrReplaced;
                 var info = new FileInfo(undo.Path);
                 return info.Length == undo.Length && info.LastWriteTimeUtc.Ticks == undo.WriteUtcTicks
                     ? OriginalFile.Present : OriginalFile.MissingOrReplaced;
-            }
-            catch (FileNotFoundException)
-            {
-                return Directory.Exists(Path.GetDirectoryName(undo.Path)) ? OriginalFile.MissingOrReplaced : OriginalFile.Unavailable;
             }
             catch (IOException) { return OriginalFile.Unavailable; }
             catch (UnauthorizedAccessException) { return OriginalFile.Unavailable; }
@@ -258,14 +255,12 @@ namespace FeiqLight
                     throw new IOException("未找到可靠的接收文件登记，已保留。");
                 if (registration.PeerId != record.PeerId || registration.Packet != record.Packet)
                     throw new IOException("文件登记已变更，已保留。");
-                try { ValidateReceivedFile(path); }
-                catch (FileNotFoundException)
+                if (StorageProbe.FileMissing(path))
                 {
-                    string parent = Path.GetDirectoryName(path);
-                    if (!Directory.Exists(parent) || ReceiveStorage.LinkedDirectory(parent)) throw;
                     DeleteReceivedFile(record, path, false);
                     return false;
                 }
+                ValidateReceivedFile(path);
                 if (reviewed == null) throw new IOException("选择时无法核对文件，请检查文件占用和读取权限后重试。");
                 TransferFileVersion original = reviewedTransfers.GetValue(registration, entry => reviewed);
                 if (!original.Matches(reviewed) || !reviewed.Matches(ReviewTransferFile(path)))

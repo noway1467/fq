@@ -19,6 +19,8 @@ function Get-VerificationChangedFiles([string]$Project, [string]$BaseRef = 'HEAD
 function Get-VerificationPlan([string[]]$Files) {
     $android = 'org.feiqlight.android.'
     $rules = @(
+        @{ Pattern = '^(src/StorageProbe|tests/SettingsCleanupTests)[.]cs$'
+            WindowsTransfer = @('settings-cleanup', 'selection', 'local-files') },
         @{ Pattern = '^src/(LocalStore\.Rejections|MainForm\.Rejections|LanService\.Releases)\.cs$'
             WindowsSend = @('拒收通知写失败', '保存后拒收', '附件取消回执', '清理聊天记录后待发拒收'); Interop = $true },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/RejectionOutbox\.java$'
