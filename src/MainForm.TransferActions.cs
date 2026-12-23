@@ -28,16 +28,21 @@ namespace FeiqLight
             }
         }
 
-        internal ReceivedFilesDeletionResult DeleteSelectedTransferFiles(SelectedTransfer[] targets)
+        private HashSet<string> BusyTransferPaths()
         {
-            var result = new ReceivedFilesDeletionResult();
-            var changed = new Dictionary<ChatRecord, List<string>>();
             // 已接收文件可能又被用作正在发送的原件。先按最新快照排除两种方向的占用。
-            var busy = new HashSet<string>(TransferRecords
+            return new HashSet<string>(TransferRecords
                 .SelectMany(record => record.Transfers.Where(file => record.Outgoing
                     ? FileTransferState.ActiveStage(file.DisplayStatus()) || CanCancelTransfer(record, file.Id)
                     : ReceivingAttachment(record, file)))
                 .Select(file => NormalizeLocalPath(file.LocalPath)), StringComparer.OrdinalIgnoreCase);
+        }
+
+        internal ReceivedFilesDeletionResult DeleteSelectedTransferFiles(SelectedTransfer[] targets)
+        {
+            var result = new ReceivedFilesDeletionResult();
+            var changed = new Dictionary<ChatRecord, List<string>>();
+            var busy = BusyTransferPaths();
             try
             {
                 foreach (var target in targets)

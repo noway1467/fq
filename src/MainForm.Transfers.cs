@@ -472,14 +472,13 @@ namespace FeiqLight
             owner = owner ?? this;
             ChatRecord current;
             if (transferRecords.TryGetValue(TransferKey(record), out current)) record = current;
-            ChatForm chat;
-            chats.TryGetValue(record.PeerId, out chat);
-            Func<bool> fileReceiving = () => (record.Transfers ?? new FileTransferState[0]).Any(
+            Func<bool> fileInUse = () => BusyTransferPaths().Contains(NormalizeLocalPath(path)) ||
+                (record.Transfers ?? new FileTransferState[0]).Any(
                 f => String.Equals(f.LocalPath, path, StringComparison.OrdinalIgnoreCase) &&
                     ReceivingAttachment(record, f));
-            if (fileReceiving())
+            if (fileInUse())
             {
-                using (var notice = new NoticeDialog("请先处理文件", "此文件仍在接收，请等待完成或取消后再删除。"))
+                using (var notice = new NoticeDialog("请先处理文件", "此文件仍在接收或发送，请等待完成或取消后再删除。"))
                 {
                     notice.ShowDialog(owner);
                 }
@@ -496,9 +495,9 @@ namespace FeiqLight
                 if (result != DialogResult.OK) return;
             }
             record = CurrentTransferRecord(record);
-            if (fileReceiving())
+            if (fileInUse())
             {
-                using (var notice = new NoticeDialog("请先处理文件", "此文件仍在接收，请等待完成或取消后再删除。"))
+                using (var notice = new NoticeDialog("请先处理文件", "此文件仍在接收或发送，请等待完成或取消后再删除。"))
                 {
                     notice.ShowDialog(owner);
                 }
@@ -509,8 +508,10 @@ namespace FeiqLight
                 if (reviewed == null || !reviewed.Matches(LocalStore.ReviewTransferFile(path)))
                     throw new IOException("文件已变更或无法核对，请刷新后重试。");
                 store.DeleteReceivedFile(record, path);
-                TrackTransfer(record);
-                if (chat != null && !chat.IsDisposed) chat.Delivery(record);
+                NotifyCleanupFilesChanged(new Dictionary<ChatRecord, List<string>>
+                {
+                    { record, new List<string> { NormalizeLocalPath(path) } }
+                });
                 FileReceiveStatus("已删除文件：" + Path.GetFileName(path));
             }
             catch (Exception error)

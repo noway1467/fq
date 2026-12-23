@@ -523,6 +523,7 @@ namespace FeiqLight.Tests
 
         private static void LocalFileRegressions()
         {
+            Run("单文件删除保护发送原件，确认后复核占用并刷新同路径任务", SingleFileDeletionRegression);
             Run("批次按附件编号统计保存、拒收和曾保存后删", () =>
             {
                 var saved = new FileTransferState
@@ -550,6 +551,44 @@ namespace FeiqLight.Tests
             Run("缺失与待接收混合批次：拒收保留历史、移除假按钮与多项重收菜单", MissingMixedBatchRegression);
             Run("出站原文件缺失：灰徽章、保存证明、自动恢复及打开定位竞态同步", OutgoingLocalMissingRegression);
             Run("存在性缓存边界：活跃竞态、请求合并、规范化、双入口重收与独立媒体兜底", LocalFileCacheBoundaryRegression);
+        }
+
+        private static void SingleFileDeletionRegression()
+        {
+            var store = new LocalStore(Path.Combine(root, "single-delete-busy"));
+            using (var network = new LanService(LocalFileSettings(store), FreePort(), true, "single-delete-busy"))
+            using (var main = new MainForm(network, store))
+            using (var window = new TransferWindow(main))
+            {
+                Peer peer = network.Peers.Single();
+                string path = Path.Combine(store.Root, "正在转发 中文 English.txt");
+                ChatRecord received = SavedFile(store, 920, path, false, peer.Id);
+                ChatRecord outgoing = LocalFileRecord(peer, 921, path, true, "发送中");
+                main.TrackTransfer(received);
+                main.TrackTransfer(outgoing);
+                main.Show();
+                window.Show();
+                string notice = FinishDialogs(() => main.DeleteTransferFile(received, path),
+                    null, null);
+                Check(File.Exists(path) && notice != null && notice.Contains("请先处理文件"),
+                    "单文件删除破坏了正在发送的原件");
+                outgoing.Transfers[0].Status = "对方已校验保存";
+                notice = FinishDialogs(() => main.DeleteTransferFile(received, path),
+                    "删除这个文件？", "删除文件", null, () => outgoing.Transfers[0].Status = "发送中");
+                Check(File.Exists(path) && notice != null && notice.Contains("请先处理文件"),
+                    "确认期间开始发送后仍删除了原件");
+                outgoing.Transfers[0].Status = "对方已校验保存";
+                int changed = 0;
+                main.LocalFilesChanged += paths => { if (paths.Contains(path)) changed++; };
+                FinishDialogs(() => main.DeleteTransferFile(received, path), "删除这个文件？", "删除文件");
+                var list = Field<ListBox>(window, "list");
+                var alias = list.Items[TransferIndex(list, 921, 0)];
+                Check(!File.Exists(path) && changed == 1 && main.IsLocalFileMissing(path)
+                    && Field<bool>(alias, "LocalMissing") && outgoing.Transfers[0].LocalPath == path
+                    && outgoing.Transfers[0].Status == "对方已校验保存",
+                    "单文件删除没有刷新同路径任务或破坏了保存回执");
+                main.ExitApplication();
+            }
         }
     }
 }
