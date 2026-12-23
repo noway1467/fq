@@ -190,7 +190,14 @@ namespace FeiqLight
             if (String.IsNullOrEmpty(path)) return true;
             // File.Exists 也会把失去访问权限和目录断开报告为 false。
             try { File.GetAttributes(path); }
-            catch (FileNotFoundException) { return Directory.Exists(Path.GetDirectoryName(path)); }
+            catch (IOException error)
+            {
+                if (!(error is FileNotFoundException || error is DirectoryNotFoundException)) return false;
+                // 子目录可随文件一起删除；卷或共享根不可访问时仍保留记录，等待存储恢复。
+                return Directory.Exists(Path.GetPathRoot(path));
+            }
+            catch (UnauthorizedAccessException) { return false; }
+            catch (System.Security.SecurityException) { return false; }
             return false;
         }
 

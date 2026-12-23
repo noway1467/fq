@@ -101,8 +101,9 @@ final class TaskRecordDeletion {
         if (latest == null || latest.time != row.message.time) return false;
         ChatStore.TransferState state = service.store.authoritativeTransfer(
                 row.peer, latest.number, row.file.id, latest.outgoing, latest.state);
+        // 外部删除不会改写保存回执；实际缺失已在上面复核，不要求数据库先迁移到删除态。
         if (state == null || !(latest.outgoing ? "对方已校验保存".equals(state.state)
-                : IncomingBatchState.DELETED.equals(state.state))) return false;
+                : IncomingBatchState.wasStored(state.state))) return false;
         for (int i = 0; i < latest.files.size(); i++) {
             Protocol.Attachment file = latest.files.get(i);
             if (file.id != row.file.id) continue;

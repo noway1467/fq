@@ -492,9 +492,12 @@ final class TaskAdapter extends BaseAdapter {
                     || !"打开".contentEquals(button.getText())) return;
             if(error!=null){
                 Throwable cause=error.getCause()==null?error:error.getCause();
+                host.loadTaskRows();
                 host.error(cause instanceof SecurityException?ReceivedStorage.UNAVAILABLE:"无法检查已接收文件："+cause.getMessage());
-            }else if(uri==null)host.error("本机文件已删除");
-            else host.openFile(uri,item.file.name,false);
+            } else if (uri == null) {
+                host.loadTaskRows();
+                host.error("本机文件已删除");
+            } else host.openFile(uri,item.file.name,false);
         }));
     }
 }

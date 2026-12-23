@@ -366,16 +366,38 @@ public final class TaskSelectionTest extends UiTestSupport {
             LanNode.Peer sender = peer("missing", "接收设备");
             f.contacts(sender);
             LanNode.Message message = file(sender.id(), 63, "报告 English.txt", 200).message;
-            message.state = "本机文件已删除";
+            message.state = "已保存";
             message.text = "";
-            f.io.submit(() -> f.store.message(sender, message, false, false)).get(5, TimeUnit.SECONDS);
+            String key = ChatService.fileKey(sender.id(), message.number, 0, false);
+            f.io.submit(() -> {
+                f.store.message(sender, message, false, false);
+                f.store.transfer(key, sender.id(), message.number, 100, "已保存");
+            }).get(5, TimeUnit.SECONDS);
             File local = f.service.receivedFile(sender, message.number, message.files.get(0));
+            DownloadStorageTest.Media media = DownloadStorageTest.provider(f.service);
+            Files.write(local.toPath(), new byte[]{42});
+            android.net.Uri saved = f.service.storage.save(local, message.files.get(0).name, new LanNode.Transfer());
             f.show();
             TaskAdapter tasks = f.activity.taskAdapter;
+            View row = f.taskRow(0);
+            tasks.dialog.addContentView(row, new android.view.ViewGroup.LayoutParams(-1, -2));
+            Button open = (Button) descendants(row).stream().filter(v -> v instanceof Button
+                    && "打开".contentEquals(((Button) v).getText())).findFirst().orElseThrow();
+            Files.delete(media.files.get(saved).toPath());
+            assertTrue(open.performClick());
+            assertTrue(java.util.concurrent.ForkJoinPool.commonPool().awaitQuiescence(5, TimeUnit.SECONDS));
+            shadowOf(Looper.getMainLooper()).idle();
+            f.awaitPages();
+            assertEquals("本机已删除", ((TextView) f.taskRow(0).findViewWithTag("task-status")).getText());
+            // 旧库的保存回执尚未订正时，删除提交仍须认可已复核的实物缺失。
+            f.io.submit(() -> f.store.transfer(key, sender.id(), message.number, 100, "已保存"))
+                    .get(5, TimeUnit.SECONDS);
+            assertEquals("已保存", f.store.transfer(key).state);
+            assertEquals(View.GONE, f.taskRow(0).findViewWithTag("task-actions").getVisibility());
+            ((android.view.ViewGroup) row.getParent()).removeView(row);
             var db = f.store.getWritableDatabase();
             db.execSQL("CREATE TRIGGER deny_record BEFORE INSERT ON deleted_attachments "
                     + "BEGIN SELECT RAISE(ABORT,'禁止写入'); END");
-            String key = ChatService.fileKey(sender.id(), message.number, 0, false);
             f.service.rememberReceivedBefore(key, true);
             select(tasks, 0);
             actionState(tasks, "暂停接收", false);
@@ -542,7 +564,9 @@ public final class TaskSelectionTest extends UiTestSupport {
             assertEquals("原文件不可用 · " + receipt, ((TextView) f.taskRow(1).findViewWithTag("task-status")).getText());
             Files.write(local.toPath(), new byte[]{1});
             docs.deny = false;
+            docs.missingResponse = 3;
             docs.deleteDocument(id);
+            docs.deleteDocument(subdir);
             docs.deleteDocument(single);
             f.activity.loadTaskRows();
             f.awaitPages();

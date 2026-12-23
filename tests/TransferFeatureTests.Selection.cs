@@ -230,12 +230,18 @@ namespace FeiqLight.Tests
             {
                 Peer peer = network.Peers.Single();
                 string keep = Path.Combine(store.Root, "剩余 English.txt");
-                string original = Path.Combine(store.Root, "原件.jpg");
+                string removedFolder = Path.Combine(store.Root, "外部移走的目录");
+                Directory.CreateDirectory(removedFolder);
+                string original = Path.Combine(removedFolder, "原件.jpg");
+                string photo = Path.Combine(removedFolder, "旧图.jpg");
+                string video = Path.Combine(removedFolder, "旧视频.mp4");
+                foreach (string path in new[] { original, photo, video }) File.WriteAllText(path, "曾经保存的内容");
+                Directory.Move(removedFolder, removedFolder + "-moved");
                 File.WriteAllText(keep, "保留内容");
                 var batch = LocalFileRecord(peer, 31, keep);
                 batch.Transfers = new[] { batch.Transfers[0],
-                    new FileTransferState { Id = 5, Name = "旧图.jpg", Status = IncomingBatchState.Deleted },
-                    new FileTransferState { Id = 8, Name = "旧视频.mp4", Status = IncomingBatchState.Deleted } };
+                    new FileTransferState { Id = 5, Name = "旧图.jpg", Status = "已保存", LocalPath = photo },
+                    new FileTransferState { Id = 8, Name = "旧视频.mp4", Status = "已保存", LocalPath = video } };
                 batch.Text = "保留配文\n[文件] 剩余 English.txt、旧图.jpg、旧视频.mp4";
                 var sent = LocalFileRecord(peer, 32, original, true, "对方已校验保存");
                 sent.Text = "[文件] 原件.jpg";
@@ -301,7 +307,11 @@ namespace FeiqLight.Tests
                 }
                 Check(store.History(guest.PeerId, 10).Count == 0, "后续写失败时已提交的访客记录未清理");
                 string skipped = FinishDialogs(remove.PerformClick, "删除 2 条附件记录？", "删除记录", null,
-                    () => File.WriteAllText(original, "恢复的原件"));
+                    () =>
+                    {
+                        Directory.CreateDirectory(removedFolder);
+                        File.WriteAllText(original, "恢复的原件");
+                    });
                 Check(skipped.Contains("跳过 1 项") && File.ReadAllText(original) == "恢复的原件", "确认期间恢复的原件未保留");
                 CheckStorage(main);
                 Check(!remove.Enabled && !Field<Button>(window, "pauseSelected").Enabled
@@ -321,6 +331,15 @@ namespace FeiqLight.Tests
                 typeof(ChatForm).GetMethod("ApplyLoadedHistory", BindingFlags.Instance | BindingFlags.NonPublic)
                     .Invoke(main.ActiveChat, new object[] { stale, true });
                 Check(history.Records.Single().Transfers.Single().Id == 0, "迟到的历史快照恢复了已删除消息");
+                string absentDrive = Enumerable.Range('D', 'Z' - 'D' + 1).Select(letter => (char)letter + @":\")
+                    .FirstOrDefault(path => !Directory.Exists(path));
+                if (absentDrive != null)
+                {
+                    var stillMissing = typeof(TransferWindow).GetMethod("StillMissing",
+                        BindingFlags.Static | BindingFlags.NonPublic);
+                    Check(!(bool)stillMissing.Invoke(null, new object[] { Path.Combine(absentDrive, @"旧目录\原件.txt") }),
+                        "离线磁盘不能当作确认删除，也不能中断整批记录复核");
+                }
                 window.Close();
                 main.ExitApplication();
             }

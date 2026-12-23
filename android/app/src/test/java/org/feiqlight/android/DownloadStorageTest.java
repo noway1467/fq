@@ -95,6 +95,44 @@ public final class DownloadStorageTest {
         Media media=new Media();ProviderInfo info=new ProviderInfo();info.authority="media";info.exported=true;
         media.attachInfo(context,info);ShadowContentResolver.registerProviderInternal("media",media);return media;
     }
+    private static final class QueryFailures extends ContentProvider {
+        final FileFeaturesTest.Docs documents;
+        final Uri target;
+        RuntimeException failure;
+        String incomplete;
+
+        QueryFailures(Context context, FileFeaturesTest.Docs documents, Uri target) {
+            this.documents = documents;
+            this.target = target;
+            ProviderInfo info = new ProviderInfo();
+            info.authority = "feiq.documents";
+            info.exported = true;
+            attachInfo(context, info);
+            ShadowContentResolver.registerProviderInternal(info.authority, this);
+        }
+
+        @Override public boolean onCreate() { return true; }
+        @Override public Cursor query(Uri uri, String[] columns, String where, String[] args, String order) {
+            if (target.equals(uri) && failure != null) throw failure;
+            Cursor cursor = documents.query(uri, columns, Bundle.EMPTY, null);
+            if (incomplete != null && "children".equals(uri.getLastPathSegment())) {
+                Bundle extras = new Bundle();
+                if (DocumentsContract.EXTRA_LOADING.equals(incomplete)) extras.putBoolean(incomplete, true);
+                else extras.putString(incomplete, "目录尚不可读");
+                cursor.setExtras(extras);
+            }
+            return cursor;
+        }
+        @Override public ParcelFileDescriptor openFile(Uri uri, String mode) throws FileNotFoundException {
+            return documents.openFile(uri, mode);
+        }
+        @Override public String getType(Uri uri) { return documents.getType(uri); }
+        @Override public Uri insert(Uri uri, ContentValues values) { throw new UnsupportedOperationException(); }
+        @Override public int update(Uri uri, ContentValues values, String where, String[] args) {
+            throw new UnsupportedOperationException();
+        }
+        @Override public int delete(Uri uri, String where, String[] args) { throw new UnsupportedOperationException(); }
+    }
     private static File source(Context context,String content)throws IOException {
         File directory=new File(context.getFilesDir(),"received");assertTrue(directory.isDirectory()||directory.mkdirs());
         File file=new File(directory,SharedFiles.random(32));Files.write(file.toPath(),content.getBytes(StandardCharsets.UTF_8));return file;
@@ -141,6 +179,67 @@ public final class DownloadStorageTest {
         docs.deleteDocument(id);
         assertNull(storage.existingSaved(custom));
         assertNull(storage.saved(custom));
+    }
+    @Test public void deletedSubdirectoriesClearCurrentAndLegacyLocationsOnlyAfterCompleteQuery() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        for (boolean legacy : new boolean[]{false, true}) {
+            FileFeaturesTest.Docs docs = FileFeaturesTest.provider(context);
+            ReceivedStorage storage = new ReceivedStorage(context);
+            storage.choose(TREE, FLAGS);
+            File local = source(context, "删除子目录后的文件");
+            Uri saved = storage.save(local, "报告.txt", "父目录/子目录/报告.txt", new LanNode.Transfer());
+            String id = DocumentsContract.getDocumentId(saved);
+            String parent = docs.parents.get(id);
+            if (legacy) {
+                assertTrue(context.getSharedPreferences("received_locations", 0).edit()
+                        .remove(local.getName() + ".parent").commit());
+            }
+            docs.deleteDocument(id);
+            docs.deleteDocument(parent);
+            docs.missingResponse = 3;
+            QueryFailures provider = new QueryFailures(context, docs, saved);
+            provider.failure = new RuntimeException(new FileNotFoundException("文件已删除"));
+            for (String incomplete : new String[]{DocumentsContract.EXTRA_LOADING, DocumentsContract.EXTRA_ERROR}) {
+                provider.incomplete = incomplete;
+                assertNull(storage.existingSaved(local));
+                assertEquals("目录查询未完成时丢了原位置", saved, storage.saved(local));
+            }
+            provider.incomplete = null;
+            docs.deny = true;
+            assertNull(storage.existingSaved(local));
+            assertEquals("撤权时丢了原位置", saved, storage.saved(local));
+            docs.deny = false;
+            assertNull(storage.existingSaved(local));
+            assertNull("已删除子目录仍保留失效位置", storage.saved(local));
+            assertEquals("父目录/子目录/报告.txt", storage.relativePath(local));
+        }
+    }
+    @Test public void outgoingQueryExceptionsStillRecheckDescriptorAndReadPermission() throws Exception {
+        Context context = RuntimeEnvironment.getApplication();
+        FileFeaturesTest.Docs docs = FileFeaturesTest.provider(context);
+        String id = docs.createDocument("root", "text/plain", "单文件.txt");
+        Uri uri = DocumentsContract.buildDocumentUri("feiq.documents", id);
+        context.getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        LanNode.Message message = new LanNode.Message();
+        message.files.add(new Protocol.Attachment(0, "单文件.txt", 1, 1));
+        message.localPaths.add("uri:" + uri);
+        ReceivedStorage storage = new ReceivedStorage(context);
+        File original = docs.files.get(id);
+        QueryFailures provider = new QueryFailures(context, docs, uri);
+        for (RuntimeException failure : new RuntimeException[]{
+                new IllegalArgumentException("文件已删除"),
+                new RuntimeException(new FileNotFoundException("文件已删除"))}) {
+            provider.failure = failure;
+            assertEquals(ReceivedStorage.SourceState.AVAILABLE, storage.outgoingState(message, 0));
+            docs.files.remove(id);
+            assertEquals(ReceivedStorage.SourceState.MISSING, storage.outgoingState(message, 0));
+            context.getContentResolver().releasePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            assertEquals(ReceivedStorage.SourceState.UNAVAILABLE, storage.outgoingState(message, 0));
+            context.getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            docs.files.put(id, original);
+        }
+        provider.failure = new IllegalStateException("提供方暂时离线");
+        assertEquals(ReceivedStorage.SourceState.UNAVAILABLE, storage.outgoingState(message, 0));
     }
     @Test public void failedWriteCorruptionAndCancellationKeepFullPrivateFile()throws Exception {
         Context context=RuntimeEnvironment.getApplication();Media media=provider(context);ReceivedStorage storage=new ReceivedStorage(context);

@@ -75,7 +75,8 @@ final class ReceivedStorage {
                     if (DocumentsContract.Document.MIME_TYPE_DIR.equals(cursor.getString(1))) return null;
                     return document.equals(saved(file)) ? document : null;
                 }
-                if (media && !complete(cursor)) return null;
+                if (cursor != null && !complete(cursor)) return null;
+                if (media && cursor == null) return null;
             }
         } catch (SecurityException e) {
             return null;
@@ -96,45 +97,61 @@ final class ReceivedStorage {
         String mimeColumn = DocumentsContract.Document.COLUMN_MIME_TYPE;
         ContentResolver resolver = context.getContentResolver();
         try {
-            if (parent == null) {
-                parent = DocumentsContract.getTreeDocumentId(folder);
-                // 旧登记只有相对路径。沿已知目录逐层查找，不推算提供方的文档 ID。
-                if (relative != null && Protocol.safeRelativePath(relative)) {
-                    String[] parts = relative.split("/");
-                    for (int i = 0; i < parts.length - 1; i++) {
-                        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(folder, parent);
-                        String[] columns = {idColumn, DocumentsContract.Document.COLUMN_DISPLAY_NAME, mimeColumn};
-                        String child = null;
-                        try (Cursor rows = resolver.query(children, columns, null, null)) {
-                            if (!complete(rows)) return false;
-                            while (rows.moveToNext()) {
-                                if (parts[i].equalsIgnoreCase(rows.getString(1))
-                                        && DocumentsContract.Document.MIME_TYPE_DIR.equals(rows.getString(2))) {
-                                    child = rows.getString(0);
-                                    break;
-                                }
-                            }
+            if (parent != null) {
+                Uri directory = DocumentsContract.buildDocumentUriUsingTree(folder, parent);
+                try (Cursor row = resolver.query(directory, new String[]{mimeColumn}, null, null)) {
+                    if (row != null && !complete(row)) return false;
+                    if (row != null && row.moveToFirst()) {
+                        return DocumentsContract.Document.MIME_TYPE_DIR.equals(row.getString(0))
+                                && missingChild(document, folder, parent);
+                    }
+                } catch (RuntimeException error) {
+                    if (!(error instanceof IllegalArgumentException)
+                            && !(error.getCause() instanceof FileNotFoundException)) throw error;
+                }
+            }
+            String root = DocumentsContract.getTreeDocumentId(folder);
+            boolean knownPath = relative != null && Protocol.safeRelativePath(relative);
+            if (parent != null && !parent.equals(root) && !knownPath) return false;
+            parent = root;
+            // 直接父目录也可能被删。只沿登记的相对路径从可读授权根逐层复核，不推算文档 ID。
+            String[] parts = knownPath ? relative.split("/") : new String[]{""};
+            for (int i = 0; i < parts.length; i++) {
+                Uri directory = DocumentsContract.buildDocumentUriUsingTree(folder, parent);
+                try (Cursor row = resolver.query(directory, new String[]{mimeColumn}, null, null)) {
+                    if (!complete(row) || !row.moveToFirst()
+                            || !DocumentsContract.Document.MIME_TYPE_DIR.equals(row.getString(0))) return false;
+                }
+                if (i == parts.length - 1) return missingChild(document, folder, parent);
+                Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(folder, parent);
+                String[] columns = {idColumn, DocumentsContract.Document.COLUMN_DISPLAY_NAME, mimeColumn};
+                String child = null;
+                try (Cursor rows = resolver.query(children, columns, null, null)) {
+                    if (!complete(rows)) return false;
+                    while (rows.moveToNext()) {
+                        if (parts[i].equalsIgnoreCase(rows.getString(1))
+                                && DocumentsContract.Document.MIME_TYPE_DIR.equals(rows.getString(2))) {
+                            child = rows.getString(0);
+                            break;
                         }
-                        if (child == null) return false;
-                        parent = child;
                     }
                 }
+                if (child == null) return true;
+                parent = child;
             }
-            Uri directory = DocumentsContract.buildDocumentUriUsingTree(folder, parent);
-            try (Cursor row = resolver.query(directory, new String[]{mimeColumn}, null, null)) {
-                if (!complete(row) || !row.moveToFirst() || !DocumentsContract.Document.MIME_TYPE_DIR.equals(row.getString(0))) {
-                    return false;
-                }
-            }
-            Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(folder, parent);
-            String id = DocumentsContract.getDocumentId(document);
-            try (Cursor rows = resolver.query(children, new String[]{idColumn}, null, null)) {
-                if (!complete(rows)) return false;
-                while (rows.moveToNext()) if (id.equals(rows.getString(0))) return false;
-                return true;
-            }
-        } catch (SecurityException | IllegalArgumentException unavailable) {
+        } catch (RuntimeException unavailable) {
             return false;
+        }
+        return false;
+    }
+    private boolean missingChild(Uri document, Uri folder, String parent) {
+        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(folder, parent);
+        String id = DocumentsContract.getDocumentId(document);
+        String[] columns = {DocumentsContract.Document.COLUMN_DOCUMENT_ID};
+        try (Cursor rows = context.getContentResolver().query(children, columns, null, null)) {
+            if (!complete(rows)) return false;
+            while (rows.moveToNext()) if (id.equals(rows.getString(0))) return false;
+            return true;
         }
     }
     private void forgetIfCurrent(File file,Uri document,Uri folder,String revision) {
@@ -158,6 +175,10 @@ final class ReceivedStorage {
             try (Cursor row = context.getContentResolver().query(uri, columns, null, null)) {
                 if (row != null && row.moveToFirst()) return SourceState.AVAILABLE;
                 if (row != null && !complete(row)) return SourceState.UNAVAILABLE;
+            } catch (RuntimeException error) {
+                // 系统提供方会把不存在的文档包装成运行时异常，仍需用目录或只读句柄确认。
+                if (!(error instanceof IllegalArgumentException)
+                        && !(error.getCause() instanceof FileNotFoundException)) throw error;
             }
             if (DocumentsContract.isTreeUri(uri)) {
                 // 文件夹发送保存的相对路径含所选根目录名，授权树已经从这个目录开始。

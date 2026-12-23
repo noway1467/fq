@@ -346,11 +346,10 @@ final class TransferTasksUi {
         if (item.guestFile != null) return item.stored ? "已保存" : "本机文件已删除";
         if (!item.message.outgoing) {
             if (progress != null && taskActive(progress.state)) return progress.state;
-            if (progress != null && ChatService.wasStored(progress.state)) {
-                return progress.state.equals("本机文件已删除") ? "本机文件已删除" : "已保存";
-            }
+            if (progress != null && "本机文件已删除".equals(progress.state)) return "本机文件已删除";
             if (item.stored) return "已保存";
-            if (ChatService.wasStored(item.message.state)) return "本机文件已删除";
+            if (ChatService.wasStored(item.message.state)
+                    || progress != null && ChatService.wasStored(progress.state)) return "本机文件已删除";
         }
         if (progress != null) return progress.state;
         if (item.message.state != null
@@ -432,6 +431,7 @@ final class TransferTasksUi {
                     if (uri != null) {
                         a.openFile(uri, item.file.name, false);
                     } else {
+                        loadTaskRows();
                         a.error(a.receivedStorage.saved(local) == null
                                 ? "本机文件已删除" : ReceivedStorage.UNAVAILABLE);
                     }
@@ -638,6 +638,7 @@ final class TransferTasksUi {
                     item.openUri = uri;
                     item.stored = uri != null;
                     item.unavailable = uri == null && a.receivedStorage.saved(local) != null;
+                    if (a.taskAdapter != null) a.taskAdapter.refresh();
                     showTaskActions(item);
                 });
     }
