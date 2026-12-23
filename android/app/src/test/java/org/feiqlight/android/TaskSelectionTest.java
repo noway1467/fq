@@ -558,6 +558,11 @@ public final class TaskSelectionTest extends UiTestSupport {
             assertEquals(receipt, ((TextView) f.taskRow(0).findViewWithTag("task-status")).getText());
             Files.delete(local.toPath());
             docs.deny = true;
+            f.activity.transferTasksUi.taskActions(tasks.items.get(0));
+            awaitFileQuery(f.activity);
+            Dialog missingActions = ShadowDialog.getLatestDialog();
+            assertNotNull(text(missingActions, "删除记录"));
+            missingActions.dismiss();
             f.activity.loadTaskRows();
             f.awaitPages();
             assertEquals("本机已删除 · " + receipt, ((TextView) f.taskRow(0).findViewWithTag("task-status")).getText());
@@ -600,6 +605,54 @@ public final class TaskSelectionTest extends UiTestSupport {
             assertEquals(0, remaining.files.get(0).id);
             assertEquals(3, remaining.files.get(1).id);
             assertArrayEquals(new byte[]{1}, Files.readAllBytes(local.toPath()));
+        }
+    }
+
+    @Test public void filteredAndOffPageMissingFilesUpdateProgressAndSelection() throws Exception {
+        try (Fixture f = new Fixture()) {
+            LanNode.Peer sender = peer("filtered-missing", "筛选缺失");
+            f.contacts(sender);
+            LanNode.Message batch = file(sender.id(), 106, "首项.txt", 400).message;
+            batch.state = "已保存";
+            for (int i = 1; i <= 50; i++) batch.files.add(new Protocol.Attachment(i, "附件" + i, 1, 1));
+            f.io.submit(() -> {
+                f.store.message(sender, batch, false, false);
+                for (Protocol.Attachment item : batch.files) {
+                    f.store.transfer(ChatService.fileKey(sender.id(), batch.number, item.id, false),
+                            sender.id(), batch.number, 100, "已保存");
+                    Files.write(f.service.receivedFile(sender, batch.number, item).toPath(), new byte[]{7});
+                }
+                return null;
+            }).get(5, TimeUnit.SECONDS);
+            String firstKey = ChatService.fileKey(sender.id(), batch.number, 0, false);
+            f.service.fileProgress.put(firstKey, new ChatService.FileProgress(100, "已保存", null));
+            f.show();
+            TaskAdapter tasks = f.activity.taskAdapter;
+            text(tasks.dialog, "已完成").performClick();
+            f.awaitPages();
+            Files.delete(f.service.receivedFile(sender, batch.number, batch.files.get(0)).toPath());
+            f.activity.loadTaskRows();
+            f.awaitPages();
+            settle(f.service);
+            assertEquals("被筛选移除的项仍显示已保存", "本机文件已删除", f.service.fileProgress.get(firstKey).state);
+            assertEquals("本机文件已删除", f.store.transfer(firstKey).state);
+            assertTrue(tasks.items.stream().noneMatch(item -> item.file.id == 0));
+            descendants(decor(tasks.dialog)).stream().filter(view -> view instanceof Button
+                    && "全部".contentEquals(((Button) view).getText())).findFirst().orElseThrow().performClick();
+            f.awaitPages();
+            assertEquals(0, tasks.filter);
+            assertEquals("全部筛选未恢复首项的位置", 1, tasks.items.get(1).file.id);
+            select(tasks, 1);
+            actionState(tasks, "删除文件", true);
+            assertTrue(tasks.next.performClick());
+            f.awaitPages();
+            Files.delete(f.service.receivedFile(sender, batch.number, batch.files.get(1)).toPath());
+            f.activity.loadTaskRows();
+            f.awaitPages();
+            settle(f.service);
+            actionState(tasks, "删除记录", true);
+            assertEquals(1, tasks.page);
+            assertNotNull(text(tasks.dialog, "已选 1 项"));
         }
     }
 

@@ -41,6 +41,7 @@ final class TaskSelection {
     private Dialog sheet;
     private long generation;
     private boolean loading;
+    private boolean refreshingSelection;
 
     TaskSelection(MainActivity host, TaskAdapter adapter) {
         this.host = host;
@@ -134,7 +135,7 @@ final class TaskSelection {
         Set<String> displayed = new HashSet<>();
         for (ChatStore.FileTask item : adapter.items) displayed.add(TaskPageQuery.taskKey(item));
         int previous = keys.size();
-        // 分页快照只足以判断本页明确离开筛选范围的项，其余页在执行时再核对。
+        // 当前页立即合并，其他页仅查询仍选中的附件。
         if (adapter.completeCatalog) {
             keys.retainAll(displayed);
         } else {
@@ -149,6 +150,32 @@ final class TaskSelection {
         }
         if (keys.size() != previous) changed();
         else showActions();
+        refreshOtherPages(displayed);
+    }
+
+    private void refreshOtherPages(Set<String> displayed) {
+        ChatService service = host.service;
+        if (adapter.completeCatalog || refreshingSelection || loading || service == null
+                || !current(service, generation) || sheet != null && sheet.isShowing()) return;
+        Set<String> other = new HashSet<>(keys);
+        other.removeAll(displayed);
+        if (other.isEmpty()) return;
+        long version = generation;
+        long scope = adapter.selectionGeneration;
+        TaskPageQuery query = new TaskPageQuery(adapter.selection(), other);
+        refreshingSelection = true;
+        service.receivedFiles.fileTasks(query, true, page -> {
+            refreshingSelection = false;
+            if (!current(service, version) || scope != adapter.selectionGeneration
+                    || !query.sameFilter(adapter.selection())) return;
+            int previous = keys.size();
+            keys.removeAll(other);
+            for (ChatStore.FileTask item : page.rows) {
+                if (query.matchesState(host.taskState(item))) selected.put(TaskPageQuery.taskKey(item), item);
+            }
+            if (keys.size() != previous) changed();
+            else showActions();
+        }, () -> refreshingSelection = false);
     }
 
     private void changed() {

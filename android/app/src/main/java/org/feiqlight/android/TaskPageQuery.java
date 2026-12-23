@@ -87,6 +87,7 @@ final class TaskPageQuery {
 
     static final class Page {
         final List<ChatStore.FileTask> rows = new ArrayList<>();
+        final List<ChatStore.FileTask> storageChanges = new ArrayList<>();
         final Map<String, Long> sources;
         List<TaskSource> orderedSources;
         int number;
@@ -135,12 +136,12 @@ final class TaskPageQuery {
             String name = task.guestFile == null ? names.getOrDefault(task.peer, "已移除的设备") : "浏览器访客";
             if (!matchesText(task, name)) continue;
             if (filter != 0) {
-                inspectStorage(service, task);
+                inspectStorage(service, task, result, progress);
                 String key = ChatService.fileKey(task.peer, task.message.number, task.file.id, task.message.outgoing);
                 if (!matchesState(TransferTasksUi.taskState(task, TransferTasksUi.taskProgress(task, progress.get(key))))) continue;
             }
             if (!all && result.rows.size() == SIZE) { result.more = true; break; }
-            if (filter == 0) inspectStorage(service, task);
+            if (filter == 0) inspectStorage(service, task, result, progress);
             // 只为当前页和删除记录选中的附件查原件，暂停、继续等批量操作无需访问发送目录。
             if ((!all || checkOriginals) && task.message.outgoing
                     && task.message.localPaths.size() == task.message.files.size()) {
@@ -158,11 +159,18 @@ final class TaskPageQuery {
         return result;
     }
 
-    private static void inspectStorage(ChatService service, ChatStore.FileTask task) {
+    private static void inspectStorage(ChatService service, ChatStore.FileTask task, Page page,
+            Map<String, ChatService.FileProgress> progress) {
         if (task.message.outgoing) return;
         File local = task.guestFile != null ? task.guestFile : service.receivedFile(task.peer, task.message.number, task.file);
         task.openUri = service.storage.readableUri(local, task.file.name);
         task.stored = task.openUri != null;
         task.unavailable = !task.stored && service.storage.saved(local) != null;
+        if (task.guestFile != null || task.unavailable) return;
+        ChatService.FileProgress previous = TransferTasksUi.taskProgress(task, progress.get(taskKey(task)));
+        String state = previous != null ? previous.state : task.message.state;
+        // 即使这一项因磁盘变化离开筛选，也须把订正带回主线程；普通未变项不额外保留。
+        if (ChatService.wasStored(state) && task.stored == "本机文件已删除".equals(state))
+            page.storageChanges.add(task);
     }
 }

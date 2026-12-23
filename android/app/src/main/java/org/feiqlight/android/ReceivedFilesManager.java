@@ -86,7 +86,9 @@ final class ReceivedFilesManager {
                 // 先越过已排入写线程的保存/删除，再让主线程合并期间已成功发布的状态。
                 boolean queued = service.queue(() -> service.main.post(() -> {
                     if (service.stopped) { failed.run(); return; }
-                    for (ChatStore.FileTask task : page.rows) {
+                    Set<ChatStore.FileTask> inspected = new LinkedHashSet<>(page.rows);
+                    inspected.addAll(page.storageChanges);
+                    for (ChatStore.FileTask task : inspected) {
                         if (task.guestFile != null || task.message.outgoing) continue;
                         ChatService.FileProgress previous = service.progress(
                                 task.peer, task.message.number, task.file.id, false);

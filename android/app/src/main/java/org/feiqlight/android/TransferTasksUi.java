@@ -621,16 +621,27 @@ final class TransferTasksUi {
     }
 
     void taskActions(ChatStore.FileTask item) {
+        Dialog owner = a.tasksDialog;
+        long click = ++a.fileClick;
         if (item.message.outgoing) {
-            showTaskActions(item);
+            int index = item.message.files.indexOf(item.file);
+            if (index < 0 || item.message.localPaths.size() != item.message.files.size()) {
+                showTaskActions(item);
+                return;
+            }
+            a.readFile(() -> a.receivedStorage.outgoingState(item.message, index),
+                    () -> a.fileClick == click && owner == a.tasksDialog && (owner == null || owner.isShowing()),
+                    state -> {
+                        item.sourceState = state;
+                        if (a.taskAdapter != null) a.taskAdapter.refresh();
+                        showTaskActions(item);
+                    });
             return;
         }
         if (a.service == null && item.guestFile == null) return;
         File local = item.guestFile != null
                 ? item.guestFile
                 : a.service.receivedFile(item.peer, item.message.number, item.file);
-        Dialog owner = a.tasksDialog;
-        long click = ++a.fileClick;
         a.readFile(
                 () -> a.receivedStorage.readableUri(local, item.file.name),
                 () -> a.fileClick == click && owner == a.tasksDialog && (owner == null || owner.isShowing()),
