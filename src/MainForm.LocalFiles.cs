@@ -325,6 +325,9 @@ namespace FeiqLight
             {
                 ChatRecord[] records = batch.Records;
                 string id = records[0].PeerId;
+                foreach (ChatRecord record in records.Where(row => row.Outgoing)) InvalidateRetry(record);
+                Peer peer = TransferPeer(id);
+                if (peer != null) CleanDeletedHistoryPartials(peer, records.Where(row => !row.Outgoing));
                 RefreshHistoryWindow(id);
                 foreach (ChatRecord record in records) transferRecords.Remove(TransferKey(record));
                 ChatForm chat;

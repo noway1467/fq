@@ -239,43 +239,10 @@ final class ReceivedFilesManager {
                     });
                     return;
                 }
-                for (LanNode.Message message : selected) {
-                    if (message.outgoing && active != null) {
-                        active.cancelUndeliveredOutgoing(peer, message.number, message.state, false);
-                    }
-                }
-                if (active == null) {
-                    Set<Long> unconfirmed = new HashSet<>(service.store.unconfirmedOutgoingPackets(peer));
-                    List<Long> packets = selected.stream()
-                            .filter(m -> m.outgoing && unconfirmed.contains(m.number))
-                            .map(m -> m.number)
-                            .collect(Collectors.toList());
-                    LanNode.cancelStoredOffers(new File(service.getFilesDir(), "security"), peer, packets);
-                }
+                cancelUndeliveredMessages(peer, selected);
                 LanNode.Peer sender = service.store.findPeer(peer);
                 service.store.deleteMessages(peer, selected);
-                cleanDeletedHistoryPartials(sender, incoming);
-                Set<String> removed = new HashSet<>();
-                for (LanNode.Message message : selected) {
-                    removed.add(peer + "/" + message.number + "/" + message.outgoing);
-                    if (message.outgoing) service.retrying.remove(peer + "/" + message.number);
-                }
-                Predicate<String> belongs = key -> {
-                    int end = key.lastIndexOf('/');
-                    int file = end < 0 ? -1 : key.lastIndexOf('/', end - 1);
-                    return file >= 0 && removed.contains(key.substring(0, file) + key.substring(end));
-                };
-                synchronized (service.outgoingExists) {
-                    service.outgoingExists.keySet().removeIf(belongs);
-                }
-                for (String key : service.receivedBefore) {
-                    if (belongs.test(key)) service.rememberReceivedBefore(key, false);
-                }
-                service.main.post(() -> {
-                    service.replayProgress.keySet().removeIf(belongs);
-                    service.fileProgress.keySet().removeIf(belongs);
-                    service.notifyTransfers.run();
-                });
+                finishDeletedMessages(peer, sender, selected, incoming);
                 service.publish();
                 service.main.post(() -> {
                     if (!service.stopped) done.accept(true);
@@ -286,6 +253,48 @@ final class ReceivedFilesManager {
                     if (!service.stopped) done.accept(false);
                 });
             }
+        });
+    }
+
+    void cancelUndeliveredMessages(String peer, List<LanNode.Message> selected) throws IOException {
+        LanNode active = service.node;
+        for (LanNode.Message message : selected) {
+            if (message.outgoing && active != null) {
+                active.cancelUndeliveredOutgoing(peer, message.number, message.state, false);
+            }
+        }
+        if (active == null) {
+            Set<Long> unconfirmed = new HashSet<>(service.store.unconfirmedOutgoingPackets(peer));
+            List<Long> packets = selected.stream()
+                    .filter(m -> m.outgoing && unconfirmed.contains(m.number))
+                    .map(m -> m.number).collect(Collectors.toList());
+            LanNode.cancelStoredOffers(new File(service.getFilesDir(), "security"), peer, packets);
+        }
+    }
+
+    void finishDeletedMessages(String peer, LanNode.Peer sender, List<LanNode.Message> selected,
+            List<LanNode.Message> incoming) {
+        cleanDeletedHistoryPartials(sender, incoming);
+        Set<String> removed = new HashSet<>();
+        for (LanNode.Message message : selected) {
+            removed.add(peer + "/" + message.number + "/" + message.outgoing);
+            if (message.outgoing) service.retrying.remove(peer + "/" + message.number);
+        }
+        Predicate<String> belongs = key -> {
+            int end = key.lastIndexOf('/');
+            int file = end < 0 ? -1 : key.lastIndexOf('/', end - 1);
+            return file >= 0 && removed.contains(key.substring(0, file) + key.substring(end));
+        };
+        synchronized (service.outgoingExists) {
+            service.outgoingExists.keySet().removeIf(belongs);
+        }
+        for (String key : service.receivedBefore) {
+            if (belongs.test(key)) service.rememberReceivedBefore(key, false);
+        }
+        service.main.post(() -> {
+            service.replayProgress.keySet().removeIf(belongs);
+            service.fileProgress.keySet().removeIf(belongs);
+            service.notifyTransfers.run();
         });
     }
 

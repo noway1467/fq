@@ -3,9 +3,13 @@ package org.feiqlight.android;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteException;
 import java.net.InetSocketAddress;
+import java.io.File;
+import java.nio.file.Files;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.feiqlight.android.core.LanNode;
 import org.feiqlight.android.core.Protocol;
 import org.feiqlight.android.core.SendRetry;
+import org.feiqlight.android.core.ReceiveRetry;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -108,5 +112,64 @@ public class HistoryCleanupTest {
                 .anyMatch(item -> item.peer.id().equals(first) && item.time > 0));
         assertEquals(1, HistoryCleanup.deleteMatchedRecords(service, preview));
         assertTrue(service.store.allMessagesForPeer(second).isEmpty());
+    }
+
+    @Test public void dateFilterPreservesUnknownTime() {
+        LanNode.Message unknown = insert("undated", 0, false, "已收到");
+        HistoryCleanup.Filter filter = new HistoryCleanup.Filter();
+        filter.beforeMillis = System.currentTimeMillis();
+        assertFalse(filter.matches(unknown));
+        assertEquals(0, HistoryCleanup.preview(service, service.store, filter, "").deletableRecordCount);
+        assertTrue(new HistoryCleanup.Filter().matches(unknown));
+    }
+
+    @Test public void pausedDeletionKeepsPartialsAndCachesUntilCommitThenRemovesThem() throws Exception {
+        LanNode.Message incoming = insert("files", 41, false, "已暂停");
+        LanNode.Message outgoing = insert("files", 42, true, "发送失败");
+        LanNode.Peer peer = service.store.findPeer("files");
+        outgoing.files.add(incoming.files.get(0));
+        outgoing.textRecipient = null;
+        service.store.message(peer, outgoing, true, true);
+        String incomingKey = ChatService.fileKey("files", 41, 1, false);
+        String outgoingKey = ChatService.fileKey("files", 42, 1, true);
+        service.store.transfer(incomingKey, "files", 41, 30, "已暂停", false, ReceiveRetry.STOPPED);
+        service.fileProgress.put(incomingKey, new ChatService.FileProgress(30, "已暂停", null));
+        service.replayProgress.put(incomingKey, new ChatService.FileProgress(30, "已暂停", null));
+        service.outgoingExists.put(outgoingKey, true);
+        service.receivedBefore.add(incomingKey);
+        service.retrying.add("files/42");
+        File target = service.receivedFile(peer, 41, incoming.files.get(0));
+        File partial = LanNode.partialFile(peer, 41, incoming.files.get(0), target);
+        Files.write(partial.toPath(), new byte[]{3, 1, 4});
+        AtomicInteger notices = new AtomicInteger();
+        service.observe(new ChatService.Observer() {
+            @Override public void changed() { }
+            @Override public void error(String text) { }
+            @Override public void transfersChanged() { notices.incrementAndGet(); }
+        });
+        HistoryCleanup.Preview preview = HistoryCleanup.preview(service, service.store, null, "");
+        assertEquals(2, preview.deletableRecordCount);
+        SQLiteDatabase db = service.store.getWritableDatabase();
+        db.execSQL("CREATE TRIGGER deny_cleanup BEFORE DELETE ON messages "
+                + "BEGIN SELECT RAISE(ABORT,'模拟清理写失败'); END");
+        try {
+            assertThrows(SQLiteException.class, () -> HistoryCleanup.deleteMatchedRecords(service, preview));
+            assertTrue(partial.isFile());
+            assertTrue(service.fileProgress.containsKey(incomingKey));
+            assertTrue(service.outgoingExists.containsKey(outgoingKey));
+            assertTrue(service.retrying.contains("files/42"));
+            assertEquals(0, notices.get());
+        } finally {
+            db.execSQL("DROP TRIGGER deny_cleanup");
+        }
+        assertEquals(2, HistoryCleanup.deleteMatchedRecords(service, preview));
+        Shadows.shadowOf(service.main.getLooper()).idle();
+        assertFalse(partial.exists());
+        assertFalse(service.fileProgress.containsKey(incomingKey));
+        assertFalse(service.replayProgress.containsKey(incomingKey));
+        assertFalse(service.outgoingExists.containsKey(outgoingKey));
+        assertFalse(service.receivedBefore.contains(incomingKey));
+        assertFalse(service.retrying.contains("files/42"));
+        assertTrue(notices.get() > 0);
     }
 }

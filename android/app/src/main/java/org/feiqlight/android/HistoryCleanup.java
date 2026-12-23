@@ -31,6 +31,7 @@ final class HistoryCleanup {
 
         boolean matches(LanNode.Message message) {
             if (message == null) return false;
+            if (message.time <= 0 && (beforeMillis != null || afterMillis != null)) return false;
             if (beforeMillis != null && message.time >= beforeMillis) return false;
             if (afterMillis != null && message.time < afterMillis) return false;
             if (minAttachmentBytes > 0) {
@@ -189,62 +190,110 @@ final class HistoryCleanup {
     private static int deletePeerRecords(ChatService service, String peerId, List<LanNode.Message> planned,
             Filter filter) {
         SQLiteDatabase db = service.store.getWritableDatabase();
+        List<LanNode.Message> rows = new ArrayList<>();
+        LanNode.Peer sender = null;
         db.beginTransactionNonExclusive();
         try {
-            List<LanNode.Message> rows = new ArrayList<>();
             for (LanNode.Message snapshot : planned) {
                 LanNode.Message current = service.store.findMessage(peerId, snapshot.number, snapshot.outgoing);
                 if (current != null && filter.matches(current)) rows.add(current);
             }
             Map<String, ChatStore.TransferState> states = service.store.resolveMessageTransfers(peerId, rows);
             rows.removeIf(message -> isMessageBusy(service, peerId, message, states));
-            if (!rows.isEmpty()) service.store.deleteMessages(peerId, rows);
+            if (!rows.isEmpty()) {
+                try {
+                    sender = service.store.findPeer(peerId);
+                    service.receivedFiles.cancelUndeliveredMessages(peerId, rows);
+                } catch (IOException error) {
+                    throw new IllegalStateException("未能撤销发送授权，记录已保留，请重试", error);
+                }
+                service.store.deleteMessages(peerId, rows);
+            }
             db.setTransactionSuccessful();
-            return rows.size();
         } finally {
             db.endTransaction();
         }
+        if (!rows.isEmpty()) {
+            List<LanNode.Message> incoming = new ArrayList<>();
+            for (LanNode.Message row : rows) if (!row.outgoing) incoming.add(row);
+            service.receivedFiles.finishDeletedMessages(peerId, sender, rows, incoming);
+        }
+        return rows.size();
     }
 
-    static FilesCleanupResult deleteMatchedReceivedFiles(ChatService service, Preview preview) {
-        FilesCleanupResult result = new FilesCleanupResult();
-        if (preview == null || preview.receivedTargets.isEmpty()) return result;
-        LanNode.Transfer token = new LanNode.Transfer();
-        long epoch = service.receiveEpoch();
-        List<ChatStore.TransferState> removedStates = new ArrayList<>();
-        for (ReceivedTarget target : preview.receivedTargets) {
-            String key = ChatService.fileKey(target.peer, target.packet, target.file.id, false);
-            if (service.activeReceives.containsKey(key) || !service.receivedFileOperations.add(target.local)) {
-                result.skippedBusy++;
-                continue;
-            }
-            try {
-                boolean removed = service.receivedFiles.commitDeletion(key, target.peer, target.packet,
-                        target.local, true, epoch, target.cleanupVersion, token);
-                if (removed) {
-                    removedStates.add(new ChatStore.TransferState(key, 0, "本机文件已删除"));
-                    result.deleted++;
-                } else {
-                    result.protectedUnauthorized++;
+    static final class FileDeletion implements AutoCloseable {
+        private record Reserved(ReceivedTarget target, ChatService.ReceiveRequest waiting,
+                ChatService.FileProgress progress) { }
+        private final ChatService service;
+        private final long epoch;
+        private final List<Reserved> reserved = new ArrayList<>();
+        private final List<Reserved> removed = new ArrayList<>();
+        private final FilesCleanupResult result = new FilesCleanupResult();
+
+        // waiting/fileProgress 归主线程所有；确认时预订，后台提交完再回主线程发布和释放。
+        FileDeletion(ChatService service, Preview preview) {
+            this.service = service;
+            epoch = service.receiveEpoch();
+            for (ReceivedTarget target : preview.receivedTargets) {
+                String key = ChatService.fileKey(target.peer, target.packet, target.file.id, false);
+                if (service.activeReceives.containsKey(key) || !service.receivedFiles.reserveDeletion(target.local)) {
+                    result.skippedBusy++;
+                    continue;
                 }
-            } catch (IOException | SQLiteException | SecurityException error) {
-                result.failed++;
-                if (result.firstError == null) result.firstError = error instanceof SQLiteException
-                        ? "聊天记录保存失败，请检查存储空间和权限后重试"
-                        : TransferFailureFeedback.formatUserMessage(error, null);
-            } finally {
-                service.receivedFileOperations.remove(target.local);
+                reserved.add(new Reserved(target, service.waiting.get(target.local.getName()), service.fileProgress.get(key)));
             }
         }
-        if (result.deleted > 0) {
-            service.publish();
-            service.main.post(() -> {
-                if (!service.receiveCurrent(epoch)) return;
-                for (ChatStore.TransferState state : removedStates) service.transfers.restoreProgress(state);
-                service.notifyTransfers.run();
-            });
+
+        FilesCleanupResult delete() {
+            LanNode.Transfer token = new LanNode.Transfer();
+            for (Reserved item : reserved) {
+                ReceivedTarget target = item.target;
+                if (!service.receiveCurrent(epoch)) {
+                    result.skippedBusy += reserved.size() - result.deleted - result.failed - result.protectedUnauthorized;
+                    break;
+                }
+                String key = ChatService.fileKey(target.peer, target.packet, target.file.id, false);
+                try {
+                    boolean deleted = service.receivedFiles.commitDeletion(key, target.peer, target.packet,
+                            target.local, true, epoch, target.cleanupVersion, token);
+                    if (deleted) {
+                        removed.add(item);
+                        result.deleted++;
+                    } else {
+                        result.protectedUnauthorized++;
+                    }
+                } catch (IOException | SQLiteException | SecurityException error) {
+                    result.failed++;
+                    if (result.firstError == null) result.firstError = error instanceof SQLiteException
+                            ? "聊天记录保存失败，请检查存储空间和权限后重试"
+                            : TransferFailureFeedback.formatUserMessage(error, null);
+                }
+            }
+            if (result.deleted > 0) service.publish();
+            return result;
         }
-        return result;
+
+        @Override public void close() {
+            try {
+                if (service.stopped) return;
+                for (Reserved item : removed) {
+                    ReceivedTarget target = item.target;
+                    String key = ChatService.fileKey(target.peer, target.packet, target.file.id, false);
+                    ChatService.ReceiveRequest waiting = service.waiting.get(target.local.getName());
+                    if (waiting != null && waiting != item.waiting || service.activeReceives.containsKey(key)
+                            || service.fileProgress.get(key) != item.progress) continue;
+                    service.waiting.remove(target.local.getName());
+                    service.transfers.restoreProgress(new ChatStore.TransferState(key, 0, "本机文件已删除"));
+                }
+                if (!removed.isEmpty()) {
+                    service.changed();
+                    service.notifyTransfers.run();
+                }
+            } finally {
+                for (Reserved item : reserved) service.receivedFileOperations.remove(item.target.local);
+                service.drainReceives();
+            }
+        }
     }
 
     private static boolean isMessageBusy(

@@ -253,7 +253,7 @@ final class HistoryCleanupUi {
                 runCleanup(source, dialog, deleteRecords, deleteFiles, cancel, preview, filters, refreshPreview, () -> {
                     int deleted = HistoryCleanup.deleteMatchedRecords(source, snapshot);
                     return "已删除 " + deleted + " 条聊天记录，已接收文件与原件保留";
-                });
+                }, null);
             });
         });
 
@@ -263,15 +263,15 @@ final class HistoryCleanupUi {
             CharSequence detail = confirmationDetail(snapshot.receivedTargets.size() + " 个文件 · "
                     + MainActivity.size(snapshot.deletableReceivedBytes), snapshot.scopeText);
             host.fileActionsUi.confirm("确认删除本机接收文件？", detail, "删除文件", () -> {
+                HistoryCleanup.FileDeletion deletion = new HistoryCleanup.FileDeletion(source, snapshot);
                 runCleanup(source, dialog, deleteRecords, deleteFiles, cancel, preview, filters, refreshPreview, () -> {
-                    HistoryCleanup.FilesCleanupResult res =
-                            HistoryCleanup.deleteMatchedReceivedFiles(source, snapshot);
+                    HistoryCleanup.FilesCleanupResult res = deletion.delete();
                     return "已删除 " + res.deleted + " 个本机接收文件"
                             + (res.skippedBusy > 0 ? "，跳过 " + res.skippedBusy + " 个在途文件" : "")
                             + (res.protectedUnauthorized > 0
                                     ? "，保留 " + res.protectedUnauthorized + " 个未授权或变更文件" : "")
                             + (res.failed > 0 ? "，失败 " + res.failed + " 个 · " + res.firstError : "");
-                });
+                }, deletion::close);
             });
         });
 
@@ -294,13 +294,17 @@ final class HistoryCleanupUi {
     }
 
     private void runCleanup(ChatService source, Dialog dialog, Button records, Button files, Button cancel,
-            PreviewCard preview, Spinner[] filters, Runnable refresh, Supplier<String> operation) {
-        if (busy || currentDialog != dialog || !dialog.isShowing()) return;
+            PreviewCard preview, Spinner[] filters, Runnable refresh, Supplier<String> operation, Runnable release) {
+        if (busy || currentDialog != dialog || !dialog.isShowing()) {
+            if (release != null) release.run();
+            return;
+        }
         currentPreview = null;
         applyActionState(records, false);
         applyActionState(files, false);
         if (host.service != source || source.stopped) {
             preview.status("文件服务已停止，请重新连接后清理");
+            if (release != null) release.run();
             return;
         }
         busy = true;
@@ -320,6 +324,7 @@ final class HistoryCleanupUi {
             } finally {
                 String result = feedback;
                 source.main.post(() -> {
+                    if (release != null) release.run();
                     if (currentDialog != dialog) return;
                     busy = false;
                     for (Spinner picker : filters) picker.setEnabled(true);
@@ -331,6 +336,7 @@ final class HistoryCleanupUi {
             }
         });
         if (!queued) {
+            if (release != null) release.run();
             busy = false;
             for (Spinner picker : filters) picker.setEnabled(true);
             cancel.setText("取消");

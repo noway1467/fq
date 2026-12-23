@@ -229,7 +229,8 @@ namespace FeiqLight
             LocalStore store,
             HistoryCleanupPreview preview,
             Func<ChatRecord, bool> isRecordBusy,
-            List<RemovedBatch> committed = null)
+            List<RemovedBatch> committed = null,
+            LanService network = null)
         {
             if (preview == null || preview.DeletableRecords.Count == 0) return 0;
             int deleted = 0;
@@ -248,6 +249,10 @@ namespace FeiqLight
                     latestByKey.Remove(RecordKey(latest));
                 }
                 if (safe.Count == 0) continue;
+                // 撤销授权失败时保留消息，避免删除后留下无法再操作的发送原件授权。
+                if (network != null)
+                    foreach (ChatRecord record in safe.Where(row => row.Outgoing))
+                        network.CancelUndeliveredOutgoing(record.PeerId, record.Packet, record.State, false);
                 store.DeleteRecords(group.Key, safe);
                 if (committed != null)
                 {

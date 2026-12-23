@@ -446,7 +446,7 @@ namespace FeiqLight
                 try
                 {
                     deleted = await Task.Run(() => HistoryCleanupEngine.DeleteMatchedRecords(
-                        store, snapshot, IsRecordBusy, removed));
+                        store, snapshot, IsRecordBusy, removed, network));
                 }
                 finally
                 {

@@ -239,7 +239,8 @@ namespace FeiqLight
         private static void CheckClosedCleanup(string root)
         {
             var store = new LocalStore(NewDir(root, "closed-cleanup"));
-            var settings = new AppSettings { AutoCheckUpdates = false, CloseToTray = false, AutoReceiveFiles = false };
+            var settings = new AppSettings { AutoCheckUpdates = false, CloseToTray = false, AutoReceiveFiles = false,
+                ReceiveFolder = Path.Combine(store.Root, "received") };
             var peer = MakePeer("cleanup-close", "关窗测试", 54311);
             string path = Path.Combine(store.Root, "saved.txt");
             File.WriteAllBytes(path, new byte[] { 1, 2, 3 });
@@ -250,26 +251,86 @@ namespace FeiqLight
                     Name = "saved.txt", Status = "已保存", Percent = 100 } }
             };
             store.Append(record);
+            Peer pausedPeer = MakePeer("cleanup-paused", "未打开的暂停会话", 54312);
+            var paused = new ChatRecord
+            {
+                PeerId = pausedPeer.Id, Packet = 74, Time = DateTime.Now, Text = "暂停附件", HasAttachments = true,
+                State = "已暂停", Transfers = new[] { new FileTransferState
+                {
+                    Id = 0, Name = "partial.bin", Size = 10, Sha256 = new string('c', 64),
+                    Status = "已暂停", ReceiveRetryCode = (int)ReceiveRetry.Stopped
+                } }
+            };
+            store.Append(paused);
+            var attachment = new Attachment { Id = 0, Name = "partial.bin", Size = 10, Sha256 = new string('c', 64) };
+            string partial = LanService.PartialPath(pausedPeer, 74, attachment,
+                SendBatch.Destination(settings.ReceiveFolder, attachment));
+            File.WriteAllBytes(partial, new byte[] { 3, 1, 4 });
+            string original = Path.Combine(store.Root, "outgoing.txt");
+            File.WriteAllBytes(original, new byte[] { 8, 5, 9 });
+            var outgoing = record.Snapshot();
+            outgoing.Packet = 75;
+            outgoing.Outgoing = true;
+            outgoing.LocalFiles = new[] { original };
+            outgoing.Transfers[0].LocalPath = original;
+            outgoing.Transfers[0].Status = "等待对方接收";
+            outgoing.Transfers[0].Percent = 0;
+            outgoing.Transfers[0].Sha256 = SecureIdentity.HashFile(original);
+            outgoing.SetDelivery("发送失败", SendRetry.Retryable);
+            store.Append(outgoing);
+            using (var identity = new SecureIdentity(store.Root))
+            {
+                identity.ConfirmPeer = (name, code) => true;
+                Check(identity.EnsureTrusted(peer.DeviceId, peer.Fingerprint, peer.DisplayName), "夹具未建立信任");
+            }
+            string offers = Path.Combine(store.Root, "transfer-offers.json");
+            File.WriteAllText(offers, new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(new[]
+            {
+                new LanService.StoredOffer
+                {
+                    Key = "75:0", FileId = 0, Record = outgoing, Path = original, Size = 3,
+                    ModifiedTicks = File.GetLastWriteTimeUtc(original).Ticks, ExpiresTicks = DateTime.UtcNow.AddDays(1).Ticks,
+                    DeviceId = peer.DeviceId, Fingerprint = peer.Fingerprint, Sha256 = outgoing.Transfers[0].Sha256
+                }
+            }));
             using (var network = new LanService(settings, FeiqLight.Tests.LoopbackPorts.Chat(), true, "cleanup"))
             using (var main = new MainForm(network, store))
             {
+                network.ConfigureSecurity(store.Root, (name, code) => true);
+                Check(network.CanCancelOutgoingFile(peer.Id, 75, 0), "清理前未恢复真实出站授权");
                 GetField<Dictionary<string, Peer>>(network, "peers").Add(peer.Id, peer);
+                GetField<Dictionary<string, Peer>>(network, "peers").Add(pausedPeer.Id, pausedPeer);
                 main.Show();
                 main.OpenChat(peer);
                 main.OpenTransfers();
                 var tasks = GetField<TransferWindow>(main, "transferWindow");
                 var rows = GetField<ListBox>(tasks, "list");
                 var history = GetField<BubbleHistory>(main.ActiveChat, "history");
-                Check(WaitUntil(() => rows.Items.Count == 1 && history.Records.Length == 1), "清理前任务未显示");
+                Check(WaitUntil(() => rows.Items.Count == 3 && history.Records.Length == 2), "清理前任务未显示");
                 CloseDuringCleanup(main, store, network, "ConfirmAndDeleteFilesAsync");
                 Check(!File.Exists(path), "已确认的文件清理没有完成");
-                bool fileRefreshed = history.Records.Single().Transfers[0].Status == IncomingBatchState.Deleted &&
-                    main.TransferRecords.Single().Transfers[0].Status == IncomingBatchState.Deleted;
+                bool fileRefreshed = history.Records.Single(r => r.Packet == 73).Transfers[0].Status == IncomingBatchState.Deleted &&
+                    main.TransferRecords.Single(r => r.Packet == 73).Transfers[0].Status == IncomingBatchState.Deleted;
+                ChatRecord retry = main.BeginRetry(outgoing);
+                var preview = HistoryCleanupEngine.Preview(store, new[] { peer.Id }, new HistoryCleanupFilter(),
+                    peer.DisplayName, main.IsCleanupRecordBusy, main.IsCleanupFileBusy);
+                var committed = new List<HistoryCleanupEngine.RemovedBatch>();
+                bool refused = false;
+                using (new FileStream(offers, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    try { HistoryCleanupEngine.DeleteMatchedRecords(store, preview, main.IsCleanupRecordBusy, committed, network); }
+                    catch (IOException) { refused = true; }
+                }
+                Check(refused && committed.Count == 0 && store.ReadPeerHistory(peer.Id).Count == 2
+                    && File.Exists(partial) && !retry.RetryInvalidated, "撤销授权写失败时提前删除了记录或断点");
                 CloseDuringCleanup(main, store, network, "ConfirmAndDeleteRecordsAsync");
-                Check(store.ReadPeerHistory(peer.Id).Count == 0, "已确认的记录清理没有完成");
+                Check(store.ReadPeerHistory(peer.Id).Count == 0 && store.ReadPeerHistory(pausedPeer.Id).Count == 0,
+                    "已确认的记录清理没有完成");
                 bool rowsRefreshed = WaitUntil(() => history.Records.Length == 0 && rows.Items.Count == 0);
                 Console.WriteLine("关窗后文件状态刷新=" + fileRefreshed + "，消息与任务移除=" + rowsRefreshed);
                 Check(fileRefreshed && rowsRefreshed, "清理已落盘，但聊天或任务仍显示旧内容");
+                Check(!File.Exists(partial) && !network.CanCancelOutgoingFile(peer.Id, 75, 0)
+                    && retry.RetryInvalidated && File.Exists(original), "条件清理遗留断点、出站授权或重试快照，或误删原件");
                 main.ExitApplication();
             }
         }

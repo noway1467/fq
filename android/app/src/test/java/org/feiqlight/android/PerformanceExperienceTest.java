@@ -384,20 +384,39 @@ public class PerformanceExperienceTest {
             assertEquals(5, service.store.allMessagesForPeer(peerA).size());
 
             String largeKey = ChatService.fileKey(peerA, 1, 0, false);
+            ChatService.ReceiveRequest waiting = new ChatService.ReceiveRequest(pa, 1, attLarge);
+            waiting.admission = ReceiveScheduler.Admission.READY;
+            service.waiting.put(receivedLarge.getName(), waiting);
+            try (HistoryCleanup.FileDeletion deletion = new HistoryCleanup.FileDeletion(service, preview)) {
+                HistoryCleanup.FilesCleanupResult protectedFile = deletion.delete();
+                assertEquals(0, protectedFile.deleted);
+                assertEquals(1, protectedFile.skippedBusy);
+            }
+            assertTrue(receivedLarge.exists());
+            assertSame(waiting, service.waiting.get(receivedLarge.getName()));
+            waiting.admission = ReceiveScheduler.Admission.AUTOMATIC;
             android.database.sqlite.SQLiteDatabase db = service.store.getWritableDatabase();
             db.execSQL("CREATE TRIGGER deny_cleanup_commit BEFORE INSERT ON transfer_states WHEN NEW.task='"
                     + largeKey + "' BEGIN SELECT RAISE(ABORT,'模拟清理写入失败'); END");
-            HistoryCleanup.FilesCleanupResult failed = HistoryCleanup.deleteMatchedReceivedFiles(service, preview);
+            HistoryCleanup.FilesCleanupResult failed;
+            try (HistoryCleanup.FileDeletion deletion = new HistoryCleanup.FileDeletion(service, preview)) {
+                failed = deletion.delete();
+            }
             assertEquals(0, failed.deleted);
             assertEquals(1, failed.failed);
             assertArrayEquals(new byte[2 * 1024 * 1024], Files.readAllBytes(receivedLarge.toPath()));
             assertEquals("已保存", service.store.transfer(largeKey).state);
             assertFalse(service.receivedFileOperations.contains(receivedLarge));
+            assertSame(waiting, service.waiting.get(receivedLarge.getName()));
             db.execSQL("DROP TRIGGER deny_cleanup_commit");
 
             // 分别确认 1：仅清理本机接收文件 -> 只删 receivedLarge，记录/原件/B 均保留
-            HistoryCleanup.FilesCleanupResult fRes = HistoryCleanup.deleteMatchedReceivedFiles(service, preview);
+            HistoryCleanup.FilesCleanupResult fRes;
+            try (HistoryCleanup.FileDeletion deletion = new HistoryCleanup.FileDeletion(service, preview)) {
+                fRes = deletion.delete();
+            }
             assertEquals(1, fRes.deleted);
+            assertFalse(service.waiting.containsKey(receivedLarge.getName()));
             assertFalse("命中的接收文件应被清理", receivedLarge.exists());
             assertArrayEquals(siblingBytes, Files.readAllBytes(smallSibling.toPath()));
             assertEquals("已保存", service.store.transfer(siblingKey).state);
