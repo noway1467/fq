@@ -324,7 +324,7 @@ namespace FeiqLight
                         if (uploads.Count >= UploadTaskLimit) throw new ToolsHttp.HttpError(409, "本次上传任务过多，请重新开启临时传输。");
                         if (activeUploads >= UploadFileLimit || size > UploadQuota - reserved)
                             throw new ToolsHttp.HttpError(409, "本次接收已达 1000 个文件或 100 GiB 上限，请重新开启。");
-                        if (new DriveInfo(Path.GetPathRoot(destination)).AvailableFreeSpace < size + 16L * 1024 * 1024)
+                        if (StorageProbe.AvailableSpace(destination) < size + 16L * 1024 * 1024)
                             throw new ToolsHttp.HttpError(409, "接收设备剩余空间不足。");
                         string id = key ?? Guid.NewGuid().ToString("N");
                         upload = new Upload { Id = id, Name = name, Relative = relative, Size = size,
@@ -374,7 +374,8 @@ namespace FeiqLight
                 if(current.Saved!=null){response.Json(new{offset=current.Offset,complete=true});return;}
                 if(request.Method=="POST"&&request.Path=="/api/chunk") {
                     long offset;if(!Int64.TryParse(request.Parameter("offset"),out offset)||offset!=current.Offset||request.Body.Length==0||request.Body.LongLength>current.Size-current.Offset)throw new ToolsHttp.HttpError(409,"上传位置已变化，请重试。");
-                    if(new DriveInfo(Path.GetPathRoot(destination)).AvailableFreeSpace<request.Body.LongLength+16L*1024*1024)throw new ToolsHttp.HttpError(409,"接收设备空间不足。");
+                    if (StorageProbe.AvailableSpace(destination) < request.Body.LongLength + 16L * 1024 * 1024)
+                        throw new ToolsHttp.HttpError(409, "接收设备空间不足。");
                     if(current.Output==null){lock(gate){if(openUploads>=4)throw new ToolsHttp.HttpError(429,"同时上传的文件过多，请稍后重试。");openUploads++;}
                         try{current.Output=new FileStream(current.Partial,FileMode.Open,FileAccess.Write,FileShare.None);}catch{lock(gate)openUploads--;throw;}}
                     current.Output.Position=current.Offset;current.Output.Write(request.Body,0,request.Body.Length);current.Offset=current.Output.Length;current.Touched=lifetime.ElapsedMilliseconds;

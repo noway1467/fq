@@ -64,7 +64,7 @@ namespace FeiqLight
         }
         private readonly List<FileConnection> idleFileConnections = new List<FileConnection>();
         internal Action<long> VerificationRead = null;
-        internal Func<string,long> ReceiveAvailableSpace = path => new DriveInfo(Path.GetPathRoot(path)).AvailableFreeSpace;
+        internal Func<string, long> ReceiveAvailableSpace = path => StorageProbe.AvailableSpace(Path.GetDirectoryName(path));
         private readonly Dictionary<string,long> receiveReservations = new Dictionary<string,long>();
         private readonly Dictionary<TcpClient,string> fileBatchPeers = new Dictionary<TcpClient,string>();
 

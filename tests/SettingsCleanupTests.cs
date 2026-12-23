@@ -62,6 +62,35 @@ namespace FeiqLight.Tests
                     main.ExitApplication();
                 }
             });
+            Run("接收空间查询使用实际目录，UNC 不再触发 DriveInfo 参数异常", () =>
+            {
+                Check(StorageProbe.AvailableSpace(root) > 0, "本机目录空间查询失败");
+                using (var node = new LanService(new AppSettings(), FreePort(), true, "space-check"))
+                    Check(node.ReceiveAvailableSpace(Path.Combine(root, "尚未创建.txt")) > 0, "普通接收未使用父目录查空间");
+                string unc = @"\\127.0.0.1\" + Path.GetPathRoot(root)[0] + "$" + root.Substring(2);
+                if (Directory.Exists(unc))
+                {
+                    Check(StorageProbe.AvailableSpace(unc) > 0, "UNC 目录空间查询失败");
+                    using (var guest = new GuestTransfer(new string[0], Path.Combine(unc, "unc-upload"), true, true))
+                    {
+                        byte[] bytes = { 2, 4, 6, 8 };
+                        string id = (string)Data(Json(guest, "/api/prepare", new { name = "共享接收.txt", size = bytes.Length }))["id"];
+                        Check(Request(guest.Port, "/api/chunk?id=" + id + "&offset=0", guest.Token, bytes, "POST").Code == 200,
+                            "UNC 访客分块接收失败");
+                        Check(Json(guest, "/api/finish?id=" + id, new { }).Code == 200
+                            && File.ReadAllBytes(guest.SavedFiles.Single()).SequenceEqual(bytes), "UNC 访客上传字节不一致");
+                        Console.WriteLine("已验证：UNC 真实空间查询及访客 prepare/chunk/finish，保存字节一致。");
+                    }
+                }
+                else
+                {
+                    bool unavailable = false;
+                    try { StorageProbe.AvailableSpace(unc); }
+                    catch (IOException) { unavailable = true; }
+                    Check(unavailable, "不可用共享未给出存储错误");
+                    Console.WriteLine("未验收：本机无可访问的 UNC 共享，仅验证 Win32 错误反馈与本机实际目录。");
+                }
+            });
             Run("清理只处理确认前列出的文件，同一条消息后来收完的附件保留", () => {
                 var store = new LocalStore(Path.Combine(root, "cleanup-confirm-range"));
                 using (var network = new LanService(new AppSettings(), FreePort(), true, "cleanup-range"))
