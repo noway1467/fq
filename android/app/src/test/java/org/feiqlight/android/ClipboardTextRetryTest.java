@@ -100,6 +100,47 @@ public class ClipboardTextRetryTest {
             sync.acceptText("远端内容", 104, false);
             Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(2));
             assertEquals("远端写入不能回传", 2, attempts.get());
+
+            LanNode.Peer deletedPeer = local.peers().stream()
+                    .filter(peer -> peer.endpoint.getPort() == busy.port()).findFirst().orElseThrow();
+            service.store.peer(deletedPeer);
+            java.util.concurrent.atomic.AtomicBoolean removed = new java.util.concurrent.atomic.AtomicBoolean();
+            service.receivedFiles.removeConversation(deletedPeer.id(), false, true, removed::set);
+            waitFor(removed::get);
+            assertFalse("删除联系人后同步设置未关闭", sync.enabled(deletedPeer));
+            assertFalse(service.getSharedPreferences("settings", 0).getStringSet("clipboard_sync_peers",
+                    java.util.Collections.emptySet()).contains(deletedPeer.deviceId + "|" + deletedPeer.fingerprint));
+            sync.acceptText("删除后复制", 105, true);
+            waitFor(() -> successes.get() == 2 && idle(sync));
+            assertEquals("仍向已删除联系人发送", 2, attempts.get());
+
+            // 旧设置或迟到连接携带的是新 Peer，授权仍须读取隐藏状态。
+            java.util.Set<String> old = new java.util.HashSet<>(service.getSharedPreferences("settings", 0)
+                    .getStringSet("clipboard_sync_peers", java.util.Collections.emptySet()));
+            old.add(deletedPeer.deviceId + "|" + deletedPeer.fingerprint);
+            assertTrue(service.getSharedPreferences("settings", 0).edit().putStringSet("clipboard_sync_peers", old).commit());
+            local.clipboardSyncAllowed = sync::enabled;
+            local.clipboardReceiver = service.clipboardInbox;
+            LanNode.Peer reverse = busy.peers().stream()
+                    .filter(peer -> peer.endpoint.getPort() == local.port()).findFirst().orElseThrow();
+            assertEquals("DISABLED", LanClipboard.push(busy, reverse, "隐藏联系人推送"));
+            local.allowClipboardPush = true;
+            assertTrue(service.getSharedPreferences("settings", 0).edit()
+                    .putBoolean("allow_lan_clipboard_push", true).commit());
+            ClipboardManager clipboard = service.getSystemService(ClipboardManager.class);
+            clipboard.setPrimaryClip(android.content.ClipData.newPlainText("本机", "本机内容保留"));
+            java.util.concurrent.CompletableFuture<String> received = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+                try { return LanClipboard.push(busy, reverse, "旧全局开关也不能绕过隐藏状态"); }
+                catch (java.io.IOException error) { throw new java.io.UncheckedIOException(error); }
+            });
+            waitFor(received::isDone);
+            assertEquals("REJECTED", received.get());
+            assertEquals("本机内容保留", clipboard.getPrimaryClip().getItemAt(0).getText().toString());
+            sync.acceptText("旧开关不能继续发送", 106, true);
+            waitFor(() -> successes.get() == 3 && idle(sync));
+            assertEquals(2, attempts.get());
+            service.store.remove(deletedPeer.id(), false, false);
+            assertTrue("解除隐藏后显式保留的开关应可用", sync.enabled(deletedPeer));
         } finally {
             service.node = null;
             controller.destroy();

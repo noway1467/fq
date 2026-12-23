@@ -354,6 +354,7 @@ namespace FeiqLight
                         times.Remove(peer.Id);
                         recent.Remove(peer.Id);
                     }
+                    if (!clearOnly && network.ClipboardSyncEnabled(peer)) clipboardSync.SetEnabled(peer, false);
                     bool hidden = peer.Hidden;
                     peer.Hidden = !clearOnly;
                     unread.Remove(peer.Id);

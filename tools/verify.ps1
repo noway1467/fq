@@ -82,6 +82,11 @@ function Invoke-GuestBrowser([string]$server) {
 }
 
 function Invoke-SelectedRegressions($selection) {
+    if ($selection.WindowsClipboard) {
+        Invoke-Script 'clipboard-sync' 'tests/clipboard-sync.ps1' @(
+            '-TemporaryDirectory', "$work/clipboard", '-OutputDirectory', "$report/clipboard"
+        ) ($noCompiler ?? $noDesktop)
+    }
     if ($selection.WindowsGuest) {
         Invoke-Script 'guest-lifetime' 'tests/protocol-guest.ps1' @(
             '-TemporaryDirectory', "$work/p", '-OutputDirectory', "$report/protocol"

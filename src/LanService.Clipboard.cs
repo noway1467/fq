@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Linq;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Text;
@@ -14,11 +15,17 @@ namespace FeiqLight
 
         internal bool ClipboardSyncEnabled(Peer peer)
         {
-            return peer != null &&
+            return peer != null && !ClipboardPeerHidden(peer) &&
                 SecureIdentity.ValidFingerprint(peer.Fingerprint) &&
                 Array.IndexOf(
                     Settings.ClipboardSyncPeers ?? new string[0],
                     peer.DeviceId + "|" + peer.Fingerprint) >= 0;
+        }
+
+        private bool ClipboardPeerHidden(Peer peer)
+        {
+            lock (gate) return peer.Hidden || peers.Values.Any(known => known.Hidden
+                && known.DeviceId == peer.DeviceId && known.Fingerprint == peer.Fingerprint);
         }
 
         public string PushClipboard(
@@ -65,7 +72,7 @@ namespace FeiqLight
                 Fingerprint = identity.Fingerprint,
                 Nickname = identity.Body
             };
-            if (!Settings.AllowLanClipboardPush && !ClipboardSyncEnabled(peer)) return "DISABLED";
+            if (ClipboardPeerHidden(peer) || !Settings.AllowLanClipboardPush && !ClipboardSyncEnabled(peer)) return "DISABLED";
             string text;
             try
             {
@@ -77,6 +84,7 @@ namespace FeiqLight
             int epoch = TransportEpoch;
             Func<bool> authorized = () => !disposed &&
                 epoch == TransportEpoch &&
+                !ClipboardPeerHidden(peer) &&
                 (Settings.AllowLanClipboardPush || ClipboardSyncEnabled(peer)) &&
                 Security.IsTrusted(identity.DeviceId, identity.Fingerprint);
             Func<Peer, string, Func<bool>, string> receive = ReceiveClipboard;
@@ -142,10 +150,11 @@ namespace FeiqLight
                 Fingerprint = identity.Fingerprint,
                 Nickname = identity.Body
             };
-            if (!Settings.AllowLanClipboardPush && !ClipboardSyncEnabled(peer)) return "DISABLED";
+            if (ClipboardPeerHidden(peer) || !Settings.AllowLanClipboardPush && !ClipboardSyncEnabled(peer)) return "DISABLED";
             int epoch = TransportEpoch;
             Func<bool> authorized = () => !disposed &&
                 epoch == TransportEpoch &&
+                !ClipboardPeerHidden(peer) &&
                 (Settings.AllowLanClipboardPush || ClipboardSyncEnabled(peer)) &&
                 Security.IsTrusted(identity.DeviceId, identity.Fingerprint);
             Func<Peer, byte[], Func<bool>, string> receive = ReceiveClipboardImage;

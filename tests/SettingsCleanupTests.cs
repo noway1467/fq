@@ -20,6 +20,48 @@ namespace FeiqLight.Tests
         {
             if (!layoutOnly) {
             Run("清理保留脱机磁盘的登记、历史路径和删除恢复日志", OfflineReceivedDeletion);
+            Run("删除联系人关闭剪贴板同步，单独清空聊天保留开关", () =>
+            {
+                var store = new LocalStore(Path.Combine(root, "delete-contact-sync"));
+                string device = new string('a', 32), pin = new string('b', 64);
+                var settings = new AppSettings
+                {
+                    CloseToTray = false, Notifications = false, AutoReceiveFiles = false,
+                    ReceiveFolder = Path.Combine(store.Root, "received"), ClipboardSyncPeers = new[] { device + "|" + pin },
+                    Conversations = new[] { new SavedConversation
+                    {
+                        Endpoint = "127.0.0.1:" + FreePort(), Login = "clipboard-contact",
+                        DeviceId = device, Fingerprint = pin, Nickname = "剪贴板联系人"
+                    } }
+                };
+                using (var network = new LanService(settings, FreePort(), true, "delete-contact-sync"))
+                using (var main = new MainForm(network, store))
+                {
+                    main.Show();
+                    Peer peer = network.Peers.Single();
+                    foreach (bool clearOnly in new[] { true, false })
+                    {
+                        using (var timer = new Timer { Interval = 25 })
+                        {
+                            timer.Tick += delegate
+                            {
+                                var dialog = Application.OpenForms.OfType<ConversationDialog>().FirstOrDefault();
+                                if (dialog == null) return;
+                                timer.Stop();
+                                dialog.AcceptButton.PerformClick();
+                            };
+                            timer.Start();
+                            typeof(MainForm).GetMethod("DeleteConversation", BindingFlags.Instance | BindingFlags.NonPublic)
+                                .Invoke(main, new object[] { peer, clearOnly });
+                        }
+                        Check(peer.Hidden == !clearOnly && network.ClipboardSyncEnabled(peer) == clearOnly,
+                            "删除联系人与单独清空聊天的同步权限未区分");
+                    }
+                    Check(new LocalStore(store.Root).LoadSettings().ClipboardSyncPeers.Length == 0,
+                        "删除联系人后重启恢复了剪贴板授权");
+                    main.ExitApplication();
+                }
+            });
             Run("清理只处理确认前列出的文件，同一条消息后来收完的附件保留", () => {
                 var store = new LocalStore(Path.Combine(root, "cleanup-confirm-range"));
                 using (var network = new LanService(new AppSettings(), FreePort(), true, "cleanup-range"))

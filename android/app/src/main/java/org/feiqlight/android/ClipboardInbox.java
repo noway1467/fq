@@ -65,6 +65,7 @@ final class ClipboardInbox implements LanClipboard.Receiver {
     private String receive(
             LanNode.Peer peer, String text, byte[] image, Uri uri, BooleanSupplier authorized) {
         BooleanSupplier permitted = () -> authorized.getAsBoolean()
+                && !service.clipboardSync.hidden(peer)
                 && (service.getSharedPreferences("settings", 0)
                         .getBoolean("allow_lan_clipboard_push", false)
                     || service.clipboardSync.enabled(peer));

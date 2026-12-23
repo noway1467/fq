@@ -299,6 +299,16 @@ final class ReceivedFilesManager {
             done.accept(false);
             return;
         }
+        if (hide) {
+            try {
+                LanNode.Peer peer = service.store.findPeer(id);
+                if (peer != null && service.clipboardSync.enabled(peer)) service.clipboardSync.setEnabled(peer, false);
+            } catch (IOException error) {
+                service.fail(error);
+                done.accept(false);
+                return;
+            }
+        }
         service.queue(() -> {
             try {
                 LanNode active = service.node;

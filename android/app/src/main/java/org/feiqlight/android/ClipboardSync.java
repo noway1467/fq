@@ -6,6 +6,7 @@ import android.content.ClipboardManager;
 import android.content.ContentUris;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.database.Cursor;
 import android.net.Uri;
 import android.os.SystemClock;
 import android.widget.Toast;
@@ -88,7 +89,18 @@ final class ClipboardSync implements AutoCloseable {
         return peer != null
                 && peer.deviceId != null
                 && peer.fingerprint != null
-                && prefs().getStringSet("clipboard_sync_peers", Collections.emptySet()).contains(key(peer));
+                && prefs().getStringSet("clipboard_sync_peers", Collections.emptySet()).contains(key(peer))
+                && !hidden(peer);
+    }
+
+    boolean hidden(LanNode.Peer peer) {
+        if (peer.deviceId == null || peer.fingerprint == null) return false;
+        // 接收连接构造的是新 Peer，必须按证书查持久化联系人，不能依赖当前页的会话快照。
+        try (Cursor row = service.store.getReadableDatabase().rawQuery(
+                "SELECT 1 FROM peers WHERE device_id=? AND fingerprint=? AND hidden=1 LIMIT 1",
+                new String[] {peer.deviceId, peer.fingerprint})) {
+            return row.moveToFirst();
+        }
     }
 
     boolean anyEnabled() {

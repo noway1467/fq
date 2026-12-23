@@ -19,6 +19,10 @@ function Get-VerificationChangedFiles([string]$Project, [string]$BaseRef = 'HEAD
 function Get-VerificationPlan([string[]]$Files) {
     $android = 'org.feiqlight.android.'
     $rules = @(
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/Clipboard(Inbox|Sync)[.]java$'
+            AndroidTests = @("${android}ClipboardTextRetryTest", "${android}ClipboardImageTest", "${android}CollaborationTest") },
+        @{ Pattern = '^(src/(LanService[.]Clipboard|ClipboardSync)|tests/UiSmokeTests[.]ClipboardHistory)[.]cs$|^tests/clipboard-sync[.]ps1$'
+            WindowsClipboard = $true; WindowsTransfer = @('settings-cleanup'); Interop = $true },
         @{ Pattern = '^(src/StorageProbe|tests/SettingsCleanupTests)[.]cs$'
             WindowsTransfer = @('settings-cleanup', 'selection', 'local-files') },
         @{ Pattern = '^src/(LocalStore\.Rejections|MainForm\.Rejections|LanService\.Releases)\.cs$'
@@ -298,7 +302,7 @@ function Get-VerificationPlan([string[]]$Files) {
         AndroidTests = @(); Browser = @(); WindowsChat = @(); DeviceTests = @()
         Interop = $false; WindowsShare = $false; WindowsTools = @(); DesktopInput = $false
         GuestQueue = $false; GuestBrowser = $false; WindowsGuest = $false
-        WindowsFileSync = $false; WindowsMedia = $false
+        WindowsFileSync = $false; WindowsMedia = $false; WindowsClipboard = $false
         PlanCheck = $false; ProtocolVectors = $false; WindowsTransfer = @(); Unmapped = @(); Documentation = @(); Reasons = @()
     }
     $listKeys = @('WindowsReview', 'WindowsRecheck', 'WindowsSend', 'WindowsConnection', 'WindowsPerformance',
@@ -323,6 +327,7 @@ function Get-VerificationPlan([string[]]$Files) {
             if ($rule.WindowsShare) { $plan.WindowsShare = $true }
             if ($rule.WindowsFileSync) { $plan.WindowsFileSync = $true }
             if ($rule.WindowsMedia) { $plan.WindowsMedia = $true }
+            if ($rule.WindowsClipboard) { $plan.WindowsClipboard = $true }
             if ($rule.DesktopInput) { $plan.DesktopInput = $true }
             if ($rule.PlanCheck) { $plan.PlanCheck = $true }
             if ($rule.ProtocolVectors) { $plan.ProtocolVectors = $true }

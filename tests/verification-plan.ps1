@@ -141,4 +141,14 @@ Case '性能与日常体验新协作者和清理弹窗均登记双端定向入�
         'android/app/src/main/java/org/feiqlight/android/UpdateUi.java')
     Check (!$and.Unmapped.Count -and $and.AndroidTests.Count -ge 4) 'Android P/U 入口漏登记'
 }
+Case '剪贴板授权与存储清理映射覆盖已确认回归' {
+    $windows = Get-VerificationPlan @('src/LanService.Clipboard.cs', 'tests/UiSmokeTests.ClipboardHistory.cs',
+        'tests/clipboard-sync.ps1', 'src/StorageProbe.cs', 'tests/SettingsCleanupTests.cs')
+    $covered = !$windows.Unmapped.Count -and $windows.WindowsClipboard -and $windows.Interop
+    Check ($covered -and $windows.WindowsTransfer -contains 'settings-cleanup') 'Windows 剪贴板或存储入口漏选'
+    $android = Get-VerificationPlan @('android/app/src/main/java/org/feiqlight/android/ClipboardInbox.java',
+        'android/app/src/main/java/org/feiqlight/android/ClipboardSync.java')
+    $clipboardTest = 'org.feiqlight.android.ClipboardTextRetryTest'
+    Check (!$android.Unmapped.Count -and $android.AndroidTests -contains $clipboardTest) 'Android 隐藏联系人授权回归漏选'
+}
 Write-Output "RESULT passed=$passed failed=0"

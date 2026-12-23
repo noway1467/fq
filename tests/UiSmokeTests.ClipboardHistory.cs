@@ -87,6 +87,19 @@ namespace FeiqLight.Tests
                         sample();
                         wait();
                         Check(delivered == 2, "超时后再次复制相同文本未重新同步");
+                        reverse.Hidden = true;
+                        b.Settings.AllowLanClipboardPush = true;
+                        Check(a.PushClipboard(peer, "隐藏联系人推送") == "DISABLED", "旧全局授权绕过了隐藏联系人保护");
+                        byte[] image = Convert.FromBase64String(
+                            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aWQAAAABJRU5ErkJggg==");
+                        Check(a.PushClipboardImage(peer, image) == "DISABLED", "隐藏联系人仍可写入图片");
+                        reverse.Hidden = false;
+                        b.ReceiveClipboard = (sender, text, authorized) =>
+                        {
+                            reverse.Hidden = true;
+                            return authorized() ? "OK" : "REJECTED";
+                        };
+                        Check(a.PushClipboard(peer, "接收中删除联系人") == "REJECTED", "迟到回调未重新核对联系人");
                     }
                 }
             }
