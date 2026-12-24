@@ -171,7 +171,7 @@ namespace FeiqLight
             jump = new Tween(this, 180, 0);
             Font = Theme.Body;
             AccessibleRole = AccessibleRole.List;
-            AccessibleName = "聊天记录";
+            AccessibleName = I18n.T("聊天记录");
             appearStep = delegate { if (IsDisposed) return false; Invalidate(); return Motion.Now - appearStart < 280; };
             longPress.Tick += delegate {
                 ChatRecord record = pressedRecord; CancelLongPress();
@@ -187,40 +187,40 @@ namespace FeiqLight
                 ShowMessagePopup(record,dragStart);
             };
             ContextMenuStrip menu = Theme.Menu();
-            ToolStripItem copy = menu.Items.Add("复制消息", null, delegate { CopySelected(); });
+            ToolStripItem copy = menu.Items.Add(I18n.T("复制消息"), null, delegate { CopySelected(); });
             ((ToolStripMenuItem)copy).ShortcutKeyDisplayString = "Ctrl+C";
-            ToolStripItem copyAll = menu.Items.Add("复制整条消息", null, delegate { ChatRecord record = SelectedRecord; if (record != null) CopyText(MessageText.NormalizeLineBreaks(record.Text)); });
-            ToolStripItem full = menu.Items.Add("查看全文 / 选段复制", null, delegate { ShowFullText(); });
-            ToolStripItem forward = menu.Items.Add("转发…", null, delegate { if (SelectedRecord != null && ForwardRequested != null) ForwardRequested(SelectedRecord); });
-            ToolStripItem quote=menu.Items.Add("引用回复",null,delegate{if(SelectedRecord!=null&&QuoteRequested!=null)QuoteRequested(SelectedRecord);});
-            ToolStripMenuItem selectMode = new ToolStripMenuItem("选择多条消息");
+            ToolStripItem copyAll = menu.Items.Add(I18n.T("复制整条消息"), null, delegate { ChatRecord record = SelectedRecord; if (record != null) CopyText(MessageText.NormalizeLineBreaks(record.Text)); });
+            ToolStripItem full = menu.Items.Add(I18n.T("查看全文 / 选段复制"), null, delegate { ShowFullText(); });
+            ToolStripItem forward = menu.Items.Add(I18n.T("转发…"), null, delegate { if (SelectedRecord != null && ForwardRequested != null) ForwardRequested(SelectedRecord); });
+            ToolStripItem quote=menu.Items.Add(I18n.T("引用回复"),null,delegate{if(SelectedRecord!=null&&QuoteRequested!=null)QuoteRequested(SelectedRecord);});
+            ToolStripMenuItem selectMode = new ToolStripMenuItem(I18n.T("选择多条消息"));
             selectMode.Click += delegate { if (multiSelectMode) EndSelection(); else BeginSelection(); };
             menu.Items.Add(selectMode);
-            ToolStripMenuItem delete = new ToolStripMenuItem("删除这条消息");
+            ToolStripMenuItem delete = new ToolStripMenuItem(I18n.T("删除这条消息"));
             delete.Click += delegate { DeleteMarkedOrSelected(); };
             menu.Items.Add(delete);
-            ToolStripItem deleteFiles=menu.Items.Add("删除所选本机文件",null,delegate {DeleteSelectedFiles();});deleteFiles.ForeColor=Theme.Danger;
+            ToolStripItem deleteFiles=menu.Items.Add(I18n.T("删除所选本机文件"),null,delegate {DeleteSelectedFiles();});deleteFiles.ForeColor=Theme.Danger;
             ToolStripSeparator fileGroup = new ToolStripSeparator(), retryGroup = new ToolStripSeparator();
             menu.Items.Add(fileGroup);
-            ToolStripMenuItem open=new ToolStripMenuItem("打开文件"),openWith=new ToolStripMenuItem("打开方式…");
+            ToolStripMenuItem open=new ToolStripMenuItem(I18n.T("打开文件")),openWith=new ToolStripMenuItem(I18n.T("打开方式…"));
             menu.Items.Add(open);menu.Items.Add(openWith);
             open.Click+=delegate {if(open.Tag is string)OpenLocalFile(SelectedRecord,(string)open.Tag,false);};
             openWith.Click+=delegate {if(openWith.Tag is string)OpenLocalFile(SelectedRecord,(string)openWith.Tag,true);};
-            ToolStripMenuItem folder = new ToolStripMenuItem("打开文件所在目录");
+            ToolStripMenuItem folder = new ToolStripMenuItem(I18n.T("打开文件所在目录"));
             folder.Click += delegate { if (folder.Tag is string) OpenLocalFile(SelectedRecord, (string)folder.Tag, false, true); };
             menu.Items.Add(folder);
-            ToolStripMenuItem path = new ToolStripMenuItem("复制文件路径"); menu.Items.Add(path);
+            ToolStripMenuItem path = new ToolStripMenuItem(I18n.T("复制文件路径")); menu.Items.Add(path);
             path.Click += delegate { if (path.Tag is string[]) CopyText(String.Join(Environment.NewLine, (string[])path.Tag)); };
             menu.Items.Add(retryGroup);
-            ToolStripItem retry=menu.Items.Add("重新发送（可能重复）",null,delegate {if(SelectedRecord!=null&&RetryRequested!=null)RetryRequested(SelectedRecord);});
-            ToolStripItem cancelSend=menu.Items.Add("取消发送",null,delegate {if(SelectedRecord!=null&&CancelSendRequested!=null)CancelSendRequested(SelectedRecord);});
-            ToolStripMenuItem cancelFile=new ToolStripMenuItem("取消此文件");menu.Items.Add(cancelFile);
+            ToolStripItem retry=menu.Items.Add(I18n.T("重新发送（可能重复）"),null,delegate {if(SelectedRecord!=null&&RetryRequested!=null)RetryRequested(SelectedRecord);});
+            ToolStripItem cancelSend=menu.Items.Add(I18n.T("取消发送"),null,delegate {if(SelectedRecord!=null&&CancelSendRequested!=null)CancelSendRequested(SelectedRecord);});
+            ToolStripMenuItem cancelFile=new ToolStripMenuItem(I18n.T("取消此文件"));menu.Items.Add(cancelFile);
             cancelFile.Click+=delegate {var target=cancelFile.Tag as Tuple<ChatRecord,int>;if(target!=null&&CancelFileRequested!=null)CancelFileRequested(target.Item1,target.Item2);};
-            ToolStripMenuItem receiveAgain = new ToolStripMenuItem("重新接收"); menu.Items.Add(receiveAgain);
+            ToolStripMenuItem receiveAgain = new ToolStripMenuItem(I18n.T("重新接收")); menu.Items.Add(receiveAgain);
             receiveAgain.Click += delegate { var target = receiveAgain.Tag as Tuple<ChatRecord, int>; if (target != null && FileRequested != null) FileRequested(target.Item1, target.Item2); };
-            ToolStripItem rejectFiles = menu.Items.Add("拒绝这批文件", null, delegate { if (SelectedRecord != null && RejectFilesRequested != null) RejectFilesRequested(SelectedRecord); }); rejectFiles.ForeColor = Theme.Danger;
-            ToolStripMenuItem rejectFile=new ToolStripMenuItem("拒绝单个文件"){ForeColor=Theme.Danger};menu.Items.Add(rejectFile);
-            ToolStripMenuItem deleteFile=new ToolStripMenuItem("删除本机文件");menu.Items.Add(deleteFile);
+            ToolStripItem rejectFiles = menu.Items.Add(I18n.T("拒绝这批文件"), null, delegate { if (SelectedRecord != null && RejectFilesRequested != null) RejectFilesRequested(SelectedRecord); }); rejectFiles.ForeColor = Theme.Danger;
+            ToolStripMenuItem rejectFile=new ToolStripMenuItem(I18n.T("拒绝单个文件")){ForeColor=Theme.Danger};menu.Items.Add(rejectFile);
+            ToolStripMenuItem deleteFile=new ToolStripMenuItem(I18n.T("删除本机文件"));menu.Items.Add(deleteFile);
             deleteFile.Click+=delegate {var target=deleteFile.Tag as Tuple<ChatRecord,string>;if(target!=null&&DeleteFileRequested!=null)DeleteFileRequested(target.Item1,target.Item2);};
             popupCommands.Add("复制",copy);popupCommands.Add("转发",forward);popupCommands.Add("引用",quote);
             popupCommands.Add("删除",delete);popupCommands.Add("多选",selectMode);popupCommands.Add("文件操作",open);
@@ -229,25 +229,33 @@ namespace FeiqLight
                 ChatRecord record = SelectedRecord;
                 // 未选中气泡时不弹出全是禁用项的空菜单。
                 if (record == null) return;
+                copyAll.Text = I18n.T("复制整条消息"); full.Text = I18n.T("查看全文 / 选段复制");
+                forward.Text = I18n.T("转发…"); quote.Text = I18n.T("引用回复");
+                deleteFiles.Text = I18n.T("删除所选本机文件"); open.Text = I18n.T("打开文件");
+                openWith.Text = I18n.T("打开方式…"); folder.Text = I18n.T("打开文件所在目录");
+                path.Text = I18n.T("复制文件路径"); retry.Text = I18n.T("重新发送（可能重复）");
+                cancelFile.Text = I18n.T("取消此文件"); receiveAgain.Text = I18n.T("重新接收");
+                rejectFiles.Text = I18n.T("拒绝这批文件"); rejectFile.Text = I18n.T("拒绝单个文件");
+                deleteFile.Text = I18n.T("删除本机文件");
                 forward.Enabled = ForwardRequested != null;
                 quote.Visible=!multiSelectMode&&!record.Deleted&&QuoteRequested!=null;
                 full.Enabled = !String.IsNullOrEmpty(record.DisplayText());
-                selectMode.Text = multiSelectMode ? "退出多选" : "选择多条消息";
+                selectMode.Text = I18n.T(multiSelectMode ? "退出多选" : "选择多条消息");
                 selectMode.Visible = delete.Visible = DeleteRequested != null;
-                delete.Text = multiSelectMode ? "删除选中的 " + marked.Count + " 条消息" : "删除这条消息";
+                delete.Text = multiSelectMode ? I18n.Tf("删除选中的 {0} 条消息？", marked.Count).TrimEnd('？', '?') : I18n.T("删除这条消息");
                 delete.Enabled = !multiSelectMode || marked.Count > 0;
                 deleteFiles.Visible=multiSelectMode&&DeleteFilesRequested!=null;
                 deleteFiles.Enabled=marked.Count>0&&HasSelectedReceivedFiles;
                 retry.Visible=RetryRequested!=null&&record.CanRetryManually;
                 cancelSend.Visible=CancelSendRequested!=null&&CanCancelSend!=null&&!multiSelectMode&&record.Outgoing&&CanCancelSend(record);
                 FileTransferState[] cancelable=(record.Transfers??new FileTransferState[0]).Where(file=>CanCancelFile!=null&&CanCancelFile(record,file.Id)).ToArray();
-                cancelSend.Text=cancelable.Length>=2?"取消本条全部未完成文件":"取消发送";
+                cancelSend.Text=I18n.T(cancelable.Length>=2?"取消本条全部未完成文件":"取消发送");
                 cancelFile.Visible=!multiSelectMode&&CancelFileRequested!=null&&cancelable.Length>0;
                 foreach(ToolStripItem child in cancelFile.DropDownItems.Cast<ToolStripItem>().ToArray())child.Dispose();cancelFile.DropDownItems.Clear();
                 cancelFile.Tag=cancelable.Length==1?Tuple.Create(record,cancelable[0].Id):null;
                 if(cancelable.Length>1)foreach(FileTransferState file in cancelable){int id=file.Id;cancelFile.DropDownItems.Add(Protocol.Prefix(file.Name,48).Replace("&","&&"),null,delegate {CancelFileRequested(record,id);});}
                 bool hasTextSel = !multiSelectMode && HasTextSelection && textSelectionRecord == record;
-                copy.Text = hasTextSel ? "复制所选文字" : "复制消息";
+                copy.Text = I18n.T(hasTextSel ? "复制所选文字" : "复制消息");
                 copy.Enabled = hasTextSel || !String.IsNullOrEmpty(record.Text);
                 copyAll.Visible = hasTextSel && !String.IsNullOrEmpty(record.Text);
                 string[] paths = record.GetLocalFiles().Concat((record.Transfers ?? new FileTransferState[0]).Select(file => file.LocalPath).Where(local => !String.IsNullOrEmpty(local))).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
@@ -330,7 +338,7 @@ namespace FeiqLight
             foreach(string name in new[]{"复制","转发","引用","删除"}) {
                 ToolStripItem command=popupCommands[name];
                 if(!command.Available)continue;
-                actions.Add(new MessageActionPopup.ActionItem {Text=name=="删除"?(file==null?"删除消息":"删除记录"):name,Glyph=name=="复制"?"copy":name=="转发"?"forward":name=="引用"?"quote":"trash",
+                actions.Add(new MessageActionPopup.ActionItem {Text=I18n.T(name=="删除"?(file==null?"删除消息":"删除记录"):name),Glyph=name=="复制"?"copy":name=="转发"?"forward":name=="引用"?"quote":"trash",
                     Enabled=command.Enabled&&(name!="删除"||file==null||DeleteAttachmentRequested!=null),Danger=name=="删除",Invoke=delegate{
                         if(SelectedRecord!=record)return;
                         if(name=="删除"&&file!=null){if(DeleteAttachmentRequested!=null)DeleteAttachmentRequested(record,file.Id);}
@@ -341,7 +349,7 @@ namespace FeiqLight
             string filePath=file==null?null:file.LocalPath;
             bool localFile=!record.Outgoing&&(file!=null?HasAvailableLocalFile(record,file):localPaths.Length>0);
             if(localFile&&(DeleteFilesRequested!=null||DeleteFileRequested!=null&&(file!=null||localPaths.Length==1)))actions.Add(new MessageActionPopup.ActionItem {
-                Text="删除文件",Glyph="file-delete",Danger=true,Invoke=delegate{
+                Text=I18n.T("删除文件"),Glyph="file-delete",Danger=true,Invoke=delegate{
                     if(SelectedRecord!=record)return;
                     if(file!=null&&DeleteFileRequested!=null)DeleteFileRequested(record,filePath);
                     else if(DeleteFilesRequested!=null)DeleteFilesRequested(new[]{record});
@@ -349,16 +357,16 @@ namespace FeiqLight
                 }
             });
             ToolStripItem multiple=popupCommands["多选"];
-            if(multiple.Available)actions.Add(new MessageActionPopup.ActionItem {Text="多选",Glyph="multi-select",Invoke=delegate{if(SelectedRecord==record)multiple.PerformClick();}});
+            if(multiple.Available)actions.Add(new MessageActionPopup.ActionItem {Text=I18n.T("多选"),Glyph="multi-select",Invoke=delegate{if(SelectedRecord==record)multiple.PerformClick();}});
             if(file!=null) {
                 if(RejectFileRequested!=null&&CanRejectFile!=null&&CanRejectFile(record,file.Id))actions.Add(new MessageActionPopup.ActionItem {
-                    Text="拒绝此文件",Glyph="cancel",Danger=true,Invoke=delegate{if(SelectedRecord==record&&CanRejectFile(record,file.Id))RejectFileRequested(record,file.Id);}
+                    Text=I18n.T("拒绝此文件"),Glyph="cancel",Danger=true,Invoke=delegate{if(SelectedRecord==record&&CanRejectFile(record,file.Id))RejectFileRequested(record,file.Id);}
                 });
             } else if(!record.Outgoing&&RejectFilesRequested!=null&&CanRejectFiles!=null&&CanRejectFiles(record))actions.Add(new MessageActionPopup.ActionItem {
-                Text="拒绝这批",Glyph="cancel",Danger=true,Invoke=delegate{if(SelectedRecord==record&&CanRejectFiles(record))RejectFilesRequested(record);}
+                Text=I18n.T("拒绝这批"),Glyph="cancel",Danger=true,Invoke=delegate{if(SelectedRecord==record&&CanRejectFiles(record))RejectFilesRequested(record);}
             });
             if(record.HasAttachments||record.GetLocalFiles().Length>0)actions.Add(new MessageActionPopup.ActionItem {
-                Text="文件操作",Glyph="file",Invoke=delegate{if(SelectedRecord==record){prepareContextMenu();ContextMenuStrip.Show(this,pressedAt);}}
+                Text=I18n.T("文件操作"),Glyph="file",Invoke=delegate{if(SelectedRecord==record){prepareContextMenu();ContextMenuStrip.Show(this,pressedAt);}}
             });
             int index=records.IndexOf(record);
             Rectangle anchor=bounds[index];anchor.Offset(0,-ScrollOffset+Shift);

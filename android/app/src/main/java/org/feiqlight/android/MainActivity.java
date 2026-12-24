@@ -257,10 +257,10 @@ public final class MainActivity extends Activity implements ChatService.Observer
         boolean canceled = message.outgoing && message.state.contains("取消");
         if (!message.outgoing || (!includeDelivery && !canceled)) return prefix;
         String sep = prefix.isEmpty() ? "" : "  ";
-        if (!canceled) return prefix + sep + message.state;
+        if (!canceled) return prefix + sep + I18n.dynamic(message.state);
         SpannableStringBuilder value = new SpannableStringBuilder(prefix).append(sep);
         int start = value.length();
-        value.append("● ").append(message.state);
+        value.append("● ").append(I18n.dynamic(message.state));
         value.setSpan(new ForegroundColorSpan(DARK || onScrim ? 0xffff6e6e : 0xffd24e54),
                 start, value.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
         return value;
@@ -294,6 +294,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        I18n.load(this);
         historyStorageUi.restore(state);
         drafts = new DraftStore(this);
         receivedStorage = new ReceivedStorage(this);
@@ -569,19 +570,19 @@ public final class MainActivity extends Activity implements ChatService.Observer
                 SharedPreferences prefs = getSharedPreferences("settings", MODE_PRIVATE);
                 long online = service == null ? 0
                         : service.conversations().stream().filter(item -> !item.hidden && item.peer.online).count();
-                subtitle.setText(online + " 人在线");
+                subtitle.setText(I18n.tf("{0} 人在线", online));
                 if (ownAvatar != null) {
                     bindAvatar(ownAvatar, "device:" + prefs.getString("device_id", ""),
-                            "个人头像", false, prefs.getString("avatar", "default"));
-                    ownAvatar.setContentDescription("个人头像，打开菜单");
+                            I18n.t("个人头像"), false, prefs.getString("avatar", "default"));
+                    ownAvatar.setContentDescription(I18n.t("个人头像，打开菜单"));
                 }
                 if (adapter != null) adapter.refresh();
-                if (connect != null) connect.setText(service != null && service.connectionActive() ? "重试" : "连接");
+                if (connect != null) connect.setText(I18n.t(service != null && service.connectionActive() ? "重试" : "连接"));
                 if (connectionBar != null) {
                     connectionBar.setVisibility(service != null && service.online() ? View.GONE : View.VISIBLE);
                 }
                 if (empty != null) {
-                    empty.setText(search != null && !search.getText().toString().isEmpty() ? "没有结果" : "暂无会话");
+                    empty.setText(I18n.t(search != null && !search.getText().toString().isEmpty() ? "没有结果" : "暂无会话"));
                 }
             } else {
                 renderChatHeaderAndLoad();
@@ -660,7 +661,7 @@ public final class MainActivity extends Activity implements ChatService.Observer
     }
 
     @Override public void error(String text) {
-        if (!isFinishing()) Toast.makeText(this, text, Toast.LENGTH_LONG).show();
+        if (!isFinishing()) Toast.makeText(this, I18n.dynamic(text), Toast.LENGTH_LONG).show();
     }
 
     Handler mainHandler() { return new Handler(Looper.getMainLooper()); }

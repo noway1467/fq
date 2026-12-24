@@ -35,6 +35,7 @@ namespace FeiqLight
         private Button save;
         private Action refreshPattern;
         private Action refreshPresets;
+        private Action refreshLanguage;
         private Action applyDynamicRoles;
         private Action onThemeChanged;
         public AppSettings Value { get; private set; }
@@ -53,7 +54,7 @@ namespace FeiqLight
             Func<string> connectionDetails = null,
             Action<IWin32Window> cleanupHistory = null)
         {
-            Text = "设置";
+            Text = I18n.T("设置");
             ClientSize = new Size(740, 720);
             ResizeWindow = false;
             UseUnifiedChrome(Theme.Canvas);
@@ -65,7 +66,7 @@ namespace FeiqLight
                 Height = 72,
                 Padding = new Padding(24, 12, 24, 16),
                 BackColor = Theme.Canvas,
-                AccessibleName = "设置操作栏"
+                AccessibleName = I18n.T("设置操作栏")
             };
             var nav = new Panel { Dock = DockStyle.Left, Width = 192, BackColor = Theme.Canvas };
             Surface.SizeChanged += delegate
@@ -81,8 +82,8 @@ namespace FeiqLight
                     e.Graphics.DrawLine(pen, nav.Width - 1, 0, nav.Width - 1, nav.Height);
                 }
             };
-            pageTitle = Theme.Label("通用", titleFont, Theme.Ink);
-            pageSubtitle = Theme.Label(tabSubtitles[0], Theme.Small, Theme.Muted);
+            pageTitle = Theme.Label(I18n.T("通用"), titleFont, Theme.Ink);
+            pageSubtitle = Theme.Label(I18n.T(tabSubtitles[0]), Theme.Small, Theme.Muted);
             var header = new Panel
             {
                 Dock = DockStyle.Top,
@@ -116,7 +117,7 @@ namespace FeiqLight
                 Margin = Padding.Empty,
                 SizeMode = PictureBoxSizeMode.Zoom,
                 Image = Theme.ContactAvatar(64, avatarIdentity, false, avatarValue),
-                AccessibleName = "个人头像",
+                AccessibleName = I18n.T("个人头像"),
                 BackColor = Theme.Surface
             };
             avatarPreview.Disposed += delegate
@@ -129,14 +130,14 @@ namespace FeiqLight
                 Height = 76,
                 ColumnCount = 2,
                 RowCount = 1,
-                AccessibleName = "个人头像设置",
+                AccessibleName = I18n.T("个人头像设置"),
                 BackColor = Theme.Surface
             };
             avatarRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             avatarRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76));
             avatarRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             avatarRow.Controls.Add(avatarPreview, 0, 0);
-            Button avatarButton = Theme.Button("更换头像…", delegate
+            Button avatarButton = Theme.Button(I18n.T("更换头像…"), delegate
             {
                 using (var picker = new AvatarPickerDialog(avatarValue, avatarIdentity))
                 {
@@ -156,18 +157,27 @@ namespace FeiqLight
             avatarRow.Controls.Add(avatarButton, 1, 0);
             body.Controls.Add(avatarRow);
 
-            TextBox name = Input("昵称", current.Nickname, 8, 32);
-            TextBox group = Input("部门", current.Group, 80, 32);
-            TextBox connectionPort = Input("端口", current.Port.ToString(CultureInfo.InvariantCulture), 152, 5);
+            TextBox name = Input(I18n.T("昵称"), current.Nickname, 8, 32);
+            TextBox group = Input(I18n.T("部门"), current.Group, 80, 32);
+            string selectedLanguage = AppSettings.NormalizeLanguage(current.Language);
+            TableLayoutPanel languageRow = BuildLanguageSelector(
+                selectedLanguage,
+                value => selectedLanguage = value,
+                out refreshLanguage);
+            languageRow.Top = 140;
+            body.Controls.Add(languageRow);
+            Label portLabel;
+            TextBox connectionPort = Input(
+                I18n.T("端口"), current.Port.ToString(CultureInfo.InvariantCulture), 152, 5, out portLabel);
             Label portHint = Theme.Label(
-                "当前监听 " + port + "，修改后重启飞Q生效，范围 1024–65535。", Theme.Small, Theme.Muted);
+                I18n.Tf("当前监听 {0}，修改后重启飞Q生效，范围 1024–65535。", port), Theme.Small, Theme.Muted);
             portHint.Top = 220;
             portHint.Height = 50;
             body.Controls.Add(portHint);
 
             var close = new ToggleSwitch
             {
-                Text = "关闭时收起到托盘",
+                Text = I18n.T("关闭时收起到托盘"),
                 Checked = current.CloseToTray,
                 BackColor = Theme.Surface
             };
@@ -175,7 +185,7 @@ namespace FeiqLight
             body.Controls.Add(close);
             var notifications = new ToggleSwitch
             {
-                Text = "新消息气泡通知",
+                Text = I18n.T("新消息气泡通知"),
                 Checked = current.Notifications,
                 BackColor = Theme.Surface
             };
@@ -183,8 +193,8 @@ namespace FeiqLight
             body.Controls.Add(notifications);
             var startup = new ToggleSwitch
             {
-                Text = "开机自启动",
-                AccessibleName = "开机自启动",
+                Text = I18n.T("开机自启动"),
+                AccessibleName = I18n.T("开机自启动"),
                 Checked = startupAvailable ? startupEnabled : current.StartWithWindows,
                 Enabled = startupAvailable,
                 BackColor = Theme.Surface
@@ -195,7 +205,7 @@ namespace FeiqLight
             mainHotkey = MainForm.ValidMainWindowHotkey((Keys)current.MainWindowHotkey)
                 ? (Keys)current.MainWindowHotkey
                 : Keys.None;
-            mainHotkeyInput = Input("打开主窗口快捷键", "", 276, 64);
+            mainHotkeyInput = Input(I18n.T("打开主窗口快捷键"), "", 276, 64);
             mainHotkeyInput.ReadOnly = true;
             mainHotkeyInput.ShortcutsEnabled = false;
             mainHotkeyInput.KeyDown += delegate(object sender, KeyEventArgs e)
@@ -218,13 +228,13 @@ namespace FeiqLight
             hotkeyRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 72));
             hotkeyFrame.Dock = DockStyle.Fill;
             hotkeyFrame.Margin = new Padding(0, 0, 6, 0);
-            Button clearHotkey = Theme.Button("清除", delegate
+            Button clearHotkey = Theme.Button(I18n.T("清除"), delegate
             {
                 mainHotkey = Keys.None;
                 DisplayMainHotkey();
             }, false);
             // 输入框四周留有聚焦光晕，按钮上下各让出同样宽度，与输入框外框等高对齐。
-            clearHotkey.AccessibleName = "清除主窗口快捷键";
+            clearHotkey.AccessibleName = I18n.T("清除主窗口快捷键");
             clearHotkey.Dock = DockStyle.Fill;
             clearHotkey.Margin = new Padding(0, 3, 0, 3);
             StyleAction(clearHotkey);
@@ -235,8 +245,8 @@ namespace FeiqLight
 
             var auto = new ToggleSwitch
             {
-                Text = "自动接收文件",
-                AccessibleName = "自动接收文件",
+                Text = I18n.T("自动接收文件"),
+                AccessibleName = I18n.T("自动接收文件"),
                 Checked = current.AutoReceiveFiles,
                 BackColor = Theme.Surface
             };
@@ -244,9 +254,9 @@ namespace FeiqLight
             body.Controls.Add(auto);
             var autoRetry = new ToggleSwitch
             {
-                Text = "断网/重启自动重试收发",
-                Description = "向已配对设备发送的文字可等待上线，文件继续重试",
-                AccessibleName = "自动重试收发",
+                Text = I18n.T("断网/重启自动重试收发"),
+                Description = I18n.T("向已配对设备发送的文字可等待上线，文件继续重试"),
+                AccessibleName = I18n.T("自动重试收发"),
                 Checked = current.AutoRetryTransfers,
                 BackColor = Theme.Surface,
                 Top = 358
@@ -254,28 +264,28 @@ namespace FeiqLight
             body.Controls.Add(autoRetry);
             var autoDrop = new ToggleSwitch
             {
-                Text = "拖入文件自动发送",
-                AccessibleName = "拖入文件自动发送",
-                Description = "仅发本次拖入文件，不夹带草稿或已排队附件",
+                Text = I18n.T("拖入文件自动发送"),
+                AccessibleName = I18n.T("拖入文件自动发送"),
+                Description = I18n.T("仅发本次拖入文件，不夹带草稿或已排队附件"),
                 Checked = current.AutoSendDroppedFiles,
                 BackColor = Theme.Surface
             };
             autoDrop.SetBounds(26, 520, 458, 52);
             body.Controls.Add(autoDrop);
-            TextBox batchLimit = Input("单批文件上限（100–50000）", current.BatchFileLimit.ToString(), 521, 5);
-            TextBox pendingLimit = Input("待处理文件上限（100–50000）", current.PendingFileLimit.ToString(), 580, 5);
-            TextBox concurrentLimit = Input("同时接收文件数（1–6）", current.ConcurrentReceiveLimit.ToString(), 620, 1);
+            TextBox batchLimit = Input(I18n.T("单批文件上限（100–50000）"), current.BatchFileLimit.ToString(), 521, 5);
+            TextBox pendingLimit = Input(I18n.T("待处理文件上限（100–50000）"), current.PendingFileLimit.ToString(), 580, 5);
+            TextBox concurrentLimit = Input(I18n.T("同时接收文件数（1–6）"), current.ConcurrentReceiveLimit.ToString(), 620, 1);
             int speedUnit = current.DownloadLimitKiB > 0 && current.DownloadLimitKiB % 1024 == 0 ? 1024 : 1;
-            TextBox downloadLimit = Input("下载总限速（0 不限速）",
+            TextBox downloadLimit = Input(I18n.T("下载总限速（0 不限速）"),
                 (current.DownloadLimitKiB / speedUnit).ToString(CultureInfo.InvariantCulture), 660, 8);
             AddSpeedUnit(downloadLimit, speedUnit, unit => speedUnit = unit);
-            TextBox folder = Input("文件保存文件夹", current.ReceiveFolder ?? AppSettings.DefaultReceiveFolder, 404, 240);
+            TextBox folder = Input(I18n.T("文件保存文件夹"), current.ReceiveFolder ?? AppSettings.DefaultReceiveFolder, 404, 240);
             folder.Parent.Width = 350;
-            Button browse = Theme.Button("选择文件夹", delegate
+            Button browse = Theme.Button(I18n.T("选择文件夹"), delegate
             {
                 using (var dialog = new FolderBrowserDialog
                 {
-                    Description = "选择飞Q接收文件的保存文件夹",
+                    Description = I18n.T("选择飞Q接收文件的保存文件夹"),
                     SelectedPath = folder.Text,
                     ShowNewFolderButton = true
                 })
@@ -287,13 +297,13 @@ namespace FeiqLight
             StyleAction(browse);
             body.Controls.Add(browse);
             Button reset = Theme.Button(
-                "恢复默认目录", delegate { folder.Text = AppSettings.DefaultReceiveFolder; }, false);
+                I18n.T("恢复默认目录"), delegate { folder.Text = AppSettings.DefaultReceiveFolder; }, false);
             reset.SetBounds(26, 486, 146, 36);
             StyleAction(reset);
             body.Controls.Add(reset);
 
-            Button clearReceived = Theme.Button("清理已接收文件", null, false);
-            clearReceived.AccessibleName = "清理已接收文件";
+            Button clearReceived = Theme.Button(I18n.T("清理已接收文件"), null, false);
+            clearReceived.AccessibleName = I18n.T("清理已接收文件");
             clearReceived.Enabled = cleanReceived != null;
             clearReceived.Click += async delegate
             {
@@ -302,7 +312,7 @@ namespace FeiqLight
                 finally { if (!IsDisposed) clearReceived.Enabled = true; }
             };
             Label cleanHint = Theme.Label(
-                "仅清理飞Q登记的接收文件，包含以前保存目录中的文件。", Theme.Small, Theme.Muted);
+                I18n.T("仅清理飞Q登记的接收文件，包含以前保存目录中的文件。"), Theme.Small, Theme.Muted);
             cleanHint.Top = 741;
             cleanHint.Height = 54;
             cleanHint.AutoSize = false;
@@ -316,11 +326,11 @@ namespace FeiqLight
             };
             body.Controls.Add(cleanHint);
 
-            Button cleanupButton = Theme.Button("按条件清理聊天记录", delegate { cleanupHistory(this); }, false);
+            Button cleanupButton = Theme.Button(I18n.T("按条件清理聊天记录"), delegate { cleanupHistory(this); }, false);
             cleanupButton.Enabled = cleanupHistory != null;
-            Button compactButton = Theme.Button("整理聊天记录索引", null, false);
+            Button compactButton = Theme.Button(I18n.T("整理聊天记录索引"), null, false);
             compactButton.Enabled = compactHistory != null;
-            Button historyButton = Theme.Button("聊天记录保存、导入与导出", delegate
+            Button historyButton = Theme.Button(I18n.T("聊天记录保存、导入与导出"), delegate
             {
                 if (manageHistory != null) manageHistory(this);
             }, false);
@@ -337,17 +347,18 @@ namespace FeiqLight
                     HistoryCompactionResult result = await compactHistory();
                     if (!IsDisposed)
                     {
-                        string text = "已整理 " + result.Conversations + " 个会话，释放 " +
-                            Theme.SizeText(result.BytesReleased) + "。消息顺序与删除标记已保留。" +
-                            (result.Backup == null ? "" : "\n原始坏行已保留在资料目录的恢复备份中。");
-                        using (var notice = new NoticeDialog("聊天记录整理完成", text)) notice.ShowDialog(this);
+                        string text = I18n.Tf(
+                            "已整理 {0} 个会话，释放 {1}。消息顺序与删除标记已保留。",
+                            result.Conversations, Theme.SizeText(result.BytesReleased)) +
+                            (result.Backup == null ? "" : "\n" + I18n.T("原始坏行已保留在资料目录的恢复备份中。"));
+                        using (var notice = new NoticeDialog(I18n.T("聊天记录整理完成"), text)) notice.ShowDialog(this);
                     }
                 }
                 catch (Exception failure)
                 {
                     if (!IsDisposed)
                     {
-                        using (var notice = new NoticeDialog("整理未完成", failure.Message))
+                        using (var notice = new NoticeDialog(I18n.T("整理未完成"), I18n.Dynamic(failure.Message)))
                         {
                             notice.ShowDialog(this);
                         }
@@ -360,10 +371,10 @@ namespace FeiqLight
             };
 
             string detailsText = connectionDetails != null
-                ? connectionDetails() + "\n资料目录：" + dataPath
-                : "端口 " + port + " · 资料目录 " + dataPath;
+                ? connectionDetails() + "\n" + I18n.Tf("资料目录：{0}", dataPath)
+                : I18n.Tf("端口 {0} · 资料目录 {1}", port, dataPath);
             Label info = Theme.Label(detailsText, Theme.Small, Theme.Muted);
-            info.AccessibleName = "连接详情";
+            info.AccessibleName = I18n.T("连接详情");
             Size infoSize = TextRenderer.MeasureText(
                 detailsText, Theme.Small, new Size(458, 0), TextFormatFlags.WordBreak);
             info.SetBounds(26, 532, 458, Math.Max(40, infoSize.Height + 10));
@@ -372,8 +383,8 @@ namespace FeiqLight
 
             var dark = new ToggleSwitch
             {
-                Text = "夜间模式",
-                AccessibleName = "夜间模式",
+                Text = I18n.T("夜间模式"),
+                AccessibleName = I18n.T("夜间模式"),
                 Checked = current.DarkMode,
                 BackColor = Theme.Surface
             };
@@ -381,8 +392,8 @@ namespace FeiqLight
             body.Controls.Add(dark);
             var follow = new ToggleSwitch
             {
-                Text = "跟随系统主题",
-                AccessibleName = "跟随系统切换",
+                Text = I18n.T("跟随系统主题"),
+                AccessibleName = I18n.T("跟随系统切换"),
                 Checked = current.FollowSystemTheme,
                 BackColor = Theme.Surface,
                 Top = 290
@@ -403,38 +414,40 @@ namespace FeiqLight
 
             var diagnostics = new ToggleSwitch
             {
-                Text = "记录故障诊断",
-                AccessibleName = "记录故障诊断",
-                Description = "仅记时间与事件码（限 128 KiB），不含聊天与路径",
+                Text = I18n.T("记录故障诊断"),
+                AccessibleName = I18n.T("记录故障诊断"),
+                Description = I18n.T("仅记时间与事件码（限 128 KiB），不含聊天与路径"),
                 Checked = current.DiagnosticsEnabled,
                 BackColor = Theme.Surface
             };
             diagnostics.SetBounds(26, 700, 458, 52);
             body.Controls.Add(diagnostics);
             var journal = new Diagnostics(dataPath, () => current.DiagnosticsEnabled);
-            Button viewLog = Theme.Button("查看诊断记录", delegate
+            Button viewLog = Theme.Button(I18n.T("查看诊断记录"), delegate
             {
                 try
                 {
-                    using (var dialog = new NoticeDialog("诊断记录（可选择复制）", journal.Read()))
+                    using (var dialog = new NoticeDialog(I18n.T("诊断记录（可选择复制）"), journal.Read()))
                     {
                         dialog.ShowDialog(this);
                     }
                 }
                 catch (Exception e)
                 {
-                    using (var dialog = new NoticeDialog("读取失败", e.Message)) dialog.ShowDialog(this);
+                    using (var dialog = new NoticeDialog(I18n.T("读取失败"), I18n.Dynamic(e.Message)))
+                        dialog.ShowDialog(this);
                 }
             }, false);
             viewLog.SetBounds(26, 798, 168, 36);
             StyleAction(viewLog);
             body.Controls.Add(viewLog);
-            Button clearLog = Theme.Button("清除诊断记录", delegate
+            Button clearLog = Theme.Button(I18n.T("清除诊断记录"), delegate
             {
                 try { journal.Clear(); }
                 catch (Exception e)
                 {
-                    using (var dialog = new NoticeDialog("清除失败", e.Message)) dialog.ShowDialog(this);
+                    using (var dialog = new NoticeDialog(I18n.T("清除失败"), I18n.Dynamic(e.Message)))
+                        dialog.ShowDialog(this);
                 }
             }, false);
             clearLog.SetBounds(204, 798, 168, 36);
@@ -451,7 +464,8 @@ namespace FeiqLight
             error.Padding = new Padding(10, 2, 10, 2);
             error.AutoEllipsis = true;
             error.Visible = false;
-            error.AccessibleName = "设置错误";
+            error.AccessibleName = I18n.T("设置错误");
+            bool portError = false;
             footer.Controls.Add(error);
             footer.Paint += delegate(object sender, PaintEventArgs e)
             {
@@ -478,7 +492,7 @@ namespace FeiqLight
             };
             connectionPort.TextChanged += delegate
             {
-                if (error.Text.StartsWith("端口", StringComparison.Ordinal)) error.Text = "";
+                if (portError) { portError = false; error.Text = ""; }
             };
 
             var actionRow = new FlowLayoutPanel
@@ -505,15 +519,16 @@ namespace FeiqLight
                 footer.Invalidate();
             };
 
-            Button cancel = Theme.Button("取消", delegate { DialogResult = DialogResult.Cancel; }, false);
+            Button cancel = Theme.Button(I18n.T("取消"), delegate { DialogResult = DialogResult.Cancel; }, false);
             cancel.Size = new Size(90, 38);
             StyleAction(cancel);
             CancelButton = cancel;
-            save = Theme.Button("保存", delegate
+            save = Theme.Button(I18n.T("保存"), delegate
             {
+                portError = false;
                 if (String.IsNullOrWhiteSpace(name.Text))
                 {
-                    error.Text = "昵称不能为空";
+                    error.Text = I18n.T("昵称不能为空");
                     SelectTab(0);
                     name.Focus();
                     return;
@@ -523,7 +538,8 @@ namespace FeiqLight
                     connectionPort.Text.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out selectedPort) ||
                     selectedPort < 1024 || selectedPort > 65535)
                 {
-                    error.Text = "端口须为 1024–65535 的整数";
+                    portError = true;
+                    error.Text = I18n.T("端口须为 1024–65535 的整数");
                     SelectTab(0);
                     connectionPort.Focus();
                     return;
@@ -533,7 +549,7 @@ namespace FeiqLight
                 if (!Int32.TryParse(batchLimit.Text.Trim(), out selectedBatch) ||
                     selectedBatch < AppSettings.MinFileLimit || selectedBatch > AppSettings.MaxFileLimit)
                 {
-                    error.Text = "单批文件上限须为 100–50000 的整数";
+                    error.Text = I18n.T("单批文件上限须为 100–50000 的整数");
                     SelectTab(2);
                     batchLimit.Focus();
                     return;
@@ -541,7 +557,7 @@ namespace FeiqLight
                 if (!Int32.TryParse(pendingLimit.Text.Trim(), out selectedPending) ||
                     selectedPending < AppSettings.MinFileLimit || selectedPending > AppSettings.MaxFileLimit)
                 {
-                    error.Text = "待处理文件上限须为 100–50000 的整数";
+                    error.Text = I18n.T("待处理文件上限须为 100–50000 的整数");
                     SelectTab(2);
                     pendingLimit.Focus();
                     return;
@@ -554,7 +570,7 @@ namespace FeiqLight
                     out selectedConcurrent) ||
                     selectedConcurrent < 1 || selectedConcurrent > 6)
                 {
-                    error.Text = "同时接收文件数须为 1–6 的整数";
+                    error.Text = I18n.T("同时接收文件数须为 1–6 的整数");
                     SelectTab(2);
                     concurrentLimit.Focus();
                     return;
@@ -563,14 +579,14 @@ namespace FeiqLight
                 if (!Int32.TryParse(downloadLimit.Text.Trim(), NumberStyles.None,
                     CultureInfo.InvariantCulture, out selectedSpeed) || selectedSpeed > AppSettings.MaxDownloadKiB / speedUnit)
                 {
-                    error.Text = speedUnit == 1 ? "请输入 0–1048576 的整数（KB/s）" : "请输入 0–1024 的整数（MB/s）";
+                    error.Text = I18n.T(speedUnit == 1 ? "请输入 0–1048576 的整数（KB/s）" : "请输入 0–1024 的整数（MB/s）");
                     SelectTab(2);
                     downloadLimit.Focus();
                     return;
                 }
                 if (!MainForm.ValidMainWindowHotkey(mainHotkey))
                 {
-                    error.Text = "快捷键须包含 Ctrl 或 Alt；不可使用 F12 或 Ctrl+Alt+Delete";
+                    error.Text = I18n.T("快捷键须包含 Ctrl 或 Alt；不可使用 F12 或 Ctrl+Alt+Delete");
                     SelectTab(0);
                     mainHotkeyInput.Focus();
                     return;
@@ -601,6 +617,7 @@ namespace FeiqLight
                         DarkMode = dark.Checked,
                         FollowSystemTheme = follow.Checked,
                         Accent = AccentKeys[accentIndex],
+                        Language = selectedLanguage,
                         BatchFileLimit = selectedBatch,
                         PendingFileLimit = selectedPending,
                         ConcurrentReceiveLimit = selectedConcurrent,
@@ -611,7 +628,7 @@ namespace FeiqLight
                     string hotkeyError = applyHotkey == null ? null : applyHotkey(mainHotkey);
                     if (hotkeyError != null)
                     {
-                        error.Text = hotkeyError;
+                        error.Text = I18n.Dynamic(hotkeyError);
                         SelectTab(0);
                         mainHotkeyInput.Focus();
                         return;
@@ -621,7 +638,7 @@ namespace FeiqLight
                 }
                 catch (Exception e)
                 {
-                    error.Text = "保存目录不可用：" + e.Message;
+                    error.Text = I18n.Dynamic("保存目录不可用：" + e.Message);
                     SelectTab(2);
                     folder.Focus();
                 }
@@ -651,7 +668,7 @@ namespace FeiqLight
                     AutoSizeMode = AutoSizeMode.GrowAndShrink,
                     Padding = new Padding(22, 4, 22, 26),
                     Visible = false,
-                    AccessibleName = "设置内容：" + tabNames[i],
+                    AccessibleName = I18n.Tf("设置内容：{0}", I18n.T(tabNames[i])),
                     BackColor = Theme.Canvas
                 };
                 body.Controls.Add(pages[i]);
@@ -716,16 +733,17 @@ namespace FeiqLight
                 }
                 else
                 {
-                    string section = field == fields[0] ? "个人资料"
-                        : field is Label && field.Text == "端口" ? "连接"
-                        : field == close ? "消息与窗口"
-                        : field == auto ? "文件接收"
-                        : field == storage ? "存储管理"
-                        : field == autoDrop ? "文件发送"
-                        : field == dark ? "主题与配色"
-                        : field == appearance ? "预览与背景"
-                        : field == diagnostics ? "故障诊断"
-                        : field == info ? "本机信息"
+                    string section = field == fields[0] ? I18n.T("个人资料")
+                        : field == languageRow ? I18n.T("语言")
+                        : field == portLabel ? I18n.T("连接")
+                        : field == close ? I18n.T("消息与窗口")
+                        : field == auto ? I18n.T("文件接收")
+                        : field == storage ? I18n.T("存储管理")
+                        : field == autoDrop ? I18n.T("文件发送")
+                        : field == dark ? I18n.T("主题与配色")
+                        : field == appearance ? I18n.T("预览与背景")
+                        : field == diagnostics ? I18n.T("故障诊断")
+                        : field == info ? I18n.T("本机信息")
                         : null;
                     if (section != null)
                     {

@@ -16,11 +16,11 @@ namespace FeiqLight
         private string pressedKey;
         private bool selectionClick;
         private readonly Label selectedCount = Theme.Label("", Theme.Section, Theme.Ink);
-        private readonly Button pauseSelected = Theme.IconButton("pause", "暂停接收", null, false);
-        private readonly Button resumeSelected = Theme.IconButton("play", "继续接收", null, false);
-        private readonly Button deleteSelected = Theme.IconButton("trash", "删除文件", null, false);
+        private readonly Button pauseSelected = Theme.IconButton("pause", I18n.T("暂停接收"), null, false);
+        private readonly Button resumeSelected = Theme.IconButton("play", I18n.T("继续接收"), null, false);
+        private readonly Button deleteSelected = Theme.IconButton("trash", I18n.T("删除文件"), null, false);
         private bool deleteRecordsOnly;
-        private readonly Button exitSelection = Theme.IconButton("close", "退出多选", null, false);
+        private readonly Button exitSelection = Theme.IconButton("close", I18n.T("退出多选"), null, false);
 
         private Control CreateFooter(Control regular)
         {
@@ -202,12 +202,12 @@ namespace FeiqLight
             var missing = selection.Where(CanDeleteRecord).ToArray();
             var reviewed = missing.ToDictionary(item => item.Key, item => item.File.LocalPath);
             if (reviewed.Count == 0) return;
-            string title = "删除 " + reviewed.Count + " 条附件记录？";
+            string title = I18n.Tf("删除 {0} 条附件记录？", reviewed.Count);
             string scope = single == null ? "" : single.File.Name + "\n";
             if (selection.Length > reviewed.Count)
-                scope = "已选 " + selection.Length + " 项，跳过 " + (selection.Length - reviewed.Count) + " 项。\n";
+                scope = I18n.Tf("已选 {0} 项，跳过 {1} 项。", selection.Length, selection.Length - reviewed.Count) + "\n";
             bool guestOnly = missing.All(item => item.Record.PeerId == "browser-guests");
-            string detail = scope + (guestOnly ? "仅删除本机记录，无法撤销。" : "同时从本机聊天中移除，无法撤销。");
+            string detail = scope + I18n.T(guestOnly ? "仅删除本机记录，无法撤销。" : "同时从本机聊天中移除，无法撤销。");
             using (var confirm = new ConfirmDialog(title, detail, "删除记录", true))
                 if (confirm.ShowOnOwnerScreen(this) != DialogResult.OK) return;
             if (IsDisposed || generation != batchGeneration) return;
@@ -256,13 +256,13 @@ namespace FeiqLight
             selectedCount.Parent.Visible = selecting;
             if (!selecting) return false;
             Item[] items = SelectedTasks();
-            selectedCount.Text = "已选 " + items.Length + " 项";
+            selectedCount.Text = I18n.Tf("已选 {0} 项", items.Length);
             pauseSelected.Enabled = items.Any(item => CanChangeReceive(item, true));
             resumeSelected.Enabled = items.Any(item => CanChangeReceive(item, false));
             bool hasFiles = items.Any(CanDeleteTask);
             deleteRecordsOnly = !hasFiles && items.Any(CanDeleteRecord);
             deleteSelected.Enabled = hasFiles || deleteRecordsOnly;
-            string label = deleteRecordsOnly ? "删除记录" : "删除文件";
+            string label = I18n.T(deleteRecordsOnly ? "删除记录" : "删除文件");
             if (deleteSelected.AccessibleName != label)
             {
                 deleteSelected.AccessibleName = label;
@@ -287,10 +287,10 @@ namespace FeiqLight
             int generation = batchGeneration;
             var reviewed = targets.ToDictionary(item => item.Key,
                 item => new MainForm.SelectedTransfer(item.Record, item.File));
-            string message = "已选 " + marked.Count + " 项，将删除其中 " + reviewed.Count + " 个已保存的接收文件。"
-                + "\n聊天记录保留，此操作无法撤销。";
+            string message = I18n.Tf("已选 {0} 项，将删除其中 {1} 个已保存的接收文件。", marked.Count, reviewed.Count)
+                + "\n" + I18n.T("聊天记录保留，此操作无法撤销。");
             if (targets.Any(item => item.Record.PeerId == "browser-guests"))
-                message += "\n浏览器访客的文件删除后无法重新接收。";
+                message += "\n" + I18n.T("浏览器访客的文件删除后无法重新接收。");
             using (var confirm = new ConfirmDialog("删除所选文件？", message, "删除文件", true))
                 if (confirm.ShowOnOwnerScreen(this) != DialogResult.OK) return;
             if (IsDisposed || generation != batchGeneration) return;

@@ -92,21 +92,27 @@ final class SettingsUi {
 
         LinearLayout avatarRow = a.row();
         TextView portrait = a.text("", 18, a.INK);
-        portrait.setContentDescription("个人头像");
-        a.bindAvatar(portrait, self, "个人头像", false, avatarValue[0]);
+        portrait.setContentDescription(I18n.t("个人头像"));
+        a.bindAvatar(portrait, self, I18n.t("个人头像"), false, avatarValue[0]);
         avatarRow.addView(portrait, new LinearLayout.LayoutParams(a.dp(64), a.dp(64)));
-        Button changeAvatar = a.viewsUi.styleCardAction(a.button("更换头像", false), null);
+        Button changeAvatar = a.viewsUi.styleCardAction(a.button(I18n.t("更换头像"), false), null);
         LinearLayout.LayoutParams avatarButton = a.weight();
         avatarButton.leftMargin = a.dp(12);
         avatarRow.addView(changeAvatar, avatarButton);
         box.addView(avatarRow, settingSpacing(0, 10));
         changeAvatar.setOnClickListener(v -> a.appearanceUi.showAvatarPicker(avatarValue[0], value -> {
             avatarValue[0] = value;
-            a.bindAvatar(portrait, self, "个人头像", false, value);
+            a.bindAvatar(portrait, self, I18n.t("个人头像"), false, value);
         }));
 
         EditText name = a.fileActionsUi.formField(box, "昵称", prefs.getString("name", Build.MODEL));
         EditText group = a.fileActionsUi.formField(box, "部门", prefs.getString("group", "我的局域网"));
+
+        settingHeading(box, "语言");
+        String initialLanguage = I18n.normalize(prefs.getString(I18n.KEY, I18n.ZH));
+        final String[] languageValue = {initialLanguage};
+        box.addView(a.viewsUi.languageSelector(initialLanguage, value -> languageValue[0] = value),
+                settingSpacing(6, 4));
 
         settingHeading(box, "连接");
         EditText port = a.fileActionsUi.formField(
@@ -115,15 +121,15 @@ final class SettingsUi {
         Switch autoConnect = settingSwitch("打开应用时自动恢复连接", prefs.getBoolean("auto_connect", true));
         box.addView(autoConnect, settingSpacing(6, 0));
         Switch keepBackground = settingSwitch("息屏保持连接", prefs.getBoolean("keep_background", true));
-        Button backgroundClipboard = a.viewsUi.styleCardAction(a.button("后台剪贴板与截图", false), null);
-        Button backgroundRuntime = a.viewsUi.styleCardAction(a.button("后台常驻", false), null);
+        Button backgroundClipboard = a.viewsUi.styleCardAction(a.button(I18n.t("后台剪贴板与截图"), false), null);
+        Button backgroundRuntime = a.viewsUi.styleCardAction(a.button(I18n.t("后台常驻"), false), null);
         box.addView(backgroundRuntime, settingSpacing(8, 0));
         backgroundRuntime.setOnClickListener(view -> a.backgroundSettingsUi.show());
         box.addView(backgroundClipboard, settingSpacing(8, 8));
         backgroundClipboard.setOnClickListener(view -> showShizukuClipboard());
         box.addView(keepBackground, new LinearLayout.LayoutParams(-1, -2));
-        box.addView(a.text("保持局域网收发，耗电会增加；系统回收后尝试恢复。开启剪贴板同步期间也会保持连接。", 12, a.MUTED));
-        Button battery = a.viewsUi.styleCardAction(a.button("电池与后台权限", false), null);
+        box.addView(a.text(I18n.t("保持局域网收发，耗电会增加；系统回收后尝试恢复。开启剪贴板同步期间也会保持连接。"), 12, a.MUTED));
+        Button battery = a.viewsUi.styleCardAction(a.button(I18n.t("电池与后台权限"), false), null);
         box.addView(battery, settingSpacing(4, 8));
         battery.setOnClickListener(v -> openBatterySettings());
 
@@ -160,16 +166,16 @@ final class SettingsUi {
         });
 
         settingHeading(box, "存储管理");
-        Button cleanup = a.button("按条件清理聊天记录", false);
+        Button cleanup = a.button(I18n.t("按条件清理聊天记录"), false);
         cleanup.setOnClickListener(v -> cleanupUi.show());
-        Button historyStorage = a.button("聊天记录保存、导入与导出", false);
+        Button historyStorage = a.button(I18n.t("聊天记录保存、导入与导出"), false);
         historyStorage.setOnClickListener(v -> a.historyStorageUi.show());
-        Button clear = a.button("清理已接收文件", false);
-        Button clearOffers = a.button("清理发送缓存", false);
+        Button clear = a.button(I18n.t("清理已接收文件"), false);
+        Button clearOffers = a.button(I18n.t("清理发送缓存"), false);
         box.addView(storageActions(clear, "trash", cleanup, "filter"), settingSpacing(0, 0));
         box.addView(storageActions(clearOffers, "cache", historyStorage, "transfer"), settingSpacing(8, 10));
         clear.setOnClickListener(v -> a.fileActionsUi.clearReceivedFiles(clear));
-        TextView cleanHint = a.text("仅清理飞Q登记的接收文件，包含以前保存目录中的文件。", 12, a.MUTED);
+        TextView cleanHint = a.text(I18n.t("仅清理飞Q登记的接收文件，包含以前保存目录中的文件。"), 12, a.MUTED);
         MenuIcon infoGlyph = new MenuIcon(a, "info", a.MUTED, 14);
         infoGlyph.setBounds(0, 0, a.dp(14), a.dp(14));
         cleanHint.setCompoundDrawables(infoGlyph, null, null, null);
@@ -197,12 +203,12 @@ final class SettingsUi {
 
         settingHeading(box, "关于");
         Switch autoUpdates = settingSwitch("自动检查更新", prefs.getBoolean(UpdateUi.SETTING, true));
-        autoUpdates.setContentDescription("自动检查更新");
+        autoUpdates.setContentDescription(I18n.t("自动检查更新"));
         box.addView(a.navigationMenusUi.aboutContent(autoUpdates));
 
         Dialog settingsDialog = a.sheet("设置", box, "保存", dialog -> saveSettings(
-                dialog, prefs, name, group, port, avatarValue[0], autoConnect, keepBackground,
-                diagnosticValue[0], autoUpdates, filesSettings, appearance,
+                dialog, prefs, name, group, port, avatarValue[0], languageValue[0], initialLanguage,
+                autoConnect, keepBackground, diagnosticValue[0], autoUpdates, filesSettings, appearance,
                 initialAccent, initialBackground, initialBackgroundImage, initialFontSize));
         if (initialPage != 0)
             settingsDialog.getWindow().getDecorView().findViewWithTag("settings-tab:" + initialPage).performClick();
@@ -214,12 +220,13 @@ final class SettingsUi {
             SharedPreferences prefs,
             boolean[] diagnosticValue) {
         diagnosticsPage.removeView(placeholder);
-        TextView connectionDetails = a.text(a.service == null ? "尚未连接局域网" : a.service.status(), 12, a.MUTED);
+        TextView connectionDetails = a.text(
+                a.service == null ? I18n.t("尚未连接局域网") : I18n.dynamic(a.service.status()), 12, a.MUTED);
         connectionDetails.setTag((Runnable) () -> {
             ChatService source = a.service;
             if (source != null) {
                 a.readFile(source::connectionDetails, connectionDetails::isAttachedToWindow,
-                        connectionDetails::setText);
+                        text -> connectionDetails.setText(I18n.dynamic(text)));
             }
         });
         a.selectable(connectionDetails);
@@ -227,11 +234,11 @@ final class SettingsUi {
         Switch diagnosticSwitch = settingSwitch("记录故障诊断", prefs.getBoolean("diagnostics", false));
         diagnosticSwitch.setOnCheckedChangeListener((button, checked) -> diagnosticValue[0] = checked);
         diagnosticsPage.addView(diagnosticSwitch, new LinearLayout.LayoutParams(-1, -2));
-        diagnosticsPage.addView(a.text("仅记时间与事件码（限 128 KiB），不含聊天与路径", 12, a.MUTED));
+        diagnosticsPage.addView(a.text(I18n.t("仅记时间与事件码（限 128 KiB），不含聊天与路径"), 12, a.MUTED));
         Diagnostics journal = new Diagnostics(a);
         LinearLayout logRow = a.row();
-        Button viewLog = a.viewsUi.styleCardAction(a.button("查看诊断记录", false), null);
-        Button clearLog = a.viewsUi.styleCardAction(a.button("清除诊断记录", false), null);
+        Button viewLog = a.viewsUi.styleCardAction(a.button(I18n.t("查看诊断记录"), false), null);
+        Button clearLog = a.viewsUi.styleCardAction(a.button(I18n.t("清除诊断记录"), false), null);
         LinearLayout.LayoutParams vlP = a.weight();
         vlP.rightMargin = a.dp(8);
         logRow.addView(viewLog, vlP);
@@ -266,6 +273,8 @@ final class SettingsUi {
             EditText group,
             EditText port,
             String avatarValue,
+            String selectedLanguage,
+            String initialLanguage,
             Switch autoConnect,
             Switch keepBackground,
             boolean diagnosticValue,
@@ -369,6 +378,8 @@ final class SettingsUi {
                 || nextAutomatic != a.receivedStorage.automatic()
                 || nextAutoRetry != a.receivedStorage.autoRetry();
         boolean protectionChanged = keepBackground.isChecked() != prefs.getBoolean("keep_background", true);
+        String nextLanguage = I18n.normalize(selectedLanguage);
+        boolean languageChanged = !nextLanguage.equals(initialLanguage);
         Map<String, ?> previousSettings = prefs.getAll();
         boolean saved = prefs.edit()
                 .putInt("batch_file_limit", batchCount)
@@ -378,6 +389,7 @@ final class SettingsUi {
                 .putString("avatar", avatarValue)
                 .putString("name", n)
                 .putString("group", g)
+                .putString(I18n.KEY, nextLanguage)
                 .putInt("port", p)
                 .putBoolean("auto_connect", autoConnect.isChecked())
                 .putBoolean("keep_background", keepBackground.isChecked())
@@ -397,7 +409,7 @@ final class SettingsUi {
             SharedPreferences.Editor rollback = prefs.edit();
             String[] keys = {
                 "batch_file_limit", "pending_file_limit", "concurrent_receive_limit", "download_limit_kib",
-                "avatar", "name", "group", "port", "auto_connect", "keep_background", "diagnostics",
+                "avatar", "name", "group", I18n.KEY, "port", "auto_connect", "keep_background", "diagnostics",
                 ReceivedStorage.AUTO, ReceivedStorage.AUTO_RETRY, UpdateUi.SETTING,
                 "follow_system_theme", "dark_mode", "accent", "chat_font_size", "chat_background", "background_image"
             };
@@ -412,6 +424,7 @@ final class SettingsUi {
             a.error("设置未保存，请检查设备存储空间");
             return;
         }
+        if (languageChanged) I18n.setLanguage(nextLanguage);
         if (a.service == null && !nextAutoRetry && Boolean.TRUE.equals(previousSettings.get(ReceivedStorage.AUTO_RETRY))) {
             try (ChatStore store = new ChatStore(a)) { store.stopWaitingTexts(null, LanNode.Message.STOPPED_TEXT); }
         }
@@ -424,7 +437,8 @@ final class SettingsUi {
         a.updateUi.schedule();
         boolean layoutChanged = nextDark != a.isDarkTheme()
                 || !accentKey.equals(initialAccent)
-                || nextSize != initialFontSize;
+                || nextSize != initialFontSize
+                || languageChanged;
         boolean wallpaperChanged = !backdropKey.equals(initialBackground)
                 || !nextBgImage.equals(initialBackgroundImage);
         if (layoutChanged) {
@@ -488,11 +502,11 @@ final class SettingsUi {
             batchLimit.setInputType(InputType.TYPE_CLASS_NUMBER);
             pendingLimit.setInputType(InputType.TYPE_CLASS_NUMBER);
             automatic = settingSwitch("自动接收文件", a.receivedStorage.automatic());
-            automatic.setContentDescription("自动接收文件");
+            automatic.setContentDescription(I18n.t("自动接收文件"));
             box.addView(automatic, new LinearLayout.LayoutParams(-1, -2));
             autoRetry = settingSwitch("断网/重启自动重试收发", a.receivedStorage.autoRetry());
-            autoRetry.setContentDescription("自动重试收发");
-            autoRetry.setTooltipText("向已配对设备发送的文字可等待上线，文件继续重试");
+            autoRetry.setContentDescription(I18n.t("自动重试收发"));
+            autoRetry.setTooltipText(I18n.t("向已配对设备发送的文字可等待上线，文件继续重试"));
             box.addView(autoRetry, new LinearLayout.LayoutParams(-1, -2));
             a.receivedDirectoryUi.build(box);
         }
@@ -573,7 +587,7 @@ final class SettingsUi {
             p.bottomMargin = a.dp(16);
             box.addView(line, p);
         }
-        TextView heading = a.text(title, 15, a.INK);
+        TextView heading = a.text(I18n.t(title), 15, a.INK);
         heading.setTag("section:" + title);
         heading.setTypeface(null, Typeface.BOLD);
         heading.setPadding(0, a.dp(4), 0, a.dp(2));
@@ -581,9 +595,10 @@ final class SettingsUi {
     }
 
     Switch settingSwitch(String label, boolean checked) {
+        String display = I18n.t(label);
         Switch toggle = new Switch(a);
-        toggle.setText(label);
-        toggle.setContentDescription(label);
+        toggle.setText(display);
+        toggle.setContentDescription(display);
         toggle.setTextSize(15);
         toggle.setTextColor(a.INK);
         toggle.setMinHeight(a.dp(48));
@@ -644,7 +659,7 @@ final class SettingsUi {
             View tab = dialog.getWindow().getDecorView().findViewWithTag("settings-tab:" + index);
             if (tab != null) tab.performClick();
         }
-        field.setError(message);
+        field.setError(I18n.dynamic(message));
         field.requestFocus();
         // 切回所属页后再定位输入框，避免隐藏页的错误气泡贴到另一页控件上。
         field.post(() -> field.requestRectangleOnScreen(
@@ -673,8 +688,8 @@ final class SettingsUi {
         frame.setBackgroundColor(a.SURFACE);
         LinearLayout heading = a.row();
         heading.setPadding(a.dp(22), a.dp(8), a.dp(10), 0);
-        TextView caption = a.text("设置", 20, a.INK);
-        caption.setContentDescription("设置");
+        TextView caption = a.text(I18n.t("设置"), 20, a.INK);
+        caption.setContentDescription(I18n.t("设置"));
         caption.setTypeface(null, Typeface.BOLD);
         heading.addView(caption, a.weight());
         IconButton close = new IconButton(a, "close", "关闭设置", a.MUTED);
@@ -736,7 +751,8 @@ final class SettingsUi {
                 pages[i].setVisibility(i == index ? View.VISIBLE : View.GONE);
                 tabs[i].setSelected(i == index);
                 tabs[i].setTextColor(i == index ? a.BLUE : a.MUTED);
-                tabs[i].setContentDescription("设置标签：" + names[i] + (i == index ? "，已选择" : ""));
+                tabs[i].setContentDescription(I18n.tf(
+                        i == index ? "设置标签：{0}，已选择" : "设置标签：{0}", I18n.t(names[i])));
             }
             scroller.scrollTo(0, 0);
             scroller.requestLayout();
@@ -763,8 +779,11 @@ final class SettingsUi {
                     }
                 }
             };
-            tab.setText(names[i]);
+            tab.setText(I18n.t(names[i]));
             tab.setTextSize(15);
+            tab.setSingleLine(true);
+            tab.setAutoSizeTextTypeUniformWithConfiguration(
+                    11, 15, 1, android.util.TypedValue.COMPLEX_UNIT_SP);
             tab.setAllCaps(false);
             tab.setGravity(Gravity.CENTER);
             tab.setMinHeight(a.dp(48));
@@ -786,7 +805,7 @@ final class SettingsUi {
         LinearLayout footer = a.row();
         footer.setPadding(a.dp(20), a.dp(10), a.dp(20), a.dp(14));
         footer.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
-        Button done = a.button("保存", true);
+        Button done = a.button(I18n.t("保存"), true);
         footer.addView(done, new LinearLayout.LayoutParams(-1, -2));
         done.setOnClickListener(v -> handler.accept(dialog));
         frame.addView(footer);

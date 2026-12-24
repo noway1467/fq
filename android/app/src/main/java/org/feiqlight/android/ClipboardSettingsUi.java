@@ -48,18 +48,18 @@ final class ClipboardSettingsUi {
         ScreenshotSync screenshots = a.service.screenshotSync;
         ShizukuClipboard controller = a.service.shizukuClipboard;
         LinearLayout box = a.column();
-        TextView latest = a.text(a.service.clipboardSync.status(), 13, a.MUTED);
-        latest.setContentDescription("剪贴板最近同步状态");
+        TextView latest = a.text(I18n.dynamic(a.service.clipboardSync.status()), 13, a.MUTED);
+        latest.setContentDescription(I18n.t("剪贴板最近同步状态"));
         box.addView(latest, a.settingsUi.settingSpacing(0, 12));
         Switch capture = a.settingsUi.settingSwitch("自动同步新增截图", screenshots.enabled());
         box.addView(capture, a.settingsUi.settingSpacing(0, 8));
-        box.addView(a.text("系统截屏未自动进入剪贴板时可开启；仅连接期间同步开启后 30 秒内的新截屏，锁屏暂停。",
+        box.addView(a.text(I18n.t("系统截屏未自动进入剪贴板时可开启；仅连接期间同步开启后 30 秒内的新截屏，锁屏暂停。"),
                 13, a.MUTED), a.settingsUi.settingSpacing(0, 8));
-        TextView captureState = a.text(screenshots.status(), 14, a.INK);
-        captureState.setContentDescription("截图同步状态");
+        TextView captureState = a.text(I18n.dynamic(screenshots.status()), 14, a.INK);
+        captureState.setContentDescription(I18n.t("截图同步状态"));
         box.addView(captureState, a.settingsUi.settingSpacing(0, 8));
-        Button photos = a.button("授予相册权限", false);
-        photos.setContentDescription("授予相册权限");
+        Button photos = a.button(I18n.t("授予相册权限"), false);
+        photos.setContentDescription(I18n.t("授予相册权限"));
         box.addView(photos, a.settingsUi.settingSpacing(0, 12));
         photos.setOnClickListener(view -> a.requestPermissions(
                 ScreenshotSync.requestedPermissions(), ScreenshotSync.REQUEST));
@@ -81,24 +81,24 @@ final class ClipboardSettingsUi {
                 restoringCapture[0] = false;
                 a.error(error.getMessage());
             }
-            captureState.setText(screenshots.status());
+            captureState.setText(I18n.dynamic(screenshots.status()));
         });
         Switch enabled = a.settingsUi.settingSwitch("使用 Shizuku 后台读取剪贴板", controller.enabled());
         box.addView(enabled, a.settingsUi.settingSpacing(0, 8));
         box.addView(
-                a.text("授权后，在其他应用复制的文字和图片也会同步到已开启同步的联系人。图片须由来源应用提供可读取的剪贴板内容。仅连接期间读取，锁屏暂停；关闭或撤销授权立即停止。",
+                a.text(I18n.t("授权后，在其他应用复制的文字和图片也会同步到已开启同步的联系人。图片须由来源应用提供可读取的剪贴板内容。仅连接期间读取，锁屏暂停；关闭或撤销授权立即停止。"),
                         13, a.MUTED),
                 a.settingsUi.settingSpacing(0, 12));
-        TextView state = a.text(controller.status(), 14, a.INK);
-        state.setContentDescription("Shizuku 剪贴板状态");
+        TextView state = a.text(I18n.dynamic(controller.status()), 14, a.INK);
+        state.setContentDescription(I18n.t("Shizuku 剪贴板状态"));
         box.addView(state, a.settingsUi.settingSpacing(0, 12));
-        Button authorize = a.button("授权 / 重试", true);
+        Button authorize = a.button(I18n.t("授权 / 重试"), true);
         box.addView(authorize, a.settingsUi.settingSpacing(0, 8));
-        Button open = a.button("打开 Shizuku", false);
+        Button open = a.button(I18n.t("打开 Shizuku"), false);
         box.addView(open, a.settingsUi.settingSpacing(0, 8));
-        Button help = a.button("安装与启动说明", false);
+        Button help = a.button(I18n.t("安装与启动说明"), false);
         box.addView(help, a.settingsUi.settingSpacing(0, 8));
-        box.addView(a.text("需安装并启动 Shizuku 13+；部分系统重启后需要重新启动。", 12, a.MUTED));
+        box.addView(a.text(I18n.t("需安装并启动 Shizuku 13+；部分系统重启后需要重新启动。"), 12, a.MUTED));
         Dialog dialog = a.sheet("后台剪贴板", box, null, null);
         boolean[] restoring = {false};
         enabled.setOnCheckedChangeListener((view, value) -> {
@@ -111,7 +111,7 @@ final class ClipboardSettingsUi {
                 restoring[0] = false;
                 a.error(failure.getMessage());
             }
-            state.setText(controller.status());
+            state.setText(I18n.dynamic(controller.status()));
         });
         authorize.setOnClickListener(view -> {
             try {
@@ -148,20 +148,20 @@ final class ClipboardSettingsUi {
             public void run() {
                 if (!dialog.isShowing()) return;
                 screenshots.stateChanged();
-                captureState.setText(screenshots.status());
-                latest.setText(a.service == null ? "连接服务未就绪" : a.service.clipboardSync.status());
+                captureState.setText(I18n.dynamic(screenshots.status()));
+                latest.setText(I18n.dynamic(a.service == null ? "连接服务未就绪" : a.service.clipboardSync.status()));
                 restoringCapture[0] = true;
                 capture.setChecked(screenshots.enabled());
                 restoringCapture[0] = false;
                 photos.setVisibility(ScreenshotSync.permissionState(a) == ScreenshotSync.Permission.FULL
                         ? View.GONE : View.VISIBLE);
-                state.setText(controller.status());
+                state.setText(I18n.dynamic(controller.status()));
                 authorize.setEnabled(controller.enabled() && controller.running());
                 updates.postDelayed(this, 900);
             }
         };
         rikka.shizuku.Shizuku.OnRequestPermissionResultListener result = (request, grant) -> {
-            if (request == ShizukuClipboard.REQUEST) state.setText(controller.status());
+            if (request == ShizukuClipboard.REQUEST) state.setText(I18n.dynamic(controller.status()));
         };
         rikka.shizuku.Shizuku.addRequestPermissionResultListener(result);
         updates.post(refresh);

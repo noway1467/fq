@@ -55,7 +55,7 @@ final class AppearanceSettingsUi {
             box.addView(dark, new LinearLayout.LayoutParams(-1, -2));
 
             accent = settingChoices(6);
-            accent.setContentDescription("主题颜色");
+            accent.setContentDescription(I18n.t("主题颜色"));
             String[] keys = {"blue", "green", "purple", "amber", "rose", "slate"};
             String[] names = {"经典蓝", "青绿色", "紫罗兰", "琥珀金", "绯樱粉", "墨韵灰"};
             // 主题色选项在文字左侧画对应强调色圆点，选中项叠加白色勾选；圆点随夜间开关切到对应明暗色值。
@@ -72,7 +72,7 @@ final class AppearanceSettingsUi {
                 };
                 choice.setId(View.generateViewId());
                 choice.setTag(keys[i]);
-                choice.setText(names[i]);
+                choice.setText(I18n.t(names[i]));
                 choice.setTextSize(15);
                 choice.setTextColor(a.INK);
                 choice.setButtonTintList(new ColorStateList(
@@ -95,7 +95,7 @@ final class AppearanceSettingsUi {
                 View choice = accent.getChildAt(i);
                 choice.setBackground(choicePill(choice.getId() == accent.getCheckedRadioButtonId()));
             }
-            box.addView(a.text("主题颜色", 14, a.INK), a.settingsUi.settingSpacing(12, 0));
+            box.addView(a.text(I18n.t("主题颜色"), 14, a.INK), a.settingsUi.settingSpacing(12, 0));
             box.addView(accent, a.settingsUi.settingSpacing(8, 20));
 
             LinearLayout preview = a.column();
@@ -106,8 +106,8 @@ final class AppearanceSettingsUi {
                 }
             });
             preview.setPadding(a.dp(14), a.dp(12), a.dp(14), a.dp(12));
-            TextView sampleIn = a.text("今天也保持联系", a.messageSize(), a.INK);
-            TextView sampleOut = a.text("消息与输入字号预览", a.messageSize(), a.INK);
+            TextView sampleIn = a.text(I18n.t("今天也保持联系"), a.messageSize(), a.INK);
+            TextView sampleOut = a.text(I18n.t("消息与输入字号预览"), a.messageSize(), a.INK);
             sampleIn.setPadding(a.dp(12), a.dp(8), a.dp(12), a.dp(8));
             sampleOut.setPadding(a.dp(12), a.dp(8), a.dp(12), a.dp(8));
             LinearLayout.LayoutParams inParams = new LinearLayout.LayoutParams(-2, -2);
@@ -151,11 +151,11 @@ final class AppearanceSettingsUi {
             for (int i = 0; i < accent.getChildCount(); i++) {
                 accent.getChildAt(i).setOnClickListener(v -> updatePreview.run());
             }
-            TextView sizeCaption = a.text("聊天字号 · " + a.messageSize() + " sp", 14, a.INK);
+            TextView sizeCaption = a.text(I18n.tf("聊天字号 · {0} sp", a.messageSize()), 14, a.INK);
             sizeCaption.setPadding(0, a.dp(14), 0, 0);
             box.addView(sizeCaption);
             fontSize = new SeekBar(a);
-            fontSize.setContentDescription("聊天字号");
+            fontSize.setContentDescription(I18n.t("聊天字号"));
             fontSize.setThumbTintList(ColorStateList.valueOf(a.BLUE));
             fontSize.setProgressTintList(ColorStateList.valueOf(a.BLUE));
             fontSize.setProgressBackgroundTintList(
@@ -168,13 +168,13 @@ final class AppearanceSettingsUi {
                 public void onStopTrackingTouch(SeekBar bar) { }
 
                 public void onProgressChanged(SeekBar bar, int value, boolean user) {
-                    sizeCaption.setText("聊天字号 · " + (value + 14) + " sp");
+                    sizeCaption.setText(I18n.tf("聊天字号 · {0} sp", value + 14));
                     sampleIn.setTextSize(value + 14);
                     sampleOut.setTextSize(value + 14);
                 }
             });
 
-            TextView wallpaperHeading = a.text("聊天背景", 14, a.INK);
+            TextView wallpaperHeading = a.text(I18n.t("聊天背景"), 14, a.INK);
             wallpaperHeading.setPadding(0, a.dp(12), 0, a.dp(8));
             box.addView(wallpaperHeading);
             backgrounds = settingChoices(6);
@@ -186,7 +186,7 @@ final class AppearanceSettingsUi {
                 RadioButton choice = new RadioButton(a);
                 choice.setId(View.generateViewId());
                 choice.setTag(backgroundKeys[i]);
-                choice.setText(backgroundNames[i]);
+                choice.setText(I18n.t(backgroundNames[i]));
                 choice.setTextColor(a.INK);
                 choice.setTextSize(14);
                 choice.setMinHeight(a.dp(48));
@@ -213,7 +213,7 @@ final class AppearanceSettingsUi {
             updatePreview.run();
             addPresets(box, preview, keys, swatchEdge, updatePreview);
 
-            Button chooseBackground = a.viewsUi.styleCardAction(a.button("选择背景图片…", false), null);
+            Button chooseBackground = a.viewsUi.styleCardAction(a.button(I18n.t("选择背景图片…"), false), null);
             box.addView(chooseBackground, a.settingsUi.settingSpacing(0, 4));
             chooseBackground.setOnClickListener(v -> {
                 Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*")
@@ -255,7 +255,7 @@ final class AppearanceSettingsUi {
                             super.onDraw(canvas);
                             presetSwatch.draw(canvas, this, false);
                         }
-                    }, presetNames[preset], false), null);
+                    }, I18n.t(presetNames[preset]), false), null);
                     pick.setPadding(a.dp(12) + presetSwatch.reserve(), a.dp(10), a.dp(12), a.dp(10));
                     LinearLayout.LayoutParams pp = a.weight();
                     pp.setMargins(columnIndex == 0 ? 0 : a.dp(6), 0, columnIndex == 0 ? a.dp(6) : 0, a.dp(12));
@@ -299,11 +299,11 @@ final class AppearanceSettingsUi {
         topCard.setBackground(topBg);
         topCard.setPadding(a.dp(12), a.dp(10), a.dp(12), a.dp(10));
         state.preview = a.text("", 18, a.INK);
-        state.preview.setContentDescription("所选头像预览");
+        state.preview.setContentDescription(I18n.t("所选头像预览"));
         topCard.addView(state.preview, new LinearLayout.LayoutParams(a.dp(56), a.dp(56)));
 
-        Button local = a.button("本地图片", false);
-        Button reset = a.button("默认头像", false);
+        Button local = a.button(I18n.t("本地图片"), false);
+        Button reset = a.button(I18n.t("默认头像"), false);
         GradientDrawable btnBg1 = a.shape(a.SURFACE, MainActivity.CONTROL_RADIUS);
         btnBg1.setStroke(a.dp(1), a.LINE);
         local.setBackground(new RippleDrawable(ColorStateList.valueOf(a.accentSoftColor()), btnBg1, null));
@@ -324,7 +324,7 @@ final class AppearanceSettingsUi {
 
         GridLayout grid = new GridLayout(a);
         grid.setColumnCount(6);
-        grid.setContentDescription("内置头像列表");
+        grid.setContentDescription(I18n.t("内置头像列表"));
         box.addView(grid, new LinearLayout.LayoutParams(-1, -2));
         EmojiAvatars avatars = EmojiAvatars.get(a);
         for (int i = 0; i < avatars.count(); i++) {
@@ -379,7 +379,7 @@ final class AppearanceSettingsUi {
 
     void updateAvatarPicker(AvatarSelection state, String identity) {
         state.confirm.setEnabled(!state.loading);
-        state.local.setText(state.loading ? "读取图片中…" : "本地图片");
+        state.local.setText(I18n.t(state.loading ? "读取图片中…" : "本地图片"));
         a.bindAvatar(state.preview, identity, "所选头像", false, state.value);
         for (ImageButton choice : state.choices) {
             boolean checked = choice.getTag().equals(state.value);

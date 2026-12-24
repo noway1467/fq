@@ -41,7 +41,7 @@ final class ScrollBottomButton extends View {
         refreshTheme();
         setClickable(true);
         setFocusable(true);
-        setContentDescription("回到聊天底部");
+        setContentDescription(I18n.t("回到聊天底部"));
         setVisibility(View.INVISIBLE);
     }
 
@@ -58,7 +58,8 @@ final class ScrollBottomButton extends View {
         int next = Math.max(0, count);
         if (next == unseenCount) return;
         unseenCount = next;
-        setContentDescription(unseenCount > 0 ? "回到聊天底部，" + unseenCount + " 条新消息" : "回到聊天底部");
+        setContentDescription(unseenCount > 0
+                ? I18n.tf("回到聊天底部，{0} 条新消息", unseenCount) : I18n.t("回到聊天底部"));
         invalidate();
     }
 

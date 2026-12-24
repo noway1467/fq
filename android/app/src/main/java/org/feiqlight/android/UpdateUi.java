@@ -93,22 +93,23 @@ final class UpdateUi {
 
     Dialog showNewVersionDialog(UpdateChecker fresh) {
         if (fresh.notes.isEmpty()) {
-            return a.fileActionsUi.confirm("发现新版 " + fresh.version, "当前版本 " + BuildConfig.VERSION_NAME,
+            return a.fileActionsUi.confirm(I18n.tf("发现新版 {0}", fresh.version),
+                    I18n.tf("当前版本 {0}", BuildConfig.VERSION_NAME),
                     "打开下载页", () -> open(fresh));
         }
         LinearLayout panel = a.column();
-        TextView summary = a.text("当前版本 " + BuildConfig.VERSION_NAME, 14, a.MUTED);
+        TextView summary = a.text(I18n.tf("当前版本 {0}", BuildConfig.VERSION_NAME), 14, a.MUTED);
         summary.setPadding(a.dp(2), 0, a.dp(2), 0);
         panel.addView(summary);
         LinearLayout[] notesList = new LinearLayout[1];
         LinearLayout notesCard = createNotesCard(notesList);
         populateNotes(notesList[0], fresh.notes);
         panel.addView(notesCard, a.settingsUi.settingSpacing(12, 0));
-        Button cancel = a.button("取消", false);
-        Button done = a.button("打开下载页", true);
+        Button cancel = a.button(I18n.t("取消"), false);
+        Button done = a.button(I18n.t("打开下载页"), true);
         done.setTag("sheet-primary");
         panel.addView(a.settingsUi.settingActions(cancel, done), a.settingsUi.settingSpacing(16, 0));
-        Dialog dialog = a.sheet("发现新版 " + fresh.version, panel, null, null);
+        Dialog dialog = a.sheet(I18n.tf("发现新版 {0}", fresh.version), panel, null, null);
         cancel.setOnClickListener(v -> dialog.dismiss());
         done.setOnClickListener(v -> {
             dialog.dismiss();
@@ -124,7 +125,7 @@ final class UpdateUi {
         cardBg.setStroke(a.dp(1), a.LINE);
         card.setBackground(cardBg);
         card.setPadding(a.dp(14), a.dp(12), a.dp(10), a.dp(12));
-        TextView heading = a.text("更新日志", 12, a.MUTED);
+        TextView heading = a.text(I18n.t("更新日志"), 12, a.MUTED);
         heading.setTypeface(null, Typeface.BOLD);
         card.addView(heading);
         int maxHeight = a.dp(360);
@@ -236,7 +237,7 @@ final class UpdateUi {
         if (a.updateDialog != null && a.updateDialog.isShowing()) return;
         pause();
         LinearLayout content = a.column();
-        TextView state = a.text("正在检查更新…", 15, a.INK);
+        TextView state = a.text(I18n.t("正在检查更新…"), 15, a.INK);
         content.addView(state);
         TextView subtitle = a.text("", 13.5f, a.MUTED);
         subtitle.setVisibility(View.GONE);
@@ -245,7 +246,7 @@ final class UpdateUi {
         LinearLayout notesCard = createNotesCard(notesList);
         notesCard.setVisibility(View.GONE);
         content.addView(notesCard, a.settingsUi.settingSpacing(12, 0));
-        Button download = a.button("打开下载页", true);
+        Button download = a.button(I18n.t("打开下载页"), true);
         download.setTag("sheet-primary");
         download.setVisibility(View.GONE);
         content.addView(download, a.settingsUi.settingSpacing(16, 0));
@@ -257,14 +258,14 @@ final class UpdateUi {
             if (a.isDestroyed() || a.isFinishing() || !dialog.isShowing()) return;
             if (failure != null) {
                 Log.i("FeiQ", "手动检查更新未完成", failure);
-                state.setText(UpdateChecker.errorMessage(failure));
+                state.setText(I18n.dynamic(UpdateChecker.errorMessage(failure)));
             } else {
                 source.notified(result);
                 int compared = UpdateChecker.compare(result.version, BuildConfig.VERSION_NAME);
                 if (compared > 0) {
-                    state.setText("发现新版 " + result.version);
+                    state.setText(I18n.tf("发现新版 {0}", result.version));
                     state.setTypeface(null, Typeface.BOLD);
-                    subtitle.setText("当前版本 " + BuildConfig.VERSION_NAME);
+                    subtitle.setText(I18n.tf("当前版本 {0}", BuildConfig.VERSION_NAME));
                     subtitle.setVisibility(View.VISIBLE);
                     if (!result.notes.isEmpty()) {
                         populateNotes(notesList[0], result.notes);
@@ -273,7 +274,7 @@ final class UpdateUi {
                     download.setOnClickListener(v -> open(result));
                     download.setVisibility(View.VISIBLE);
                 } else {
-                    state.setText("当前已是最新版本 " + BuildConfig.VERSION_NAME);
+                    state.setText(I18n.tf("当前已是最新版本 {0}", BuildConfig.VERSION_NAME));
                     if (compared == 0 && !result.notes.isEmpty()) {
                         populateNotes(notesList[0], result.notes);
                         notesCard.setVisibility(View.VISIBLE);

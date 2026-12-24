@@ -174,17 +174,17 @@ namespace FeiqLight
             if (conversationMenu == null) conversationMenu = Theme.Menu();
             foreach (ToolStripItem item in conversationMenu.Items.Cast<ToolStripItem>().ToArray()) item.Dispose();
             conversationMenu.Items.Clear();
-            conversationMenu.Items.Add("设置备注…", null, delegate { EditConversation(peer); });
-            conversationMenu.Items.Add(peer.Pinned ? "取消置顶" : "置顶会话", null, delegate { ToggleConversationPin(peer); });
+            conversationMenu.Items.Add(I18n.T("设置备注…"), null, delegate { EditConversation(peer); });
+            conversationMenu.Items.Add(I18n.T(peer.Pinned ? "取消置顶" : "置顶会话"), null, delegate { ToggleConversationPin(peer); });
             if (!managementOnly)
             {
                 conversationMenu.Items.Add(new ToolStripSeparator());
-                conversationMenu.Items.Add("关联旧会话…", null, delegate { AssociateConversation(peer); });
-                conversationMenu.Items.Add("浏览共享文件…", null, delegate { OpenShared(peer); });
-                conversationMenu.Items.Add("控制 Android 手机…", null, delegate { OpenPhone(peer); });
+                conversationMenu.Items.Add(I18n.T("关联旧会话…"), null, delegate { AssociateConversation(peer); });
+                conversationMenu.Items.Add(I18n.T("浏览共享文件…"), null, delegate { OpenShared(peer); });
+                conversationMenu.Items.Add(I18n.T("控制 Android 手机…"), null, delegate { OpenPhone(peer); });
                 if (network.Security != null && peer.Fingerprint != null)
                 {
-                    conversationMenu.Items.Add("撤销设备信任…", null, delegate
+                    conversationMenu.Items.Add(I18n.T("撤销设备信任…"), null, delegate
                     {
                         using (var confirm = new ConfirmDialog(
                             "撤销设备信任？",
@@ -202,8 +202,8 @@ namespace FeiqLight
                 }
                 conversationMenu.Items.Add(new ToolStripSeparator());
             }
-            conversationMenu.Items.Add("清空聊天记录…", null, delegate { DeleteConversation(peer, true); });
-            conversationMenu.Items.Add("删除联系人…", null, delegate { DeleteConversation(peer, false); });
+            conversationMenu.Items.Add(I18n.T("清空聊天记录…"), null, delegate { DeleteConversation(peer, true); });
+            conversationMenu.Items.Add(I18n.T("删除联系人…"), null, delegate { DeleteConversation(peer, false); });
             Theme.StyleMenu(conversationMenu);
             conversationMenu.PerformLayout();
             conversationMenu.Show(Cursor.Position);
@@ -386,23 +386,23 @@ namespace FeiqLight
             if (!started || exiting || !refresh.Enabled) return;
             // 网卡扫描和探测可能等待系统网络；所有入口共用一次后台操作，连点不排队。
             refresh.Enabled = false;
-            status.Text = "正在刷新";
+            status.Text = I18n.T("正在刷新");
             try
             {
                 await Task.Run(() => network.Revalidate());
                 if (IsDisposed || Disposing || exiting) return;
                 RefreshPeers();
                 // 联系人快照未变时也结束刷新提示，但保留期间出现的实际错误。
-                if (status.Text == "正在刷新")
+                if (status.Text == I18n.T("正在刷新"))
                 {
                     int onlineCount = OnlineVisiblePeers().Length;
                     status.Text = startupFailure ?? mainHotkeyFailure ??
-                        (onlineCount + " 人在线 · " + contacts.Items.Count + " 个会话");
+                        I18n.Tf("{0} 人在线 · {1} 个会话", onlineCount, contacts.Items.Count);
                 }
             }
             catch (Exception e)
             {
-                if (!IsDisposed && !Disposing && !exiting) status.Text = "刷新失败：" + e.Message;
+                if (!IsDisposed && !Disposing && !exiting) status.Text = I18n.Dynamic("刷新失败：" + e.Message);
             }
             finally
             {
@@ -559,6 +559,11 @@ namespace FeiqLight
                 }
                 network.Settings = next;
                 ScheduleUpdateCheck();
+                bool languageChanged = !String.Equals(
+                    AppSettings.NormalizeLanguage(previous.Language),
+                    AppSettings.NormalizeLanguage(next.Language),
+                    StringComparison.Ordinal);
+                if (languageChanged) I18n.Configure(next.Language);
                 bool nextDark = next.FollowSystemTheme ? Theme.SystemDark : next.DarkMode;
                 string nextAccent = Theme.NormalizeAccent(next.Accent);
                 bool themeChanged = nextDark != Theme.Dark || nextAccent != Theme.AccentKey;
@@ -575,6 +580,7 @@ namespace FeiqLight
                 if (themeChanged) Theme.Change(nextDark, nextAccent);
                 if (appearanceChanged) ApplyWallpaper();
                 if (appearanceChanged || avatarChanged) foreach (ChatForm chat in chats.Values) chat.ApplyAppearance();
+                if (languageChanged) ApplyLanguage();
                 RefreshFilters();
                 if (profileChanged) RefreshNetwork();
                 ReceiveAutomatically();
@@ -709,20 +715,20 @@ namespace FeiqLight
                 profileItem = new ProfileMenuItem
                 {
                     Text = network.Settings.Nickname,
-                    Detail = "本机 · 端口 " + network.Port,
+                    Detail = I18n.Tf("本机 · 端口 {0}", network.Port),
                     Identity = "device:" + network.Settings.DeviceId,
                     Avatar = network.Settings.Avatar
                 };
                 profileItem.Click += delegate { OpenSettings(); };
                 mainMenu.Items.Add(profileItem);
                 mainMenu.Items.Add(new ToolStripSeparator());
-                mainMenu.Items.Add("添加联系人", null, delegate { AddPeer(); });
-                mainMenu.Items.Add("刷新", null, delegate { RefreshNetwork(); });
+                mainMenu.Items.Add(I18n.T("添加联系人"), null, delegate { AddPeer(); });
+                mainMenu.Items.Add(I18n.T("刷新"), null, delegate { RefreshNetwork(); });
                 var themeModes = new ThemeModeMenu(homeTips, SetThemeMode);
                 mainMenu.Items.Add(themeModes);
-                mainMenu.Items.Add("共享与远控…", null, delegate { OpenTools(); });
-                mainMenu.Items.Add("传输任务…", null, delegate { OpenTransfers(); });
-                mainMenu.Items.Add("添加到 Windows 发送到菜单…", null, delegate
+                mainMenu.Items.Add(I18n.T("共享与远控…"), null, delegate { OpenTools(); });
+                mainMenu.Items.Add(I18n.T("传输任务…"), null, delegate { OpenTransfers(); });
+                mainMenu.Items.Add(I18n.T("添加到 Windows 发送到菜单…"), null, delegate
                 {
                     try
                     {
@@ -742,22 +748,22 @@ namespace FeiqLight
                         OnError(e.Message);
                     }
                 });
-                mainMenu.Items.Add("已移除的联系人…", null, delegate
+                mainMenu.Items.Add(I18n.T("已移除的联系人…"), null, delegate
                 {
                     using (var dialog = new ForwardDialog(network.Peers.Where(p => p.Hidden).ToArray(), -1))
                     {
                         if (dialog.ShowDialog(this) == DialogResult.OK) OpenChat(dialog.Target);
                     }
                 });
-                mainMenu.Items.Add("设置", null, delegate { OpenSettings(); });
-                mainMenu.Items.Add("关于", null, delegate { OpenSettings(SettingsPage.About); });
+                mainMenu.Items.Add(I18n.T("设置"), null, delegate { OpenSettings(); });
+                mainMenu.Items.Add(I18n.T("关于"), null, delegate { OpenSettings(SettingsPage.About); });
                 mainMenu.Items.Add(new ToolStripSeparator());
                 // 退出会销毁窗口与菜单，先让当前菜单事件返回再执行。
-                mainMenu.Items.Add("退出", null, delegate { Ui(ExitApplication); });
+                mainMenu.Items.Add(I18n.T("退出"), null, delegate { Ui(ExitApplication); });
                 mainMenu.Opening += delegate
                 {
                     profileItem.Text = network.Settings.Nickname;
-                    profileItem.Detail = "本机 · 端口 " + network.Port;
+                    profileItem.Detail = I18n.Tf("本机 · 端口 {0}", network.Port);
                     profileItem.Avatar = network.Settings.Avatar;
                     themeModes.UpdateMode(network.Settings);
                 };

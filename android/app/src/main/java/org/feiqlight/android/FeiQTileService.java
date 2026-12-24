@@ -38,13 +38,15 @@ public final class FeiQTileService extends TileService {
     void refresh() {
         Tile tile = getQsTile();
         if (tile == null) return;
+        I18n.load(this);
         BackgroundRuntime runtime = BackgroundRuntime.get(this);
-        tile.setLabel("飞Q");
+        String status = I18n.dynamic(runtime.status());
+        tile.setLabel(I18n.t("飞Q"));
         tile.setIcon(Icon.createWithResource(this, R.drawable.ic_notify));
         tile.setState(runtime.active() ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
-        if (Build.VERSION.SDK_INT >= 29) tile.setSubtitle(runtime.status());
-        if (Build.VERSION.SDK_INT >= 30) tile.setStateDescription(runtime.status());
-        tile.setContentDescription("飞Q，" + runtime.status());
+        if (Build.VERSION.SDK_INT >= 29) tile.setSubtitle(status);
+        if (Build.VERSION.SDK_INT >= 30) tile.setStateDescription(status);
+        tile.setContentDescription(I18n.t("飞Q") + "，" + status);
         tile.updateTile();
     }
 

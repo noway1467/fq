@@ -87,10 +87,13 @@ namespace FeiqLight
         private ContextMenuStrip chatMenu;
         private EmojiPicker emojiPicker;
         private readonly RoundedPanel inputShell = new RoundedPanel { Dock = DockStyle.Fill, Radius = 20, Raised = true, Padding = new Padding(18, 12, 16, 12), Margin = new Padding(12, 7, 12, 9) };
-        private readonly Label sendHint = Theme.Label("Enter 发送", Theme.Small, Theme.Muted);
+        private readonly Label sendHint = Theme.Label(I18n.T("Enter 发送"), Theme.Small, Theme.Muted);
         private ChatRecord replyTarget;
-        private readonly Panel replyBar = new Panel { Dock=DockStyle.Top,Height=38,Visible=false,BackColor=Theme.SurfaceContainerLow,AccessibleName="引用回复预览" };
+        private readonly Panel replyBar = new Panel { Dock=DockStyle.Top,Height=38,Visible=false,BackColor=Theme.SurfaceContainerLow,AccessibleName=I18n.T("引用回复预览") };
         private readonly Label replyLabel = Theme.Label("",Theme.Small,Theme.Ink);
+        private Button guestHeadButton, transferHeadButton, historyHeadButton, menuHeadButton, cancelReplyButton;
+        private Label selectedCountLabel;
+        private Button selectAllButton, deleteSelectedButton, deleteFilesButton, cancelSelectionButton;
         public ChatForm(Peer peer, LanService network, LocalStore store, MainForm main)
         {
             this.peer = peer; this.network = network; this.store = store; this.main = main;
@@ -106,10 +109,11 @@ namespace FeiqLight
             avatarIdentity = peer.Id; avatarValue = peer.Avatar; avatarOnline = peer.Online; RefreshPeer();
             avatar.Cursor = Cursors.Hand;
             avatar.Click += delegate { main.ShowContactProfile(peer); };
-            Button guestButton = Theme.IconButton("link", "临时浏览器传输", delegate { main.OpenGuest(); }, false); guestButton.Dock = DockStyle.Fill; guestButton.Margin = Padding.Empty; head.Controls.Add(guestButton, 2, 0);
-            Button transferButton = Theme.IconButton("transfer", "传输任务", delegate { main.OpenTransfers(peer.Id); }, false); transferButton.Dock = DockStyle.Fill; transferButton.Margin = Padding.Empty; head.Controls.Add(transferButton, 3, 0);
-            Button search = Theme.IconButton("history", "聊天记录", ShowHistory, false); search.Dock = DockStyle.Fill; search.Margin = Padding.Empty; head.Controls.Add(search, 4, 0);
-            Button menu = Theme.IconButton("more", "会话菜单", ShowMenu, false); menu.Dock = DockStyle.Fill; menu.Margin = Padding.Empty; head.Controls.Add(menu, 5, 0);
+            Button guestButton = Theme.IconButton("link", I18n.T("临时浏览器传输"), delegate { main.OpenGuest(); }, false); guestButton.Dock = DockStyle.Fill; guestButton.Margin = Padding.Empty; head.Controls.Add(guestButton, 2, 0);
+            Button transferButton = Theme.IconButton("transfer", I18n.T("传输任务"), delegate { main.OpenTransfers(peer.Id); }, false); transferButton.Dock = DockStyle.Fill; transferButton.Margin = Padding.Empty; head.Controls.Add(transferButton, 3, 0);
+            Button search = Theme.IconButton("history", I18n.T("聊天记录"), ShowHistory, false); search.Dock = DockStyle.Fill; search.Margin = Padding.Empty; head.Controls.Add(search, 4, 0);
+            Button menu = Theme.IconButton("more", I18n.T("会话菜单"), ShowMenu, false); menu.Dock = DockStyle.Fill; menu.Margin = Padding.Empty; head.Controls.Add(menu, 5, 0);
+            guestHeadButton = guestButton; transferHeadButton = transferButton; historyHeadButton = search; menuHeadButton = menu;
             foreach (Button button in new[] { guestButton, transferButton, search, menu }) headTips.SetToolTip(button, button.AccessibleName);
             root.Controls.Add(head, 0, 0);
             head.Paint += delegate(object sender, PaintEventArgs e) { using (Pen line = new Pen(Theme.Line)) e.Graphics.DrawLine(line, 0, head.Height - 1, head.Width, head.Height - 1); };
@@ -158,7 +162,7 @@ namespace FeiqLight
             history.Dock = DockStyle.Fill; history.Margin = Padding.Empty; middle.Controls.Add(history);
             latestBar=new Panel { Dock=DockStyle.Bottom, Height=44, Padding=new Padding(12,5,12,5), Visible=false, BackColor=Theme.Surface };
             latestBar.Paint+=delegate(object sender,PaintEventArgs e){using(Pen line=new Pen(Theme.Line))e.Graphics.DrawLine(line,0,0,latestBar.Width,0);};
-            returnToLatest=Theme.Button("回到最新消息",delegate {LoadLatest();},false);
+            returnToLatest=Theme.Button(I18n.T("回到最新消息"),delegate {LoadLatest();},false);
             ((RoundedButton)returnToLatest).Radius=16;returnToLatest.BackColor=Theme.Sky;returnToLatest.ForeColor=Theme.OnPrimaryContainer;
             returnToLatest.Size=new Size(132,32);returnToLatest.Visible=false;
             latestBar.SizeChanged+=delegate { CenterReturnToLatest(); };
@@ -166,19 +170,20 @@ namespace FeiqLight
             dropOverlay.Dock = DockStyle.Fill; middle.Controls.Add(dropOverlay); dropOverlay.BringToFront();
             // ListBox 仅保留旧接收状态机的任务集合，不再加入聊天控件树。
             files.Visible = false;
-            TableLayoutPanel selectionBar = new BufferedLayoutTable { Dock = DockStyle.Top, Height = 50, ColumnCount = 5, RowCount = 1, Padding = new Padding(12, 7, 12, 7), Visible = false, BackColor = Theme.SurfaceContainerLow, AccessibleName = "消息多选操作栏" };
+            TableLayoutPanel selectionBar = new BufferedLayoutTable { Dock = DockStyle.Top, Height = 50, ColumnCount = 5, RowCount = 1, Padding = new Padding(12, 7, 12, 7), Visible = false, BackColor = Theme.SurfaceContainerLow, AccessibleName = I18n.T("消息多选操作栏") };
             selectionBar.Paint += delegate(object sender, PaintEventArgs e) { using (Pen line = new Pen(Theme.Line)) e.Graphics.DrawLine(line, 0, selectionBar.Height - 1, selectionBar.Width, selectionBar.Height - 1); };
             selectionBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            foreach(int width in new[] { 68, 88, 68, 68 }) selectionBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width));
+            foreach(int width in new[] { 78, 92, 72, 72 }) selectionBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width));
             selectionBar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            Label selectedCount = Theme.Label("已选 0 条", Theme.Section, Theme.Ink); selectedCount.Dock = DockStyle.Fill; selectedCount.AutoEllipsis = true; selectionBar.Controls.Add(selectedCount, 0, 0);
-            Button selectAll = Theme.Button("全选", delegate { history.SelectAllMessages(); }, false);
-            Button deleteSelected = Theme.Button("删除", delegate { history.DeleteMarkedOrSelected(); }, false); deleteSelected.ForeColor = Theme.Danger;
-            Button deleteFiles = Theme.Button("删除文件", delegate { history.DeleteSelectedFiles(); }, false); deleteFiles.AccessibleName = "批量删除本机文件"; deleteFiles.ForeColor = Theme.Danger;
-            Button cancelSelection = Theme.Button("取消", delegate { history.EndSelection(); }, false);
+            Label selectedCount = Theme.Label(I18n.T("已选 0 条"), Theme.Section, Theme.Ink); selectedCount.Dock = DockStyle.Fill; selectedCount.AutoEllipsis = true; selectionBar.Controls.Add(selectedCount, 0, 0);
+            Button selectAll = Theme.Button(I18n.T("全选"), delegate { history.SelectAllMessages(); }, false);
+            Button deleteSelected = Theme.Button(I18n.T("删除"), delegate { history.DeleteMarkedOrSelected(); }, false); deleteSelected.ForeColor = Theme.Danger;
+            Button deleteFiles = Theme.Button(I18n.T("删除文件"), delegate { history.DeleteSelectedFiles(); }, false); deleteFiles.AccessibleName = I18n.T("批量删除本机文件"); deleteFiles.ForeColor = Theme.Danger;
+            Button cancelSelection = Theme.Button(I18n.T("取消"), delegate { history.EndSelection(); }, false);
+            selectedCountLabel = selectedCount; selectAllButton = selectAll; deleteSelectedButton = deleteSelected; deleteFilesButton = deleteFiles; cancelSelectionButton = cancelSelection;
             int selectionColumn = 1;
             foreach(Button button in new[] { selectAll, deleteFiles, deleteSelected, cancelSelection }) { DialogLayout.StyleSecondary(button); if(button==deleteSelected||button==deleteFiles)button.ForeColor=Theme.Danger; button.Dock = DockStyle.Fill; button.Margin = new Padding(4, 0, 0, 0); selectionBar.Controls.Add(button, selectionColumn++, 0); }
-            history.SelectionChanged += delegate { selectionBar.Visible = history.SelectionMode; selectedCount.Text = "已选 " + history.SelectionCount + " 条"; deleteSelected.Enabled = history.SelectionCount > 0; deleteFiles.Enabled = history.SelectionCount > 0 && history.HasSelectedReceivedFiles; };
+            history.SelectionChanged += delegate { selectionBar.Visible = history.SelectionMode; selectedCount.Text = I18n.Tf("已选 {0} 条", history.SelectionCount); deleteSelected.Enabled = history.SelectionCount > 0; deleteFiles.Enabled = history.SelectionCount > 0 && history.HasSelectedReceivedFiles; };
             middle.Controls.Add(selectionBar);
             root.Controls.Add(middle, 0, 1);
             queue = new BufferedLayoutTable { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(18, 2, 10, 2), Margin = Padding.Empty, Visible = false, BackColor = Theme.SurfaceContainerLow }; queue.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); queue.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 36)); queue.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -186,12 +191,13 @@ namespace FeiqLight
             queued.Dock = DockStyle.Fill; queued.AutoEllipsis = true; queue.Controls.Add(queued, 0, 0); Button remove = Theme.IconButton("close", "移除附件", delegate { attachments.Clear(); ClearPastedImages(true); UpdateQueued(); SaveDraft(); }, false); remove.Dock = DockStyle.Fill; remove.Margin = Padding.Empty; queue.Controls.Add(remove, 1, 0); root.Controls.Add(queue, 0, 2);
             compose = new BufferedLayoutTable { Dock = DockStyle.Bottom, ColumnCount = 4, RowCount = 1, Height = 46, Padding = new Padding(0, 6, 0, 0), Margin = Padding.Empty };
             compose.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 40)); compose.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 40)); compose.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); compose.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 40)); compose.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            emojiButton = Theme.IconButton("smile", "表情", ShowEmoji, false); emojiButton.Anchor = AnchorStyles.Left; emojiButton.Margin = Padding.Empty; compose.Controls.Add(emojiButton, 0, 0);
+            emojiButton = Theme.IconButton("smile", I18n.T("表情"), ShowEmoji, false); emojiButton.Anchor = AnchorStyles.Left; emojiButton.Margin = Padding.Empty; compose.Controls.Add(emojiButton, 0, 0);
             inputShell.MouseDown += delegate { editor.Focus(); };
             inputShell.MouseWheel += delegate(object sender, MouseEventArgs e) { editor.ScrollByWheel(e.Delta); };
-            editor.BorderStyle = BorderStyle.None; editor.Dock = DockStyle.Fill; editor.TabIndex = 0; editor.ForeColor = Theme.Ink; editor.Font = Theme.Body; editor.MaxLength = MessageText.InputLimit; editor.AccessibleName = "消息输入框"; editor.DetectUrls = false; editor.ScrollBars = RichTextBoxScrollBars.None; editor.Placeholder = "输入消息…";
+            editor.BorderStyle = BorderStyle.None; editor.Dock = DockStyle.Fill; editor.TabIndex = 0; editor.ForeColor = Theme.Ink; editor.Font = Theme.Body; editor.MaxLength = MessageText.InputLimit; editor.AccessibleName = I18n.T("消息输入框"); editor.DetectUrls = false; editor.ScrollBars = RichTextBoxScrollBars.None; editor.Placeholder = I18n.T("输入消息…");
             Theme.AttachEditMenu(editor, PasteClipboard);
-            editor.ContextMenuStrip.Items.Add("推送文本到剪贴板",null,async delegate {await PushClipboardText(editor.SelectedText.Length>0?editor.SelectedText:editor.Text);});
+            ToolStripItem pushClip = editor.ContextMenuStrip.Items.Add(I18n.T("推送文本到剪贴板"), null, async delegate { await PushClipboardText(editor.SelectedText.Length > 0 ? editor.SelectedText : editor.Text); });
+            editor.ContextMenuStrip.Opening += delegate { pushClip.Text = I18n.T("推送文本到剪贴板"); };
             editor.KeyDown += delegate(object sender, KeyEventArgs e)
             {
                 if (editor.IsComposing) return;
@@ -225,19 +231,20 @@ namespace FeiqLight
             };
             editor.CompositionEnded += delegate { draftTimer.Stop(); draftTimer.Start(); ResizeComposer(); UpdateQueued(); };
             editor.Resize += delegate { ResizeComposer(); };
-            attachButton = Theme.IconButton("paperclip", "发送文件", SelectFiles, false); attachButton.Anchor = AnchorStyles.Left; attachButton.Margin = Padding.Empty; compose.Controls.Add(attachButton, 1, 0);
+            attachButton = Theme.IconButton("paperclip", I18n.T("发送文件"), SelectFiles, false); attachButton.Anchor = AnchorStyles.Left; attachButton.Margin = Padding.Empty; compose.Controls.Add(attachButton, 1, 0);
             sendHint.Dock = DockStyle.Fill; sendHint.TextAlign = ContentAlignment.MiddleRight; sendHint.Margin = new Padding(0, 0, 10, 0); sendHint.TabStop = false; sendHint.MouseDown += delegate { editor.Focus(); }; compose.Controls.Add(sendHint, 2, 0);
-            sendButton = Theme.IconButton("send-right", "发送消息", delegate { SendMessage(); }, false);
+            sendButton = Theme.IconButton("send-right", I18n.T("发送消息"), delegate { SendMessage(); }, false);
             sendButton.Anchor = AnchorStyles.Right;
             sendButton.Margin = Padding.Empty;
             ((RoundedButton)sendButton).PlainHover = true;
             ((RoundedButton)sendButton).Radius = 12;
             compose.Controls.Add(sendButton, 3, 0);
-            headTips.SetToolTip(emojiButton, "表情"); headTips.SetToolTip(attachButton, "添加待发送文件"); headTips.SetToolTip(sendButton, "Enter 发送，Shift+Enter 换行");
+            headTips.SetToolTip(emojiButton, I18n.T("表情")); headTips.SetToolTip(attachButton, I18n.T("添加待发送文件")); headTips.SetToolTip(sendButton, I18n.T("Enter 发送，Shift+Enter 换行"));
             compose.TabIndex = 1; emojiButton.TabIndex = 0; attachButton.TabIndex = 1; sendButton.TabIndex = 2;
             inputShell.Controls.Add(editor); inputShell.Controls.Add(compose); root.Controls.Add(inputShell, 0, 3);
             replyLabel.Dock=DockStyle.Fill;replyLabel.AutoEllipsis=true;replyLabel.TextAlign=ContentAlignment.MiddleLeft;replyBar.Controls.Add(replyLabel);
-            Button cancelReply=Theme.IconButton("close","取消引用回复",delegate{SetReply(null);},false);cancelReply.Dock=DockStyle.Right;cancelReply.Width=32;cancelReply.Margin=Padding.Empty;replyBar.Controls.Add(cancelReply);inputShell.Controls.Add(replyBar);
+            Button cancelReply=Theme.IconButton("close",I18n.T("取消引用回复"),delegate{SetReply(null);},false);cancelReply.Dock=DockStyle.Right;cancelReply.Width=32;cancelReply.Margin=Padding.Empty;replyBar.Controls.Add(cancelReply);inputShell.Controls.Add(replyBar);
+            cancelReplyButton = cancelReply;
             ClientSizeChanged += delegate { ResizeComposer(); };
             Theme.Changed += ApplyComposerColors; ApplyComposerColors();
             editor.EnableAutoDragDrop = false;
@@ -383,10 +390,10 @@ namespace FeiqLight
         {
             history.SetAvatars(peer.Id, peer.Avatar, "device:" + network.Settings.DeviceId, network.Settings.Avatar);
             Text = peer.DisplayName; peerName.Text = peer.DisplayName;
-            peerStatus.Text = (peer.Online ? "在线" : "离线") + (peer.Fingerprint==null?" · 旧版不支持":" · TLS 加密");
+            peerStatus.Text = I18n.T(peer.Online ? "在线" : "离线") + " · " + I18n.T(peer.Fingerprint == null ? "旧版不支持" : "TLS 加密");
             peerStatus.ForeColor = peer.Online ? Theme.Online : Theme.Muted;
             peerName.AccessibleDescription=peer.DisplayName+" · "+peer.Id;
-            avatar.AccessibleDescription = peer.Online ? "在线" : "离线";
+            avatar.AccessibleDescription = I18n.T(peer.Online ? "在线" : "离线");
             if (avatarIdentity != peer.Id || avatarOnline != peer.Online || avatarValue != peer.Avatar)
             {
                 Image old = avatar.Image; avatar.Image = Theme.ContactAvatar(46, peer.Id, peer.Online, peer.Avatar);
@@ -682,8 +689,8 @@ namespace FeiqLight
             if(copy&&sender!=dropOverlay&&IsHandleCreated)
             {
                 bool auto = network.Settings.AutoSendDroppedFiles;
-                dropOverlay.Title = auto ? (HasPreparingSends ? "松开以排队发送" : "松开以发送文件") : "松开以添加附件";
-                dropOverlay.Detail = auto ? "只发送本次拖入的文件，保留输入框草稿" : "附件会先加入待发送列表";
+                dropOverlay.Title = I18n.T(auto ? (HasPreparingSends ? "松开以排队发送" : "松开以发送文件") : "松开以添加附件");
+                dropOverlay.Detail = I18n.T(auto ? "只发送本次拖入的文件，保留输入框草稿" : "附件会先加入待发送列表");
                 dropOverlay.Visible=true;
             }
         }
@@ -710,9 +717,9 @@ namespace FeiqLight
             queue.Visible = show;
             float height=0;if(show)using(Graphics dc=Graphics.FromHwnd(IsHandleCreated?Handle:IntPtr.Zero))height=(float)Math.Round(40*dc.DpiY/96F);
             if (root.RowStyles[2].Height != height) { root.RowStyles[2].Height = height; ResizeComposer(); }
-            queued.Text = (longText ? "长文本将作为 TXT 附件发送  " : "") + String.Join("、", attachments.Select(path=>{string name=Path.GetFileName(path.TrimEnd('\\','/'));return String.IsNullOrEmpty(name)?path:name;}));
+            queued.Text = (longText ? I18n.T("长文本将作为 TXT 附件发送  ") : "") + String.Join(I18n.IsEnglish ? ", " : "、", attachments.Select(path=>{string name=Path.GetFileName(path.TrimEnd('\\','/'));return String.IsNullOrEmpty(name)?path:name;}));
         }
-        private void SelectFiles(object sender, EventArgs e) { using (OpenFileDialog dialog = new OpenFileDialog { Title = "发送文件", Multiselect = true, CheckFileExists = true }) if (dialog.ShowDialog(this) == DialogResult.OK) QueueFiles(dialog.FileNames); }
+        private void SelectFiles(object sender, EventArgs e) { using (OpenFileDialog dialog = new OpenFileDialog { Title = I18n.T("发送文件"), Multiselect = true, CheckFileExists = true }) if (dialog.ShowDialog(this) == DialogResult.OK) QueueFiles(dialog.FileNames); }
         private void ShowEmoji(object sender, EventArgs e)
         {
             if (emojiPicker == null) emojiPicker = new EmojiPicker(delegate(string text) { if(!InsertEmoji(text)) Error("输入已满","空间不足，未插入表情；请先删去部分文字。"); });
@@ -728,29 +735,29 @@ namespace FeiqLight
             if (chatMenu == null)
             {
                 chatMenu = Theme.Menu(); chatMenu.MinimumSize = new Size((int)(236 * DeviceDpi / 96F), 0);
-                chatMenu.Items.Add("设置备注…", null, delegate { main.EditConversation(peer); });
-                ToolStripItem pin = chatMenu.Items.Add(peer.Pinned ? "取消置顶" : "置顶会话", null, delegate { main.ToggleConversationPin(peer); });
-                chatMenu.Opening += delegate { pin.Text = peer.Pinned ? "取消置顶" : "置顶会话"; };
+                chatMenu.Items.Add(I18n.T("设置备注…"), null, delegate { main.EditConversation(peer); });
+                ToolStripItem pin = chatMenu.Items.Add(I18n.T(peer.Pinned ? "取消置顶" : "置顶会话"), null, delegate { main.ToggleConversationPin(peer); });
+                chatMenu.Opening += delegate { pin.Text = I18n.T(peer.Pinned ? "取消置顶" : "置顶会话"); };
                 chatMenu.Items.Add(new ToolStripSeparator());
-                chatMenu.Items.Add("发送文件", null, SelectFiles);
-                var sync = new ToolStripMenuItem("剪贴板同步") { AccessibleName = "剪贴板同步", Tag = "switch" };
+                chatMenu.Items.Add(I18n.T("发送文件"), null, SelectFiles);
+                var sync = new ToolStripMenuItem(I18n.T("剪贴板同步")) { AccessibleName = I18n.T("剪贴板同步"), Tag = "switch" };
                 sync.Click += async delegate { await ToggleClipboardSync(sync); };
                 chatMenu.Items.Add(sync);
                 chatMenu.Opening += delegate { sync.Checked = network.ClipboardSyncEnabled(peer); };
-                chatMenu.Items.Add("发送文件夹…",null,delegate {using(FolderBrowserDialog dialog=new FolderBrowserDialog{Description="选择发送的文件夹，保留内部目录结构"})if(dialog.ShowDialog(this)==DialogResult.OK)QueueFiles(new[]{dialog.SelectedPath});});
-                chatMenu.Items.Add("浏览共享文件…", null, delegate { main.OpenShared(peer); });
-                chatMenu.Items.Add("控制 Android 手机…", null, delegate { main.OpenPhone(peer); });
+                chatMenu.Items.Add(I18n.T("发送文件夹…"),null,delegate {using(FolderBrowserDialog dialog=new FolderBrowserDialog{Description=I18n.T("选择发送的文件夹，保留内部目录结构")})if(dialog.ShowDialog(this)==DialogResult.OK)QueueFiles(new[]{dialog.SelectedPath});});
+                chatMenu.Items.Add(I18n.T("浏览共享文件…"), null, delegate { main.OpenShared(peer); });
+                chatMenu.Items.Add(I18n.T("控制 Android 手机…"), null, delegate { main.OpenPhone(peer); });
                 chatMenu.Items.Add(new ToolStripSeparator());
-                chatMenu.Items.Add("管理会话…",null,delegate { main.ShowConversationMenu(peer, true); });
-                ToolStripMenuItem font = new ToolStripMenuItem("字号");
+                chatMenu.Items.Add(I18n.T("管理会话…"),null,delegate { main.ShowConversationMenu(peer, true); });
+                ToolStripMenuItem font = new ToolStripMenuItem(I18n.T("字号"));
                 foreach (int size in Enumerable.Range(9, 10)) { int value = size; font.DropDownItems.Add(new ToolStripMenuItem(size.ToString(), null, delegate { main.SetChatFontSize(value); }) { Tag = size }); }
                 ToolStripDropDownMenu sizes = (ToolStripDropDownMenu)font.DropDown; sizes.ShowImageMargin = false; sizes.ShowCheckMargin = true; sizes.MinimumSize = new Size((int)(112 * DeviceDpi / 96F), 0);
                 Action updateSize = delegate { foreach (ToolStripMenuItem item in font.DropDownItems) item.Checked = (int)item.Tag == network.Settings.ChatFontSize; };
                 chatMenu.Opening += delegate { updateSize(); }; font.DropDownOpening += delegate { updateSize(); };
                 chatMenu.Items.Add(font);
-                chatMenu.Items.Add("外观设置…",null,delegate {main.OpenSettings(SettingsPage.Appearance);});
+                chatMenu.Items.Add(I18n.T("外观设置…"),null,delegate {main.OpenSettings(SettingsPage.Appearance);});
                 chatMenu.Items.Add(new ToolStripSeparator());
-                chatMenu.Items.Add("关闭会话", null, delegate { main.CloseChat(this); });
+                chatMenu.Items.Add(I18n.T("关闭会话"), null, delegate { main.CloseChat(this); });
             }
             ShowPopup(chatMenu, (Control)sender);
         }

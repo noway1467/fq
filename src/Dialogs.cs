@@ -392,6 +392,10 @@ namespace FeiqLight
         {
             int rawMeasured = DialogLayout.MeasureBodyHeight(text, 404, false);
             bool framed = rawMeasured > 140 || (text ?? "").Length > 240;
+            title = I18n.T(title);
+            text = I18n.Dynamic(text);
+            confirm = I18n.T(confirm);
+            if (optionText != null) optionText = I18n.T(optionText);
             int width = framed ? 512 : 452;
             int measured = DialogLayout.MeasureBodyHeight(text, width - 48, !framed);
             int contentHeight = Math.Max(34, Math.Min(240, measured + (framed ? 26 : 4)));
@@ -404,7 +408,7 @@ namespace FeiqLight
             Panel body = DialogLayout.Body(this);
             Control content = null;
             content = DialogLayout.ReadOnlyText(
-                text, "确认详情", framed, h => DialogLayout.FitTextHeight(this, content, h, 490));
+                text, I18n.T("确认详情"), framed, h => DialogLayout.FitTextHeight(this, content, h, 490));
             body.Controls.Add(content);
             if (optionText != null)
             {
@@ -433,8 +437,8 @@ namespace FeiqLight
 
         private void AddActions(string confirm, bool danger)
         {
-            Button cancel = Theme.Button("取消", delegate { DialogResult = DialogResult.Cancel; }, false);
-            Button done = Theme.Button(confirm, delegate { DialogResult = DialogResult.OK; }, true);
+            Button cancel = Theme.Button(I18n.T("取消"), delegate { DialogResult = DialogResult.Cancel; }, false);
+            Button done = Theme.Button(I18n.T(confirm), delegate { DialogResult = DialogResult.OK; }, true);
             if (danger) done.BackColor = Theme.Danger;
             DialogLayout.Actions(this, done, cancel);
             Shown += delegate { cancel.Focus(); };
@@ -449,7 +453,7 @@ namespace FeiqLight
 
         public AboutDialog()
         {
-            Text = "关于飞Q";
+            Text = I18n.T("关于飞Q");
             ResizeWindow = false;
             ClientSize = new Size(432, 418);
             MinimumSize = new Size(380, 340);
@@ -481,7 +485,7 @@ namespace FeiqLight
             {
                 Dock = DockStyle.Fill,
                 Margin = new Padding(0, 4, 14, 8),
-                AccessibleName = "飞Q图标"
+                AccessibleName = I18n.T("飞Q图标")
             };
             icon.Paint += delegate(object sender, PaintEventArgs e)
             {
@@ -492,7 +496,7 @@ namespace FeiqLight
             };
             brand.Controls.Add(icon, 0, 0);
             brand.SetRowSpan(icon, 2);
-            Label title = Theme.Label("飞Q", titleFont, Theme.Ink);
+            Label title = Theme.Label(I18n.T("飞Q"), titleFont, Theme.Ink);
             title.Dock = DockStyle.Fill;
             brand.Controls.Add(title, 1, 0);
             string versionText = "Windows  " + typeof(AboutDialog).Assembly.GetName().Version.ToString(3);
@@ -500,7 +504,7 @@ namespace FeiqLight
             version.Dock = DockStyle.Fill;
             brand.Controls.Add(version, 1, 1);
             body.Controls.Add(brand, 0, 0);
-            Label intro = Theme.Label("局域网聊天与文件传输", Theme.Body, Theme.Muted);
+            Label intro = Theme.Label(I18n.T("局域网聊天与文件传输"), Theme.Body, Theme.Muted);
             intro.Dock = DockStyle.Fill;
             intro.Margin = Padding.Empty;
             body.Controls.Add(intro, 0, 1);
@@ -521,7 +525,7 @@ namespace FeiqLight
             var repository = new LinkLabel
             {
                 Dock = DockStyle.Fill,
-                Text = "GitHub 仓库\ngithub.com/noway1467/fq",
+                Text = I18n.T("GitHub 仓库\ngithub.com/noway1467/fq"),
                 Font = Theme.Body,
                 BackColor = Theme.Ice,
                 LinkColor = Theme.OnPrimaryContainer,
@@ -529,29 +533,29 @@ namespace FeiqLight
                 VisitedLinkColor = Theme.OnPrimaryContainer,
                 TextAlign = ContentAlignment.MiddleLeft,
                 LinkBehavior = LinkBehavior.HoverUnderline,
-                AccessibleName = "GitHub 仓库：github.com/noway1467/fq"
+                AccessibleName = I18n.T("GitHub 仓库：github.com/noway1467/fq")
             };
             repository.Links.Add(0, repository.Text.Length, RepositoryUrl);
             repository.LinkClicked += delegate { MessageLinks.Open(repository, RepositoryUrl); };
             card.Controls.Add(repository);
             card.Controls.Add(sourceIcon);
             body.Controls.Add(card, 0, 2);
-            Button update = Theme.Button("检查更新", null, false);
+            Button update = Theme.Button(I18n.T("检查更新"), null, false);
             update.Dock = DockStyle.Fill;
             update.Margin = new Padding(0, 0, 0, 6);
             update.Click += async delegate { await UpdatePrompt.Check(this, update); };
             body.Controls.Add(update, 0, 3);
             Label note = Theme.Label(
-                "新版设备默认 TLS 加密 · 首次核对配对码\n" +
-                "内置表情与头像：Twemoji · CC BY 4.0\n" +
-                "© Twitter, Inc. 及贡献者；许可随程序内置。",
+                I18n.T("新版设备默认 TLS 加密 · 首次核对配对码\n") +
+                I18n.T("内置表情与头像：Twemoji · CC BY 4.0\n") +
+                I18n.T("© Twitter, Inc. 及贡献者；许可随程序内置。"),
                 Theme.Small,
                 Theme.Muted);
             note.Dock = DockStyle.Fill;
             note.Margin = Padding.Empty;
             body.Controls.Add(note, 0, 4);
             Surface.Controls.Add(body);
-            Button done = Theme.Button("确定", delegate { DialogResult = DialogResult.OK; }, true);
+            Button done = Theme.Button(I18n.T("确定"), delegate { DialogResult = DialogResult.OK; }, true);
             DialogLayout.Actions(this, done);
         }
 
@@ -572,6 +576,9 @@ namespace FeiqLight
 
         public NoticeDialog(string title, string text, string linkText, string linkUrl)
         {
+            title = I18n.T(title);
+            text = I18n.Dynamic(text);
+            if (linkText != null) linkText = I18n.T(linkText);
             bool hasLink = !String.IsNullOrWhiteSpace(linkText) && !String.IsNullOrWhiteSpace(linkUrl);
             int rawMeasured = DialogLayout.MeasureBodyHeight(text, 404, false);
             bool framed = rawMeasured > 140 || (text ?? "").Length > 240;
@@ -586,7 +593,7 @@ namespace FeiqLight
             Panel body = DialogLayout.Body(this);
             Control content = null;
             content = DialogLayout.ReadOnlyText(
-                text, "提示详情", framed, h => DialogLayout.FitTextHeight(this, content, h, 490));
+                text, I18n.T("提示详情"), framed, h => DialogLayout.FitTextHeight(this, content, h, 490));
             body.Controls.Add(content);
             if (hasLink)
             {
@@ -611,7 +618,7 @@ namespace FeiqLight
                 linkPanel.Controls.Add(link);
                 body.Controls.Add(linkPanel);
             }
-            Button done = Theme.Button("确定", delegate { DialogResult = DialogResult.OK; }, true);
+            Button done = Theme.Button(I18n.T("确定"), delegate { DialogResult = DialogResult.OK; }, true);
             DialogLayout.Actions(this, done);
             Shown += delegate { done.Focus(); };
         }
@@ -621,7 +628,7 @@ namespace FeiqLight
     {
         public MessageTextDialog(string text)
         {
-            Text = "消息全文";
+            Text = I18n.T("消息全文");
             ClientSize = new Size(640, 540);
             MinimumSize = new Size(380, 280);
             StartPosition = FormStartPosition.CenterParent;
@@ -637,7 +644,7 @@ namespace FeiqLight
                 HideSelection = false,
                 ScrollBars = RichTextBoxScrollBars.Vertical,
                 Text = MessageText.NormalizeLineBreaks(text),
-                AccessibleName = "消息全文（可选择复制）"
+                AccessibleName = I18n.T("消息全文（可选择复制）")
             };
             Theme.AttachEditMenu(content);
             Theme.ThemeScrollbars(content);
@@ -653,7 +660,7 @@ namespace FeiqLight
             var frame = new Panel { Dock = DockStyle.Fill, Padding = new Padding(22, 8, 22, 12) };
             frame.Controls.Add(card);
             Surface.Controls.Add(frame);
-            Button close = Theme.Button("关闭", delegate { DialogResult = DialogResult.OK; }, false);
+            Button close = Theme.Button(I18n.T("关闭"), delegate { DialogResult = DialogResult.OK; }, false);
             DialogLayout.StyleSecondary(close);
             DialogLayout.Actions(this, close);
             Shown += delegate

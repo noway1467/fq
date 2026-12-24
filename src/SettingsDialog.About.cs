@@ -17,8 +17,8 @@ namespace FeiqLight
 
             internal RepositoryCard()
             {
-                Text = "GitHub 仓库";
-                AccessibleName = "GitHub 仓库：github.com/noway1467/fq";
+                Text = I18n.T("GitHub 仓库");
+                AccessibleName = I18n.T("GitHub 仓库：github.com/noway1467/fq");
                 AccessibleRole = AccessibleRole.Link;
                 Font = Theme.Body;
                 Height = 64;
@@ -85,35 +85,35 @@ namespace FeiqLight
             var logo = new PictureBox
             {
                 Dock = DockStyle.Left, Width = 64, Image = Theme.AppLogo(128),
-                SizeMode = PictureBoxSizeMode.Zoom, AccessibleName = "飞Q图标"
+                SizeMode = PictureBoxSizeMode.Zoom, AccessibleName = I18n.T("飞Q图标")
             };
             logo.Disposed += delegate { logo.Image.Dispose(); };
             var identity = new Panel { Dock = DockStyle.Fill, Padding = new Padding(14, 8, 0, 0) };
             Label version = Theme.Label(
                 "Windows  " + typeof(SettingsDialog).Assembly.GetName().Version.ToString(3), Theme.Body, Theme.Muted);
-            version.AccessibleName = "关于版本";
+            version.AccessibleName = I18n.T("关于版本");
             version.Dock = DockStyle.Top;
             version.Height = 28;
-            Label title = Theme.Label("飞Q", Theme.Section, Theme.Ink);
+            Label title = Theme.Label(I18n.T("飞Q"), Theme.Section, Theme.Ink);
             title.Dock = DockStyle.Top;
             title.Height = 32;
             identity.Controls.Add(version);
             identity.Controls.Add(title);
             brand.Controls.Add(identity);
             brand.Controls.Add(logo);
-            Label intro = Theme.Label("局域网聊天、文件传输与远程控制", Theme.Body, Theme.Muted);
+            Label intro = Theme.Label(I18n.T("局域网聊天、文件传输与远程控制"), Theme.Body, Theme.Muted);
             intro.Height = 44;
             Button repository = new RepositoryCard();
             repository.Click += delegate { MessageLinks.Open(this, AboutDialog.RepositoryUrl); };
-            Button update = Theme.Button("检查更新", null, false);
-            update.AccessibleName = "关于：检查更新";
+            Button update = Theme.Button(I18n.T("检查更新"), null, false);
+            update.AccessibleName = I18n.T("关于：检查更新");
             Label updateStatus = Theme.Label("", Theme.Small, Theme.Muted);
-            updateStatus.AccessibleName = "最近更新检查状态";
+            updateStatus.AccessibleName = I18n.T("最近更新检查状态");
             updateStatus.Height = 44;
             Action refreshUpdateStatus = () =>
             {
                 if (IsDisposed || Disposing) return;
-                string text = UpdatePrompt.Session(this).StatusSummary(UpdatePrompt.CurrentVersion);
+                string text = I18n.Dynamic(UpdatePrompt.Session(this).StatusSummary(UpdatePrompt.CurrentVersion));
                 updateStatus.Text = text;
                 Size measured = TextRenderer.MeasureText(
                     text, Theme.Small, new Size(440, 0), TextFormatFlags.WordBreak);
@@ -139,10 +139,11 @@ namespace FeiqLight
             };
             autoCheckUpdates = new ToggleSwitch
             {
-                Text = "自动检查更新", Checked = automatic, Height = 40,
-                AccessibleName = "自动检查更新", BackColor = Theme.Surface
+                Text = I18n.T("自动检查更新"), Checked = automatic, Height = 40,
+                AccessibleName = I18n.T("自动检查更新"), BackColor = Theme.Surface
             };
-            Label license = Theme.Label("内置表情与头像：Twemoji · CC BY 4.0\n© Twitter, Inc. 及贡献者", Theme.Small, Theme.Muted);
+            Label license = Theme.Label(
+                I18n.T("内置表情与头像：Twemoji · CC BY 4.0\n© Twitter, Inc. 及贡献者"), Theme.Small, Theme.Muted);
             license.Height = 64;
             StyleAction(update);
             var updateHolder = new Panel { Height = 40, BackColor = Theme.Surface };

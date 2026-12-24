@@ -1,0 +1,1299 @@
+# FeiQ English UI translations (shared by Windows and Android)
+# Format: zh<TAB>en  (\n and \t escaped)
+
+# App & Common
+飞Q	FeiQ
+菜单	Menu
+设置	Settings
+关于	About
+关于飞Q	About FeiQ
+通用	General
+外观	Theme
+文件	Files
+诊断	Logs
+语言	Language
+界面语言	Language
+简体中文	简体中文
+English	English
+确定	OK
+取消	Cancel
+保存	Save
+关闭	Close
+返回	Back
+打开	Open
+退出	Quit
+刷新	Refresh
+添加	Add
+清除	Clear
+移除	Remove
+撤销	Revoke
+恢复	Restore
+删除	Delete
+清理	Clean
+重试	Retry
+继续	Resume
+暂停	Pause
+停止	Stop
+完成	Done
+拒绝	Decline
+接受	Accept
+允许	Allow
+确认	Confirm
+复制	Copy
+剪切	Cut
+粘贴	Paste
+全选	Select All
+全不选	Clear All
+搜索	Search
+全部	All
+未读	Unread
+在线	Online
+离线	Offline
+连接	Connect
+断开	Disconnect
+连接中	Connecting
+正在连接	Connecting
+正在断开	Disconnecting
+正在刷新	Refreshing
+正在查找	Searching
+正在处理…	Processing…
+正在读取…	Loading…
+正在准备…	Preparing…
+正在发送…	Sending…
+正在清理…	Cleaning…
+正在检查…	Checking…
+正在检查更新…	Checking updates…
+未设置	Not set
+无	None
+我	Me
+你：	You: 
+对方	Peer
+今天	Today
+昨天	Yesterday
+周日	Sun
+周一	Mon
+周二	Tue
+周三	Wed
+周四	Thu
+周五	Fri
+周六	Sat
+已选中	Selected
+未选中	Unselected
+已复制	Copied
+已添加	Added
+已关闭	Off
+未开启	Off
+已连接	Connected
+等待连接	Waiting
+准备中	Preparing
+失败	Failed
+不可用	Unavailable
+文件夹	Folder
+选择	Select
+查看详情	Details
+
+# Window controls
+最小化	Minimize
+最大化	Maximize
+关闭窗口	Close window
+关闭设置	Close settings
+关闭菜单	Close menu
+关闭头像	Close avatar
+关闭聊天记录	Close history
+关闭媒体浏览	Close media browser
+
+# Main window & menus
+查找联系人	Find contacts
+搜索联系人或消息	Search contacts or messages
+搜索联系人或最近消息	Search contacts or messages
+添加联系人	Add Contact
+手动添加联系人	Add contact
+连接状态指示	Connection status
+选择联系人开始聊天	Select a contact to chat
+传输任务	Transfers
+传输任务…	Transfers…
+临时浏览器传输	Web Drop
+临时浏览器	Web Drop
+共享与远控	Share & Remote
+共享与远控…	Share & Remote…
+共享本机文件夹	Share Folders
+允许控制本机	Allow Remote Control
+上次远程连接	Last Remote Session
+已移除的联系人	Hidden Contacts
+已移除的联系人…	Hidden Contacts…
+添加到 Windows 发送到菜单…	Add to Send To Menu…
+资源管理器右键文件 → 发送到 → 飞Q。选择联系人后再确认发送。	Right-click a file in Explorer -> Send to -> FeiQ, then pick a contact.
+没有找到联系人	No contacts found
+没有找到	No results
+没有结果	No results
+没有未读消息	No unread messages
+当前没有在线联系人	No online contacts
+暂无会话	No conversations
+换个昵称、备注或消息关键词试试	Try another name, alias, or keyword
+同一局域网内启动飞Q的设备会自动出现	Devices running FeiQ on this LAN appear automatically
+会话列表	Conversations
+会话列表，下拉刷新	Conversations, pull to refresh
+刷新联系人	Refresh contacts
+个人头像	Profile avatar
+个人头像设置	Profile avatar
+个人头像，打开菜单	Profile avatar, open menu
+个人头像，打开设置	Profile avatar, open settings
+返回会话列表	Back to conversations
+主题模式	Theme
+自动（跟随系统）	Auto (System)
+日间	Light
+夜间	Dark
+浏览器访客	Web Guest
+已移除的设备	Removed device
+请先连接	Connect first
+请先连接局域网	Connect to LAN first
+请先点击“连接”，再下拉刷新联系人	Tap Connect first, then pull to refresh contacts
+连接服务尚未就绪，请稍后重试	Service not ready, try again later
+连接服务未就绪	Service not ready
+服务已停止，请重试	Service stopped, try again
+服务已断开，请重新操作	Service disconnected, try again
+等待 Wi-Fi、热点或以太网恢复	Waiting for Wi-Fi, hotspot, or Ethernet
+等待 Wi-Fi、热点或以太网	Waiting for Wi-Fi, hotspot, or Ethernet
+
+# Settings Dialog / Page
+设置操作栏	Settings actions
+个人资料、网络端口与窗口行为	Profile, language, port, and window
+明暗主题、配色预设与聊天背景	Theme, colors, font size, and wallpaper
+自动接收、发送额度与本地存储	Auto-receive, limits, and storage
+故障日志记录与本机运行信息	Diagnostic logs and local info
+版本信息、项目地址与检查更新	Version, repository, and updates
+当前标签	Current tab
+切换标签	Switch tab
+个人资料	Profile
+消息与窗口	Messages & Window
+文件接收	Receiving
+文件发送	Sending
+存储管理	Storage
+主题与配色	Theme & Accent
+预览与背景	Preview & Wallpaper
+故障诊断	Diagnostics
+本机信息	Device Info
+更换头像…	Change…
+更换头像	Change
+昵称	Nickname
+部门	Group
+端口	Port
+关闭时收起到托盘	Close to system tray
+新消息气泡通知	Message notifications
+开机自启动	Launch at startup
+打开主窗口快捷键	Global hotkey
+清除主窗口快捷键	Clear hotkey
+打开应用时自动恢复连接	Auto-connect on launch
+息屏保持连接	Keep alive when screen off
+后台常驻	Background Keep-Alive
+后台剪贴板与截图	Background Clipboard
+电池与后台权限	Battery & Background
+保持局域网收发，耗电会增加；系统回收后尝试恢复。开启剪贴板同步期间也会保持连接。	Keeps LAN active with higher battery use and retries if stopped. Also stays active during clipboard sync.
+无法打开电池设置，请在系统设置中管理飞Q后台权限	Cannot open battery settings. Manage FeiQ in system settings.
+自动接收文件	Auto-receive files
+断网/重启自动重试收发	Auto-retry after disconnect
+自动重试收发	Auto-retry transfers
+向已配对设备发送的文字可等待上线，文件继续重试	Pending texts to paired peers wait for online; files retry automatically
+拖入文件自动发送	Auto-send dropped files
+仅发本次拖入文件，不夹带草稿或已排队附件	Send dropped files only, without draft text or queued items
+单批文件上限（100–50000）	Max files per batch (100–50000)
+待处理文件上限（100–50000）	Max pending files (100–50000)
+待处理文件上限（已完成不计，100–50000）	Max pending files (100–50000)
+同时接收文件数（1–6）	Concurrent receives (1–6)
+下载总限速（0 不限速）	Speed limit (0 = unlimited)
+下载限速单位	Speed limit unit
+文件保存文件夹	Download folder
+文件保存目录	Download folder
+选择文件夹	Browse
+选择保存文件夹	Choose Folder
+选择飞Q接收文件的保存文件夹	Choose download folder for FeiQ
+恢复默认目录	Reset Default
+打开保存文件夹	Open Folder
+迁移应用内已接收文件	Migrate Internal Files
+迁移已接收文件	Migrate Received Files
+迁移文件	Migrate
+授权默认下载目录	Grant Download Access
+下载目录权限已就绪	Download folder permission ready
+保存目录已更新，之后接收的文件会自动保存到此目录	Folder updated. Future files will save here.
+清理已接收文件	Clear Received
+清理发送缓存	Clear Cache
+按条件清理聊天记录	Clean History
+整理聊天记录索引	Compact Index
+聊天记录保存、导入与导出	Backup & Import
+存储管理操作	Storage actions
+仅清理飞Q登记的接收文件，包含以前保存目录中的文件。	Only clears files tracked by FeiQ, including previous folders.
+撤销尚未接收的文件邀请并删除暂存副本？原文件不受影响。	Revoke pending offers and delete staged copies? Original files stay intact.
+没有可清理的发送缓存	No send cache to clear
+夜间模式	Dark mode
+跟随系统主题	Follow system theme
+跟随系统切换	Follow system theme
+主题颜色	Accent Color
+经典蓝	Blue
+青绿色	Teal
+紫罗兰	Purple
+琥珀金	Amber
+绯樱粉	Rose
+墨韵灰	Slate
+聊天外观	Chat appearance
+主题预览	Theme preview
+今天也保持联系	Stay connected today
+消息与输入字号预览	Message font size preview
+晴空 · 经典	Sky · Classic
+薄荷 · 日间	Mint · Light
+暖阳 · 日间	Sun · Light
+绯樱 · 日间	Rose · Light
+深海 · 夜间	Ocean · Dark
+森幽 · 夜间	Forest · Dark
+暮紫 · 夜间	Dusk · Dark
+石墨 · 夜间	Slate · Dark
+聊天字号	Chat font size
+聊天背景	Wallpaper
+纯色	Solid
+星环	Orbits
+流线	Lines
+网格	Grid
+极光	Aurora
+我的图片	Image
+选择背景图片…	Choose Image…
+已选择背景图片 · 更换	Image selected · Change
+选择聊天背景（不超过 20 MiB）	Choose wallpaper (max 20 MiB)
+读取背景图片中…	Loading wallpaper…
+无法使用图片	Cannot use image
+请先选择背景图片	Choose a wallpaper image first
+背景图片不可用，已使用内置背景	Wallpaper unavailable; using built-in
+记录故障诊断	Diagnostic logging
+仅记时间与事件码（限 128 KiB），不含聊天与路径	Logs timestamps and event codes only (max 128 KiB), no text or paths
+查看诊断记录	View Logs
+清除诊断记录	Clear Logs
+诊断记录	Diagnostic Logs
+诊断记录（可选择复制）	Diagnostic Logs (selectable)
+诊断记录已清除	Diagnostic logs cleared
+连接详情	Connection details
+尚未连接局域网	Not connected to LAN
+读取失败	Read failed
+清除失败	Clear failed
+设置错误	Settings error
+昵称不能为空	Nickname is required
+昵称须为 1–64 个字符	Nickname must be 1–64 characters
+分组最多 64 个字符	Group must be at most 64 characters
+端口须为 1024–65535 的整数	Port must be 1024–65535
+端口须为 1024–65535	Port must be 1024–65535
+单批文件上限须为 100–50000 的整数	Batch limit must be 100–50000
+单批文件上限须为 100–50000	Batch limit must be 100–50000
+待处理文件上限须为 100–50000 的整数	Pending limit must be 100–50000
+待处理文件上限须为 100–50000	Pending limit must be 100–50000
+同时接收文件数须为 1–6 的整数	Concurrent limit must be 1–6
+请输入 0–1048576 的整数（KB/s）	Enter 0–1048576 (KB/s)
+请输入 0–1024 的整数（MB/s）	Enter 0–1024 (MB/s)
+快捷键须包含 Ctrl 或 Alt；不可使用 F12 或 Ctrl+Alt+Delete	Hotkey needs Ctrl or Alt; F12 and Ctrl+Alt+Delete are reserved
+快捷键已被其他程序占用，请更换组合键	Hotkey is in use by another app
+设置未保存，请检查设备存储空间	Settings not saved. Check storage space.
+已保存；昵称、头像、主题和接收选项立即生效，端口下次连接生效	Saved. Most settings apply now; port applies on reconnect.
+主题模式未保存，请检查设备存储空间	Theme not saved. Check storage space.
+聊天记录整理完成	Index Compacted
+整理未完成	Compaction Failed
+
+# About & Updates
+GitHub 仓库	GitHub Repository
+GitHub 仓库：github.com/noway1467/fq	GitHub: github.com/noway1467/fq
+GitHub 仓库\ngithub.com/noway1467/fq	GitHub Repository\ngithub.com/noway1467/fq
+源码	Source
+飞Q图标	FeiQ icon
+关于版本	App version
+局域网聊天、文件传输与远程控制	LAN chat, file transfer, and remote control
+局域网聊天与文件传输	LAN chat & file transfer
+ · 局域网聊天与文件传输	 · LAN chat & file transfer
+检查更新	Check Updates
+关于：检查更新	Check for updates
+最近更新检查状态	Last update check
+自动检查更新	Auto-check updates
+内置表情与头像：Twemoji · CC BY 4.0\n© Twitter, Inc. 及贡献者	Emoji & avatars: Twemoji · CC BY 4.0\n© Twitter, Inc. and contributors
+默认 TLS 加密 · 首次核对配对码\n内置头像：Twemoji · CC BY 4.0（© Twitter, Inc. 及贡献者）	TLS encryption · Verify code on first pair\nAvatars: Twemoji · CC BY 4.0 (© Twitter, Inc. & contributors)
+新版设备默认 TLS 加密 · 首次核对配对码\n	TLS encryption · Verify code on first pair\n
+内置表情与头像：Twemoji · CC BY 4.0\n	Emoji & avatars: Twemoji · CC BY 4.0\n
+© Twitter, Inc. 及贡献者；许可随程序内置。	© Twitter, Inc. & contributors; license bundled.
+当前版本信息	Current version
+更新日志	Release Notes
+更新日志内容	Release notes
+复制更新日志	Copy Notes
+复制未完成	Copy failed
+打开下载页	Download
+无法读取更新信息，请稍后重试。	Unable to check updates. Try again later.
+检查更新失败	Update Check Failed
+自动检查更新未完成	Auto update check failed
+手动检查更新未完成	Update check failed
+最近检查：尚未检查	Last check: Never
+检查失败	Check failed
+网络不可用或无法读取更新信息	Network unavailable or update info unreadable
+系统没有可用的浏览器	No browser available
+没有可用的浏览器	No browser available
+没有可用浏览器	No browser available
+
+# Contacts, Pairing & Profile
+联系人资料	Contact Info
+联系人资料头像	Contact avatar
+联系人资料头像，点击查看大图	Contact avatar, tap to enlarge
+点击查看大图	Click to enlarge
+无法查看头像	Cannot view avatar
+联系人资料昵称	Contact nickname
+留空恢复对方昵称	Leave blank for default name
+联系人资料部门	Contact group
+IP 地址	IP Address
+联系人资料地址	Contact address
+传输安全	Security
+旧版不支持	Legacy (unencrypted)
+TLS 加密	TLS Encrypted
+联系人安全状态	Security status
+头像	Avatar
+头像大图	Full avatar
+头像图片无法解码	Cannot decode avatar image
+选择本地图片…	Local Image…
+选择头像图片	Choose Avatar Image
+使用默认头像	Default Avatar
+默认头像	Default
+本地图片	Local
+内置头像列表	Built-in avatars
+所选头像预览	Avatar preview
+所选头像	Selected avatar
+使用此头像	Use Avatar
+处理图片中…	Processing…
+读取图片中…	Loading…
+设置备注	Set Alias
+设置备注…	Set Alias…
+备注名称	Alias
+联系人备注	Contact alias
+仅本机显示，留空恢复昵称	Local only; leave blank to reset
+取消置顶	Unpin
+置顶会话	Pin Chat
+关联旧会话	Merge Old Chat
+关联旧会话…	Merge Old Chat…
+剪贴板同步	Clipboard Sync
+剪贴板同步未更改	Clipboard sync unchanged
+浏览共享文件	Shared Files
+浏览共享文件…	Shared Files…
+控制 Windows 桌面	Remote Desktop
+控制 Android 手机	Remote Phone
+控制 Android 手机…	Remote Phone…
+撤销设备信任	Revoke Trust
+撤销设备信任…	Revoke Trust…
+撤销设备信任？	Revoke Device Trust?
+下次连接将重新核对配对码，并撤销该设备未完成的文件邀请。	Next connection will re-verify pairing code and revoke pending file offers.
+下次连接将重新核对两端配对码。	Next connection will re-verify pairing codes.
+清空聊天记录	Clear Chat
+清空聊天记录…	Clear Chat…
+删除联系人	Remove Contact
+删除联系人…	Remove Contact…
+仅清空本机聊天记录，已接收文件保留。	Clears local chat history only; received files stay intact.
+仅从列表移除，已接收文件保留，新消息会自动恢复。	Removes from list only; received files stay and new messages restore it.
+仅从本机列表移除，已接收文件保留；收到新消息会自动恢复。	Removes from list only; received files stay and new messages restore it.
+同时删除聊天记录	Also delete chat history
+确认删除	Delete
+操作说明	Details
+没有已移除的联系人	No hidden contacts
+恢复已移除的联系人	Hidden Contacts
+恢复会话	Restore
+当前没有可选择的联系人	No contacts available
+对方 IP 地址或连接码串	Peer IP or pairing code
+IP 地址或连接码串	IP or pairing code
+好友 IP 地址	Peer IP address
+添加联系人结果	Add contact result
+从图片识别…	Scan Image…
+扫一扫 / 从图片识别	Scan QR / Image
+我的连接二维码	My QR Code
+本机连接二维码	Device QR code
+让另一台设备扫码；本机确认允许后完成配对。	Scan from another device, then approve on this device.
+复制连接码串	Copy Code
+连接码	Pairing Code
+选择连接二维码图片	Choose QR Code Image
+未找到二维码，请选择清晰的完整图片。	No QR code found. Choose a clear, complete image.
+已识别，点击添加完成配对。	QR recognized. Click Add to pair.
+请输入有效 IPv4 地址，端口为 1024–65535。	Enter a valid IPv4 address (port 1024–65535).
+正在验证连接码，请在对方设备允许连接…	Verifying code, approve on the other device…
+已完成设备配对	Device paired
+连接未完成	Connection Failed
+操作未完成	Action Failed
+扫码配对请求	QR Pairing Request
+核对设备安全身份	Verify Device Identity
+请确认是你刚扫码的设备。	Confirm this is the device you just scanned.
+请核对两台设备上的配对码，一致后再继续。	Verify the pairing code matches on both devices.
+信任后可在联系人菜单撤销。	You can revoke trust anytime in the contact menu.
+允许连接	Allow
+信任并继续	Trust & Continue
+将先核对配对码。	Pairing code will be verified first.
+开启后，双方可同步剪贴板中的文字和图片。	Allows syncing copied text and images between both devices.
+开启剪贴板同步	Enable Clipboard Sync
+确认信任	Confirm Trust
+是否允许远程控制？	Allow Remote Control?
+允许远程控制？	Allow Remote Control?
+对方可以查看屏幕并操作这台电脑。按 Ctrl+Alt+F12 停止控制。	Peer can view and control this PC. Press Ctrl+Alt+F12 to stop.
+对方可以查看屏幕并操作这台手机。可在本机随时停止控制。	Peer can view and control this phone. Stop anytime here.
+允许本次控制	Allow Once
+始终允许此设备	Always allow this device
+未命名设备	Unnamed Device
+对方设备	Peer Device
+配对码	Code
+确认详情	Confirmation details
+提示详情	Notice details
+分享到飞Q · 选择联系人	Share to FeiQ · Pick Contact
+请先重新配对	Pair Again First
+先向当前设备发送一条消息并在两端核对身份，再关联旧会话。	Send a message and verify identity before merging an old chat.
+请先向当前设备发送一条消息，在两端核对身份后再关联旧会话	Send a message and verify identity before merging an old chat
+没有可关联的离线会话。	No offline chats to merge.
+没有可关联的离线会话	No offline chats to merge
+选择旧会话	Select Old Chat
+选择此会话	Select
+关联并合并	Merge
+设备状态已变化，请重新选择并核对身份。	Device state changed. Select again and verify.
+设备状态已变化，请重新选择并核对身份	Device state changed. Select again and verify
+旧会话已关联，没有新增记录。	Merged. No new messages added.
+旧会话已关联，没有新增记录	Merged. No new messages added
+关联未完成	Merge Failed
+请先处理文件	Handle Pending Files First
+此会话还有待接收、准备发送或传输中的任务。请先完成或处理这些任务，再清空记录。	Finish or cancel pending transfers in this chat before clearing.
+此会话还有待接收文件，请先接收或拒绝。	Receive or decline pending files first.
+
+# Chat screen & Composer & Menus
+聊天联系人头像	Contact avatar
+聊天联系人昵称	Contact name
+聊天联系人状态	Contact status
+会话菜单	Chat menu
+聊天记录	History
+消息输入框	Message input
+输入消息…	Type a message…
+消息	Message
+发送消息	Send
+表情	Emoji
+发送文件	Send File
+发送文件夹	Send Folder
+发送文件夹…	Send Folder…
+发送附件	Send Attachment
+选择文件（可多选）	Choose Files
+选择文件夹（保留目录）	Choose Folder
+选择发送的文件夹，保留内部目录结构	Choose folder to send (keeps structure)
+移除附件	Remove attachments
+添加待发送文件	Attach files
+Enter 发送	Enter to send
+Enter 发送，Shift+Enter 换行	Enter to send, Shift+Enter newline
+推送文本到剪贴板	Push to Peer Clipboard
+推送到对方剪贴板	Push to Peer Clipboard
+推送剪贴板未完成	Clipboard Push Failed
+引用回复预览	Reply preview
+取消引用回复	Cancel reply
+回到最新消息	Latest
+回到聊天底部	Scroll to bottom
+消息多选操作栏	Message selection bar
+已选 0 条	0 selected
+删除文件	Del Files
+批量删除本机文件	Delete local files
+消息悬浮菜单	Message actions
+消息操作：复制、转发、引用、删除、删除文件、多选	Message actions
+管理会话…	Manage Chat…
+外观设置…	Appearance…
+关闭会话	Close Chat
+查看全文	Full Text
+查看全文 / 选段复制	View Full Text
+全文	Full
+消息全文	Full Message
+消息全文（可选择复制）	Full Message (selectable)
+消息全文（长按选择复制）	Full Message (long-press to copy)
+复制消息	Copy Message
+复制整条消息	Copy All
+复制所选文字	Copy Selection
+复制文件路径	Copy Path
+复制文件名	Copy Name
+复制文件位置	Copy Location
+引用	Reply
+引用回复	Reply
+转发	Forward
+转发…	Forward…
+转发到	Forward to
+确认转发	Forward
+正在转发…	Forwarding…
+已提交转发	Forwarded
+转发失败	Forward Failed
+转发未完成，请检查附件或连接后重试。	Forward failed. Check files or connection.
+没有可转发的联系人，请检查连接或设备配对。	No peers available to forward.
+转发文本 · 选择联系人后确认发送	Forward text · Pick contact
+多选	Select
+选择多条消息	Select Messages
+退出多选	Exit Select
+删除消息	Delete Message
+删除这条消息	Delete Message
+删除这条消息？	Delete this message?
+删除记录	Delete Record
+删除此附件记录？	Delete attachment record?
+删除本机文件	Delete Local File
+删除所选本机文件	Delete Local Files
+删除这个文件？	Delete this file?
+删除所选文件？	Delete selected files?
+删除选中的本机文件？	Delete selected local files?
+打开文件	Open File
+打开方式…	Open With…
+打开文件所在目录	Show in Folder
+打开文件位置	Show in Folder
+分享文件	Share File
+查看保存位置	Save Location
+保存位置	Save Location
+保存到当前文件夹	Save to Current Folder
+文件已保存到当前文件夹	Saved to current folder
+重新发送	Resend
+重新发送（可能重复）	Resend (may duplicate)
+重新接收	Receive Again
+继续接收	Resume
+继续剩余	Resume Rest
+取消剩余	Cancel Rest
+重发此批	Resend Batch
+丢弃草稿	Discard Draft
+删除草稿	Delete Draft
+拒绝此文件	Decline File
+拒绝这批文件	Decline Batch
+拒绝这批	Decline All
+拒绝单个文件	Decline File
+拒绝此文件？	Decline this file?
+拒绝这批文件？	Decline these files?
+取消发送	Cancel Send
+取消发送？	Cancel sending?
+取消发送此文件？	Cancel sending this file?
+取消此文件	Cancel File
+取消本条全部未完成文件	Cancel All Pending
+取消接收	Cancel Receive
+取消任务	Cancel
+取消当前任务？	Cancel current transfer?
+文件传输	File Transfer
+文件操作	File Actions
+接收文件	Receive File
+接收	Receive
+续传	Resume
+重发	Resend
+点击接收	Tap to receive
+点击查看媒体	Tap to view
+尚未保存\n点击定位消息	Not saved\nTap to locate
+尚未保存 · 点击定位	Not saved · Locate
+预览加载中…	Loading…
+预览不可用	No preview
+预览不可用 · 点击定位	No preview · Locate
+正在生成预览	Generating preview
+引用消息	Quoted message
+定位引用消息	Jump to quoted message
+原消息未在本机历史中	Original message not in local history
+原消息已删除或未在本机历史中	Original message deleted or unavailable
+该消息已删除或不在当前可加载的聊天记录中。	Message deleted or not in loaded history.
+这条消息已删除。	This message was deleted.
+无法定位	Cannot Locate
+正在加载聊天记录…	Loading chat history…
+本地记录	Local history
+长文本将作为 TXT 附件发送	Long text will send as TXT file
+长文本将作为 TXT 附件发送  	Long text will send as TXT file  
+长文本.txt	long-text.txt
+输入已满	Input Full
+输入已满，未插入表情	Input full, emoji not inserted
+空间不足，未插入表情；请先删去部分文字。	Input full. Delete some text first.
+松开以排队发送	Drop to queue
+松开以发送文件	Drop to send
+松开以添加附件	Drop to attach
+只发送本次拖入的文件，保留输入框草稿	Sends dropped files only; keeps draft
+附件会先加入待发送列表	Files will be added to attachments
+拖入文件发送失败	Drop send failed
+正在发送，请勿重复点击	Sending, please wait
+会话尚未就绪，请稍后重试	Chat not ready, try again
+我的资料	My Profile
+联系人	Contact
+笑脸与心情	Smileys
+手势与人物	People
+爱心与庆祝	Hearts
+动物与自然	Nature
+食物与饮料	Food
+活动与物品	Objects
+颜文字	Kaomoji
+表情网格	Emoji grid
+表情选择面板	Emoji picker
+收到文件	File received
+收到新消息	New message
+新消息	New message
+局域网连接	LAN Connection
+
+# Transfer states & badges
+待接收	Pending
+待接收 · 点击接收	Pending · Click to receive
+等待接收	Waiting
+等待对方接收	Waiting for peer
+排队中	Queued
+接收中	Receiving
+发送中	Sending
+传输中	Transferring
+已保存	Saved
+已接收	Received
+已发送	Sent
+已送达	Delivered
+送达	Delivered
+已发送（非保存确认）	Sent (not yet saved)
+对方已校验保存	Saved by peer
+对方已拒绝	Declined by peer
+已拒绝	Declined
+已暂停	Paused
+已取消	Canceled
+已取消发送	Send canceled
+已撤销	Revoked
+对方已取消发送	Canceled by peer
+已取消，可重试	Canceled, retryable
+已取消 · 点击重试	Canceled · Click to retry
+已取消，可重新接收	Canceled, can receive again
+连接中 · 点击取消	Connecting · Click to cancel
+接收中 · 点击取消	Receiving · Click to cancel
+失败，可续传	Failed, resumable
+接收失败 · 点击续传	Failed · Click to resume
+已恢复 · 点击续传	Resumed · Click to resume
+已导入记录	Imported
+历史邀请 · 无活动传输	Past offer · Inactive
+本机文件已删除	Deleted locally
+本机已删除	Deleted locally
+文件已删除或不可用	File missing or unavailable
+原文件不可用	Source file unavailable
+已停止自动发送	Auto-send stopped
+等待确认	Pending
+等待对方确认	Awaiting ack
+未确认	Unconfirmed
+未确认送达	Unconfirmed
+发送未确认	Unconfirmed
+（对方程序已收到，不代表已读）	(Delivered to app, not read receipt)
+等待再次上线重试	Waiting for peer to reconnect
+等待上线自动发送	Waiting for peer online
+等待设备身份验证	Waiting for device verification
+正在继续剩余文件	Resuming remaining files
+本地准备中 · 尚未发送	Preparing · Not sent
+已排队 · 尚未发送	Queued · Not sent
+未发送 · 草稿已保留	Not sent · Draft kept
+未发送 · 重启已中断	Not sent · Interrupted
+正在取消发送…	Canceling…
+连接已断开	Disconnected
+中断	Interrupted
+继续中	Resuming
+
+# Transfer Tasks window/page
+传输任务操作	Transfer actions
+传输任务列表	Transfers list
+传输来源	Sources
+传输任务来源	Transfer sources
+正在读取传输记录…	Loading transfers…
+暂无传输任务\n收到或发送的文件会显示在这里	No transfers yet\nSent and received files appear here
+搜索文件或设备	Search files or devices
+搜索传输任务	Search transfers
+进行中	Active
+待处理	Pending
+已完成	Done
+没有匹配的文件或设备	No matching files or devices
+当前筛选下没有传输任务	No transfers in this filter
+选择任务查看保存位置和操作	Select a task to view location and actions
+任务操作	Actions
+暂停排队	Pause Queue
+暂停接收	Pause Receive
+暂停并保留断点	Pause (keep partial)
+取消接收并清理断点	Cancel (delete partial)
+查看会话	Open Chat
+查看所在会话	Open Chat
+继续当前列表中的接收	Resume Listed Receives
+暂停当前列表中的接收	Pause Listed Receives
+只重试当前列表中的失败项	Retry Listed Failed
+取消当前列表中的未完成任务	Cancel Listed Pending
+取消排队发送任务	Cancel Queued Sends
+取消排队发送任务？	Cancel queued sends?
+取消排队	Cancel Queue
+当前范围内没有可重试的失败项	No failed tasks to retry here
+当前范围内没有可取消的未完成任务	No pending tasks to cancel here
+取消当前范围未完成任务？	Cancel pending tasks in scope?
+所选任务中没有可暂停的接收	No active receives to pause
+所选任务中没有可继续的接收	No paused receives to resume
+传输记录刷新失败	Failed to refresh transfers
+记录已变更	Record Changed
+记录删除未完成	Delete Failed
+读取记录失败，请重试	Failed to read records, try again
+批量取消未完成	Batch Cancel Failed
+任务未完成	Task Failed
+鼠标滚轮或按住拖动横向滚动，左右键切换来源	Scroll or drag horizontally; use Left/Right keys to switch source
+
+# History Search, Browser, Cleanup & Storage
+聊天记录搜索结果	Search results
+聊天记录搜索列表	Search results list
+搜索聊天记录	Search history
+搜索消息或文件名	Search messages or files
+全部记录	All
+图片 / 视频	Media
+图片/视频	Media
+链接	Links
+上一页	Prev
+下一页	Next
+末页	Last
+跳转	Go
+跳转页码	Page number
+页码	Page
+定位到聊天消息	Jump to message
+定位媒体消息	Jump to media
+定位到原消息	Jump to message
+打开链接	Open Link
+复制链接	Copy Link
+媒体、文件与链接	Media, Files & Links
+本机可用	Available locally
+本机文件不可用	File unavailable
+此分类暂无记录	No items in this category
+全局聊天记录搜索	Global history search
+聊天记录 · 搜索中…	History · Searching…
+请先连接后搜索历史	Connect to search history
+没有匹配的聊天记录	No matching messages
+可搜索消息正文或文件名	Search message text or filenames
+清理筛选	Cleanup Filters
+清理筛选联系人	Filter contact
+清理筛选日期	Filter date
+清理筛选附件大小	Filter size
+正在统计…	Calculating…
+全部联系人	All Contacts
+全部日期	All Dates
+7 天前	Older than 7d
+30 天前	Older than 30d
+90 天前	Older than 90d
+180 天前	Older than 180d
+不限大小	Any Size
+仅含附件	With Files
+日期范围	Date Range
+附件大小	File Size
+清理预览	Preview
+可释放空间	Reclaimable
+清理接收文件	Delete Files
+删除聊天记录	Delete Messages
+没有可清理的记录或文件	Nothing to clean
+确认删除聊天记录？	Delete chat messages?
+确认删除本机接收文件？	Delete local received files?
+聊天记录已清理	History Cleaned
+删除记录未完成	Delete Failed
+接收文件已清理	Files Cleaned
+清理文件未完成	Cleanup Failed
+清理未完成，请检查存储空间和权限后重试	Cleanup failed. Check storage and permissions.
+文件服务已停止，请重新连接后清理	Service stopped. Reconnect to clean.
+聊天记录管理	History Storage
+聊天记录保存位置	History Location
+聊天记录目录	History folder
+选择文件夹并迁移	Move to Folder
+选择保存文件夹并迁移	Move to Folder
+应用内保存	App Storage
+使用应用内保存	Use App Storage
+所选文件夹自动保存加密副本，迁移后原副本保留。	Auto-saves an encrypted copy to the folder; old copy stays intact.
+导出聊天记录	Export History
+口令加密导出	Export Encrypted
+导入聊天记录	Import History
+导入会合并新记录，保留本机记录和删除标记。附件文件需另行保存。	Merges new records while keeping local history and deletions. Files are not included.
+聊天记录操作结果	Result
+备份联系人多选	Select contacts
+已选择联系人数量	Selected contacts
+暂无可选择的联系人	No contacts available
+选择要导入的联系人	Select Contacts to Import
+选择要导出的联系人	Select Contacts to Export
+导入所选	Import
+导出所选	Export
+请至少选择一个联系人	Select at least one contact
+设置备份口令	Set Backup Passphrase
+输入备份口令	Enter Backup Passphrase
+备份口令	Passphrase
+再次输入口令	Confirm passphrase
+加密导出	Export
+校验备份	Verify
+两次口令不一致，请重新输入。	Passphrases do not match.
+所选联系人没有可导出的聊天记录	No messages to export
+所选联系人没有可导出的聊天记录。	No messages to export.
+备份中没有可导入的聊天记录	No messages to import
+备份中没有可导入的聊天记录。	No messages to import.
+备份联系人无效	Invalid backup contact
+无法创建备份文件	Cannot create backup file
+无法打开备份文件	Cannot open backup file
+正在处理聊天记录，请稍候	Processing history, please wait
+正在复制并校验聊天记录…	Copying and verifying…
+正在压缩并加密…	Compressing and encrypting…
+正在校验备份…	Verifying backup…
+正在合并记录…	Merging records…
+已取消导入	Import canceled
+没有新增记录，重复或已删除的记录已跳过	No new records; duplicates and deleted items skipped
+没有新增记录，重复或已删除的记录已跳过。	No new records; duplicates and deleted items skipped.
+选择聊天记录保存文件夹；迁移后原副本保留	Choose history folder (original copy kept)
+服务已停止，请重新打开聊天记录管理	Service stopped. Reopen History Storage.
+联系人选择已失效，请重新导出	Selection expired. Export again.
+服务已停止，请重新导入	Service stopped. Import again.
+
+# Guest / Web Drop
+待分享文件	Files to Share
+0 个文件	0 files
+分享链接	Share Link
+允许上传	Allow Upload
+允许浏览器上传	Allow browser upload
+文本互传	Text Exchange
+允许文本互传	Allow text exchange
+局域网地址	LAN Address
+临时传输网络地址	LAN address
+暂无可用局域网地址	No LAN address
+链接有效期	Link Lifetime
+链接有效期单位	Lifetime unit
+不过期	Never
+不限时长	No expiry
+输入时长	Duration
+有效期已保存	Lifetime saved
+保存有效期	Save
+每次最多接收 1000 个文件，共 100 GiB	Up to 1000 files (100 GiB) per upload
+从开启时起计算，退出期间也计时。重启后在原网络恢复有效分享。	Starts when opened; keeps counting while closed. Resumes on same network.
+分享列表	Active Shares
+待恢复	Pending
+待恢复分享	Pending Shares
+添加文件	Add Files
+添加文件夹	Add Folder
+选择文件	Choose Files
+重新选择	Reselect
+移除所选	Remove
+清空列表	Clear
+添加待分享文件	Add files to share
+移除选中文件	Remove selected
+清空待分享列表	Clear list
+临时分享文件	Share Files
+临时传输链接	Share Link
+二维码	QR Code
+刷新局域网地址	Refresh IP
+重新扫描本机局域网地址	Rescan LAN addresses
+查看已接收	Received
+查看已接收文件	View Received
+仅本次会话开放；文本不进聊天历史，会话结束自动清空。	Session only; texts are not saved to history and clear on end.
+开启临时传输	Start Sharing
+开放中 · 不过期	Active · Never expires
+新建分享	New Share
+结束临时传输	End Share
+接收文件与文本互传	Receive files & text
+点击添加或拖入文件	Click or drop files here
+恢复中…	Restoring…
+全部重试	Retry All
+返回列表	Back
+读取分享记录失败	Failed to load shares
+正在检查待恢复分享…	Checking pending shares…
+当前没有待恢复的分享	No pending shares
+当前没有开放的分享	No active shares
+请重试	Retry
+结束分享	End
+重试恢复	Retry
+清理记录	Remove
+记录未清理	Remove Failed
+记录未清理，请重试	Remove failed, try again
+分享未结束	Stop Failed
+分享未结束，请重试	Stop failed, try again
+网络已切换，分享已暂停	Network changed, share paused
+本次临时传输已到期结束	Share expired and ended
+临时传输已到期，分享已结束	Share expired and ended
+临时传输已结束，完整文件已保留	Share ended; saved files kept
+临时传输已结束，已接收文件保留	Share ended; received files kept
+传输已结束，重新开启可获取新链接	Ended. Start a new share for a fresh link.
+会话文本列表	Session texts
+还没有文本\n访客发来的显示在左侧，你发布的显示在右侧	No texts yet\nGuest messages on left, yours on right
+收到 0 条 · 已发布 0 条	0 received · 0 sent
+收到 0 / 64 条 · 已发布 0 / 64 条	0/64 received · 0/64 sent
+仅本次会话 · 结束自动清空	Session only · Clears on end
+仅本次会话可见，结束自动清空	Session only; clears on end
+发布给访客	Send to Guest
+0 / 4096 UTF-8 字节	0 / 4096 UTF-8 bytes
+输入或手动粘贴文本…	Type or paste text…
+输入要发布给访客的纯文本	Type text for guest
+发送给访客的纯文本	Text for guest
+点击气泡选中后可复制	Click a bubble to copy
+复制文本	Copy Text
+复制我发布的文本	Copy my text
+复制访客文本	Copy guest text
+文本对话	Text Chat
+文本	Text
+已发布给本次会话的访客	Sent to guest
+已复制选中文本	Copied
+会话已结束	Session ended
+内部存储根目录	Internal Storage
+已授权文件夹	Authorized Folder
+已选文件	Selected Files
+正在恢复分享…	Restoring shares…
+等待局域网地址恢复	Waiting for LAN address
+已连回原 Wi-Fi？	Back on original Wi-Fi?
+恢复分享	Restore
+选择临时分享的文件	Choose Files to Share
+请先开启临时传输。	Start sharing first.
+没有可用的局域网地址。	No LAN address available.
+没有可用的局域网，请先连接 Wi-Fi、热点或以太网。	No LAN available. Connect Wi-Fi, hotspot, or Ethernet.
+已忽略空文件夹、链接及名称不安全或不可读取的条目	Skipped empty folders, symlinks, or unreadable items
+
+# Shared Folders, Remote Control & Tools
+共享文件夹	Shared Folders
+只读共享 · 最多 20 个文件夹 · 双击目录项打开本地位置	Read-only · Up to 20 folders · Double-click to open
+6 位连接码	6-digit code
+6 位连接码（10 分钟内有效）	6-digit code (valid 10 min)
+共享连接码	Share code
+复制连接码	Copy Code
+已复制连接码	Code copied
+复制失败	Copy Failed
+开启共享	Start Sharing
+停止共享	Stop Sharing
+共享文件夹列表	Shared folders
+暂无共享文件夹	No shared folders
+点击「添加文件夹」开始只读共享	Click "Add Folder" to start read-only sharing
+点击「添加文件夹」选择需要局域网只读共享的本地目录	Select local folders for LAN read-only sharing
+支持多选；已连接设备会自动刷新目录。	Multi-select supported; connected peers auto-refresh.
+取消所选目录的共享，保留文件和其他目录的连接。	Unshare selected folders; files stay intact.
+连接码有效 10 分钟；更新连接码不影响已连接设备。	Code valid 10 min; refreshing keeps active sessions.
+共享连接码 · 有效 10 分钟	Share code · valid 10 min
+远程控制	Remote Control
+远控连接码	Remote code
+连接需本机确认，已信任的设备除外。Ctrl+Alt+F12 停止。	Requires approval unless trusted. Ctrl+Alt+F12 to stop.
+生成连接码	New Code
+更新连接码	Refresh Code
+停止远控	Stop Remote
+停止远控（Ctrl+Alt+F12）	Stop Remote (Ctrl+Alt+F12)
+允许读取剪贴板	Allow Clipboard Read
+允许远控读取本机剪贴板	Allow remote clipboard read
+仅允许控制端点击后读取一次纯文本，不自动同步，不读取文件或图片。	Allows one-time plain-text read on demand; no auto-sync, files, or images.
+清除已配对设备	Clear Paired
+清除已配对设备？	Clear paired devices?
+将断开连接并撤销信任，下次需重新配对。	Disconnects and revokes trust; re-pairing required next time.
+清除配对	Clear
+无法打开文件夹选择器	Cannot open folder picker
+无法打开文件夹	Cannot open folder
+双击打开	Double-click to open
+共享中 · 码已过期	Sharing · Code expired
+未共享	Not sharing
+连接码已过期	Code expired
+共享未开启	Sharing off
+请更新连接码	Refresh code
+开启后生成连接码	Start to get code
+等待已配对设备	Waiting for paired peer
+关闭窗口只隐藏，需在此处或远控浮条手动停止。已配对设备可在电脑重启后连接上次。	Closing hides window; stop here or on the remote bar. Paired peers can reconnect.
+飞Q远程控制	FeiQ Remote Control
+远程控制中	Remote Active
+最小化到任务栏	Minimize
+最小化到任务栏，远控继续；点击任务栏恢复	Minimize to taskbar; remote stays active
+断开远控	Disconnect
+断开远控（Ctrl+Alt+F12）	Disconnect (Ctrl+Alt+F12)
+正在共享 · 只读	Sharing · Read-only
+未开启共享	Sharing off
+仅允许只读浏览与下载	Read-only browse and download
+添加需要共享的文件夹	Add folders to share
+正在读取文件夹名…	Reading folder names…
+移除共享文件夹	Remove Shared Folder
+仅取消这个目录的共享，不删除文件；其他目录的连接保留，移除最后一个目录时停止共享。	Unshares this folder only; files stay intact.
+开启已选文件夹	Start Sharing
+添加文件夹并开启	Add & Share
+开启手机远控	Start Remote
+已清除手机远控配对	Paired devices cleared
+开启远控辅助	Enable Accessibility
+打开系统设置	System Settings
+竖屏	Portrait
+横屏	Landscape
+设备未连接或尚未开启远控	Device offline or remote not enabled
+远控地址无效，请从联系人菜单打开	Invalid remote URL. Open from contact menu.
+上次远控地址未保存	Last remote URL not saved
+手机远程控制	Phone Remote Control
+飞Q手机远控	FeiQ Phone Remote
+飞Q远控	FeiQ Remote
+手机远控已开启	Phone remote active
+手机正在被远程控制	Phone is being controlled remotely
+远控请求待确认	Remote request pending
+请先开启飞Q远控辅助服务	Enable FeiQ Remote Accessibility first
+请先连接局域网，再开启手机远控	Connect to LAN before starting phone remote
+未获得系统录屏授权	Screen capture permission denied
+手机远控启动失败	Failed to start phone remote
+手机远控已停止	Phone remote stopped
+控制已停止	Remote control stopped
+手机	Phone
+请从联系人重新打开一次远控，以核对设备身份	Reopen remote from the contact menu to verify identity
+
+# Background Keep-Alive & Shizuku Clipboard (Android)
+后台连接状态	Background status
+重试连接	Retry
+常驻时隐藏任务卡片	Hide from Recents
+隐藏后可从通知或桌面返回。已授权 Shizuku 时，常驻期间自动恢复后台辅助。	Reopen from notification or launcher. Auto-restores helper with Shizuku.
+恢复后台辅助	Restore Helper
+重开后台辅助	Re-enable Helper
+开启后台辅助	Enable Helper
+无法打开无障碍设置，请在系统设置中开启飞Q后台辅助	Cannot open Accessibility settings. Enable FeiQ helper manually.
+普通连接中	Connected
+点击恢复后台连接	Tap to restore background
+点击恢复连接	Tap to reconnect
+后台连接中	Background Active
+连接后可同步剪贴板	Connect to sync clipboard
+尚未开启联系人同步	No contact sync enabled
+请先开启飞Q后台辅助	Enable FeiQ Background Helper first
+系统限制后台启动，点击恢复	Background restricted, tap to restore
+自动同步新增截图	Auto-sync screenshots
+剪贴板最近同步状态	Recent clipboard sync
+系统截屏未自动进入剪贴板时可开启；仅连接期间同步开启后 30 秒内的新截屏，锁屏暂停。	Syncs new screenshots within 30s while connected; pauses when locked.
+截图同步状态	Screenshot sync status
+授予相册权限	Grant Photos Access
+使用 Shizuku 后台读取剪贴板	Background read via Shizuku
+授权后，在其他应用复制的文字和图片也会同步到已开启同步的联系人。图片须由来源应用提供可读取的剪贴板内容。仅连接期间读取，锁屏暂停；关闭或撤销授权立即停止。	Syncs copied text and images from other apps while connected; pauses when locked.
+Shizuku 剪贴板状态	Shizuku status
+授权 / 重试	Authorize / Retry
+打开 Shizuku	Open Shizuku
+安装与启动说明	Setup Guide
+需安装并启动 Shizuku 13+；部分系统重启后需要重新启动。	Requires Shizuku 13+ running; may need restart after reboot.
+后台剪贴板	Background Clipboard
+请先开启后台读取开关	Enable background read switch first
+尚未安装 Shizuku，请查看安装与启动说明	Shizuku not installed. See setup guide.
+无法打开 Shizuku，请从桌面启动	Cannot open Shizuku. Launch it from home screen.
+连接服务未就绪，请重新开启截图同步	Service not ready. Re-enable screenshot sync.
+自动同步新截图需允许访问所有照片，仅部分照片授权无法监听新截屏	Full photo access required to detect new screenshots.
+自动同步新截图需要照片读取权限，请重新授权	Photo permission required. Please re-authorize.
+
+# QR Scanner (Android)
+扫一扫添加设备	Scan QR Code
+二维码取景画面	QR camera preview
+将飞Q连接二维码放入画面	Align FeiQ QR code in frame
+开启相机	Enable Camera
+选择二维码图片	Choose QR Image
+粘贴连接串	Paste Code
+相机权限未开启，可选择二维码图片或粘贴连接串。	Camera permission denied. Choose a QR image or paste code.
+相机未开启	Camera Off
+打开相机权限设置	Camera Settings
+正在准备相机…	Preparing camera…
+正在打开相机…	Opening camera…
+对准另一台设备的飞Q连接二维码。	Point at the other device's FeiQ QR code.
+正在识别图片…	Scanning image…
+图片中未找到二维码，请选择清晰的完整二维码图片。	No QR code found in image.
+无法读取二维码图片，请重新选择可访问的图片。	Cannot read image. Choose another one.
+图片中不是飞Q连接二维码，请重新选择或开启相机。	Not a FeiQ QR code.
+粘贴飞Q连接串	Paste FeiQ Code
+使用连接串	Use Code
+请粘贴完整的飞Q连接串。	Paste the full FeiQ pairing code.
+这不是飞Q连接二维码，请重新扫描。	Not a FeiQ QR code. Try again.
+
+# Failure Feedback & Common Errors
+目录或文件访问权限已失效	Folder or file permission expired
+请在设置中重新选择接收目录，或重新选取源文件。	Reselect download folder in Settings or pick source files again.
+本地存储空间不足	Low storage space
+请释放存储空间或更改接收目录后重试。	Free up storage or change download folder and retry.
+请释放磁盘空间或更改接收目录后重试。	Free up disk space or change download folder and retry.
+源文件已移动、删除或内容变化	Source file moved, deleted, or modified
+请确认原文件位置后重新选择并发送。	Verify file location, select again, and resend.
+对方当前离线或未响应	Peer offline or not responding
+请确认对方已打开飞Q且在同一局域网，上线后再重试。	Ensure peer has FeiQ open on the same LAN and retry.
+网络已断开或已切换	Network disconnected or changed
+请检查 Wi-Fi、热点或以太网连接后刷新重试。	Check Wi-Fi, hotspot, or Ethernet and refresh.
+传输或连接操作未完成	Transfer or connection failed
+请检查连接状态与目标文件后重试。	Check connection and target files, then retry.
+没有可清理的已接收文件	No received files to clear
+清理已接收文件？	Clear received files?
+清理文件	Clear Files
+更新记录	Update Records
+接收文件清理完成	Cleanup Complete
+部分文件已保留	Some Files Kept
+接收文件清理未完成	Cleanup Failed
+文件删除完成	Files Deleted
+部分文件未删除	Some Files Not Deleted
+文件删除未完成	Delete Failed
+没有可删除的本机文件	No local files to delete
+删除未完成	Delete Failed
+接收失败	Receive Failed
+接收未完成	Receive Failed
+接收文件未完成	Receive Failed
+拒绝文件未完成	Decline Failed
+取消发送失败	Cancel Failed
+取消发送未完成	Cancel Failed
+发送失败	Send Failed
+粘贴失败	Paste Failed
+启动失败	Startup Failed
+连接失败	Connection Failed
+已在运行	Already Running
+此资料目录已被占用，请从托盘打开现有窗口。多实例请使用不同的 --profile 目录。	Profile folder is in use. Open from tray, or use another --profile.
+此端口已被占用，请从托盘打开现有窗口。	Port is in use. Open existing window from tray.
+允许安装此来源的应用	Allow App Installs
+前往系统设置	System Settings
+选择打开方式	Open With
+没有可用的打开方式	No App Available
+重新授权保存目录	Re-authorize Folder
+文件邀请已结束	File offer ended
+联系人已移除，请重新添加后继续。	Contact removed. Add again to continue.
+联系人已移除，请重新添加后操作	Contact removed. Add again to continue.
+联系人离线，请等待对方上线。	Peer is offline. Wait until online.
+联系人离线，请等待对方重新上线。	Peer is offline. Wait until online.
+文件已删除或读取授权已失效，消息记录仍可删除。	File deleted or access expired; message record can still be deleted.
+已取消接收并清理断点。	Receive canceled and partial file deleted.
+已拒绝此文件，同批其他文件保留。	File declined; others in batch kept.
+已拒绝这批尚未保存的附件。	Pending files in batch declined.
+设备身份核对未通过	Device verification failed
+保存目录不可访问，请检查权限	Download folder inaccessible. Check permissions.
+已取消发送。	Send canceled.
+已取消发送此文件，同批其他文件保留。	File canceled; others in batch kept.
+已丢弃未发送的草稿。	Draft discarded.
+已删除此附件记录，本机文件保留。	Record deleted; local file kept.
+仅删除本机记录，无法撤销。	Deletes local record only. Cannot be undone.
+同时从本机聊天中移除，无法撤销。	Also removes from local chat. Cannot be undone.
+仅删除这台电脑上的消息记录，对方的记录和已保存的附件文件会保留。	Deletes local history only; peer records and saved files stay intact.
+仅删除这台设备上的记录，对方记录和附件文件会保留。	Deletes local history only; peer records and saved files stay intact.
+将停止发送尚未送达的消息并撤销对应文件邀请；仅删除这台电脑上的消息记录，对方已收到的记录和本机附件文件会保留。	Stops undelivered messages and revokes offers; local history only, saved files stay.
+将停止发送尚未送达的消息并撤销对应文件邀请；只删除本机的消息记录，对方已收到的记录和本机附件文件会保留。	Stops undelivered messages and revokes offers; local history only, saved files stay.
+将停止继续发送这条尚未确认送达的消息。	Stops sending this unconfirmed message.
+将停止发送并撤销对方尚未接收的文件邀请；本机原文件会保留。	Stops sending and revokes pending offers; original files stay intact.
+同批其他文件不受影响，本机原文件保留。	Other files in batch and original file stay intact.
+将删除所选消息中已保存的本机接收文件；聊天记录保留，正在接收或处理的文件及已删除文件自动跳过。此操作无法撤销。	Deletes saved received files only; history and active transfers stay. Cannot be undone.
+将拒绝这条消息中尚未保存的附件，并清理接收断点；已保存文件和聊天记录保留。	Declines unsaved files and deletes partials; saved files and history stay.
+将拒绝该消息中未接收的文件并清理断点；已保存的文件保留。	Declines pending files and deletes partials; saved files stay.
+已下载但尚未完成的数据将被清理，之后需要重新接收。	Partial download will be deleted and must be received again.
+已保存、已拒绝及其他会话的任务不受影响，本机原文件保留。	Saved, declined, and other chats' tasks stay intact.
+所选消息中的附件尚未接收保存；如需处理待接收文件，请前往「传输任务」接收或拒绝。	Files not saved yet. Use Transfers to receive or decline.
+所选消息没有接收附件，发送的原文件不能通过聊天删除	No received files selected; sent source files cannot be deleted here.
+所选消息没有已保存的本机文件（未接收附件请在传输任务中处理）	No saved local files selected (handle pending files in Transfers).
+将更新原消息，不新增气泡；对方旧版客户端可能无法长期去重。	Updates original message without adding a bubble; older peers may not deduplicate.
+备份只包含附件记录，请让对方重新发送文件。	Backup contains records only; ask peer to resend.
+文件已变更或无法核对，请刷新后重试。	File changed or unreadable. Refresh and retry.
+此文件仍在接收或发送，请等待完成或取消后再删除。	Transfer in progress. Wait or cancel before deleting.
+原邀请已失效，请让对方重新发送。	Offer expired. Ask peer to resend.
+对方已取消发送；未完成附件不再接收。	Peer canceled send; pending files stopped.
+自动重试已关闭，配文和附件已保留。	Auto-retry disabled; text and attachments kept.
+剪贴板正被占用，请稍后重试。	Clipboard busy. Try again shortly.
+剪贴板正被其他程序占用，请稍后重试。	Clipboard busy. Try again shortly.
+剪贴板正被占用，请直接从上方链接框复制	Clipboard busy. Copy from the link box above.
+剪贴板正被占用，请稍后重试复制	Clipboard busy. Try again shortly.
+设备没有可用的浏览器，无法打开共享文件夹	No browser available to open shared folder
+无法打开远程控制页面	Cannot open remote control page
+系统文件管理器不支持打开此位置	File manager cannot open this location
+目录权限已失效，请在设置中重新选择目录	Folder permission expired. Reselect in Settings.
+文件授权已失效，请在设置中重新选择保存文件夹后重试	File access expired. Reselect download folder in Settings.
+完整文件保存在应用内，可保存到当前文件夹。	Complete file is in app storage; save it to current folder.
+授权后再次点击保存或迁移文件	Tap Save or Migrate again after granting access.
+每批最多选择 50000 个文件	Up to 50,000 files per batch
+未取得有效文件，请重新选择	No valid files selected
+请选择系统文件选择器授权的文件	Select files via the system file picker
+附件数量	Attachment Limit
+读取聊天记录失败	Failed to load history
+
+# Formatted templates ({0}, {1}, ...)
+当前监听 {0}，修改后重启飞Q生效，范围 1024–65535。	Listening on {0}. Restart FeiQ to apply (1024–65535).
+飞Q 设置 · {0}	FeiQ Settings · {0}
+设置标签：{0}	Settings tab: {0}
+设置标签：{0}，已选择	Settings tab: {0}, selected
+设置内容：{0}	Settings page: {0}
+端口 {0} · 资料目录 {1}	Port {0} · Data {1}
+本机 · 端口 {0}	Local · Port {0}
+{0} 人在线 · {1} 个会话	{0} online · {1} chats
+{0} 人在线	{0} online
+已选 {0} 条	{0} selected
+已选 {0} / {1}	{0} / {1} selected
+删除选中的 {0} 条消息？	Delete {0} selected messages?
+删除 {0} 条附件记录？	Delete {0} attachment records?
+聊天字号 · {0} pt	Font size · {0} pt
+聊天字号 · {0} sp	Font size · {0} sp
+背景图片 · {0}	Wallpaper · {0}
+聊天记录 · {0}	History · {0}
+传输任务 · {0}	Transfers · {0}
+分享列表 · {0}	Shares · {0}
+待恢复分享 · {0}	Pending · {0}
+待恢复 · {0}	Pending · {0}
+开放中 · {0}	Active · {0}
+发现新版 {0}	Update available: {0}
+当前版本 {0}	Current version {0}
+当前已是最新版本 {0}	Up to date ({0})
+已是最新版 {0}	Up to date ({0})
+最近检查：{0} · 检查完成	Last check: {0} · Done
+最近检查：{0} · 检查失败（{1}）	Last check: {0} · Failed ({1})
+上次成功：{0}	Last OK: {0}
+{0} 个文件 · {1} 个已完成	{0} files · {1} done
+第 {0} / {1} 页	Page {0} / {1}
+第 {0} 页	Page {0}
+请输入 1 至 {0} 的页码	Enter page 1–{0}
+{0} 条记录	{0} messages
+{0} 条匹配记录	{0} matches
+{0} 条匹配 · {1} 个会话	{0} matches · {1} chats
+发送给 {0}	To {0}
+来自 {0}	From {0}
+发送 · {0}	Sent · {0}
+接收 · {0}	Received · {0}
+在线 · {0}	Online · {0}
+离线 · {0}	Offline · {0}
+引用 · {0}	Reply · {0}
+回到聊天底部，{0} 条新消息	Scroll to bottom, {0} new
+恢复联系人 {0}	Restore {0}
+转发给 {0}	Forward to {0}
+转发 {0} 个附件	Forward {0} files
+转发 {0} 个附件及正文 · 选择联系人	Forward {0} files & text · Pick contact
+已整理 {0} 个会话，释放 {1}。消息顺序与删除标记已保留。	Compacted {0} chats, freed {1}. Order and deletions kept.
+原始坏行已保留在资料目录的恢复备份中。	Corrupted lines were backed up in the data folder.
+已撤销未接收的文件邀请，删除 {0} 个暂存副本，释放 {1}	Revoked pending offers, deleted {0} staged files, freed {1}
+取消尚未开始的 {0} 项发送任务？正在传输和已保存的文件不受影响。	Cancel {0} queued sends? Active and saved files stay intact.
+已重新发起当前范围 {0} 项失败任务。	Retried {0} failed tasks.
+已取消当前范围 {0} 项未完成任务。	Canceled {0} pending tasks.
+收到 {0} / 64 条 · 已发布 {1} / 64 条	{0}/64 received · {1}/64 sent
+{0} / 4096 UTF-8 字节	{0} / 4096 UTF-8 bytes
+已选择 {0} / 20 个文件夹	{0} / 20 folders selected
+连接码  {0}	Code  {0}
+控制端：{0}	Controller: {0}
+已导入 {0} 条记录，重复或已删除记录已跳过。	Imported {0} records; duplicates and deleted skipped.
+已导出 {0} 个联系人 · {1}	Exported {0} contacts · {1}
+已合并 {0} 条记录。	Merged {0} records.
+{0} 个文件	{0} files
+{0} 项	{0} items
+单批最多 {0} 项，可在设置中调整。	Max {0} items per batch (adjustable in Settings).
+单批最多选择 {0} 项，请先发送或移除附件。	Max {0} items per batch. Send or remove some first.
+例如 192.168.1.100（默认端口 {0}）	e.g. 192.168.1.100 (default port {0})
+内置头像：{0}	Avatar: {0}
+当前网络：{0}	Network: {0}
+监听端口：UDP / TCP {0}	Listening: UDP / TCP {0}
+最近失败：{0}	Last error: {0}
+资料目录：{0}	Data folder: {0}
+失败原因：{0}	Reason: {0}
+下一步：{0}	Next: {0}
+查看全部 {0} 项	View all {0} items
+M月d日	MMM d
+yyyy年M月d日	MMM d, yyyy
+M月d日 HH:mm	MMM d, HH:mm
+
+# Additional UI templates & messages
+{0} 个	{0}
+{0} 个会话	{0} chats
+{0} 分钟	{0} min
+{0} 条	{0}
+{0} 条匹配	{0} matches
+{0} 条消息	{0} messages
+{0} 条聊天记录	{0} messages
+{0} 秒	{0}s
+{0}的资料	{0}'s profile
+分钟	Min
+小时	Hr
+天	Day
+删除后无法撤销	This cannot be undone
+剩余约 {0}	~{0} left
+取消 {0}	Canceled {0}
+另有 {0} 项文件操作排队中	{0} more file tasks queued
+可上传	Upload on
+字号	Size
+对方设备，	Peer device, 
+将「{0}」的历史合并到「{1}」。旧会话保留，附件文件仍从旧会话打开；旧信任和传输任务不会迁移。	Merge history from "{0}" into "{1}". The old chat stays, attachments still open from it, and trust/transfers are not moved.
+将停止此附件尚未完成的传输并移除记录。同批其他附件、正文和本机文件保留。	Stops pending transfer for this attachment and removes its record. Other files, text, and local copies stay.
+将删除已保存的文件，接收记录保留，无法重新接收。此操作无法撤销。	Deletes the saved file. Record stays and it cannot be received again. This cannot be undone.
+将删除已保存的文件，聊天记录与对方文件保留。此操作无法撤销。	Deletes the saved file. Chat history and peer's file stay. This cannot be undone.
+将删除本机保存的文件，聊天记录与对方文件保留。此操作无法撤销。	Deletes the saved local file. Chat history and peer's file stay. This cannot be undone.
+将取消当前筛选范围内 {0} 项未完成任务（接收 {1} 项、已发邀请 {2} 项）。\n已保存、已拒绝及其他会话的任务不受影响，本机原文件保留。	Cancels {0} incomplete tasks in the current filter ({1} incoming, {2} outgoing).\nSaved, declined, other chats' tasks, and local originals stay untouched.
+将应用内已接收的文件保存到 {0}。复制并校验成功后移除内部副本，聊天与传输记录保留。同名文件另取名字。	Saves app-internal received files to {0}. Removes internal copies after verification; history and task records stay. Duplicate names are renamed.
+将拒绝此文件并清理它的接收断点，同批其他文件和聊天记录保留。	Declines this file and clears its resume data. Other files in this batch and chat history stay.
+已删除 {0} 条聊天记录，已接收文件与原件保留	Deleted {0} messages; saved files and originals kept
+已置顶，	Pinned, 
+已迁移 {0} 个文件	Migrated {0} files
+已迁移 {0} 个文件；保留 {1} 个正在处理或已变动的文件	Migrated {0} files; kept {1} active or changed files
+已选 {0} 项	{0} selected
+已选 {0} 项，将删除其中 {1} 个已保存的接收文件。	{0} selected; will delete {1} saved received files.
+已选 {0} 项，跳过 {1} 项。	{0} selected, {1} skipped.
+开放中	Active
+总进度 {0}%	Total {0}%
+恢复联系人 {0}，{1}	Restore contact {0}, {1}
+拒绝 {0}	Declined {0}
+文件名	Filename
+暂不可用 {0}	Unavailable {0}
+本批文件	Batch files
+本机保留 {0}	Kept {0}
+正在读取文件名…	Loading names…
+正在读取聊天记录…	Loading history…
+浏览器访客的文件删除后无法重新接收。	Guest-uploaded files cannot be received again once deleted.
+消息发送状态	Send status
+添加文件夹（包含子目录文件，不发送空文件夹）	Add Folder (includes subfolders, skips empty folders)
+清空	Clear
+点击重试	Tap to retry
+端口 {0}	Port {0}
+第 {0} 页 · 	Page {0} · 
+等共 {0} 项	and {0} total
+系统无法识别原 Wi-Fi。请确认已连回创建分享时的网络。恢复后，持有原链接的人可再次访问这 {0} 条分享。	Original Wi-Fi could not be verified. Confirm you are back on the same network. Restoring re-enables access to {0} share(s) for existing link holders.
+聊天记录保留，此操作无法撤销。	Chat history stays. This cannot be undone.
+自选图片	Custom photo
+Wi-Fi / 以太网	Wi-Fi / Ethernet
+找不到设备？请检查端口、防火墙和热点隔离，或手动添加 IP。	No devices found? Check port, firewall, hotspot isolation, or add by IP.
+检查完成	Check complete

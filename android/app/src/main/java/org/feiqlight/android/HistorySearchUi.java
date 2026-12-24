@@ -44,7 +44,7 @@ final class HistorySearchUi {
     }
 
     static Button pageButton(MainActivity host, String label, boolean active) {
-        Button button = host.button(label, active);
+        Button button = host.button(I18n.t(label), active);
         button.setMinWidth(0);
         button.setMinimumWidth(0);
         button.setMinHeight(0);
@@ -111,7 +111,7 @@ final class HistorySearchUi {
         frame.setPadding(a.dp(16), a.dp(12), a.dp(16), a.dp(12));
 
         LinearLayout heading = a.row();
-        TextView caption = a.text("聊天记录 · " + conversation.displayName(), 18, a.INK);
+        TextView caption = a.text(I18n.t("聊天记录") + " · " + conversation.displayName(), 18, a.INK);
         caption.setTypeface(null, Typeface.BOLD);
         caption.setMaxLines(2);
         caption.setEllipsize(TextUtils.TruncateAt.END);
@@ -127,7 +127,7 @@ final class HistorySearchUi {
         String[] categoryIcons = {"history", "image", "folder", "link"};
         for (int index = 0; index < categoryNames.length; index++) {
             IconButton filter = new IconButton(a, categoryIcons[index], categoryNames[index], a.INK);
-            filter.setTooltipText(categoryNames[index]);
+            filter.setTooltipText(I18n.t(categoryNames[index]));
             LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(a.dp(44), a.dp(40));
             slot.rightMargin = a.dp(8);
             categories.addView(filter, slot);
@@ -138,18 +138,21 @@ final class HistorySearchUi {
         EditText input = buildSearchInput(initialQuery);
         frame.addView(input, new LinearLayout.LayoutParams(-1, -2));
 
-        TextView count = a.text("正在读取聊天记录…", 12, a.MUTED);
-        count.setContentDescription("聊天记录搜索结果");
+        TextView count = a.text(I18n.t("正在读取聊天记录…"), 12, a.MUTED);
+        count.setContentDescription(I18n.t("聊天记录搜索结果"));
         count.setPadding(0, a.dp(10), 0, a.dp(10));
         frame.addView(count);
 
         ListView results = new ListView(a);
-        results.setContentDescription("聊天记录搜索列表");
+        results.setContentDescription(I18n.t("聊天记录搜索列表"));
         results.setDivider(null);
         results.setBackgroundColor(a.wallColor());
         FrameLayout historyContent = new FrameLayout(a);
         frame.addView(historyContent, new LinearLayout.LayoutParams(-1, 0, 1));
-        historyContent.addView(results, new FrameLayout.LayoutParams(-1, -1));
+        FrameLayout resultsWrap = new FrameLayout(a);
+        resultsWrap.addView(results, new FrameLayout.LayoutParams(-1, -1));
+        FastScrollRail.attachList(a, resultsWrap, results, null, null);
+        historyContent.addView(resultsWrap, new FrameLayout.LayoutParams(-1, -1));
 
         ConversationBrowser browser = new ConversationBrowser(a, conversation, message -> {
             dialog.dismiss();
@@ -184,7 +187,7 @@ final class HistorySearchUi {
             final List<CharSequence> files = new ArrayList<>();
 
             Presentation(LanNode.Message message, String query, SimpleDateFormat date) {
-                String sender = message.outgoing ? "我" : conversation.displayName();
+                String sender = message.outgoing ? I18n.t("我") : conversation.displayName();
                 String prefix = message.time > 0
                         ? date.format(new Date(message.time)) + " · " + sender
                         : sender;
@@ -211,7 +214,7 @@ final class HistorySearchUi {
                 setOrientation(LinearLayout.VERTICAL);
                 setPadding(a.dp(10), a.dp(8), a.dp(10), a.dp(8));
                 setFocusable(true);
-                setContentDescription("定位到聊天消息");
+                setContentDescription(I18n.t("定位到聊天消息"));
                 bubble.setPadding(a.dp(14), a.dp(10), a.dp(14), a.dp(10));
                 addView(bubble);
                 bubble.addView(stamp);
@@ -296,9 +299,10 @@ final class HistorySearchUi {
                 matches.clear();
                 presentations.clear();
                 adapter.notifyDataSetChanged();
-                count.setText("正在读取聊天记录…");
+                count.setText(I18n.t("正在读取聊天记录…"));
                 navigation.setVisibility(View.GONE);
                 results.setVisibility(category == 0 ? View.VISIBLE : View.GONE);
+                resultsWrap.setVisibility(category == 0 ? View.VISIBLE : View.GONE);
                 browserContent.setVisibility(category == 0 ? View.GONE : View.VISIBLE);
                 count.setVisibility(category == 0 ? View.VISIBLE : View.GONE);
                 for (int i = 0; i < filters.size(); i++) {
@@ -323,7 +327,9 @@ final class HistorySearchUi {
                                 return;
                             }
                             matches.addAll(found.rows);
-                            SimpleDateFormat date = new SimpleDateFormat("M月d日 HH:mm", Locale.CHINA);
+                            SimpleDateFormat date = new SimpleDateFormat(
+                                    I18n.isEnglish() ? "MMM d HH:mm" : "M月d日 HH:mm",
+                                    I18n.isEnglish() ? Locale.ENGLISH : Locale.CHINA);
                             for (LanNode.Message message : found.rows) {
                                 presentations.add(new Presentation(message, query, date));
                             }
@@ -331,9 +337,10 @@ final class HistorySearchUi {
                             adapter.notifyDataSetChanged();
                             results.setSelection(0);
                             int total = index.pageCount();
-                            count.setText(index.total
-                                    + (query.isEmpty() ? " 条记录" : " 条匹配记录")
-                                    + (total == 0 ? "" : " · 第 " + found.number + " / " + total + " 页"));
+                            count.setText((query.isEmpty()
+                                    ? I18n.tf("{0} 条记录", index.total)
+                                    : I18n.tf("{0} 条匹配记录", index.total))
+                                    + (total == 0 ? "" : " · " + I18n.tf("第 {0} / {1} 页", found.number, total)));
                             numbers.removeAllViews();
                             destination.setText("");
                             destination.setError(null);
@@ -342,7 +349,7 @@ final class HistorySearchUi {
                                 final int chosen = number;
                                 boolean active = number == found.number;
                                 Button pick = pageButton(a, Integer.toString(number), active);
-                                pick.setContentDescription("第 " + number + " 页");
+                                pick.setContentDescription(I18n.tf("第 {0} 页", number));
                                 pick.setSelected(active);
                                 pick.setOnClickListener(view -> {
                                     if (!active) load(chosen);
@@ -355,7 +362,7 @@ final class HistorySearchUi {
                             last.setAlpha(last.isEnabled() ? 1f : .4f);
                             navigation.setVisibility(total > 1 ? View.VISIBLE : View.GONE);
                         },
-                        count::setText);
+                        error -> count.setText(I18n.dynamic(error)));
             }
 
             void jump() {
@@ -367,7 +374,7 @@ final class HistorySearchUi {
                     wanted = 0;
                 }
                 if (wanted < 1 || wanted > index.pageCount()) {
-                    destination.setError("请输入 1 至 " + index.pageCount() + " 的页码");
+                    destination.setError(I18n.tf("请输入 1 至 {0} 的页码", index.pageCount()));
                     destination.requestFocus();
                     return;
                 }
@@ -431,8 +438,8 @@ final class HistorySearchUi {
         input.setTextSize(15);
         input.setTextColor(a.INK);
         input.setHintTextColor(a.MUTED);
-        input.setHint("搜索消息或文件名");
-        input.setContentDescription("搜索聊天记录");
+        input.setHint(I18n.t("搜索消息或文件名"));
+        input.setContentDescription(I18n.t("搜索聊天记录"));
         input.setText(initialQuery);
         input.setBackground(a.shape(a.PALE, MainActivity.CONTROL_RADIUS));
         input.setPadding(a.dp(12), a.dp(10), a.dp(14), a.dp(10));
@@ -449,8 +456,8 @@ final class HistorySearchUi {
         a.fileActionsUi.configureInput(destination);
         destination.setSingleLine();
         destination.setInputType(InputType.TYPE_CLASS_NUMBER);
-        destination.setContentDescription("跳转页码");
-        destination.setHint("页码");
+        destination.setContentDescription(I18n.t("跳转页码"));
+        destination.setHint(I18n.t("页码"));
         destination.setTextColor(a.INK);
         destination.setHintTextColor(a.MUTED);
         destination.setSelectAllOnFocus(true);

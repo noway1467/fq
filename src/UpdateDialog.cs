@@ -39,7 +39,7 @@ namespace FeiqLight
             Panel body = DialogLayout.Body(this);
             Label subtitle = Theme.Label(summary, Theme.Body, hasNotes && withCancel ? Theme.Muted : Theme.Ink);
             subtitle.UseMnemonic = false;
-            subtitle.AccessibleName = "当前版本信息";
+            subtitle.AccessibleName = I18n.T("当前版本信息");
             subtitle.Dock = DockStyle.Top;
             subtitle.Height = summaryHeight;
             subtitle.TextAlign = ContentAlignment.MiddleLeft;
@@ -54,7 +54,7 @@ namespace FeiqLight
                     Radius = 12,
                     Padding = new Padding(16, 12, 6, 12)
                 };
-                Label heading = Theme.Label("更新日志", HeadingFont, Theme.Muted);
+                Label heading = Theme.Label(I18n.T("更新日志"), HeadingFont, Theme.Muted);
                 heading.Dock = DockStyle.Top;
                 heading.Height = 24;
                 heading.TextAlign = ContentAlignment.TopLeft;
@@ -63,7 +63,7 @@ namespace FeiqLight
                 {
                     Dock = DockStyle.Fill,
                     BackColor = Theme.Ice,
-                    AccessibleName = "更新日志内容"
+                    AccessibleName = I18n.T("更新日志内容")
                 };
                 card.Controls.Add(NotesView);
                 card.Controls.Add(heading);
@@ -82,7 +82,7 @@ namespace FeiqLight
 
             Button done = Theme.Button(confirmText, delegate { DialogResult = DialogResult.OK; }, true);
             Button cancel = withCancel
-                ? Theme.Button("取消", delegate { DialogResult = DialogResult.Cancel; }, false)
+                ? Theme.Button(I18n.T("取消"), delegate { DialogResult = DialogResult.Cancel; }, false)
                 : null;
             DialogLayout.Actions(this, done, cancel);
             Shown += delegate

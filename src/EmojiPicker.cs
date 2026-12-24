@@ -261,6 +261,7 @@ namespace FeiqLight
         private readonly Font emojiFont = new Font("Segoe UI Emoji", 14F);
         private readonly Action<string> picked;
         private int dpi = 96, builtDpi = -1, builtTheme = -1;
+        private string builtLanguage = "";
         private Size available = new Size(800, 600), builtAvailable = Size.Empty;
         private static readonly string[] Categories = { "笑脸与心情", "手势与人物", "爱心与庆祝", "动物与自然", "食物与饮料", "活动与物品", "颜文字" };
         private static readonly string[] Entries = {
@@ -335,12 +336,12 @@ namespace FeiqLight
         }
         private void ArrangeGrid()
         {
-            if (builtDpi == dpi && builtAvailable == available && builtTheme == Theme.Version && grid.Cells.Count > 0)
+            if (builtDpi == dpi && builtAvailable == available && builtTheme == Theme.Version && builtLanguage == I18n.Language && grid.Cells.Count > 0)
             {
                 grid.ResetInteraction();
                 return;
             }
-            builtDpi = dpi; builtAvailable = available; builtTheme = Theme.Version;
+            builtDpi = dpi; builtAvailable = available; builtTheme = Theme.Version; builtLanguage = I18n.Language;
             BackColor = Theme.Line;
             surface.BackColor = grid.BackColor = Theme.Surface;
             grid.KaomojiFont = Theme.Small;
@@ -377,8 +378,8 @@ namespace FeiqLight
                 for (int pair = 0; pair < 3; pair++)
                 {
                     int leftGroup = pair * 2, rightGroup = pair * 2 + 1;
-                    grid.Headings.Add(new Heading { Text = Categories[leftGroup], Bounds = new Rectangle(pad, y, actualColW, pairHeadH) });
-                    grid.Headings.Add(new Heading { Text = Categories[rightGroup], Bounds = new Rectangle(rightX, y, actualColW, pairHeadH) });
+                    grid.Headings.Add(new Heading { Text = I18n.T(Categories[leftGroup]), Bounds = new Rectangle(pad, y, actualColW, pairHeadH) });
+                    grid.Headings.Add(new Heading { Text = I18n.T(Categories[rightGroup]), Bounds = new Rectangle(rightX, y, actualColW, pairHeadH) });
                     y += pairHeadH;
                     string[] leftItems = Entries[leftGroup].Split(' ');
                     string[] rightItems = Entries[rightGroup].Split(' ');
@@ -403,7 +404,7 @@ namespace FeiqLight
                 grid.Dividers.Add(new Divider { Start = new Point(pad, y), End = new Point(pad + fullW, y) });
                 y += D(5);
 
-                grid.Headings.Add(new Heading { Text = Categories[6], Bounds = new Rectangle(pad, y, fullW, pairHeadH) });
+                grid.Headings.Add(new Heading { Text = I18n.T(Categories[6]), Bounds = new Rectangle(pad, y, fullW, pairHeadH) });
                 y += pairHeadH;
                 string[] kaomojis = Entries[6].Split('|');
                 int kCols = 4, kCellW = Math.Max(1, fullW / kCols);
@@ -432,7 +433,7 @@ namespace FeiqLight
                     int cellW = Math.Max(1, usable / cols);
                     int cellH = D(faces ? 36 : 30);
                     if (group > 0) y += D(6);
-                    grid.Headings.Add(new Heading { Text = Categories[group], Bounds = new Rectangle(pad, y, usable, D(22)) });
+                    grid.Headings.Add(new Heading { Text = I18n.T(Categories[group]), Bounds = new Rectangle(pad, y, usable, D(22)) });
                     y += D(22);
                     for (int i = 0; i < entries.Length; i++)
                     {

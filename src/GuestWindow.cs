@@ -20,22 +20,22 @@ namespace FeiqLight
         private readonly Panel workspace = new BufferedCanvas();
         private readonly RoundedPanel filesPane = new RoundedPanel { Radius = 12, Border = Color.Empty };
         private readonly Panel filesHeader = new BufferedCanvas();
-        private readonly Label listTitle = Theme.Label("待分享文件", Theme.Section, Theme.Ink);
-        private readonly Label fileSummary = Theme.Label("0 个文件", Theme.Small, Theme.Muted);
+        private readonly Label listTitle = Theme.Label(I18n.T("待分享文件"), Theme.Section, Theme.Ink);
+        private readonly Label fileSummary = Theme.Label(I18n.T("0 个文件"), Theme.Small, Theme.Muted);
         private readonly Panel listHost = new BufferedCanvas();
         private readonly ModernListBox files = new ModernListBox();
         private readonly Panel emptyPanel = new BufferedCanvas();
         private readonly Panel inspectorPane = new BufferedCanvas();
         private readonly RoundedPanel linkBlock = new RoundedPanel { Radius = 12, Border = Color.Empty };
         private readonly Panel linkActions = new BufferedCanvas();
-        private readonly Label linkCaption = Theme.Label("分享链接", Theme.Small, Theme.Muted);
+        private readonly Label linkCaption = Theme.Label(I18n.T("分享链接"), Theme.Small, Theme.Muted);
         private readonly RoundedPanel linkFieldWrap = new RoundedPanel { Radius = 8, Border = Color.Empty };
         private readonly TextBox linkBox = new TextBox { ReadOnly = true, BorderStyle = BorderStyle.None };
-        private readonly ToggleSwitch upload = new ToggleSwitch { Text = "允许上传", AccessibleName = "允许浏览器上传" };
-        private readonly ToggleSwitch allowText = new ToggleSwitch { Text = "文本互传", AccessibleName = "允许文本互传" };
-        private readonly Label netTitle = Theme.Label("局域网地址", Theme.Small, Theme.Muted);
+        private readonly ToggleSwitch upload = new ToggleSwitch { Text = I18n.T("允许上传"), AccessibleName = I18n.T("允许浏览器上传") };
+        private readonly ToggleSwitch allowText = new ToggleSwitch { Text = I18n.T("文本互传"), AccessibleName = I18n.T("允许文本互传") };
+        private readonly Label netTitle = Theme.Label(I18n.T("局域网地址"), Theme.Small, Theme.Muted);
         private readonly AddressPicker addressPicker;
-        private readonly Label lifetimeTitle = Theme.Label("链接有效期", Theme.Small, Theme.Muted);
+        private readonly Label lifetimeTitle = Theme.Label(I18n.T("链接有效期"), Theme.Small, Theme.Muted);
         private readonly RoundedInput lifetimeField = new RoundedInput();
         private readonly TextBox lifetime;
         private RoundedButton lifetimeUnitButton;
@@ -67,7 +67,7 @@ namespace FeiqLight
         {
             lifetime = lifetimeField.Input;
             lifetime.MaxLength = 9;
-            lifetime.AccessibleName = "链接有效期";
+            lifetime.AccessibleName = I18n.T("链接有效期");
             this.main = main;
             this.network = network;
             loadingConfig = true;
@@ -75,25 +75,25 @@ namespace FeiqLight
             allowText.Checked = network.Settings.GuestAllowText;
             lastFiniteLifetimeText = GuestTransfer.DisplayLifetimeValue(network.Settings);
             lifetime.Text = network.Settings.GuestLifetimeUnit == AppSettings.GuestUnitNever
-                ? "不过期"
+                ? I18n.T("不过期")
                 : lastFiniteLifetimeText;
             ConfigureLifetimeUnit();
-            saveLifetime = Theme.Button("保存", delegate {
+            saveLifetime = Theme.Button(I18n.T("保存"), delegate {
                 try
                 {
                     SaveLifetime();
-                    SetState("有效期已保存", false);
+                    SetState(I18n.T("有效期已保存"), false);
                 }
                 catch (Exception error)
                 {
-                    SetState(error.Message, true);
+                    SetState(I18n.Dynamic(error.Message), true);
                     if (!lifetime.ReadOnly) lifetime.Focus();
                 }
             }, false);
-            saveLifetime.AccessibleName = "保存有效期";
-            tips.SetToolTip(upload, "每次最多接收 1000 个文件，共 100 GiB");
-            tips.SetToolTip(lifetime, "从开启时起计算，退出期间也计时。重启后在原网络恢复有效分享。");
-            Text = "临时浏览器传输";
+            saveLifetime.AccessibleName = I18n.T("保存有效期");
+            tips.SetToolTip(upload, I18n.T("每次最多接收 1000 个文件，共 100 GiB"));
+            tips.SetToolTip(lifetime, I18n.T("从开启时起计算，退出期间也计时。重启后在原网络恢复有效分享。"));
+            Text = I18n.T("临时浏览器传输");
             ClientSize = new Size(920, 620);
             MinimumSize = new Size(680, 580);
             UseSecondaryChrome();
@@ -109,8 +109,8 @@ namespace FeiqLight
 
             // 顶栏直接落在 Canvas 背景上，不用线条硬隔断。
             headerStrip.Controls.Add(statusChip);
-            sharesButton = Theme.Button("分享列表", delegate { ShowShares(false); }, false);
-            pendingButton = Theme.Button("待恢复", delegate { ShowShares(true); }, false);
+            sharesButton = Theme.Button(I18n.T("分享列表"), delegate { ShowShares(false); }, false);
+            pendingButton = Theme.Button(I18n.T("待恢复"), delegate { ShowShares(true); }, false);
             pendingButton.Visible = false;
             headerStrip.Controls.Add(pendingButton);
             headerStrip.Controls.Add(sharesButton);
@@ -118,18 +118,18 @@ namespace FeiqLight
             // 主体工作区卡片：白底/深卡衬于 Canvas 之上，突出核心文件操作区。
             listTitle.AutoSize = true;
             fileSummary.AutoSize = false;fileSummary.AutoEllipsis=true;
-            choose = Theme.IconButton("plus", "添加文件", delegate { PickFiles(); }, false);
-            chooseFolder = Theme.IconButton("folder", "添加文件夹", delegate {
+            choose = Theme.IconButton("plus", I18n.T("添加文件"), delegate { PickFiles(); }, false);
+            chooseFolder = Theme.IconButton("folder", I18n.T("添加文件夹"), delegate {
                 if(session!=null)return;
                 try { string[] selected=SharedFolderPicker.Show(this);if(selected.Length>0)AddFiles(selected); }
-                catch(COMException error){SetState("无法选择文件夹："+error.Message,true);}
+                catch(COMException error){SetState(I18n.Dynamic("无法选择文件夹："+error.Message),true);}
             }, false);
-            tips.SetToolTip(chooseFolder,"添加文件夹（包含子目录文件，不发送空文件夹）");
-            removeBtn = Theme.IconButton("trash", "移除所选", delegate { RemoveSelectedFile(); }, false);
-            clearBtn = Theme.IconButton("eraser", "清空列表", delegate { ClearFiles(); }, false);
-            tips.SetToolTip(choose, "添加待分享文件");
-            tips.SetToolTip(removeBtn, "移除选中文件");
-            tips.SetToolTip(clearBtn, "清空待分享列表");
+            tips.SetToolTip(chooseFolder,I18n.T("添加文件夹（包含子目录文件，不发送空文件夹）"));
+            removeBtn = Theme.IconButton("trash", I18n.T("移除所选"), delegate { RemoveSelectedFile(); }, false);
+            clearBtn = Theme.IconButton("eraser", I18n.T("清空列表"), delegate { ClearFiles(); }, false);
+            tips.SetToolTip(choose, I18n.T("添加待分享文件"));
+            tips.SetToolTip(removeBtn, I18n.T("移除选中文件"));
+            tips.SetToolTip(clearBtn, I18n.T("清空待分享列表"));
             filesHeader.Controls.Add(listTitle);
             filesHeader.Controls.Add(fileSummary);
             filesHeader.Controls.Add(choose);
@@ -174,10 +174,10 @@ namespace FeiqLight
             linkFieldWrap.Layout += delegate { LayoutLinkBox(); };
             linkBox.FontChanged += delegate { LayoutLinkBox(); };
 
-            copy = Theme.Button("复制链接", delegate { CopyLink(); }, false);
+            copy = Theme.Button(I18n.T("复制链接"), delegate { CopyLink(); }, false);
             ((RoundedButton)copy).Glyph = "copy";
             ((RoundedButton)copy).ShowLabel = true;
-            qr = Theme.Button("二维码", delegate { OpenQr(); }, false);
+            qr = Theme.Button(I18n.T("二维码"), delegate { OpenQr(); }, false);
             ((RoundedButton)qr).Glyph = "qr";
             ((RoundedButton)qr).ShowLabel = true;
             linkBlock.Controls.Add(linkCaption);
@@ -186,8 +186,8 @@ namespace FeiqLight
             linkActions.Controls.Add(qr);
             linkBlock.Controls.Add(linkActions);
 
-            refreshIp = Theme.IconButton("refresh", "刷新局域网地址", delegate { ReloadAddresses(false, true); }, false);
-            tips.SetToolTip(refreshIp, "重新扫描本机局域网地址");
+            refreshIp = Theme.IconButton("refresh", I18n.T("刷新局域网地址"), delegate { ReloadAddresses(false, true); }, false);
+            tips.SetToolTip(refreshIp, I18n.T("重新扫描本机局域网地址"));
 
             inspectorPane.Controls.Add(linkBlock);
             inspectorPane.Controls.Add(upload);
@@ -205,11 +205,11 @@ namespace FeiqLight
             // 底栏延续 Canvas 层次，无冗余分割线。
             state.AutoEllipsis = true;
             state.TextAlign = ContentAlignment.MiddleLeft;
-            openTasks = Theme.Button("查看已接收", delegate { main.OpenTransfers("browser-guests"); }, false);
+            openTasks = Theme.Button(I18n.T("查看已接收"), delegate { main.OpenTransfers("browser-guests"); }, false);
             openTasks.Visible = false;
-            textTransfer = Theme.Button("文本互传", delegate { OpenText(); }, false);
-            tips.SetToolTip(allowText,"仅本次会话开放；文本不进聊天历史，会话结束自动清空。");
-            start = Theme.Button("开启临时传输", delegate { Toggle(); }, true);
+            textTransfer = Theme.Button(I18n.T("文本互传"), delegate { OpenText(); }, false);
+            tips.SetToolTip(allowText,I18n.T("仅本次会话开放；文本不进聊天历史，会话结束自动清空。"));
+            start = Theme.Button(I18n.T("开启临时传输"), delegate { Toggle(); }, true);
             footerBar.Controls.Add(state);
             footerBar.Controls.Add(openTasks);
             footerBar.Controls.Add(textTransfer);
@@ -233,7 +233,7 @@ namespace FeiqLight
             DpiChangedAfterParent += delegate { ApplyColors(); Relayout(); };
             Theme.Changed += ApplyColors;
             main.GuestShares.Changed += SharesChanged;
-            copyReset.Tick += delegate { copyReset.Stop(); if (!IsDisposed) copy.Text = "复制链接"; };
+            copyReset.Tick += delegate { copyReset.Stop(); if (!IsDisposed) copy.Text = I18n.T("复制链接"); };
             timer.Tick += delegate
             {
                 GuestTransfer current = session;

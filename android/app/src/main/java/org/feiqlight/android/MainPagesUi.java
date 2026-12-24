@@ -183,8 +183,8 @@ final class MainPagesUi {
         avatar.setText("");
         avatar.setContentDescription(name + "，"
                 + (selectedAvatar != null && selectedAvatar.startsWith("image:")
-                        ? "自选图片" : avatars.description(index))
-                + "，" + (online ? "在线" : "离线"));
+                        ? I18n.t("自选图片") : avatars.description(index))
+                + "，" + I18n.t(online ? "在线" : "离线"));
         if (avatar.getBackground() instanceof AvatarDrawable
                 && ((AvatarDrawable) avatar.getBackground()).avatarIndex() == index
                 && Objects.equals(((AvatarDrawable) avatar.getBackground()).avatarValue(), selectedAvatar)) {
@@ -205,7 +205,7 @@ final class MainPagesUi {
             a.ownAvatar = a.text("", 18, a.INK);
             a.bindAvatar(a.ownAvatar, "device:" + prefs.getString("device_id", ""),
                     "个人头像", false, prefs.getString("avatar", "default"));
-            a.ownAvatar.setContentDescription("个人头像，打开菜单");
+            a.ownAvatar.setContentDescription(I18n.t("个人头像，打开菜单"));
             a.ownAvatar.setFocusable(true);
             menu = a.ownAvatar;
         } else {
@@ -235,7 +235,7 @@ final class MainPagesUi {
             a.toolbar.addView(avatar, ap);
         }
         LinearLayout headings = a.column();
-        a.title = a.text("飞Q", 20, a.INK);
+        a.title = a.text(I18n.t("飞Q"), 20, a.INK);
         a.title.setTypeface(null, Typeface.BOLD);
         a.subtitle = a.text("", 12, a.MUTED);
         a.title.setSingleLine();
@@ -287,19 +287,19 @@ final class MainPagesUi {
 
     void buildSelectionBar() {
         a.messageSelectionBar = a.row();
-        a.messageSelectionBar.setContentDescription("消息多选操作栏");
+        a.messageSelectionBar.setContentDescription(I18n.t("消息多选操作栏"));
         a.messageSelectionBar.setPadding(a.dp(12), a.dp(4), a.dp(12), a.dp(4));
         a.messageSelectionBar.setVisibility(View.GONE);
-        a.messageSelectionCount = a.text("已选 0 条", 14, a.INK);
+        a.messageSelectionCount = a.text(I18n.tf("已选 {0} 条", 0), 14, a.INK);
         a.messageSelectionCount.setSingleLine();
         a.messageSelectionCount.setEllipsize(TextUtils.TruncateAt.END);
         a.messageSelectionBar.addView(a.messageSelectionCount, a.weight());
-        Button all = a.button("全选", false);
-        a.deleteSelectedFiles = a.button("删除文件", false);
+        Button all = a.button(I18n.t("全选"), false);
+        a.deleteSelectedFiles = a.button(I18n.t("删除文件"), false);
         a.deleteSelectedFiles.setTextColor(0xffd24e54);
-        a.deleteSelectedMessages = a.button("删除", false);
+        a.deleteSelectedMessages = a.button(I18n.t("删除"), false);
         a.deleteSelectedMessages.setTextColor(0xffd24e54);
-        Button cancel = a.button("取消", false);
+        Button cancel = a.button(I18n.t("取消"), false);
         for (Button button : new Button[]{all, a.deleteSelectedFiles, a.deleteSelectedMessages, cancel}) {
             button.setTextSize(13.5f);
             button.setPadding(a.dp(10), a.dp(4), a.dp(10), a.dp(4));
@@ -338,7 +338,7 @@ final class MainPagesUi {
         a.fileActionsUi.configureInput(a.search);
         a.search.setSingleLine();
         a.search.setTextSize(15);
-        a.search.setHint("搜索");
+        a.search.setHint(I18n.t("搜索"));
         a.search.setHintTextColor(a.MUTED);
         a.search.setTextColor(a.INK);
         a.search.setPadding(a.dp(12), a.dp(9), a.dp(14), a.dp(9));
@@ -347,7 +347,7 @@ final class MainPagesUi {
         listSearchIcon.setBounds(0, 0, a.dp(18), a.dp(18));
         a.search.setCompoundDrawables(listSearchIcon, null, null, null);
         a.search.setCompoundDrawablePadding(a.dp(8));
-        a.search.setContentDescription("搜索联系人或最近消息");
+        a.search.setContentDescription(I18n.t("搜索联系人或最近消息"));
         searchWrap.addView(a.search, new LinearLayout.LayoutParams(-1, a.dp(46)));
 
         PullRefreshLayout content = new PullRefreshLayout(a, a.SURFACE, a.LINE, a.BLUE);
@@ -368,12 +368,12 @@ final class MainPagesUi {
         ListView target = a.list;
         content.setTarget(() -> !target.canScrollVertically(-1));
         content.setOnRefresh(a::pullRefresh);
-        content.setContentDescription("会话列表，下拉刷新");
+        content.setContentDescription(I18n.t("会话列表，下拉刷新"));
         content.setAccessibilityDelegate(new View.AccessibilityDelegate() {
             @Override public void onInitializeAccessibilityNodeInfo(View host, AccessibilityNodeInfo info) {
                 super.onInitializeAccessibilityNodeInfo(host, info);
                 info.addAction(new AccessibilityNodeInfo.AccessibilityAction(
-                        AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, "刷新联系人"));
+                        AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD, I18n.t("刷新联系人")));
             }
 
             @Override public boolean performAccessibilityAction(View host, int action, Bundle args) {
@@ -407,7 +407,7 @@ final class MainPagesUi {
         a.connectionBar = footer;
         footer.setPadding(a.dp(20), a.dp(8), a.dp(20), a.dp(16));
         a.body.addView(footer);
-        a.connect = a.button("连接", true);
+        a.connect = a.button(I18n.t("连接"), true);
         LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, a.dp(50));
         params.topMargin = a.dp(12);
         footer.addView(a.connect, params);
@@ -428,17 +428,20 @@ final class MainPagesUi {
         a.messages.setPadding(0, a.dp(18), 0, a.dp(18));
         a.scroll.addView(a.messages, new ScrollView.LayoutParams(-1, -2));
         scrollContainer.addView(a.scroll, new FrameLayout.LayoutParams(-1, -1));
+        FastScrollRail.attachScroll(a, scrollContainer, a.scroll, dragging -> {
+            if (a.scroll instanceof ChatScroll) ((ChatScroll) a.scroll).setRailDragging(dragging);
+        });
 
         a.scrollToBottom = new ScrollBottomButton(a);
         FrameLayout.LayoutParams jumpParams = new FrameLayout.LayoutParams(
                 a.dp(52), a.dp(58), Gravity.END | Gravity.BOTTOM);
-        jumpParams.rightMargin = a.dp(12);
+        jumpParams.rightMargin = a.dp(20);
         jumpParams.bottomMargin = a.dp(11);
         scrollContainer.addView(a.scrollToBottom, jumpParams);
         a.scrollToBottom.setOnClickListener(view -> a.messageListUi.jumpToBottom());
         a.body.addView(scrollContainer, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        a.returnToLatest = a.button("回到最新消息", false);
+        a.returnToLatest = a.button(I18n.t("回到最新消息"), false);
         a.returnToLatest.setTextSize(13.5f);
         a.returnToLatest.setTextColor(a.BLUE);
         a.returnToLatest.setMinimumHeight(0);
@@ -474,11 +477,11 @@ final class MainPagesUi {
         });
         a.body.addView(a.transferStatus);
 
-        a.sendStatus = a.text("正在发送…", 12, a.MUTED);
+        a.sendStatus = a.text(I18n.t("正在发送…"), 12, a.MUTED);
         a.sendStatus.setPadding(a.dp(16), a.dp(4), a.dp(16), a.dp(4));
         a.sendStatus.setBackgroundColor(a.SURFACE);
         a.sendStatus.setVisibility(View.GONE);
-        a.sendStatus.setContentDescription("消息发送状态");
+        a.sendStatus.setContentDescription(I18n.t("消息发送状态"));
         a.body.addView(a.sendStatus);
 
         a.replyBar = a.row();
@@ -562,8 +565,8 @@ final class MainPagesUi {
             return target != null && a.service.sendKeyboardImage(target.peer, uri, mime, release);
         });
         a.fileActionsUi.configureInput(a.editor);
-        a.editor.setContentDescription("消息输入框");
-        a.editor.setHint("消息");
+        a.editor.setContentDescription(I18n.t("消息输入框"));
+        a.editor.setHint(I18n.t("消息"));
         a.editor.setTextSize(a.messageSize());
         a.editor.setTextColor(a.INK);
         a.editor.setHintTextColor(a.MUTED);

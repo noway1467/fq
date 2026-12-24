@@ -11,6 +11,7 @@ import org.feiqlight.android.core.LanNode;
 
 final class ChatScroll extends ScrollView {
     private boolean touching;
+    private boolean railDragging;
     private boolean moved;
     private float downX;
     private float downY;
@@ -20,6 +21,7 @@ final class ChatScroll extends ScrollView {
     private final Runnable settled;
     private final LinkedHashSet<MediaPreview.Thumbnail> visiblePreviews = new LinkedHashSet<>();
     private long positioningVersion = -1;
+    private FastScrollRail scrollRail;
 
     ChatScroll(MainActivity host) {
         super(host);
@@ -32,7 +34,7 @@ final class ChatScroll extends ScrollView {
     }
 
     private void settle() {
-        if (host.scroll != this || touching || android.os.SystemClock.uptimeMillis() - movedAt < 100) return;
+        if (host.scroll != this || touching || railDragging || android.os.SystemClock.uptimeMillis() - movedAt < 100) return;
         if (!host.visible
                 || host.historyDialog != null && host.historyDialog.isShowing()
                 || host.tasksDialog != null && host.tasksDialog.isShowing()) {
@@ -46,7 +48,17 @@ final class ChatScroll extends ScrollView {
         host.transfersChanged();
     }
 
-    boolean moving() { return touching || android.os.SystemClock.uptimeMillis() - movedAt < 100; }
+    boolean moving() { return touching || railDragging || android.os.SystemClock.uptimeMillis() - movedAt < 100; }
+
+    void setScrollRail(FastScrollRail rail) { scrollRail = rail; }
+
+    void setRailDragging(boolean dragging) {
+        railDragging = dragging;
+        if (!dragging) {
+            host.chatUpdates.removeCallbacks(settled);
+            host.chatUpdates.postDelayed(settled, 120);
+        }
+    }
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
         int action = event.getActionMasked();
@@ -80,12 +92,14 @@ final class ChatScroll extends ScrollView {
         host.chatUpdates.postDelayed(settled, 120);
         host.messageListUi.updateScrollToBottom();
         loadVisiblePreviews();
+        if (scrollRail != null) scrollRail.notifyScroll();
     }
 
     @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
         super.onLayout(changed, l, t, r, b);
         host.messageListUi.updateScrollToBottom();
         loadVisiblePreviews();
+        if (scrollRail != null) scrollRail.syncGeometry(false);
     }
 
     void awaitPosition(long version) { positioningVersion = version; }
@@ -119,5 +133,6 @@ final class ChatScroll extends ScrollView {
     @Override protected void onSizeChanged(int w, int h, int oldW, int oldH) {
         super.onSizeChanged(w, h, oldW, oldH);
         host.messageListUi.updateScrollToBottom();
+        if (scrollRail != null) scrollRail.syncGeometry(false);
     }
 }

@@ -81,6 +81,7 @@ public final class QrScanActivity extends Activity {
 
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
+        I18n.load(this);
         dark = SystemBars.isDark(this);
         int[] palette = MainActivity.themePalette(this,dark);
         blue=palette[0]; surface=palette[1]; ink=palette[2]; muted=palette[3]; pale=palette[4];
@@ -89,16 +90,16 @@ public final class QrScanActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(surface);
         LinearLayout top = new LinearLayout(this);
         top.setGravity(Gravity.CENTER_VERTICAL); top.setPadding(dp(8),dp(4),dp(16),dp(4));
-        Button back = action("←",false); back.setTextSize(20); back.setContentDescription("返回"); back.setOnClickListener(v->finish());
+        Button back = action("←",false); back.setTextSize(20); back.setContentDescription(I18n.t("返回")); back.setOnClickListener(v->finish());
         top.addView(back,new LinearLayout.LayoutParams(dp(48),dp(48)));
         TextView title = new TextView(this);
-        title.setText("扫一扫添加设备"); title.setTextSize(19); title.setTextColor(ink); title.setTypeface(null,Typeface.BOLD);
+        title.setText(I18n.t("扫一扫添加设备")); title.setTextSize(19); title.setTextColor(ink); title.setTypeface(null,Typeface.BOLD);
         top.addView(title,new LinearLayout.LayoutParams(0,-2,1)); root.addView(top);
 
         FrameLayout viewfinder = new FrameLayout(this); viewfinder.setBackgroundColor(pale);
-        preview = new TextureView(this); preview.setContentDescription("二维码取景画面");
+        preview = new TextureView(this); preview.setContentDescription(I18n.t("二维码取景画面"));
         viewfinder.addView(preview,new FrameLayout.LayoutParams(-1,-1));
-        viewfinderHint = new TextView(this); viewfinderHint.setText("将飞Q连接二维码放入画面");
+        viewfinderHint = new TextView(this); viewfinderHint.setText(I18n.t("将飞Q连接二维码放入画面"));
         viewfinderHint.setTextSize(14); viewfinderHint.setTextColor(0xffffffff); viewfinderHint.setGravity(Gravity.CENTER);
         viewfinderHint.setPadding(dp(12),dp(8),dp(12),dp(8)); viewfinderHint.setBackgroundColor(0x99000000);
         FrameLayout.LayoutParams tip = new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);
@@ -165,7 +166,7 @@ public final class QrScanActivity extends Activity {
         LinearLayout.LayoutParams layout=new LinearLayout.LayoutParams(-1,-2); layout.topMargin=dp(8); return layout;
     }
     private Button action(String text,boolean primary) {
-        Button button=new Button(this); button.setText(text); button.setTextSize(14); button.setAllCaps(false);
+        Button button=new Button(this); button.setText(I18n.t(text)); button.setTextSize(14); button.setAllCaps(false);
         button.setMinHeight(dp(48)); button.setMinimumHeight(dp(48)); button.setStateListAnimator(null);
         button.setTextColor(primary?0xffffffff:ink); button.setPadding(dp(12),dp(8),dp(12),dp(8));
         GradientDrawable fill=new GradientDrawable(); fill.setColor(primary?blue:pale); fill.setCornerRadius(dp(12));
@@ -184,10 +185,10 @@ public final class QrScanActivity extends Activity {
         else showCameraError("相机权限未开启，可选择二维码图片或粘贴连接串。");
     }
     private void showCameraError(String text) {
-        status.setText(text); retry.setVisibility(View.VISIBLE);
-        preview.setAlpha(0f); viewfinderHint.setText("相机未开启");
+        status.setText(I18n.dynamic(text)); retry.setVisibility(View.VISIBLE);
+        preview.setAlpha(0f); viewfinderHint.setText(I18n.t("相机未开启"));
         boolean denied=checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED;
-        retry.setText(denied && requestedPermission && !shouldShowRequestPermissionRationale(Manifest.permission.CAMERA) ? "打开相机权限设置" : "开启相机");
+        retry.setText(I18n.t(denied && requestedPermission && !shouldShowRequestPermissionRationale(Manifest.permission.CAMERA) ? "打开相机权限设置" : "开启相机"));
     }
 
     @SuppressWarnings("deprecation")
@@ -196,7 +197,7 @@ public final class QrScanActivity extends Activity {
         if (checkSelfPermission(Manifest.permission.CAMERA)!=PackageManager.PERMISSION_GRANTED) {
             showCameraError("相机权限未开启，可选择二维码图片或粘贴连接串。"); return;
         }
-        if (!preview.isAvailable()) { status.setText("正在准备相机…"); return; }
+        if (!preview.isAvailable()) { status.setText(I18n.t("正在准备相机…")); return; }
         CameraManager manager=getSystemService(CameraManager.class);
         try {
             String chosen=null; CameraCharacteristics characteristics=null;
@@ -222,8 +223,8 @@ public final class QrScanActivity extends Activity {
             reader.setOnImageAvailableListener(source->readFrame(source,generation),new Handler(cameraThread.getLooper()));
             SurfaceTexture texture=preview.getSurfaceTexture(); texture.setDefaultBufferSize(captureSize.getWidth(),captureSize.getHeight());
             previewSurface=new Surface(texture); transformPreview();
-            preview.setAlpha(1f); viewfinderHint.setText("将飞Q连接二维码放入画面");
-            status.setText("正在打开相机…"); retry.setVisibility(View.GONE);
+            preview.setAlpha(1f); viewfinderHint.setText(I18n.t("将飞Q连接二维码放入画面"));
+            status.setText(I18n.t("正在打开相机…")); retry.setVisibility(View.GONE);
             manager.openCamera(chosen,new CameraDevice.StateCallback() {
                 public void onOpened(CameraDevice opened) {
                     if (!resumed || generation!=cameraGeneration) { opened.close(); return; }
@@ -238,7 +239,7 @@ public final class QrScanActivity extends Activity {
                                     request.addTarget(previewSurface); request.addTarget(reader.getSurface());
                                     if (autofocus) request.set(CaptureRequest.CONTROL_AF_MODE,CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE);
                                     configured.setRepeatingRequest(request.build(),null,main);
-                                    status.setText("对准另一台设备的飞Q连接二维码。");
+                                    status.setText(I18n.t("对准另一台设备的飞Q连接二维码。"));
                                 } catch (CameraAccessException | IllegalStateException error) { cameraFailed(generation,"相机预览失败，请重试或选择二维码图片。"); }
                             }
                             public void onConfigureFailed(CameraCaptureSession failed) { failed.close(); cameraFailed(generation,"相机画面配置失败，请重试或选择二维码图片。"); }
@@ -330,7 +331,7 @@ public final class QrScanActivity extends Activity {
         super.onActivityResult(request,result,data);
         if (request!=PICK_IMAGE || result!=RESULT_OK || data==null || data.getData()==null) return;
         int generation=++imageGeneration; Uri uri=data.getData(); importing=true;
-        stopCamera(); status.setText("正在识别图片…"); pick.setEnabled(false); paste.setEnabled(false); retry.setVisibility(View.GONE);
+        stopCamera(); status.setText(I18n.t("正在识别图片…")); pick.setEnabled(false); paste.setEnabled(false); retry.setVisibility(View.GONE);
         images.execute(()->{
             String value=null,message=null;
             try { value=QrImages.decode(this,uri); if (value==null) message="图片中未找到二维码，请选择清晰的完整二维码图片。"; }
@@ -362,12 +363,12 @@ public final class QrScanActivity extends Activity {
         ClipData clip=getSystemService(ClipboardManager.class).getPrimaryClip();
         if (clip!=null && clip.getItemCount()>0 && clip.getItemAt(0).getText()!=null) input.setText(clip.getItemAt(0).getText());
         pasteDialog=new AlertDialog.Builder(this,dark?android.R.style.Theme_Material_Dialog_Alert:android.R.style.Theme_Material_Light_Dialog_Alert)
-                .setTitle("粘贴飞Q连接串").setView(input).setNegativeButton("取消",null).setPositiveButton("使用连接串",null).create();
+                .setTitle(I18n.t("粘贴飞Q连接串")).setView(input).setNegativeButton(I18n.t("取消"),null).setPositiveButton(I18n.t("使用连接串"),null).create();
         pasteDialog.setOnDismissListener(dialog->{pasteDialog=null; if (resumed && !finished) startCamera();});
         pasteDialog.show(); SystemBars.applyOverlay(pasteDialog.getWindow(),dark);
         pasteDialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
             if (isConnectionText(input.getText().toString())) { acceptText(input.getText().toString()); pasteDialog.dismiss(); }
-            else input.setError("请粘贴完整的飞Q连接串。");
+            else input.setError(I18n.t("请粘贴完整的飞Q连接串。"));
         });
     }
     static boolean isConnectionText(String text) {
@@ -377,7 +378,7 @@ public final class QrScanActivity extends Activity {
     }
     private void acceptText(String text) {
         if (!resumed || finished) return;
-        if (!isConnectionText(text)) { status.setText("这不是飞Q连接二维码，请重新扫描。"); return; }
+        if (!isConnectionText(text)) { status.setText(I18n.t("这不是飞Q连接二维码，请重新扫描。")); return; }
         finished=true; stopCamera();
         setResult(RESULT_OK,new Intent().putExtra(EXTRA_TEXT,text.trim())); finish();
     }

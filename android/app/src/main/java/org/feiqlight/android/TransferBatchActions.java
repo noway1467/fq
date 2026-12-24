@@ -189,10 +189,8 @@ final class TransferBatchActions {
             busy = false;
             long generation = adapter.selectionGeneration;
             long selection = adapter.selected.generation();
-            String detail = "将取消当前筛选范围内 " + total + " 项未完成任务"
-                    + "（接收 " + incomingTargets.size() + " 项、已发邀请 " + outgoingTargets.size()
-                    + " 项）。\n"
-                    + "已保存、已拒绝及其他会话的任务不受影响，本机原文件保留。";
+            String detail = I18n.tf("将取消当前筛选范围内 {0} 项未完成任务（接收 {1} 项、已发邀请 {2} 项）。\n已保存、已拒绝及其他会话的任务不受影响，本机原文件保留。",
+                    total, incomingTargets.size(), outgoingTargets.size());
             a.fileActionsUi.confirm("取消当前范围未完成任务？", detail, "取消任务", () -> {
                 if (busy || a.service != source || a.taskAdapter != adapter || !adapter.dialog.isShowing()
                         || adapter.selectionGeneration != generation || adapter.selected.generation() != selection) return;

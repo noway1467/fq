@@ -11,8 +11,8 @@ namespace FeiqLight
     {
         private readonly LocalStore store;
         private readonly MainForm main;
-        private readonly ConversationList results=new ConversationList{Dock=DockStyle.Fill,AccessibleName="全局聊天记录搜索"};
-        private readonly Label heading=Theme.Label("聊天记录",Theme.Small,Theme.Muted);
+        private readonly ConversationList results=new ConversationList{Dock=DockStyle.Fill,AccessibleName=I18n.T("全局聊天记录搜索")};
+        private readonly Label heading=Theme.Label(I18n.T("聊天记录"),Theme.Small,Theme.Muted);
         private readonly System.Windows.Forms.Timer debounce=new System.Windows.Forms.Timer{Interval=150};
         private CancellationTokenSource reading;
         private Peer[] peers=new Peer[0];
@@ -33,7 +33,7 @@ namespace FeiqLight
             query=text.Trim();peers=contacts.Where(p=>!p.Hidden).ToArray();
             if(reading!=null)reading.Cancel();debounce.Stop();results.SetItems(new ConversationList.Item[0]);
             Visible=query.Length>0;
-            if(Visible){heading.Text="聊天记录 · 搜索中…";debounce.Start();}
+            if(Visible){heading.Text=I18n.T("聊天记录 · 搜索中…");debounce.Start();}
         }
         private async Task Search()
         {
@@ -42,10 +42,10 @@ namespace FeiqLight
             try {
                 var matches=await Task.Run(()=>Find(store,snapshot,expected,request.Token),request.Token);
                 if(IsDisposed||request.IsCancellationRequested)return;
-                results.SetItems(matches);results.EmptyText="没有匹配的聊天记录";results.EmptyHint="可搜索消息正文或文件名";
-                heading.Text="聊天记录 · "+matches.Count+" 个会话";
+                results.SetItems(matches);results.EmptyText=I18n.T("没有匹配的聊天记录");results.EmptyHint=I18n.T("可搜索消息正文或文件名");
+                heading.Text=I18n.Tf("聊天记录 · {0}", I18n.Dynamic(matches.Count+" 个会话"));
             }catch(OperationCanceledException){}
-            catch(Exception error){if(!IsDisposed&&!request.IsCancellationRequested)heading.Text="搜索失败："+error.Message;}
+            catch(Exception error){if(!IsDisposed&&!request.IsCancellationRequested)heading.Text=I18n.Dynamic("搜索失败："+error.Message);}
             finally{if(reading==request)reading=null;request.Dispose();}
         }
         internal static List<ConversationList.Item> Find(LocalStore store,IEnumerable<Peer> peers,string query,CancellationToken cancel)
@@ -56,7 +56,7 @@ namespace FeiqLight
                 var found=store.ReadArchive(peer.Id,query,0,null,cancel);
                 if(found.Total==0)continue;
                 ChatRecord latest=found.Records.Last();
-                rows.Add(new ConversationList.Item{Peer=peer,Preview=found.Total+" 条匹配 · "+latest.ReplySummary(),Time=latest.Time});
+                rows.Add(new ConversationList.Item{Peer=peer,Preview=I18n.Dynamic(found.Total+" 条匹配")+" · "+latest.ReplySummary(),Time=latest.Time});
             }
             return rows.OrderByDescending(item=>item.Time).ToList();
         }

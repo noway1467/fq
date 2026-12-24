@@ -31,7 +31,7 @@ final class ConversationAdapter extends BaseAdapter {
     void refresh() {
         items.clear();
         String query=host.search==null?"":host.search.getText().toString().toLowerCase(Locale.ROOT);
-        host.empty.setText(query.isEmpty() ? "暂无会话" : "没有结果");
+        host.empty.setText(I18n.t(query.isEmpty() ? "暂无会话" : "没有结果"));
         if(host.service!=null) {
             for(ChatStore.Conversation c:host.service.conversations()) {
                 String searchable=c.displayName()+" "+c.peer.name+" "+c.peer.id()+" "+c.preview;
@@ -48,8 +48,8 @@ final class ConversationAdapter extends BaseAdapter {
         ZonedDateTime time=Instant.ofEpochMilli(millis).atZone(zone);
         LocalDate day=time.toLocalDate();
         if(day.equals(today))return TIME.format(time);
-        if(day.equals(today.minusDays(1)))return "昨天";
-        if(day.isAfter(today.minusDays(7)))return WEEK[day.getDayOfWeek().getValue()-1];
+        if(day.equals(today.minusDays(1)))return I18n.t("昨天");
+        if(day.isAfter(today.minusDays(7)))return I18n.t(WEEK[day.getDayOfWeek().getValue()-1]);
         return (day.getYear()==today.getYear()?DATE:YEAR_DATE).format(day);
     }
     private final class ViewHolder {
@@ -104,8 +104,8 @@ final class ConversationAdapter extends BaseAdapter {
         } else holder.name.setText(title);
         holder.name.setCompoundDrawables(item.pinned?holder.pin:null,null,null,null);
         holder.name.setCompoundDrawablePadding(item.pinned?host.dp(4):0);
-        holder.name.setContentDescription(item.pinned?"已置顶，"+title:title);
-        holder.preview.setText(item.preview.isEmpty()?(item.peer.online?"在线 · ":"离线 · ")+item.peer.endpoint.getAddress().getHostAddress():MessageText.normalizeLineBreaks(item.preview).replace('\n',' '));
+        holder.name.setContentDescription(item.pinned?I18n.t("已置顶，")+title:title);
+        holder.preview.setText(item.preview.isEmpty()?I18n.t(item.peer.online?"在线 · ":"离线 · ")+item.peer.endpoint.getAddress().getHostAddress():MessageText.normalizeLineBreaks(item.preview).replace('\n',' '));
         ZoneId zone=ZoneId.systemDefault();
         holder.time.setText(rowTime(item.time,LocalDate.now(zone),zone));
         holder.badge.setText(item.unread<=0?"":item.unread>99?"99+":Integer.toString(item.unread));

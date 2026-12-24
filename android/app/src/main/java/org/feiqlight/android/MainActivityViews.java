@@ -168,6 +168,55 @@ final class MainActivityViews {
         return unit;
     }
 
+    LinearLayout languageSelector(String initialLanguage, java.util.function.Consumer<String> onSelected) {
+        String[] codes = {I18n.ZH, I18n.EN};
+        String[] labels = {"简体中文", "English"};
+        final String[] current = {I18n.normalize(initialLanguage)};
+        LinearLayout strip = row();
+        strip.setTag("settings-language");
+        strip.setContentDescription(I18n.t("界面语言"));
+        strip.setPadding(dp(3), dp(3), dp(3), dp(3));
+        strip.setBackground(shape(a.PALE, 12));
+        Button[] buttons = new Button[codes.length];
+        Runnable update = () -> {
+            for (int i = 0; i < codes.length; i++) {
+                boolean active = codes[i].equals(current[0]);
+                buttons[i].setSelected(active);
+                buttons[i].setText((active ? "✓ " : "") + labels[i]);
+                buttons[i].setTextColor(active ? a.BLUE : a.MUTED);
+                buttons[i].setTypeface(null, active ? Typeface.BOLD : Typeface.NORMAL);
+                buttons[i].setContentDescription(labels[i] + (active ? "，" + I18n.t("已选中") : ""));
+                buttons[i].setBackground(active
+                        ? new RippleDrawable(ColorStateList.valueOf(a.accentSoftColor()), shape(a.SURFACE, 9), null)
+                        : new RippleDrawable(ColorStateList.valueOf(a.accentSoftColor()), null, shape(Color.WHITE, 9)));
+            }
+        };
+        for (int i = 0; i < codes.length; i++) {
+            final String code = codes[i];
+            Button choice = new Button(a);
+            choice.setTag("language-" + code);
+            choice.setTextSize(14);
+            choice.setAllCaps(false);
+            choice.setSingleLine(true);
+            choice.setGravity(Gravity.CENTER);
+            choice.setMinimumHeight(0);
+            choice.setMinHeight(dp(40));
+            choice.setPadding(dp(8), dp(6), dp(8), dp(6));
+            choice.setStateListAnimator(null);
+            choice.setOnClickListener(v -> {
+                current[0] = code;
+                onSelected.accept(code);
+                update.run();
+            });
+            buttons[i] = choice;
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1f);
+            if (i > 0) lp.leftMargin = dp(4);
+            strip.addView(choice, lp);
+        }
+        update.run();
+        return strip;
+    }
+
     int settingsCanvas() {
         return a.isDarkTheme()
                 ? blend(Color.BLACK, a.SURFACE, .28f)

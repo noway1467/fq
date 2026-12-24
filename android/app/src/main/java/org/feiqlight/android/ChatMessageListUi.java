@@ -426,7 +426,7 @@ final class ChatMessageListUi {
             return true;
         });
         stamp.append(stamp.length() == 0 ? "···" : "  ···");
-        stamp.setContentDescription("消息操作：复制、转发、引用、删除、删除文件、多选");
+        stamp.setContentDescription(I18n.t("消息操作：复制、转发、引用、删除、删除文件、多选"));
         stamp.setMinHeight(a.dp(solo ? 36 : m.files.isEmpty() ? 40 : 32));
         stamp.setOnClickListener(v -> {
             if (source != null) a.messageActionsUi.messageActions(m, source);
@@ -457,7 +457,8 @@ final class ChatMessageListUi {
             }
         };
         portrait.setContentDescription(
-                outgoing ? "我的资料" : (conversation == null ? "联系人" : conversation.displayName()) + "的资料");
+                outgoing ? I18n.t("我的资料")
+                        : I18n.tf("{0}的资料", conversation == null ? I18n.t("联系人") : conversation.displayName()));
         portrait.setFocusable(true);
         portrait.setBackground(new RippleDrawable(
                 ColorStateList.valueOf(a.accentSoftColor()), null, a.shape(Color.WHITE, 24)));
@@ -536,15 +537,15 @@ final class ChatMessageListUi {
         marker.setBackgroundColor(a.BLUE);
         quote.addView(marker, new LinearLayout.LayoutParams(a.dp(3), -1));
         TextView summary = a.text(
-                (m.replySender == null ? "引用消息" : m.replySender) + "\n"
-                        + (m.replyPreview == null ? "原消息未在本机历史中" : m.replyPreview),
+                (m.replySender == null ? I18n.t("引用消息") : m.replySender) + "\n"
+                        + (m.replyPreview == null ? I18n.t("原消息未在本机历史中") : m.replyPreview),
                 13, a.INK);
         summary.setPadding(a.dp(8), 0, 0, 0);
         summary.setMaxLines(2);
         summary.setMaxWidth(maxWidth - a.dp(40));
         summary.setEllipsize(TextUtils.TruncateAt.END);
         quote.addView(summary);
-        quote.setContentDescription("定位引用消息");
+        quote.setContentDescription(I18n.t("定位引用消息"));
         quote.setFocusable(true);
         quote.setOnClickListener(v -> {
             if (a.service == null || !cardPeer.equals(a.selected) || cardGeneration != a.editorGeneration) {
@@ -580,7 +581,7 @@ final class ChatMessageListUi {
         content.setLineSpacing(a.dp(3), 1);
         bubble.addView(content);
         if (!preview.equals(normalized)) {
-            TextView more = a.text("查看全文", 14, a.BLUE);
+            TextView more = a.text(I18n.t("查看全文"), 14, a.BLUE);
             more.setMinHeight(a.dp(44));
             more.setGravity(Gravity.CENTER_VERTICAL);
             more.setFocusable(true);
@@ -619,10 +620,14 @@ final class ChatMessageListUi {
         Calendar day = Calendar.getInstance();
         day.setTimeInMillis(time);
         String key = dayKey(time);
-        if (key.equals(dayKey(now.getTimeInMillis()))) return "今天";
+        if (key.equals(dayKey(now.getTimeInMillis()))) return I18n.t("今天");
         int year = now.get(Calendar.YEAR);
         now.add(Calendar.DAY_OF_MONTH, -1);
-        if (key.equals(dayKey(now.getTimeInMillis()))) return "昨天";
+        if (key.equals(dayKey(now.getTimeInMillis()))) return I18n.t("昨天");
+        if (I18n.isEnglish()) {
+            String fmt = day.get(Calendar.YEAR) == year ? "MMM d" : "MMM d, yyyy";
+            return new SimpleDateFormat(fmt, Locale.ENGLISH).format(new Date(time));
+        }
         String fmt = day.get(Calendar.YEAR) == year ? "M月d日" : "yyyy年M月d日";
         return new SimpleDateFormat(fmt, Locale.CHINA).format(new Date(time));
     }

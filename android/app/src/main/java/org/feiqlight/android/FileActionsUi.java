@@ -67,7 +67,7 @@ final class FileActionsUi {
 
             private void prepare(Menu menu) {
                 int[] ids = {android.R.id.cut, android.R.id.copy, android.R.id.paste, android.R.id.selectAll};
-                String[] names = {"剪切", "复制", "粘贴", "全选"};
+                String[] names = {I18n.t("剪切"), I18n.t("复制"), I18n.t("粘贴"), I18n.t("全选")};
                 boolean selection = input.getSelectionStart() >= 0
                         && input.getSelectionEnd() != input.getSelectionStart();
                 ClipboardManager clipboard = a.getSystemService(ClipboardManager.class);
@@ -77,7 +77,7 @@ final class FileActionsUi {
                     item.setEnabled(i < 2 ? selection : i == 2 ? clipboard.hasPrimaryClip() : input.length() > 0);
                 }
                 if (input == a.editor && menu.findItem(1043) == null) {
-                    menu.add(Menu.NONE, 1043, 5, "推送到对方剪贴板");
+                    menu.add(Menu.NONE, 1043, 5, I18n.t("推送到对方剪贴板"));
                 }
             }
 
@@ -124,7 +124,8 @@ final class FileActionsUi {
     }
 
     EditText formField(LinearLayout parent, String label, String value, View suffix) {
-        TextView title = a.text(label, 14, a.INK);
+        String display = I18n.t(label);
+        TextView title = a.text(display, 14, a.INK);
         title.setPadding(a.dp(2), a.dp(10), 0, a.dp(6));
         parent.addView(title);
         EditText field = new EditText(a);
@@ -135,7 +136,7 @@ final class FileActionsUi {
         field.setText(value);
         field.setPadding(a.dp(14), a.dp(10), a.dp(14), a.dp(10));
         field.setMinHeight(a.dp(46));
-        field.setContentDescription(label);
+        field.setContentDescription(display);
         int fill = a.isDarkTheme() ? MainActivity.blendColor(Color.BLACK, a.SURFACE, .28f) : a.SURFACE;
         int rest = MainActivity.blendColor(a.MUTED, a.LINE, a.isDarkTheme() ? .40f : .24f);
         GradientDrawable background = a.shape(fill, 8);
@@ -217,11 +218,12 @@ final class FileActionsUi {
 
         LinearLayout heading = a.row();
         heading.setPadding(a.dp(2), 0, 0, a.dp(8));
-        TextView caption = a.text(name, 18, a.INK);
+        String displayTitle = I18n.dynamic(name);
+        TextView caption = a.text(displayTitle, 18, a.INK);
         caption.setTypeface(null, Typeface.BOLD);
         caption.setMaxLines(2);
         caption.setEllipsize(TextUtils.TruncateAt.END);
-        caption.setContentDescription(name);
+        caption.setContentDescription(displayTitle);
         heading.addView(caption, a.weight());
         IconButton close = new IconButton(a, "close", "关闭", a.MUTED);
         heading.addView(close, new LinearLayout.LayoutParams(a.dp(42), a.dp(42)));
@@ -233,7 +235,7 @@ final class FileActionsUi {
             boolean danger = action.contains("删除") || action.contains("清空") || action.contains("取消发送")
                     || action.contains("清除") || action.contains("撤销") || action.contains("拒绝")
                     || action.contains("结束");
-            Button done = a.button(action, true);
+            Button done = a.button(I18n.t(action), true);
             done.setTag("sheet-primary");
             if (danger) {
                 int tone = a.isDarkTheme() ? 0xffe06066 : 0xffd24e54;
@@ -287,16 +289,16 @@ final class FileActionsUi {
     Dialog confirm(String title, CharSequence body, String action, Runnable confirm) {
         LinearLayout panel = a.column();
         TextView content = a.text("", 15, MainActivity.blendColor(a.INK, a.MUTED, .82f));
-        content.setText(body);
+        content.setText(body instanceof String ? I18n.dynamic((String) body) : body);
         content.setLineSpacing(a.dp(5), 1f);
         content.setPadding(a.dp(2), a.dp(2), a.dp(2), a.dp(16));
         panel.addView(content);
         LinearLayout actions = a.row();
-        Button cancel = a.button("取消", false);
+        Button cancel = a.button(I18n.t("取消"), false);
         GradientDrawable cancelBg = a.shape(a.PALE, MainActivity.CONTROL_RADIUS);
         cancelBg.setStroke(a.dp(1), a.LINE);
         cancel.setBackground(new RippleDrawable(ColorStateList.valueOf(a.accentSoftColor()), cancelBg, null));
-        Button done = a.button(action, true);
+        Button done = a.button(I18n.t(action), true);
         done.setTag("sheet-primary");
         boolean danger = action.contains("删除") || action.contains("清空") || action.contains("取消发送")
                 || action.contains("清除") || action.contains("撤销") || action.contains("拒绝");
@@ -337,7 +339,8 @@ final class FileActionsUi {
             options.addView(line, separator);
         }
         int color = danger ? 0xffd24e54 : a.INK;
-        Button item = a.button(label, false);
+        Button item = a.button(I18n.t(label), false);
+        item.setTag(label);
         item.setTextColor(color);
         item.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         item.setMinHeight(a.dp(52));

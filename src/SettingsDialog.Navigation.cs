@@ -30,7 +30,7 @@ namespace FeiqLight
         private void DisplayMainHotkey()
         {
             mainHotkeyInput.Text = mainHotkey == Keys.None
-                ? "未设置"
+                ? I18n.T("未设置")
                 : new KeysConverter().ConvertToString(mainHotkey);
         }
 
@@ -51,11 +51,11 @@ namespace FeiqLight
             {
                 pages[i].Visible = i == index;
                 tabs[i].Active = i == index;
-                tabs[i].AccessibleDescription = i == index ? "当前标签" : "切换标签";
+                tabs[i].AccessibleDescription = I18n.T(i == index ? "当前标签" : "切换标签");
                 tabs[i].Invalidate();
             }
-            if (pageTitle != null) pageTitle.Text = tabNames[index];
-            if (pageSubtitle != null) pageSubtitle.Text = tabSubtitles[index];
+            if (pageTitle != null) pageTitle.Text = I18n.T(tabNames[index]);
+            if (pageSubtitle != null) pageSubtitle.Text = I18n.T(tabSubtitles[index]);
             body.ResumeLayout(true);
         }
 
@@ -87,9 +87,9 @@ namespace FeiqLight
                 int index = i;
                 tabs[i] = new SettingsTabButton
                 {
-                    Text = tabNames[i],
+                    Text = I18n.T(tabNames[i]),
                     Icon = tabIcons[i],
-                    AccessibleName = "设置标签：" + tabNames[i]
+                    AccessibleName = I18n.Tf("设置标签：{0}", I18n.T(tabNames[i]))
                 };
                 tabs[i].SetBounds(0, 14 + i * 48, nav.Width - 1, 44);
                 tabs[i].Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Top;
@@ -109,7 +109,7 @@ namespace FeiqLight
                 nav.Controls.Add(tabs[i]);
             }
             string appVersion = typeof(SettingsDialog).Assembly.GetName().Version.ToString(3);
-            Label navFooter = Theme.Label("飞Q 设置 · " + appVersion, Theme.Small, Theme.Muted);
+            Label navFooter = Theme.Label(I18n.Tf("飞Q 设置 · {0}", appVersion), Theme.Small, Theme.Muted);
             navFooter.SetBounds(22, nav.Height - 36, nav.Width - 34, 22);
             navFooter.Anchor = AnchorStyles.Left | AnchorStyles.Right | AnchorStyles.Bottom;
             nav.Controls.Add(navFooter);
@@ -135,6 +135,7 @@ namespace FeiqLight
                 refreshAccent();
                 refreshPresets();
                 refreshPattern();
+                if (refreshLanguage != null) refreshLanguage();
                 nav.Invalidate();
                 footer.Invalidate();
                 if (previewPanel != null) previewPanel.Invalidate();

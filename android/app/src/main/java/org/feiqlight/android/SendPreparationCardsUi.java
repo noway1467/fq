@@ -37,7 +37,7 @@ final class SendPreparationCardsUi extends LinearLayout {
                 row = new SendPreparationCardsUi(a, item, width, density);
                 a.preparationRows.put(item.id, row);
             }
-            row.status.setText(item.state);
+            row.status.setText(I18n.dynamic(item.state));
             children.add(row);
         }
         a.preparationRows.keySet().retainAll(keys);
@@ -66,7 +66,7 @@ final class SendPreparationCardsUi extends LinearLayout {
         card.setBackground(new BubbleDrawable(a.outgoingColor(), a.bubbleShadow(), density, true, true, true));
         addView(card, new LayoutParams(width, -2));
         if (item.reply != null) {
-            TextView quote = a.text("引用 · " + ChatService.replySummary(item.reply), 12, a.outgoingMeta());
+            TextView quote = a.text(I18n.t("引用") + " · " + ChatService.replySummary(item.reply), 12, a.outgoingMeta());
             quote.setSingleLine();
             quote.setEllipsize(TextUtils.TruncateAt.END);
             card.addView(quote);
@@ -76,7 +76,7 @@ final class SendPreparationCardsUi extends LinearLayout {
         SendPreparationPreview.bind(a, item, previews, width - a.dp(23), this::actions, this::current);
         LinearLayout footer = a.row();
         footer.setGravity(Gravity.CENTER_VERTICAL);
-        status = a.text(item.state, 12, a.outgoingMeta());
+        status = a.text(I18n.dynamic(item.state), 12, a.outgoingMeta());
         status.setTag("preparation-status");
         status.setPadding(a.dp(4), 0, 0, 0);
         status.setMaxLines(3);
@@ -92,7 +92,7 @@ final class SendPreparationCardsUi extends LinearLayout {
             sign.setBackground(a.shape(0xffef4558, 99));
             warning.addView(sign, new FrameLayout.LayoutParams(a.dp(21), a.dp(21), Gravity.CENTER));
             warning.setTag("preparation-warning");
-            warning.setContentDescription(draft ? "未发送，打开草稿操作" : "部分已发送，查看剩余操作");
+            warning.setContentDescription(I18n.t(draft ? "未发送，打开草稿操作" : "部分已发送，查看剩余操作"));
             warning.setFocusable(true);
             warning.setOnClickListener(v -> actions());
             footer.addView(warning, new LayoutParams(a.dp(44), a.dp(36)));
@@ -119,12 +119,12 @@ final class SendPreparationCardsUi extends LinearLayout {
 
     private void actions() {
         if (!current() || menu != null && menu.isShowing()) return;
-        String scope = item.tree == null ? (item.uris.size() - first) + " 个文件" : "文件夹";
+        String scope = item.tree == null ? I18n.tf("{0} 个文件", item.uris.size() - first) : I18n.t("文件夹");
         LinearLayout options = a.column();
         ChatStore.Conversation contact = a.conversation(item.peer);
         String name = contact == null ? item.target.name : contact.displayName();
         menu = a.sheet(name + " · " + scope, options, null, null);
-        options.addView(a.text(item.state, 14, a.MUTED));
+        options.addView(a.text(I18n.dynamic(item.state), 14, a.MUTED));
         if (draft || partial) {
             a.fileActionsUi.fileAction(options, menu, draft ? "重新发送" : "继续剩余", () -> {
                 if (!current()) return;
@@ -137,7 +137,7 @@ final class SendPreparationCardsUi extends LinearLayout {
         a.fileActionsUi.fileAction(options, menu, action, () -> {
             if (!current()) return;
             String detail = draft ? scope : name + " · " + scope
-                    + (partial ? "\n已提交的邀请和原文件保留。" : "\n原文件保留。");
+                    + "\n" + I18n.t(partial ? "已提交的邀请和原文件保留。" : "原文件保留。");
             menu = a.fileActionsUi.confirm(action + "？", detail, action, () -> {
                 if (current()) source.cancelPreparation(item.id);
             });

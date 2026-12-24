@@ -75,11 +75,19 @@ namespace FeiqLight
             return width;
         }
 
+        internal void RefreshLanguage()
+        {
+            AccessibleName = I18n.T("聊天记录");
+            stampWidths.Clear();
+            Arrange();
+            Invalidate();
+        }
+
         private static string StatusLabel(ChatRecord r)
         {
-            if (r.Outgoing && r.State == ChatRecord.WaitingText) return r.State;
-            if (r.Outgoing && r.State == ChatRecord.StoppedText) return "已停止自动发送";
-            return r.Outgoing && (r.State ?? "").Contains("取消") ? "已取消发送" : "";
+            if (r.Outgoing && r.State == ChatRecord.WaitingText) return I18n.Dynamic(r.State);
+            if (r.Outgoing && r.State == ChatRecord.StoppedText) return I18n.T("已停止自动发送");
+            return r.Outgoing && (r.State ?? "").Contains("取消") ? I18n.T("已取消发送") : "";
         }
 
         // 可重发消息在气泡外已有感叹号入口，时间旁只画其余状态。单勾表示对方程序已收到。
@@ -99,13 +107,13 @@ namespace FeiqLight
         private static string StateDescription(ChatRecord r)
         {
             string state = r.State ?? "";
-            if (!r.Outgoing) return state;
-            if (state == "等待确认") return "等待对方确认";
+            if (!r.Outgoing) return I18n.Dynamic(state);
+            if (state == "等待确认") return I18n.T("等待对方确认");
             if (state.Contains("送达") && !state.Contains("未确认"))
             {
-                return state + "（对方程序已收到，不代表已读）";
+                return I18n.Dynamic(state) + I18n.T("（对方程序已收到，不代表已读）");
             }
-            return state;
+            return I18n.Dynamic(state);
         }
 
         private static bool Failed(ChatRecord r)
@@ -130,9 +138,14 @@ namespace FeiqLight
             time = ChatRecord.LocalTime(time);
             if (time == DateTime.MinValue) return "";
             DateTime today = DateTime.Today;
-            if (time.Date == today) return "今天";
-            if (time.Date == today.AddDays(-1)) return "昨天";
-            return time.Year == today.Year ? time.ToString("M月d日") : time.ToString("yyyy年M月d日");
+            if (time.Date == today) return I18n.T("今天");
+            if (time.Date == today.AddDays(-1)) return I18n.T("昨天");
+            System.Globalization.CultureInfo culture = I18n.IsEnglish
+                ? System.Globalization.CultureInfo.InvariantCulture
+                : System.Globalization.CultureInfo.CurrentCulture;
+            return time.Year == today.Year
+                ? time.ToString(I18n.T("M月d日"), culture)
+                : time.ToString(I18n.T("yyyy年M月d日"), culture);
         }
 
         private Measure MeasureRecord(ChatRecord r, int maxBubble)
@@ -155,7 +168,7 @@ namespace FeiqLight
             }));
             string contentKey = display + "\u0001" + Font.Name + Font.Size + Font.Style + Font.Unit +
                 "\u0001" + highlightText + "\u0001" + r.State + "\u0001" + stamp +
-                "\u0001" + mediaKey + "\u0001" + DeviceDpi;
+                "\u0001" + mediaKey + "\u0001" + DeviceDpi + "\u0001" + I18n.Language;
             if (cards)
             {
                 contentKey += "\u0001" + String.Join(

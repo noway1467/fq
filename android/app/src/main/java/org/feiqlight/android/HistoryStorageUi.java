@@ -28,24 +28,24 @@ final class HistoryStorageUi {
     void save(Bundle state){if(exportIds!=null)state.putStringArrayList("history_export_ids",exportIds);}
     void restore(Bundle state){if(state!=null)exportIds=state.getStringArrayList("history_export_ids");}
     private boolean current(ChatService service){return !host.isFinishing()&&!host.isDestroyed()&&host.service==service;}
-    private void result(String text){if(status!=null)status.setText(text);host.error(text);}
+    private void result(String text){String display = I18n.dynamic(text); if(status!=null)status.setText(display);host.error(text);}
     void show() {
         ChatService service=host.service;if(service==null){host.error("连接服务尚未就绪");return;}
-        LinearLayout box=host.column();location=host.text(service.historyMirror.location().isEmpty()?"应用内保存":Uri.decode(service.historyMirror.location()),13,host.MUTED);box.addView(location);
-        box.addView(host.text("所选文件夹自动保存加密副本，迁移后原副本保留。",13,host.MUTED));
-        Button choose = host.button("选择保存文件夹并迁移", false), reset = host.button("使用应用内保存", false);
-        Button export = host.button(EXPORT_LABEL, false), locked = host.button(PROTECTED_LABEL, true);
-        Button importButton = host.button(IMPORT_LABEL, false);
+        LinearLayout box=host.column();location=host.text(service.historyMirror.location().isEmpty()?I18n.t("应用内保存"):Uri.decode(service.historyMirror.location()),13,host.MUTED);box.addView(location);
+        box.addView(host.text(I18n.t("所选文件夹自动保存加密副本，迁移后原副本保留。"),13,host.MUTED));
+        Button choose = host.button(I18n.t("选择保存文件夹并迁移"), false), reset = host.button(I18n.t("使用应用内保存"), false);
+        Button export = host.button(I18n.t(EXPORT_LABEL), false), locked = host.button(I18n.t(PROTECTED_LABEL), true);
+        Button importButton = host.button(I18n.t(IMPORT_LABEL), false);
         for (Button button : new Button[]{choose, reset, export, locked, importButton}) {
             LinearLayout.LayoutParams slot = new LinearLayout.LayoutParams(-1, -2);
             slot.topMargin = host.dp(10);
             box.addView(button, slot);
         }
-        box.addView(host.text(MERGE_HINT, 12, host.MUTED));
-        status=host.text(service.historyMirror.status(),13,host.MUTED);status.setContentDescription("聊天记录操作结果");box.addView(status);
+        box.addView(host.text(I18n.t(MERGE_HINT), 12, host.MUTED));
+        status=host.text(I18n.dynamic(service.historyMirror.status()),13,host.MUTED);status.setContentDescription(I18n.t("聊天记录操作结果"));box.addView(status);
         host.sheet("聊天记录管理",box,null,null);
         choose.setOnClickListener(v->launch(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_WRITE_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION|Intent.FLAG_GRANT_PREFIX_URI_PERMISSION),DIRECTORY));
-        reset.setOnClickListener(v->{if(busy)return;busy=true;service.historyMirror.useInternal(text->{busy=false;if(current(service)){location.setText(service.historyMirror.location().isEmpty()?"应用内保存":Uri.decode(service.historyMirror.location()));result(text);}});});
+        reset.setOnClickListener(v->{if(busy)return;busy=true;service.historyMirror.useInternal(text->{busy=false;if(current(service)){location.setText(service.historyMirror.location().isEmpty()?I18n.t("应用内保存"):Uri.decode(service.historyMirror.location()));result(text);}});});
         export.setOnClickListener(v -> chooseExport(EXPORT));
         locked.setOnClickListener(v -> chooseExport(PROTECTED_EXPORT));
         importButton.setOnClickListener(v->launch(new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),IMPORT));
@@ -68,7 +68,7 @@ final class HistoryStorageUi {
     }
     private EditText passwordField(LinearLayout box, String label) {
         EditText field = new EditText(host);
-        field.setHint(label);
+        field.setHint(I18n.t(label));
         field.setTextColor(host.INK);
         field.setHintTextColor(host.MUTED);
         field.setSingleLine();
@@ -80,17 +80,17 @@ final class HistoryStorageUi {
     }
     private void askPassword(boolean creating, Consumer<String> accept) {
         LinearLayout box = host.column();
-        box.addView(host.text(HistoryCipher.PASSWORD_HINT, 13, host.MUTED));
+        box.addView(host.text(I18n.t(HistoryCipher.PASSWORD_HINT), 13, host.MUTED));
         EditText first = passwordField(box, "备份口令");
         EditText second = creating ? passwordField(box, "再次输入口令") : null;
         host.sheet(creating ? "设置备份口令" : "输入备份口令", box, creating ? "加密导出" : "校验备份", dialog -> {
             String password = first.getText().toString();
             if (!HistoryCipher.validPassword(password)) {
-                first.setError(HistoryCipher.PASSWORD_HINT);
+                first.setError(I18n.t(HistoryCipher.PASSWORD_HINT));
                 return;
             }
             if (second != null && !password.contentEquals(second.getText())) {
-                second.setError("两次口令不一致，请重新输入。");
+                second.setError(I18n.t("两次口令不一致，请重新输入。"));
                 return;
             }
             dialog.dismiss();
@@ -135,7 +135,7 @@ final class HistoryStorageUi {
                 choose.setContentDescription("关联旧会话："+old.displayName());
                 LinearLayout.LayoutParams slot=new LinearLayout.LayoutParams(-1,-2);slot.topMargin=count==0?0:host.dp(8);choices.addView(choose,slot);count++;
                 choose.setOnClickListener(view->{
-                    picker.dismiss();LinearLayout content=host.column();content.addView(host.text("将「"+old.displayName()+"」的历史合并到「"+target.displayName()+"」。旧会话保留，附件文件仍从旧会话打开；旧信任和传输任务不会迁移。",14,host.INK),new LinearLayout.LayoutParams(-1,-2));
+                    picker.dismiss();LinearLayout content=host.column();content.addView(host.text(I18n.tf("将「{0}」的历史合并到「{1}」。旧会话保留，附件文件仍从旧会话打开；旧信任和传输任务不会迁移。", old.displayName(), target.displayName()),14,host.INK),new LinearLayout.LayoutParams(-1,-2));
                     host.sheet("关联旧会话",content,"关联并合并",confirm->{
                         if(busy)return;confirm.dismiss();busy=true;
                         boolean accepted = service.queue(()->{try{
@@ -154,7 +154,7 @@ final class HistoryStorageUi {
         });
     }
     private <T> void load(java.util.concurrent.Callable<T> action,Consumer<T> ready) {
-        ChatService source=host.service;if(source==null||busy)return;busy=true;if(status!=null)status.setText("正在处理…");
+        ChatService source=host.service;if(source==null||busy)return;busy=true;if(status!=null)status.setText(I18n.t("正在处理…"));
         try{source.archive.execute(()->{try{T value=action.call();source.main.post(()->{busy=false;if(current(source))ready.accept(value);else if(value instanceof HistoryArchive.Backup)((HistoryArchive.Backup)value).close();});}catch(Exception error){source.main.post(()->{busy=false;if(current(source))result("操作未完成："+error.getMessage());});}});}catch(java.util.concurrent.RejectedExecutionException stopped){busy=false;result("服务已停止，请重新打开聊天记录管理");}
     }
     void select(JSONArray contacts,boolean importing,Consumer<Set<String>> accept) {
@@ -163,12 +163,12 @@ final class HistoryStorageUi {
             catch(JSONException error){close();result("备份联系人无效");return;}
         }
         LinearLayout box=host.column();TextView count=host.text("",13,host.MUTED);box.addView(count);
-        LinearLayout tools=host.row();Button all=host.button("全选",false),none=host.button("全不选",false);tools.addView(all);LinearLayout.LayoutParams gap=new LinearLayout.LayoutParams(-2,-2);gap.leftMargin=host.dp(8);tools.addView(none,gap);box.addView(tools);
+        LinearLayout tools=host.row();Button all=host.button(I18n.t("全选"),false),none=host.button(I18n.t("全不选"),false);tools.addView(all);LinearLayout.LayoutParams gap=new LinearLayout.LayoutParams(-2,-2);gap.leftMargin=host.dp(8);tools.addView(none,gap);box.addView(tools);
         ListView rows=new ListView(host);rows.setDividerHeight(0);box.addView(rows,new LinearLayout.LayoutParams(-1,host.dp(Math.min(360,Math.max(64,contacts.length()*64)))));
         Set<String> selected=new LinkedHashSet<>();List<String> ids=new ArrayList<>(),names=new ArrayList<>(),avatars=new ArrayList<>();
         try {for(int i=0;i<contacts.length();i++) {
             JSONObject contact=contacts.getJSONObject(i);String id=contact.getString("id"),name=HistoryArchive.string(contact,"note");if(name.isEmpty())name=HistoryArchive.string(contact,"name");
-            ids.add(id);names.add(name+(importing?" · "+contact.optLong("messageCount",contact.getJSONArray("messages").length())+" 条":""));avatars.add(HistoryArchive.string(contact,"avatar"));selected.add(id);
+            ids.add(id);names.add(name+(importing?" · "+I18n.tf("{0} 条", contact.optLong("messageCount",contact.getJSONArray("messages").length())):""));avatars.add(HistoryArchive.string(contact,"avatar"));selected.add(id);
         }}catch(JSONException error){if(importing)close();result("备份联系人无效");return;}
         BaseAdapter adapter=new BaseAdapter(){
             public int getCount(){return ids.size();}public Object getItem(int position){return ids.get(position);}public long getItemId(int position){return position;}
@@ -179,11 +179,11 @@ final class HistoryStorageUi {
                 }
                 String id=ids.get(position),name=names.get(position);TextView face=(TextView)row.getChildAt(0);host.bindAvatar(face,id,name,false,avatars.get(position));CheckBox check=(CheckBox)row.getChildAt(1);
                 check.setOnCheckedChangeListener(null);check.setText(name);check.setChecked(selected.contains(id));check.setContentDescription("选择联系人："+name);
-                check.setOnCheckedChangeListener((button,value)->{if(value)selected.add(id);else selected.remove(id);count.setText("已选 "+selected.size()+" / "+contacts.length());});row.setOnClickListener(v->check.setChecked(!check.isChecked()));return row;
+                check.setOnCheckedChangeListener((button,value)->{if(value)selected.add(id);else selected.remove(id);count.setText(I18n.tf("已选 {0} / {1}", selected.size(), contacts.length()));});row.setOnClickListener(v->check.setChecked(!check.isChecked()));return row;
             }
         };rows.setAdapter(adapter);
-        if(contacts.length()==0)box.addView(host.text("暂无可选择的联系人",14,host.MUTED));count.setText("已选 "+selected.size()+" / "+contacts.length());
-        all.setOnClickListener(v->{selected.addAll(ids);adapter.notifyDataSetChanged();count.setText("已选 "+selected.size()+" / "+contacts.length());});none.setOnClickListener(v->{selected.clear();adapter.notifyDataSetChanged();count.setText("已选 0 / "+contacts.length());});
+        if(contacts.length()==0)box.addView(host.text(I18n.t("暂无可选择的联系人"),14,host.MUTED));count.setText(I18n.tf("已选 {0} / {1}", selected.size(), contacts.length()));
+        all.setOnClickListener(v->{selected.addAll(ids);adapter.notifyDataSetChanged();count.setText(I18n.tf("已选 {0} / {1}", selected.size(), contacts.length()));});none.setOnClickListener(v->{selected.clear();adapter.notifyDataSetChanged();count.setText(I18n.tf("已选 {0} / {1}", 0, contacts.length()));});
         final HistoryArchive.Backup staged=importing?pendingImport:null;
         if(staged!=null)box.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){
             public void onViewAttachedToWindow(View view){}
@@ -204,7 +204,7 @@ final class HistoryStorageUi {
             return true;
         }
         Uri uri=data.getData();ChatService source=host.service;if(source==null){host.error("服务已断开，请重新操作");return true;}
-        if(request==DIRECTORY){busy=true;source.historyMirror.migrate(uri,data.getFlags(),text->{busy=false;if(current(source)){if(location!=null)location.setText(source.historyMirror.location().isEmpty()?"应用内保存":Uri.decode(source.historyMirror.location()));result(text);}});return true;}
+        if(request==DIRECTORY){busy=true;source.historyMirror.migrate(uri,data.getFlags(),text->{busy=false;if(current(source)){if(location!=null)location.setText(source.historyMirror.location().isEmpty()?I18n.t("应用内保存"):Uri.decode(source.historyMirror.location()));result(text);}});return true;}
         if (exporting) {
             if (exportIds == null) {
                 result("联系人选择已失效，请重新导出");
@@ -246,7 +246,7 @@ final class HistoryStorageUi {
                     return;
                 }
                 busy = true;
-                if (status != null) status.setText("正在合并记录…");
+                if (status != null) status.setText(I18n.t("正在合并记录…"));
                 boolean accepted = source.queue(() -> {
                     try (HistoryArchive.Backup staged = bundle) {
                         int added = HistoryArchive.importSelected(source.store, staged, selected, () -> !source.stopped);

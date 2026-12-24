@@ -27,7 +27,13 @@ namespace FeiqLight
         private const int MinimumWindowWidth = 720;
         private const int MinimumWindowHeight = 520;
         private readonly TextBox search;
-        private readonly Label status = Theme.Label("连接中", Theme.Small, Theme.Muted);
+        private readonly SearchBox searchBox;
+        private readonly Button menuButton;
+        private readonly Button addButton;
+        private readonly Button settingsButton;
+        private readonly Button homeTransfersButton;
+        private readonly Button homeGuestButton;
+        private readonly Label status = Theme.Label(I18n.T("连接中"), Theme.Small, Theme.Muted);
         private readonly RoundedButton refresh;
         private readonly ChatHost chatHost = new ChatHost { Dock = DockStyle.Fill, BackColor = Theme.Wallpaper };
         private readonly Panel homeHeader = new BufferedPanel
@@ -82,6 +88,7 @@ namespace FeiqLight
 
         public MainForm(LanService network, LocalStore store, WindowsStartup startup = null, bool startInTray = false)
         {
+            I18n.Configure(network.Settings.Language);
             this.startup = startup;
             this.startInTray = startInTray;
             Receives = new ReceiveCoordinator(
@@ -96,7 +103,7 @@ namespace FeiqLight
             store.ReceivedFileRecovered += OnReceivedFileRecovered;
             Disposed += delegate { store.ReceivedFileRecovered -= OnReceivedFileRecovered; };
             InitializeUpdates();
-            Text = "飞Q";
+            Text = I18n.T("飞Q");
             ClientSize = new Size(1120, 760);
             MinimumSize = new Size(MinimumWindowWidth, MinimumWindowHeight);
             clipboardSync = new ClipboardSync(network, store, FileReceiveStatus);
@@ -184,15 +191,17 @@ namespace FeiqLight
             top.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 42));
             top.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             top.SuspendLayout();
-            Button menu = Theme.IconButton("menu", "菜单", ShowMenu, false);
+            Button menu = Theme.IconButton("menu", I18n.T("菜单"), ShowMenu, false);
+            menuButton = menu;
             menu.Dock = DockStyle.Fill;
             menu.Margin = Padding.Empty;
             top.Controls.Add(menu, 0, 0);
             var query = new SearchBox { Dock = DockStyle.Fill, Margin = new Padding(4, 2, 6, 2) };
+            searchBox = query;
             search = query.Input;
-            search.AccessibleName = "查找联系人";
+            search.AccessibleName = I18n.T("查找联系人");
             search.MaxLength = 100;
-            query.Placeholder = "搜索联系人或消息";
+            query.Placeholder = I18n.T("搜索联系人或消息");
             search.TextChanged += delegate { RefreshPeers(); };
             top.Controls.Add(query, 1, 0);
             int lastSidebarWidth = -1;
@@ -210,11 +219,12 @@ namespace FeiqLight
                     pixel(compact ? 4 : 8), pixel(10), pixel(compact ? 4 : 10), pixel(8));
                 top.ColumnStyles[0].Width = pixel(compact ? 36 : 44);
                 top.ColumnStyles[2].Width = pixel(compact ? 36 : 42);
-                query.Placeholder = compact ? "搜索" : "搜索联系人或消息";
+                query.Placeholder = I18n.T(compact ? "搜索" : "搜索联系人或消息");
                 query.Invalidate();
                 tabs.Padding = new Padding(pixel(compact ? 4 : 14), 0, pixel(compact ? 4 : 8), 0);
             };
-            Button add = Theme.IconButton("plus", "添加联系人", delegate { AddPeer(); }, false);
+            Button add = Theme.IconButton("plus", I18n.T("添加联系人"), delegate { AddPeer(); }, false);
+            addButton = add;
             add.Dock = DockStyle.Fill;
             add.Margin = Padding.Empty;
             top.Controls.Add(add, 2, 0);
@@ -224,12 +234,13 @@ namespace FeiqLight
             for (int i = 0; i < names.Length; i++)
             {
                 int value = i;
-                var button = (RoundedButton)Theme.Button(names[i], delegate
+                var button = (RoundedButton)Theme.Button(I18n.T(names[i]), delegate
                 {
                     filter = value;
                     RefreshFilters();
                     RefreshPeers();
                 }, false);
+                button.Tag = names[i];
                 button.Size = new Size(88, 44);
                 button.Margin = Padding.Empty;
                 filters.Add(button);
@@ -261,7 +272,7 @@ namespace FeiqLight
             status.AutoEllipsis = true;
             status.Padding = Padding.Empty;
             footer.Controls.Add(status);
-            var connectionDot = new Panel { Dock = DockStyle.Left, Width = 16, AccessibleName = "连接状态指示" };
+            var connectionDot = new Panel { Dock = DockStyle.Left, Width = 16, AccessibleName = I18n.T("连接状态指示") };
             connectionDot.Paint += delegate(object sender, PaintEventArgs e)
             {
                 float scale = e.Graphics.DpiX / 96F;
@@ -274,13 +285,14 @@ namespace FeiqLight
             };
             footer.Controls.Add(connectionDot);
             status.TextChanged += delegate { connectionDot.Invalidate(); };
-            refresh = (RoundedButton)Theme.IconButton("refresh", "刷新", delegate { RefreshNetwork(); }, false);
+            refresh = (RoundedButton)Theme.IconButton("refresh", I18n.T("刷新"), delegate { RefreshNetwork(); }, false);
             refresh.PlainHover = true;
             refresh.Dock = DockStyle.Right;
             refresh.Size = new Size(40, 40);
             refresh.Margin = Padding.Empty;
             footer.Controls.Add(refresh);
-            var settings = (RoundedButton)Theme.IconButton("settings", "设置", delegate { OpenSettings(); }, false);
+            var settings = (RoundedButton)Theme.IconButton("settings", I18n.T("设置"), delegate { OpenSettings(); }, false);
+            settingsButton = settings;
             settings.PlainHover = true;
             settings.Dock = DockStyle.Right;
             settings.Size = new Size(40, 40);
@@ -288,9 +300,11 @@ namespace FeiqLight
             footer.Controls.Add(settings);
             sidebar.Controls.Add(footer, 0, 3);
 
-            chatHost.Hint = "选择联系人开始聊天";
-            Button homeTransfers = Theme.IconButton("transfer", "传输任务", delegate { OpenTransfers(); }, false);
-            Button homeGuest = Theme.IconButton("link", "临时浏览器传输", delegate { OpenGuest(); }, false);
+            chatHost.Hint = I18n.T("选择联系人开始聊天");
+            Button homeTransfers = Theme.IconButton("transfer", I18n.T("传输任务"), delegate { OpenTransfers(); }, false);
+            Button homeGuest = Theme.IconButton("link", I18n.T("临时浏览器传输"), delegate { OpenGuest(); }, false);
+            homeTransfersButton = homeTransfers;
+            homeGuestButton = homeGuest;
             foreach (Button button in new[] { homeGuest, homeTransfers })
             {
                 button.Dock = DockStyle.Right;
@@ -304,11 +318,11 @@ namespace FeiqLight
             sidebar.ResumeLayout(true);
             top.ResumeLayout(true);
 
-            tray = new NotifyIcon { Icon = Theme.TrayIcon, Text = "飞Q", Visible = true };
+            tray = new NotifyIcon { Icon = Theme.TrayIcon, Text = I18n.T("飞Q"), Visible = true };
             ContextMenuStrip trayMenu = Theme.Menu(120);
-            trayMenu.Items.Add("打开", null, delegate { Restore(); });
-            trayMenu.Items.Add("设置", null, delegate { OpenSettings(); });
-            trayMenu.Items.Add("退出", null, delegate { Ui(ExitApplication); });
+            trayMenu.Items.Add(I18n.T("打开"), null, delegate { Restore(); });
+            trayMenu.Items.Add(I18n.T("设置"), null, delegate { OpenSettings(); });
+            trayMenu.Items.Add(I18n.T("退出"), null, delegate { Ui(ExitApplication); });
             tray.ContextMenuStrip = trayMenu;
             // NotifyIcon 在 Opening 之前按菜单当前尺寸计算弹出位置，先排好版，首次右键也从鼠标处向上展开。
             Theme.StyleMenu(trayMenu, 120);
@@ -381,10 +395,53 @@ namespace FeiqLight
                 }
                 catch (Exception error)
                 {
-                    startupFailure = "开机自启动更新失败：" + error.Message;
+                    startupFailure = I18n.Dynamic("开机自启动更新失败：" + error.Message);
                     status.Text = startupFailure;
                 }
             }
+        }
+
+        internal void ApplyLanguage()
+        {
+            Text = I18n.T("飞Q");
+            tray.Text = I18n.T("飞Q");
+            menuButton.AccessibleName = I18n.T("菜单");
+            addButton.AccessibleName = I18n.T("添加联系人");
+            refresh.AccessibleName = I18n.T("刷新");
+            settingsButton.AccessibleName = I18n.T("设置");
+            homeTransfersButton.AccessibleName = I18n.T("传输任务");
+            homeGuestButton.AccessibleName = I18n.T("临时浏览器传输");
+            homeTips.SetToolTip(homeTransfersButton, homeTransfersButton.AccessibleName);
+            homeTips.SetToolTip(homeGuestButton, homeGuestButton.AccessibleName);
+            search.AccessibleName = I18n.T("查找联系人");
+            bool compact = searchBox.Parent != null && searchBox.Parent.Width < 280 * WindowScale;
+            searchBox.Placeholder = I18n.T(compact ? "搜索" : "搜索联系人或消息");
+            searchBox.Invalidate();
+            foreach (RoundedButton item in filters)
+            {
+                string key = item.Tag as string;
+                if (key != null) item.Text = I18n.T(key);
+                item.Invalidate();
+            }
+            chatHost.Hint = I18n.T("选择联系人开始聊天");
+            chatHost.Invalidate();
+            if (tray.ContextMenuStrip != null && tray.ContextMenuStrip.Items.Count >= 3)
+            {
+                tray.ContextMenuStrip.Items[0].Text = I18n.T("打开");
+                tray.ContextMenuStrip.Items[1].Text = I18n.T("设置");
+                tray.ContextMenuStrip.Items[2].Text = I18n.T("退出");
+                Theme.StyleMenu(tray.ContextMenuStrip, 120);
+            }
+            if (mainMenu != null)
+            {
+                mainMenu.Dispose();
+                mainMenu = null;
+                profileItem = null;
+            }
+            fingerprint = null;
+            RefreshPeers();
+            foreach (ChatForm chat in chats.Values) if (!chat.IsDisposed) chat.ApplyLanguage();
+            if (transferWindow != null && !transferWindow.IsDisposed) transferWindow.ApplyLanguage();
         }
 
     }

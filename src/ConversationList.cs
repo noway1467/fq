@@ -41,12 +41,12 @@ namespace FeiqLight
             return state;
         }
         // 空列表提示：无联系人与搜索无结果使用不同文案。
-        public string EmptyText = "暂无会话", EmptyHint = "同一局域网内启动飞Q的设备会自动出现";
+        public string EmptyText = I18n.T("暂无会话"), EmptyHint = I18n.T("同一局域网内启动飞Q的设备会自动出现");
         private int hover = -1;
         private readonly ToolTip rowHint = new ToolTip();
         private int RowHeight { get { return Dp(68); } }
         private int ListTop { get { return Dp(4); } }
-        public ConversationList() { BackColor = Theme.Surface; TabStop = true; AccessibleName = "会话列表"; AccessibleRole = AccessibleRole.List; }
+        public ConversationList() { BackColor = Theme.Surface; TabStop = true; AccessibleName = I18n.T("会话列表"); AccessibleRole = AccessibleRole.List; }
         public void SetItems(IEnumerable<Item> value)
         {
             SetHovered(-1); items = value.ToList();
@@ -105,8 +105,9 @@ namespace FeiqLight
         private static string RowTime(DateTime time)
         {
             if (time.Date == DateTime.Today) return time.ToString("HH:mm");
-            if (time.Date == DateTime.Today.AddDays(-1)) return "昨天";
-            if ((DateTime.Today - time.Date).TotalDays < 7) return new[] { "周日", "周一", "周二", "周三", "周四", "周五", "周六" }[(int)time.DayOfWeek];
+            if (time.Date == DateTime.Today.AddDays(-1)) return I18n.T("昨天");
+            if ((DateTime.Today - time.Date).TotalDays < 7)
+                return I18n.T(new[] { "周日", "周一", "周二", "周三", "周四", "周五", "周六" }[(int)time.DayOfWeek]);
             return time.Year == DateTime.Today.Year ? time.ToString("M/d") : time.ToString("yyyy/M/d");
         }
         private const TextFormatFlags Line = TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.SingleLine | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding;
@@ -120,7 +121,7 @@ namespace FeiqLight
             if (items.Count == 0)
             {
                 int icon = Dp(46); Rectangle mark = new Rectangle((ClientSize.Width - icon) / 2, ClientSize.Height / 2 - icon - Dp(18), icon, icon);
-                Theme.Glyph(g, EmptyText.Contains("没有找到") ? "search" : "chat", mark, Theme.Blend(Theme.Muted, Theme.Surface, .6F));
+                Theme.Glyph(g, EmptyText.Contains("没有找到") || EmptyText.Contains("No contacts") || EmptyText.Contains("No results") ? "search" : "chat", mark, Theme.Blend(Theme.Muted, Theme.Surface, .6F));
                 TextRenderer.DrawText(g, EmptyText, Theme.Section, new Rectangle(Dp(16), mark.Bottom + Dp(12), ClientSize.Width - Dp(32), Dp(22)), Theme.Ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
                 TextRenderer.DrawText(g, EmptyHint, Theme.Small, new Rectangle(Dp(20), mark.Bottom + Dp(36), ClientSize.Width - Dp(40), Dp(40)), Theme.Muted, TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak);
                 return;
@@ -173,8 +174,9 @@ namespace FeiqLight
                 if (text.StartsWith("你：") && text.Length > 2)
                 {
                     // 自己发出的预览前缀用强调色区分，正文保持次要色。
-                    int prefix = TextRenderer.MeasureText(g, "你：", Theme.Body, Size.Empty, Line).Width;
-                    TextRenderer.DrawText(g, "你：", Theme.Body, new Rectangle(preview.X, preview.Y, Math.Min(prefix + Dp(4), preview.Width), preview.Height), selected ? Color.White : Theme.Blue, prefix <= preview.Width ? (Line & ~TextFormatFlags.EndEllipsis) : Line);
+                    string you = I18n.T("你：");
+                    int prefix = TextRenderer.MeasureText(g, you, Theme.Body, Size.Empty, Line).Width;
+                    TextRenderer.DrawText(g, you, Theme.Body, new Rectangle(preview.X, preview.Y, Math.Min(prefix + Dp(4), preview.Width), preview.Height), selected ? Color.White : Theme.Blue, prefix <= preview.Width ? (Line & ~TextFormatFlags.EndEllipsis) : Line);
                     ColorEmoji.DrawSingleLine(g, text.Substring(2), Theme.Body, new Rectangle(preview.X + prefix, preview.Y, Math.Max(1, preview.Width - prefix), preview.Height), muted, Line);
                 }
                 else ColorEmoji.DrawSingleLine(g, text, Theme.Body, preview, muted, Line);

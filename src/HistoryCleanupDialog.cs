@@ -172,10 +172,10 @@ namespace FeiqLight
         private readonly LocalStore store;
         private readonly LanService network;
         private readonly MainForm main;
-        private readonly PickerButton<Peer> peerPicker = new PickerButton<Peer>("清理筛选联系人");
-        private readonly PickerButton<int> datePicker = new PickerButton<int>("清理筛选日期");
-        private readonly PickerButton<long> sizePicker = new PickerButton<long>("清理筛选附件大小");
-        private readonly Label previewLabel = Theme.Label("正在统计…", Theme.Body, Theme.Muted);
+        private readonly PickerButton<Peer> peerPicker = new PickerButton<Peer>(I18n.T("清理筛选联系人"));
+        private readonly PickerButton<int> datePicker = new PickerButton<int>(I18n.T("清理筛选日期"));
+        private readonly PickerButton<long> sizePicker = new PickerButton<long>(I18n.T("清理筛选附件大小"));
+        private readonly Label previewLabel = Theme.Label(I18n.T("正在统计…"), Theme.Body, Theme.Muted);
         private readonly Label recordCount = Theme.Label("—", Theme.Title, Theme.Ink);
         private readonly Label fileCount = Theme.Label("—", Theme.Title, Theme.Ink);
         private readonly Label fileSize = Theme.Label("—", Theme.Title, Theme.OnPrimaryContainer);
@@ -194,7 +194,7 @@ namespace FeiqLight
             this.store = store;
             this.network = network;
             this.main = main;
-            Text = "按条件清理聊天记录";
+            Text = I18n.T("按条件清理聊天记录");
             ClientSize = new Size(620, 454);
             MinimumSize = new Size(580, 440);
             StartPosition = FormStartPosition.CenterParent;
@@ -216,22 +216,22 @@ namespace FeiqLight
             body.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             body.RowStyles.Add(new RowStyle(SizeType.Absolute, 52));
 
-            peerPicker.Add("全部联系人", null);
+            peerPicker.Add(I18n.T("全部联系人"), null);
             foreach (Peer peer in network.Peers.OrderBy(p => p.DisplayName, StringComparer.OrdinalIgnoreCase))
             {
                 peerPicker.Add(peer.DisplayName, peer);
             }
             peerPicker.SelectedIndex = 0;
 
-            datePicker.Add("全部日期", 0);
-            datePicker.Add("7 天前", 7);
-            datePicker.Add("30 天前", 30);
-            datePicker.Add("90 天前", 90);
-            datePicker.Add("180 天前", 180);
+            datePicker.Add(I18n.T("全部日期"), 0);
+            datePicker.Add(I18n.T("7 天前"), 7);
+            datePicker.Add(I18n.T("30 天前"), 30);
+            datePicker.Add(I18n.T("90 天前"), 90);
+            datePicker.Add(I18n.T("180 天前"), 180);
             datePicker.SelectedIndex = 0;
 
-            sizePicker.Add("不限大小", 0);
-            sizePicker.Add("仅含附件", 1);
+            sizePicker.Add(I18n.T("不限大小"), 0);
+            sizePicker.Add(I18n.T("仅含附件"), 1);
             sizePicker.Add("≥ 1 MiB", 1L * 1024 * 1024);
             sizePicker.Add("≥ 10 MiB", 10L * 1024 * 1024);
             sizePicker.Add("≥ 50 MiB", 50L * 1024 * 1024);
@@ -242,11 +242,11 @@ namespace FeiqLight
             datePicker.SelectedIndexChanged += delegate { RefreshPreviewAsync(); };
             sizePicker.SelectedIndexChanged += delegate { RefreshPreviewAsync(); };
 
-            body.Controls.Add(RowLabel("联系人"), 0, 0);
+            body.Controls.Add(RowLabel(I18n.T("联系人")), 0, 0);
             body.Controls.Add(peerPicker, 1, 0);
-            body.Controls.Add(RowLabel("日期范围"), 0, 1);
+            body.Controls.Add(RowLabel(I18n.T("日期范围")), 0, 1);
             body.Controls.Add(datePicker, 1, 1);
-            body.Controls.Add(RowLabel("附件大小"), 0, 2);
+            body.Controls.Add(RowLabel(I18n.T("附件大小")), 0, 2);
             body.Controls.Add(sizePicker, 1, 2);
 
             var previewCard = new RoundedPanel
@@ -261,7 +261,7 @@ namespace FeiqLight
             var metrics = new BufferedLayoutTable
             {
                 Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 4,
-                BackColor = previewCard.Fill, AccessibleName = "清理预览"
+                BackColor = previewCard.Fill, AccessibleName = I18n.T("清理预览")
             };
             metrics.RowStyles.Add(new RowStyle(SizeType.Absolute, 26));
             metrics.RowStyles.Add(new RowStyle(SizeType.Percent, 45));
@@ -273,7 +273,7 @@ namespace FeiqLight
             previewLabel.Font = Theme.Section;
             metrics.Controls.Add(previewLabel, 0, 0);
             metrics.SetColumnSpan(previewLabel, 3);
-            string[] titles = { "聊天记录", "接收文件", "可释放空间" };
+            string[] titles = { I18n.T("聊天记录"), I18n.T("接收文件"), I18n.T("可释放空间") };
             Label[] values = { recordCount, fileCount, fileSize };
             for (int i = 0; i < titles.Length; i++)
             {
@@ -312,9 +312,9 @@ namespace FeiqLight
                 Padding = new Padding(0, 8, 0, 0),
                 BackColor = Theme.Surface
             };
-            closeButton = Theme.Button("取消", delegate { DialogResult = DialogResult.Cancel; Close(); }, false);
-            deleteFilesButton = Theme.Button("清理接收文件", async delegate { await ConfirmAndDeleteFilesAsync(); }, false);
-            deleteRecordsButton = Theme.Button("删除聊天记录", async delegate { await ConfirmAndDeleteRecordsAsync(); }, false);
+            closeButton = Theme.Button(I18n.T("取消"), delegate { DialogResult = DialogResult.Cancel; Close(); }, false);
+            deleteFilesButton = Theme.Button(I18n.T("清理接收文件"), async delegate { await ConfirmAndDeleteFilesAsync(); }, false);
+            deleteRecordsButton = Theme.Button(I18n.T("删除聊天记录"), async delegate { await ConfirmAndDeleteRecordsAsync(); }, false);
             foreach (Button b in new[] { closeButton, deleteFilesButton, deleteRecordsButton })
             {
                 DialogLayout.StyleSecondary(b);

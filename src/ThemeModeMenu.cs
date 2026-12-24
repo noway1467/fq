@@ -91,11 +91,11 @@ namespace FeiqLight
         {
             Name = "theme-modes";
             Tag = Name;
-            AccessibleName = "主题模式";
+            AccessibleName = I18n.T("主题模式");
             AutoSize = false;
             Control.BackColor = Theme.Surface;
             Control.AccessibleName = AccessibleName;
-            string[] names = { "自动（跟随系统）", "日间", "夜间" };
+            string[] names = { I18n.T("自动（跟随系统）"), I18n.T("日间"), I18n.T("夜间") };
             for (int i = 0; i < names.Length; i++)
             {
                 ThemeMode mode = (ThemeMode)i;
@@ -144,7 +144,7 @@ namespace FeiqLight
                 bool active = (ThemeMode)i == mode;
                 ModeButton button = buttons[i];
                 button.Selected = active;
-                button.AccessibleDescription = active ? "已选中" : "";
+                button.AccessibleDescription = active ? I18n.T("已选中") : "";
             }
             Control.Invalidate(true);
         }

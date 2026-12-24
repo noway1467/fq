@@ -313,7 +313,7 @@ namespace FeiqLight
             float scale = graphics.DpiY / 96F;
             Size text = TextRenderer.MeasureText(
                 graphics,
-                "消息与输入字号预览",
+                I18n.T("消息与输入字号预览"),
                 font,
                 Size.Empty,
                 TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix);
@@ -363,7 +363,7 @@ namespace FeiqLight
             int version = ++backgroundVersion;
             image.Enabled = false;
             save.Enabled = false;
-            image.Text = "读取背景图片中…";
+            image.Text = I18n.T("读取背景图片中…");
             try
             {
                 await validation;
@@ -377,7 +377,8 @@ namespace FeiqLight
             {
                 if (CurrentBackground(version))
                 {
-                    using (var notice = new NoticeDialog("无法使用图片", error.Message)) notice.ShowDialog(this);
+                    using (var notice = new NoticeDialog(I18n.T("无法使用图片"), I18n.Dynamic(error.Message)))
+                        notice.ShowDialog(this);
                 }
             }
             finally
@@ -403,7 +404,7 @@ namespace FeiqLight
         {
             var box = (RoundedInput)field.Parent;
             var unit = (RoundedButton)Theme.Button("", null, false);
-            unit.AccessibleName = "下载限速单位";
+            unit.AccessibleName = I18n.T("下载限速单位");
             unit.Glyph = "chevron-down";
             unit.ShowLabel = true;
             unit.Font = Theme.Body;
@@ -452,9 +453,62 @@ namespace FeiqLight
             };
         }
 
+        private TableLayoutPanel BuildLanguageSelector(
+            string currentLanguage, Action<string> onChanged, out Action refresh)
+        {
+            string selected = AppSettings.NormalizeLanguage(currentLanguage);
+            var row = new TableLayoutPanel
+            {
+                ColumnCount = 2,
+                RowCount = 1,
+                Height = 44,
+                AccessibleName = I18n.T("界面语言"),
+                BackColor = Theme.Surface
+            };
+            row.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+            string[] codes = { I18n.Zh, I18n.En };
+            string[] labels = { "简体中文", "English" };
+            var choices = new Button[2];
+            Action update = delegate
+            {
+                for (int i = 0; i < choices.Length; i++)
+                {
+                    bool active = selected == codes[i];
+                    choices[i].Text = (active ? "✓ " : "") + labels[i];
+                    choices[i].AccessibleDescription = active ? I18n.T("已选中") : "";
+                    StyleChoice(choices[i], active);
+                }
+            };
+            for (int i = 0; i < choices.Length; i++)
+            {
+                string code = codes[i];
+                choices[i] = Theme.Button(labels[i], delegate
+                {
+                    selected = code;
+                    onChanged(code);
+                    update();
+                }, false);
+                choices[i].AccessibleName = labels[i];
+                choices[i].Dock = DockStyle.Fill;
+                choices[i].Margin = new Padding(i == 0 ? 0 : 6, 0, i == 0 ? 6 : 0, 0);
+                row.Controls.Add(choices[i], i, 0);
+            }
+            refresh = update;
+            update();
+            return row;
+        }
+
         private TextBox Input(string title, string value, int y, int max)
         {
-            Label label = Theme.Label(title, Theme.Body, Theme.Ink);
+            Label unused;
+            return Input(title, value, y, max, out unused);
+        }
+
+        private TextBox Input(string title, string value, int y, int max, out Label label)
+        {
+            label = Theme.Label(title, Theme.Body, Theme.Ink);
             label.SetBounds(26, y, 458, 24);
             body.Controls.Add(label);
             // 高度含上下各 3 像素的聚焦光晕，正文与右侧单位共用同一底色。
@@ -479,7 +533,7 @@ namespace FeiqLight
             var grid = new BufferedLayoutTable
             {
                 Height = 90,
-                BackColor = Theme.Surface, AccessibleName = "存储管理操作"
+                BackColor = Theme.Surface, AccessibleName = I18n.T("存储管理操作")
             };
             string[] glyphs = { "trash", "filter", "list", "transfer" };
             for (int i = 0; i < buttons.Length; i++)

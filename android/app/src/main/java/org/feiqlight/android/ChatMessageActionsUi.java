@@ -66,7 +66,7 @@ final class ChatMessageActionsUi {
         int start = Math.max(0, Math.min(input.getSelectionStart(), input.getSelectionEnd()));
         int end = Math.max(start, Math.max(input.getSelectionStart(), input.getSelectionEnd()));
         LinearLayout content = a.column();
-        content.setContentDescription("表情网格");
+        content.setContentDescription(I18n.t("表情网格"));
         List<Button> picks = new ArrayList<>();
         String[] categories = {"笑脸与心情", "手势与人物", "爱心与庆祝", "动物与自然", "食物与饮料", "活动与物品"};
         int cell = Math.max(
@@ -75,7 +75,7 @@ final class ChatMessageActionsUi {
                         TypedValue.COMPLEX_UNIT_SP, 24, a.getResources().getDisplayMetrics())) + a.dp(16));
         int columns = Math.max(1, Math.min(8, (a.getResources().getDisplayMetrics().widthPixels - a.dp(52)) / cell));
         for (int group = 0; group < EMOJI_GROUPS.length; group++) {
-            TextView heading = a.text(categories[group], 12, a.MUTED);
+            TextView heading = a.text(I18n.t(categories[group]), 12, a.MUTED);
             heading.setPadding(a.dp(4), a.dp(group == 0 ? 0 : 12), 0, a.dp(8));
             content.addView(heading);
             GridLayout grid = new GridLayout(a);
@@ -124,8 +124,8 @@ final class ChatMessageActionsUi {
         }
         LinearLayout options = a.column();
         String hintText = message.files.isEmpty()
-                ? "转发文本 · 选择联系人后确认发送"
-                : "转发 " + message.files.size() + " 个附件及正文 · 选择联系人";
+                ? I18n.t("转发文本 · 选择联系人后确认发送")
+                : I18n.tf("转发 {0} 个附件及正文 · 选择联系人", message.files.size());
         TextView hint = a.text(hintText, 13, a.MUTED);
         hint.setPadding(a.dp(6), a.dp(4), a.dp(6), a.dp(14));
         options.addView(hint);
@@ -137,7 +137,7 @@ final class ChatMessageActionsUi {
         final boolean[] submitted = {false};
         List<View> rows = new ArrayList<>();
         List<TextView> marks = new ArrayList<>();
-        Button send = a.button("确认转发", true);
+        Button send = a.button(I18n.t("确认转发"), true);
         send.setEnabled(false);
         send.setAlpha(.45f);
         LinearLayout footer = a.row();
@@ -153,7 +153,7 @@ final class ChatMessageActionsUi {
             mark.setGravity(Gravity.CENTER);
             item.addView(mark, new LinearLayout.LayoutParams(a.dp(28), a.dp(40)));
             marks.add(mark);
-            item.setContentDescription("转发给 " + c.displayName());
+            item.setContentDescription(I18n.tf("转发给 {0}", c.displayName()));
             item.setFocusable(true);
             rows.add(item);
             contacts.addView(item, new LinearLayout.LayoutParams(-1, -2));
@@ -172,7 +172,7 @@ final class ChatMessageActionsUi {
             });
         }
         if (rows.isEmpty()) {
-            contacts.addView(a.text("没有可转发的联系人，请检查连接或设备配对。", 14, a.MUTED));
+            contacts.addView(a.text(I18n.t("没有可转发的联系人，请检查连接或设备配对。"), 14, a.MUTED));
             list.getLayoutParams().height = a.dp(100);
         }
         Dialog chooser = a.sheet("转发到", options, null, null);
@@ -182,7 +182,7 @@ final class ChatMessageActionsUi {
             int page = a.editorGeneration;
             submitted[0] = true;
             send.setEnabled(false);
-            send.setText("正在转发…");
+            send.setText(I18n.t("正在转发…"));
             for (View item : rows) item.setEnabled(false);
             a.service.forward(source, message, chosen.peer, success -> {
                 if (a.isDestroyed() || a.isFinishing()) return;
@@ -195,8 +195,8 @@ final class ChatMessageActionsUi {
                         a.changed();
                     }
                 } else if (chooser.isShowing()) {
-                    hint.setText("转发未完成，请检查附件或连接后重试。");
-                    send.setText("确认转发");
+                    hint.setText(I18n.t("转发未完成，请检查附件或连接后重试。"));
+                    send.setText(I18n.t("确认转发"));
                     send.setEnabled(true);
                     for (View item : rows) item.setEnabled(true);
                 }
@@ -264,7 +264,7 @@ final class ChatMessageActionsUi {
                         ChatService current = a.service;
                         a.fileActionsUi.confirm(
                                 "删除此附件记录？",
-                                file.name + "\n将停止此附件尚未完成的传输并移除记录。同批其他附件、正文和本机文件保留。",
+                                file.name + "\n" + I18n.t("将停止此附件尚未完成的传输并移除记录。同批其他附件、正文和本机文件保留。"),
                                 "删除记录",
                                 () -> {
                                     if (a.service == current
@@ -292,7 +292,7 @@ final class ChatMessageActionsUi {
                     ChatService current = a.service;
                     a.fileActionsUi.confirm(
                             "删除这个文件？",
-                            file.name + "\n将删除本机保存的文件，聊天记录与对方文件保留。此操作无法撤销。",
+                            file.name + "\n" + I18n.t("将删除本机保存的文件，聊天记录与对方文件保留。此操作无法撤销。"),
                             "删除文件",
                             () -> {
                                 if (a.service == current
@@ -512,7 +512,7 @@ final class ChatMessageActionsUi {
     void updateMessageSelection() {
         if (a.messageSelectionBar != null) {
             a.messageSelectionBar.setVisibility(a.selectingMessages ? View.VISIBLE : View.GONE);
-            a.messageSelectionCount.setText("已选 " + a.messageMarks.size() + " 条");
+            a.messageSelectionCount.setText(I18n.tf("已选 {0} 条", a.messageMarks.size()));
             a.deleteSelectedMessages.setEnabled(!a.messageMarks.isEmpty());
             a.deleteSelectedFiles.setEnabled(a.messageRows.stream().anyMatch(
                     message -> a.messageMarks.contains(MainActivity.messageKey(message))
@@ -586,7 +586,8 @@ final class ChatMessageActionsUi {
         String body = undelivered
                 ? "将停止发送尚未送达的消息并撤销对应文件邀请；只删除本机的消息记录，对方已收到的记录和本机附件文件会保留。"
                 : "仅删除这台设备上的记录，对方记录和附件文件会保留。";
-        String title = messages.size() == 1 ? "删除这条消息？" : "删除选中的 " + messages.size() + " 条消息？";
+        String title = messages.size() == 1 ? I18n.t("删除这条消息？")
+                : I18n.tf("删除选中的 {0} 条消息？", messages.size());
         a.fileActionsUi.confirm(title, body, "删除", () -> {
             if (a.service != source || !peer.equals(a.selected) || generation != a.editorGeneration) return;
             source.deleteMessages(peer, messages, success -> {
@@ -688,12 +689,12 @@ final class ChatMessageActionsUi {
         if (a.sendButton != null) {
             a.sendButton.setEnabled(!a.sending);
             a.sendButton.setAlpha(a.sending ? .5f : 1f);
-            a.sendButton.setContentDescription(a.sending ? "正在发送，请勿重复点击" : "发送消息");
+            a.sendButton.setContentDescription(I18n.t(a.sending ? "正在发送，请勿重复点击" : "发送消息"));
         }
         if (a.sendStatus != null) {
             boolean pending = a.sending && a.selected.equals(a.sendingPeer);
             boolean longText = a.editor != null && MessageText.asFile(a.editor.getText().toString());
-            a.sendStatus.setText(pending ? "正在发送…" : "长文本将作为 TXT 附件发送");
+            a.sendStatus.setText(I18n.t(pending ? "正在发送…" : "长文本将作为 TXT 附件发送"));
             a.sendStatus.setVisibility(pending || longText ? View.VISIBLE : View.GONE);
         }
     }
@@ -704,7 +705,7 @@ final class ChatMessageActionsUi {
         a.replyBar.setVisibility(reply == null ? View.GONE : View.VISIBLE);
         if (reply != null) {
             ChatStore.Conversation contact = a.conversation(a.selected);
-            String sender = reply.outgoing ? "我" : contact == null ? "对方" : contact.displayName();
+            String sender = reply.outgoing ? I18n.t("我") : contact == null ? I18n.t("对方") : contact.displayName();
             a.replyLabel.setText(sender + " · " + ChatService.replySummary(reply));
         }
     }

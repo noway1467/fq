@@ -1,4 +1,4 @@
-# 这里只登记已有回归的选择关系；未登记的代码必须显式列出，不能用默认全量掩盖遗漏。
+﻿# 这里只登记已有回归的选择关系；未登记的代码必须显式列出，不能用默认全量掩盖遗漏。
 function Get-VerificationChangedFiles([string]$Project, [string]$BaseRef = 'HEAD') {
     $revision = & git -C $Project rev-parse --verify --end-of-options "$BaseRef^{commit}"
     if ($LASTEXITCODE -ne 0) { throw "无法解析验证基线：$BaseRef" }
@@ -294,7 +294,18 @@ function Get-VerificationPlan([string[]]$Files) {
                 "${android}PerformanceExperienceTest.u4ShowsCheckTimeAndPreservesLastSuccessOnFailureAndUnreadNotNotified",
                 "${android}PerformanceExperienceTest.nativeUiRendersDiagnosticsAboutAndCleanupInLightAndDark") },
         @{ Pattern = '^tests/android-targeted\.ps1$'
-            AndroidTests = @("${android}core.ConnectionCleanupTest"); PlanCheck = $true }
+            AndroidTests = @("${android}core.ConnectionCleanupTest"); PlanCheck = $true },
+        @{ Pattern = '^assets/i18n/en\.txt$'
+            WindowsPerformance = @('UI')
+            AndroidTests = @("${android}UiSettingsFlowTest.languageSettingPersistsRerendersEnglishWithoutOverflowAndRestoresChinese") },
+        @{ Pattern = '^src/(I18n|Program|ConfirmDialog\.Connection|ConnectionCodeDialog|ConversationList|ChatForm\.ClipboardSync|EmojiPicker|GuestTextWindow|HistoryCleanupDialog|HistoryDialog|SettingsDialog\.(Navigation|Appearance)|ToolsWindow|TransferSourceStrip)\.cs$'
+            WindowsPerformance = @('UI') },
+        @{ Pattern = '^tests/UiSmokeTests\.SettingsTabs\.cs$'
+            WindowsPerformance = @('UI') },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(I18n|MainActivityViews|ClipboardSettingsUi|ConversationAdapter|ConversationBrowser|ConnectionPrompt|FeiQTileService|GlobalSearchPanel|HistorySearchUi|MessageActionPopup|PhoneRemoteActivity|RemoteActivity|ScrollBottomButton)\.java$'
+            AndroidTests = @("${android}UiSettingsFlowTest.languageSettingPersistsRerendersEnglishWithoutOverflowAndRestoresChinese") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/FastScrollRail\.java$'
+            AndroidTests = @("${android}FastScrollRailTest") }
     )
     $plan = [ordered]@{
         Files = @($Files | Sort-Object -Unique)

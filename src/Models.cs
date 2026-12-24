@@ -112,6 +112,17 @@ namespace FeiqLight
         public bool DarkMode { get; set; }
         public bool FollowSystemTheme { get; set; }
         public string Accent { get; set; }
+        private string language = "zh";
+        public string Language
+        {
+            get { return language; }
+            set { language = NormalizeLanguage(value); }
+        }
+        public static string NormalizeLanguage(string value)
+        {
+            return !String.IsNullOrEmpty(value) &&
+                String.Equals(value.Trim(), "en", StringComparison.OrdinalIgnoreCase) ? "en" : "zh";
+        }
         public int ChatFontSize { get; set; }
         public string ChatBackground { get; set; }
         public string BackgroundImage { get; set; }
@@ -159,6 +170,7 @@ namespace FeiqLight
             DiagnosticsEnabled = false;
             AutoRetryTransfers = false;
             AutoSendDroppedFiles = false;
+            language = "zh";
             ChatFontSize = 10;
             ChatBackground = "orbits";
             BackgroundImage = "";

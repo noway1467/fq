@@ -26,10 +26,10 @@ final class ConnectionPrompt {
     private static Dialog show(MainActivity host, String title, String device, String code, String detail,
             Switch option, String action, Runnable accept) {
         LinearLayout panel = host.column();
-        String name = device == null || device.trim().isEmpty() ? "未命名设备" : device;
+        String name = device == null || device.trim().isEmpty() ? I18n.t("未命名设备") : device;
         TextView identity = host.text(name, 16, host.INK);
         identity.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
-        identity.setContentDescription("对方设备，" + name);
+        identity.setContentDescription(I18n.t("对方设备，") + name);
         identity.setCompoundDrawablesWithIntrinsicBounds(new MenuIcon(host, "联系人", host.BLUE), null, null, null);
         identity.setCompoundDrawablePadding(host.dp(10));
         identity.setGravity(Gravity.CENTER_VERTICAL);
@@ -38,7 +38,7 @@ final class ConnectionPrompt {
             LinearLayout card = host.column();
             card.setBackground(host.shape(host.PALE, 14));
             card.setPadding(host.dp(10), host.dp(12), host.dp(10), host.dp(12));
-            TextView caption = host.text("配对码", 13, host.MUTED);
+            TextView caption = host.text(I18n.t("配对码"), 13, host.MUTED);
             caption.setGravity(Gravity.CENTER);
             card.addView(caption, new LinearLayout.LayoutParams(-1, -2));
             TextView value = host.text(code, 22, MainActivity.blendColor(host.BLUE, host.INK, .62f));
@@ -50,7 +50,7 @@ final class ConnectionPrompt {
             card.addView(value, new LinearLayout.LayoutParams(-1, host.dp(38)));
             panel.addView(card, host.settingsUi.settingSpacing(0, 12));
         }
-        TextView explanation = host.text(detail, 14, MainActivity.blendColor(host.INK, host.MUTED, .8f));
+        TextView explanation = host.text(I18n.t(detail), 14, MainActivity.blendColor(host.INK, host.MUTED, .8f));
         explanation.setLineSpacing(host.dp(4), 1f);
         panel.addView(explanation, host.settingsUi.settingSpacing(0, 16));
         if (option != null) {
@@ -58,8 +58,8 @@ final class ConnectionPrompt {
             option.setPadding(host.dp(12), host.dp(6), host.dp(12), host.dp(6));
             panel.addView(option, host.settingsUi.settingSpacing(0, 16));
         }
-        Button cancel = host.button("取消", false);
-        Button allow = host.button(action, true);
+        Button cancel = host.button(I18n.t("取消"), false);
+        Button allow = host.button(I18n.t(action), true);
         allow.setTag("sheet-primary");
         panel.addView(host.settingsUi.settingActions(cancel, allow));
         Dialog dialog = host.sheet(title, panel, null, null);

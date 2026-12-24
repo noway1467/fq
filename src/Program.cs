@@ -50,6 +50,7 @@ namespace FeiqLight
                         if (!portCreated) { if (!autoStart&&shared==null) Notice("已在运行", "此端口已被占用，请从托盘打开现有窗口。"); return; }
                         // 身份先落盘再广播，异常退出也不会在下次启动变成新设备。
                         store.SaveSettings(settings);
+                        I18n.Configure(settings.Language);
                         Theme.Configure(settings.FollowSystemTheme ? Theme.SystemDark : settings.DarkMode,settings.Accent);
                         if (!String.IsNullOrWhiteSpace(name)) settings.Nickname = name;
                         string startupFolder = Environment.GetFolderPath(Environment.SpecialFolder.Startup);
@@ -89,6 +90,6 @@ namespace FeiqLight
             }
             catch (Exception e) { Notice("启动失败", e.Message); }
         }
-        private static void Notice(string title, string text) { using (NoticeDialog dialog = new NoticeDialog(title, text)) dialog.ShowDialog(); }
+        private static void Notice(string title, string text) { using (NoticeDialog dialog = new NoticeDialog(I18n.T(title), I18n.Dynamic(text))) dialog.ShowDialog(); }
     }
 }

@@ -11,22 +11,22 @@ namespace FeiqLight
 {
     internal sealed class HistoryContactsDialog : ModernWindow
     {
-        private readonly ModernListBox list=new ModernListBox{Dock=DockStyle.Fill,BorderStyle=BorderStyle.None,DrawMode=DrawMode.OwnerDrawFixed,SelectionMode=SelectionMode.MultiSimple,IntegralHeight=false,AccessibleName="备份联系人多选"};
+        private readonly ModernListBox list=new ModernListBox{Dock=DockStyle.Fill,BorderStyle=BorderStyle.None,DrawMode=DrawMode.OwnerDrawFixed,SelectionMode=SelectionMode.MultiSimple,IntegralHeight=false,AccessibleName=I18n.T("备份联系人多选")};
         private readonly HistoryBackup.Contact[] contacts;
         internal ISet<string> Selected {get{return new HashSet<string>(list.SelectedIndices.Cast<int>().Select(index=>contacts[index].id));}}
         internal HistoryContactsDialog(HistoryBackup.Contact[] contacts,bool importing) {
             if(importing)contacts=contacts.Where(contact=>contact.messages.Length>0).ToArray();
             this.contacts=contacts;
-            Text=importing?"导入聊天记录":"导出聊天记录";MinimumSize=Size.Empty;ResizeWindow=false;ClientSize=new Size(484,190+Math.Max(1,Math.Min(6,contacts.Length))*64);StartPosition=FormStartPosition.CenterParent;
+            Text=I18n.T(importing?"导入聊天记录":"导出聊天记录");MinimumSize=Size.Empty;ResizeWindow=false;ClientSize=new Size(484,190+Math.Max(1,Math.Min(6,contacts.Length))*64);StartPosition=FormStartPosition.CenterParent;
             list.BackColor=Theme.SurfaceContainerLow;list.ForeColor=Theme.Ink;list.Font=Theme.Body;list.ItemHeight=64;
             foreach(var contact in contacts)list.Items.Add(String.IsNullOrEmpty(contact.note)?contact.name:contact.note);
             var toolbar=new TableLayoutPanel{Dock=DockStyle.Top,Height=52,ColumnCount=2,RowCount=1,Padding=new Padding(24,2,24,6),BackColor=Theme.Surface};
             toolbar.RowStyles.Add(new RowStyle(SizeType.Percent,100));
             toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,112));
-            var count=Theme.Label("",Theme.Body,Theme.Muted);count.AutoSize=false;count.Dock=DockStyle.Fill;count.Margin=Padding.Empty;count.TextAlign=ContentAlignment.MiddleRight;count.AccessibleName="已选择联系人数量";
+            var count=Theme.Label("",Theme.Body,Theme.Muted);count.AutoSize=false;count.Dock=DockStyle.Fill;count.Margin=Padding.Empty;count.TextAlign=ContentAlignment.MiddleRight;count.AccessibleName=I18n.T("已选择联系人数量");
             var switches=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=false,Margin=Padding.Empty};
-            Button all=Theme.Button("全选",delegate{list.BeginUpdate();for(int i=0;i<list.Items.Count;i++)list.SetSelected(i,true);list.EndUpdate();},false),none=Theme.Button("全不选",delegate{list.ClearSelected();},false);
-            all.Width=72;none.Width=86;all.Margin=new Padding(0,0,8,0);none.Margin=Padding.Empty;switches.Controls.Add(all);switches.Controls.Add(none);toolbar.Controls.Add(switches,0,0);toolbar.Controls.Add(count,1,0);
+            Button all=Theme.Button(I18n.T("全选"),delegate{list.BeginUpdate();for(int i=0;i<list.Items.Count;i++)list.SetSelected(i,true);list.EndUpdate();},false),none=Theme.Button(I18n.T("全不选"),delegate{list.ClearSelected();},false);
+            all.Width=84;none.Width=86;all.Margin=new Padding(0,0,8,0);none.Margin=Padding.Empty;switches.Controls.Add(all);switches.Controls.Add(none);toolbar.Controls.Add(switches,0,0);toolbar.Controls.Add(count,1,0);
             var frame=new Panel{Dock=DockStyle.Fill,Padding=new Padding(24,0,24,14),BackColor=Theme.Surface};
             var shell=new RoundedPanel{Dock=DockStyle.Fill,Fill=Theme.SurfaceContainerLow,Border=Color.Empty,Radius=8,Padding=new Padding(4)};list.AttachTo(shell);frame.Controls.Add(shell);Surface.Controls.Add(frame);Surface.Controls.Add(toolbar);
             list.DrawItem+=delegate(object sender,DrawItemEventArgs e){
@@ -41,12 +41,12 @@ namespace FeiqLight
                 if(chosen)Theme.Glyph(g,"check",check,Color.White);
                 int textLeft=left+edge+(int)(12*scale);Rectangle title=new Rectangle(textLeft,e.Bounds.Top+(int)((importing?9:20)*scale),Math.Max(1,check.Left-textLeft-(int)(12*scale)),(int)(24*scale));
                 ColorEmoji.DrawSingleLine(g,(string)list.Items[e.Index],Theme.Section,title,Theme.Ink,TextFormatFlags.NoPrefix|TextFormatFlags.EndEllipsis|TextFormatFlags.SingleLine|TextFormatFlags.VerticalCenter);
-                if(importing)TextRenderer.DrawText(g,contact.messages.Length+" 条记录",Theme.Small,new Rectangle(title.Left,e.Bounds.Top+(int)(34*scale),title.Width,(int)(20*scale)),Theme.Muted,TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine);
+                if(importing)TextRenderer.DrawText(g,I18n.Tf("{0} 条记录",contact.messages.Length),Theme.Small,new Rectangle(title.Left,e.Bounds.Top+(int)(34*scale),title.Width,(int)(20*scale)),Theme.Muted,TextFormatFlags.NoPrefix|TextFormatFlags.SingleLine);
                 if((e.State&DrawItemState.Focus)!=0&&list.Focused){Rectangle focus=Rectangle.Round(row);focus.Inflate(-2,-2);ControlPaint.DrawFocusRectangle(g,focus,Theme.Blue,chosen?Theme.Sky:Theme.SurfaceContainerLow);}
             };
-            if(contacts.Length==0){list.Visible=false;var empty=Theme.Label("暂无可选择的联系人",Theme.Body,Theme.Muted);empty.Dock=DockStyle.Fill;empty.TextAlign=ContentAlignment.MiddleCenter;empty.BackColor=Theme.SurfaceContainerLow;shell.Controls.Add(empty);}
-            Button accept=Theme.Button(importing?"导入所选":"导出所选",delegate{DialogResult=DialogResult.OK;},true),cancel=Theme.Button("取消",delegate{DialogResult=DialogResult.Cancel;},false);DialogLayout.Actions(this,accept,cancel);frame.BringToFront();
-            Action update=()=>{count.Text="已选 "+list.SelectedIndices.Count+" / "+list.Items.Count;accept.Enabled=list.SelectedIndices.Count>0;};list.SelectedIndexChanged+=delegate{update();};
+            if(contacts.Length==0){list.Visible=false;var empty=Theme.Label(I18n.T("暂无可选择的联系人"),Theme.Body,Theme.Muted);empty.Dock=DockStyle.Fill;empty.TextAlign=ContentAlignment.MiddleCenter;empty.BackColor=Theme.SurfaceContainerLow;shell.Controls.Add(empty);}
+            Button accept=Theme.Button(I18n.T(importing?"导入所选":"导出所选"),delegate{DialogResult=DialogResult.OK;},true),cancel=Theme.Button(I18n.T("取消"),delegate{DialogResult=DialogResult.Cancel;},false);DialogLayout.Actions(this,accept,cancel);frame.BringToFront();
+            Action update=()=>{count.Text=I18n.Tf("已选 {0} / {1}",list.SelectedIndices.Count,list.Items.Count);accept.Enabled=list.SelectedIndices.Count>0;};list.SelectedIndexChanged+=delegate{update();};
             for (int i = 0; i < list.Items.Count; i++) list.SetSelected(i, true);
             update();
             Load += delegate
@@ -67,7 +67,7 @@ namespace FeiqLight
         {
             using (var dialog = new ModernWindow())
             {
-                dialog.Text = creating ? "设置备份口令" : "输入备份口令";
+                dialog.Text = I18n.T(creating ? "设置备份口令" : "输入备份口令");
                 dialog.StartPosition = FormStartPosition.CenterParent;
                 dialog.MinimumSize = Size.Empty;
                 dialog.ResizeWindow = false;
@@ -75,7 +75,7 @@ namespace FeiqLight
                 var fields = new FlowLayoutPanel {
                     Dock = DockStyle.Fill, Padding = new Padding(24, 12, 24, 0), BackColor = Theme.Surface
                 };
-                var hint = Theme.Label(HistoryBackup.PasswordHint, Theme.Small, Theme.Muted);
+                var hint = Theme.Label(I18n.Dynamic(HistoryBackup.PasswordHint), Theme.Small, Theme.Muted);
                 hint.AutoSize = false;
                 hint.Size = new Size(420, 36);
                 fields.Controls.Add(hint);
@@ -84,18 +84,18 @@ namespace FeiqLight
                     BackColor = Theme.SurfaceContainerLow, ForeColor = Theme.Ink, Width = 414,
                     Margin = new Padding(3, 6, 3, 10)
                 };
-                TextBox password = field("备份口令"), confirm = field("再次输入口令");
+                TextBox password = field(I18n.T("备份口令")), confirm = field(I18n.T("再次输入口令"));
                 fields.Controls.Add(password);
                 if (creating) fields.Controls.Add(confirm);
                 else confirm.Dispose();
                 dialog.Surface.Controls.Add(fields);
-                Button ok = Theme.Button(creating ? "加密导出" : "校验备份", delegate {
-                    if (!HistoryBackup.ValidPassword(password.Text)) hint.Text = HistoryBackup.PasswordHint;
-                    else if (creating && password.Text != confirm.Text) hint.Text = "两次口令不一致，请重新输入。";
+                Button ok = Theme.Button(I18n.T(creating ? "加密导出" : "校验备份"), delegate {
+                    if (!HistoryBackup.ValidPassword(password.Text)) hint.Text = I18n.Dynamic(HistoryBackup.PasswordHint);
+                    else if (creating && password.Text != confirm.Text) hint.Text = I18n.T("两次口令不一致，请重新输入。");
                     else dialog.DialogResult = DialogResult.OK;
                     hint.ForeColor = Theme.Blue;
                 }, true);
-                Button cancel = Theme.Button("取消", delegate { dialog.DialogResult = DialogResult.Cancel; }, false);
+                Button cancel = Theme.Button(I18n.T("取消"), delegate { dialog.DialogResult = DialogResult.Cancel; }, false);
                 DialogLayout.Actions(dialog, ok, cancel);
                 fields.BringToFront();
                 dialog.AcceptButton = ok;
@@ -107,19 +107,19 @@ namespace FeiqLight
         private bool busy;
         internal HistoryStorageDialog(LocalStore store, LanService network, Action imported)
         {
-            Text="聊天记录管理";ClientSize=new Size(620,380);MinimumSize=new Size(540,360);StartPosition=FormStartPosition.CenterParent;
+            Text=I18n.T("聊天记录管理");ClientSize=new Size(620,380);MinimumSize=new Size(540,360);StartPosition=FormStartPosition.CenterParent;
             var body=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=6,Padding=new Padding(24),BackColor=Theme.Surface};body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
             foreach(int height in new[]{28,60,54,56,54})body.RowStyles.Add(new RowStyle(SizeType.Absolute,height));body.RowStyles.Add(new RowStyle(SizeType.Percent,100));
-            body.Controls.Add(Theme.Label("聊天记录保存位置",Theme.Section,Theme.Ink),0,0);
-            var path=Theme.Label(store.HistoryRoot,Theme.Body,Theme.Muted);path.Dock=DockStyle.Fill;path.AutoEllipsis=true;path.AccessibleName="聊天记录目录";body.Controls.Add(path,0,1);
-            var moveRow=new FlowLayoutPanel{Dock=DockStyle.Fill};Button move=Theme.Button("选择文件夹并迁移",null,false);move.Width=184;moveRow.Controls.Add(move);body.Controls.Add(moveRow,0,2);
-            var hint = Theme.Label(HistoryBackup.MergeHint, Theme.Small, Theme.Muted);
+            body.Controls.Add(Theme.Label(I18n.T("聊天记录保存位置"),Theme.Section,Theme.Ink),0,0);
+            var path=Theme.Label(store.HistoryRoot,Theme.Body,Theme.Muted);path.Dock=DockStyle.Fill;path.AutoEllipsis=true;path.AccessibleName=I18n.T("聊天记录目录");body.Controls.Add(path,0,1);
+            var moveRow=new FlowLayoutPanel{Dock=DockStyle.Fill};Button move=Theme.Button(I18n.T("选择文件夹并迁移"),null,false);move.Width=184;moveRow.Controls.Add(move);body.Controls.Add(moveRow,0,2);
+            var hint = Theme.Label(I18n.T(HistoryBackup.MergeHint), Theme.Small, Theme.Muted);
             hint.Dock = DockStyle.Fill;
             body.Controls.Add(hint, 0, 3);
             var actions = new FlowLayoutPanel { Dock = DockStyle.Fill };
-            Button export = Theme.Button(HistoryBackup.ExportLabel, null, false);
-            Button locked = Theme.Button(HistoryBackup.ProtectedLabel, null, true);
-            Button import = Theme.Button(HistoryBackup.ImportLabel, null, false);
+            Button export = Theme.Button(I18n.T(HistoryBackup.ExportLabel), null, false);
+            Button locked = Theme.Button(I18n.T(HistoryBackup.ProtectedLabel), null, true);
+            Button import = Theme.Button(I18n.T(HistoryBackup.ImportLabel), null, false);
             foreach (Button action in new[] { export, locked, import })
             {
                 action.Width = 146;
@@ -127,13 +127,13 @@ namespace FeiqLight
                 actions.Controls.Add(action);
             }
             body.Controls.Add(actions, 0, 4);
-            var status=Theme.Label("",Theme.Small,Theme.Muted);status.Dock=DockStyle.Fill;status.AccessibleName="聊天记录操作结果";body.Controls.Add(status,0,5);Surface.Controls.Add(body);
+            var status=Theme.Label("",Theme.Small,Theme.Muted);status.Dock=DockStyle.Fill;status.AccessibleName=I18n.T("聊天记录操作结果");body.Controls.Add(status,0,5);Surface.Controls.Add(body);
             Func<string, Func<Task>, Task> run = async (label, job) => {
                 busy = true;
                 move.Enabled = actions.Enabled = false;
-                status.Text = label;
+                status.Text = I18n.T(label);
                 try { await job(); }
-                catch (Exception error) { status.Text = "操作未完成：" + error.Message; }
+                catch (Exception error) { status.Text = I18n.Dynamic("操作未完成：" + error.Message); }
                 finally
                 {
                     busy = false;

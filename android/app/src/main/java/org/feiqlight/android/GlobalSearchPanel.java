@@ -21,8 +21,8 @@ final class GlobalSearchPanel extends LinearLayout {
     private final Runnable search=this::load;
     GlobalSearchPanel(MainActivity host) {
         super(host);this.host=host;setOrientation(VERTICAL);setVisibility(GONE);
-        heading=host.text("聊天记录",12,host.MUTED);heading.setPadding(host.dp(16),host.dp(5),0,host.dp(5));addView(heading);
-        list=new ListView(host);list.setDivider(null);list.setContentDescription("全局聊天记录搜索");addView(list,new LinearLayout.LayoutParams(-1,0,1));
+        heading=host.text(I18n.t("聊天记录"),12,host.MUTED);heading.setPadding(host.dp(16),host.dp(5),0,host.dp(5));addView(heading);
+        list=new ListView(host);list.setDivider(null);list.setContentDescription(I18n.t("全局聊天记录搜索"));addView(list,new LinearLayout.LayoutParams(-1,0,1));
         adapter=new BaseAdapter(){
             public int getCount(){return contacts.size();}public Object getItem(int position){return contacts.get(position);}public long getItemId(int position){return position;}
             public View getView(int position,View recycled,ViewGroup parent){
@@ -38,15 +38,15 @@ final class GlobalSearchPanel extends LinearLayout {
     void queryChanged(String value) {
         revision++;handler.removeCallbacks(search);query=value.trim();contacts.clear();summaries.clear();adapter.notifyDataSetChanged();
         setVisibility(query.isEmpty()?GONE:VISIBLE);
-        if(!query.isEmpty()){heading.setText("聊天记录 · 搜索中…");handler.postDelayed(search,150);}
+        if(!query.isEmpty()){heading.setText(I18n.t("聊天记录 · 搜索中…"));handler.postDelayed(search,150);}
     }
     private void load() {
-        ChatService source=host.service;if(source==null){heading.setText("请先连接后搜索历史");return;}
+        ChatService source=host.service;if(source==null){heading.setText(I18n.t("请先连接后搜索历史"));return;}
         long request=revision;String expected=query;
         source.searchGlobal(expected,()->request==revision&&source==host.service,rows->{
             Map<String,ChatStore.Conversation> known=new HashMap<>();for(ChatStore.Conversation c:source.conversations())known.put(c.peer.id(),c);
             for(ChatStore.GlobalMatch row:rows){ChatStore.Conversation contact=known.get(row.peer);if(contact==null)continue;contacts.add(contact);
-                String content=row.count+" 条匹配 · "+ChatService.replySummary(row.latest);SpannableString summary=new SpannableString(content);
+                String content=I18n.tf("{0} 条匹配", row.count)+" · "+ChatService.replySummary(row.latest);SpannableString summary=new SpannableString(content);
                 for(int at=0;at<=content.length()-expected.length();at++) {
                     if(!content.regionMatches(true,at,expected,0,expected.length()))continue;
                     summary.setSpan(new BackgroundColorSpan(host.PALE),at,at+expected.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
@@ -54,8 +54,8 @@ final class GlobalSearchPanel extends LinearLayout {
                 }
                 summaries.add(summary);
             }
-            heading.setText(contacts.isEmpty()?"没有匹配的聊天记录":"聊天记录 · "+contacts.size()+" 个会话");adapter.notifyDataSetChanged();
-        },heading::setText);
+            heading.setText(contacts.isEmpty()?I18n.t("没有匹配的聊天记录"):I18n.t("聊天记录")+" · "+I18n.tf("{0} 个会话", contacts.size()));adapter.notifyDataSetChanged();
+        }, error -> heading.setText(I18n.dynamic(error)));
     }
     @Override protected void onDetachedFromWindow(){revision++;handler.removeCallbacks(search);super.onDetachedFromWindow();}
 }

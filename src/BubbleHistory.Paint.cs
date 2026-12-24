@@ -297,7 +297,7 @@ namespace FeiqLight
             Color back = outgoing ? Theme.Outgoing : Theme.Surface;
             if (record.Transfers != null && record.Transfers.Length > 1)
             {
-                string summaryText = BatchSummary(record);
+                string summaryText = I18n.Dynamic(BatchSummary(record));
                 TextRenderer.DrawText(
                     g,
                     summaryText,
@@ -459,9 +459,9 @@ namespace FeiqLight
             string prefix = FileTransferState.ShowsPercent(state, percent) ? percent + "% · " : "";
             if (FileTransferState.MovingBytes(state) && file.BytesPerSecond > 0)
             {
-                return prefix + Theme.SizeText((long)file.BytesPerSecond) + "/s · " + state;
+                return prefix + Theme.SizeText((long)file.BytesPerSecond) + "/s · " + I18n.Dynamic(state);
             }
-            return prefix + file.ProgressStage(state) + " · " + Theme.SizeText(file.Size);
+            return prefix + I18n.Dynamic(file.ProgressStage(state)) + " · " + Theme.SizeText(file.Size);
         }
 
         private static bool Receivable(ChatRecord record, FileTransferState file)
@@ -620,7 +620,7 @@ namespace FeiqLight
                     {
                         TextRenderer.DrawText(
                             g,
-                            previews.ContainsKey(path) ? "预览不可用" : "正在生成预览",
+                            I18n.T(previews.ContainsKey(path) ? "预览不可用" : "正在生成预览"),
                             Theme.Small,
                             new Rectangle(preview.X, preview.Y + preview.Height / 2 + Dp(16), preview.Width, Dp(18)),
                             Theme.Muted,

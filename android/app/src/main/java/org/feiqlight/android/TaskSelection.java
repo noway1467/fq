@@ -63,7 +63,7 @@ final class TaskSelection {
             boolean danger = action == Action.DELETE;
             IconButton button = new IconButton(host, action.icon, action.label, host.taskButtonInk(danger));
             button.setBackground(new InsetDrawable(host.taskButtonBackground(danger), host.dp(4)));
-            button.setTooltipText(action.label);
+            button.setTooltipText(I18n.t(action.label));
             button.setVisibility(View.GONE);
             button.setOnClickListener(v -> {
                 if (!v.isEnabled()) return;
@@ -105,7 +105,7 @@ final class TaskSelection {
         check.setVisibility(active() ? View.VISIBLE : View.GONE);
         check.setChecked(checked);
         check.jumpDrawablesToCurrentState();
-        row.setContentDescription(active() ? description + (checked ? "，已选中" : "，未选中") : description);
+        row.setContentDescription(active() ? description + I18n.t(checked ? "，已选中" : "，未选中") : description);
     }
 
     boolean active() { return !keys.isEmpty(); }
@@ -220,8 +220,9 @@ final class TaskSelection {
         button.setVisibility(active() ? View.VISIBLE : View.GONE);
         button.setEnabled(!loading && enabled);
         button.setAlpha(button.isEnabled() ? 1f : .38f);
-        button.setContentDescription(label);
-        button.setTooltipText(label);
+        String display = I18n.t(label);
+        button.setContentDescription(display);
+        button.setTooltipText(display);
     }
 
     private boolean current(ChatService service, long version) {
@@ -265,7 +266,8 @@ final class TaskSelection {
 
     private void setLoading(boolean busy) {
         loading = busy;
-        caption.setText(busy ? "正在读取…" : active() ? "已选 " + keys.size() + " 项" : "传输任务");
+        caption.setText(busy ? I18n.t("正在读取…")
+                : active() ? I18n.tf("已选 {0} 项", keys.size()) : I18n.t("传输任务"));
         caption.setTextSize(active() ? 15 : 18);
         showActions();
     }
@@ -290,13 +292,13 @@ final class TaskSelection {
         long scope = adapter.selectionGeneration;
         TaskPageQuery query = new TaskPageQuery(adapter.selection(), chosen);
         TaskRecordDeletion deletion = new TaskRecordDeletion(service);
-        String title = "删除 " + chosen.size() + " 条附件记录？";
+        String title = I18n.tf("删除 {0} 条附件记录？", chosen.size());
         String summary = name == null ? "" : name + "\n";
         if (selected > chosen.size()) {
-            summary = "已选 " + selected + " 项，跳过 " + (selected - chosen.size()) + " 项。\n";
+            summary = I18n.tf("已选 {0} 项，跳过 {1} 项。", selected, selected - chosen.size()) + "\n";
         }
         boolean guestOnly = chosen.stream().allMatch(key -> key.startsWith("guest:"));
-        String detail = summary + (guestOnly ? "仅删除本机记录，无法撤销。" : "同时从本机聊天中移除，无法撤销。");
+        String detail = summary + I18n.t(guestOnly ? "仅删除本机记录，无法撤销。" : "同时从本机聊天中移除，无法撤销。");
         sheet = host.fileActionsUi.confirm(title, detail, "删除记录", () -> {
             if (!current(service, version) || loading || scope != adapter.selectionGeneration
                     || !query.sameFilter(adapter.selection())) return;
@@ -327,7 +329,7 @@ final class TaskSelection {
                 host.error(deletion.emptyReason());
                 return;
             }
-            sheet = host.fileActionsUi.confirm("删除所选文件？", deletion.detail(keys.size()), "删除文件", () -> {
+            sheet = host.fileActionsUi.confirm("删除所选文件？", I18n.dynamic(deletion.detail(keys.size())), "删除文件", () -> {
                 if (!current(service, version) || loading) return;
                 exit();
                 deletion.execute(result -> {

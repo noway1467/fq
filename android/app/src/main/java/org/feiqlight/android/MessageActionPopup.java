@@ -31,7 +31,7 @@ final class MessageActionPopup extends PopupWindow {
         float fontScale=host.getResources().getDisplayMetrics().scaledDensity/host.getResources().getDisplayMetrics().density;
         int cellHeight=host.dp(58+Math.round(Math.max(0,fontScale-1)*40));
         int rows=(actions.size()+columns-1)/columns;
-        surface=new FrameLayout(host);surface.setContentDescription("消息悬浮菜单");
+        surface=new FrameLayout(host);surface.setContentDescription(I18n.t("消息悬浮菜单"));
         background=new MenuBackground(0xff383a3d);
         surface.setBackground(background);
         grid=new GridLayout(host);grid.setColumnCount(columns);grid.setRowCount(rows);
@@ -39,8 +39,9 @@ final class MessageActionPopup extends PopupWindow {
         box.setMargins(host.dp(8),host.dp(16),host.dp(8),host.dp(8));surface.addView(grid,box);
         for(int index=0;index<actions.size();index++) {
             ActionItem action=actions.get(index);
-            Button button=new Button(host);button.setText(action.label);button.setAllCaps(false);button.setTextSize(13);
-            button.setContentDescription(action.label);button.setGravity(Gravity.CENTER);button.setMaxLines(2);button.setEllipsize(TextUtils.TruncateAt.END);
+            String display = I18n.t(action.label);
+            Button button=new Button(host);button.setText(display);button.setAllCaps(false);button.setTextSize(13);
+            button.setContentDescription(display);button.setGravity(Gravity.CENTER);button.setMaxLines(2);button.setEllipsize(TextUtils.TruncateAt.END);
             button.setMinWidth(0);button.setMinimumWidth(0);button.setMinHeight(0);button.setMinimumHeight(0);
             button.setPadding(host.dp(4),host.dp(3),host.dp(4),host.dp(3));button.setEnabled(action.enabled);
             int color=action.enabled?action.danger?0xffff999e:0xfff5f5f5:0xffa6a9ae;

@@ -20,7 +20,7 @@ namespace FeiqLight
             int top = (headerStrip.Height - height) / 2;
             var shares = main.GuestShares;
             int activeCount = shares.Active().Length;
-            sharesButton.Text = activeCount == 0 ? "分享列表" : "分享列表 · " + activeCount;
+            sharesButton.Text = activeCount == 0 ? I18n.T("分享列表") : I18n.T("分享列表") + " · " + activeCount;
             int sharesW = MeasureButtonWidth(sharesButton, scale, 24, 112);
             sharesButton.SetBounds(headerStrip.Width - outer - sharesW, top, sharesW, height);
 
@@ -30,8 +30,8 @@ namespace FeiqLight
             if (showPending)
             {
                 pendingButton.Text = shares.IsRestoring && pendingCount == 0 && shares.DirectoryError == null
-                    ? "恢复中…"
-                    : pendingCount > 0 ? "待恢复 · " + pendingCount : "待恢复";
+                    ? I18n.T("恢复中…")
+                    : pendingCount > 0 ? I18n.T("待恢复") + " · " + pendingCount : I18n.T("待恢复");
                 int pendingW = MeasureButtonWidth(pendingButton, scale, 24, 96);
                 pendingButton.SetBounds(sharesButton.Left - gap - pendingW, top, pendingW, height);
             }
@@ -67,7 +67,7 @@ namespace FeiqLight
             if (textWindow != null) textWindow.ClearAndClose();
             textWindow = null;
             copyReset.Stop();
-            copy.Text = "复制链接";
+            copy.Text = I18n.T("复制链接");
             if (link == null)
             {
                 session = null;
@@ -134,18 +134,18 @@ namespace FeiqLight
             {
                 this.owner = owner;
                 showingSuspended = openSuspended;
-                Text = openSuspended ? "待恢复分享" : "分享列表";
+                Text = I18n.T(openSuspended ? "待恢复分享" : "分享列表");
                 ClientSize = new Size(650, 440);
                 MinimumSize = new Size(500, 300);
                 UseSecondaryChrome();
-                create = Theme.Button("新建分享", delegate { owner.ViewShare(null); Close(); }, true);
-                retry = Theme.Button("全部重试", delegate
+                create = Theme.Button(I18n.T("新建分享"), delegate { owner.ViewShare(null); Close(); }, true);
+                retry = Theme.Button(I18n.T("全部重试"), delegate
                 {
                     actionError = null;
                     owner.main.GuestShares.Restore();
                     RenderList(true);
                 }, false);
-                modeToggle = Theme.Button("待恢复", delegate
+                modeToggle = Theme.Button(I18n.T("待恢复"), delegate
                 {
                     SetView(!showingSuspended);
                 }, false);
@@ -222,8 +222,8 @@ namespace FeiqLight
                 bar.BackColor = rows.BackColor = summary.BackColor = Theme.Canvas;
 
                 Text = showingSuspended
-                    ? (pending.Length == 0 ? "待恢复分享" : "待恢复分享 · " + pending.Length)
-                    : (links.Length == 0 ? "分享列表" : "分享列表 · " + links.Length);
+                    ? (pending.Length == 0 ? I18n.T("待恢复分享") : I18n.T("待恢复分享") + " · " + pending.Length)
+                    : (links.Length == 0 ? I18n.T("分享列表") : I18n.T("分享列表") + " · " + links.Length);
 
                 int createW = owner.MeasureButtonWidth(create, scale, 22, 92);
                 int right = bar.Width - pad;
@@ -236,13 +236,13 @@ namespace FeiqLight
                 {
                     if (showingSuspended)
                     {
-                        modeToggle.Text = links.Length == 0 ? "返回列表" : "开放中 · " + links.Length;
+                        modeToggle.Text = links.Length == 0 ? I18n.T("返回列表") : I18n.T("开放中") + " · " + links.Length;
                     }
                     else
                     {
                         modeToggle.Text = pending.Length > 0
-                            ? "待恢复 · " + pending.Length
-                            : restoring ? "恢复中…" : "待恢复";
+                            ? I18n.T("待恢复") + " · " + pending.Length
+                            : restoring ? I18n.T("恢复中…") : I18n.T("待恢复");
                     }
                     int modeW = owner.MeasureButtonWidth(modeToggle, scale, 20, 88);
                     modeToggle.SetBounds(right - modeW, pad, modeW, create.Height);
@@ -254,7 +254,7 @@ namespace FeiqLight
                 retry.Visible = canBatchRetry;
                 if (canBatchRetry)
                 {
-                    retry.Text = restoring ? "恢复中…" : "全部重试";
+                    retry.Text = I18n.T(restoring ? "恢复中…" : "全部重试");
                     retry.Enabled = !restoring;
                     int retryW = owner.MeasureButtonWidth(retry, scale, 20, 88);
                     retry.SetBounds(right - retryW, pad, retryW, create.Height);
@@ -266,12 +266,12 @@ namespace FeiqLight
                 if (showingSuspended)
                 {
                     summary.Text = pending.Length == 0
-                        ? (dirError != null ? "读取分享记录失败" : restoring ? "正在检查待恢复分享…" : "当前没有待恢复的分享")
+                        ? I18n.T(dirError != null ? "读取分享记录失败" : restoring ? "正在检查待恢复分享…" : "当前没有待恢复的分享")
                         : "";
                 }
                 else
                 {
-                    summary.Text = links.Length == 0 ? "当前没有开放的分享" : "";
+                    summary.Text = links.Length == 0 ? I18n.T("当前没有开放的分享") : "";
                 }
 
                 StyleActionButton(create, 4, 8);
@@ -290,7 +290,7 @@ namespace FeiqLight
                     errorBanner.BackColor = Theme.Blend(Theme.Danger, Theme.Canvas, Theme.Dark ? .24F : .10F);
                     errorLabel.BackColor = errorBanner.BackColor;
                     errorLabel.ForeColor = Theme.Danger;
-                    errorLabel.Text = message;
+                    errorLabel.Text = I18n.Dynamic(message);
                     errorLabel.SetBounds(pad, 0, Math.Max(1, errorBanner.Width - 2 * pad), errorBanner.Height);
                 }
 
@@ -377,22 +377,22 @@ namespace FeiqLight
                         }
                         titleLabel.SetBounds(pad, gap, width - 2 * pad, (int)(24 * scale));
                         detailLabel.SetBounds(pad, titleLabel.Bottom, titleLabel.Width, (int)(21 * scale));
-                        var copyLink = Theme.Button("复制链接", delegate(object sender, EventArgs args)
+                        var copyLink = Theme.Button(I18n.T("复制链接"), delegate(object sender, EventArgs args)
                         {
                             if (!link.Server.Active) return;
                             try
                             {
                                 Clipboard.SetText(link.Server.Url(link.Address));
-                                ((Button)sender).Text = "已复制";
+                                ((Button)sender).Text = I18n.T("已复制");
                             }
-                            catch (ExternalException) { ((Button)sender).Text = "请重试"; }
+                            catch (ExternalException) { ((Button)sender).Text = I18n.T("请重试"); }
                         }, false);
-                        var view = Theme.Button("查看详情", delegate
+                        var view = Theme.Button(I18n.T("查看详情"), delegate
                         {
                             owner.ViewShare(link);
                             Close();
                         }, false);
-                        var stop = Theme.Button("结束分享", delegate
+                        var stop = Theme.Button(I18n.T("结束分享"), delegate
                         {
                             try
                             {
@@ -474,7 +474,7 @@ namespace FeiqLight
                         };
                         row.SetBounds(pad, y, width, (int)(99 * scale));
                         var title = Theme.Label(current.DisplayName, Theme.Section, Theme.Ink);
-                        var detail = Theme.Label(current.Reason, Theme.Small, Theme.Danger);
+                        var detail = Theme.Label(I18n.Dynamic(current.Reason), Theme.Small, Theme.Danger);
                         foreach (Label label in new[] { title, detail })
                         {
                             label.AutoSize = false;
@@ -491,7 +491,7 @@ namespace FeiqLight
                         actions.SetBounds(pad, detail.Bottom + gap / 2, width - 2 * pad, (int)(32 * scale));
                         if (canRetry)
                         {
-                            var retryOne = Theme.Button(busy ? "恢复中…" : "重试恢复", delegate
+                            var retryOne = Theme.Button(I18n.T(busy ? "恢复中…" : "重试恢复"), delegate
                             {
                                 ClearActionError();
                                 owner.main.GuestShares.Retry(current.StoragePath);
@@ -502,7 +502,7 @@ namespace FeiqLight
                             retryOne.SetBounds(0, 0, action, actions.Height);
                             actions.Controls.Add(retryOne);
                         }
-                        string removeCaption = canRetry ? "结束分享" : "清理记录";
+                        string removeCaption = I18n.T(canRetry ? "结束分享" : "清理记录");
                         var removeOne = Theme.Button(removeCaption, delegate
                         {
                             try
@@ -532,10 +532,10 @@ namespace FeiqLight
             private static string Status(GuestLink link)
             {
                 string time = link.Server.NeverExpires
-                    ? "不过期"
-                    : GuestTransfer.FormatRemaining(link.Server.RemainingMilliseconds, true);
-                return "开放中  ·  " + time + "  ·  " + link.Address + ":" + link.Port
-                    + (link.Upload && link.Files.Length > 0 ? "  ·  可上传" : "");
+                    ? I18n.T("不过期")
+                    : I18n.Dynamic(GuestTransfer.FormatRemaining(link.Server.RemainingMilliseconds, true));
+                return I18n.T("开放中") + "  ·  " + time + "  ·  " + link.Address + ":" + link.Port
+                    + (link.Upload && link.Files.Length > 0 ? "  ·  " + I18n.T("可上传") : "");
             }
 
             protected override void Dispose(bool disposing)

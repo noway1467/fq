@@ -32,12 +32,12 @@ final class BackgroundSettingsUi {
         if (dialog != null && dialog.isShowing()) return;
         BackgroundRuntime runtime = BackgroundRuntime.get(activity);
         LinearLayout box = activity.column();
-        TextView status = activity.text(runtime.status(), 15, activity.INK);
-        status.setContentDescription("后台连接状态");
+        TextView status = activity.text(I18n.dynamic(runtime.status()), 15, activity.INK);
+        status.setContentDescription(I18n.t("后台连接状态"));
         box.addView(status, activity.settingsUi.settingSpacing(0, 12));
         Switch enabled = activity.settingsUi.settingSwitch("后台常驻", runtime.enabled());
         box.addView(enabled, activity.settingsUi.settingSpacing(0, 12));
-        Button assist = activity.button(assistAction(), false);
+        Button assist = activity.button(I18n.t(assistAction()), false);
         box.addView(assist, activity.settingsUi.settingSpacing(0, 8));
         assist.setOnClickListener(view -> {
             if (runtime.canRecoverAssist()) {
@@ -47,7 +47,7 @@ final class BackgroundSettingsUi {
             }
             awaitingAssist = openAssist();
         });
-        Button retry = activity.button("重试连接", false);
+        Button retry = activity.button(I18n.t("重试连接"), false);
         box.addView(retry, activity.settingsUi.settingSpacing(0, 8));
         retry.setOnClickListener(view -> {
             try {
@@ -56,19 +56,19 @@ final class BackgroundSettingsUi {
                 activity.error(failure.getMessage());
             }
         });
-        Button clipboard = activity.button("后台剪贴板与截图", false);
+        Button clipboard = activity.button(I18n.t("后台剪贴板与截图"), false);
         box.addView(clipboard, activity.settingsUi.settingSpacing(0, 8));
         clipboard.setOnClickListener(view -> activity.clipboardSettingsUi.show());
-        TextView clipboardStatus = activity.text(runtime.clipboardStatus(), 13, activity.MUTED);
+        TextView clipboardStatus = activity.text(I18n.dynamic(runtime.clipboardStatus()), 13, activity.MUTED);
         box.addView(clipboardStatus, activity.settingsUi.settingSpacing(0, 12));
-        Button power = activity.button("电池与后台权限", false);
+        Button power = activity.button(I18n.t("电池与后台权限"), false);
         box.addView(power, activity.settingsUi.settingSpacing(0, 12));
         power.setOnClickListener(view -> activity.settingsUi.openBatterySettings());
         dialog = activity.sheet("后台常驻", box, null, null);
         boolean[] restoring = {false};
         Switch hide = activity.settingsUi.settingSwitch("常驻时隐藏任务卡片", runtime.hideRecents());
         box.addView(hide, activity.settingsUi.settingSpacing(0, 8));
-        box.addView(activity.text("隐藏后可从通知或桌面返回。已授权 Shizuku 时，常驻期间自动恢复后台辅助。",
+        box.addView(activity.text(I18n.t("隐藏后可从通知或桌面返回。已授权 Shizuku 时，常驻期间自动恢复后台辅助。"),
                 12, activity.MUTED), activity.settingsUi.settingSpacing(0, 12));
         hide.setOnCheckedChangeListener((button, checked) -> {
             if (restoring[0]) return;
@@ -93,7 +93,7 @@ final class BackgroundSettingsUi {
             restoring[0] = true;
             enabled.setChecked(runtime.enabled());
             restoring[0] = false;
-            status.setText(runtime.status());
+            status.setText(I18n.dynamic(runtime.status()));
         });
         Handler updates = new Handler(Looper.getMainLooper());
         Runnable refresh = new Runnable() {
@@ -107,11 +107,11 @@ final class BackgroundSettingsUi {
                         activity.error(failure.getMessage());
                     }
                 }
-                status.setText(runtime.status());
-                assist.setText(assistAction());
+                status.setText(I18n.dynamic(runtime.status()));
+                assist.setText(I18n.t(assistAction()));
                 assist.setVisibility(runtime.bound() ? android.view.View.GONE : android.view.View.VISIBLE);
                 retry.setVisibility(runtime.canRetry() ? android.view.View.VISIBLE : android.view.View.GONE);
-                clipboardStatus.setText(runtime.clipboardStatus());
+                clipboardStatus.setText(I18n.dynamic(runtime.clipboardStatus()));
                 restoring[0] = true;
                 enabled.setChecked(runtime.enabled());
                 hide.setChecked(runtime.hideRecents());

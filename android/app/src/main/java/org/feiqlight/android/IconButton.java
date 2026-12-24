@@ -24,7 +24,7 @@ final class IconButton extends View {
         p.setStrokeWidth(1.8f);
         p.setStrokeCap(Paint.Cap.ROUND);
         p.setStrokeJoin(Paint.Join.ROUND);
-        setContentDescription(description);
+        setContentDescription(I18n.t(description));
         setFocusable(true);
         setClickable(true);
         android.util.TypedValue value=new android.util.TypedValue();

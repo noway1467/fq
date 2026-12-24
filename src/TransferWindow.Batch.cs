@@ -14,6 +14,26 @@ namespace FeiqLight
 
         internal bool IsBatchBusy { get { return batchOperationPending; } }
 
+        internal void ApplyLanguage()
+        {
+            Text = I18n.T("传输任务");
+            search.Placeholder = I18n.T("搜索文件或设备");
+            search.Invalidate();
+            query.AccessibleName = I18n.T("搜索传输任务");
+            more.AccessibleName = I18n.T("任务操作");
+            list.AccessibleName = I18n.T("传输任务列表");
+            foreach (RoundedButton tab in filters)
+            {
+                string key = tab.Tag as string;
+                if (key != null) tab.Text = I18n.T(key);
+                tab.Invalidate();
+            }
+            signature = null;
+            localFileSignature = null;
+            RefreshRows();
+            UpdateActions();
+        }
+
         private Item[] CurrentScopeItems()
         {
             return list.Items.Cast<Item>().ToArray();

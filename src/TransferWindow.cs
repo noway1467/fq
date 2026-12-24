@@ -84,9 +84,9 @@ namespace FeiqLight
         }
         private readonly MainForm main;
         private readonly TransferListBox list = new TransferListBox();
-        private readonly Label summary = Theme.Label("正在读取传输记录…", Theme.Small, Theme.Muted);
+        private readonly Label summary = Theme.Label(I18n.T("正在读取传输记录…"), Theme.Small, Theme.Muted);
         private readonly Label detail = new TaskDetail { Font = Theme.Small, ForeColor = Theme.Muted };
-        private readonly Label empty = Theme.Label("暂无传输任务\n收到或发送的文件会显示在这里", Theme.Body, Theme.Muted);
+        private readonly Label empty = Theme.Label(I18n.T("暂无传输任务\n收到或发送的文件会显示在这里"), Theme.Body, Theme.Muted);
         private readonly Button action, secondary, more;
         private readonly Timer timer = new Timer { Interval = 500 };
         private readonly Timer storageTimer = new Timer { Interval = 3000 };
@@ -117,7 +117,7 @@ namespace FeiqLight
 
         internal TransferWindow(MainForm main)
         {
-            this.main = main; Text = "传输任务"; ClientSize = new Size(860, 640); MinimumSize = new Size(620, 440); UseSecondaryChrome();
+            this.main = main; Text = I18n.T("传输任务"); ClientSize = new Size(860, 640); MinimumSize = new Size(620, 440); UseSecondaryChrome();
             body = new BufferedLayoutTable { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Margin = Padding.Empty };
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             foreach (int height in new[] { 76, 42, 32, -1, 50 })
@@ -130,8 +130,8 @@ namespace FeiqLight
             };
             toolbar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            search = new SearchBox { Dock = DockStyle.Fill, Margin = new Padding(0, 2, 10, 2), Placeholder = "搜索文件或设备" };
-            query = search.Input; query.AccessibleName = "搜索传输任务";
+            search = new SearchBox { Dock = DockStyle.Fill, Margin = new Padding(0, 2, 10, 2), Placeholder = I18n.T("搜索文件或设备") };
+            query = search.Input; query.AccessibleName = I18n.T("搜索传输任务");
             query.TextChanged += delegate {
                 ChangeScope();
                 RefreshRows();
@@ -140,13 +140,14 @@ namespace FeiqLight
             string[] labels = { "全部", "进行中", "待处理", "已完成" }; filters = new RoundedButton[labels.Length];
             for (int i = 0; i < labels.Length; i++) {
                 int selected = i;
-                filters[i] = (RoundedButton)Theme.Button(labels[i], delegate {
+                filters[i] = (RoundedButton)Theme.Button(I18n.T(labels[i]), delegate {
                     if (filter != selected) ChangeScope();
                     filter = selected;
                     UpdateTabs();
                     RefreshRows();
                 }, false);
-                toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, i == 0 ? 54 : 66));
+                filters[i].Tag = labels[i];
+                toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, i == 0 ? 54 : 74));
                 filters[i].Dock = DockStyle.Fill;
                 filters[i].Margin = new Padding(2, 3, 2, 3);
                 toolbar.Controls.Add(filters[i], i + 1, 0);
@@ -156,7 +157,7 @@ namespace FeiqLight
             summary.AutoEllipsis = true;
             body.Controls.Add(summary, 0, 2);
             list.Dock = DockStyle.Fill; list.BorderStyle = BorderStyle.None; list.DrawMode = DrawMode.OwnerDrawFixed; list.ItemHeight = 96;
-            list.IntegralHeight = false; list.AccessibleName = "传输任务列表"; list.DrawItem += DrawItem; list.SelectedIndexChanged += delegate { localFileSignature = null; UpdateActions(); };
+            list.IntegralHeight = false; list.AccessibleName = I18n.T("传输任务列表"); list.DrawItem += DrawItem; list.SelectedIndexChanged += delegate { localFileSignature = null; UpdateActions(); };
             AttachSelectionEvents();
             var listFrame = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
             list.AttachTo(listFrame);
@@ -173,9 +174,9 @@ namespace FeiqLight
             footer.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 128)); footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 114)); footer.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 42));
             detail.Dock = DockStyle.Fill;
             footer.Controls.Add(detail, 0, 0);
-            action = Theme.Button("继续接收", delegate { RunAction(); }, true); action.Dock = DockStyle.Fill; action.Margin = new Padding(8, 0, 4, 0); footer.Controls.Add(action, 1, 0);
-            secondary = Theme.Button("打开文件", delegate { RunSecondary(); }, false); secondary.Dock = DockStyle.Fill; secondary.Margin = new Padding(4, 0, 4, 0); DialogLayout.StyleSecondary(secondary); footer.Controls.Add(secondary, 2, 0);
-            more = Theme.IconButton("more", "任务操作", delegate { contextPoint=null;ShowActions(); }, false);
+            action = Theme.Button(I18n.T("继续接收"), delegate { RunAction(); }, true); action.Dock = DockStyle.Fill; action.Margin = new Padding(8, 0, 4, 0); footer.Controls.Add(action, 1, 0);
+            secondary = Theme.Button(I18n.T("打开文件"), delegate { RunSecondary(); }, false); secondary.Dock = DockStyle.Fill; secondary.Margin = new Padding(4, 0, 4, 0); DialogLayout.StyleSecondary(secondary); footer.Controls.Add(secondary, 2, 0);
+            more = Theme.IconButton("more", I18n.T("任务操作"), delegate { contextPoint=null;ShowActions(); }, false);
             more.Dock = DockStyle.Fill;
             more.Margin = Padding.Empty;
             footer.Controls.Add(more, 3, 0);
@@ -399,11 +400,11 @@ namespace FeiqLight
             }
             if(list.Items.Count>0&&list.SelectedIndex<0)list.SelectedIndex=0;
             bool emptyVisible = rows.Length == 0;
-            string emptyText = query.Text.Trim().Length > 0 ? "没有匹配的文件或设备" : selectedSourceId.Length > 0 || filter != 0 ? "当前筛选下没有传输任务" : "暂无传输任务\n收到或发送的文件会显示在这里";
+            string emptyText = I18n.T(query.Text.Trim().Length > 0 ? "没有匹配的文件或设备" : selectedSourceId.Length > 0 || filter != 0 ? "当前筛选下没有传输任务" : "暂无传输任务\n收到或发送的文件会显示在这里");
             if (empty.Visible != emptyVisible) empty.Visible = emptyVisible;
             if (empty.Text != emptyText) empty.Text = emptyText;
             double total=rows.Sum(i=>(double)i.File.Size),done=rows.Sum(i=>i.File.Size*(i.DisplayPercent/100.0));
-            string summaryText = rows.Length+" 个文件 · "+rows.Count(i=>i.Complete)+" 个已完成"+(total>0?" · "+Theme.SizeText((long)done)+" / "+Theme.SizeText((long)total):"");
+            string summaryText = I18n.Tf("{0} 个文件 · {1} 个已完成", rows.Length, rows.Count(i => i.Complete)) + (total > 0 ? " · " + Theme.SizeText((long)done) + " / " + Theme.SizeText((long)total) : "");
             if (summary.Text != summaryText) summary.Text = summaryText;
             timer.Enabled = Visible && WindowState != FormWindowState.Minimized && rows.Any(row => row.Active);
             UpdateActions();
@@ -517,7 +518,7 @@ namespace FeiqLight
                     }
                 }
                 TextRenderer.DrawText(g, name, Theme.Strong, nameArea, nameInk, flags | TextFormatFlags.NoPadding);
-                string metaPrefix = (item.Record.Outgoing ? "发送给 " : "来自 ") + item.Peer;
+                string metaPrefix = I18n.Tf(item.Record.Outgoing ? "发送给 {0}" : "来自 {0}", item.Peer);
                 TextRenderer.DrawText(g, metaPrefix, Theme.Small, row.PeerBounds, Theme.Muted, flags | TextFormatFlags.NoPadding);
                 Color statusColor = item.Complete
                     ? Theme.Blend(Theme.Online, Theme.Ink, Theme.Dark ? .9F : .72F)
@@ -531,7 +532,7 @@ namespace FeiqLight
                             ? Theme.Danger
                             : Theme.Muted;
                 if (item.LocalMissing && item.Complete) statusColor = Theme.Muted;
-                TextRenderer.DrawText(g, item.StatusText, Theme.Small, row.StatusBounds, statusColor, flags | TextFormatFlags.NoPadding);
+                TextRenderer.DrawText(g, I18n.Dynamic(item.StatusText), Theme.Small, row.StatusBounds, statusColor, flags | TextFormatFlags.NoPadding);
             }
             // 大小与日期固定排在右侧空白区并放大字号，避免被超长文件名或联系人名称挤占。
             var rightFlags = flags | TextFormatFlags.Right | TextFormatFlags.NoPadding;
@@ -584,10 +585,10 @@ namespace FeiqLight
             if (action.Visible != actionVisible) action.Visible = actionVisible;
             if (more.Visible != moreVisible) more.Visible = moreVisible;
             bool secondaryVisible=false;
-            string detailText = "选择任务查看保存位置和操作";
+            string detailText = I18n.T("选择任务查看保存位置和操作");
             if (item != null)
             {
-                string nextLocalSignature = String.Join("\0", new[] { signature, item.Key, item.File.LocalPath, item.State });
+                string nextLocalSignature = String.Join("\0", new[] { signature, item.Key, item.File.LocalPath, item.State, I18n.Language });
                 // 定时进度刷新不重复访问磁盘；选中项、列表、路径或任务状态改变时重新核对。
                 if (localFileSignature != nextLocalSignature)
                 {
@@ -598,25 +599,28 @@ namespace FeiqLight
                 }
                 bool local = localFileExists;
                 bool receiving = main.ReceivingTask(item.Record, item.File.Id);
-                string actionText = local ? "打开文件位置" : item.Queued ? "暂停排队" : receiving ? "暂停接收" : item.Record.Outgoing ? "查看会话" : "继续接收";
+                string actionKey = local ? "打开文件位置" : item.Queued ? "暂停排队" : receiving ? "暂停接收" : item.Record.Outgoing ? "查看会话" : "继续接收";
                 bool actionEnabled = local || receiving || item.Record.Outgoing || !item.Ended;
-                if (!local && !receiving && !item.Record.Outgoing && item.State == "本机文件已删除" && item.Record.PeerId != "browser-guests") { actionText = "重新接收"; actionEnabled = true; }
+                if (!local && !receiving && !item.Record.Outgoing && item.State == "本机文件已删除" && item.Record.PeerId != "browser-guests") { actionKey = "重新接收"; actionEnabled = true; }
+                string actionText = I18n.T(actionKey);
                 if (action.Text != actionText) action.Text = actionText;
                 if (action.Enabled != actionEnabled) action.Enabled = actionEnabled;
-                string secondaryText=null;
-                if(item.Record.Outgoing&&main.CanCancelTransfer(item.Record,item.File.Id))secondaryText="取消发送";
-                else if(local)secondaryText="打开文件";
-                else if(!item.Record.Outgoing&&!item.Ended)secondaryText=receiving?"取消接收":"拒绝";
-                secondaryVisible=secondaryText!=null;
+                string secondaryKey = null;
+                if(item.Record.Outgoing&&main.CanCancelTransfer(item.Record,item.File.Id))secondaryKey="取消发送";
+                else if(local)secondaryKey="打开文件";
+                else if(!item.Record.Outgoing&&!item.Ended)secondaryKey=receiving?"取消接收":"拒绝";
+                secondaryVisible=secondaryKey!=null;
+                secondary.Tag = secondaryKey;
                 if(secondaryVisible)
                 {
+                    string secondaryText = I18n.T(secondaryKey);
                     if(secondary.Text!=secondaryText)secondary.Text=secondaryText;
-                    Color color=secondaryText=="打开文件"?Theme.Ink:Theme.Danger;if(secondary.ForeColor!=color)secondary.ForeColor=color;
+                    Color color=secondaryKey=="打开文件"?Theme.Ink:Theme.Danger;if(secondary.ForeColor!=color)secondary.ForeColor=color;
                     bool enabled=!taskOperationPending;if(secondary.Enabled!=enabled)secondary.Enabled=enabled;
                 }
-                detailText = local ? item.File.LocalPath : String.IsNullOrEmpty(item.File.Error) ? item.State : item.File.Error;
-                if (!local && !item.Record.Outgoing && !String.IsNullOrEmpty(item.File.LocalPath) && (item.RawState == "已保存" || item.RawState.StartsWith("已接收", StringComparison.Ordinal))) detailText = "本机文件已移动或删除：" + item.File.LocalPath;
-                if (!local && item.Record.Outgoing && !String.IsNullOrEmpty(item.File.LocalPath)) detailText = (item.RawState == "对方已校验保存" ? "本机原文件已移动或删除：" : "文件已删除或不可用：") + item.File.LocalPath;
+                detailText = local ? item.File.LocalPath : I18n.Dynamic(String.IsNullOrEmpty(item.File.Error) ? item.State : item.File.Error);
+                if (!local && !item.Record.Outgoing && !String.IsNullOrEmpty(item.File.LocalPath) && (item.RawState == "已保存" || item.RawState.StartsWith("已接收", StringComparison.Ordinal))) detailText = I18n.Dynamic("本机文件已移动或删除：" + item.File.LocalPath);
+                if (!local && item.Record.Outgoing && !String.IsNullOrEmpty(item.File.LocalPath)) detailText = I18n.Dynamic((item.RawState == "对方已校验保存" ? "本机原文件已移动或删除：" : "文件已删除或不可用：") + item.File.LocalPath);
             }
             if(secondary.Visible!=secondaryVisible)secondary.Visible=secondaryVisible;
             if (detail.Text != detailText) detail.Text = detailText;
@@ -652,7 +656,7 @@ namespace FeiqLight
             {
                 if (item.Record.Outgoing && main.CanCancelTransfer(item.Record, item.File.Id))
                     main.CancelTransfer(item.Record, item.File.Id, this);
-                else if(secondary.Text == "打开文件")OpenLocalFile(item,false);
+                else if (secondary.Tag as string == "打开文件") OpenLocalFile(item, false);
                 else if(!item.Record.Outgoing&&!item.Ended)await RunTaskOperation(item,!main.ReceivingTask(item.Record,item.File.Id));
             }
             catch(Exception error)
@@ -695,11 +699,11 @@ namespace FeiqLight
             item.LocalMissing = main.IsLocalFileMissing(item.File.LocalPath);
             if(local)
             {
-                menu.Items.Add("打开文件",null,delegate {OpenLocalFile(item,false);});
-                menu.Items.Add("打开方式…",null,delegate {OpenLocalFile(item,true);});
-                menu.Items.Add("打开文件位置",null,delegate {OpenLocalFile(item,false,true);});
+                menu.Items.Add(I18n.T("打开文件"),null,delegate {OpenLocalFile(item,false);});
+                menu.Items.Add(I18n.T("打开方式…"),null,delegate {OpenLocalFile(item,true);});
+                menu.Items.Add(I18n.T("打开文件位置"),null,delegate {OpenLocalFile(item,false,true);});
                 if (CanDeleteTask(item))
-                    menu.Items.Add("删除文件", null, delegate
+                    menu.Items.Add(I18n.T("删除文件"), null, delegate
                     {
                         main.DeleteTransferFile(item.Record, item.File.LocalPath, this);
                         localFileSignature = null;
@@ -709,25 +713,25 @@ namespace FeiqLight
             else if(!item.Record.Outgoing&&!item.Ended) {
                 bool receiving=main.ReceivingTask(item.Record,item.File.Id);
                 bool pause = item.Queued || receiving;
-                menu.Items.Add(item.Queued?"暂停排队":receiving?"暂停并保留断点":"继续接收",null,delegate {RunTransferAction(item,pause);});
-                menu.Items.Add("取消接收并清理断点",null,async delegate {await RunTaskOperation(item,false);}).ForeColor=Theme.Danger;
-                menu.Items.Add("拒绝此文件",null,async delegate {await RunTaskOperation(item,true);}).ForeColor=Theme.Danger;
+                menu.Items.Add(I18n.T(item.Queued?"暂停排队":receiving?"暂停并保留断点":"继续接收"),null,delegate {RunTransferAction(item,pause);});
+                menu.Items.Add(I18n.T("取消接收并清理断点"),null,async delegate {await RunTaskOperation(item,false);}).ForeColor=Theme.Danger;
+                menu.Items.Add(I18n.T("拒绝此文件"),null,async delegate {await RunTaskOperation(item,true);}).ForeColor=Theme.Danger;
             }
-            else if(!item.Record.Outgoing&&item.State=="本机文件已删除"&&item.Record.PeerId!="browser-guests")menu.Items.Add("重新接收",null,delegate {RunTransferAction(item,false);});
+            else if(!item.Record.Outgoing&&item.State=="本机文件已删除"&&item.Record.PeerId!="browser-guests")menu.Items.Add(I18n.T("重新接收"),null,delegate {RunTransferAction(item,false);});
             if (CanDeleteRecord(item))
-                menu.Items.Add("删除记录", null, delegate { DeleteTaskRecords(item); }).ForeColor = Theme.DangerInk;
-            menu.Items.Add("多选", null, delegate { ToggleTask(item); });
+                menu.Items.Add(I18n.T("删除记录"), null, delegate { DeleteTaskRecords(item); }).ForeColor = Theme.DangerInk;
+            menu.Items.Add(I18n.T("多选"), null, delegate { ToggleTask(item); });
             if (list.Items.Cast<Item>().Any(i => CanChangeReceive(i, false)))
-                menu.Items.Add("继续当前列表中的接收", null, delegate { ResumeCurrentScope(); });
+                menu.Items.Add(I18n.T("继续当前列表中的接收"), null, delegate { ResumeCurrentScope(); });
             if (list.Items.Cast<Item>().Any(i => CanChangeReceive(i, true)))
-                menu.Items.Add("暂停当前列表中的接收", null, delegate { PauseCurrentScope(); });
+                menu.Items.Add(I18n.T("暂停当前列表中的接收"), null, delegate { PauseCurrentScope(); });
             if (HasRetryableFailedInScope())
-                menu.Items.Add("只重试当前列表中的失败项", null, delegate { RetryFailedCurrentScope(); });
+                menu.Items.Add(I18n.T("只重试当前列表中的失败项"), null, delegate { RetryFailedCurrentScope(); });
             if (HasCancelableInScope())
-                menu.Items.Add("取消当前列表中的未完成任务", null, async delegate { await CancelCurrentScopeAsync(true); }).ForeColor = Theme.Danger;
-            if(item.Record.PeerId!="browser-guests")menu.Items.Add("查看所在会话",null,async delegate {try{await ShowConversation(item);}catch(Exception error){if(IsDisposed||Disposing)main.FileReceiveStatus("无法定位："+error.Message);else using(var notice=new NoticeDialog("无法定位",error.Message))notice.ShowDialog(this);}});
+                menu.Items.Add(I18n.T("取消当前列表中的未完成任务"), null, async delegate { await CancelCurrentScopeAsync(true); }).ForeColor = Theme.Danger;
+            if(item.Record.PeerId!="browser-guests")menu.Items.Add(I18n.T("查看所在会话"),null,async delegate {try{await ShowConversation(item);}catch(Exception error){if(IsDisposed||Disposing)main.FileReceiveStatus("无法定位："+error.Message);else using(var notice=new NoticeDialog("无法定位",error.Message))notice.ShowDialog(this);}});
             if (main.CanCancelTransfer(item.Record, item.File.Id))
-                menu.Items.Add("取消此文件", null, delegate { main.CancelTransfer(item.Record, item.File.Id, this); })
+                menu.Items.Add(I18n.T("取消此文件"), null, delegate { main.CancelTransfer(item.Record, item.File.Id, this); })
                     .ForeColor = Theme.Danger;
             Point? point=contextPoint;contextPoint=null;
             if(menu.Items.Count==0)return;

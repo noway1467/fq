@@ -191,11 +191,11 @@ namespace FeiqLight
         internal string ConnectionDetailsText()
         {
             string net = network.NetworkAvailable
-                ? network.NetworkStatus
-                : "等待 Wi-Fi、热点或以太网恢复";
-            return "当前网络：" + net
-                + "\n监听端口：UDP / TCP " + network.Port
-                + "\n最近失败：" + FailureTracker.SummaryText;
+                ? I18n.Dynamic(network.NetworkStatus)
+                : I18n.T("等待 Wi-Fi、热点或以太网恢复");
+            return I18n.Tf("当前网络：{0}", net)
+                + "\n" + I18n.Tf("监听端口：UDP / TCP {0}", network.Port)
+                + "\n" + I18n.Tf("最近失败：{0}", I18n.Dynamic(FailureTracker.SummaryText));
         }
 
         internal string RecordAndFormatFailure(Exception error, string rawMessage = null)
@@ -303,7 +303,7 @@ namespace FeiqLight
         {
             diagnostics.Record(DiagnosticEvent.NetworkError);
             FailureTracker.Record(null, text, true);
-            Ui(() => status.Text = text);
+            Ui(() => status.Text = I18n.Dynamic(text));
         }
 
         private void OnConnectionInterrupted()
@@ -420,7 +420,7 @@ namespace FeiqLight
         internal void FileReceiveStatus(string text)
         {
             diagnostics.Record(DiagnosticEvent.FileStatus);
-            if (!IsDisposed) status.Text = text;
+            if (!IsDisposed) status.Text = I18n.Dynamic(text);
         }
 
         internal void CloseChat(ChatForm chat)
@@ -486,24 +486,24 @@ namespace FeiqLight
                 .Select(p => new ConversationList.Item
                 {
                     Peer = p,
-                    Preview = previews.ContainsKey(p.Id) ? previews[p.Id] : (p.Online ? "在线" : "离线"),
+                    Preview = previews.ContainsKey(p.Id) ? previews[p.Id] : I18n.T(p.Online ? "在线" : "离线"),
                     Unread = unread.ContainsKey(p.Id) ? unread[p.Id] : 0,
                     Time = times.ContainsKey(p.Id) ? times[p.Id] : default(DateTime)
                 });
             bool searching = query.Length > 0;
-            contacts.EmptyText = searching
+            contacts.EmptyText = I18n.T(searching
                 ? "没有找到联系人"
-                : filter == 1 ? "没有未读消息" : filter == 2 ? "当前没有在线联系人" : "暂无会话";
-            contacts.EmptyHint = searching
+                : filter == 1 ? "没有未读消息" : filter == 2 ? "当前没有在线联系人" : "暂无会话");
+            contacts.EmptyHint = I18n.T(searching
                 ? "换个昵称、备注或消息关键词试试"
-                : "同一局域网内启动飞Q的设备会自动出现";
+                : "同一局域网内启动飞Q的设备会自动出现");
             contacts.SetItems(rows);
             foreach (ChatForm chat in chats.Values) if (!chat.IsDisposed) chat.RefreshPeer();
             NotifyTransfersChanged();
             if (started && persisted && refresh.Enabled)
             {
                 status.Text = startupFailure ?? mainHotkeyFailure ??
-                    (all.Count(p => p.Online) + " 人在线 · " + contacts.Items.Count + " 个会话");
+                    I18n.Tf("{0} 人在线 · {1} 个会话", all.Count(p => p.Online), contacts.Items.Count);
             }
         }
 

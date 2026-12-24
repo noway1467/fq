@@ -23,6 +23,7 @@ android {
     signingConfigs.debug.storeFile = file(findProperty('feiqSigningStore') ?: '../../build/android-home/debug.keystore')
     sourceSets.main.assets.srcDirs += ['../../assets/avatars']
     sourceSets.main.assets.srcDirs += ['../../assets/tools']
+    sourceSets.main.assets.srcDirs += ['../../assets/i18n']
     buildTypes {
         if (project.hasProperty('feiqOfflineChatTest')) {
             debug.applicationIdSuffix '.offlinecheck'

@@ -55,11 +55,11 @@ final class GuestSharingUi {
             }
             int colon = docId.indexOf(':');
             String path = colon >= 0 ? docId.substring(colon + 1) : docId;
-            if (path.isEmpty()) return "内部存储根目录";
+            if (path.isEmpty()) return I18n.t("内部存储根目录");
             int slash = path.lastIndexOf('/');
             return slash >= 0 && slash + 1 < path.length() ? path.substring(slash + 1) : path;
         } catch (RuntimeException ignored) {
-            return "已授权文件夹";
+            return I18n.t("已授权文件夹");
         }
     }
 
@@ -75,7 +75,7 @@ final class GuestSharingUi {
             }
         } catch (RuntimeException ignored) { }
         String segment = uri == null ? null : uri.getLastPathSegment();
-        return segment == null || segment.isEmpty() ? "已选文件" : segment;
+        return segment == null || segment.isEmpty() ? I18n.t("已选文件") : segment;
     }
 
     void showGuest() {
@@ -107,8 +107,8 @@ final class GuestSharingUi {
             a.guestConfiguration.show(box, card);
             return;
         }
-        String badgeText = active.neverExpires ? "开放中 · 不过期"
-                : "开放中 · " + GuestTransfer.formatRemaining(active.remainingMinutes());
+        String badgeText = active.neverExpires ? I18n.t("开放中 · 不过期")
+                : I18n.t("开放中") + " · " + I18n.dynamic(GuestTransfer.formatRemaining(active.remainingMinutes()));
         TextView badge = a.text(badgeText, 12, a.ONLINE);
         badge.setTypeface(null, Typeface.BOLD);
         badge.setPadding(a.dp(10), a.dp(4), a.dp(10), a.dp(4));
@@ -150,7 +150,7 @@ final class GuestSharingUi {
             linkCard.addView(urlView);
 
             LinearLayout btnRow = a.row();
-            Button copyBtn = a.button("复制链接", false);
+            Button copyBtn = a.button(I18n.t("复制链接"), false);
             copyBtn.setTextColor(a.BLUE);
             copyBtn.setMinHeight(a.dp(44));
             copyBtn.setPadding(a.dp(10), a.dp(6), a.dp(10), a.dp(6));
@@ -162,7 +162,7 @@ final class GuestSharingUi {
                     a.fileActionsUi.copyText("临时传输链接", link);
             });
 
-            Button qrBtn = a.button("二维码", false);
+            Button qrBtn = a.button(I18n.t("二维码"), false);
             qrBtn.setMinHeight(a.dp(44));
             qrBtn.setPadding(a.dp(10), a.dp(6), a.dp(10), a.dp(6));
             GradientDrawable qrBg = a.shape(a.PALE, MainActivity.CONTROL_RADIUS);
@@ -194,7 +194,7 @@ final class GuestSharingUi {
             if (source != a.service || !source.guestHost.sessions.contains(active)) return;
             if (!source.guestHost.sessions.end(active)) {
                 String message = source.guestHost.sessions.lastError;
-                detailError.setText(message == null || message.isEmpty() ? "分享未结束，请重试" : message);
+                detailError.setText(I18n.dynamic(message == null || message.isEmpty() ? "分享未结束，请重试" : message));
                 detailError.setVisibility(View.VISIBLE);
                 return;
             }
@@ -204,7 +204,7 @@ final class GuestSharingUi {
         });
 
         LinearLayout sessionActions = a.row();
-        Button receivedFiles = a.button("查看已接收文件", false);
+        Button receivedFiles = a.button(I18n.t("查看已接收文件"), false);
         receivedFiles.setTextSize(14);
         receivedFiles.setMinimumWidth(0);
         receivedFiles.setMinWidth(0);
@@ -218,7 +218,7 @@ final class GuestSharingUi {
         sessionActions.addView(receivedFiles, new LinearLayout.LayoutParams(-2, -2));
 
         if (active.allowText) {
-            Button textTransfer = a.button("文本互传", false);
+            Button textTransfer = a.button(I18n.t("文本互传"), false);
             textTransfer.setTextSize(14);
             textTransfer.setMinimumWidth(0);
             textTransfer.setMinWidth(0);
@@ -252,8 +252,8 @@ final class GuestSharingUi {
                     return;
                 }
                 badge.setText(active.neverExpires
-                        ? "开放中 · 不过期"
-                        : "开放中 · " + GuestTransfer.formatRemaining(active.remainingMinutes()));
+                        ? I18n.t("开放中 · 不过期")
+                        : I18n.t("开放中") + " · " + I18n.dynamic(GuestTransfer.formatRemaining(active.remainingMinutes())));
                 countdownHandler.postDelayed(this, 1000);
             }
         };
@@ -273,13 +273,13 @@ final class GuestSharingUi {
         if (a.guestTextDialog != null && a.guestTextDialog.isShowing()) a.guestTextDialog.dismiss();
         float density = a.getResources().getDisplayMetrics().density;
         LinearLayout box = a.column();
-        TextView summary = a.text("收到 0 / 64 条 · 已发布 0 / 64 条", 12, a.MUTED);
+        TextView summary = a.text(I18n.tf("收到 {0} / 64 条 · 已发布 {1} / 64 条", 0, 0), 12, a.MUTED);
         summary.setPadding(a.dp(4), 0, a.dp(4), a.dp(8));
         box.addView(summary);
         // 双方文本按会话内先后排成一条对话：访客在左、本机发布在右，气泡轮廓与主聊天一致。
         LinearLayout thread = a.column();
         thread.setPadding(a.dp(10), a.dp(10), a.dp(10), a.dp(12));
-        TextView empty = a.text("还没有文本\n访客发来的显示在左侧，你发布的显示在右侧", 13, a.MUTED);
+        TextView empty = a.text(I18n.t("还没有文本\n访客发来的显示在左侧，你发布的显示在右侧"), 13, a.MUTED);
         empty.setGravity(Gravity.CENTER);
         empty.setLineSpacing(a.dp(4), 1f);
         empty.setPadding(a.dp(12), 0, a.dp(12), 0);
@@ -299,7 +299,7 @@ final class GuestSharingUi {
         conversation.setBackground(a.shape(a.PALE, 14));
         conversation.setClipToOutline(true);
         conversation.setNestedScrollingEnabled(true);
-        conversation.setContentDescription("文本对话");
+        conversation.setContentDescription(I18n.t("文本对话"));
         a.themeScrollbar(conversation);
         conversation.addView(thread);
         box.addView(conversation, new LinearLayout.LayoutParams(-1, -2));
@@ -308,12 +308,12 @@ final class GuestSharingUi {
         a.fileActionsUi.configureInput(draft);
         draft.setTextSize(16);
         draft.setTextColor(a.INK);
-        draft.setHint("输入要发布给访客的纯文本");
+        draft.setHint(I18n.t("输入要发布给访客的纯文本"));
         draft.setHintTextColor(a.MUTED);
         draft.setPadding(a.dp(15), a.dp(10), a.dp(15), a.dp(10));
         draft.setBackground(a.shape(a.PALE, MainActivity.CONTROL_RADIUS));
         draft.setMinHeight(a.dp(48));
-        draft.setContentDescription("发送给访客的纯文本");
+        draft.setContentDescription(I18n.t("发送给访客的纯文本"));
         draft.setSingleLine(false);
         draft.setMinLines(2);
         draft.setMaxLines(5);
@@ -327,10 +327,10 @@ final class GuestSharingUi {
 
         LinearLayout sendRow = a.row();
         sendRow.setPadding(0, a.dp(8), 0, 0);
-        TextView status = a.text("仅本次会话可见，结束自动清空", 12, a.MUTED);
+        TextView status = a.text(I18n.t("仅本次会话可见，结束自动清空"), 12, a.MUTED);
         status.setPadding(a.dp(4), 0, 0, 0);
         sendRow.addView(status, a.weight());
-        Button send = a.button("发布给访客", true);
+        Button send = a.button(I18n.t("发布给访客"), true);
         send.setTextSize(14);
         send.setMinimumWidth(0);
         send.setMinWidth(0);
@@ -368,7 +368,7 @@ final class GuestSharingUi {
             lines.clear();
             while (thread.getChildCount() > 1) thread.removeViewAt(1);
             empty.setVisibility(View.VISIBLE);
-            summary.setText("会话已结束");
+            summary.setText(I18n.t("会话已结束"));
             status.setText("");
         };
         Runnable regroup = () -> {
@@ -393,7 +393,7 @@ final class GuestSharingUi {
             line.own = own;
             line.block = a.column();
             line.block.setGravity(own ? Gravity.END : Gravity.START);
-            line.stamp = a.text((own ? "我" : "访客") + " · " + clock.format(new Date(entry.time)), 11.5f, a.MUTED);
+            line.stamp = a.text(I18n.t(own ? "我" : "访客") + " · " + clock.format(new Date(entry.time)), 11.5f, a.MUTED);
             line.stamp.setPadding(own ? 0 : a.dp(11), 0, own ? a.dp(11) : 0, a.dp(4));
             line.block.addView(line.stamp, new LinearLayout.LayoutParams(-2, -2));
             line.bubble = a.column();
@@ -402,8 +402,8 @@ final class GuestSharingUi {
             content.setLineSpacing(a.dp(2), 1f);
             // 竖向 LinearLayout 默认子项铺满宽度，会让气泡按「复制」按钮收窄并截断正文；正文显式按内容宽度测量。
             line.bubble.addView(content, new LinearLayout.LayoutParams(-2, -2));
-            Button copy = a.button("复制", false);
-            copy.setContentDescription(own ? "复制我发布的文本" : "复制访客文本");
+            Button copy = a.button(I18n.t("复制"), false);
+            copy.setContentDescription(I18n.t(own ? "复制我发布的文本" : "复制访客文本"));
             copy.setTextSize(12.5f);
             copy.setTextColor(a.BLUE);
             copy.setMinimumWidth(0);
@@ -468,7 +468,7 @@ final class GuestSharingUi {
                 }
                 shown[0] = inbox.size();
                 shown[1] = outbox.size();
-                summary.setText("收到 " + shown[0] + " / 64 条 · 已发布 " + shown[1] + " / 64 条");
+                summary.setText(I18n.tf("收到 {0} / 64 条 · 已发布 {1} / 64 条", shown[0], shown[1]));
                 handler.postDelayed(this, 250);
             }
         };
@@ -489,10 +489,10 @@ final class GuestSharingUi {
                 active.publishText(draft.getText().toString());
                 draft.setText("");
                 stick[0] = true;
-                status.setText("已发布给本次会话的访客");
+                status.setText(I18n.t("已发布给本次会话的访客"));
                 status.setTextColor(a.MUTED);
             } catch (IOException error) {
-                status.setText(error.getMessage());
+                status.setText(I18n.dynamic(error.getMessage()));
                 status.setTextColor(0xffd24e54);
             }
         });
@@ -530,13 +530,13 @@ final class GuestSharingUi {
         card.setPadding(a.dp(14), a.dp(14), a.dp(14), a.dp(14));
         LinearLayout topRow = a.row();
         boolean active = current != null;
-        TextView badge = a.text(active ? "正在共享 · 只读" : "未开启共享", 12, active ? a.ONLINE : a.MUTED);
+        TextView badge = a.text(I18n.t(active ? "正在共享 · 只读" : "未开启共享"), 12, active ? a.ONLINE : a.MUTED);
         badge.setTypeface(null, Typeface.BOLD);
         badge.setPadding(a.dp(10), a.dp(4), a.dp(10), a.dp(4));
         badge.setBackground(a.shape(
                 MainActivity.blendColor(active ? a.ONLINE : a.MUTED, a.SURFACE, a.isDarkTheme() ? .28f : .14f), 99));
         topRow.addView(badge);
-        TextView safeNote = a.text("仅允许只读浏览与下载", 12, a.MUTED);
+        TextView safeNote = a.text(I18n.t("仅允许只读浏览与下载"), 12, a.MUTED);
         safeNote.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
         LinearLayout.LayoutParams safeParams = a.weight();
         safeParams.leftMargin = a.dp(8);
@@ -544,8 +544,8 @@ final class GuestSharingUi {
         card.addView(topRow);
 
         String folderText = savedTrees.isEmpty()
-                ? "添加需要共享的文件夹"
-                : "已选择 " + savedTrees.size() + " / 20 个文件夹";
+                ? I18n.t("添加需要共享的文件夹")
+                : I18n.tf("已选择 {0} / 20 个文件夹", savedTrees.size());
         TextView folderTextView = a.text(folderText, 14, a.INK);
         folderTextView.setPadding(0, a.dp(10), 0, active ? a.dp(12) : 0);
         folderTextView.setMaxLines(2);
@@ -561,7 +561,7 @@ final class GuestSharingUi {
             codeCard.setBackground(codeBg);
             codeCard.setPadding(a.dp(14), a.dp(10), a.dp(10), a.dp(10));
             LinearLayout codeLeft = a.column();
-            codeLeft.addView(a.text("6 位连接码（10 分钟内有效）", 11, a.MUTED));
+            codeLeft.addView(a.text(I18n.t("6 位连接码（10 分钟内有效）"), 11, a.MUTED));
             TextView codeView = a.text(codeValue, validCode ? 24 : 14, validCode ? a.INK : 0xffd24e54);
             if (validCode) {
                 codeView.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
@@ -572,7 +572,7 @@ final class GuestSharingUi {
             codeLeft.addView(codeView);
             codeCard.addView(codeLeft, a.weight());
             if (validCode) {
-                Button copy = a.button("复制", false);
+                Button copy = a.button(I18n.t("复制"), false);
                 copy.setTextColor(a.BLUE);
                 copy.setMinHeight(a.dp(38));
                 copy.setPadding(a.dp(14), a.dp(6), a.dp(14), a.dp(6));
@@ -594,7 +594,7 @@ final class GuestSharingUi {
         for (Uri folder : savedTrees) {
             LinearLayout item = a.row();
             item.setPadding(a.dp(10), a.dp(6), 0, a.dp(6));
-            TextView title = a.text("正在读取文件夹名…", 14, a.INK);
+            TextView title = a.text(I18n.t("正在读取文件夹名…"), 14, a.INK);
             a.readFile(() -> folderDisplayName(folder), dialog::isShowing, title::setText);
             title.setMaxLines(2);
             title.setEllipsize(TextUtils.TruncateAt.MIDDLE);

@@ -24,6 +24,7 @@ public final class PhoneRemoteActivity extends Activity {
 
     @Override protected void onCreate(Bundle saved){
         super.onCreate(saved);getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        I18n.load(this);
         dark=SystemBars.isDark(this);
         int[] palette=MainActivity.themePalette(this,dark);
         blue=palette[0];surface=palette[1];ink=palette[2];muted=palette[3];pale=palette[4];line=palette[5];
@@ -33,12 +34,12 @@ public final class PhoneRemoteActivity extends Activity {
         LinearLayout topbar=new LinearLayout(this);topbar.setOrientation(LinearLayout.HORIZONTAL);topbar.setGravity(Gravity.CENTER_VERTICAL);
         topbar.setPadding(dp(8),dp(6),dp(16),dp(6));topbar.setMinimumHeight(dp(56));
         Button back=new Button(this);
-        back.setText("←");back.setContentDescription("返回");back.setTextSize(19);back.setTextColor(muted);
+        back.setText("←");back.setContentDescription(I18n.t("返回"));back.setTextSize(19);back.setTextColor(muted);
         back.setAllCaps(false);back.setStateListAnimator(null);back.setMinimumWidth(0);back.setMinWidth(0);back.setMinimumHeight(0);back.setMinHeight(dp(44));
         back.setBackground(new RippleDrawable(android.content.res.ColorStateList.valueOf(blend(blue,surface,.16f)),null,shape(Color.WHITE,22)));
         back.setOnClickListener(v->finish());
         topbar.addView(back,new LinearLayout.LayoutParams(dp(44),dp(44)));
-        TextView title=new TextView(this);title.setText("允许控制本机");title.setTextSize(19);title.setTypeface(null,Typeface.BOLD);title.setTextColor(ink);
+        TextView title=new TextView(this);title.setText(I18n.t("允许控制本机"));title.setTextSize(19);title.setTypeface(null,Typeface.BOLD);title.setTextColor(ink);
         title.setPadding(dp(6),0,0,0);
         topbar.addView(title,new LinearLayout.LayoutParams(0,-2,1));
         root.addView(topbar,new LinearLayout.LayoutParams(-1,-2));
@@ -64,7 +65,7 @@ public final class PhoneRemoteActivity extends Activity {
         copyCode.setOnClickListener(v->{
             if(lastCode.isEmpty())return;
             getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("远控连接码",lastCode));
-            Toast.makeText(this,"已复制连接码",Toast.LENGTH_SHORT).show();
+            Toast.makeText(this,I18n.t("已复制连接码"),Toast.LENGTH_SHORT).show();
         });
         LinearLayout.LayoutParams copyParams=new LinearLayout.LayoutParams(-2,-2);copyParams.leftMargin=dp(10);
         codeRow.addView(copyCode,copyParams);
@@ -81,7 +82,7 @@ public final class PhoneRemoteActivity extends Activity {
         box.addView(stop,stopParams);
 
         Button forget=styledButton("清除已配对设备",false,false);
-        forget.setOnClickListener(v->{try{PhoneRemoteService current=PhoneRemoteService.active();if(current!=null)current.forget();else new ToolsPairings(this).clearScope(true);Toast.makeText(this,"已清除手机远控配对",Toast.LENGTH_SHORT).show();}catch(java.io.IOException e){Toast.makeText(this,e.getMessage(),Toast.LENGTH_LONG).show();}});
+        forget.setOnClickListener(v->{try{PhoneRemoteService current=PhoneRemoteService.active();if(current!=null)current.forget();else new ToolsPairings(this).clearScope(true);Toast.makeText(this,I18n.t("已清除手机远控配对"),Toast.LENGTH_SHORT).show();}catch(java.io.IOException e){Toast.makeText(this,I18n.dynamic(e.getMessage()),Toast.LENGTH_LONG).show();}});
         box.addView(forget,new LinearLayout.LayoutParams(-1,dp(44)));
 
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);scroll.addView(box);
@@ -91,7 +92,7 @@ public final class PhoneRemoteActivity extends Activity {
     }
 
     private Button styledButton(String label,boolean primary,boolean dangerTone) {
-        Button button=new Button(this);button.setText(label);button.setAllCaps(false);button.setStateListAnimator(null);button.setTextSize(14.5f);
+        Button button=new Button(this);button.setText(I18n.t(label));button.setAllCaps(false);button.setStateListAnimator(null);button.setTextSize(14.5f);
         int textColor=primary?Color.WHITE:dangerTone?danger:ink;
         int disabledColor=blend(textColor,surface,.42f);
         button.setTextColor(new android.content.res.ColorStateList(new int[][]{new int[]{-android.R.attr.state_enabled},new int[]{}},new int[]{disabledColor,textColor}));
@@ -116,10 +117,10 @@ public final class PhoneRemoteActivity extends Activity {
     private void enable(){
         if(PhoneRemoteService.active()!=null)return;
         try{ChatService.phoneRemotePort();}
-        catch(java.io.IOException error){Toast.makeText(this,error.getMessage(),Toast.LENGTH_LONG).show();return;}
+        catch(java.io.IOException error){Toast.makeText(this,I18n.dynamic(error.getMessage()),Toast.LENGTH_LONG).show();return;}
         if(!RemoteInputService.available()){
             boolean night=SystemBars.isDark(this);
-            AlertDialog dialog=new AlertDialog.Builder(this,night?android.R.style.Theme_Material_Dialog_Alert:android.R.style.Theme_Material_Light_Dialog_Alert).setTitle("开启远控辅助").setMessage(R.string.remote_accessibility_description).setNegativeButton("取消",null).setPositiveButton("打开系统设置",(d,w)->startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))).create();
+            AlertDialog dialog=new AlertDialog.Builder(this,night?android.R.style.Theme_Material_Dialog_Alert:android.R.style.Theme_Material_Light_Dialog_Alert).setTitle(I18n.t("开启远控辅助")).setMessage(R.string.remote_accessibility_description).setNegativeButton(I18n.t("取消"),null).setPositiveButton(I18n.t("打开系统设置"),(d,w)->startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))).create();
             dialog.show();SystemBars.applyOverlay(dialog.getWindow(),night);return;
         }
         if(Build.VERSION.SDK_INT>=33&&checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},45);return;}
@@ -133,7 +134,7 @@ public final class PhoneRemoteActivity extends Activity {
 
     private void showStatus(boolean enabled,String address,String code){
         boolean connected=enabled&&!address.isEmpty(),hasCode=enabled&&!connected&&CODE.matcher(code).matches();
-        String phase=!enabled?"未开启":connected?"已连接":"等待连接";
+        String phase=I18n.t(!enabled?"未开启":connected?"已连接":"等待连接");
         boolean phaseChanged=!phase.contentEquals(badge.getText());
         if(phaseChanged){
             int tone=!enabled?muted:connected?online:blue;
@@ -145,7 +146,7 @@ public final class PhoneRemoteActivity extends Activity {
             state.setLetterSpacing(hasCode?.08f:0f);copyCode.setVisibility(hasCode?View.VISIBLE:View.GONE);
         }
         lastCode=hasCode?code:"";
-        String text=!enabled?phase:connected?phase+"  "+address:hasCode?"连接码  "+code:code.isEmpty()?phase:code;
+        String text=!enabled?phase:connected?phase+"  "+address:hasCode?I18n.t("连接码")+"  "+code:code.isEmpty()?phase:I18n.dynamic(code);
         if(!text.contentEquals(state.getText()))state.setText(text);
     }
     private void update(){
@@ -170,7 +171,7 @@ public final class PhoneRemoteActivity extends Activity {
         body.setOrientation(LinearLayout.VERTICAL);
         body.setPadding(dp(20), dp(20), dp(20), dp(18));
         TextView title = new TextView(this);
-        title.setText("允许远程控制？");
+        title.setText(I18n.t("允许远程控制？"));
         title.setTextColor(ink);
         title.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         title.setTextSize(18);
@@ -185,14 +186,14 @@ public final class PhoneRemoteActivity extends Activity {
         device.setPadding(dp(14), dp(12), dp(14), dp(12));
         body.addView(device);
         TextView scope = new TextView(this);
-        scope.setText("对方可以查看屏幕并操作这台手机。可在本机随时停止控制。");
+        scope.setText(I18n.t("对方可以查看屏幕并操作这台手机。可在本机随时停止控制。"));
         scope.setTextColor(ink);
         scope.setTextSize(14);
         scope.setLineSpacing(dp(4), 1);
         scope.setPadding(0, dp(14), 0, dp(8));
         body.addView(scope);
         CheckBox always = new CheckBox(this);
-        always.setText("始终允许此设备");
+        always.setText(I18n.t("始终允许此设备"));
         always.setTextColor(ink);
         always.setMinHeight(dp(48));
         always.setButtonTintList(android.content.res.ColorStateList.valueOf(blue));

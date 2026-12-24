@@ -28,7 +28,7 @@ namespace FeiqLight
                 ColumnCount = 3,
                 RowCount = 2,
                 Height = 104,
-                AccessibleName = "主题颜色",
+                AccessibleName = I18n.T("主题颜色"),
                 Margin = new Padding(0, 4, 0, 10),
                 BackColor = Theme.Surface
             };
@@ -39,7 +39,7 @@ namespace FeiqLight
                 for (int i = 0; i < choices.Length; i++)
                 {
                     var choice = (RoundedButton)choices[i];
-                    choice.Text = AccentNames[i];
+                    choice.Text = I18n.T(AccentNames[i]);
                     choice.Swatch = Theme.Hex(Theme.PaletteHex(dark.Checked, AccentKeys[i])[0]);
                     choice.SwatchMarked = i == accentIndex;
                     StyleChoice(choice, i == accentIndex);
@@ -49,13 +49,13 @@ namespace FeiqLight
             for (int i = 0; i < choices.Length; i++)
             {
                 int index = i;
-                choices[i] = Theme.Button(AccentNames[i], delegate
+                choices[i] = Theme.Button(I18n.T(AccentNames[i]), delegate
                 {
                     accentIndex = index;
                     refreshAccent();
                     if (refreshPresets != null) refreshPresets();
                 }, false);
-                choices[i].AccessibleName = AccentNames[i];
+                choices[i].AccessibleName = I18n.T(AccentNames[i]);
                 choices[i].Dock = DockStyle.Fill;
                 choices[i].Margin = new Padding(3, 5, 3, 5);
                 accent.Controls.Add(choices[i], i % 3, i / 3);
@@ -75,7 +75,7 @@ namespace FeiqLight
                 RowCount = 6,
                 Height = 548,
                 Top = 292,
-                AccessibleName = "聊天外观",
+                AccessibleName = I18n.T("聊天外观"),
                 BackColor = Theme.Surface
             };
             appearance.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
@@ -87,7 +87,7 @@ namespace FeiqLight
             {
                 Dock = DockStyle.Fill,
                 Margin = new Padding(0, 0, 0, 16),
-                AccessibleName = "主题预览"
+                AccessibleName = I18n.T("主题预览")
             };
             previewPanel = preview;
             appearance.Controls.Add(preview, 0, 0);
@@ -134,8 +134,8 @@ namespace FeiqLight
                             TextFormatFlags.VerticalCenter |
                             TextFormatFlags.SingleLine |
                             TextFormatFlags.NoPrefix;
-                        TextRenderer.DrawText(g, "今天也保持联系", font, left, ink, flags);
-                        TextRenderer.DrawText(g, "消息与输入字号预览", font, right, ink, flags);
+                        TextRenderer.DrawText(g, I18n.T("今天也保持联系"), font, left, ink, flags);
+                        TextRenderer.DrawText(g, I18n.T("消息与输入字号预览"), font, right, ink, flags);
                     }
                     Color outlineColor = dark.Checked
                         ? Color.FromArgb(30, Color.White)
@@ -178,7 +178,7 @@ namespace FeiqLight
             for (int i = 0; i < presetNames.Length; i++)
             {
                 int choice = i;
-                Button pick = Theme.Button(presetNames[i], delegate
+                Button pick = Theme.Button(I18n.T(presetNames[i]), delegate
                 {
                     follow.Checked = false;
                     dark.Checked = presetDark[choice];
@@ -198,7 +198,7 @@ namespace FeiqLight
             }
             appearance.Controls.Add(presets, 0, 1);
 
-            Label sizeLabel = Theme.Label("聊天字号 · " + messageSize + " pt", Theme.Body, Theme.Ink);
+            Label sizeLabel = Theme.Label(I18n.Tf("聊天字号 · {0} pt", messageSize), Theme.Body, Theme.Ink);
             sizeLabel.Dock = DockStyle.Fill;
             sizeLabel.Margin = new Padding(0, 4, 0, 0);
             appearance.Controls.Add(sizeLabel, 0, 2);
@@ -208,13 +208,13 @@ namespace FeiqLight
                 Maximum = 18,
                 Value = messageSize,
                 Dock = DockStyle.Fill,
-                AccessibleName = "聊天字号",
+                AccessibleName = I18n.T("聊天字号"),
                 BackColor = Theme.Surface
             };
             sizeSlider.ValueChanged += delegate
             {
                 messageSize = sizeSlider.Value;
-                sizeLabel.Text = "聊天字号 · " + messageSize + " pt";
+                sizeLabel.Text = I18n.Tf("聊天字号 · {0} pt", messageSize);
                 preview.Invalidate();
             };
             appearance.Controls.Add(sizeSlider, 0, 3);
@@ -234,14 +234,14 @@ namespace FeiqLight
             {
                 for (int j = 0; j < patternKeys.Length; j++)
                 {
-                    patternButtons[j].Text = (backgroundMode == patternKeys[j] ? "✓ " : "") + patternNames[j];
+                    patternButtons[j].Text = (backgroundMode == patternKeys[j] ? "✓ " : "") + I18n.T(patternNames[j]);
                     StyleChoice(patternButtons[j], backgroundMode == patternKeys[j]);
                 }
                 if (image != null)
                 {
                     image.Text = backgroundMode == "image"
-                        ? "背景图片 · " + Path.GetFileName(backgroundPath)
-                        : "选择背景图片…";
+                        ? I18n.Tf("背景图片 · {0}", Path.GetFileName(backgroundPath))
+                        : I18n.T("选择背景图片…");
                     StyleChoice(image, backgroundMode == "image");
                 }
             };
@@ -250,7 +250,7 @@ namespace FeiqLight
                 int choice = i;
                 patterns.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F / patternKeys.Length));
                 patternButtons[i] = Theme.Button(
-                    patternNames[i], delegate { SelectBackground(patternKeys[choice]); }, false);
+                    I18n.T(patternNames[i]), delegate { SelectBackground(patternKeys[choice]); }, false);
                 patternButtons[i].Dock = DockStyle.Fill;
                 patternButtons[i].Margin = new Padding(i == 0 ? 0 : 6, 0, i == patternKeys.Length - 1 ? 0 : 6, 0);
                 patterns.Controls.Add(patternButtons[i], i, 0);
@@ -258,12 +258,12 @@ namespace FeiqLight
             refreshPattern();
             appearance.Controls.Add(patterns, 0, 4);
 
-            image = Theme.Button(backgroundMode == "image" ? "已选择背景图片 · 更换" : "选择背景图片…", async delegate
+            image = Theme.Button(I18n.T(backgroundMode == "image" ? "已选择背景图片 · 更换" : "选择背景图片…"), async delegate
             {
                 using (var picker = new OpenFileDialog
                 {
-                    Title = "选择聊天背景（不超过 20 MiB）",
-                    Filter = "图片|*.jpg;*.jpeg;*.png;*.bmp;*.gif",
+                    Title = I18n.T("选择聊天背景（不超过 20 MiB）"),
+                    Filter = I18n.IsEnglish ? "Images|*.jpg;*.jpeg;*.png;*.bmp;*.gif" : "图片|*.jpg;*.jpeg;*.png;*.bmp;*.gif",
                     CheckFileExists = true
                 })
                 {

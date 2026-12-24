@@ -83,7 +83,7 @@ final class TaskAdapter extends BaseAdapter {
         sourceItems.setGravity(Gravity.TOP);
         sourceItems.setPadding(0,host.dp(2),0,0);
         sourceScroll.setHorizontalScrollBarEnabled(false);
-        sourceScroll.setContentDescription("传输来源");
+        sourceScroll.setContentDescription(I18n.t("传输来源"));
         sourceScroll.addView(sourceItems);
         sourceBar.addView(sourceScroll,new LinearLayout.LayoutParams(0,-2,1));
         sourceScroll.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->{if(r-l!=or-ol)showSelectedSource();});
@@ -179,7 +179,7 @@ final class TaskAdapter extends BaseAdapter {
     void loadFailed() {
         retreatTo(page);
         summaryText = null;
-        count.setText("传输记录刷新失败");
+        count.setText(I18n.t("传输记录刷新失败"));
     }
     void requestRefresh() {
         if (host.resumed && !scrolling && !refreshScheduled) {
@@ -264,7 +264,7 @@ final class TaskAdapter extends BaseAdapter {
             present = latest.containsKey(selectedSource);
         }
         if (!selectedSource.isEmpty() && !present) sources.add(0, source(selectedSource, 0));
-        sources.add(0,new TaskSource("","全部",null,0));
+        sources.add(0,new TaskSource("",I18n.t("全部"),null,0));
         StringBuilder signature=new StringBuilder(selectedSource);
         for(TaskSource item:sources)signature.append('\0').append(item.key).append('\0').append(item.name).append('\0').append(item.avatar);
         String value=signature.toString();
@@ -273,6 +273,8 @@ final class TaskAdapter extends BaseAdapter {
         sourceItems.removeAllViews();
         for(TaskSource item:sources) {
             boolean chosen=item.key.equals(selectedSource);
+            String label = item.key.isEmpty() ? I18n.t("全部")
+                    : item.key.equals("guest") ? I18n.t("浏览器访客") : item.name;
             LinearLayout pick=host.column();
             pick.setGravity(Gravity.CENTER_HORIZONTAL);
             pick.setPadding(host.dp(2),0,host.dp(2),0);
@@ -280,7 +282,7 @@ final class TaskAdapter extends BaseAdapter {
             pick.setSelected(chosen);
             pick.setFocusable(true);
             pick.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
-            pick.setContentDescription(item.name+"，"+(chosen?"已选中":"未选中"));
+            pick.setContentDescription(label+"，"+I18n.t(chosen?"已选中":"未选中"));
             FrameLayout circle=new FrameLayout(host);
             GradientDrawable ring=host.shape(host.PALE,99);
             ring.setStroke(host.dp(2),chosen?host.BLUE:Color.TRANSPARENT);
@@ -298,7 +300,7 @@ final class TaskAdapter extends BaseAdapter {
                 circle.addView(avatar,new FrameLayout.LayoutParams(host.dp(40),host.dp(40),Gravity.CENTER));
             }
             pick.addView(circle,new LinearLayout.LayoutParams(host.dp(44),host.dp(44)));
-            TextView name=host.text(item.name,12,chosen?host.BLUE:host.MUTED);
+            TextView name=host.text(label,12,chosen?host.BLUE:host.MUTED);
             name.setSingleLine();
             name.setEllipsize(TextUtils.TruncateAt.END);
             name.setGravity(Gravity.CENTER);
@@ -312,9 +314,9 @@ final class TaskAdapter extends BaseAdapter {
         sourceItems.post(()->{if(host.taskAdapter==this&&dialog.isShowing())showSelectedSource();});
     }
     private TaskSource source(String key,long time) {
-        if(key.equals("guest"))return new TaskSource(key,"浏览器访客",null,time);
+        if(key.equals("guest"))return new TaskSource(key,I18n.t("浏览器访客"),null,time);
         ChatStore.Conversation contact=host.conversation(key.substring(5));
-        return new TaskSource(key,contact==null?"已移除的设备":contact.displayName(),
+        return new TaskSource(key,contact==null?I18n.t("已移除的设备"):contact.displayName(),
                 contact==null?null:Protocol.normalizeAvatar(contact.peer.avatar),time);
     }
     void refresh() {
@@ -352,17 +354,18 @@ final class TaskAdapter extends BaseAdapter {
         }
         String signature=content.toString();int queued=host.service==null?0:host.service.queuedTransfers();
         boolean paged = page > 0 || more;
-        String batch = host.service == null ? "" : host.service.transfers.resumed.summary();
-        String summary=(paged ? "第 " + (page + 1) + " 页 · " : "") + next.size()+" 个文件 · "+completed+" 个已完成"
-                +(total>0?(paged ? "\n" : " · ")+MainActivity.size((long)done)+" / "+MainActivity.size((long)total):"")
-                +(queued>0?"\n另有 "+queued+" 项文件操作排队中":"")
+        String batch = host.service == null ? "" : I18n.dynamic(host.service.transfers.resumed.summary());
+        String summary = (paged ? I18n.tf("第 {0} 页 · ", page + 1) : "")
+                + I18n.tf("{0} 个文件 · {1} 个已完成", next.size(), completed)
+                + (total > 0 ? (paged ? "\n" : " · ") + MainActivity.size((long) done) + " / " + MainActivity.size((long) total) : "")
+                + (queued > 0 ? "\n" + I18n.tf("另有 {0} 项文件操作排队中", queued) : "")
                 + (batch.isEmpty() ? "" : "\n" + batch);
         boolean rowsChanged=!signature.equals(contentSignature),summaryChanged=!summary.equals(summaryText);
         items=next;
         // 其他页勾选的任务也会收到进度，当前页没有变化时仍需更新操作栏。
         selected.reconcile();
-        String emptyText=!query.isEmpty()?"没有匹配的文件或设备":!selectedSource.isEmpty()||
-                filter!=0?"当前筛选下没有传输任务":"暂无传输任务\n收到或发送的文件会显示在这里";
+        String emptyText=!query.isEmpty()?I18n.t("没有匹配的文件或设备"):!selectedSource.isEmpty()||
+                filter!=0?I18n.t("当前筛选下没有传输任务"):I18n.t("暂无传输任务\n收到或发送的文件会显示在这里");
         if(empty!=null&&!emptyText.contentEquals(empty.getText()))empty.setText(emptyText);
         if(!rowsChanged&&!summaryChanged)return;
         contentSignature=signature;summaryText=summary;
@@ -426,8 +429,8 @@ final class TaskAdapter extends BaseAdapter {
         TaskThumbnails.Icon icon = box.findViewWithTag("task-icon");
         int percent=MainActivity.taskComplete(state)?100:state.equals("本机文件已删除")||p==null?0:p.percent;
         icon.bind(item, state, percent);
-        ((TextView)box.findViewWithTag("task-meta")).setText((item.message.outgoing?"发送给 ":"来自 ")
-                +(item.guestFile!=null?"浏览器访客":contact==null?"已移除的设备":contact.displayName())
+        ((TextView)box.findViewWithTag("task-meta")).setText(I18n.t(item.message.outgoing?"发送给 ":"来自 ")
+                +(item.guestFile!=null?I18n.t("浏览器访客"):contact==null?I18n.t("已移除的设备"):contact.displayName())
                 +" · "+MainActivity.size(item.file.size)+(time.isEmpty()?"":" · "+time));
         String label=host.taskLabel(item,state,p);
         TextView status=box.findViewWithTag("task-status");
@@ -457,7 +460,8 @@ final class TaskAdapter extends BaseAdapter {
             button.setTag(key);
             LinearLayout.LayoutParams spacing=(LinearLayout.LayoutParams)button.getLayoutParams();
             spacing.topMargin=index==0?0:host.dp(4);button.setLayoutParams(spacing);
-            if(!action.contentEquals(button.getText()))button.setText(action);
+            String displayAction = I18n.t(action);
+            if(!displayAction.contentEquals(button.getText()))button.setText(displayAction);
             boolean danger=action.equals("拒绝")||action.startsWith("取消");
             button.setTextColor(host.taskButtonInk(danger));
             button.setBackground(host.taskButtonBackground(danger));
@@ -489,7 +493,7 @@ final class TaskAdapter extends BaseAdapter {
         }).whenComplete((uri,error)->host.runOnUiThread(()->{
             if(openRequest!=request||host.service!=source||host.taskAdapter!=this||!host.resumed||!dialog.isShowing()||host.isDestroyed())return;
             if (selected.active() || !button.isShown() || !key.equals(button.getTag())
-                    || !"打开".contentEquals(button.getText())) return;
+                    || !I18n.t("打开").contentEquals(button.getText())) return;
             if(error!=null){
                 Throwable cause=error.getCause()==null?error:error.getCause();
                 host.loadTaskRows();

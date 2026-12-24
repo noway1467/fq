@@ -28,7 +28,7 @@ public final class RemoteActivity extends Activity {
     private void unavailable() {
         if (recovery != null && recovery.request()) return;
         if (!isFinishing()) {
-            Toast.makeText(this, "设备未连接或尚未开启远控", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, I18n.t("设备未连接或尚未开启远控"), Toast.LENGTH_SHORT).show();
             finish();
         }
     }
@@ -57,7 +57,7 @@ public final class RemoteActivity extends Activity {
     }
     @SuppressLint("SetJavaScriptEnabled")
     @Override protected void onCreate(Bundle state) {
-        super.onCreate(state);Uri initial=getIntent().getData();target=initial;if(!validTarget(target)){Toast.makeText(this,"远控地址无效，请从联系人菜单打开",Toast.LENGTH_LONG).show();finish();return;}target=target.buildUpon().clearQuery().build();
+        super.onCreate(state);I18n.load(this);Uri initial=getIntent().getData();target=initial;if(!validTarget(target)){Toast.makeText(this,I18n.t("远控地址无效，请从联系人菜单打开"),Toast.LENGTH_LONG).show();finish();return;}target=target.buildUpon().clearQuery().build();
         share="share".equals(target.getFragment())||"share".equals(getIntent().getStringExtra("tool_mode"));
         if(share){landscape=false;}
         else{landscape=state==null?getSharedPreferences("settings",MODE_PRIVATE).getBoolean(getIntent().getBooleanExtra("phone",false)?"phone_remote_landscape":"remote_landscape",!getIntent().getBooleanExtra("phone",false)):state.getBoolean("landscape",true);}
@@ -94,7 +94,7 @@ public final class RemoteActivity extends Activity {
                 if(request.isForMainFrame()&&samePage(Uri.parse(view.getUrl()==null?"":view.getUrl()))&&uri.toString().equals(target.buildUpon().path("/native/paired").fragment(null).build().toString())){
                     // 配对成功后立即刷盘，覆盖安装可能直接结束进程，不一定再触发 onPause。
                     CookieManager.getInstance().flush();
-                    if(!share&&!getSharedPreferences("settings",MODE_PRIVATE).edit().putString("last_remote_target",target.buildUpon().clearQuery().build().toString()).putString("last_remote_peer",getIntent().getStringExtra("peer_id")).putBoolean("last_remote_phone",getIntent().getBooleanExtra("phone",false)).commit())Toast.makeText(RemoteActivity.this,"上次远控地址未保存",Toast.LENGTH_SHORT).show();
+                    if(!share&&!getSharedPreferences("settings",MODE_PRIVATE).edit().putString("last_remote_target",target.buildUpon().clearQuery().build().toString()).putString("last_remote_peer",getIntent().getStringExtra("peer_id")).putBoolean("last_remote_phone",getIntent().getBooleanExtra("phone",false)).commit())Toast.makeText(RemoteActivity.this,I18n.t("上次远控地址未保存"),Toast.LENGTH_SHORT).show();
                     return true;
                 }
                 if(request.isForMainFrame()&&uri.toString().equals(target.buildUpon().path("/native/unavailable").fragment(null).build().toString())){unavailable();return true;}
@@ -130,7 +130,7 @@ public final class RemoteActivity extends Activity {
         main.postDelayed(loadTimeout,6000);web.loadUrl(initial.toString());
     }
     private void rotate(){if(share)return;landscape=!landscape;getSharedPreferences("settings",MODE_PRIVATE).edit().putBoolean(getIntent().getBooleanExtra("phone",false)?"phone_remote_landscape":"remote_landscape",landscape).apply();setRequestedOrientation(landscape?ActivityInfo.SCREEN_ORIENTATION_USER_LANDSCAPE:ActivityInfo.SCREEN_ORIENTATION_USER_PORTRAIT);updateRotation();}
-    private void updateRotation(){if(!share)web.evaluateJavascript("document.getElementById('rotate').textContent='"+(landscape?"竖屏":"横屏")+"';",null);}
+    private void updateRotation(){if(!share)web.evaluateJavascript("document.getElementById('rotate').textContent='"+I18n.t(landscape?"竖屏":"横屏")+"';",null);}
     @SuppressWarnings("deprecation") private void hideSystemBars(){
         SystemBars.appearance(getWindow(),dark);
         if(share)return;

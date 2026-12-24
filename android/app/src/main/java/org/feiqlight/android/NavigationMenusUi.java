@@ -77,8 +77,8 @@ final class NavigationMenusUi {
         options.setPadding(a.dp(20), a.dp(12), a.dp(20), a.dp(24));
         TextView portrait = a.text("", 24, a.INK);
         a.bindAvatar(portrait, "device:" + prefs.getString("device_id", ""),
-                "个人头像", false, prefs.getString("avatar", "default"));
-        portrait.setContentDescription("个人头像，打开设置");
+                I18n.t("个人头像"), false, prefs.getString("avatar", "default"));
+        portrait.setContentDescription(I18n.t("个人头像，打开设置"));
         portrait.setFocusable(true);
         LinearLayout.LayoutParams portraitParams = new LinearLayout.LayoutParams(a.dp(112), a.dp(112));
         portraitParams.gravity = Gravity.CENTER_HORIZONTAL;
@@ -163,7 +163,7 @@ final class NavigationMenusUi {
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setMinimumHeight(a.dp(52));
         row.setPadding(a.dp(12), 0, a.dp(6), 0);
-        TextView title = a.text("主题模式", 15, a.INK);
+        TextView title = a.text(I18n.t("主题模式"), 15, a.INK);
         title.setCompoundDrawablePadding(a.dp(14));
         title.setMaxLines(1);
         title.setEllipsize(TextUtils.TruncateAt.END);
@@ -173,7 +173,7 @@ final class NavigationMenusUi {
         row.addView(group, new LinearLayout.LayoutParams(-2, a.dp(48)));
         for (ThemeMode mode : ThemeMode.values()) {
             IconButton button = new IconButton(a, mode.icon, mode.label, a.MUTED);
-            button.setTooltipText(mode.label);
+            button.setTooltipText(I18n.t(mode.label));
             button.setTag(mode);
             button.setOnClickListener(v -> {
                 if (!v.isSelected()) selectTheme(prefs, mode);
@@ -199,11 +199,11 @@ final class NavigationMenusUi {
                 if (child == row) continue;
                 if (child instanceof Button) {
                     Button item = (Button) child;
-                    String label = item.getText().toString();
-                    boolean danger = label.equals("断开");
+                    String key = item.getTag() instanceof String ? (String) item.getTag() : item.getText().toString();
+                    boolean danger = key.equals("断开");
                     item.setTextColor(danger ? 0xffd24e54 : a.INK);
                     item.setCompoundDrawablesWithIntrinsicBounds(
-                            new MenuIcon(a, label, danger ? 0xffd24e54 : a.MUTED), null, null, null);
+                            new MenuIcon(a, key, danger ? 0xffd24e54 : a.MUTED), null, null, null);
                     RippleDrawable background = (RippleDrawable) item.getBackground();
                     background.setColor(ColorStateList.valueOf(a.accentSoftColor()));
                     ((GradientDrawable) background.getDrawable(0)).setColor(a.SURFACE);
@@ -252,14 +252,16 @@ final class NavigationMenusUi {
         brand.setPadding(0, a.dp(4), 0, a.dp(10));
         ImageView logo = new ImageView(a);
         logo.setImageDrawable(a.getApplicationInfo().loadIcon(a.getPackageManager()));
-        logo.setContentDescription("飞Q图标");
+        logo.setContentDescription(I18n.t("飞Q图标"));
         brand.addView(logo, new LinearLayout.LayoutParams(a.dp(48), a.dp(48)));
         LinearLayout identity = a.column();
         identity.setPadding(a.dp(14), 0, 0, 0);
-        TextView name = a.text("飞Q", 20, a.INK);
+        TextView name = a.text(I18n.t("飞Q"), 20, a.INK);
         name.setTypeface(null, Typeface.BOLD);
         identity.addView(name);
-        identity.addView(a.text("Android  " + BuildConfig.VERSION_NAME + " · 局域网聊天与文件传输", 12, a.MUTED));
+        identity.addView(a.text(
+                "Android  " + BuildConfig.VERSION_NAME + " · " + I18n.t("局域网聊天与文件传输"),
+                12, a.MUTED));
         brand.addView(identity, a.weight());
         content.addView(brand);
 
@@ -277,7 +279,7 @@ final class NavigationMenusUi {
         repository.addView(source, new LinearLayout.LayoutParams(a.dp(38), a.dp(40)));
         LinearLayout labels = a.column();
         labels.setPadding(a.dp(8), 0, 0, 0);
-        labels.addView(a.text("GitHub 仓库", 14, a.BLUE));
+        labels.addView(a.text(I18n.t("GitHub 仓库"), 14, a.BLUE));
         labels.addView(a.text("github.com/noway1467/fq", 12, a.MUTED));
         repository.addView(labels, a.weight());
         repository.setOnClickListener(v -> {
@@ -291,21 +293,21 @@ final class NavigationMenusUi {
         content.addView(repository, new LinearLayout.LayoutParams(-1, -2));
 
         TextView note = a.text(
-                "默认 TLS 加密 · 首次核对配对码\n内置头像：Twemoji · CC BY 4.0（© Twitter, Inc. 及贡献者）",
+                I18n.t("默认 TLS 加密 · 首次核对配对码\n内置头像：Twemoji · CC BY 4.0（© Twitter, Inc. 及贡献者）"),
                 12, a.MUTED);
         note.setPadding(a.dp(2), a.dp(12), a.dp(2), 0);
         note.setLineSpacing(a.dp(3), 1);
         content.addView(note);
         content.addView(automatic, a.settingsUi.settingSpacing(16, 0));
-        Button update = a.viewsUi.styleCardAction(a.button("检查更新", false), null);
-        update.setContentDescription("关于：检查更新");
+        Button update = a.viewsUi.styleCardAction(a.button(I18n.t("检查更新"), false), null);
+        update.setContentDescription(I18n.t("关于：检查更新"));
         update.setOnClickListener(v -> checkUpdates());
         content.addView(update, a.settingsUi.settingSpacing(16, 0));
-        TextView updateStatus = a.text(a.updateUi.statusSummary(), 12, a.MUTED);
-        updateStatus.setContentDescription("最近更新检查状态");
+        TextView updateStatus = a.text(I18n.dynamic(a.updateUi.statusSummary()), 12, a.MUTED);
+        updateStatus.setContentDescription(I18n.t("最近更新检查状态"));
         content.addView(updateStatus, a.settingsUi.settingSpacing(8, 0));
         a.updateUi.observeStatus(() -> {
-            if (updateStatus.isAttachedToWindow()) updateStatus.setText(a.updateUi.statusSummary());
+            if (updateStatus.isAttachedToWindow()) updateStatus.setText(I18n.dynamic(a.updateUi.statusSummary()));
         });
         return content;
     }
@@ -317,12 +319,13 @@ final class NavigationMenusUi {
         Dialog dialog = a.sheet("已移除的联系人", box, null, null);
         List<ChatStore.Conversation> hidden = source.hiddenConversations();
         if (hidden.isEmpty()) {
-            box.addView(a.text("没有已移除的联系人", 14, a.MUTED));
+            box.addView(a.text(I18n.t("没有已移除的联系人"), 14, a.MUTED));
         }
         for (ChatStore.Conversation c : hidden) {
             LinearLayout item = a.conversationChoice(c, c.peer.online);
-            item.setContentDescription("恢复联系人 " + c.displayName() + "，" + c.peer.endpoint.getAddress().getHostAddress());
-            item.addView(a.text("恢复", 14, a.BLUE), new LinearLayout.LayoutParams(-2, -2));
+            item.setContentDescription(I18n.tf("恢复联系人 {0}，{1}", c.displayName(),
+                    c.peer.endpoint.getAddress().getHostAddress()));
+            item.addView(a.text(I18n.t("恢复"), 14, a.BLUE), new LinearLayout.LayoutParams(-2, -2));
             item.setOnClickListener(v -> {
                 dialog.dismiss();
                 if (a.service == source) source.removeConversation(c.peer.id(), false, false, success -> { });
@@ -338,7 +341,7 @@ final class NavigationMenusUi {
         LinearLayout content = a.column();
         TextView avatar = a.text("", 18, a.INK);
         a.bindAvatar(avatar, c.peer.id(), c.displayName(), c.peer.online, c.peer.avatar);
-        avatar.setContentDescription("联系人资料头像，点击查看大图");
+        avatar.setContentDescription(I18n.t("联系人资料头像，点击查看大图"));
         LinearLayout.LayoutParams portrait = new LinearLayout.LayoutParams(a.dp(76), a.dp(76));
         portrait.gravity = Gravity.CENTER_HORIZONTAL;
         portrait.bottomMargin = a.dp(6);
@@ -347,8 +350,8 @@ final class NavigationMenusUi {
 
         EditText nickname = a.fileActionsUi.formField(
                 content, "昵称", c.note == null || c.note.isEmpty() ? c.peer.name : c.note);
-        nickname.setContentDescription("联系人资料昵称");
-        nickname.setHint("留空恢复对方昵称");
+        nickname.setContentDescription(I18n.t("联系人资料昵称"));
+        nickname.setHint(I18n.t("留空恢复对方昵称"));
         nickname.setHintTextColor(a.MUTED);
         nickname.setFilters(new InputFilter[]{new InputFilter.LengthFilter(64)});
 
@@ -364,13 +367,14 @@ final class NavigationMenusUi {
                 infoCard, "IP 地址",
                 c.peer.endpoint.getAddress().getHostAddress() + ":" + c.peer.endpoint.getPort(),
                 "联系人资料地址");
-        profileField(infoCard, "传输安全", c.peer.fingerprint == null ? "旧版不支持" : "TLS 加密", "联系人安全状态");
+        profileField(infoCard, "传输安全",
+                I18n.t(c.peer.fingerprint == null ? "旧版不支持" : "TLS 加密"), "联系人安全状态");
         LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(-1, -2);
         cardParams.topMargin = a.dp(12);
         content.addView(infoCard, cardParams);
 
         if (c.peer.fingerprint != null) {
-            Button forget = a.button("撤销设备信任", false);
+            Button forget = a.button(I18n.t("撤销设备信任"), false);
             LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(-1, -2);
             fp.topMargin = a.dp(10);
             content.addView(forget, fp);
@@ -406,11 +410,11 @@ final class NavigationMenusUi {
             dpLine.topMargin = a.dp(8);
             content.addView(divider, dpLine);
         }
-        TextView label = a.text(name, 11, a.MUTED);
+        TextView label = a.text(I18n.t(name), 11, a.MUTED);
         label.setPadding(0, a.dp(8), 0, a.dp(2));
         content.addView(label);
         TextView field = a.text(value, 14, a.INK);
-        field.setContentDescription(description);
+        field.setContentDescription(I18n.t(description));
         a.selectable(field);
         content.addView(field);
     }
@@ -450,7 +454,7 @@ final class NavigationMenusUi {
         LinearLayout topBar = a.row();
         topBar.setGravity(Gravity.END);
         topBar.setPadding(a.dp(12), a.dp(10), a.dp(12), a.dp(6));
-        Button close = a.button("关闭头像", false);
+        Button close = a.button(I18n.t("关闭头像"), false);
         close.setTextSize(14);
         close.setMinimumWidth(0);
         close.setMinWidth(0);
@@ -463,7 +467,7 @@ final class NavigationMenusUi {
         content.addView(topBar, new LinearLayout.LayoutParams(-1, -2));
 
         MediaPreview.ZoomImage image = new MediaPreview.ZoomImage(a);
-        image.setContentDescription("头像大图");
+        image.setContentDescription(I18n.t("头像大图"));
         image.setBackgroundColor(a.SURFACE);
         image.setImageBitmap(bitmap);
         content.addView(image, new LinearLayout.LayoutParams(-1, 0, 1));
@@ -500,7 +504,7 @@ final class NavigationMenusUi {
         a.fileActionsUi.fileAction(options, menu, "关联旧会话", () -> a.historyStorageUi.associate(c));
 
         Switch sync = a.settingsUi.settingSwitch("剪贴板同步", a.service != null && a.service.clipboardSync.enabled(c.peer));
-        sync.setContentDescription("剪贴板同步");
+        sync.setContentDescription(I18n.t("剪贴板同步"));
         sync.setMinHeight(a.dp(52));
         sync.setPadding(a.dp(12), a.dp(10), a.dp(12), a.dp(10));
         sync.setCompoundDrawablesWithIntrinsicBounds(new MenuIcon(a, "剪贴板同步", a.MUTED), null, null, null);
@@ -616,7 +620,7 @@ final class NavigationMenusUi {
         String hintText = clearOnly
                 ? "仅清空本机聊天记录，已接收文件保留。"
                 : "仅从列表移除，已接收文件保留，新消息会自动恢复。";
-        TextView hint = a.text(hintText, 13, a.MUTED);
+        TextView hint = a.text(I18n.t(hintText), 13, a.MUTED);
         hint.setPadding(a.dp(2), 0, a.dp(2), a.dp(10));
         box.addView(hint);
         LinearLayout toggleCard = a.column();
@@ -660,10 +664,10 @@ final class NavigationMenusUi {
         input.setHint("192.168.1.100:2425");
         input.setHintTextColor(a.MUTED);
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        Button scan = a.button("扫一扫 / 从图片识别", false);
+        Button scan = a.button(I18n.t("扫一扫 / 从图片识别"), false);
         content.addView(scan, a.settingsUi.settingSpacing(12, 0));
         scan.setOnClickListener(v -> a.startActivityForResult(new Intent(a, QrScanActivity.class), 49));
-        Button own = a.button("我的连接二维码", false);
+        Button own = a.button(I18n.t("我的连接二维码"), false);
         content.addView(own, a.settingsUi.settingSpacing(10, 0));
         own.setOnClickListener(v -> {
             ChatService source = a.service;
@@ -678,10 +682,10 @@ final class NavigationMenusUi {
                 ImageView picture = new ImageView(a);
                 picture.setImageBitmap(bitmap);
                 picture.setBackgroundColor(Color.WHITE);
-                picture.setContentDescription("本机连接二维码");
+                picture.setContentDescription(I18n.t("本机连接二维码"));
                 picture.setAdjustViewBounds(true);
                 box.addView(picture, new LinearLayout.LayoutParams(-1, a.dp(300)));
-                box.addView(a.text("让另一台设备扫码；本机确认允许后完成配对。", 13, a.INK));
+                box.addView(a.text(I18n.t("让另一台设备扫码；本机确认允许后完成配对。"), 13, a.INK));
                 Dialog dialog = a.sheet("我的连接二维码", box, "复制连接码串", d -> a.fileActionsUi.copyText("连接码", code));
                 connectionCodeDialog = dialog;
                 Runnable stopWatching = PairingCode.watchScannedPairing(node, () -> a.mainHandler().post(() -> {
@@ -707,7 +711,7 @@ final class NavigationMenusUi {
                 a.service.probe(value);
                 dialog.dismiss();
             } catch (Exception e) {
-                input.setError(e.getMessage());
+                input.setError(I18n.dynamic(e.getMessage()));
             }
         });
     }

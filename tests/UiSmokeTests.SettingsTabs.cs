@@ -107,6 +107,54 @@ namespace FeiqLight.Tests
                 Button(dialog, "取消").PerformClick();
                 Check(dialog.Value == null && !original.DarkMode, "取消修改了设置");
             }
+            CheckLanguageSwitch(folder);
+        }
+
+        private static void CheckLanguageSwitch(string folder)
+        {
+            Check(AppSettings.NormalizeLanguage(null) == "zh" && AppSettings.NormalizeLanguage("fr") == "zh"
+                && AppSettings.NormalizeLanguage("EN") == "en", "语言标准化错误");
+            string root = Path.Combine(folder, "language-switch");
+            var store = new LocalStore(root);
+            var settings = store.LoadSettings();
+            Check(settings.Language == "zh", "默认语言应为 zh");
+            try
+            {
+                using (var dialog = new SettingsDialog(settings, root, 2425))
+                {
+                    dialog.Show();
+                    Application.DoEvents();
+                    Find<Button>(dialog, "English").PerformClick();
+                    Button(dialog, "保存").PerformClick();
+                    Check(dialog.Value != null && dialog.Value.Language == "en", "保存英文语言失败");
+                    store.SaveSettings(dialog.Value);
+                }
+                AppSettings reloaded = store.LoadSettings();
+                Check(reloaded.Language == "en", "重载后语言未持久化");
+                I18n.Configure(reloaded.Language);
+                using (var enDialog = new SettingsDialog(reloaded, root, 2425))
+                {
+                    enDialog.Show();
+                    Application.DoEvents();
+                    Check(enDialog.Text == "Settings", "英文设置标题未切换：" + enDialog.Text);
+                    foreach (string tab in new[] { "General", "Theme", "Files", "Logs", "About" })
+                    {
+                        Button tabBtn = Find<Button>(enDialog, "Settings tab: " + tab);
+                        Check(tabBtn.Visible && tabBtn.Width > 0, "英文设置标签不可见：" + tab);
+                        tabBtn.PerformClick();
+                        Application.DoEvents();
+                    }
+                    Find<Button>(enDialog, "Settings tab: General").PerformClick();
+                    Application.DoEvents();
+                    Find<Button>(enDialog, "简体中文").PerformClick();
+                    Button(enDialog, "Save").PerformClick();
+                    Check(enDialog.Value != null && enDialog.Value.Language == "zh", "切回简体中文失败");
+                }
+            }
+            finally
+            {
+                I18n.Configure("zh");
+            }
         }
     }
 }

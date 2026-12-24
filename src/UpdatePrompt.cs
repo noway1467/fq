@@ -30,10 +30,10 @@ namespace FeiqLight
         {
             string notes = result == null ? "" : UpdateChecker.NormalizeNotes(result.Notes);
             return new UpdateDialog(
-                "发现新版 " + result.Version,
-                "当前版本 " + CurrentVersion,
+                I18n.Tf("发现新版 {0}", result.Version),
+                I18n.Tf("当前版本 {0}", CurrentVersion),
                 notes,
-                "打开下载页",
+                I18n.T("打开下载页"),
                 true);
         }
 
@@ -42,10 +42,10 @@ namespace FeiqLight
             bool sameVersion = result != null && result.Version == CurrentVersion;
             string notes = sameVersion ? UpdateChecker.NormalizeNotes(result.Notes) : "";
             return new UpdateDialog(
-                "检查更新",
-                "当前已是最新版本 " + CurrentVersion,
+                I18n.T("检查更新"),
+                I18n.Tf("当前已是最新版本 {0}", CurrentVersion),
                 notes,
-                "确定",
+                I18n.T("确定"),
                 false);
         }
 
@@ -63,7 +63,7 @@ namespace FeiqLight
             if (!trigger.Enabled) return;
             string caption = trigger.Text;
             trigger.Enabled = false;
-            trigger.Text = "正在检查…";
+            trigger.Text = I18n.T("正在检查…");
             UpdateChecks checks = Session(owner);
             try
             {

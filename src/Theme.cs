@@ -275,7 +275,7 @@ namespace FeiqLight
             return (int)((menuItem!=null&&menuItem.HasDropDownItems?40:16)*scale);
         }
         // 只有会丢弃数据或结束程序的操作标红；收起会话不是破坏性操作。
-        public static bool DestructiveMenu(string text) { return text=="退出" || text=="断开" || text.StartsWith("删除") || text.StartsWith("清空") || text.StartsWith("拒绝"); }
+        public static bool DestructiveMenu(string text) { return text=="退出" || text=="断开" || text.StartsWith("删除") || text.StartsWith("清空") || text.StartsWith("拒绝") || I18n.DestructiveMenu(text); }
         public static string MenuGlyph(string text)
         {
             if(text.Contains("剪贴板"))return "paste";
@@ -320,20 +320,22 @@ namespace FeiqLight
             if(text.StartsWith("取消") || text.Contains("关闭") || DestructiveMenu(text)) return "close";
             if(text.Contains("记录")) return "history";
             // 数值和未知菜单项不使用省略号冒充语义图标。
-            return "";
+            return I18n.MenuGlyph(text);
         }
         public static void AttachEditMenu(TextBoxBase input, Action pasteOverride = null)
         {
             ContextMenuStrip menu = Menu();
-            ToolStripMenuItem undo = new ToolStripMenuItem("撤销", null, delegate { input.Undo(); }) { ShortcutKeyDisplayString = "Ctrl+Z" };
-            ToolStripMenuItem cut = new ToolStripMenuItem("剪切", null, delegate { ClipboardAction(input.Cut); }) { ShortcutKeyDisplayString = "Ctrl+X" };
-            ToolStripMenuItem copy = new ToolStripMenuItem("复制", null, delegate { ClipboardAction(input.Copy); }) { ShortcutKeyDisplayString = "Ctrl+C" };
-            ToolStripMenuItem paste = new ToolStripMenuItem("粘贴", null, delegate { if (pasteOverride != null) pasteOverride(); else PasteText(input); }) { ShortcutKeyDisplayString = "Ctrl+V" };
-            ToolStripMenuItem delete = new ToolStripMenuItem("删除", null, delegate { input.SelectedText = ""; });
-            ToolStripMenuItem all = new ToolStripMenuItem("全选", null, delegate { input.SelectAll(); }) { ShortcutKeyDisplayString = "Ctrl+A" };
+            ToolStripMenuItem undo = new ToolStripMenuItem(I18n.T("撤销"), null, delegate { input.Undo(); }) { ShortcutKeyDisplayString = "Ctrl+Z" };
+            ToolStripMenuItem cut = new ToolStripMenuItem(I18n.T("剪切"), null, delegate { ClipboardAction(input.Cut); }) { ShortcutKeyDisplayString = "Ctrl+X" };
+            ToolStripMenuItem copy = new ToolStripMenuItem(I18n.T("复制"), null, delegate { ClipboardAction(input.Copy); }) { ShortcutKeyDisplayString = "Ctrl+C" };
+            ToolStripMenuItem paste = new ToolStripMenuItem(I18n.T("粘贴"), null, delegate { if (pasteOverride != null) pasteOverride(); else PasteText(input); }) { ShortcutKeyDisplayString = "Ctrl+V" };
+            ToolStripMenuItem delete = new ToolStripMenuItem(I18n.T("删除"), null, delegate { input.SelectedText = ""; });
+            ToolStripMenuItem all = new ToolStripMenuItem(I18n.T("全选"), null, delegate { input.SelectAll(); }) { ShortcutKeyDisplayString = "Ctrl+A" };
             menu.Items.Add(undo); menu.Items.Add(new ToolStripSeparator()); menu.Items.AddRange(new ToolStripItem[] { cut, copy, paste, delete }); menu.Items.Add(new ToolStripSeparator()); menu.Items.Add(all);
             menu.Opening += delegate
             {
+                undo.Text = I18n.T("撤销"); cut.Text = I18n.T("剪切"); copy.Text = I18n.T("复制");
+                paste.Text = I18n.T("粘贴"); delete.Text = I18n.T("删除"); all.Text = I18n.T("全选");
                 undo.Enabled = !input.ReadOnly && input.CanUndo; cut.Enabled = delete.Enabled = !input.ReadOnly && input.SelectionLength > 0;
                 copy.Enabled = input.SelectionLength > 0; all.Enabled = input.TextLength > 0; paste.Enabled = false;
                 ClipboardAction(delegate { paste.Enabled = !input.ReadOnly && (Clipboard.ContainsText() || (pasteOverride != null && Clipboard.ContainsImage())); });

@@ -64,7 +64,7 @@ namespace FeiqLight
         [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr window, int id);
         internal ToolsWindow(int port, bool loopback, string root = null,SecureIdentity security=null)
         {
-            Text = "共享与远控"; ClientSize = new Size(820, 720); MinimumSize = new Size(640, 560); UseSecondaryChrome();
+            Text = I18n.T("共享与远控"); ClientSize = new Size(820, 720); MinimumSize = new Size(640, 560); UseSecondaryChrome();
             service = new ToolsService(ToolsHttp.PortFor(port), loopback, root, security);
             service.Capture = desktop.Capture;
             service.CaptureDelta = desktop.CaptureDelta;
@@ -87,10 +87,10 @@ namespace FeiqLight
             TableLayoutPanel shareMeta = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Theme.Ice, ColumnCount = 1, RowCount = 2, Margin = new Padding(0, 0, 12, 0) };
             shareMeta.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); shareMeta.RowStyles.Add(new RowStyle(SizeType.Percent, 56)); shareMeta.RowStyles.Add(new RowStyle(SizeType.Percent, 44));
             FlowLayoutPanel shareHeader = new FlowLayoutPanel { Dock = DockStyle.Fill, BackColor = Theme.Ice, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Padding.Empty, Padding = Padding.Empty };
-            Label shareTitle = Theme.Label("共享文件夹", Theme.Strong, Theme.Ink); shareTitle.AutoSize = true; shareTitle.Margin = new Padding(0, 4, 10, 0); shareHeader.Controls.Add(shareTitle);
+            Label shareTitle = Theme.Label(I18n.T("共享文件夹"), Theme.Strong, Theme.Ink); shareTitle.AutoSize = true; shareTitle.Margin = new Padding(0, 4, 10, 0); shareHeader.Controls.Add(shareTitle);
             sharePill = new StatusPill { Margin = Padding.Empty };
             shareMeta.Controls.Add(shareHeader, 0, 0);
-            tips.SetToolTip(shareTitle, "只读共享 · 最多 20 个文件夹 · 双击目录项打开本地位置");
+            tips.SetToolTip(shareTitle, I18n.T("只读共享 · 最多 20 个文件夹 · 双击目录项打开本地位置"));
             shareMeta.Controls.Add(sharePill, 0, 1);
             summaryRow.Controls.Add(shareMeta, 0, 0);
 
@@ -100,10 +100,10 @@ namespace FeiqLight
             TableLayoutPanel codeText = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Theme.Surface, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty };
             codeText.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); codeText.RowStyles.Add(new RowStyle(SizeType.AutoSize)); codeText.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             // 标题按实际字体测量高度；16px 固定行在系统缩放下会裁掉中文底部。
-            codeCaption = Theme.Label("6 位连接码", Theme.Small, Theme.Muted); codeCaption.AutoSize = true; codeCaption.Dock = DockStyle.Fill; codeCaption.Padding = new Padding(0, 1, 0, 1); codeCaption.Margin = Padding.Empty; codeText.Controls.Add(codeCaption, 0, 0);
-            shareCode = Theme.Label("—", codeFont, Theme.Ink); shareCode.Dock = DockStyle.Fill; shareCode.TextAlign = ContentAlignment.MiddleLeft; shareCode.Margin = Padding.Empty; shareCode.AccessibleName = "共享连接码"; codeText.Controls.Add(shareCode, 0, 1);
+            codeCaption = Theme.Label(I18n.T("6 位连接码"), Theme.Small, Theme.Muted); codeCaption.AutoSize = true; codeCaption.Dock = DockStyle.Fill; codeCaption.Padding = new Padding(0, 1, 0, 1); codeCaption.Margin = Padding.Empty; codeText.Controls.Add(codeCaption, 0, 0);
+            shareCode = Theme.Label("—", codeFont, Theme.Ink); shareCode.Dock = DockStyle.Fill; shareCode.TextAlign = ContentAlignment.MiddleLeft; shareCode.Margin = Padding.Empty; shareCode.AccessibleName = I18n.T("共享连接码"); codeText.Controls.Add(shareCode, 0, 1);
             codeRow.Controls.Add(codeText, 0, 0);
-            copyCode = Theme.Button("复制连接码", delegate { try { Clipboard.SetText(service.ShareCode); } catch (ExternalException) { using (NoticeDialog notice = new NoticeDialog("复制失败", "剪贴板正被其他程序占用，请稍后重试。")) notice.ShowDialog(this); } }, false);
+            copyCode = Theme.Button(I18n.T("复制连接码"), delegate { try { Clipboard.SetText(service.ShareCode); } catch (ExternalException) { using (NoticeDialog notice = new NoticeDialog("复制失败", "剪贴板正被其他程序占用，请稍后重试。")) notice.ShowDialog(this); } }, false);
             copyCode.Dock = DockStyle.Fill; copyCode.Margin = new Padding(6, 5, 0, 5); StyleCardButton(copyCode, true);
             codeRow.Controls.Add(copyCode, 1, 0); codeBox.Controls.Add(codeRow);
             summaryRow.Controls.Add(codeBox, 1, 0); summary.Controls.Add(summaryRow); body.Controls.Add(summary, 0, 0);
@@ -112,11 +112,11 @@ namespace FeiqLight
             TableLayoutPanel toolbar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 0, 0, 8), BackColor = Theme.Surface };
             toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 104)); toolbar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             FlowLayoutPanel shareActions = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(0, 2, 0, 2), WrapContents = false, BackColor = Theme.Surface };
-            Button addFolder = AddButton(shareActions, "添加文件夹", Choose, true, 112);
-            startShare = AddButton(shareActions, "开启共享", delegate { ChangeSettings(service.StartSavedSharing); }, false, 108);
-            stopShare = AddButton(shareActions, "停止共享", delegate { ChangeSettings(service.StopSharing); }, false, 96);
+            Button addFolder = AddButton(shareActions, I18n.T("添加文件夹"), Choose, true, 112);
+            startShare = AddButton(shareActions, I18n.T("开启共享"), delegate { ChangeSettings(service.StartSavedSharing); }, false, 116);
+            stopShare = AddButton(shareActions, I18n.T("停止共享"), delegate { ChangeSettings(service.StopSharing); }, false, 116);
             toolbar.Controls.Add(shareActions, 0, 0);
-            removeFolder = Theme.Button("移除所选", delegate { string path = folders.SelectedItem as string; if (path != null) ChangeSettings(() => service.RemoveFolder(path)); }, false);
+            removeFolder = Theme.Button(I18n.T("移除所选"), delegate { string path = folders.SelectedItem as string; if (path != null) ChangeSettings(() => service.RemoveFolder(path)); }, false);
             removeFolder.Dock = DockStyle.Fill; removeFolder.Margin = new Padding(4, 2, 0, 2); StyleCardButton(removeFolder, false);
             toolbar.Controls.Add(removeFolder, 1, 0);
             body.Controls.Add(toolbar, 0, 1);
@@ -143,16 +143,16 @@ namespace FeiqLight
                 int textLeft = compact ? (int)(chip.Right + 16F * scale) : 16;
                 Rectangle titleRect = new Rectangle(textLeft, compact ? (int)(cy - 23F * scale) : (int)(chip.Bottom + 10F * scale), Math.Max(1, emptyPanel.Width - textLeft - 16), (int)(22 * scale));
                 TextFormatFlags alignment = compact ? TextFormatFlags.Left : TextFormatFlags.HorizontalCenter;
-                TextRenderer.DrawText(g, "暂无共享文件夹", Theme.Section, titleRect, Theme.Ink, alignment | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+                TextRenderer.DrawText(g, I18n.T("暂无共享文件夹"), Theme.Section, titleRect, Theme.Ink, alignment | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
                 Rectangle subRect = new Rectangle(textLeft, titleRect.Bottom + (int)(2 * scale), titleRect.Width, (int)(20 * scale));
-                TextRenderer.DrawText(g, compact ? "点击「添加文件夹」开始只读共享" : "点击「添加文件夹」选择需要局域网只读共享的本地目录", Theme.Small, subRect, Theme.Muted, alignment | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+                TextRenderer.DrawText(g, I18n.T(compact ? "点击「添加文件夹」开始只读共享" : "点击「添加文件夹」选择需要局域网只读共享的本地目录"), Theme.Small, subRect, Theme.Muted, alignment | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
             };
             listFrame.Controls.Add(emptyPanel); body.Controls.Add(listFrame, 0, 2);
 
-            tips.SetToolTip(addFolder, "支持多选；已连接设备会自动刷新目录。");
-            tips.SetToolTip(removeFolder, "取消所选目录的共享，保留文件和其他目录的连接。");
-            tips.SetToolTip(startShare, "连接码有效 10 分钟；更新连接码不影响已连接设备。");
-            tips.SetToolTip(shareCode, "共享连接码 · 有效 10 分钟");
+            tips.SetToolTip(addFolder, I18n.T("支持多选；已连接设备会自动刷新目录。"));
+            tips.SetToolTip(removeFolder, I18n.T("取消所选目录的共享，保留文件和其他目录的连接。"));
+            tips.SetToolTip(startShare, I18n.T("连接码有效 10 分钟；更新连接码不影响已连接设备。"));
+            tips.SetToolTip(shareCode, I18n.T("共享连接码 · 有效 10 分钟"));
 
             // 区块二：远程控制卡片（所有卡片内按钮均使用 Surface 底 + Line 描边，绝不与卡片底色融在一起）
             RoundedPanel remoteCard = new RoundedPanel { Dock = DockStyle.Fill, Fill = Theme.Ice, Border = Theme.Line, Radius = 12, Padding = new Padding(16, 12, 16, 12), Margin = new Padding(0, 0, 0, 10) };
@@ -161,28 +161,28 @@ namespace FeiqLight
             TableLayoutPanel remoteHeader = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Theme.Ice, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
             remoteHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); remoteHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); remoteHeader.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             FlowLayoutPanel remoteTitleRow = new FlowLayoutPanel { Dock = DockStyle.Fill, BackColor = Theme.Ice, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Padding.Empty };
-            Label remoteTitle = Theme.Label("远程控制", Theme.Strong, Theme.Ink); remoteTitle.AutoSize = true; remoteTitle.Margin = new Padding(0, 4, 10, 0); remoteTitleRow.Controls.Add(remoteTitle);
+            Label remoteTitle = Theme.Label(I18n.T("远程控制"), Theme.Strong, Theme.Ink); remoteTitle.AutoSize = true; remoteTitle.Margin = new Padding(0, 4, 10, 0); remoteTitleRow.Controls.Add(remoteTitle);
             remotePill = new StatusPill { Margin = new Padding(0, 2, 8, 0) }; remoteTitleRow.Controls.Add(remotePill);
-            remoteCode = Theme.Label("", codeFont, Theme.Ink); remoteCode.Dock=DockStyle.Fill;remoteCode.TextAlign=ContentAlignment.MiddleRight;remoteCode.Margin=Padding.Empty; remoteCode.AccessibleName = "远控连接码";
+            remoteCode = Theme.Label("", codeFont, Theme.Ink); remoteCode.Dock=DockStyle.Fill;remoteCode.TextAlign=ContentAlignment.MiddleRight;remoteCode.Margin=Padding.Empty; remoteCode.AccessibleName = I18n.T("远控连接码");
             remoteHeader.Controls.Add(remoteTitleRow, 0, 0);
             remoteHeader.Controls.Add(remoteCode, 1, 0);
             DpiChanged += delegate { MeasureRemoteCode(); };
             remoteBody.Controls.Add(remoteHeader, 0, 0);
-            tips.SetToolTip(remotePill, "连接需本机确认，已信任的设备除外。Ctrl+Alt+F12 停止。");
+            tips.SetToolTip(remotePill, I18n.T("连接需本机确认，已信任的设备除外。Ctrl+Alt+F12 停止。"));
             FlowLayoutPanel remoteActions = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(0, 10, 0, 0), WrapContents = false, BackColor = Theme.Ice };
-            AddButton(remoteActions, "生成连接码", delegate { ChangeSettings(service.AllowRemote); }, false, 120);
-            stopControl = AddButton(remoteActions, "停止远控", StopRemote, false, 108);
-            tips.SetToolTip(stopControl,"停止远控（Ctrl+Alt+F12）");
+            AddButton(remoteActions, I18n.T("生成连接码"), delegate { ChangeSettings(service.AllowRemote); }, false, 120);
+            stopControl = AddButton(remoteActions, I18n.T("停止远控"), StopRemote, false, 114);
+            tips.SetToolTip(stopControl,I18n.T("停止远控（Ctrl+Alt+F12）"));
             remoteBody.Controls.Add(remoteActions, 0, 1); remoteCard.Controls.Add(remoteBody); body.Controls.Add(remoteCard, 0, 3);
-            clipboardRead = new ToggleSwitch { Text = "允许读取剪贴板", AccessibleName = "允许远控读取本机剪贴板", Dock = DockStyle.Fill, Margin = Padding.Empty, BackColor = Theme.Ice, Checked = service.RemoteClipboardRead };
+            clipboardRead = new ToggleSwitch { Text = I18n.T("允许读取剪贴板"), AccessibleName = I18n.T("允许远控读取本机剪贴板"), Dock = DockStyle.Fill, Margin = Padding.Empty, BackColor = Theme.Ice, Checked = service.RemoteClipboardRead };
             clipboardRead.CheckedChanged += delegate { if (clipboardRead.Checked != service.RemoteClipboardRead) ChangeSettings(() => service.SetRemoteClipboardRead(clipboardRead.Checked)); };
-            tips.SetToolTip(clipboardRead, "仅允许控制端点击后读取一次纯文本，不自动同步，不读取文件或图片。");
+            tips.SetToolTip(clipboardRead, I18n.T("仅允许控制端点击后读取一次纯文本，不自动同步，不读取文件或图片。"));
             remoteBody.Controls.Add(clipboardRead, 0, 2);
 
             // 底栏：顶部 1px 细线 + 充足上下间距，彻底避免按钮贴底裁切
             Panel footer = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(0, 12, 0, 2), BackColor = Theme.Surface };
             footer.Paint += delegate(object sender, PaintEventArgs e) { using (Pen line = new Pen(Theme.Line)) e.Graphics.DrawLine(line, 0, 0, footer.Width, 0); };
-            Button forget = Theme.Button("清除已配对设备", delegate { using (ConfirmDialog prompt = new ConfirmDialog("清除已配对设备？", "将断开连接并撤销信任，下次需重新配对。", "清除配对", true)) if (prompt.ShowDialog(this) == DialogResult.OK) ChangeSettings(service.ForgetPairings); }, false);
+            Button forget = Theme.Button(I18n.T("清除已配对设备"), delegate { using (ConfirmDialog prompt = new ConfirmDialog("清除已配对设备？", "将断开连接并撤销信任，下次需重新配对。", "清除配对", true)) if (prompt.ShowDialog(this) == DialogResult.OK) ChangeSettings(service.ForgetPairings); }, false);
             StyleCardButton(forget, false); forget.Dock = DockStyle.Right; forget.Width = 148; forget.Margin = Padding.Empty; footer.Controls.Add(forget);
             connection = Theme.Label("", Theme.Small, Theme.Muted); connection.Dock = DockStyle.Fill; connection.AutoEllipsis = true; connection.Padding = new Padding(0, 0, 12, 0); footer.Controls.Add(connection); connection.BringToFront();
             body.Controls.Add(footer, 0, 4);
@@ -368,16 +368,16 @@ namespace FeiqLight
             if (active && banner == null) ShowBanner();
             string[] saved = service.SavedFolders; bool sharing = service.Folders.Length > 0; string code = service.ShareCode;
             bool validShareCode = sharing && code.Length == 6;
-            if (sharing && !validShareCode) sharePill.Set("共享中 · 码已过期", Theme.Danger);
-            else if (sharing) sharePill.Set("共享中 · " + saved.Length + " 个", Theme.Online);
-            else if (saved.Length == 0) sharePill.Set("未共享", Theme.Muted);
-            else sharePill.Set("已停止 · " + saved.Length + " 个", Theme.Muted);
-            codeCaption.Text = validShareCode ? "6 位连接码" : sharing ? "连接码已过期" : "共享未开启";
-            shareCode.Text = validShareCode ? code : sharing ? "请更新连接码" : "开启后生成连接码";
+            if (sharing && !validShareCode) sharePill.Set(I18n.T("共享中 · 码已过期"), Theme.Danger);
+            else if (sharing) sharePill.Set(I18n.IsEnglish ? "Sharing · " + saved.Length : "共享中 · " + saved.Length + " 个", Theme.Online);
+            else if (saved.Length == 0) sharePill.Set(I18n.T("未共享"), Theme.Muted);
+            else sharePill.Set(I18n.IsEnglish ? "Stopped · " + saved.Length : "已停止 · " + saved.Length + " 个", Theme.Muted);
+            codeCaption.Text = I18n.T(validShareCode ? "6 位连接码" : sharing ? "连接码已过期" : "共享未开启");
+            shareCode.Text = validShareCode ? code : I18n.T(sharing ? "请更新连接码" : "开启后生成连接码");
             shareCode.Font = validShareCode ? codeFont : Theme.Small;
             shareCode.ForeColor = validShareCode ? Theme.Ink : Theme.Muted;
             copyCode.Enabled = validShareCode;
-            startShare.Enabled = saved.Length > 0; startShare.Text = sharing ? "更新连接码" : "开启共享";
+            startShare.Enabled = saved.Length > 0; startShare.Text = I18n.T(sharing ? "更新连接码" : "开启共享");
             stopShare.Enabled = sharing; stopControl.Enabled = service.RemoteEnabled;
             RoundedButton stopControlButton = stopControl as RoundedButton;
             stopControl.ForeColor = service.RemoteEnabled ? Theme.Danger : Theme.Ink;
@@ -391,11 +391,11 @@ namespace FeiqLight
             }
             removeFolder.Enabled = folders.SelectedItem != null; emptyPanel.Visible = saved.Length == 0; folders.Visible = saved.Length > 0;
             string remoteValue=service.RemoteCode;
-            if (active) { remotePill.Set("已连接", Theme.Online); remoteCode.Text = ""; tips.SetToolTip(remotePill, "控制端：" + service.RemoteAddress); }
-            else if (!service.RemoteEnabled) { remotePill.Set("未开启", Theme.Muted); remoteCode.Text = ""; }
-            else if (remoteValue.Length == 6 && remoteValue.All(ch=>ch>='0'&&ch<='9')) { remotePill.Set("等待连接", Theme.Blue); remoteCode.Text = remoteValue; }
-            else { remotePill.Set("等待已配对设备", Theme.Blue); remoteCode.Text = ""; }
-            connection.Text = restoreError ?? "TCP " + service.Port + " · 关闭窗口后继续运行"; connection.ForeColor = restoreError == null ? Theme.Muted : Theme.Danger; tips.SetToolTip(connection, restoreError ?? "关闭窗口只隐藏，需在此处或远控浮条手动停止。已配对设备可在电脑重启后连接上次。");
+            if (active) { remotePill.Set(I18n.T("已连接"), Theme.Online); remoteCode.Text = ""; tips.SetToolTip(remotePill, I18n.Tf("控制端：{0}", service.RemoteAddress)); }
+            else if (!service.RemoteEnabled) { remotePill.Set(I18n.T("未开启"), Theme.Muted); remoteCode.Text = ""; }
+            else if (remoteValue.Length == 6 && remoteValue.All(ch=>ch>='0'&&ch<='9')) { remotePill.Set(I18n.T("等待连接"), Theme.Blue); remoteCode.Text = remoteValue; }
+            else { remotePill.Set(I18n.T("等待已配对设备"), Theme.Blue); remoteCode.Text = ""; }
+            connection.Text = restoreError != null ? I18n.Dynamic(restoreError) : ("TCP " + service.Port + (I18n.IsEnglish ? " · Runs in background" : " · 关闭窗口后继续运行")); connection.ForeColor = restoreError == null ? Theme.Muted : Theme.Danger; tips.SetToolTip(connection, restoreError != null ? I18n.Dynamic(restoreError) : I18n.T("关闭窗口只隐藏，需在此处或远控浮条手动停止。已配对设备可在电脑重启后连接上次。"));
             if (!active)
             {
                 service.CleanupExpiredRemote();
@@ -453,7 +453,7 @@ namespace FeiqLight
         internal RemoteBanner(string address, Action disconnect)
         {
             this.address = address;
-            Text = "飞Q远程控制"; Icon = Theme.AppIcon; FormBorderStyle = FormBorderStyle.None; TopMost = true; ShowInTaskbar = true; AutoScaleMode = AutoScaleMode.Dpi;
+            Text = I18n.T("飞Q远程控制"); Icon = Theme.AppIcon; FormBorderStyle = FormBorderStyle.None; TopMost = true; ShowInTaskbar = true; AutoScaleMode = AutoScaleMode.Dpi;
             ClientSize = new Size(310, 68); StartPosition = FormStartPosition.Manual; BackColor = Theme.Surface; Padding = new Padding(14, 10, 10, 10); DoubleBuffered = true;
             TableLayoutPanel row = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, Margin = Padding.Empty };
             row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 20)); row.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 44)); row.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 44)); row.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
@@ -461,17 +461,17 @@ namespace FeiqLight
             TableLayoutPanel info = new TableLayoutPanel { Dock = DockStyle.Fill, RowCount = 2, ColumnCount = 1, Margin = Padding.Empty }; info.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); info.RowStyles.Add(new RowStyle(SizeType.Percent, 50)); info.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
             detail = Theme.Label(address, Theme.Small, Theme.Muted);
             noticeTimer.Tick += delegate { noticeTimer.Stop(); detail.Text = this.address; };
-            foreach (Label label in new[] { Theme.Label("远程控制中", Theme.Strong, Theme.Ink), detail })
+            foreach (Label label in new[] { Theme.Label(I18n.T("远程控制中"), Theme.Strong, Theme.Ink), detail })
             {
                 label.Dock = DockStyle.Fill; label.Margin = Padding.Empty; label.AutoEllipsis = true; label.MouseDown += delegate(object sender, MouseEventArgs e) { if (e.Button == MouseButtons.Left) { ReleaseCapture(); SendMessage(Handle, 0xa1, new IntPtr(2), IntPtr.Zero); } }; info.Controls.Add(label);
             }
             row.Controls.Add(info, 1, 0);
-            Button minimize = Theme.IconButton("min", "最小化到任务栏", delegate { MinimizeBanner(); }, false);
+            Button minimize = Theme.IconButton("min", I18n.T("最小化到任务栏"), delegate { MinimizeBanner(); }, false);
             minimize.Dock = DockStyle.Fill; minimize.Margin = new Padding(2, 6, 4, 6); row.Controls.Add(minimize, 2, 0);
-            tips.SetToolTip(minimize, "最小化到任务栏，远控继续；点击任务栏恢复");
-            Button stop = Theme.IconButton("power", "断开远控", delegate { disconnect(); }, false); stop.ForeColor = Theme.Danger;
+            tips.SetToolTip(minimize, I18n.T("最小化到任务栏，远控继续；点击任务栏恢复"));
+            Button stop = Theme.IconButton("power", I18n.T("断开远控"), delegate { disconnect(); }, false); stop.ForeColor = Theme.Danger;
             stop.Dock = DockStyle.Fill; stop.Margin = new Padding(2, 6, 4, 6); row.Controls.Add(stop, 3, 0); Controls.Add(row);
-            tips.SetToolTip(stop, "断开远控（Ctrl+Alt+F12）");
+            tips.SetToolTip(stop, I18n.T("断开远控（Ctrl+Alt+F12）"));
         }
         private void MinimizeBanner() { WindowState = FormWindowState.Minimized; }
         internal void NotifyClipboard(string message) { detail.Text = message; noticeTimer.Stop(); noticeTimer.Start(); }

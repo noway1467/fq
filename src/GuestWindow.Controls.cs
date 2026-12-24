@@ -255,7 +255,7 @@ namespace FeiqLight
                 }
                 int chevronW = (int)Math.Round(28 * scale);
                 int padLeft = (int)Math.Round(12 * scale);
-                string label = SelectedItem ?? "暂无可用局域网地址";
+                string label = SelectedItem ?? I18n.T("暂无可用局域网地址");
                 Color ink = SelectedItem == null || !Enabled ? Theme.Muted : Theme.Ink;
                 var textRect = new Rectangle(padLeft, 0, Math.Max(1, Width - padLeft - chevronW), Height);
                 TextRenderer.DrawText(
@@ -381,10 +381,10 @@ namespace FeiqLight
             GuestTransfer current = session;
             if (current != null && current.Active)
             {
-                if (current.AllowUpload) return current.AllowText ? "接收文件与文本互传" : "接收文件";
-                return "文本互传";
+                if (current.AllowUpload) return I18n.T(current.AllowText ? "接收文件与文本互传" : "接收文件");
+                return I18n.T("文本互传");
             }
-            return "点击添加或拖入文件";
+            return I18n.T("点击添加或拖入文件");
         }
 
         private void PaintEmptyFiles(object sender, PaintEventArgs e)
@@ -544,7 +544,7 @@ namespace FeiqLight
             foreach (string unit in units)
             {
                 string currentUnit = unit;
-                var item = new ToolStripMenuItem(GuestTransfer.UnitLabel(unit)) { Tag = currentUnit };
+                var item = new ToolStripMenuItem(I18n.T(GuestTransfer.UnitLabel(unit))) { Tag = currentUnit };
                 item.Click += delegate
                 {
                     SelectLifetimeUnit(currentUnit, true);
@@ -568,24 +568,25 @@ namespace FeiqLight
             if (normalized.Length == 0) normalized = AppSettings.GuestUnitMinutes;
             bool wasNever = lifetimeUnit == AppSettings.GuestUnitNever;
             bool isNever = normalized == AppSettings.GuestUnitNever;
+            string unlimitedText = I18n.T("不限时长");
             if (!wasNever && isNever)
             {
                 string current = (lifetime.Text ?? "").Trim();
-                if (current.Length > 0 && current != "不限时长") lastFiniteLifetimeText = current;
+                if (current.Length > 0 && current != "不限时长" && current != unlimitedText) lastFiniteLifetimeText = current;
             }
             lifetimeUnit = normalized;
             foreach (ToolStripMenuItem item in lifetimeUnitMenu.Items.OfType<ToolStripMenuItem>())
             {
                 item.Checked = (item.Tag as string) == normalized;
             }
-            lifetimeUnitButton.Text = GuestTransfer.UnitLabel(normalized);
+            lifetimeUnitButton.Text = I18n.T(GuestTransfer.UnitLabel(normalized));
             lifetime.ReadOnly = isNever;
             lifetime.TabStop = !isNever;
             if (isNever)
             {
-                lifetime.Text = "不限时长";
+                lifetime.Text = unlimitedText;
             }
-            else if (wasNever || lifetime.Text == "不限时长")
+            else if (wasNever || lifetime.Text == "不限时长" || lifetime.Text == unlimitedText)
             {
                 lifetime.Text = !string.IsNullOrEmpty(lastFiniteLifetimeText)
                     ? lastFiniteLifetimeText
@@ -602,8 +603,9 @@ namespace FeiqLight
 
         private int MeasureLifetimeUnitWidth(float scale)
         {
-            int textW = TextRenderer.MeasureText(
-                "不过期", Theme.Small, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width;
+            int textW = Math.Max(
+                TextRenderer.MeasureText(I18n.T("不过期"), Theme.Small, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width,
+                TextRenderer.MeasureText(I18n.T("分钟"), Theme.Small, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width);
             return Math.Max((int)Math.Round(90 * scale), textW + (int)Math.Round(48 * scale));
         }
 

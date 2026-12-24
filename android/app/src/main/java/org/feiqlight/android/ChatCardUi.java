@@ -128,10 +128,12 @@ final class ChatCardUi {
                         || state.contains("点击接收"));
         card.ended = !card.active && !card.receivable && (message.outgoing ? outgoingUnavailable : !saved);
         String prefix = TransferStage.showsPercent(state, percent) ? percent + "% · " : "";
+        boolean moving = TransferStage.movingBytes(state);
         if (progress != null) state = progress.displayStage(state);
-        card.label = progress != null && progress.bytesPerSecond > 0 && TransferStage.movingBytes(state)
-                ? prefix + MainActivity.size((long) progress.bytesPerSecond) + "/s · " + state
-                : prefix + state + " · " + MainActivity.size(file.size);
+        String displayState = I18n.dynamic(state);
+        card.label = progress != null && progress.bytesPerSecond > 0 && moving
+                ? prefix + MainActivity.size((long) progress.bytesPerSecond) + "/s · " + displayState
+                : prefix + displayState + " · " + MainActivity.size(file.size);
         return card;
     }
 
@@ -192,7 +194,7 @@ final class ChatCardUi {
             caption.setEllipsize(TextUtils.TruncateAt.MIDDLE);
             caption.setMinHeight(a.dp(26));
             caption.setGravity(Gravity.CENTER_VERTICAL);
-            caption.setContentDescription(f.name + "，文件操作");
+            caption.setContentDescription(f.name + "，" + I18n.t("文件操作"));
             bubble.addView(caption, new LinearLayout.LayoutParams(box[0], -2));
             caption.setOnClickListener(v -> actions.run());
             caption.setOnLongClickListener(v -> {
@@ -238,9 +240,9 @@ final class ChatCardUi {
         label.setEllipsize(TextUtils.TruncateAt.END);
         label.setPadding(0, a.dp(3), 0, 0);
         words.addView(label);
-        card.setContentDescription(file.name
-                + (message.outgoing && uri == null ? "，文件已删除或不可用"
-                        : uri != null ? "，文件操作" : "，接收文件"));
+        card.setContentDescription(file.name + "，"
+                + I18n.t(message.outgoing && uri == null ? "文件已删除或不可用"
+                        : uri != null ? "文件操作" : "接收文件"));
         card.setOnClickListener(v -> tap.run());
         card.setOnLongClickListener(v -> {
             actions.run();
@@ -319,13 +321,13 @@ final class ChatCardUi {
                 bytes += weight;
                 done += weight * (complete ? 100 : percent) / 100.0;
             }
-            String label = (m.outgoing ? "对方已保存 " : "已接收 ") + received + " / " + m.files.size();
+            String label = I18n.t(m.outgoing ? "对方已保存 " : "已接收 ") + received + " / " + m.files.size();
             if (received + refused + canceled < m.files.size())
-                label = "总进度 " + (int) (done * 100 / bytes) + "% · " + label;
-            if (unavailable > 0) label += " · 暂不可用 " + unavailable;
-            else if (!m.outgoing && kept < received) label += " · 本机保留 " + kept;
-            if (refused > 0) label += " · 拒绝 " + refused;
-            if (canceled > 0) label += " · 取消 " + canceled;
+                label = I18n.tf("总进度 {0}%", (int) (done * 100 / bytes)) + " · " + label;
+            if (unavailable > 0) label += " · " + I18n.tf("暂不可用 {0}", unavailable);
+            else if (!m.outgoing && kept < received) label += " · " + I18n.tf("本机保留 {0}", kept);
+            if (refused > 0) label += " · " + I18n.tf("拒绝 {0}", refused);
+            if (canceled > 0) label += " · " + I18n.tf("取消 {0}", canceled);
             if (!label.contentEquals(total.getText())) {
                 total.setText(label);
                 a.progressCardUpdates++;
@@ -336,8 +338,8 @@ final class ChatCardUi {
     }
 
     void addRetryRow(LinearLayout bubble, LanNode.Message m, ChatStore.Conversation conversation) {
-        String status = LanNode.Message.STOPPED_TEXT.equals(m.state) ? "已停止自动发送" : "发送未确认";
-        TextView retry = a.text(status + " · 点击重试", 13, a.BLUE);
+        String status = I18n.t(LanNode.Message.STOPPED_TEXT.equals(m.state) ? "已停止自动发送" : "发送未确认");
+        TextView retry = a.text(status + " · " + I18n.t("点击重试"), 13, a.BLUE);
         retry.setPadding(0, a.dp(8), 0, a.dp(8));
         bubble.addView(retry);
         retry.setOnClickListener(v -> {
@@ -377,7 +379,7 @@ final class ChatCardUi {
                 ? new SimpleDateFormat("HH:mm", Locale.CHINA).format(new Date(m.time))
                 : "";
         stamp.setText(LanNode.Message.WAITING_TEXT.equals(m.state)
-                ? (timeText.isEmpty() ? m.state : timeText + " · " + m.state)
+                ? (timeText.isEmpty() ? I18n.t(m.state) : timeText + " · " + I18n.t(m.state))
                 : a.messageMeta(timeText, m, true, solo));
         stamp.setMaxWidth(maxWidth - a.dp(35));
         if (soloFrame != null) {

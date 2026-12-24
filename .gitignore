@@ -11,6 +11,7 @@
 /assets/*
 !/assets/avatars/
 !/assets/tools/
+!/assets/i18n/
 !/android/
 !/docs/
 !/build.ps1

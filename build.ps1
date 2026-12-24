@@ -1,4 +1,4 @@
-param([switch]$Test, [ValidateNotNullOrEmpty()][string]$OutputDirectory, [string]$TemporaryDirectory, [switch]$Publish)
+﻿param([switch]$Test, [ValidateNotNullOrEmpty()][string]$OutputDirectory, [string]$TemporaryDirectory, [switch]$Publish)
 $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 . "$root/tools/build-output.ps1"
@@ -29,7 +29,7 @@ if($IsWindows -and $TemporaryDirectory){
 }
 $sources = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Filter '*.cs' | ForEach-Object FullName)
 $common = @('/nologo','/utf8output','/optimize+','/warn:4','/warnaserror+','/platform:anycpu','/r:System.dll','/r:System.Core.dll','/r:System.Drawing.dll','/r:System.Windows.Forms.dll','/r:System.Web.Extensions.dll')
-$iconSources = @('Theme.cs','ThemedControls.cs','FirstFrameForm.cs','ModernWindow.cs',
+$iconSources = @('I18n.cs','Theme.cs','ThemedControls.cs','FirstFrameForm.cs','ModernWindow.cs',
     'MessageText.cs','Motion.cs','EmojiAvatars.cs') | ForEach-Object { Join-Path (Join-Path $root 'src') $_ }
 & $compiler @common '/target:exe' "/out:$testOut\MakeIcon.exe" @iconSources "$root\tools\MakeIcon.cs"
 if ($LASTEXITCODE -ne 0) { throw '图标生成工具编译失败' }
@@ -39,6 +39,7 @@ if ($LASTEXITCODE -ne 0) { throw '图标生成失败' }
 $common += Get-WebpResources $root
 $common += @("/resource:$root\src\emoji-atlas.png,FeiqLight.EmojiAtlas.png","/resource:$root\src\emoji-atlas.txt,FeiqLight.EmojiAtlas.txt","/resource:$root\docs\Twemoji-LICENSE-GRAPHICS.txt,FeiqLight.Twemoji-LICENSE-GRAPHICS.txt")
 $common += @("/resource:$root\assets\avatars\atlas.png,FeiqLight.Avatars.png","/resource:$root\assets\avatars\catalog.txt,FeiqLight.Avatars.txt")
+$common += "/resource:$root\assets\i18n\en.txt,FeiqLight.I18n.en.txt"
 foreach ($asset in @('index.html','app.css','app.js','terminal.js','remote-input.js','guest.html','guest.css','guest.js','qrcodegen.js')) { $common += "/resource:$root\assets\tools\$asset,FeiqLight.Tools.$asset" }
 & $compiler @common '/target:winexe' "/win32icon:$testOut\app.ico" "/win32manifest:$root\src\app.manifest" "/out:$candidate\飞Q.exe" @sources
 if ($LASTEXITCODE -ne 0) { throw '应用编译失败' }

@@ -75,7 +75,7 @@ final class TransferTasksUi {
         IconButton back = new IconButton(a, "back", "返回", a.MUTED);
         header.addView(back, new LinearLayout.LayoutParams(a.dp(48), a.dp(48)));
         back.setOnClickListener(v -> dialog.dismiss());
-        TextView caption = a.text("传输任务", 18, a.INK);
+        TextView caption = a.text(I18n.t("传输任务"), 18, a.INK);
         caption.setTypeface(null, Typeface.BOLD);
         caption.setSingleLine();
         caption.setEllipsize(TextUtils.TruncateAt.END);
@@ -102,7 +102,7 @@ final class TransferTasksUi {
         ip.setMargins(a.dp(16), a.dp(4), a.dp(16), a.dp(6));
         controls.addView(input, ip);
 
-        TextView count = a.text("正在读取传输记录…", 12, a.MUTED);
+        TextView count = a.text(I18n.t("正在读取传输记录…"), 12, a.MUTED);
         count.setPadding(0, a.dp(8), 0, a.dp(6));
         TaskAdapter tasks = new TaskAdapter(a, count, input, dialog, sourceKey);
         a.taskAdapter = tasks;
@@ -132,9 +132,9 @@ final class TransferTasksUi {
         ListView rows = tasks.rows;
         rows.setDivider(null);
         rows.setAdapter(tasks);
-        rows.setContentDescription("传输任务列表");
+        rows.setContentDescription(I18n.t("传输任务列表"));
         area.addView(rows, new FrameLayout.LayoutParams(-1, -1));
-        TextView emptyTasks = a.text("暂无传输任务\n收到或发送的文件会显示在这里", 15, a.MUTED);
+        TextView emptyTasks = a.text(I18n.t("暂无传输任务\n收到或发送的文件会显示在这里"), 15, a.MUTED);
         tasks.empty = emptyTasks;
         emptyTasks.setGravity(Gravity.CENTER);
         emptyTasks.setLineSpacing(a.dp(8), 1);
@@ -142,7 +142,7 @@ final class TransferTasksUi {
         rows.setEmptyView(emptyTasks);
         page.addView(area, new LinearLayout.LayoutParams(-1, 0, 1));
 
-        rows.setOnScrollListener(new AbsListView.OnScrollListener() {
+        AbsListView.OnScrollListener taskScrollListener = new AbsListView.OnScrollListener() {
             public void onScroll(AbsListView view, int first, int visible, int total) {
                 tasks.thumbnails.schedule();
             }
@@ -154,6 +154,12 @@ final class TransferTasksUi {
                 if (!moving) tasks.refresh();
                 tasks.thumbnails.schedule();
             }
+        };
+        FastScrollRail.attachList(a, area, rows, taskScrollListener, dragging -> {
+            if (tasks.scrolling == dragging) return;
+            tasks.scrolling = dragging;
+            if (!dragging) tasks.refresh();
+            tasks.thumbnails.schedule();
         });
         input.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s, int start, int n, int after) { }
@@ -214,7 +220,7 @@ final class TransferTasksUi {
         if (queued > 0) {
             a.fileActionsUi.fileAction(options, menu, "取消排队发送任务", () -> a.fileActionsUi.confirm(
                     "取消排队发送任务？",
-                    "取消尚未开始的 " + queued + " 项发送任务？正在传输和已保存的文件不受影响。",
+                    I18n.tf("取消尚未开始的 {0} 项发送任务？正在传输和已保存的文件不受影响。", queued),
                     "取消排队",
                     () -> {
                         if (a.service == source) source.cancelQueuedTransfers();
@@ -229,7 +235,7 @@ final class TransferTasksUi {
         input.setTextSize(15);
         input.setTextColor(a.INK);
         input.setHintTextColor(a.MUTED);
-        input.setHint("搜索文件或设备");
+        input.setHint(I18n.t("搜索文件或设备"));
         input.setPadding(a.dp(12), a.dp(5), a.dp(12), a.dp(5));
         input.setBackground(a.shape(a.PALE, MainActivity.CONTROL_RADIUS));
         MenuIcon taskSearchIcon = new MenuIcon(a, "搜索", a.MUTED);
@@ -252,7 +258,7 @@ final class TransferTasksUi {
         List<Button> picks = new ArrayList<>();
         for (int i = 0; i < names.length; i++) {
             final int index = i;
-            Button pick = a.button(names[i], false);
+            Button pick = a.button(I18n.t(names[i]), false);
             pick.setTextSize(13);
             pick.setMinWidth(0);
             pick.setMinimumWidth(0);
@@ -380,20 +386,21 @@ final class TransferTasksUi {
     }
 
     String taskLabel(ChatStore.FileTask item, String state, ChatService.FileProgress progress) {
-        if (state.equals("本机文件已删除")) return "本机已删除";
+        if (state.equals("本机文件已删除")) return I18n.t("本机已删除");
         int percent = taskComplete(state) ? 100 : progress == null ? 0 : progress.percent;
-        String stage = progress == null ? state : progress.displayStage(state);
+        String stage = I18n.dynamic(progress == null ? state : progress.displayStage(state));
         String label = TransferStage.showsPercent(state, percent) ? percent + "% · " + stage : stage;
         if (item.message.outgoing && taskComplete(state)) {
-            if (item.sourceState == ReceivedStorage.SourceState.MISSING) return "本机已删除 · " + label;
-            if (item.sourceState == ReceivedStorage.SourceState.UNAVAILABLE) return "原文件不可用 · " + label;
+            if (item.sourceState == ReceivedStorage.SourceState.MISSING) return I18n.t("本机已删除") + " · " + label;
+            if (item.sourceState == ReceivedStorage.SourceState.UNAVAILABLE) return I18n.t("原文件不可用") + " · " + label;
         }
         if (progress != null && progress.bytesPerSecond > 0 && TransferStage.movingBytes(state)) {
             double seconds = item.file.size * (1 - progress.percent / 100.0) / progress.bytesPerSecond;
             String remaining = seconds >= 60
-                    ? (long) Math.ceil(seconds / 60) + " 分钟"
-                    : Math.max(1, (long) Math.ceil(seconds)) + " 秒";
-            label += " · " + MainActivity.size((long) progress.bytesPerSecond) + "/s · 剩余约 " + remaining;
+                    ? I18n.tf("{0} 分钟", (long) Math.ceil(seconds / 60))
+                    : I18n.tf("{0} 秒", Math.max(1, (long) Math.ceil(seconds)));
+            label += " · " + MainActivity.size((long) progress.bytesPerSecond) + "/s · "
+                    + I18n.tf("剩余约 {0}", remaining);
         }
         return label;
     }
@@ -524,7 +531,7 @@ final class TransferTasksUi {
         if (source == null) return;
         a.fileActionsUi.confirm(
                 "拒绝此文件？",
-                file.name + "\n将拒绝此文件并清理它的接收断点，同批其他文件和聊天记录保留。",
+                file.name + "\n" + I18n.t("将拒绝此文件并清理它的接收断点，同批其他文件和聊天记录保留。"),
                 "拒绝此文件",
                 () -> {
                     if (a.service == source) source.reject(peer, packet, file.id);
@@ -682,7 +689,7 @@ final class TransferTasksUi {
                     () -> a.fileActionsUi.showFileLocation(local, item.file));
             a.fileActionsUi.fileAction(content, actions, "删除文件", () -> a.fileActionsUi.confirm(
                     "删除这个文件？",
-                    item.file.name + "\n将删除已保存的文件，聊天记录与对方文件保留。此操作无法撤销。",
+                    item.file.name + "\n" + I18n.t("将删除已保存的文件，聊天记录与对方文件保留。此操作无法撤销。"),
                     "删除文件",
                     () -> {
                         if (a.service == source) {
@@ -733,7 +740,7 @@ final class TransferTasksUi {
 
     private void showGuestTaskActions(ChatStore.FileTask item) {
         LinearLayout box = a.column();
-        box.addView(a.text("浏览器访客 · " + taskLabel(item, taskState(item), null), 13, a.MUTED));
+        box.addView(a.text(I18n.t("浏览器访客") + " · " + taskLabel(item, taskState(item), null), 13, a.MUTED));
         Dialog dialog = a.sheet(item.file.name, box, null, null);
         Uri uri = item.openUri;
         if (uri != null) {
@@ -744,7 +751,7 @@ final class TransferTasksUi {
             ChatService source = a.service;
             a.fileActionsUi.fileAction(box, dialog, "删除文件", () -> a.fileActionsUi.confirm(
                     "删除这个文件？",
-                    item.file.name + "\n将删除已保存的文件，接收记录保留，无法重新接收。此操作无法撤销。",
+                    item.file.name + "\n" + I18n.t("将删除已保存的文件，接收记录保留，无法重新接收。此操作无法撤销。"),
                     "删除文件",
                     () -> {
                         if (source != null && a.service == source) source.deleteGuestFile(item.guestFile);

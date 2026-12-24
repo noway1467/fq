@@ -28,7 +28,7 @@ namespace FeiqLight
             bool categories = false)
         {
             this.main = main;
-            Text = "聊天记录 · " + peer.DisplayName;
+            Text = I18n.Tf("聊天记录 · {0}", peer.DisplayName);
             UseSecondaryChrome();
             ShowInTaskbar = true;
             ClientSize = new Size(960, 680);
@@ -48,7 +48,7 @@ namespace FeiqLight
             Label summary = Theme.Label("", Theme.Small, Theme.Muted);
             summary.Dock = DockStyle.Bottom;
             summary.Height = 24;
-            summary.AccessibleName = "聊天记录搜索结果";
+            summary.AccessibleName = I18n.T("聊天记录搜索结果");
             top.Controls.Add(summary);
             var searchRow = new TableLayoutPanel
             {
@@ -65,9 +65,9 @@ namespace FeiqLight
             searchRow.BringToFront();
 
             var input = new SearchBox { Dock = DockStyle.Fill, Margin = Padding.Empty };
-            input.Input.AccessibleName = "搜索聊天记录";
+            input.Input.AccessibleName = I18n.T("搜索聊天记录");
             input.Input.MaxLength = 200;
-            input.Placeholder = "搜索消息或文件名";
+            input.Placeholder = I18n.T("搜索消息或文件名");
             searchRow.Controls.Add(input, 0, 0);
             input.Input.Text = initialQuery;
 
@@ -154,7 +154,7 @@ namespace FeiqLight
             for (int index = 0; index < names.Length; index++)
             {
                 int selected = index;
-                Button tab = Theme.IconButton(glyphs[index], names[index], delegate
+                Button tab = Theme.IconButton(glyphs[index], I18n.T(names[index]), delegate
                 {
                     category = selected;
                     page = 0;
@@ -162,7 +162,7 @@ namespace FeiqLight
                 }, false);
                 tab.Size = new Size(42, 42);
                 tab.Margin = new Padding(0, 0, index < names.Length - 1 ? 8 : 0, 0);
-                tips.SetToolTip(tab, names[index]);
+                tips.SetToolTip(tab, I18n.T(names[index]));
                 categoryTabs.Controls.Add(tab);
             }
             EventHandler fitSearch = delegate
@@ -215,13 +215,13 @@ namespace FeiqLight
             searchRow.SizeChanged += fitSearch;
             Load += fitSearch;
 
-            Button last = Theme.Button("末页", delegate
+            Button last = Theme.Button(I18n.T("末页"), delegate
             {
                 // 读取时按当前筛选的实际总数钳制，窗口打开后仍可能收到新消息。
                 page = Int32.MaxValue;
                 render();
             }, false);
-            last.AccessibleName = "末页";
+            last.AccessibleName = I18n.T("末页");
             last.Size = new Size(58, 34);
             last.Margin = new Padding(0, 1, 0, 0);
             DialogLayout.StyleSecondary(last);
@@ -237,15 +237,15 @@ namespace FeiqLight
             destination.Text = "1";
             destination.MaxLength = 6;
             destination.TextAlign = HorizontalAlignment.Center;
-            destination.AccessibleName = "跳转页码";
-            destinationShell.Placeholder = "页码";
+            destination.AccessibleName = I18n.T("跳转页码");
+            destinationShell.Placeholder = I18n.T("页码");
             Action jump = delegate
             {
                 int requested;
                 if (!Int32.TryParse(destination.Text.Trim(), out requested) ||
                     requested < 1 || requested > totalPages)
                 {
-                    summary.Text = "请输入 1 至 " + totalPages + " 的页码";
+                    summary.Text = I18n.Tf("请输入 1 至 {0} 的页码", totalPages);
                     destination.Focus();
                     destination.Select(0, destination.Text.Length);
                     return;
@@ -253,7 +253,7 @@ namespace FeiqLight
                 page = requested - 1;
                 render();
             };
-            Button go = Theme.Button("跳转", delegate { jump(); }, false);
+            Button go = Theme.Button(I18n.T("跳转"), delegate { jump(); }, false);
             go.Width = 58;
             go.Height = 34;
             go.Margin = new Padding(0, 1, 0, 0);
@@ -286,14 +286,14 @@ namespace FeiqLight
                     Control tab = categoryTabs.Controls[index];
                     tab.BackColor = index == category ? Theme.Sky : Theme.Surface;
                     tab.ForeColor = index == category ? Theme.Blue : Theme.Muted;
-                    tab.AccessibleDescription = index == category ? "已选中" : "";
+                    tab.AccessibleDescription = index == category ? I18n.T("已选中") : "";
                 }
                 try
                 {
                     LocalStore.ArchivePage found;
                     if (store.LargeHistory(peer.Id))
                     {
-                        summary.Text = "正在读取聊天记录…";
+                        summary.Text = I18n.T("正在读取聊天记录…");
                         body.SetRecords(new ChatRecord[0], query);
                         found = await Task.Run(
                             () => store.ReadArchive(

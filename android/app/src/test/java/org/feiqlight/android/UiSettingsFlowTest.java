@@ -628,4 +628,75 @@ public final class UiSettingsFlowTest extends UiTestSupport {
         assertEquals(0xffffffff,SystemBars.navigationBarColor(false,0xffffffff,27));
         assertEquals(0xff17212b,SystemBars.navigationBarColor(true,0xff17212b,26));
     }
+
+    @Test @Config(qualifiers="w320dp-h640dp-xhdpi")
+    public void languageSettingPersistsRerendersEnglishWithoutOverflowAndRestoresChinese() throws Exception {
+        assertEquals(I18n.ZH, I18n.normalize(null));
+        assertEquals(I18n.ZH, I18n.normalize("invalid"));
+        assertEquals(I18n.EN, I18n.normalize("EN"));
+        Context context = RuntimeEnvironment.getApplication();
+        context.getSharedPreferences("settings", 0).edit()
+                .putBoolean("auto_connect", false)
+                .putBoolean("connection_enabled", false)
+                .putString(I18n.KEY, "invalid-value")
+                .commit();
+        ServiceController<ChatService> sc = Robolectric.buildService(ChatService.class).create();
+        ChatService service = sc.get();
+        shadowOf(RuntimeEnvironment.getApplication()).setComponentNameAndServiceForBindService(
+                new ComponentName(service, ChatService.class), service.onBind(new Intent()));
+        Dialog dialog = null;
+        try (ActivityController<MainActivity> ac = Robolectric.buildActivity(MainActivity.class).setup()) {
+            MainActivity activity = ac.get();
+            settle(service);
+            assertEquals(I18n.ZH, I18n.language());
+            assertEquals("0 人在线", ((TextView) field(activity, "subtitle")).getText().toString());
+
+            Method openSettings = MainActivity.class.getDeclaredMethod("settings");
+            openSettings.setAccessible(true);
+            openSettings.invoke(activity);
+            dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            View decor = dialog.getWindow().getDecorView();
+            View enBtn = decor.findViewWithTag("language-en");
+            assertNotNull("通用设置缺少 English 选项", enBtn);
+            enBtn.performClick();
+            clickDialogButton("保存");
+            dialog = null;
+            shadowOf(Looper.getMainLooper()).idle();
+
+            assertEquals(I18n.EN, context.getSharedPreferences("settings", 0).getString(I18n.KEY, ""));
+            assertEquals(I18n.EN, I18n.language());
+            assertEquals("0 online", ((TextView) field(activity, "subtitle")).getText().toString());
+            EditText search = (EditText) field(activity, "search");
+            assertEquals("Search", search.getHint().toString());
+
+            openSettings.invoke(activity);
+            dialog = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            decor = dialog.getWindow().getDecorView();
+            measure(decor, 640, 1280, true);
+            String[] enTabs = {"General", "Theme", "Files", "Logs", "About"};
+            for (int i = 0; i < enTabs.length; i++) {
+                Button tab = decor.findViewWithTag("settings-tab:" + i);
+                assertNotNull(tab);
+                assertEquals(enTabs[i], tab.getText().toString());
+                assertTrue("英文标签宽度不足: " + enTabs[i], tab.getWidth() > 0);
+                assertNotNull(tab.getLayout());
+                assertEquals("英文标签不应换行: " + enTabs[i], 1, tab.getLayout().getLineCount());
+                assertEquals("英文标签不应截断: " + enTabs[i], 0, tab.getLayout().getEllipsisCount(0));
+            }
+            View zhBtn = decor.findViewWithTag("language-zh");
+            assertNotNull(zhBtn);
+            zhBtn.performClick();
+            clickDialogButton("Save");
+            dialog = null;
+            shadowOf(Looper.getMainLooper()).idle();
+
+            assertEquals(I18n.ZH, context.getSharedPreferences("settings", 0).getString(I18n.KEY, ""));
+            assertEquals(I18n.ZH, I18n.language());
+            assertEquals("0 人在线", ((TextView) field(activity, "subtitle")).getText().toString());
+        } finally {
+            I18n.setLanguage(I18n.ZH);
+            if (dialog != null) dialog.dismiss();
+            sc.destroy();
+        }
+    }
 }

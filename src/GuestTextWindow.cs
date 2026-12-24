@@ -50,7 +50,7 @@ namespace FeiqLight
             {
                 return previous!=null&&previous.Published==next.Published&&Math.Abs((next.Entry.Time-previous.Entry.Time).TotalMinutes)<3;
             }
-            private static string Stamp(Item item) { return (item.Published?"我":"访客")+" · "+item.Entry.Time.ToString("HH:mm"); }
+            private static string Stamp(Item item) { return I18n.T(item.Published?"我":"访客")+" · "+item.Entry.Time.ToString("HH:mm"); }
             internal bool AtLatest { get { return -AutoScrollPosition.Y>=MaxScroll-Dp(24); } }
             internal void ScrollToLatest() { SmoothTo(MaxScroll); }
             // 双方队列各自编号；按会话内先后合并成一条对话。偶发跨队列迟到的条目插回原位，选中项不变；
@@ -109,7 +109,7 @@ namespace FeiqLight
             {
                 Graphics g=e.Graphics;g.Clear(BackColor);g.SmoothingMode=SmoothingMode.AntiAlias;
                 if(Items.Count==0) {
-                    TextRenderer.DrawText(g,"还没有文本\n访客发来的显示在左侧，你发布的显示在右侧",Theme.Body,Rectangle.Inflate(ClientRectangle,-Dp(16),0),Theme.Muted,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix);
+                    TextRenderer.DrawText(g,I18n.T("还没有文本\n访客发来的显示在左侧，你发布的显示在右侧"),Theme.Body,Rectangle.Inflate(ClientRectangle,-Dp(16),0),Theme.Muted,TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter|TextFormatFlags.WordBreak|TextFormatFlags.NoPrefix);
                     return;
                 }
                 float scale=g.DpiX/96F,big=Theme.BubbleRadius*scale,small=6*scale,tail=7*scale;
@@ -153,16 +153,16 @@ namespace FeiqLight
         private readonly GuestTransfer session;
         private readonly Func<bool> current;
         private readonly Panel body=new Panel{Dock=DockStyle.Fill};
-        private readonly Label summary=Theme.Label("收到 0 条 · 已发布 0 条",Theme.Section,Theme.Ink);
-        private readonly Label privacy=Theme.Label("仅本次会话 · 结束自动清空",Theme.Small,Theme.Muted);
+        private readonly Label summary=Theme.Label(I18n.Tf("收到 {0} / 64 条 · 已发布 {1} / 64 条", 0, 0),Theme.Section,Theme.Ink);
+        private readonly Label privacy=Theme.Label(I18n.T("仅本次会话 · 结束自动清空"),Theme.Small,Theme.Muted);
         private readonly RoundedPanel historyShell=new RoundedPanel{Radius=12,Border=Color.Empty};
         private readonly TextHistory history=new TextHistory();
         private readonly RoundedPanel composer=new RoundedPanel{Radius=12,Border=Color.Empty};
-        private readonly Label draftLabel=Theme.Label("发布给访客",Theme.Section,Theme.Ink);
-        private readonly Label textSize=Theme.Label("0 / 4096 UTF-8 字节",Theme.Small,Theme.Muted);
+        private readonly Label draftLabel=Theme.Label(I18n.T("发布给访客"),Theme.Section,Theme.Ink);
+        private readonly Label textSize=Theme.Label(I18n.Tf("{0} / 4096 UTF-8 字节", 0),Theme.Small,Theme.Muted);
         private readonly RoundedPanel inputShell=new RoundedPanel{Radius=8,Border=Color.Empty};
-        private readonly ChatEditor draft=new ChatEditor{BorderStyle=BorderStyle.None,ScrollBars=RichTextBoxScrollBars.None,DetectUrls=false,MaxLength=4096,Placeholder="输入或手动粘贴文本…",AccessibleName="发送给访客的纯文本"};
-        private readonly Label status=Theme.Label("点击气泡选中后可复制",Theme.Small,Theme.Muted);
+        private readonly ChatEditor draft=new ChatEditor{BorderStyle=BorderStyle.None,ScrollBars=RichTextBoxScrollBars.None,DetectUrls=false,MaxLength=4096,Placeholder=I18n.T("输入或手动粘贴文本…"),AccessibleName=I18n.T("发送给访客的纯文本")};
+        private readonly Label status=Theme.Label(I18n.T("点击气泡选中后可复制"),Theme.Small,Theme.Muted);
         private readonly Button send,copy;
         private readonly Timer timer=new Timer{Interval=250};
         private readonly ToolTip tips=new ToolTip();
@@ -172,7 +172,7 @@ namespace FeiqLight
         internal GuestTextWindow(GuestTransfer session,Func<bool> current)
         {
             this.session=session;this.current=current;
-            Text="文本互传";ClientSize=new Size(560,620);MinimumSize=new Size(440,480);UseSecondaryChrome();
+            Text=I18n.T("文本互传");ClientSize=new Size(560,620);MinimumSize=new Size(440,480);UseSecondaryChrome();
             privacy.AutoEllipsis=true;status.AutoEllipsis=true;status.TextAlign=ContentAlignment.MiddleLeft;textSize.TextAlign=ContentAlignment.MiddleRight;
             historyShell.Controls.Add(history);composer.Controls.Add(draftLabel);composer.Controls.Add(textSize);composer.Controls.Add(inputShell);
             draft.Dock=DockStyle.Fill;draft.Font=Theme.Body;inputShell.Controls.Add(draft);
@@ -180,9 +180,9 @@ namespace FeiqLight
             Theme.AttachEditMenu(draft);
             draft.Enter+=delegate{inputShell.Border=Theme.Blue;inputShell.Invalidate();};
             draft.Leave+=delegate{inputShell.Border=Color.Empty;inputShell.Invalidate();};
-            draft.TextChanged+=delegate{textSize.Text=Encoding.UTF8.GetByteCount(draft.Text)+" / 4096 UTF-8 字节";};
-            send=Theme.Button("发布给访客",delegate{Publish();},true);
-            copy=Theme.Button("复制文本",delegate{Copy();},false);copy.Enabled=false;
+            draft.TextChanged+=delegate{textSize.Text=I18n.Tf("{0} / 4096 UTF-8 字节", Encoding.UTF8.GetByteCount(draft.Text));};
+            send=Theme.Button(I18n.T("发布给访客"),delegate{Publish();},true);
+            copy=Theme.Button(I18n.T("复制文本"),delegate{Copy();},false);copy.Enabled=false;
             ((RoundedButton)copy).Glyph="copy";((RoundedButton)copy).ShowLabel=true;
             history.SelectionChanged+=delegate{copy.Enabled=history.SelectedItem!=null;};history.CopyRequested+=Copy;
             body.Controls.Add(summary);body.Controls.Add(privacy);body.Controls.Add(historyShell);body.Controls.Add(composer);body.Controls.Add(status);body.Controls.Add(copy);body.Controls.Add(send);Surface.Controls.Add(body);
@@ -238,22 +238,22 @@ namespace FeiqLight
                 history.Merge(added);receivedCount=received.Length;publishedCount=published.Length;
                 if(history.SelectedIndex<0&&history.Items.Count>0)history.SelectedIndex=0;
             }
-            summary.Text="收到 "+receivedCount+" / 64 条 · 已发布 "+publishedCount+" / 64 条";
+            summary.Text=I18n.Tf("收到 {0} / 64 条 · 已发布 {1} / 64 条", receivedCount, publishedCount);
         }
         private void Publish()
         {
             if(!current()){ClearAndClose();return;}
             if(draft.IsComposing)return;
-            try{session.PublishText(draft.Text);statusError=false;draft.Clear();status.Text="已发布给本次会话的访客";RefreshTexts();history.SelectedIndex=history.Items.FindLastIndex(item=>item.Published);history.ScrollToLatest();draft.Focus();}
-            catch(ToolsHttp.HttpError error){statusError=true;status.Text=error.Message;}
+            try{session.PublishText(draft.Text);statusError=false;draft.Clear();status.Text=I18n.T("已发布给本次会话的访客");RefreshTexts();history.SelectedIndex=history.Items.FindLastIndex(item=>item.Published);history.ScrollToLatest();draft.Focus();}
+            catch(ToolsHttp.HttpError error){statusError=true;status.Text=I18n.Dynamic(error.Message);}
             tips.SetToolTip(status,status.Text);ApplyColors();
         }
         private void Copy()
         {
             if(!current()){ClearAndClose();return;}
             Item item=history.SelectedItem;if(item==null)return;
-            try{Clipboard.SetText(item.Entry.Text);statusError=false;status.Text="已复制选中文本";}
-            catch(ExternalException){statusError=true;status.Text="剪贴板正被占用，请稍后重试复制";}
+            try{Clipboard.SetText(item.Entry.Text);statusError=false;status.Text=I18n.T("已复制选中文本");}
+            catch(ExternalException){statusError=true;status.Text=I18n.T("剪贴板正被占用，请稍后重试复制");}
             tips.SetToolTip(status,status.Text);ApplyColors();
         }
         private void SessionEnded()
@@ -265,7 +265,7 @@ namespace FeiqLight
         internal void ClearAndClose()
         {
             if(IsDisposed)return;
-            timer.Stop();history.Clear();draft.Clear();summary.Text="会话已结束";status.Text="";Close();
+            timer.Stop();history.Clear();draft.Clear();summary.Text=I18n.T("会话已结束");status.Text="";Close();
         }
         private void ApplyColors()
         {

@@ -387,8 +387,8 @@ namespace FeiqLight
                 WrapContents = false,
                 Margin = Padding.Empty
             };
-            minimize = Theme.IconButton("min", "最小化", delegate { WindowState = FormWindowState.Minimized; }, false);
-            maximize = Theme.IconButton("max", "最大化", delegate
+            minimize = Theme.IconButton("min", I18n.T("最小化"), delegate { WindowState = FormWindowState.Minimized; }, false);
+            maximize = Theme.IconButton("max", I18n.T("最大化"), delegate
             {
                 if (ResizeWindow)
                 {
@@ -400,7 +400,7 @@ namespace FeiqLight
                     });
                 }
             }, false);
-            var close = (RoundedButton)Theme.IconButton("close", "关闭窗口", delegate { Close(); }, false);
+            var close = (RoundedButton)Theme.IconButton("close", I18n.T("关闭窗口"), delegate { Close(); }, false);
             closeButton = close;
             // 标题栏按钮沿用系统惯例：直角、关闭键悬停为红底白字。
             close.HoverBack = Color.FromArgb(232, 17, 35);

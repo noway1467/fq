@@ -65,7 +65,7 @@ final class GuestListUi {
             d.dismiss();
             if (service == a.service) a.guestSharingUi.showPanel(null);
         });
-        sheetTitle = findTitleView(dialog.getWindow().getDecorView(), initialTitle);
+        sheetTitle = findTitleView(dialog.getWindow().getDecorView(), I18n.t(initialTitle));
         Runnable tick = new Runnable() {
             @Override public void run() {
                 if (!dialog.isShowing() || a.isDestroyed()) return;
@@ -114,15 +114,15 @@ final class GuestListUi {
     private void updateTitle(int activeCount, int suspendedCount) {
         if (sheetTitle == null) return;
         String caption = showingSuspended
-                ? (suspendedCount == 0 ? "待恢复分享" : "待恢复分享 · " + suspendedCount)
-                : (activeCount == 0 ? "分享列表" : "分享列表 · " + activeCount);
+                ? (suspendedCount == 0 ? I18n.t("待恢复分享") : I18n.t("待恢复分享") + " · " + suspendedCount)
+                : (activeCount == 0 ? I18n.t("分享列表") : I18n.t("分享列表") + " · " + activeCount);
         sheetTitle.setText(caption);
         sheetTitle.setContentDescription(caption);
     }
 
     private void showError(String message) {
-        actionError = message;
-        errorView.setText(message);
+        actionError = I18n.dynamic(message);
+        errorView.setText(actionError);
         errorView.setVisibility(View.VISIBLE);
     }
 
@@ -159,8 +159,9 @@ final class GuestListUi {
         if (!showingSuspended) {
             for (int i = 0; i < displayed.size(); i++) {
                 GuestTransfer server = displayed.get(i);
-                String time = server.neverExpires ? "不过期" : GuestTransfer.formatRemaining(server.remainingMinutes());
-                statuses.get(i).setText("开放中  ·  " + time + "  ·  端口 " + server.port());
+                String time = server.neverExpires ? I18n.t("不过期")
+                        : I18n.dynamic(GuestTransfer.formatRemaining(server.remainingMinutes()));
+                statuses.get(i).setText(I18n.t("开放中") + "  ·  " + time + "  ·  " + I18n.tf("端口 {0}", server.port()));
             }
         }
     }
@@ -181,7 +182,7 @@ final class GuestListUi {
     }
 
     static Button addPendingButton(MainActivity activity, LinearLayout parent) {
-        Button button = activity.button("待恢复", false);
+        Button button = activity.button(I18n.t("待恢复"), false);
         button.setTextSize(14);
         button.setTextColor(activity.BLUE);
         LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(-1, -2);
@@ -192,7 +193,7 @@ final class GuestListUi {
 
     static void updatePendingButton(Button button, int count, boolean restoring) {
         button.setVisibility(count > 0 || restoring ? View.VISIBLE : View.GONE);
-        button.setText(count > 0 ? "待恢复 · " + count : "正在恢复分享…");
+        button.setText(count > 0 ? I18n.t("待恢复") + " · " + count : I18n.t("正在恢复分享…"));
     }
 
     private void renderActive(List<GuestTransfer> active, List<GuestSessions.SuspendedShare> pending,
@@ -207,7 +208,7 @@ final class GuestListUi {
             });
         }
         if (active.isEmpty()) {
-            rows.addView(a.text("当前没有开放的分享", 14, a.MUTED));
+            rows.addView(a.text(I18n.t("当前没有开放的分享"), 14, a.MUTED));
             return;
         }
         for (GuestTransfer server : active) addActiveRow(server);
@@ -217,7 +218,7 @@ final class GuestListUi {
                                  boolean restoring, long now) {
         LinearLayout top = a.row();
         top.setGravity(Gravity.CENTER_VERTICAL);
-        Button back = action(active.isEmpty() ? "返回列表" : "开放中 · " + active.size());
+        Button back = action(active.isEmpty() ? I18n.t("返回列表") : I18n.t("开放中") + " · " + active.size());
         back.setPadding(a.dp(10), a.dp(6), a.dp(10), a.dp(6));
         back.setOnClickListener(v -> {
             clearError();
@@ -248,7 +249,7 @@ final class GuestListUi {
         rows.addView(top, tp);
 
         if (pending.isEmpty()) {
-            rows.addView(a.text(restoring ? "正在检查待恢复分享…" : "当前没有待恢复的分享", 14, a.MUTED));
+            rows.addView(a.text(I18n.t(restoring ? "正在检查待恢复分享…" : "当前没有待恢复的分享"), 14, a.MUTED));
             return;
         }
         for (GuestSessions.SuspendedShare item : pending) addSuspendedRow(item, now);
@@ -263,8 +264,8 @@ final class GuestListUi {
                 showError("无法确认这些分享来自同一 Wi-Fi，请逐条重试");
                 return;
             }
-            String detail = "系统无法识别原 Wi-Fi。请确认已连回创建分享时的网络。恢复后，持有原链接的人可再次访问这 "
-                    + confirmation.count() + " 条分享。";
+            String detail = I18n.tf("系统无法识别原 Wi-Fi。请确认已连回创建分享时的网络。恢复后，持有原链接的人可再次访问这 {0} 条分享。",
+                    confirmation.count());
             a.fileActionsUi.confirm("已连回原 Wi-Fi？", detail, "恢复分享", () -> {
                 if (service != a.service || !dialog.isShowing() || a.isDestroyed()) return;
                 if (!sessions.confirmWifi(confirmation)) showError("网络或分享状态已变化，请重新检查后重试");
@@ -274,7 +275,7 @@ final class GuestListUi {
     }
 
     private Button action(String text) {
-        Button button = a.button(text, false);
+        Button button = a.button(I18n.t(text), false);
         button.setMinWidth(0);
         button.setMinimumWidth(0);
         button.setTextSize(13);
@@ -348,7 +349,7 @@ final class GuestListUi {
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
         card.addView(title);
-        TextView reason = a.text(item.reason, 13, 0xffd24e54);
+        TextView reason = a.text(I18n.dynamic(item.reason), 13, 0xffd24e54);
         reason.setPadding(0, a.dp(4), 0, a.dp(10));
         reason.setMaxLines(3);
         reason.setEllipsize(TextUtils.TruncateAt.END);
