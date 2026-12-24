@@ -221,4 +221,21 @@ public final class LineCancelTest {
         }
         try(Session restarted=new Session()) {assertEquals("已取消发送",restarted.store().findMessage(peer.id(),packet,true).state);restarted.open(peer.id());dangerSpan(canceledStamp(restarted.messages()),true);assertFalse(restarted.service.canCancelOutgoing(peer.id(),packet));}
     }
+    @Test public void pureAttachmentHidesDeliveredStampButKeepsTextAndErrorStates()throws Exception {
+        try(Session s=new Session()) {
+            LanNode.Message media=new LanNode.Message();
+            media.outgoing=true;media.text="";media.state="已送达";
+            media.files.add(new Protocol.Attachment(0,"clip.mp4",1024,1));
+            assertEquals("15:27", s.activity.messageMeta("15:27", media, true, true).toString());
+
+            media.state="等待确认";
+            assertEquals("15:27  等待确认", s.activity.messageMeta("15:27", media, true, true).toString());
+
+            media.state="已取消发送";
+            assertEquals("15:27  ● 已取消发送", s.activity.messageMeta("15:27", media, true, true).toString());
+
+            media.text="附带说明";media.state="已送达";
+            assertEquals("15:27  已送达", s.activity.messageMeta("15:27", media, true, false).toString());
+        }
+    }
 }

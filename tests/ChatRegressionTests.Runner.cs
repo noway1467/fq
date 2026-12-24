@@ -537,6 +537,35 @@ namespace FeiqLight.Tests
                     host.Close();
                 }
             });
+            Run("纯附件取消或拒收后隐藏底栏送达对勾，带正文或已保存保留", () => {
+                var glyph = typeof(BubbleHistory).GetMethod("StatusGlyph", BindingFlags.Static | BindingFlags.NonPublic);
+                var desc = typeof(BubbleHistory).GetMethod("StateDescription", BindingFlags.Static | BindingFlags.NonPublic);
+                var pureCanceled = new ChatRecord
+                {
+                    Outgoing = true, State = "已送达", Text = "[文件] clip.mp4", HasAttachments = true,
+                    Transfers = new[] { new FileTransferState { Id = 0, Name = "clip.mp4", Status = "已取消发送" } }
+                };
+                Check((string)glyph.Invoke(null, new object[] { pureCanceled }) == "", "纯附件已取消仍显示送达对勾");
+                Check((string)desc.Invoke(null, new object[] { pureCanceled }) == "", "纯附件已取消仍显示送达提示");
+                var pureRefused = new ChatRecord
+                {
+                    Outgoing = true, State = "已送达", Text = "[文件] clip.mp4", HasAttachments = true,
+                    Transfers = new[] { new FileTransferState { Id = 0, Name = "clip.mp4", Status = "对方已拒绝" } }
+                };
+                Check((string)glyph.Invoke(null, new object[] { pureRefused }) == "", "纯附件被拒收仍显示送达对勾");
+                var withCaption = new ChatRecord
+                {
+                    Outgoing = true, State = "已送达", Text = "看下视频\n[文件] clip.mp4", HasAttachments = true,
+                    Transfers = new[] { new FileTransferState { Id = 0, Name = "clip.mp4", Status = "已取消发送" } }
+                };
+                Check((string)glyph.Invoke(null, new object[] { withCaption }) == "check", "带正文配文的附件不应隐藏送达对勾");
+                var saved = new ChatRecord
+                {
+                    Outgoing = true, State = "已送达", Text = "[文件] clip.mp4", HasAttachments = true,
+                    Transfers = new[] { new FileTransferState { Id = 0, Name = "clip.mp4", Status = "对方已校验保存" } }
+                };
+                Check((string)glyph.Invoke(null, new object[] { saved }) == "check", "已保存附件不应隐藏送达对勾");
+            });
             Run("内置表情面板：单页展示全部表情零子控件、小屏平滑滚动、键盘导航与明暗主题渲染", () => {
                 try
                 {

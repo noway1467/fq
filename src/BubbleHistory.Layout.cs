@@ -90,6 +90,18 @@ namespace FeiqLight
             return r.Outgoing && (r.State ?? "").Contains("取消") ? I18n.T("已取消发送") : "";
         }
 
+        private static bool AllAttachmentsCanceledOrRefused(ChatRecord r)
+        {
+            if (r == null || r.Transfers == null || r.Transfers.Length == 0) return false;
+            if (!String.IsNullOrWhiteSpace(r.DisplayText())) return false;
+            for (int i = 0; i < r.Transfers.Length; i++)
+            {
+                string s = r.Transfers[i].DisplayStatus() ?? "";
+                if (s != "已取消发送" && s != "对方已拒绝") return false;
+            }
+            return true;
+        }
+
         // 可重发消息在气泡外已有感叹号入口，时间旁只画其余状态。单勾表示对方程序已收到。
         private static string StatusGlyph(ChatRecord r)
         {
@@ -100,7 +112,11 @@ namespace FeiqLight
             if (Failed(r)) return "";
             if (state.Contains("失败") || state.Contains("未确认送达")) return "error";
             if (state == "等待确认") return "clock";
-            if (state.Contains("送达")) return "check";
+            if (state.Contains("送达"))
+            {
+                if (AllAttachmentsCanceledOrRefused(r)) return "";
+                return "check";
+            }
             return "";
         }
 
@@ -111,6 +127,7 @@ namespace FeiqLight
             if (state == "等待确认") return I18n.T("等待对方确认");
             if (state.Contains("送达") && !state.Contains("未确认"))
             {
+                if (AllAttachmentsCanceledOrRefused(r)) return "";
                 return I18n.Dynamic(state) + I18n.T("（对方程序已收到，不代表已读）");
             }
             return I18n.Dynamic(state);

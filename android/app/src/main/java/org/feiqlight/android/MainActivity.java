@@ -256,6 +256,12 @@ public final class MainActivity extends Activity implements ChatService.Observer
     CharSequence messageMeta(String prefix, LanNode.Message message, boolean includeDelivery, boolean onScrim) {
         boolean canceled = message.outgoing && message.state.contains("取消");
         if (!message.outgoing || (!includeDelivery && !canceled)) return prefix;
+        // 纯附件/纯媒体气泡的文件卡片已展示实时传输、保存、取消或拒收状态，底层邀请包 ACK 不再重复印出「已送达」。
+        boolean pureAttachment = !message.files.isEmpty()
+                && (message.text == null || message.text.trim().isEmpty());
+        if (!canceled && pureAttachment && "已送达".equals(message.state)) {
+            return prefix;
+        }
         String sep = prefix.isEmpty() ? "" : "  ";
         if (!canceled) return prefix + sep + I18n.dynamic(message.state);
         SpannableStringBuilder value = new SpannableStringBuilder(prefix).append(sep);

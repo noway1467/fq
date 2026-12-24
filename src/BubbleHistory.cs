@@ -756,7 +756,8 @@ namespace FeiqLight
             string tip = stamp == null ? null : stamp.Item2.FormatLocalTime("yyyy-MM-dd HH:mm:ss");
             if (stamp != null && !String.IsNullOrEmpty(stamp.Item2.State))
             {
-                tip = (tip == null ? "" : tip + " · ") + StateDescription(stamp.Item2);
+                string desc = StateDescription(stamp.Item2);
+                if (!String.IsNullOrEmpty(desc)) tip = (tip == null ? "" : tip + " · ") + desc;
             }
             var media=mediaHits.FirstOrDefault(h=>h.Item1.Contains(e.Location));
             if(media!=null)tip=Path.GetFileName(media.Item2)+(tip==null?"":"\n"+tip);
