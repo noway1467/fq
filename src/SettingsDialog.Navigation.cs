@@ -24,6 +24,7 @@ namespace FeiqLight
         private readonly List<RoundedInput> outlinedInputs = new List<RoundedInput>();
         private readonly List<RoundedButton> actionButtons = new List<RoundedButton>();
         private int selectedTab;
+        private bool tabInitialized;
         private TextBox mainHotkeyInput;
         private Keys mainHotkey;
 
@@ -44,19 +45,26 @@ namespace FeiqLight
 
         private void SelectTab(int index)
         {
+            if (tabInitialized && selectedTab == index && pages[index] != null && pages[index].Visible) return;
+            tabInitialized = true;
             selectedTab = index;
-            body.SuspendLayout();
-            body.AutoScrollPosition = Point.Empty;
-            for (int i = 0; i < pages.Length; i++)
+            Action apply = delegate
             {
-                pages[i].Visible = i == index;
-                tabs[i].Active = i == index;
-                tabs[i].AccessibleDescription = I18n.T(i == index ? "当前标签" : "切换标签");
-                tabs[i].Invalidate();
-            }
-            if (pageTitle != null) pageTitle.Text = I18n.T(tabNames[index]);
-            if (pageSubtitle != null) pageSubtitle.Text = I18n.T(tabSubtitles[index]);
-            body.ResumeLayout(true);
+                body.SuspendLayout();
+                body.AutoScrollPosition = Point.Empty;
+                for (int i = 0; i < pages.Length; i++)
+                {
+                    pages[i].Visible = i == index;
+                    tabs[i].Active = i == index;
+                    tabs[i].AccessibleDescription = I18n.T(i == index ? "当前标签" : "切换标签");
+                    tabs[i].Invalidate();
+                }
+                if (pageTitle != null) pageTitle.Text = I18n.T(tabNames[index]);
+                if (pageSubtitle != null) pageSubtitle.Text = I18n.T(tabSubtitles[index]);
+                body.ResumeLayout(true);
+            };
+            if (IsHandleCreated && Visible) FreezeRedraw(body, apply);
+            else apply();
         }
 
         protected override bool ProcessCmdKey(ref Message msg, Keys keyData)

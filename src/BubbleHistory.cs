@@ -338,7 +338,7 @@ namespace FeiqLight
             foreach(string name in new[]{"复制","转发","引用","删除"}) {
                 ToolStripItem command=popupCommands[name];
                 if(!command.Available)continue;
-                actions.Add(new MessageActionPopup.ActionItem {Text=I18n.T(name=="删除"?(file==null?"删除消息":"删除记录"):name),Glyph=name=="复制"?"copy":name=="转发"?"forward":name=="引用"?"quote":"trash",
+                actions.Add(new MessageActionPopup.ActionItem {Text=MessageActionPopup.PopupLabel(name=="删除"?(file==null?"删除消息":"删除记录"):name),Glyph=name=="复制"?"copy":name=="转发"?"forward":name=="引用"?"quote":"trash",
                     Enabled=command.Enabled&&(name!="删除"||file==null||DeleteAttachmentRequested!=null),Danger=name=="删除",Invoke=delegate{
                         if(SelectedRecord!=record)return;
                         if(name=="删除"&&file!=null){if(DeleteAttachmentRequested!=null)DeleteAttachmentRequested(record,file.Id);}
@@ -349,7 +349,7 @@ namespace FeiqLight
             string filePath=file==null?null:file.LocalPath;
             bool localFile=!record.Outgoing&&(file!=null?HasAvailableLocalFile(record,file):localPaths.Length>0);
             if(localFile&&(DeleteFilesRequested!=null||DeleteFileRequested!=null&&(file!=null||localPaths.Length==1)))actions.Add(new MessageActionPopup.ActionItem {
-                Text=I18n.T("删除文件"),Glyph="file-delete",Danger=true,Invoke=delegate{
+                Text=MessageActionPopup.PopupLabel("删除文件"),Glyph="file-delete",Danger=true,Invoke=delegate{
                     if(SelectedRecord!=record)return;
                     if(file!=null&&DeleteFileRequested!=null)DeleteFileRequested(record,filePath);
                     else if(DeleteFilesRequested!=null)DeleteFilesRequested(new[]{record});
@@ -357,16 +357,16 @@ namespace FeiqLight
                 }
             });
             ToolStripItem multiple=popupCommands["多选"];
-            if(multiple.Available)actions.Add(new MessageActionPopup.ActionItem {Text=I18n.T("多选"),Glyph="multi-select",Invoke=delegate{if(SelectedRecord==record)multiple.PerformClick();}});
+            if(multiple.Available)actions.Add(new MessageActionPopup.ActionItem {Text=MessageActionPopup.PopupLabel("多选"),Glyph="multi-select",Invoke=delegate{if(SelectedRecord==record)multiple.PerformClick();}});
             if(file!=null) {
                 if(RejectFileRequested!=null&&CanRejectFile!=null&&CanRejectFile(record,file.Id))actions.Add(new MessageActionPopup.ActionItem {
-                    Text=I18n.T("拒绝此文件"),Glyph="cancel",Danger=true,Invoke=delegate{if(SelectedRecord==record&&CanRejectFile(record,file.Id))RejectFileRequested(record,file.Id);}
+                    Text=MessageActionPopup.PopupLabel("拒绝此文件"),Glyph="cancel",Danger=true,Invoke=delegate{if(SelectedRecord==record&&CanRejectFile(record,file.Id))RejectFileRequested(record,file.Id);}
                 });
             } else if(!record.Outgoing&&RejectFilesRequested!=null&&CanRejectFiles!=null&&CanRejectFiles(record))actions.Add(new MessageActionPopup.ActionItem {
-                Text=I18n.T("拒绝这批"),Glyph="cancel",Danger=true,Invoke=delegate{if(SelectedRecord==record&&CanRejectFiles(record))RejectFilesRequested(record);}
+                Text=MessageActionPopup.PopupLabel("拒绝这批"),Glyph="cancel",Danger=true,Invoke=delegate{if(SelectedRecord==record&&CanRejectFiles(record))RejectFilesRequested(record);}
             });
             if(record.HasAttachments||record.GetLocalFiles().Length>0)actions.Add(new MessageActionPopup.ActionItem {
-                Text=I18n.T("文件操作"),Glyph="file",Invoke=delegate{if(SelectedRecord==record){prepareContextMenu();ContextMenuStrip.Show(this,pressedAt);}}
+                Text=MessageActionPopup.PopupLabel("文件操作"),Glyph="file",Invoke=delegate{if(SelectedRecord==record){prepareContextMenu();ContextMenuStrip.Show(this,pressedAt);}}
             });
             int index=records.IndexOf(record);
             Rectangle anchor=bounds[index];anchor.Offset(0,-ScrollOffset+Shift);

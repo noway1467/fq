@@ -508,7 +508,7 @@ namespace FeiqLight.Tests
                 }
                 finally { Theme.Configure(false, "blue"); RestoreClipboard(clipboard); }
             });
-            Run("联系人悬停提示：只显示联系人名称，不展示长最近消息", () => {
+            Run("联系人列表悬停：保留行高亮且不弹出悬停提示", () => {
                 using (Form host = new Form { ClientSize = new Size(300, 260) })
                 using (ConversationList list = new ConversationList { Dock = DockStyle.Fill })
                 {
@@ -521,21 +521,19 @@ namespace FeiqLight.Tests
                         new ConversationList.Item { Peer = second, Preview = "https://example.com/very/long/url", Time = DateTime.Now }
                     });
                     Application.DoEvents();
-                    ToolTip hint = (ToolTip)Field(list, "rowHint");
+                    Check(typeof(ConversationList).GetField("rowHint", BindingFlags.Instance | BindingFlags.NonPublic) == null, "会话列表不应保留悬停 ToolTip");
                     int rowHeight = (int)typeof(ConversationList).GetProperty("RowHeight", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(list, null);
                     var move = typeof(ConversationList).GetMethod("OnMouseMove", BindingFlags.Instance | BindingFlags.NonPublic);
                     var leave = typeof(ConversationList).GetMethod("OnMouseLeave", BindingFlags.Instance | BindingFlags.NonPublic);
                     move.Invoke(list, new object[] { new MouseEventArgs(MouseButtons.None, 0, 40, rowHeight / 2, 0) });
-                    string tip0 = hint.GetToolTip(list);
-                    Check(tip0 == first.DisplayName && !tip0.Contains("尾段消息") && !tip0.Contains("\n"), "联系人悬停提示仍包含最近消息：" + tip0);
+                    Check((int)Field(list, "hover") == 0, "移入首行未记录悬停行号");
                     move.Invoke(list, new object[] { new MouseEventArgs(MouseButtons.None, 0, 40, rowHeight + rowHeight / 2, 0) });
-                    string tip1 = hint.GetToolTip(list);
-                    Check(tip1 == "phone · #3" && !tip1.Contains("https://"), "同名编号联系人悬停提示错误：" + tip1);
+                    Check((int)Field(list, "hover") == 1, "移入次行未切换悬停行号");
                     move.Invoke(list, new object[] { new MouseEventArgs(MouseButtons.None, 0, 40, rowHeight * 3, 0) });
-                    Check(String.IsNullOrEmpty(hint.GetToolTip(list)), "移入列表空白处未清除提示");
+                    Check((int)Field(list, "hover") == -1, "移入列表空白处未清除悬停态");
                     move.Invoke(list, new object[] { new MouseEventArgs(MouseButtons.None, 0, 40, rowHeight / 2, 0) });
                     leave.Invoke(list, new object[] { EventArgs.Empty });
-                    Check(String.IsNullOrEmpty(hint.GetToolTip(list)), "移出联系人列表未清除提示");
+                    Check((int)Field(list, "hover") == -1, "移出联系人列表未清除悬停态");
                     host.Close();
                 }
             });

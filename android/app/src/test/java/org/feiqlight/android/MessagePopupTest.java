@@ -128,4 +128,37 @@ public final class MessagePopupTest {
             assertFalse(views(session.popup().getContentView()).stream().anyMatch(view->view instanceof Button&&"拒绝这批".contentEquals(((Button)view).getText())));
         }
     }
+    @Test public void englishMessagePopupUsesConciseSingleLineLabelsWithoutClipping()throws Exception {
+        Context app=RuntimeEnvironment.getApplication();
+        app.getSharedPreferences("settings",0).edit().putString("language","en").commit();
+        try(Session session=new Session(false,true)) {
+            assertEquals("Clipboard text received from bphone", I18n.dynamic("已收到 bphone 推送的剪贴板文本"));
+            assertEquals("[File] demo.png", I18n.preview("[文件] demo.png"));
+            invoke(session.activity,"messageActions",new Class<?>[]{LanNode.Message.class,LanNode.Peer.class},session.message,session.peer);
+            PopupWindow popup=session.popup();
+            assertTrue(popup.isShowing());
+            measure(popup.getContentView(),popup.getWidth(),popup.getHeight());
+            List<Button> buttons=views(popup.getContentView()).stream()
+                    .filter(view->view instanceof Button)
+                    .map(view->(Button)view)
+                    .collect(java.util.stream.Collectors.toList());
+            assertEquals(
+                    Arrays.asList("Copy","Forward","Reply","Delete","Del File","Select","Files"),
+                    buttons.stream().map(b->b.getText().toString()).collect(java.util.stream.Collectors.toList()));
+            for(Button btn:buttons) {
+                assertTrue("英文弹窗按钮应保持单行：" + btn.getText(), btn.getLineCount() <= 1);
+                assertTrue("英文弹窗按钮宽度不足：" + btn.getText(), btn.getWidth() > 0 && btn.getHeight() > 0);
+            }
+            for(int i=0;i<buttons.size();i++) {
+                Rect a=new Rect();buttons.get(i).getHitRect(a);
+                for(int j=i+1;j<buttons.size();j++) {
+                    Rect b=new Rect();buttons.get(j).getHitRect(b);
+                    assertFalse("英文弹窗按钮重叠", Rect.intersects(a,b));
+                }
+            }
+        } finally {
+            app.getSharedPreferences("settings",0).edit().putString("language","zh").commit();
+            I18n.setLanguage(I18n.ZH);
+        }
+    }
 }

@@ -57,6 +57,16 @@ namespace FeiqLight
             return FormatSafe(template, args);
         }
 
+        public static string Preview(string text)
+        {
+            if (!IsEnglish || String.IsNullOrEmpty(text)) return text;
+            if (text.StartsWith("[文件] ", StringComparison.Ordinal))
+                return "[File] " + text.Substring(5);
+            if (text.StartsWith("你：[文件] ", StringComparison.Ordinal))
+                return "You: [File] " + text.Substring(7);
+            return text;
+        }
+
         public static string Dynamic(string text)
         {
             if (!IsEnglish || String.IsNullOrEmpty(text)) return text;
@@ -185,7 +195,42 @@ namespace FeiqLight
             if (text.StartsWith("发现新版 ", StringComparison.Ordinal))
                 return "Update available: " + text.Substring(5);
             if (text.StartsWith("检查失败（", StringComparison.Ordinal) && text.EndsWith("）", StringComparison.Ordinal))
-                return "Check failed (" + TranslateSegment(text.Substring(5, text.Length - 6), map) + ")";
+                return "Check failed (" + TranslateSegment(SliceBetween(text, "检查失败（", "）"), map) + ")";
+            if (text.StartsWith("已收到 ", StringComparison.Ordinal) && text.EndsWith(" 推送的剪贴板文本", StringComparison.Ordinal))
+                return "Clipboard text received from " + SliceBetween(text, "已收到 ", " 推送的剪贴板文本");
+            if (text.StartsWith("已收到 ", StringComparison.Ordinal) && text.EndsWith(" 推送的剪贴板图片", StringComparison.Ordinal))
+                return "Clipboard image received from " + SliceBetween(text, "已收到 ", " 推送的剪贴板图片");
+            if (text.EndsWith(" 推送了剪贴板文本", StringComparison.Ordinal))
+                return "Clipboard text from " + SliceBetween(text, "", " 推送了剪贴板文本");
+            if (text.EndsWith(" 推送了剪贴板图片", StringComparison.Ordinal))
+                return "Clipboard image from " + SliceBetween(text, "", " 推送了剪贴板图片");
+            if (text.EndsWith("，保留断点", StringComparison.Ordinal))
+                return TranslateSegment(SliceBetween(text, "", "，保留断点"), map) + ", checkpoint kept";
+            if (text.StartsWith("待接收文件已达设置上限 ", StringComparison.Ordinal) &&
+                text.EndsWith("，可调大上限后从传输任务继续。", StringComparison.Ordinal))
+            {
+                return "Pending file limit (" + SliceBetween(text, "待接收文件已达设置上限 ", "，可调大上限后从传输任务继续。") +
+                    ") reached; raise limit and resume in Transfers.";
+            }
+            if (text.StartsWith("已重新发起当前范围 ", StringComparison.Ordinal) &&
+                text.EndsWith(" 项失败任务。", StringComparison.Ordinal))
+            {
+                return "Retried " + SliceBetween(text, "已重新发起当前范围 ", " 项失败任务。") + " failed tasks.";
+            }
+            if (text.StartsWith("已取消当前范围 ", StringComparison.Ordinal) &&
+                text.EndsWith(" 项未完成任务。", StringComparison.Ordinal))
+            {
+                return "Canceled " + SliceBetween(text, "已取消当前范围 ", " 项未完成任务。") + " active tasks.";
+            }
+            if (text.StartsWith("重新发送给“", StringComparison.Ordinal) && text.EndsWith("”？", StringComparison.Ordinal))
+                return "Resend to \"" + SliceBetween(text, "重新发送给“", "”？") + "\"?";
+            if (text.StartsWith("已删除 ", StringComparison.Ordinal) &&
+                text.EndsWith(" 项附件记录。", StringComparison.Ordinal))
+            {
+                return "Deleted " + SliceBetween(text, "已删除 ", " 项附件记录。") + " file records.";
+            }
+            if (text.StartsWith("[文件] ", StringComparison.Ordinal))
+                return "[File] " + text.Substring(5);
 
             Match m = Regex.Match(text, @"^(.+?)（Windows 错误 (\d+)）$");
             if (m.Success)
@@ -194,6 +239,12 @@ namespace FeiqLight
                 return prefix + " (Windows error " + m.Groups[2].Value + ")";
             }
             return text;
+        }
+
+        private static string SliceBetween(string text, string prefix, string suffix)
+        {
+            int len = text.Length - prefix.Length - suffix.Length;
+            return len <= 0 ? "" : text.Substring(prefix.Length, len);
         }
 
         private static string TranslatePrefix(string head, Dictionary<string, string> map)
@@ -252,6 +303,14 @@ namespace FeiqLight
                 case "快捷键注册失败": return "Hotkey register failed";
                 case "原快捷键释放失败": return "Previous hotkey release failed";
                 case "未知参数": return "Unknown argument";
+                case "附件草稿未保存，原副本保留": return "Attachment draft not saved; original kept";
+                case "对方已取消发送；断点清理未完成": return "Sender canceled; checkpoint cleanup failed";
+                case "对方已取消发送；本地处理未完成": return "Sender canceled; local cleanup failed";
+                case "记录已删除，部分断点未能清理": return "Record deleted; some checkpoints remain";
+                case "已本地拒收；断点清理未完成": return "Declined locally; checkpoint cleanup failed";
+                case "设备身份核对未通过": return "Device identity mismatch";
+                case "保存目录不可访问，请检查权限": return "Save folder inaccessible; check permissions";
+                case "已迁移并切换保存位置。原副本保留在": return "History migrated; original kept at";
                 default: return head;
             }
         }

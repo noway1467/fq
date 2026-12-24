@@ -142,7 +142,7 @@ public final class PhoneRemoteService extends Service implements PhoneRemoteAcce
             main.post(heartbeat);
         } catch (Exception error) {
             android.util.Log.e("FeiQRemote", "手机远控启动失败", error);
-            android.widget.Toast.makeText(this, "手机远控未开启：" + error.getMessage(), android.widget.Toast.LENGTH_LONG).show();
+            android.widget.Toast.makeText(this, I18n.dynamic("手机远控未开启：" + error.getMessage()), android.widget.Toast.LENGTH_LONG).show();
             requestStop();
         }
         return START_NOT_STICKY;
@@ -238,7 +238,7 @@ public final class PhoneRemoteService extends Service implements PhoneRemoteAcce
                     throw new ToolsHttp.Failure(403, "手机远控已停止或屏幕已锁定");
                 }
                 getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("飞Q远控", text));
-                android.widget.Toast.makeText(this, "远控已写入剪贴板", android.widget.Toast.LENGTH_SHORT).show();
+                android.widget.Toast.makeText(this, I18n.t("远控已写入剪贴板"), android.widget.Toast.LENGTH_SHORT).show();
                 result.complete(null);
             } catch (Exception e) { result.completeExceptionally(e); }
         };

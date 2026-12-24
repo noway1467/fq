@@ -95,12 +95,13 @@ namespace FeiqLight
             {
                 Graphics g = e.Graphics;
                 g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 float scale = g.DpiX / 96F;
                 string[] hex = Theme.PaletteHex(dark.Checked, AccentKeys[accentIndex]);
                 Color blue = Theme.Hex(hex[0]);
                 Color surface = Theme.Hex(hex[1]);
                 Color ink = Theme.Hex(hex[2]);
-                var rect = new RectangleF(.5F, .5F, Math.Max(2, preview.Width - 1), Math.Max(2, preview.Height - 1));
+                var rect = new RectangleF(1F, 1F, Math.Max(2, preview.Width - 2), Math.Max(2, preview.Height - 2));
                 float r = Math.Min(12 * scale, Math.Min(rect.Width, rect.Height) / 2F);
                 using (GraphicsPath frame = Theme.RoundedF(rect, r))
                 {

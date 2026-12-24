@@ -652,7 +652,7 @@ namespace FeiqLight
             try
             {
                 Clipboard.SetText(Link());
-                copy.Text = "已复制";
+                copy.Text = I18n.T("已复制");
                 copyReset.Stop();
                 copyReset.Start();
             }

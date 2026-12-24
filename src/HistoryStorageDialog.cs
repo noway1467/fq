@@ -141,9 +141,9 @@ namespace FeiqLight
                 }
             };
             move.Click+=async delegate {
-                using(var picker=new FolderBrowserDialog{Description="选择聊天记录保存文件夹；迁移后原副本保留",SelectedPath=store.HistoryRoot}) {
+                using(var picker=new FolderBrowserDialog{Description=I18n.T("选择聊天记录保存文件夹；迁移后原副本保留"),SelectedPath=store.HistoryRoot}) {
                     if(picker.ShowDialog(this)!=DialogResult.OK)return;string destination=picker.SelectedPath;
-                    await run("正在复制并校验聊天记录…",async ()=>{string old=store.HistoryRoot;string next=await Task.Run(()=>store.MigrateHistory(destination));path.Text=next;status.Text="已迁移并切换保存位置。原副本保留在："+old;});
+                    await run("正在复制并校验聊天记录…",async ()=>{string old=store.HistoryRoot;string next=await Task.Run(()=>store.MigrateHistory(destination));path.Text=next;status.Text=I18n.Dynamic("已迁移并切换保存位置。原副本保留在："+old);});
                 }
             };
             EventHandler save = async (sender, args) => {
@@ -163,7 +163,7 @@ namespace FeiqLight
                                 SecureIdentity.AtomicBytes(target, bytes);
                                 return bytes.Length;
                             });
-                            status.Text = "已导出 " + selected.Count + " 个联系人 · " + Theme.SizeText(length);
+                            status.Text = I18n.Tf("已导出 {0} 个联系人 · {1}", selected.Count, Theme.SizeText(length));
                         });
                     }
                 }
@@ -179,13 +179,13 @@ namespace FeiqLight
                         string password = needsPassword ? AskPassword(false) : null;
                         if (needsPassword && password == null)
                         {
-                            status.Text = "已取消导入";
+                            status.Text = I18n.T("已取消导入");
                             return;
                         }
                         var bundle = await Task.Run(() => HistoryBackup.Decode(bytes, password));
-                        if(!bundle.contacts.Any(contact=>contact.messages.Length>0)){status.Text="备份中没有可导入的聊天记录。";return;}
-                        using(var choose=new HistoryContactsDialog(bundle.contacts,true)){if(choose.ShowDialog(this)!=DialogResult.OK){status.Text="已取消导入";return;}ISet<string> selected=choose.Selected;
-                            status.Text="正在合并记录…";int added=await Task.Run(()=>store.ImportHistory(bundle,selected));imported();path.Text=store.HistoryRoot;status.Text=added==0?"没有新增记录，重复或已删除的记录已跳过。":"已导入 "+added+" 条记录，重复或已删除记录已跳过。";
+                        if(!bundle.contacts.Any(contact=>contact.messages.Length>0)){status.Text=I18n.T("备份中没有可导入的聊天记录。");return;}
+                        using(var choose=new HistoryContactsDialog(bundle.contacts,true)){if(choose.ShowDialog(this)!=DialogResult.OK){status.Text=I18n.T("已取消导入");return;}ISet<string> selected=choose.Selected;
+                            status.Text=I18n.T("正在合并记录…");int added=await Task.Run(()=>store.ImportHistory(bundle,selected));imported();path.Text=store.HistoryRoot;status.Text=added==0?I18n.T("没有新增记录，重复或已删除的记录已跳过。"):I18n.Tf("已导入 {0} 条记录，重复或已删除记录已跳过。", added);
                         }
                     });
                 }

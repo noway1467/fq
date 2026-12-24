@@ -39,9 +39,11 @@ final class MessageActionPopup extends PopupWindow {
         box.setMargins(host.dp(8),host.dp(16),host.dp(8),host.dp(8));surface.addView(grid,box);
         for(int index=0;index<actions.size();index++) {
             ActionItem action=actions.get(index);
-            String display = I18n.t(action.label);
-            Button button=new Button(host);button.setText(display);button.setAllCaps(false);button.setTextSize(13);
-            button.setContentDescription(display);button.setGravity(Gravity.CENTER);button.setMaxLines(2);button.setEllipsize(TextUtils.TruncateAt.END);
+            String display = popupLabel(action.label);
+            Button button=new Button(host);button.setText(display);button.setAllCaps(false);
+            button.setTextSize(I18n.isEnglish() ? 12 : 13);
+            button.setContentDescription(display);button.setGravity(Gravity.CENTER);
+            button.setSingleLine(true);button.setEllipsize(TextUtils.TruncateAt.END);
             button.setMinWidth(0);button.setMinimumWidth(0);button.setMinHeight(0);button.setMinimumHeight(0);
             button.setPadding(host.dp(4),host.dp(3),host.dp(4),host.dp(3));button.setEnabled(action.enabled);
             int color=action.enabled?action.danger?0xffff999e:0xfff5f5f5:0xffa6a9ae;
@@ -58,6 +60,25 @@ final class MessageActionPopup extends PopupWindow {
         setFocusable(false);setOutsideTouchable(true);setInputMethodMode(INPUT_METHOD_NOT_NEEDED);
         setClippingEnabled(true);
     }
+    static String popupLabel(String zhLabel) {
+        if (!I18n.isEnglish() || zhLabel == null) return zhLabel;
+        switch (zhLabel) {
+            case "复制": return "Copy";
+            case "转发": return "Forward";
+            case "引用": return "Reply";
+            case "删除消息": return "Delete";
+            case "删除记录": return "Del Log";
+            case "删除文件": return "Del File";
+            case "多选": return "Select";
+            case "拒绝这批":
+            case "拒绝此文件": return "Decline";
+            case "取消发送": return "Cancel";
+            case "全文": return "Full";
+            case "文件操作": return "Files";
+            default: return I18n.t(zhLabel);
+        }
+    }
+
     void showNear(View target) {anchor=target;place(false);}
     void reposition() {if(isShowing())place(true);}
     private void place(boolean update) {

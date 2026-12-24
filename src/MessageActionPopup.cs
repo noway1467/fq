@@ -25,10 +25,16 @@ namespace FeiqLight
             AutoSize=false; LayoutStyle=ToolStripLayoutStyle.Table;
             Padding=new Padding(Dp(8),Dp(16),Dp(8),Dp(8));
             BackColor=MenuSurface; ForeColor=MenuInk; Font=Theme.Body;
-            AccessibleName="消息悬浮菜单"; AccessibleRole=AccessibleRole.MenuPopup;
+            AccessibleName=I18n.T("消息悬浮菜单"); AccessibleRole=AccessibleRole.MenuPopup;
             DropShadowEnabled=true; Renderer=new PopupRenderer(this);
             int columns=actions.Count>6?4:3, rows=(actions.Count+columns-1)/columns;
-            int cellWidth=Dp(94), cellHeight=Dp(58);
+            int maxText=0;
+            foreach(ActionItem action in actions)
+            {
+                int w=TextRenderer.MeasureText(action.Text??"",Font,Size.Empty,TextFormatFlags.SingleLine|TextFormatFlags.NoPrefix).Width;
+                if(w>maxText)maxText=w;
+            }
+            int cellWidth=Math.Max(Dp(94),maxText+Dp(20)), cellHeight=Dp(58);
             Size=new Size(columns*cellWidth+Padding.Horizontal,rows*cellHeight+Padding.Vertical);
             var layout=(TableLayoutSettings)LayoutSettings;
             layout.ColumnCount=columns; layout.RowCount=rows;
@@ -45,7 +51,7 @@ namespace FeiqLight
                     Padding=new Padding(Dp(4),Dp(3),Dp(4),Dp(3)), Image=image,
                     ImageScaling=ToolStripItemImageScaling.None, TextImageRelation=TextImageRelation.ImageAboveText,
                     ImageAlign=ContentAlignment.MiddleCenter, TextAlign=ContentAlignment.MiddleCenter,
-                    AccessibleName=action.Text, Enabled=action.Enabled,
+                    AccessibleName=action.Text, Enabled=action.Enabled, Tag=action.Glyph,
                     ForeColor=action.Danger?MenuDanger:MenuInk
                 };
                 ActionItem selectedAction=action;
@@ -85,10 +91,30 @@ namespace FeiqLight
             path.AddPolygon(new[]{new Point(arrowX-arrow,baseY),new Point(arrowX,arrowAbove?1:Height-1),new Point(arrowX+arrow,baseY)});
             return path;
         }
+        internal static string PopupLabel(string zhLabel)
+        {
+            if (!I18n.IsEnglish || String.IsNullOrEmpty(zhLabel)) return zhLabel;
+            switch (zhLabel)
+            {
+                case "复制": return "Copy";
+                case "转发": return "Forward";
+                case "引用": return "Reply";
+                case "删除消息": return "Delete";
+                case "删除记录": return "Del Log";
+                case "删除文件": return "Del File";
+                case "多选": return "Select";
+                case "拒绝这批":
+                case "拒绝此文件": return "Decline";
+                case "取消发送": return "Cancel";
+                case "全文": return "Full";
+                case "文件操作": return "Files";
+                default: return I18n.T(zhLabel);
+            }
+        }
         protected override bool ProcessCmdKey(ref Message message, Keys keyData)
         {
             if(keyData==(Keys.Control|Keys.C)) {
-                foreach(ToolStripItem item in Items)if(item.Text=="复制"&&item.Enabled){item.PerformClick();return true;}
+                foreach(ToolStripItem item in Items)if((item.Tag as string=="copy"||item.Text=="复制"||item.Text=="Copy")&&item.Enabled){item.PerformClick();return true;}
             }
             return base.ProcessCmdKey(ref message,keyData);
         }

@@ -132,11 +132,53 @@ namespace FeiqLight.Tests
                 AppSettings reloaded = store.LoadSettings();
                 Check(reloaded.Language == "en", "重载后语言未持久化");
                 I18n.Configure(reloaded.Language);
+                Check(I18n.Dynamic("已收到 bphone 推送的剪贴板文本") == "Clipboard text received from bphone",
+                    "剪贴板文本接收状态未翻译：" + I18n.Dynamic("已收到 bphone 推送的剪贴板文本"));
+                Check(I18n.Dynamic("已收到 bphone 推送的剪贴板图片") == "Clipboard image received from bphone",
+                    "剪贴板图片接收状态未翻译");
+                Check(I18n.Preview("[文件] demo.png") == "[File] demo.png",
+                    "会话文件预览前缀未翻译：" + I18n.Preview("[文件] demo.png"));
+                var popupActions = new[] { "复制", "转发", "引用", "删除记录", "删除文件", "多选", "文件操作" }
+                    .Select(name => new MessageActionPopup.ActionItem
+                    {
+                        Text = MessageActionPopup.PopupLabel(name),
+                        Glyph = "copy",
+                        Invoke = delegate { }
+                    }).ToList();
+                using (var popup = new MessageActionPopup(popupActions, 1F))
+                {
+                    foreach (ToolStripItem item in popup.Items)
+                    {
+                        int need = TextRenderer.MeasureText(
+                            item.Text, popup.Font, Size.Empty,
+                            TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width;
+                        Check(item.Width >= need + 8,
+                            string.Format("Windows 悬浮菜单按钮过窄：{0} width={1} need={2}", item.Text, item.Width, need));
+                    }
+                }
                 using (var enDialog = new SettingsDialog(reloaded, root, 2425))
                 {
                     enDialog.Show();
                     Application.DoEvents();
                     Check(enDialog.Text == "Settings", "英文设置标题未切换：" + enDialog.Text);
+                    RoundedButton enChoice = (RoundedButton)Find<Button>(enDialog, "English");
+                    using (Bitmap bmp = new Bitmap(enChoice.Width, enChoice.Height))
+                    {
+                        enChoice.DrawToBitmap(bmp, new Rectangle(0, 0, bmp.Width, bmp.Height));
+                        int midX = bmp.Width / 2, midY = bmp.Height / 2;
+                        Func<Color, bool> isBlueEdge = c => c.B > c.R + 40 && c.B > 150;
+                        bool leftEdge = false, rightEdge = false, topEdge = false, bottomEdge = false;
+                        for (int d = 0; d < 4; d++)
+                        {
+                            if (isBlueEdge(bmp.GetPixel(d, midY))) leftEdge = true;
+                            if (isBlueEdge(bmp.GetPixel(bmp.Width - 1 - d, midY))) rightEdge = true;
+                            if (isBlueEdge(bmp.GetPixel(midX, d))) topEdge = true;
+                            if (isBlueEdge(bmp.GetPixel(midX, bmp.Height - 1 - d))) bottomEdge = true;
+                        }
+                        Check(leftEdge && rightEdge && topEdge && bottomEdge,
+                            string.Format("选中选项按钮四边蓝色边框不完整：L={0} R={1} T={2} B={3}",
+                                leftEdge, rightEdge, topEdge, bottomEdge));
+                    }
                     foreach (string tab in new[] { "General", "Theme", "Files", "Logs", "About" })
                     {
                         Button tabBtn = Find<Button>(enDialog, "Settings tab: " + tab);

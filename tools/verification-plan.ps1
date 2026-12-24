@@ -298,7 +298,7 @@ function Get-VerificationPlan([string[]]$Files) {
         @{ Pattern = '^assets/i18n/en\.txt$'
             WindowsPerformance = @('UI')
             AndroidTests = @("${android}UiSettingsFlowTest.languageSettingPersistsRerendersEnglishWithoutOverflowAndRestoresChinese") },
-        @{ Pattern = '^src/(I18n|Program|ConfirmDialog\.Connection|ConnectionCodeDialog|ConversationList|ChatForm\.ClipboardSync|EmojiPicker|GuestTextWindow|HistoryCleanupDialog|HistoryDialog|SettingsDialog\.(Navigation|Appearance)|ToolsWindow|TransferSourceStrip)\.cs$'
+        @{ Pattern = '^src/(I18n|Program|ConfirmDialog\.Connection|ConnectionCodeDialog|ConversationList|ChatForm\.ClipboardSync|EmojiPicker|GuestTextWindow|HistoryCleanupDialog|HistoryDialog|MessageActionPopup|Motion|SettingsDialog\.(Navigation|Appearance)|ThemedControls|ToolsWindow|TransferSourceStrip)\.cs$'
             WindowsPerformance = @('UI') },
         @{ Pattern = '^tests/UiSmokeTests\.SettingsTabs\.cs$'
             WindowsPerformance = @('UI') },

@@ -17,7 +17,7 @@ namespace FeiqLight
         private sealed class RowMotion
         {
             internal readonly Tween Hover, Selected;
-            internal RowMotion(Control owner, bool selected) { Hover = new Tween(owner, 150, 0); Selected = new Tween(owner, 180, selected ? 1 : 0); }
+            internal RowMotion(Control owner, bool selected) { Hover = new Tween(owner, 95, 0); Selected = new Tween(owner, 120, selected ? 1 : 0); }
         }
         private readonly Dictionary<string, RowMotion> rowMotion = new Dictionary<string, RowMotion>(StringComparer.Ordinal);
         private string selectedId;
@@ -43,7 +43,6 @@ namespace FeiqLight
         // 空列表提示：无联系人与搜索无结果使用不同文案。
         public string EmptyText = I18n.T("暂无会话"), EmptyHint = I18n.T("同一局域网内启动飞Q的设备会自动出现");
         private int hover = -1;
-        private readonly ToolTip rowHint = new ToolTip();
         private int RowHeight { get { return Dp(68); } }
         private int ListTop { get { return Dp(4); } }
         public ConversationList() { BackColor = Theme.Surface; TabStop = true; AccessibleName = I18n.T("会话列表"); AccessibleRole = AccessibleRole.List; }
@@ -58,10 +57,10 @@ namespace FeiqLight
         private void SetHovered(int index)
         {
             if (hover == index) return;
-            if (hover >= 0) MotionFor(items[hover].Peer.Id).Hover.Set(0);
+            if (hover >= 0 && hover < items.Count) MotionFor(items[hover].Peer.Id).Hover.Set(0);
             hover = index;
-            if (hover >= 0) MotionFor(items[hover].Peer.Id).Hover.Set(1);
-            rowHint.SetToolTip(this, hover < 0 ? null : items[hover].Peer.DisplayName); Invalidate();
+            if (hover >= 0 && hover < items.Count) MotionFor(items[hover].Peer.Id).Hover.Set(1);
+            Invalidate();
         }
         public void ActivatePeer(int index)
         {
@@ -75,7 +74,6 @@ namespace FeiqLight
             SetHovered(next);
         }
         protected override void OnMouseLeave(EventArgs e) { SetHovered(-1); base.OnMouseLeave(e); }
-        protected override void Dispose(bool disposing) { if (disposing) rowHint.Dispose(); base.Dispose(disposing); }
         protected override void OnMouseUp(MouseEventArgs e) { base.OnMouseUp(e); ScrollbarMouseUp(e); }
         protected override void OnMouseDown(MouseEventArgs e)
         {
@@ -177,9 +175,9 @@ namespace FeiqLight
                     string you = I18n.T("你：");
                     int prefix = TextRenderer.MeasureText(g, you, Theme.Body, Size.Empty, Line).Width;
                     TextRenderer.DrawText(g, you, Theme.Body, new Rectangle(preview.X, preview.Y, Math.Min(prefix + Dp(4), preview.Width), preview.Height), selected ? Color.White : Theme.Blue, prefix <= preview.Width ? (Line & ~TextFormatFlags.EndEllipsis) : Line);
-                    ColorEmoji.DrawSingleLine(g, text.Substring(2), Theme.Body, new Rectangle(preview.X + prefix, preview.Y, Math.Max(1, preview.Width - prefix), preview.Height), muted, Line);
+                    ColorEmoji.DrawSingleLine(g, I18n.Preview(text.Substring(2)), Theme.Body, new Rectangle(preview.X + prefix, preview.Y, Math.Max(1, preview.Width - prefix), preview.Height), muted, Line);
                 }
-                else ColorEmoji.DrawSingleLine(g, text, Theme.Body, preview, muted, Line);
+                else ColorEmoji.DrawSingleLine(g, I18n.Preview(text), Theme.Body, preview, muted, Line);
             }
             DrawScrollbar(g);
         }

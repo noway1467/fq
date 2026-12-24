@@ -45,14 +45,14 @@ namespace FeiqLight
                 true);
             FlatStyle = FlatStyle.Flat;
             FlatAppearance.BorderSize = 0;
-            hover = new Tween(this, 150, 0);
-            press = new Tween(this, 160, 0);
+            hover = new Tween(this, 95, 0);
+            press = new Tween(this, 80, 0);
             rippleStep = delegate
             {
                 if (IsDisposed || !Visible || !Enabled) return false;
                 Invalidate();
                 // 长按扩散完成后画面不再变化，松开时再启动退场，避免一直占用 UI 线程。
-                return pressed ? Motion.Now - rippleStart < 240 : Motion.Now - rippleEnd < 220;
+                return pressed ? Motion.Now - rippleStart < 170 : Motion.Now - rippleEnd < 140;
             };
         }
 
@@ -85,7 +85,7 @@ namespace FeiqLight
         {
             if (!pressed) return;
             pressed = false;
-            rippleEnd = Math.Max(Motion.Now, rippleStart + 80);
+            rippleEnd = Math.Max(Motion.Now, rippleStart + 45);
             press.Set(0);
             Motion.Run(rippleStep);
         }
@@ -162,6 +162,7 @@ namespace FeiqLight
             Color back = PlainHover && Radius == 0 ? BackColor : ParentBack();
             g.Clear(back);
             g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             float scale = g.DpiX / 96F;
             double h = hover.Value;
             bool primary = !Tab &&
@@ -183,11 +184,16 @@ namespace FeiqLight
             }
             float inset = Radius > 0 ? (float)press.Value * scale : 0;
             float drop = Raised && !Tab ? Math.Max(1F, (float)Math.Round(scale)) : 0;
+            bool hasBorder = !Tab && !Border.IsEmpty;
+            bool accentBorder = hasBorder && Border.ToArgb() == Theme.Blue.ToArgb();
+            float borderWidth = !hasBorder ? 0F : (accentBorder ? Math.Max(1.5F, 1.5F * scale) : 1F);
+            // 描边居中绘制，按半个笔宽再留 0.5px 抗锯齿余量内缩，确保高 DPI 下四边圆角完整不裁切。
+            float edgePad = hasBorder ? borderWidth * 0.5F + 0.5F : 0.5F;
             var area = new RectangleF(
-                .5F + inset,
-                .5F + inset,
-                Width - 1 - inset * 2,
-                Height - 1 - inset * 2 - drop);
+                edgePad + inset,
+                edgePad + inset,
+                Math.Max(2F, Width - edgePad * 2 - inset * 2),
+                Math.Max(2F, Height - edgePad * 2 - inset * 2 - drop));
             float radius = Math.Min(Radius * scale, Math.Min(area.Width, area.Height) / 2);
             using (GraphicsPath path = Theme.RoundedF(area, radius))
             {
@@ -209,19 +215,17 @@ namespace FeiqLight
                 {
                     using (var b = new SolidBrush(fill)) g.FillPath(b, path);
                 }
-                if (!Tab && !Border.IsEmpty)
+                if (hasBorder)
                 {
-                    bool accentBorder = Border.ToArgb() == Theme.Blue.ToArgb();
                     Color hoverBorder = Theme.Blend(Theme.Ink, Border, Theme.Dark ? .18F : .12F);
                     Color stroke = Enabled ? Motion.Mix(Border, hoverBorder, h) : Theme.Blend(Border, back, .55F);
-                    float width = accentBorder ? Math.Max(1.25F, 1.35F * scale) : 1F;
-                    using (var edge = new Pen(stroke, width)) g.DrawPath(edge, path);
+                    using (var edge = new Pen(stroke, borderWidth)) g.DrawPath(edge, path);
                 }
                 double since = Motion.Now - rippleStart;
-                if (!PlainHover && since >= 0 && since < 100000 && (pressed || Motion.Now - rippleEnd < 220))
+                if (!PlainHover && since >= 0 && since < 100000 && (pressed || Motion.Now - rippleEnd < 140))
                 {
-                    double grow = Motion.EaseOut(Math.Min(1, since / 240));
-                    double fade = pressed ? 1 : Math.Max(0, 1 - Math.Max(0, Motion.Now - rippleEnd) / 220);
+                    double grow = Motion.EaseOut(Math.Min(1, since / 170));
+                    double fade = pressed ? 1 : Math.Max(0, 1 - Math.Max(0, Motion.Now - rippleEnd) / 140);
                     float reach = (float)(Math.Sqrt(Width * Width + Height * Height) * grow);
                     GraphicsState clip = g.Save();
                     g.SetClip(path, CombineMode.Intersect);
@@ -367,8 +371,10 @@ namespace FeiqLight
             e.Graphics.Clear(BackColor);
             if (Width < 4 || Height < 4) return;
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            e.Graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
             float scale = e.Graphics.DpiX / 96F;
-            var face = new RectangleF(.5F, .5F, Width - 1, Height - 1);
+            float pad = !Border.IsEmpty ? 1F : .5F;
+            var face = new RectangleF(pad, pad, Math.Max(2F, Width - pad * 2), Math.Max(2F, Height - pad * 2));
             if (Raised && Width > 8 * scale && Height > 8 * scale)
             {
                 face.Inflate(-2 * scale, -2 * scale);
@@ -568,8 +574,8 @@ namespace FeiqLight
             AutoSize = false;
             Height = 42;
             Cursor = Cursors.Hand;
-            knob = new Tween(this, 170, 0);
-            hover = new Tween(this, 140, 0);
+            knob = new Tween(this, 125, 0);
+            hover = new Tween(this, 95, 0);
         }
 
         protected override void OnHandleCreated(EventArgs e)

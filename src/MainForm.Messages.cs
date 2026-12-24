@@ -42,7 +42,7 @@ namespace FeiqLight
                 () => store.AppendIncoming(message.Record),
                 _ => Ui(() => PublishIncomingMessage(message)),
                 inserted => inserted,
-                error => Ui(() => status.Text = "聊天记录保存失败：" + error.Message),
+                error => Ui(() => status.Text = I18n.Dynamic("聊天记录保存失败：" + error.Message)),
                 "聊天记录保存失败");
         }
 
@@ -82,8 +82,8 @@ namespace FeiqLight
                     int pendingTotal = chats.Values.Sum(item => item.PendingFileCount) +
                         (loaded ? 0 : message.Files.Count);
                     if (pendingTotal <= network.Settings.PendingFileLimit) chat.AddAttachments(message);
-                    else status.Text = "待接收文件已达设置上限 " + network.Settings.PendingFileLimit +
-                        "，可调大上限后从传输任务继续。";
+                    else status.Text = I18n.Dynamic("待接收文件已达设置上限 " + network.Settings.PendingFileLimit +
+                        "，可调大上限后从传输任务继续。");
                 }
             }
             latestSender = message.Peer;
@@ -91,7 +91,7 @@ namespace FeiqLight
             if (!visible && network.Settings.Notifications)
             {
                 tray.BalloonTipTitle = message.Peer.DisplayName;
-                tray.BalloonTipText = message.Files.Count > 0 ? "收到文件" : "收到新消息";
+                tray.BalloonTipText = I18n.T(message.Files.Count > 0 ? "收到文件" : "收到新消息");
                 tray.ShowBalloonTip(3000);
             }
         }

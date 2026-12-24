@@ -30,7 +30,7 @@ namespace FeiqLight
                     ControlStyles.OptimizedDoubleBuffer |
                     ControlStyles.AllPaintingInWmPaint,
                     true);
-                hover = new Tween(this, 140, 0);
+                hover = new Tween(this, 95, 0);
             }
 
             protected override void OnMouseEnter(EventArgs e)
@@ -606,9 +606,16 @@ namespace FeiqLight
         {
             RoundedButton rounded = button as RoundedButton;
             if (rounded == null) return;
-            rounded.BackColor = selected ? Theme.Sky : Theme.Ice;
-            rounded.ForeColor = selected ? Theme.OnPrimaryContainer : Theme.Ink;
-            rounded.Border = selected ? Theme.Blue : Theme.OutlineVariant;
+            Color back = selected ? Theme.Sky : Theme.Ice;
+            Color fore = selected ? Theme.OnPrimaryContainer : Theme.Ink;
+            Color border = selected ? Theme.Blue : Theme.OutlineVariant;
+            if (rounded.BackColor == back && rounded.ForeColor == fore && rounded.Border == border && rounded.Radius == 8)
+            {
+                return;
+            }
+            rounded.BackColor = back;
+            rounded.ForeColor = fore;
+            rounded.Border = border;
             rounded.Radius = 8;
             rounded.Invalidate();
         }

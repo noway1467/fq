@@ -71,7 +71,7 @@ namespace FeiqLight
                 textWindow = null;
             }
             copyReset.Stop();
-            copy.Text = "复制链接";
+            copy.Text = I18n.T("复制链接");
             if (ended.SavedFiles.Length > 0) hasReceivedFiles = true;
             RestoreDraftDefaults(clearHistoryFiles);
             string message = ended.EndReason == GuestTransfer.StopReason.Network

@@ -155,7 +155,7 @@ namespace FeiqLight
                 string part = LanService.PartialPath(peer, selected.Packet, selected.File, destination);
                 selected.PartialPaths.Add(part);
                 selected.PartialRoots[part] = receiveRoot;
-                fileStatus.Text = "连接中";
+                fileStatus.Text = I18n.T("连接中");
                 string saved = await network.ReceiveFileAsync(peer, selected.Packet, selected.File,
                     destination, null, cancel.Token, true, new UiProgress(main, p => {
                     if (!IsDisposed && selected.Cancellation == cancel && !cancel.IsCancellationRequested
@@ -165,7 +165,7 @@ namespace FeiqLight
                         FileState(selected, p.Percent, p.Stage ?? "接收中 · 点击取消", null, p.BytesPerSecond, ReceiveRetry.Active);
                         selected.Status = p.Percent + "% · " + (p.Stage ?? (p.BytesPerSecond > 0
                             ? Theme.SizeText((long)p.BytesPerSecond) + "/s" : "接收中"));
-                        fileStatus.Text = selected.Status;
+                        fileStatus.Text = I18n.Dynamic(selected.Status);
                         files.Invalidate();
                     }
                 }), () => (selected.PauseRequested || selected.ShutdownRequested || selected.NetworkInterrupted
@@ -183,7 +183,7 @@ namespace FeiqLight
                 files.SelectedIndex = -1;
                 RemoveReceived(selected);
                 if (files.Items.Count > 0) files.SelectedIndex = 0;
-                fileStatus.Text = "已保存";
+                fileStatus.Text = I18n.T("已保存");
                 main.FileReceiveStatus("文件已保存：" + Path.GetFileName(saved));
             }
             catch (OfferRevokedException) { if (!IsDisposed) OfferCanceled(selected.Packet, selected.File.Id); }
@@ -194,7 +194,7 @@ namespace FeiqLight
                     bool keep = (selected.PauseRequested || selected.ShutdownRequested || selected.NetworkInterrupted
                         || selected.NetworkEpoch != network.TransportEpoch) && !selected.CancelRequested;
                     selected.Status = selected.PauseRequested ? "已暂停" : keep ? "连接已断开" : "已取消 · 点击重试";
-                    fileStatus.Text = keep ? selected.Status + "，保留断点" : "已取消，可重新接收";
+                    fileStatus.Text = I18n.Dynamic(keep ? selected.Status + "，保留断点" : "已取消，可重新接收");
                     FileState(selected, keep ? (int?)null : 0, selected.Status,
                         policy: keep && !selected.PauseRequested ? ReceiveRetry.Interrupted : ReceiveRetry.Stopped);
                     main.TrySave(selected.Record);
@@ -218,7 +218,7 @@ namespace FeiqLight
                     {
                         selected.Status = cause is SecureIdentity.TrustException
                             ? "设备身份核对未通过" : "保存目录不可访问，请检查权限";
-                        fileStatus.Text = selected.Status;
+                        fileStatus.Text = I18n.Dynamic(selected.Status);
                         FileTransferState blocked = selected.Record.Transfers.FirstOrDefault(f => f.Id == selected.File.Id);
                         if (blocked != null) blocked.Error = cause.Message;
                         FileState(selected, null, selected.Status);
@@ -228,7 +228,7 @@ namespace FeiqLight
                         return;
                     }
                     selected.Status = "失败，可续传";
-                    fileStatus.Text = "重试时继续已有断点";
+                    fileStatus.Text = I18n.T("重试时继续已有断点");
                     FileTransferState failed = selected.Record.Transfers.FirstOrDefault(f => f.Id == selected.File.Id);
                     if (failed != null) failed.Error = cause.Message;
                     FileState(selected, null, "接收失败 · 点击续传", policy: ReceiveRetry.Interrupted);
@@ -311,7 +311,7 @@ namespace FeiqLight
             if (IsDisposed) return;
             if (files.Items.Count > 0 && files.SelectedIndex < 0) files.SelectedIndex = 0;
             if (refused.Count == 0) return;
-            fileStatus.Text = status;
+            fileStatus.Text = I18n.Dynamic(status);
             main.FileReceiveStatus(notice);
         }
         internal void OfferCanceled(long packet, int? fileId = null)
@@ -341,7 +341,7 @@ namespace FeiqLight
             }
             string notice = main.CancelIncomingOffer(peer, record, !active, fileId, cleanupFailure);
             history.Delivery(record);
-            fileStatus.Text = notice;
+            fileStatus.Text = I18n.Dynamic(notice);
         }
         internal void NetworkInterrupted()
         {

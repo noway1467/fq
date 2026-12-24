@@ -365,7 +365,7 @@ final class ClipboardSync implements AutoCloseable {
 
     void reportStatus(String message) {
         latestStatus = message;
-        if (service.clipboardForeground()) Toast.makeText(service, message, Toast.LENGTH_LONG).show();
+        if (service.clipboardForeground()) Toast.makeText(service, I18n.dynamic(message), Toast.LENGTH_LONG).show();
     }
 
     static long mediaId(Uri uri) {

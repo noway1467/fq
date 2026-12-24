@@ -105,7 +105,9 @@ final class ConversationAdapter extends BaseAdapter {
         holder.name.setCompoundDrawables(item.pinned?holder.pin:null,null,null,null);
         holder.name.setCompoundDrawablePadding(item.pinned?host.dp(4):0);
         holder.name.setContentDescription(item.pinned?I18n.t("已置顶，")+title:title);
-        holder.preview.setText(item.preview.isEmpty()?I18n.t(item.peer.online?"在线 · ":"离线 · ")+item.peer.endpoint.getAddress().getHostAddress():MessageText.normalizeLineBreaks(item.preview).replace('\n',' '));
+        holder.preview.setText(item.preview.isEmpty()
+                ? I18n.t(item.peer.online ? "在线 · " : "离线 · ") + item.peer.endpoint.getAddress().getHostAddress()
+                : I18n.preview(MessageText.normalizeLineBreaks(item.preview).replace('\n', ' ')));
         ZoneId zone=ZoneId.systemDefault();
         holder.time.setText(rowTime(item.time,LocalDate.now(zone),zone));
         holder.badge.setText(item.unread<=0?"":item.unread>99?"99+":Integer.toString(item.unread));

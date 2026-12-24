@@ -210,11 +210,11 @@ namespace FeiqLight
             if(menu.Tag as string=="feiq-prepared")return; if(menu.Tag==null)menu.Tag="feiq-prepared";
             menu.HandleCreated+=delegate{RoundWindow(menu.Handle,3);};
             double start=0;Func<bool> fade=delegate{
-                if(menu.IsDisposed)return false;double t=Motion.Progress(start,130);
+                if(menu.IsDisposed)return false;double t=Motion.Progress(start,85);
                 if(!menu.Visible){menu.Opacity=1;return false;}
-                menu.Opacity=t>=1?1:.2+.8*Motion.EaseOut(t);return t<1;
+                menu.Opacity=t>=1?1:.55+.45*Motion.EaseOut(t);return t<1;
             };
-            menu.Opening+=delegate{if(Motion.Enabled)menu.Opacity=.2;};
+            menu.Opening+=delegate{if(Motion.Enabled)menu.Opacity=.55;};
             menu.Opened+=delegate{start=Motion.Now;if(Motion.Enabled)Motion.Run(fade);else menu.Opacity=1;};
             menu.Closed+=delegate{menu.Opacity=1;};
         }

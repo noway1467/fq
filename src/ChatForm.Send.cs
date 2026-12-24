@@ -243,7 +243,7 @@ namespace FeiqLight
         }
         private void UpdatePreparations(bool reveal)
         {
-            sendHint.Text = "Enter 发送";
+            sendHint.Text = I18n.T("Enter 发送");
             var rows = new List<BubbleHistory.Preparation>();
             if (showingArchive)
             {

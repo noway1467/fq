@@ -717,7 +717,7 @@ namespace FeiqLight
         {
             int version = ++selectionVersion;
             localImage.Enabled = useAvatar.Enabled = false;
-            localImage.Text = "处理图片中…";
+            localImage.Text = I18n.T("处理图片中…");
             try
             {
                 string value = await image;
@@ -736,7 +736,7 @@ namespace FeiqLight
                 if (CurrentImage(version))
                 {
                     localImage.Enabled = useAvatar.Enabled = true;
-                    localImage.Text = "选择本地图片…";
+                    localImage.Text = I18n.T("选择本地图片…");
                 }
             }
         }

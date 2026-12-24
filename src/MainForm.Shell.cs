@@ -74,7 +74,7 @@ namespace FeiqLight
             if (network != null)
             {
                 mainHotkeyFailure = SetMainWindowHotkey((Keys)network.Settings.MainWindowHotkey);
-                if (mainHotkeyFailure != null) status.Text = mainHotkeyFailure;
+                if (mainHotkeyFailure != null) status.Text = I18n.Dynamic(mainHotkeyFailure);
             }
         }
 
@@ -155,7 +155,7 @@ namespace FeiqLight
             if (firstStart) GuestShares.Restore();
             Interlocked.Exchange(ref peersRefreshQueued, 0);
             RefreshPeers();
-            if (store.Warning != null) status.Text = store.Warning;
+            if (store.Warning != null) status.Text = I18n.Dynamic(store.Warning);
             if (!toolsRestored)
             {
                 toolsRestored = true;
@@ -171,7 +171,7 @@ namespace FeiqLight
                 }
                 catch (Exception e)
                 {
-                    status.Text = "共享与远控未恢复：" + e.Message;
+                    status.Text = I18n.Dynamic("共享与远控未恢复：" + e.Message);
                 }
             }
             UpdateAutoRetryPresence();
@@ -277,7 +277,7 @@ namespace FeiqLight
             {
                 network.Settings.KnownPeers = previous;
                 network.Settings.Conversations = old;
-                status.Text = "会话资料保存失败：" + e.Message;
+                status.Text = I18n.Dynamic("会话资料保存失败：" + e.Message);
                 return false;
             }
         }
@@ -350,13 +350,13 @@ namespace FeiqLight
                 store.Append(record);
                 ForgetFinishedAttempts(record);
             }
-            catch (Exception e) { status.Text = "记录保存失败：" + e.Message; }
+            catch (Exception e) { status.Text = I18n.Dynamic("记录保存失败：" + e.Message); }
         }
 
         internal void SaveDraft(string peerId, string text)
         {
             try { store.SaveDraft(peerId, text); }
-            catch (Exception e) { status.Text = "草稿保存失败：" + e.Message; }
+            catch (Exception e) { status.Text = I18n.Dynamic("草稿保存失败：" + e.Message); }
         }
 
         internal void Sent(Peer peer, ChatRecord record)
@@ -383,8 +383,7 @@ namespace FeiqLight
                 chatHost.Controls.Add(chat);
                 chat.Enter += delegate
                 {
-                    unread.Remove(peer.Id);
-                    RefreshPeers();
+                    if (unread.Remove(peer.Id)) RefreshPeers();
                 };
             }
             return chat;
@@ -392,29 +391,35 @@ namespace FeiqLight
 
         public void OpenChat(Peer peer)
         {
+            bool unhid = peer.Hidden;
             peer.Hidden = false;
             ChatForm chat = GetOrCreateChat(peer);
-            FreezeRedraw(chatHost, delegate
+            bool sameActive = ActiveChat == chat && !chat.IsDisposed && chat.Visible;
+            ChatForm previous = sameActive ? null : ActiveChat;
+            if (!sameActive)
             {
-                if (ActiveChat != null && ActiveChat != chat)
+                FreezeRedraw(chatHost, delegate
                 {
-                    ActiveChat.OnChatDeactivated();
-                    ActiveChat.SaveDraft();
-                    ActiveChat.Hide();
-                }
-                ActiveChat = chat;
-                homeHeader.Hide();
-                chat.RefreshPeer();
-                chat.Show();
-                chat.OnChatActivated();
-                chat.BringToFront();
-            });
-            chat.FocusEditor();
-            unread.Remove(peer.Id);
+                    if (previous != null && previous != chat)
+                    {
+                        previous.OnChatDeactivated();
+                        previous.Hide();
+                    }
+                    ActiveChat = chat;
+                    homeHeader.Hide();
+                    chat.RefreshPeer();
+                    chat.Show();
+                    chat.OnChatActivated();
+                    chat.BringToFront();
+                });
+            }
+            bool clearedUnread = unread.Remove(peer.Id);
             contacts.SelectedId = peer.Id;
-            RefreshPeers();
+            chat.FocusEditor();
+            if (previous != null && previous != chat && !previous.IsDisposed) previous.SaveDraft();
+            if (!sameActive || clearedUnread || unhid) RefreshPeers();
             contacts.Invalidate();
-            chat.RefreshLocalFilesAsync();
+            if (!sameActive) chat.RefreshLocalFilesAsync();
         }
 
         internal void FileReceiveStatus(string text)
@@ -502,8 +507,10 @@ namespace FeiqLight
             NotifyTransfersChanged();
             if (started && persisted && refresh.Enabled)
             {
-                status.Text = startupFailure ?? mainHotkeyFailure ??
-                    I18n.Tf("{0} 人在线 · {1} 个会话", all.Count(p => p.Online), contacts.Items.Count);
+                string failure = startupFailure ?? mainHotkeyFailure;
+                status.Text = failure != null
+                    ? I18n.Dynamic(failure)
+                    : I18n.Tf("{0} 人在线 · {1} 个会话", all.Count(p => p.Online), contacts.Items.Count);
             }
         }
 
@@ -607,7 +614,7 @@ namespace FeiqLight
                     pendingHistoryWindow = null;
                 }
             }
-            catch (Exception e) { status.Text = "窗口状态保存失败：" + e.Message; }
+            catch (Exception e) { status.Text = I18n.Dynamic("窗口状态保存失败：" + e.Message); }
         }
 
         internal void Restore()
@@ -677,8 +684,8 @@ namespace FeiqLight
                 diagnostics.Record(DiagnosticEvent.Stopped);
                 network.Dispose();
                 try { store.CompletePending(); }
-                catch (IOException e) { status.Text = "记录保存失败：" + e.Message; }
-                catch (UnauthorizedAccessException e) { status.Text = "记录保存失败：" + e.Message; }
+                catch (IOException e) { status.Text = I18n.Dynamic("记录保存失败：" + e.Message); }
+                catch (UnauthorizedAccessException e) { status.Text = I18n.Dynamic("记录保存失败：" + e.Message); }
             }
             if (disposing)
             {

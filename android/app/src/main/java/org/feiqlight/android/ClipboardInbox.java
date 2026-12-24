@@ -162,8 +162,8 @@ final class ClipboardInbox implements LanClipboard.Receiver {
                 43,
                 new Notification.Builder(service, "messages")
                         .setSmallIcon(R.drawable.ic_notify)
-                        .setContentTitle(peer.name + " 推送了剪贴板" + (image == null ? "文本" : "图片"))
-                        .setContentText("点击复制到剪贴板，1 分钟内有效")
+                        .setContentTitle(I18n.dynamic(peer.name + " 推送了剪贴板" + (image == null ? "文本" : "图片")))
+                        .setContentText(I18n.t("点击复制到剪贴板，1 分钟内有效"))
                         .setVisibility(Notification.VISIBILITY_PRIVATE)
                         .setContentIntent(open)
                         .setAutoCancel(true)
@@ -186,14 +186,14 @@ final class ClipboardInbox implements LanClipboard.Receiver {
                     || pendingAuthorized == null
                     || !allowed(pendingAuthorized)) {
                 Toast.makeText(
-                        service, "推送已过期或接收权限已关闭，请让对方重新推送", Toast.LENGTH_SHORT).show();
+                        service, I18n.t("推送已过期或接收权限已关闭，请让对方重新推送"), Toast.LENGTH_SHORT).show();
                 return;
             }
             write(pendingText, pendingImage, pendingImageUri);
             pendingImageUri = null;
-            Toast.makeText(service, "已复制到剪贴板", Toast.LENGTH_SHORT).show();
+            Toast.makeText(service, I18n.t("已复制到剪贴板"), Toast.LENGTH_SHORT).show();
         } catch (RuntimeException unavailable) {
-            Toast.makeText(service, "剪贴板不可用，请稍后重新推送", Toast.LENGTH_SHORT).show();
+            Toast.makeText(service, I18n.t("剪贴板不可用，请稍后重新推送"), Toast.LENGTH_SHORT).show();
         } finally {
             clear();
         }

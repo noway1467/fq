@@ -1297,3 +1297,54 @@ M月d日 HH:mm	MMM d, HH:mm
 Wi-Fi / 以太网	Wi-Fi / Ethernet
 找不到设备？请检查端口、防火墙和热点隔离，或手动添加 IP。	No devices found? Check port, firewall, hotspot isolation, or add by IP.
 检查完成	Check complete
+已写入对方剪贴板	Sent to peer clipboard
+对方应用在后台，已通知对方点击复制	App in background; peer notified to copy
+对方未开启与你的剪贴板同步	Peer has clipboard sync off for you
+对方传输繁忙，请稍后重新复制	Peer busy; copy again shortly
+对方设备已锁屏，解锁后再复制即可同步	Peer locked; unlock then copy again
+对方未允许飞Q通知，无法在后台接收剪贴板	Peer notifications off; cannot receive in background
+剪贴板内容格式无效或超过限制	Clipboard content invalid or too large
+对方剪贴板暂不可用，请稍后重试	Peer clipboard unavailable; retry later
+对方未写入剪贴板，请确认未锁屏且剪贴板可用	Peer clipboard failed; ensure unlocked
+尚无同步记录	No sync activity yet
+剪贴板已暂存 1 分钟，对方上线后自动同步	Clipboard held 1 min; syncs when online
+点击复制到剪贴板，1 分钟内有效	Tap to copy to clipboard (valid 1 min)
+推送已过期或接收权限已关闭，请让对方重新推送	Push expired or disabled; ask peer to resend
+已复制到剪贴板	Copied to clipboard
+剪贴板不可用，请稍后重新推送	Clipboard unavailable; resend shortly
+远控已写入剪贴板	Remote wrote to clipboard
+重试时继续已有断点	Will resume from checkpoint on retry
+待接收文件已达设置上限，可在设置中调大	Pending file limit reached; raise in Settings
+待接收文件已达设置上限，请先处理现有任务或调大上限。	Pending file limit reached; handle tasks or raise limit.
+此文件缺少有效校验信息，请让对方重新发送。	Missing file checksum; ask peer to resend.
+此消息已发送完成或已结束，无需取消。	Message already finished; nothing to cancel.
+调整联系人栏宽度	Resize contact list
+左右拖动或按方向键调整宽度，双击或按 Home 恢复默认宽度	Drag or use arrows to resize; double-click or Home to reset
+文件投放区域	File drop area
+请先为联系人开启剪贴板同步	Enable clipboard sync for a contact first
+请先在联系人菜单开启剪贴板同步	Enable clipboard sync in a contact menu first
+请先连接并与此设备完成配对，再开启同步	Connect and pair with this device first
+同步开关保存失败，已恢复原设置	Save failed; previous setting restored
+同步开关保存失败，已恢复本次开关；请检查存储空间后重试	Save failed; reverted. Check storage and retry.
+剪贴板图片须使用已授权的内容地址	Clipboard image requires an authorized content URI
+剪贴板内容不是可读取的图片	Clipboard content is not a readable image
+剪贴板图片不可读取，请重新复制	Clipboard image unreadable; copy again
+剪贴板图片超过 8 MiB，请用文件传输	Clipboard image exceeds 8 MiB; send as file
+剪贴板图片超过限制或为空	Clipboard image empty or too large
+剪贴板图片无法解码，请重新复制	Clipboard image decode failed; copy again
+剪贴板图片无法转换为 PNG	Failed to convert clipboard image to PNG
+图片剪贴板暂存目录不可用	Clipboard image staging folder unavailable
+无法检查图片剪贴板暂存	Cannot check clipboard image staging
+旧图片剪贴板副本未清理	Failed to clean previous clipboard image
+图片剪贴板副本未清理	Failed to clean clipboard image
+无效的图片剪贴板地址	Invalid clipboard image URI
+图片剪贴板地址越界	Clipboard image path out of bounds
+图片剪贴板已过期，请重新复制	Clipboard image expired; copy again
+图片剪贴板仅允许读取	Clipboard image is read-only
+剪贴板不可用	Clipboard unavailable
+背景图片已选择，保存外观设置后生效	Wallpaper selected; save Appearance to apply
+联系人已失效	Contact no longer available
+联系人已失效，请重新选择	Contact unavailable; select again
+连接服务未就绪，请重新选择	Service not ready; select again
+连接服务尚未就绪，请重新选择文件	Service not ready; choose files again
+读取批量接收任务失败，请重试	Failed to read batch tasks; retry

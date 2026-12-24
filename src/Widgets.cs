@@ -26,8 +26,8 @@ namespace FeiqLight
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
             Cursor = Cursors.VSplit; TabStop = true; BackColor = Theme.Surface;
-            AccessibleName = "调整联系人栏宽度"; AccessibleRole = AccessibleRole.Grip;
-            AccessibleDescription = "左右拖动或按方向键调整宽度，双击或按 Home 恢复默认宽度";
+            AccessibleName = I18n.T("调整联系人栏宽度"); AccessibleRole = AccessibleRole.Grip;
+            AccessibleDescription = I18n.T("左右拖动或按方向键调整宽度，双击或按 Home 恢复默认宽度");
             hint.SetToolTip(this, AccessibleDescription);
         }
         protected override void OnMouseDown(MouseEventArgs e)
@@ -114,7 +114,7 @@ namespace FeiqLight
         public TabStrip()
         {
             DoubleBuffered = true; ResizeRedraw = true; BackColor = Theme.Surface;
-            step = delegate { if (IsDisposed) return false; Invalidate(); return Motion.Progress(start, 220) < 1; };
+            step = delegate { if (IsDisposed) return false; Invalidate(); return Motion.Progress(start, 150) < 1; };
         }
         public void Add(RoundedButton tab) { tab.Tab = true; tabs.Add(tab); Controls.Add(tab); LayoutTabs(); }
         public int Active
@@ -154,7 +154,7 @@ namespace FeiqLight
         }
         private RectangleF Indicator()
         {
-            RectangleF target = Target(); double t = Motion.EaseOut(Motion.Progress(start, 220));
+            RectangleF target = Target(); double t = Motion.EaseOut(Motion.Progress(start, 150));
             if (t >= 1 || fromW <= 0) return target;
             return new RectangleF((float)(fromX + (target.X - fromX) * t), target.Y, (float)(fromW + (target.Width - fromW) * t), target.Height);
         }
@@ -175,7 +175,7 @@ namespace FeiqLight
     public sealed class ChatHost : Panel
     {
         public string Pattern = "orbits";
-        public string Hint = "选择联系人开始聊天";
+        public string Hint = I18n.T("选择联系人开始聊天");
         public ChatHost() { DoubleBuffered = true; ResizeRedraw = true; BackColor = Theme.Wallpaper; }
         protected override void OnPaintBackground(PaintEventArgs e)
         {
@@ -220,7 +220,7 @@ namespace FeiqLight
     // 聊天输入框：空内容时绘制提示语；RichEdit 不支持系统 cue banner。
     public sealed class ChatEditor : RichTextBox
     {
-        public string Placeholder = "输入消息…";
+        public string Placeholder = I18n.T("输入消息…");
         // 固定从系统目录加载，避免同目录的同名 DLL 被当作系统 RichEdit 执行。
         private static readonly IntPtr RichEdit50 = LoadLibrary(System.IO.Path.Combine(Environment.SystemDirectory, "msftedit.dll"));
         private bool hadSelection;
@@ -510,8 +510,8 @@ namespace FeiqLight
     // 拖入文件时覆盖消息区的投放提示；自身也接收投放。
     public sealed class DropOverlay : Control
     {
-        public string Title = "松开以添加附件", Detail = "附件会先加入待发送列表";
-        public DropOverlay() { SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true); Visible = false; AccessibleName = "文件投放区域"; }
+        public string Title = I18n.T("松开以添加附件"), Detail = I18n.T("附件会先加入待发送列表");
+        public DropOverlay() { SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true); Visible = false; AccessibleName = I18n.T("文件投放区域"); }
         protected override void OnPaint(PaintEventArgs e)
         {
             Graphics g = e.Graphics; float scale = DeviceDpi / 96F; g.SmoothingMode = SmoothingMode.AntiAlias;

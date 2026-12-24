@@ -22,7 +22,8 @@ namespace FeiqLight
         {
             if (step == null) return;
             if (!steps.Contains(step)) steps.Add(step);
-            if (timer == null) { timer = new Timer { Interval = 15 }; timer.Tick += Tick; }
+            // 10ms 间隔可稳稳命中 Windows 15.6ms 时钟周期（~64fps），避免 15ms 稍超时即退化到 32fps；空闲时立即停表。
+            if (timer == null) { timer = new Timer { Interval = 10 }; timer.Tick += Tick; }
             if (!timer.Enabled) timer.Start();
         }
         private static void Tick(object sender, EventArgs e)

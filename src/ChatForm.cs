@@ -173,7 +173,7 @@ namespace FeiqLight
             TableLayoutPanel selectionBar = new BufferedLayoutTable { Dock = DockStyle.Top, Height = 50, ColumnCount = 5, RowCount = 1, Padding = new Padding(12, 7, 12, 7), Visible = false, BackColor = Theme.SurfaceContainerLow, AccessibleName = I18n.T("消息多选操作栏") };
             selectionBar.Paint += delegate(object sender, PaintEventArgs e) { using (Pen line = new Pen(Theme.Line)) e.Graphics.DrawLine(line, 0, selectionBar.Height - 1, selectionBar.Width, selectionBar.Height - 1); };
             selectionBar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            foreach(int width in new[] { 78, 92, 72, 72 }) selectionBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width));
+            foreach(int width in new[] { 84, 92, 72, 72 }) selectionBar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, width));
             selectionBar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             Label selectedCount = Theme.Label(I18n.T("已选 0 条"), Theme.Section, Theme.Ink); selectedCount.Dock = DockStyle.Fill; selectedCount.AutoEllipsis = true; selectionBar.Controls.Add(selectedCount, 0, 0);
             Button selectAll = Theme.Button(I18n.T("全选"), delegate { history.SelectAllMessages(); }, false);
@@ -188,7 +188,7 @@ namespace FeiqLight
             root.Controls.Add(middle, 0, 1);
             queue = new BufferedLayoutTable { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Padding = new Padding(18, 2, 10, 2), Margin = Padding.Empty, Visible = false, BackColor = Theme.SurfaceContainerLow }; queue.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); queue.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 36)); queue.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             queue.Paint += delegate(object sender, PaintEventArgs e) { using (Pen line = new Pen(Theme.Line)) e.Graphics.DrawLine(line, 0, 0, queue.Width, 0); };
-            queued.Dock = DockStyle.Fill; queued.AutoEllipsis = true; queue.Controls.Add(queued, 0, 0); Button remove = Theme.IconButton("close", "移除附件", delegate { attachments.Clear(); ClearPastedImages(true); UpdateQueued(); SaveDraft(); }, false); remove.Dock = DockStyle.Fill; remove.Margin = Padding.Empty; queue.Controls.Add(remove, 1, 0); root.Controls.Add(queue, 0, 2);
+            queued.Dock = DockStyle.Fill; queued.AutoEllipsis = true; queue.Controls.Add(queued, 0, 0); Button remove = Theme.IconButton("close", I18n.T("移除附件"), delegate { attachments.Clear(); ClearPastedImages(true); UpdateQueued(); SaveDraft(); }, false); remove.Dock = DockStyle.Fill; remove.Margin = Padding.Empty; queue.Controls.Add(remove, 1, 0); root.Controls.Add(queue, 0, 2);
             compose = new BufferedLayoutTable { Dock = DockStyle.Bottom, ColumnCount = 4, RowCount = 1, Height = 46, Padding = new Padding(0, 6, 0, 0), Margin = Padding.Empty };
             compose.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 40)); compose.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 40)); compose.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); compose.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 40)); compose.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             emojiButton = Theme.IconButton("smile", I18n.T("表情"), ShowEmoji, false); emojiButton.Anchor = AnchorStyles.Left; emojiButton.Margin = Padding.Empty; compose.Controls.Add(emojiButton, 0, 0);
@@ -602,7 +602,7 @@ namespace FeiqLight
                     if (network.Settings.AutoReceiveFiles) QueueState(restored, "排队中", ReceiveRetry.Invitation);
                     continue;
                 }
-                if(files.Items.Count>=network.Settings.PendingFileLimit){fileStatus.Text="待接收文件已达设置上限，可在设置中调大";break;}
+                if(files.Items.Count>=network.Settings.PendingFileLimit){fileStatus.Text=I18n.T("待接收文件已达设置上限，可在设置中调大");break;}
                 var item=new ReceivedFile{Packet=message.Record.Packet,File=file,Record=message.Record,QueueOrder=++nextReceiveOrder};AddReceived(item);
                 if (network.Settings.AutoReceiveFiles) QueueState(item, "排队中", ReceiveRetry.Invitation);
             }

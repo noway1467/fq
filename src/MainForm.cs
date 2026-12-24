@@ -384,7 +384,7 @@ namespace FeiqLight
             if (IsHandleCreated)
             {
                 mainHotkeyFailure = SetMainWindowHotkey((Keys)network.Settings.MainWindowHotkey);
-                if (mainHotkeyFailure != null) status.Text = mainHotkeyFailure;
+                if (mainHotkeyFailure != null) status.Text = I18n.Dynamic(mainHotkeyFailure);
             }
             if (startup != null && network.Settings.StartWithWindows)
             {

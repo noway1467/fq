@@ -706,7 +706,7 @@ final class ChatMessageActionsUi {
         if (reply != null) {
             ChatStore.Conversation contact = a.conversation(a.selected);
             String sender = reply.outgoing ? I18n.t("我") : contact == null ? I18n.t("对方") : contact.displayName();
-            a.replyLabel.setText(sender + " · " + ChatService.replySummary(reply));
+            a.replyLabel.setText(sender + " · " + I18n.preview(ChatService.replySummary(reply)));
         }
     }
 }

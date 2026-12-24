@@ -80,6 +80,13 @@ final class I18n {
         return sb.toString();
     }
 
+    static String preview(String text) {
+        if (!isEnglish() || text == null || text.isEmpty()) return text;
+        if (text.startsWith("[文件] ")) return "[File] " + text.substring(5);
+        if (text.startsWith("你：[文件] ")) return "You: [File] " + text.substring(7);
+        return text;
+    }
+
     static String dynamic(String text) {
         if (!isEnglish() || text == null || text.isEmpty()) return text;
         Map<String, String> map = ensureLoaded();
@@ -166,10 +173,28 @@ final class I18n {
         if (text.startsWith("已是最新版 ")) return "Up to date (" + text.substring(6) + ")";
         if (text.startsWith("发现新版 ")) return "Update available: " + text.substring(5);
         if (text.startsWith("检查失败（") && text.endsWith("）")) {
-            return "Check failed (" + translateSegment(text.substring(5, text.length() - 1), map) + ")";
+            return "Check failed (" + translateSegment(sliceBetween(text, "检查失败（", "）"), map) + ")";
         }
+        if (text.startsWith("已收到 ") && text.endsWith(" 推送的剪贴板文本")) {
+            return "Clipboard text received from " + sliceBetween(text, "已收到 ", " 推送的剪贴板文本");
+        }
+        if (text.startsWith("已收到 ") && text.endsWith(" 推送的剪贴板图片")) {
+            return "Clipboard image received from " + sliceBetween(text, "已收到 ", " 推送的剪贴板图片");
+        }
+        if (text.endsWith(" 推送了剪贴板文本")) {
+            return "Clipboard text from " + sliceBetween(text, "", " 推送了剪贴板文本");
+        }
+        if (text.endsWith(" 推送了剪贴板图片")) {
+            return "Clipboard image from " + sliceBetween(text, "", " 推送了剪贴板图片");
+        }
+        if (text.startsWith("[文件] ")) return "[File] " + text.substring(5);
         if ("等待数据".equals(text)) return "Waiting for data";
         return text;
+    }
+
+    private static String sliceBetween(String text, String prefix, String suffix) {
+        int end = text.length() - suffix.length();
+        return end <= prefix.length() ? "" : text.substring(prefix.length(), end);
     }
 
     private static String translatePrefix(String head, Map<String, String> map) {
@@ -200,7 +225,16 @@ final class I18n {
             case "关联旧会话": return "Merge old chat";
             case "选择联系人": return "Select contacts";
             case "内置头像": return "Avatar";
-            default: return head;
+            case "剪贴板未同步": return "Clipboard sync failed";
+            case "剪贴板图片未同步": return "Clipboard image sync failed";
+            case "图片剪贴板暂存未清理": return "Clipboard image cleanup failed";
+            case "目录授权失败": return "Folder permission failed";
+            case "头像未更改": return "Avatar not changed";
+            default:
+                if (head.endsWith(" 的剪贴板未同步")) {
+                    return "Clipboard sync failed for " + sliceBetween(head, "", " 的剪贴板未同步");
+                }
+                return head;
         }
     }
 

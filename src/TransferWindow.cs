@@ -192,7 +192,7 @@ namespace FeiqLight
                 }
                 catch (Exception error)
                 {
-                    if (!IsDisposed) summary.Text = "读取失败：" + error.Message;
+                    if (!IsDisposed) summary.Text = I18n.Dynamic("读取失败：" + error.Message);
                 }
             };
             main.LocalFilesChanged += OnLocalFilesChanged;

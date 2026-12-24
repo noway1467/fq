@@ -392,7 +392,7 @@ namespace FeiqLight
         {
             int rawMeasured = DialogLayout.MeasureBodyHeight(text, 404, false);
             bool framed = rawMeasured > 140 || (text ?? "").Length > 240;
-            title = I18n.T(title);
+            title = I18n.Dynamic(title);
             text = I18n.Dynamic(text);
             confirm = I18n.T(confirm);
             if (optionText != null) optionText = I18n.T(optionText);
@@ -576,7 +576,7 @@ namespace FeiqLight
 
         public NoticeDialog(string title, string text, string linkText, string linkUrl)
         {
-            title = I18n.T(title);
+            title = I18n.Dynamic(title);
             text = I18n.Dynamic(text);
             if (linkText != null) linkText = I18n.T(linkText);
             bool hasLink = !String.IsNullOrWhiteSpace(linkText) && !String.IsNullOrWhiteSpace(linkUrl);

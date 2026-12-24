@@ -60,7 +60,7 @@ namespace FeiqLight
         {
             network.Settings.TransferWindow = placement;
             try { store.SaveSettings(network.Settings); }
-            catch (Exception error) { status.Text = "传输窗口状态保存失败：" + error.Message; }
+            catch (Exception error) { status.Text = I18n.Dynamic("传输窗口状态保存失败：" + error.Message); }
         }
 
         internal WindowPlacement GuestWindowPlacement { get { return network.Settings.GuestWindow; } }
@@ -161,7 +161,7 @@ namespace FeiqLight
         {
             network.Settings.GuestWindow = placement;
             try { store.SaveSettings(network.Settings); }
-            catch (Exception error) { status.Text = "临时传输窗口状态保存失败：" + error.Message; }
+            catch (Exception error) { status.Text = I18n.Dynamic("临时传输窗口状态保存失败：" + error.Message); }
         }
 
         internal void ShowConversationMenu(Peer peer)
@@ -439,21 +439,21 @@ namespace FeiqLight
                     if (dialog.ConnectionString == null)
                     {
                         network.Probe(dialog.Endpoint);
-                        status.Text = "正在查找";
+                        status.Text = I18n.T("正在查找");
                         return;
                     }
                     PairingCode code = PairingCode.Parse(dialog.ConnectionString);
-                    status.Text = "正在验证连接码，请在对方设备允许连接…";
+                    status.Text = I18n.T("正在验证连接码，请在对方设备允许连接…");
                     Peer peer = await Task.Run(() => network.PairFromCode(code));
                     if (!IsDisposed)
                     {
-                        status.Text = "已完成设备配对";
+                        status.Text = I18n.T("已完成设备配对");
                         if (peer != null) OpenChat(peer);
                     }
                 }
                 catch (Exception error)
                 {
-                    if (!IsDisposed) status.Text = error.GetBaseException().Message;
+                    if (!IsDisposed) status.Text = I18n.Dynamic(error.GetBaseException().Message);
                 }
             }
         }
@@ -471,7 +471,7 @@ namespace FeiqLight
             catch (Exception e)
             {
                 network.Settings.ChatFontSize = old;
-                status.Text = "字号保存失败：" + e.Message;
+                status.Text = I18n.Dynamic("字号保存失败：" + e.Message);
             }
         }
 
@@ -483,7 +483,7 @@ namespace FeiqLight
             catch (Exception e)
             {
                 startupAvailable = false;
-                status.Text = "启动项读取失败，其他设置仍可保存：" + e.Message;
+                status.Text = I18n.Dynamic("启动项读取失败，其他设置仍可保存：" + e.Message);
             }
             bool restoreFront = Visible && WindowState != FormWindowState.Minimized;
             AppSettings previous = network.Settings;
@@ -492,7 +492,7 @@ namespace FeiqLight
             string hotkeyError = SetMainWindowHotkey(Keys.None);
             if (hotkeyError != null)
             {
-                status.Text = hotkeyError;
+                status.Text = I18n.Dynamic(hotkeyError);
                 return;
             }
             using (var dialog = new SettingsDialog(
@@ -522,7 +522,7 @@ namespace FeiqLight
                 {
                     hotkeyError = SetMainWindowHotkey((Keys)previous.MainWindowHotkey);
                     mainHotkeyFailure = hotkeyError;
-                    if (hotkeyError != null) status.Text = hotkeyError;
+                    if (hotkeyError != null) status.Text = I18n.Dynamic(hotkeyError);
                     if (restoreFront && !IsDisposed) Activate();
                     return;
                 }
@@ -608,7 +608,7 @@ namespace FeiqLight
             {
                 hotkeyError = SetMainWindowHotkey((Keys)network.Settings.MainWindowHotkey);
                 mainHotkeyFailure = hotkeyError;
-                status.Text = "设置保存失败：" + e.Message + (hotkeyError == null ? "" : "；" + hotkeyError);
+                status.Text = I18n.Dynamic("设置保存失败：" + e.Message + (hotkeyError == null ? "" : "；" + hotkeyError));
             }
         }
 
@@ -790,7 +790,7 @@ namespace FeiqLight
             {
                 network.Settings.DarkMode = previous;
                 network.Settings.FollowSystemTheme = follow;
-                status.Text = "主题保存失败：" + e.Message;
+                status.Text = I18n.Dynamic("主题保存失败：" + e.Message);
                 return;
             }
             if (Theme.Dark != dark) ApplyThemeMode(dark);
