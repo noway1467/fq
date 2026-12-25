@@ -394,9 +394,10 @@ final class TaskAdapter extends BaseAdapter {
             name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
             name.setGravity(Gravity.CENTER_VERTICAL);
             info.addView(name,new LinearLayout.LayoutParams(-1,-2));
-            TextView meta=host.text("",12,host.MUTED);
-            meta.setSingleLine();
-            meta.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            TextView meta = host.text("", 12, host.MUTED);
+            meta.setSingleLine(false);
+            meta.setMaxLines(2);
+            meta.setEllipsize(TextUtils.TruncateAt.END);
             meta.setTag("task-meta");
             meta.setPadding(0, host.dp(4), 0, 0);
             info.addView(meta,new LinearLayout.LayoutParams(-1,-2));

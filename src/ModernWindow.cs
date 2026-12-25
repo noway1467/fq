@@ -440,6 +440,7 @@ namespace FeiqLight
         {
             windowScale = 0;
             base.OnHandleCreated(e);
+            MouseWheelHoverRouter.EnsureInstalled();
             UpdateResizePadding();
             Theme.WindowShadow(Handle);
         }

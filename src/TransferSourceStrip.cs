@@ -6,7 +6,7 @@ using System.Windows.Forms;
 
 namespace FeiqLight
 {
-    internal sealed class TransferSourceStrip : Control
+    internal sealed class TransferSourceStrip : Control, IWheelScrollTarget
     {
         internal sealed class Source
         {
@@ -28,6 +28,7 @@ namespace FeiqLight
         // 溢出时不占用两侧空间放翻页箭头：滚轮、按住拖动或方向键滚动，边缘露出的半个头像即溢出提示。
         private Rectangle Viewport { get { return ClientRectangle; } }
         private int MaximumOffset { get { return Math.Max(0, items.Length * ItemWidth - Viewport.Width); } }
+        bool IWheelScrollTarget.CanWheelScroll { get { return MaximumOffset > 0; } }
 
         internal TransferSourceStrip()
         {

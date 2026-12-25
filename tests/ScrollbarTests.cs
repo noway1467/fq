@@ -1,6 +1,7 @@
 using System;
 using System.Drawing;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
@@ -10,7 +11,21 @@ namespace FeiqLight.Tests
     internal static partial class TransferFeatureTests
     {
         [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr param, IntPtr location);
+        [DllImport("user32.dll")]
+        private static extern bool PostMessage(IntPtr window, int message, IntPtr param, IntPtr location);
         [DllImport("user32.dll")] private static extern int GetWindowLong(IntPtr window, int index);
+        [DllImport("user32.dll")] private static extern bool IsWindowEnabled(IntPtr window);
+
+        private static IntPtr ScreenLocationParam(Point screenPoint)
+        {
+            return (IntPtr)unchecked(((screenPoint.Y & 0xFFFF) << 16) | (screenPoint.X & 0xFFFF));
+        }
+
+        private static void PostWheel(Control target, int delta, Point screenPoint)
+        {
+            IntPtr wParam = (IntPtr)unchecked((delta & 0xFFFF) << 16);
+            PostMessage(target.Handle, 0x020A, wParam, ScreenLocationParam(screenPoint));
+        }
 
         private static void MouseMessage(Control target, int message, int buttons, int x, int y)
         {
@@ -139,10 +154,207 @@ namespace FeiqLight.Tests
         [DllImport("gdi32.dll")]
         private static extern int GetPixel(IntPtr dc, int x, int y);
 
+        private static void SettingsHoverWheelRegression()
+        {
+            var settings = new AppSettings
+            {
+                ReceiveFolder = Path.Combine(root, "settings-wheel-received")
+            };
+            using (var dialog = new SettingsDialog(settings, Path.Combine(root, "settings-wheel"), 24790))
+            {
+                dialog.StartPosition = FormStartPosition.Manual;
+                dialog.Location = new Point(80, 80);
+                dialog.ClientSize = new Size(740, 520);
+                dialog.TopMost = true;
+                dialog.Show();
+                dialog.Activate();
+                PumpFor(60);
+
+                var body = Field<OverlayScrollPanel>(dialog, "body");
+                Button[] tabs = Controls(dialog).OfType<Button>()
+                    .Where(button => button.AccessibleRole == AccessibleRole.PageTab)
+                    .ToArray();
+                Check(tabs.Length == 5, "设置导航标签数量异常：" + tabs.Length);
+                Check(body.VerticalScroll.Visible, "设置内容区未进入可滚动状态");
+
+                tabs[0].Focus();
+                PumpFor(20);
+                Check(tabs[0].Focused, "左侧导航标签未获得焦点");
+                Point hoverPoint = body.PointToScreen(new Point(body.ClientSize.Width / 2, body.ClientSize.Height / 2));
+                Check(body.AutoScrollPosition.Y == 0, "初始滚动位置未归零");
+
+                PostWheel(tabs[0], -120, hoverPoint);
+                PumpFor(50);
+                Check(body.AutoScrollPosition.Y < 0, "焦点在左侧标签时悬停右侧内容区滚轮未生效");
+                Check(tabs[0].Focused, "悬停滚轮抢走了左侧标签的键盘焦点");
+
+                SendMessage(tabs[0].Handle, 0x0100, (IntPtr)Keys.Down, IntPtr.Zero);
+                PumpFor(30);
+                Check(tabs[1].Focused, "悬停滚轮后方向键切换标签失效");
+
+                tabs[2].PerformClick();
+                tabs[2].Focus();
+                PumpFor(40);
+                Check(body.AutoScrollPosition.Y == 0 && body.VerticalScroll.Visible, "切换文件页后未重置可滚动区");
+                PostWheel(tabs[2], -120, hoverPoint);
+                PumpFor(50);
+                Check(body.AutoScrollPosition.Y < 0 && tabs[2].Focused, "切换标签后悬停滚轮失效或抢焦点");
+
+                tabs[1].PerformClick();
+                PumpFor(40);
+                body.AutoScrollPosition = Point.Empty;
+                PumpFor(20);
+                TrackBar slider = Controls(body).OfType<TrackBar>().First(bar => bar.Visible);
+                slider.Focus();
+                PumpFor(20);
+                Check(slider.Focused, "外观页字号滑块未获得焦点");
+                int sliderBefore = slider.Value;
+                Point bodyBlank = body.PointToScreen(new Point(body.ClientSize.Width - 28, body.ClientSize.Height - 28));
+                PostWheel(slider, -120, bodyBlank);
+                PumpFor(50);
+                Check(
+                    body.AutoScrollPosition.Y < 0 && slider.Value == sliderBefore,
+                    "焦点在滑块上时悬停容器空白区未滚动内容或误改滑块值");
+
+                tabs[0].PerformClick();
+                PumpFor(40);
+                body.AutoScrollPosition = Point.Empty;
+                PumpFor(20);
+                Rectangle bodyScreen = body.RectangleToScreen(body.ClientRectangle);
+                Control disabledChild = Controls(body).First(c =>
+                    c.Visible && c.Enabled && (c is Button || c is ToggleSwitch || c is TextBox) &&
+                    bodyScreen.Contains(c.PointToScreen(new Point(c.Width / 2, c.Height / 2))));
+                disabledChild.Enabled = false;
+                tabs[0].Focus();
+                PumpFor(20);
+                Point disabledCenter = disabledChild.PointToScreen(
+                    new Point(disabledChild.Width / 2, disabledChild.Height / 2));
+                PostWheel(tabs[0], -120, disabledCenter);
+                PumpFor(50);
+                disabledChild.Enabled = true;
+                Check(body.AutoScrollPosition.Y < 0, "悬停在容器内禁用子控件上时无法滚动内容区");
+
+                body.AutoScrollPosition = Point.Empty;
+                PumpFor(20);
+                SendMessage(
+                    body.Handle,
+                    0x020A,
+                    (IntPtr)unchecked((-120 & 0xFFFF) << 16),
+                    ScreenLocationParam(hoverPoint));
+                int singleStep = -body.AutoScrollPosition.Y;
+                Check(singleStep > 0, "基准单格滚动距离无效");
+
+                body.AutoScrollPosition = Point.Empty;
+                PumpFor(20);
+                Control childAtHover = body.GetChildAtPoint(body.PointToClient(hoverPoint));
+                Control wheelReceiver = childAtHover ?? body;
+                PostWheel(wheelReceiver, -120, hoverPoint);
+                PumpFor(50);
+                Check(
+                    -body.AutoScrollPosition.Y == singleStep,
+                    "指针与消息目标同在内容区时发生重复滚动：" + (-body.AutoScrollPosition.Y) + " / " + singleStep);
+
+                body.AutoScrollPosition = Point.Empty;
+                PumpFor(20);
+                TextBox nameBox = Controls(body).OfType<TextBox>().First(box => box.Visible && !box.ReadOnly);
+                nameBox.Focus();
+                PumpFor(20);
+                Check(nameBox.Focused, "内容区输入框未获得焦点");
+                PostWheel(nameBox, -120, hoverPoint);
+                PumpFor(50);
+                Check(
+                    -body.AutoScrollPosition.Y == singleStep && nameBox.Focused,
+                    "焦点在内容区输入框时滚动异常或丢失焦点：" + (-body.AutoScrollPosition.Y) + " / " + singleStep);
+
+                Point beforeModal = body.AutoScrollPosition;
+                Point afterModal = Point.Empty;
+                bool modalChecked = false;
+                using (var modal = new Form
+                {
+                    StartPosition = FormStartPosition.Manual,
+                    Bounds = new Rectangle(12, 12, 140, 90),
+                    TopMost = true
+                })
+                using (var timer = new Timer { Interval = 25 })
+                {
+                    timer.Tick += delegate
+                    {
+                        if (!modal.Visible || modalChecked) return;
+                        timer.Stop();
+                        Check(!IsWindowEnabled(dialog.Handle), "模态窗打开时底层设置窗未被禁用");
+                        PostWheel(modal, -120, hoverPoint);
+                        PumpFor(50);
+                        afterModal = body.AutoScrollPosition;
+                        modalChecked = true;
+                        modal.Close();
+                    };
+                    timer.Start();
+                    modal.ShowDialog(dialog);
+                }
+                Check(modalChecked && afterModal == beforeModal, "模态窗打开时滚轮穿透滚动了底层设置窗");
+
+                tabs[0].Focus();
+                PumpFor(20);
+                Point beforePopup = body.AutoScrollPosition;
+                using (var popup = Theme.Menu())
+                {
+                    popup.Items.Add("测试菜单项");
+                    popup.Show(dialog, new Point(12, 12));
+                    PumpFor(30);
+                    PostWheel(tabs[0], -120, hoverPoint);
+                    PumpFor(50);
+                    Check(body.AutoScrollPosition == beforePopup, "弹出菜单打开时误拦截滚轮滚动底层内容");
+                    popup.Close();
+                }
+                dialog.Close();
+            }
+        }
+
+        private static void SmoothHoverWheelRegression()
+        {
+            using (var host = new Form
+            {
+                StartPosition = FormStartPosition.Manual,
+                Location = new Point(120, 120),
+                ClientSize = new Size(420, 260),
+                TopMost = true
+            })
+            using (var button = new Button { Text = "焦点按钮", Dock = DockStyle.Left, Width = 120 })
+            using (var list = new ConversationList { Dock = DockStyle.Fill })
+            {
+                host.Controls.Add(list);
+                host.Controls.Add(button);
+                host.Show();
+                host.Activate();
+                list.AutoScrollMinSize = new Size(0, 3000);
+                PumpFor(50);
+
+                button.Focus();
+                PumpFor(20);
+                Check(button.Focused, "旁侧按钮未获得焦点");
+                Point center = list.PointToScreen(new Point(list.ClientSize.Width / 2, list.ClientSize.Height / 2));
+                PostWheel(button, -120, center);
+                PumpFor(50);
+                int afterCross = -list.AutoScrollPosition.Y;
+                Check(afterCross > 0 && button.Focused, "SmoothScrollView 跨区悬停滚轮失败或抢焦点");
+
+                list.AutoScrollPosition = Point.Empty;
+                PumpFor(20);
+                PostWheel(list, -120, center);
+                PumpFor(50);
+                Check(
+                    -list.AutoScrollPosition.Y == afterCross,
+                    "SmoothScrollView 指针与目标一致时发生重复滚动：" + (-list.AutoScrollPosition.Y) + " / " + afterCross);
+                host.Close();
+            }
+        }
+
         private static void ScrollbarRegressions()
         {
             Run("传输滚动条：浅色悬停零重绘、进度、拖动、翻页、键鼠与空态", () => TaskScrollbar(false));
             Run("传输滚动条：深色悬停零重绘、进度、拖动、翻页、键鼠与空态", () => TaskScrollbar(true));
+            Run("设置内容区悬停滚轮：Win7 跨区滚动、防双滚、保焦点与模态/弹层隔离", SettingsHoverWheelRegression);
+            Run("自绘列表悬停滚轮：跨区滚动、保焦点与防双滚", SmoothHoverWheelRegression);
             Run("会话滚动条：悬停不重画、失去捕获不粘住", () => {
                 using (var host = new Form())
                 using (var list = new ConversationList { Dock = DockStyle.Fill })

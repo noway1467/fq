@@ -29,7 +29,7 @@ if($IsWindows -and $TemporaryDirectory){
 }
 $sources = @(Get-ChildItem -LiteralPath (Join-Path $root 'src') -Filter '*.cs' | ForEach-Object FullName)
 $common = @('/nologo','/utf8output','/optimize+','/warn:4','/warnaserror+','/platform:anycpu','/r:System.dll','/r:System.Core.dll','/r:System.Drawing.dll','/r:System.Windows.Forms.dll','/r:System.Web.Extensions.dll')
-$iconSources = @('I18n.cs','Theme.cs','ThemedControls.cs','FirstFrameForm.cs','ModernWindow.cs',
+$iconSources = @('I18n.cs','Theme.cs','ThemedControls.cs','FirstFrameForm.cs','MouseWheelHoverRouter.cs','ModernWindow.cs',
     'MessageText.cs','Motion.cs','EmojiAvatars.cs') | ForEach-Object { Join-Path (Join-Path $root 'src') $_ }
 & $compiler @common '/target:exe' "/out:$testOut\MakeIcon.exe" @iconSources "$root\tools\MakeIcon.cs"
 if ($LASTEXITCODE -ne 0) { throw '图标生成工具编译失败' }

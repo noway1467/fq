@@ -51,7 +51,7 @@ namespace FeiqLight
     // AutoScrollPosition 返回逻辑落点（滚动动画的终点），绘制与命中测试使用正在过渡的视觉偏移；
     // 因而“发送后到最新 / 收到消息不抢位置”等判断不受动画进度影响。
     // 不用 ScrollWindowEx 位块搬移，固定壁纸、入场动画与悬浮按钮每帧完整重绘，不会出现拼接错位。
-    public abstract class SmoothScrollView : Control
+    public abstract class SmoothScrollView : Control, IWheelScrollTarget
     {
         private Size content;
         private double offset, target, lastFrame;
@@ -78,6 +78,13 @@ namespace FeiqLight
         // 当前绘制所用的视觉偏移。
         protected int ScrollOffset { get { return (int)Math.Round(offset); } }
         protected int MaxScroll { get { return Math.Max(0, content.Height - ClientSize.Height); } }
+        internal bool CanWheelScroll { get { return MaxScroll > 0; } }
+        bool IWheelScrollTarget.CanWheelScroll { get { return CanWheelScroll; } }
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            MouseWheelHoverRouter.EnsureInstalled();
+        }
         // 滚动动画是否仍在进行；测试与预览截图据此等待落位。
         public bool ScrollAnimating { get { return target != offset; } }
         // 滚动之外仍有过渡动画（如新消息浮现）时由子类扩展，截图与断言据此等待最终画面。
@@ -125,6 +132,8 @@ namespace FeiqLight
             int lines = SystemInformation.MouseWheelScrollLines;
             double notch = lines < 0 ? ClientSize.Height * .85 : Dp(34) * Math.Max(1, Math.Min(6, lines));
             SmoothBy(-e.Delta / 120.0 * notch);
+            HandledMouseEventArgs handled = e as HandledMouseEventArgs;
+            if (handled != null) handled.Handled = true;
         }
         protected override void OnResize(EventArgs e) { base.OnResize(e); offset = Clamp(offset); target = Clamp(target); }
         // 覆盖式滚动条：滚动时出现、静止约一秒后淡出；悬停变粗，可拖动或点击轨道翻页。
@@ -193,7 +202,7 @@ namespace FeiqLight
             base.OnKeyDown(e);
         }
     }
-    public class ModernListBox : ListBox
+    public class ModernListBox : ListBox, IWheelScrollTarget
     {
         private readonly bool suppressErase;
         private ScrollRail rail;
@@ -223,6 +232,13 @@ namespace FeiqLight
         private int Dp(int value) { return (int)Math.Round(value * DeviceDpi / 96.0); }
         private int VisibleRows { get { return Math.Max(1, ClientSize.Height / Math.Max(1, ItemHeight)); } }
         private int MaxTop { get { return Math.Max(0, Items.Count - VisibleRows); } }
+        internal bool CanWheelScroll { get { return MaxTop > 0; } }
+        bool IWheelScrollTarget.CanWheelScroll { get { return CanWheelScroll; } }
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            MouseWheelHoverRouter.EnsureInstalled();
+        }
         private void SyncRail()
         {
             if (rail == null || rail.IsDisposed || !IsHandleCreated) return;
@@ -265,9 +281,10 @@ namespace FeiqLight
             if (rail != null && rail.Visible) rail.ShowThumb();
         }
 
-        private sealed class ScrollRail : Control
+        private sealed class ScrollRail : Control, IWheelScrollRail
         {
             private readonly ModernListBox list;
+            Control IWheelScrollRail.ScrollHost { get { return list; } }
             private readonly ScrollbarFade fade;
             private bool hover, dragging;
             private int dragY, dragTop;
@@ -405,7 +422,7 @@ namespace FeiqLight
     // 承载普通子控件的自动滚动面板：布局、AutoScrollPosition 与 ScrollControlIntoView 仍由 ScrollableControl 负责，
     // 只是不画系统滚动条，改在右缘叠加与列表相同的细滚动条（滚动时出现、静止约一秒淡出，悬停变粗，可拖动或点击翻页）。
     // 滚动条画在同级的覆盖层上，随面板移动缩放；页面内容右侧需自留约 14dp 空白，避免被覆盖层遮挡。
-    public class OverlayScrollPanel : Panel
+    public class OverlayScrollPanel : Panel, IWheelScrollTarget
     {
         private const int WsVScroll = 0x00200000, WsHScroll = 0x00100000, GwlStyle = -16;
         private Rail rail;
@@ -425,7 +442,14 @@ namespace FeiqLight
         private int Dp(int value) { return (int)Math.Round(value * DeviceDpi / 96.0); }
         private int Content { get { return VerticalScroll.Visible ? DisplayRectangle.Height + Padding.Vertical : ClientSize.Height; } }
         private int MaxScroll { get { return Math.Max(0, Content - ClientSize.Height); } }
+        internal bool CanWheelScroll { get { return AutoScroll && VerticalScroll.Visible && MaxScroll > 0; } }
+        bool IWheelScrollTarget.CanWheelScroll { get { return CanWheelScroll; } }
         private int Offset { get { return Math.Max(0, Math.Min(MaxScroll, -AutoScrollPosition.Y)); } }
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            MouseWheelHoverRouter.EnsureInstalled();
+        }
         // 加入父容器后调用一次；覆盖层是面板的同级控件并置于最上层。
         internal void AttachRail()
         {
@@ -484,9 +508,10 @@ namespace FeiqLight
             if (message.Msg == wmPaint || message.Msg == wmSize || message.Msg == wmVScroll) SyncRail();
         }
 
-        private sealed class Rail : Control
+        private sealed class Rail : Control, IWheelScrollRail
         {
             private readonly OverlayScrollPanel panel;
+            Control IWheelScrollRail.ScrollHost { get { return panel; } }
             private readonly ScrollbarFade fade;
             private bool hover, dragging;
             private int dragY, dragOffset;

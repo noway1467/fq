@@ -218,8 +218,9 @@ namespace FeiqLight
         }
     }
     // 聊天输入框：空内容时绘制提示语；RichEdit 不支持系统 cue banner。
-    public sealed class ChatEditor : RichTextBox
+    public sealed class ChatEditor : RichTextBox, IWheelScrollTarget
     {
+        bool IWheelScrollTarget.CanWheelScroll { get { return true; } }
         public string Placeholder = I18n.T("输入消息…");
         // 固定从系统目录加载，避免同目录的同名 DLL 被当作系统 RichEdit 执行。
         private static readonly IntPtr RichEdit50 = LoadLibrary(System.IO.Path.Combine(Environment.SystemDirectory, "msftedit.dll"));

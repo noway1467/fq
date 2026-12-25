@@ -302,7 +302,7 @@ namespace FeiqLight
             return saved;
         }
 
-        private void DeleteConversation(Peer peer, bool clearOnly)
+        internal void DeleteConversation(Peer peer, bool clearOnly)
         {
             using (var dialog = new ConversationDialog(peer, true, clearOnly))
             {

@@ -136,11 +136,11 @@ final class MenuIcon extends android.graphics.drawable.Drawable {
             c.drawLine(8,21,16,21,paint);
         }
         else if (label.contains("刷新") || label.contains("重试") || label.equals("重新发送") || label.equals("继续剩余")) {
-            c.drawArc(4,4,20,20,40,285,false,paint);
-            p.moveTo(15,3);
-            p.lineTo(20,4);
-            p.lineTo(19,9);
-            c.drawPath(p,paint);
+            c.drawArc(4.5f, 4.5f, 19.5f, 19.5f, 35f, 285f, false, paint);
+            p.moveTo(19.6f, 4.4f);
+            p.lineTo(19.4f, 8.9f);
+            p.lineTo(15.0f, 8.6f);
+            c.drawPath(p, paint);
         }
         else if(label.contains("备注")){
             p.moveTo(4,17);

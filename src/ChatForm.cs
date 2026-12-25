@@ -748,7 +748,31 @@ namespace FeiqLight
                 chatMenu.Items.Add(I18n.T("浏览共享文件…"), null, delegate { main.OpenShared(peer); });
                 chatMenu.Items.Add(I18n.T("控制 Android 手机…"), null, delegate { main.OpenPhone(peer); });
                 chatMenu.Items.Add(new ToolStripSeparator());
-                chatMenu.Items.Add(I18n.T("管理会话…"),null,delegate { main.ShowConversationMenu(peer, true); });
+                var manage = new ToolStripMenuItem(I18n.T("管理会话…"));
+                ToolStripItemCollection items = manage.DropDownItems;
+                items.Add(I18n.T("设置备注…"), null, delegate { main.EditConversation(peer); });
+                ToolStripItem managePin = items.Add(
+                    I18n.T(peer.Pinned ? "取消置顶" : "置顶会话"), null, delegate { main.ToggleConversationPin(peer); });
+                items.Add(I18n.T("清空聊天记录…"), null, delegate { main.DeleteConversation(peer, true); });
+                items.Add(I18n.T("删除联系人…"), null, delegate { main.DeleteConversation(peer, false); });
+                var manageMenu = (ToolStripDropDownMenu)manage.DropDown;
+                manageMenu.Padding = new Padding(6);
+                manageMenu.MinimumSize = new Size((int)(180 * DeviceDpi / 96F), 0);
+                chatMenu.Opening += delegate
+                {
+                    managePin.Text = I18n.T(peer.Pinned ? "取消置顶" : "置顶会话");
+                };
+                manage.DropDownOpening += delegate
+                {
+                    managePin.Text = I18n.T(peer.Pinned ? "取消置顶" : "置顶会话");
+                    Theme.StyleMenu(manageMenu);
+                    manageMenu.PerformLayout();
+                };
+                manage.Click += delegate
+                {
+                    if (!manageMenu.Visible) manage.ShowDropDown();
+                };
+                chatMenu.Items.Add(manage);
                 ToolStripMenuItem font = new ToolStripMenuItem(I18n.T("字号"));
                 foreach (int size in Enumerable.Range(9, 10)) { int value = size; font.DropDownItems.Add(new ToolStripMenuItem(size.ToString(), null, delegate { main.SetChatFontSize(value); }) { Tag = size }); }
                 ToolStripDropDownMenu sizes = (ToolStripDropDownMenu)font.DropDown; sizes.ShowImageMargin = false; sizes.ShowCheckMargin = true; sizes.MinimumSize = new Size((int)(112 * DeviceDpi / 96F), 0);
