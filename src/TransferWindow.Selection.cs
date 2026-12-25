@@ -251,6 +251,7 @@ namespace FeiqLight
 
         private bool UpdateSelectionBar()
         {
+            SyncQuickBatchEnabled();
             bool selecting = marked.Count > 0;
             action.Parent.Visible = !selecting;
             selectedCount.Parent.Visible = selecting;

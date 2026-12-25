@@ -85,6 +85,54 @@ namespace FeiqLight
             base.OnHandleDestroyed(e);
         }
 
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (Enabled && Visible && !IsDisposed && !Disposing &&
+                (ActiveControl == null || ActiveControl.GetType().Name != "HotkeyBox"))
+            {
+                if (keyData == (Keys.Control | Keys.F))
+                {
+                    search.Focus();
+                    search.SelectAll();
+                    return true;
+                }
+                if (keyData == (Keys.Control | Keys.Shift | Keys.F))
+                {
+                    if (ActiveChat != null && !ActiveChat.IsDisposed && ActiveChat.Visible)
+                    {
+                        OpenHistory(ActiveChat.Peer);
+                        return true;
+                    }
+                }
+                if (keyData == Keys.Escape)
+                {
+                    if ((search.Focused || searchBox.ContainsFocus) && search.TextLength > 0)
+                    {
+                        search.Clear();
+                        return true;
+                    }
+                    if (ActiveChat != null && !ActiveChat.IsDisposed && ActiveChat.Visible &&
+                        ActiveChat.HandleEscape())
+                    {
+                        return true;
+                    }
+                    if (search.TextLength > 0)
+                    {
+                        search.Clear();
+                        return true;
+                    }
+                }
+                if (keyData == (Keys.Alt | Keys.Up) || keyData == (Keys.Alt | Keys.Down))
+                {
+                    if (contacts.SelectAdjacent(keyData == (Keys.Alt | Keys.Down) ? 1 : -1))
+                    {
+                        return true;
+                    }
+                }
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
         protected override void WndProc(ref Message message)
         {
             if (message.Msg == 0x0312 && message.WParam.ToInt32() == mainHotkeyId && registeredMainHotkey != Keys.None)
@@ -353,9 +401,35 @@ namespace FeiqLight
             catch (Exception e) { status.Text = I18n.Dynamic("记录保存失败：" + e.Message); }
         }
 
+        private void EnsureDraftLoaded(string peerId)
+        {
+            if (String.IsNullOrEmpty(peerId) || !draftLoaded.Add(peerId)) return;
+            try
+            {
+                string loaded = store.LoadDraft(peerId);
+                if (!String.IsNullOrWhiteSpace(loaded)) drafts[peerId] = loaded;
+                else drafts.Remove(peerId);
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+
         internal void SaveDraft(string peerId, string text)
         {
-            try { store.SaveDraft(peerId, text); }
+            try
+            {
+                store.SaveDraft(peerId, text);
+                draftLoaded.Add(peerId);
+                string normalized = String.IsNullOrWhiteSpace(text) ? null : text;
+                string previous;
+                drafts.TryGetValue(peerId, out previous);
+                if (!String.Equals(previous, normalized, StringComparison.Ordinal))
+                {
+                    if (normalized == null) drafts.Remove(peerId);
+                    else drafts[peerId] = normalized;
+                    if (!exiting && !IsDisposed && !Disposing && IsHandleCreated) RefreshPeers();
+                }
+            }
             catch (Exception e) { status.Text = I18n.Dynamic("草稿保存失败：" + e.Message); }
         }
 
@@ -467,13 +541,22 @@ namespace FeiqLight
         {
             bool persisted = RememberPeerAddresses();
             List<Peer> all = network.Peers.Where(p => !p.Hidden).ToList();
+            foreach (Peer p in all) EnsureDraftLoaded(p.Id);
+            int totalUnread = all.Sum(p => unread.ContainsKey(p.Id) ? unread[p.Id] : 0);
+            if (filters.Count > 1 && filters[1].Badge != totalUnread)
+            {
+                filters[1].Badge = totalUnread;
+                tabs.Relayout();
+                filters[1].Invalidate();
+            }
             string query = search.Text.Trim();
             string next = filter + "|" + query + "|" + started + "|" +
                 String.Join("|", all.Select(
                     p => p.Id + p.DisplayName + p.Pinned + p.Online + p.Group + p.Endpoint + p.Host + p.Avatar)) +
                 "|" + String.Join("|", recent) +
                 "|" + String.Join("|", unread.Select(p => p.Key + p.Value)) +
-                "|" + String.Join("|", previews.Values);
+                "|" + String.Join("|", previews.Values) +
+                "|" + String.Join("|", all.Select(p => drafts.ContainsKey(p.Id) ? p.Id + "=" + drafts[p.Id] : ""));
             if (next == fingerprint) return;
             fingerprint = next;
             if (globalSearch != null) globalSearch.UpdateQuery(query, all);
@@ -492,6 +575,7 @@ namespace FeiqLight
                 {
                     Peer = p,
                     Preview = previews.ContainsKey(p.Id) ? previews[p.Id] : I18n.T(p.Online ? "在线" : "离线"),
+                    Draft = drafts.ContainsKey(p.Id) ? drafts[p.Id] : null,
                     Unread = unread.ContainsKey(p.Id) ? unread[p.Id] : 0,
                     Time = times.ContainsKey(p.Id) ? times[p.Id] : default(DateTime)
                 });

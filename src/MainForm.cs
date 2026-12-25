@@ -19,6 +19,8 @@ namespace FeiqLight
         private readonly Dictionary<string, ChatForm> chats = new Dictionary<string, ChatForm>();
         private readonly Dictionary<string, int> unread = new Dictionary<string, int>();
         private readonly Dictionary<string, string> previews = new Dictionary<string, string>();
+        private readonly Dictionary<string, string> drafts = new Dictionary<string, string>(StringComparer.Ordinal);
+        private readonly HashSet<string> draftLoaded = new HashSet<string>(StringComparer.Ordinal);
         private readonly Dictionary<string, DateTime> times = new Dictionary<string, DateTime>();
         private readonly List<string> recent = new List<string>();
         private readonly ConversationList contacts = new ConversationList();
@@ -284,7 +286,12 @@ namespace FeiqLight
                 }
             };
             footer.Controls.Add(connectionDot);
-            status.TextChanged += delegate { connectionDot.Invalidate(); };
+            status.TextChanged += delegate
+            {
+                connectionDot.Invalidate();
+                homeTips.SetToolTip(status, status.Text);
+            };
+            homeTips.SetToolTip(status, status.Text);
             refresh = (RoundedButton)Theme.IconButton("refresh", I18n.T("刷新"), delegate { RefreshNetwork(); }, false);
             refresh.PlainHover = true;
             refresh.Dock = DockStyle.Right;
@@ -423,6 +430,7 @@ namespace FeiqLight
                 if (key != null) item.Text = I18n.T(key);
                 item.Invalidate();
             }
+            tabs.Relayout();
             chatHost.Hint = I18n.T("选择联系人开始聊天");
             chatHost.Invalidate();
             if (tray.ContextMenuStrip != null && tray.ContextMenuStrip.Items.Count >= 3)
@@ -443,6 +451,26 @@ namespace FeiqLight
             foreach (ChatForm chat in chats.Values) if (!chat.IsDisposed) chat.ApplyLanguage();
             if (transferWindow != null && !transferWindow.IsDisposed) transferWindow.ApplyLanguage();
             if (guestWindow != null && !guestWindow.IsDisposed) guestWindow.ApplyLanguage();
+        }
+
+        private async void LocateHistoryRecord(Peer peer, string expectedId, ChatRecord target)
+        {
+            if (target == null || exiting || IsDisposed || Disposing || peer.Hidden || peer.Id != expectedId) return;
+            try
+            {
+                Restore();
+                OpenChat(peer);
+                ChatForm chat = ActiveChat;
+                if (chat == null || chat.IsDisposed || chat.Disposing) return;
+                await chat.LocateMessageAsync(target);
+            }
+            catch (Exception error)
+            {
+                if (!IsDisposed && !Disposing && !exiting)
+                {
+                    status.Text = I18n.Dynamic("无法定位：" + error.GetBaseException().Message);
+                }
+            }
         }
 
     }

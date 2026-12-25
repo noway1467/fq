@@ -108,6 +108,7 @@ namespace FeiqLight
         internal string ShareCode { get { lock (gate) return clock.ElapsedMilliseconds < shareUntil ? shareCode : "已过期，请重新开启"; } }
         internal string RemoteCode { get { lock (gate) return clock.ElapsedMilliseconds < remoteUntil ? remoteCode : "已使用或过期"; } }
         internal bool RemoteActive { get { lock (gate) return sessions.Any(s => s.Mode == "remote" && Valid(s)); } }
+        internal int PairedDeviceCount { get { lock (gate) return pairings.ActiveCount; } }
         internal void CleanupExpiredRemote()
         {
             lock (gate)

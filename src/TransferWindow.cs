@@ -153,9 +153,7 @@ namespace FeiqLight
                 toolbar.Controls.Add(filters[i], i + 1, 0);
             }
             body.Controls.Add(toolbar, 0, 1);
-            summary.Dock = DockStyle.Fill;
-            summary.AutoEllipsis = true;
-            body.Controls.Add(summary, 0, 2);
+            body.Controls.Add(CreateSummaryRow(), 0, 2);
             list.Dock = DockStyle.Fill; list.BorderStyle = BorderStyle.None; list.DrawMode = DrawMode.OwnerDrawFixed; list.ItemHeight = 96;
             list.IntegralHeight = false; list.AccessibleName = I18n.T("传输任务列表"); list.DrawItem += DrawItem; list.SelectedIndexChanged += delegate { localFileSignature = null; UpdateActions(); };
             AttachSelectionEvents();
@@ -175,7 +173,11 @@ namespace FeiqLight
             detail.Dock = DockStyle.Fill;
             footer.Controls.Add(detail, 0, 0);
             action = Theme.Button(I18n.T("继续接收"), delegate { RunAction(); }, true); action.Dock = DockStyle.Fill; action.Margin = new Padding(8, 0, 4, 0); footer.Controls.Add(action, 1, 0);
-            secondary = Theme.Button(I18n.T("打开文件"), delegate { RunSecondary(); }, false); secondary.Dock = DockStyle.Fill; secondary.Margin = new Padding(4, 0, 4, 0); DialogLayout.StyleSecondary(secondary); footer.Controls.Add(secondary, 2, 0);
+            secondary = Theme.Button(I18n.T("打开位置"), delegate { RunSecondary(); }, false);
+            secondary.Dock = DockStyle.Fill;
+            secondary.Margin = new Padding(4, 0, 4, 0);
+            DialogLayout.StyleSecondary(secondary);
+            footer.Controls.Add(secondary, 2, 0);
             more = Theme.IconButton("more", I18n.T("任务操作"), delegate { contextPoint=null;ShowActions(); }, false);
             more.Dock = DockStyle.Fill;
             more.Margin = Padding.Empty;
@@ -273,6 +275,7 @@ namespace FeiqLight
             pauseSelected.ForeColor = resumeSelected.ForeColor = Theme.OnPrimaryContainer;
             deleteSelected.BackColor = Theme.DangerSurface;
             deleteSelected.ForeColor = Theme.DangerInk;
+            ApplyQuickBatchColors();
             using (Graphics g = list.CreateGraphics()) list.ItemHeight = (int)(84 * g.DpiX / 96F);
             LayoutSections();
             list.Invalidate();
@@ -293,7 +296,7 @@ namespace FeiqLight
             {
                 searchHeight = Math.Max(query.PreferredHeight + search.Margin.Vertical,
                     filters.Max(tab => tab.MinimumSize.Height + tab.Margin.Vertical));
-                summaryHeight=summary.Font.Height+summary.Margin.Vertical;
+                summaryHeight = Math.Max(summary.Font.Height + summary.Margin.Vertical, (int)Math.Round(26 * scale));
                 footerHeight = action.Parent.Padding.Vertical + new[] { action, secondary, more, exitSelection }
                     .Max(button => button.MinimumSize.Height + button.Margin.Vertical);
             }
@@ -302,6 +305,7 @@ namespace FeiqLight
             if(body.Padding!=padding)body.Padding=padding;
             for(int i=0;i<heights.Length;i++)if(heights[i]>=0&&body.RowStyles[i].Height!=heights[i])body.RowStyles[i].Height=heights[i];
             body.ResumeLayout(true);
+            ResizeQuickBatchButtons();
         }
         private void RefreshRows()
         {
@@ -416,6 +420,7 @@ namespace FeiqLight
             double total=rows.Sum(i=>(double)i.File.Size),done=rows.Sum(i=>i.File.Size*(i.DisplayPercent/100.0));
             string summaryText = I18n.Tf("{0} 个文件 · {1} 个已完成", rows.Length, rows.Count(i => i.Complete)) + (total > 0 ? " · " + Theme.SizeText((long)done) + " / " + Theme.SizeText((long)total) : "");
             if (summary.Text != summaryText) summary.Text = summaryText;
+            UpdateQuickBatchButtons(rows);
             timer.Enabled = Visible && WindowState != FormWindowState.Minimized && rows.Any(row => row.Active);
             UpdateActions();
         }
@@ -609,7 +614,10 @@ namespace FeiqLight
                 }
                 bool local = localFileExists;
                 bool receiving = main.ReceivingTask(item.Record, item.File.Id);
-                string actionKey = local ? "打开文件位置" : item.Queued ? "暂停排队" : receiving ? "暂停接收" : item.Record.Outgoing ? "查看会话" : "继续接收";
+                string actionKey = local ? "打开文件"
+                    : item.Queued ? "暂停排队"
+                    : receiving ? "暂停接收"
+                    : item.Record.Outgoing ? "查看会话" : "继续接收";
                 bool actionEnabled = local || receiving || item.Record.Outgoing || !item.Ended;
                 if (!local && !receiving && !item.Record.Outgoing && item.State == "本机文件已删除" && item.Record.PeerId != "browser-guests") { actionKey = "重新接收"; actionEnabled = true; }
                 string actionText = I18n.T(actionKey);
@@ -617,7 +625,7 @@ namespace FeiqLight
                 if (action.Enabled != actionEnabled) action.Enabled = actionEnabled;
                 string secondaryKey = null;
                 if(item.Record.Outgoing&&main.CanCancelTransfer(item.Record,item.File.Id))secondaryKey="取消发送";
-                else if(local)secondaryKey="打开文件";
+                else if(local)secondaryKey="打开位置";
                 else if(!item.Record.Outgoing&&!item.Ended)secondaryKey=receiving?"取消接收":"拒绝";
                 secondaryVisible=secondaryKey!=null;
                 secondary.Tag = secondaryKey;
@@ -625,7 +633,8 @@ namespace FeiqLight
                 {
                     string secondaryText = I18n.T(secondaryKey);
                     if(secondary.Text!=secondaryText)secondary.Text=secondaryText;
-                    Color color=secondaryKey=="打开文件"?Theme.Ink:Theme.Danger;if(secondary.ForeColor!=color)secondary.ForeColor=color;
+                    Color color = secondaryKey == "打开位置" ? Theme.Ink : Theme.Danger;
+                    if (secondary.ForeColor != color) secondary.ForeColor = color;
                     bool enabled=!taskOperationPending;if(secondary.Enabled!=enabled)secondary.Enabled=enabled;
                 }
                 detailText = local ? item.File.LocalPath : I18n.Dynamic(String.IsNullOrEmpty(item.File.Error) ? item.State : item.File.Error);
@@ -645,7 +654,7 @@ namespace FeiqLight
             try {
                 bool local = !String.IsNullOrEmpty(item.File.LocalPath) && File.Exists(item.File.LocalPath);
                 if (!local && !FileTransferState.ActiveStage(item.RawState)) { main.ReportMissingLocalFile(item.Record, item.File.LocalPath); item.LocalMissing = main.IsLocalFileMissing(item.File.LocalPath); }
-                if(local)OpenLocalFile(item, false, true);
+                if(local)OpenLocalFile(item, false);
                 else if(item.Record.Outgoing)await ShowConversation(item);
                 else if(item.State == "本机文件已删除" && item.Record.PeerId != "browser-guests")RunTransferAction(item,false);
                 else if(!item.Ended)main.TransferAction(item.Record,item.File.Id,item.Queued || main.ReceivingTask(item.Record,item.File.Id));
@@ -657,7 +666,9 @@ namespace FeiqLight
             Peer peer=main.TransferPeer(item.Record.PeerId);
             if(peer==null)return;
             main.Restore();main.OpenChat(peer);
-            await main.ActiveChat.LocateMessageAsync(item.Record);
+            ChatForm chat = main.ActiveChat;
+            if (chat == null || chat.IsDisposed || chat.Disposing) return;
+            await chat.LocateMessageAsync(item.Record);
         }
         private async void RunSecondary()
         {
@@ -666,7 +677,7 @@ namespace FeiqLight
             {
                 if (item.Record.Outgoing && main.CanCancelTransfer(item.Record, item.File.Id))
                     main.CancelTransfer(item.Record, item.File.Id, this);
-                else if (secondary.Tag as string == "打开文件") OpenLocalFile(item, false);
+                else if (secondary.Tag as string == "打开位置") OpenLocalFile(item, false, true);
                 else if(!item.Record.Outgoing&&!item.Ended)await RunTaskOperation(item,!main.ReceivingTask(item.Record,item.File.Id));
             }
             catch(Exception error)

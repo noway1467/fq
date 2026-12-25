@@ -75,7 +75,7 @@ public final class AndroidInterop {
             node.sendMessage(peer,"M3_CLIPBOARD_CHECK",Collections.emptyList());LanNode.Message clipboardDone=incoming.poll(5,TimeUnit.SECONDS);updates.poll(5,TimeUnit.SECONDS);
             if(clipboardDone==null||!clipboardDone.text.equals("M3_CLIPBOARD_OK"))throw new AssertionError("Windows未验证剪贴板");
             System.out.println("COLLABORATION_INTEROP PASS: 双向扫码确认、同号不同方向引用、默认关闭与双向中文Emoji剪贴板");
-            verifyWindowsClientWithTrustedIssuerList(node, peer, incoming, updates);
+            verifyWindowsClientWithTrustedIssuerList(node, peer, root, args[4]);
             for(int i=0;i<5;i++) {
                 Thread.sleep(150);long started=System.nanoTime();node.sendMessage(peer,"0",Collections.emptyList());
                 LanNode.Message echo=incoming.poll(2,TimeUnit.SECONDS),confirm=updates.poll(2,TimeUnit.SECONDS);
@@ -182,8 +182,7 @@ public final class AndroidInterop {
         System.out.println("PASS Android 拒绝明文 SENDMSG / ACK / RELEASE / GET_FILE");
     }
     private static void verifyWindowsClientWithTrustedIssuerList(
-            LanNode node, LanNode.Peer peer,
-            BlockingQueue<LanNode.Message> incoming, BlockingQueue<LanNode.Message> updates) throws Exception {
+            LanNode node, LanNode.Peer peer, Path root, String windowsHost) throws Exception {
         java.security.KeyPairGenerator generator = java.security.KeyPairGenerator.getInstance("RSA");
         generator.initialize(2048);
         java.security.KeyPair caPair = generator.generateKeyPair();
@@ -241,50 +240,46 @@ public final class AndroidInterop {
             public void checkServerTrusted(java.security.cert.X509Certificate[] chain, String auth) { }
         }}, new java.security.SecureRandom());
 
-        ExecutorService worker = Executors.newSingleThreadExecutor();
         try (java.net.ServerSocket listener = new java.net.ServerSocket(
-                0, 4, java.net.InetAddress.getLoopbackAddress())) {
+                0, 4, java.net.InetAddress.getByName("127.0.0.1"))) {
             listener.setSoTimeout(10000);
-            int tlsPort = listener.getLocalPort();
-            Future<String[]> served = worker.submit(() -> {
-                String[] seen = new String[2];
-                for (int i = 0; i < 2; i++) {
+            // 使用独立进程，避免扫码和剪贴板留下的 Schannel 凭据掩盖首次选证失败。
+            Process client = new ProcessBuilder(windowsHost, "--issuer-list", root.toString(),
+                    Integer.toString(listener.getLocalPort()), node.security().fingerprint).inheritIO().start();
+            try {
+                for (int attempt = 1; attempt <= 3; attempt++) {
                     try (java.net.Socket raw = listener.accept();
                          javax.net.ssl.SSLSocket tls = (javax.net.ssl.SSLSocket) serverContext.getSocketFactory()
                                  .createSocket(raw, null, raw.getPort(), true)) {
+                        tls.setSoTimeout(5000);
                         tls.setEnabledProtocols(new String[]{"TLSv1.2"});
                         tls.setUseClientMode(false);
                         tls.setNeedClientAuth(true);
+                        if (attempt == 3) {
+                            // 第三次传入错误指纹，Windows 进程负责断言具体异常类型。
+                            try {
+                                tls.startHandshake();
+                            } catch (IOException expected) {
+                                // 客户端可能在服务端握手返回前断开。
+                            }
+                            continue;
+                        }
                         tls.startHandshake();
-                        seen[i] = SecureIdentity.remoteFingerprint(tls);
+                        if (!peer.fingerprint.equals(SecureIdentity.remoteFingerprint(tls))) {
+                            throw new AssertionError("服务端收到的 Windows 客户端证书与配对身份不一致");
+                        }
                         SecureIdentity.writeText(tls.getOutputStream(), "ISSUER_OK");
                     }
                 }
-                try (java.net.Socket raw = listener.accept();
-                     javax.net.ssl.SSLSocket tls = (javax.net.ssl.SSLSocket) serverContext.getSocketFactory()
-                             .createSocket(raw, null, raw.getPort(), true)) {
-                    tls.setEnabledProtocols(new String[]{"TLSv1.2"});
-                    tls.setUseClientMode(false);
-                    tls.setNeedClientAuth(true);
-                    try { tls.startHandshake(); } catch (IOException expected) { }
+                if (!client.waitFor(10, TimeUnit.SECONDS) || client.exitValue() != 0) {
+                    throw new AssertionError("Windows 首次选证、重复握手或错误指纹校验失败");
                 }
-                return seen;
-            });
-            node.sendMessage(peer, "ISSUER_LIST_TLS:" + tlsPort + ":" + node.security().fingerprint,
-                    Collections.emptyList());
-            LanNode.Message done = incoming.poll(15, TimeUnit.SECONDS);
-            updates.poll(15, TimeUnit.SECONDS);
-            if (done == null || !"ISSUER_LIST_TLS_OK".equals(done.text)) {
-                throw new AssertionError("Windows 在服务端发送 CA 列表时未能完成 mTLS 握手");
+            } finally {
+                if (client.isAlive() && !client.waitFor(2, TimeUnit.SECONDS)) {
+                    client.destroyForcibly().waitFor();
+                }
             }
-            String[] seen = served.get(10, TimeUnit.SECONDS);
-            if (!peer.fingerprint.equals(seen[0]) || !peer.fingerprint.equals(seen[1])) {
-                throw new AssertionError("服务端未收到 Windows 客户端证书");
-            }
-            System.out.println("ISSUER_LIST_TLS_INTEROP PASS: Windows 客户端忽略服务端 CA 列表并连续出示自签证书");
-        } finally {
-            worker.shutdownNow();
-            worker.awaitTermination(5, TimeUnit.SECONDS);
+            System.out.println("ISSUER_LIST_TLS_INTEROP PASS: Windows 独立进程首次及重复选证成功，错误指纹已拒绝");
         }
     }
 

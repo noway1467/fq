@@ -225,7 +225,7 @@ namespace FeiqLight.Tests
                     typeof(TransferWindow).GetMethod("RefreshRows", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(window, null);
                     RightClickTransfer(list, TransferIndex(list, 101, 1));
                     ContextMenuStrip menu = Field<ContextMenuStrip>(window, "menu");
-                    Check(menu.Visible && secondary.Text == "打开文件" && Field<Button>(window, "action").Text == "打开文件位置", "已保存文件次操作或右键菜单缺失");
+                    Check(menu.Visible && secondary.Text == "打开位置" && Field<Button>(window, "action").Text == "打开文件", "已保存文件主/次操作或右键菜单缺失");
                     foreach (string text in new[]
                     {
                         "打开文件",
@@ -281,7 +281,7 @@ namespace FeiqLight.Tests
                     Check(!File.Exists(canceledPart) && store.IncomingAttachments(peer.Id,
                         102).Single().Transfers[0].Percent == 0, "取消暂停任务未清断点或清进度");
                     RightClickTransfer(list, TransferIndex(list, 103, 0));
-                    Check(more.Visible && menu.Visible && secondary.Text == "打开文件" &&
+                    Check(more.Visible && menu.Visible && secondary.Text == "打开位置" && Field<Button>(window, "action").Text == "打开文件" &&
                         !menu.Items.Cast<ToolStripItem>().Any(item => item.Text == "查看所在会话"), "访客文件菜单缺失或显示了假会话操作");
                     SaveMenu(menu, "transfer-guest-menu-" + (dark ? "dark" : "light"));
                     FinishDialogs(() => menu.Items.Cast<ToolStripItem>().Single(item =>
@@ -290,6 +290,82 @@ namespace FeiqLight.Tests
                     Check(!File.Exists(guestFile) &&
                         new LocalStore(store.Root).AttachmentHistory("browser-guests").Single(
                         ).Transfers[0].Status == "本机文件已删除", "访客本机文件删除未持久化");
+                    window.Close();
+                    main.ExitApplication();
+                }
+            }
+        }
+
+        private static void QuickBatchAndOpenFileRegression()
+        {
+            var store = new LocalStore(Path.Combine(root, "quick-batch"));
+            string savedPath = Path.Combine(store.Root, "done.txt");
+            Directory.CreateDirectory(store.Root);
+            File.WriteAllText(savedPath, "ok");
+            var peer = new Peer
+            {
+                ConversationId = "device:quickbatch0000000000000000000001",
+                DeviceId = "quickbatch0000000000000000000001",
+                Fingerprint = new string('a', 64),
+                Login = "qb",
+                Nickname = "快捷批量对端",
+                Endpoint = new IPEndPoint(IPAddress.Loopback, 34567),
+                Online = false
+            };
+            using (var network = new LanService(new AppSettings
+            {
+                CloseToTray = false,
+                Notifications = false,
+                AutoReceiveFiles = false,
+                ReceiveFolder = Path.Combine(store.Root, "received")
+            }, FreePort(), true, "quick-batch"))
+            using (var main = new MainForm(network, store))
+            {
+                var peers = Field<Dictionary<string, Peer>>(network, "peers");
+                peers[peer.Id] = peer;
+                var failed1 = new FileTransferState { Id = 0, Name = "f1.bin", Size = 10, Status = "接收失败 · 点击续传", Sha256 = new string('1', 64), ReceiveRetryCode = (int)ReceiveRetry.Interrupted };
+                var failed2 = new FileTransferState { Id = 1, Name = "f2.bin", Size = 10, Status = "连接中断 · 点击重试", Sha256 = new string('2', 64), ReceiveRetryCode = (int)ReceiveRetry.Interrupted };
+                var queued = new FileTransferState { Id = 2, Name = "q1.bin", Size = 10, Status = "排队中", Sha256 = new string('3', 64) };
+                var saved = new FileTransferState { Id = 3, Name = "done.txt", Size = 2, Status = "已保存", Percent = 100, LocalPath = savedPath };
+                var record = new ChatRecord
+                {
+                    PeerId = peer.Id,
+                    Packet = 501,
+                    Sender = peer.DisplayName,
+                    Time = DateTime.Now,
+                    HasAttachments = true,
+                    Transfers = new[] { failed1, failed2, queued, saved }
+                };
+                store.Append(record);
+                main.TrackTransfer(record);
+                typeof(MainForm).GetField("automaticReceiving", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(main, true);
+                using (var window = new TransferWindow(main))
+                {
+                    main.Show();
+                    window.Show();
+                    PumpFor(80);
+                    RoundedButton quickRetry = Field<RoundedButton>(window, "quickRetryFailed");
+                    RoundedButton quickPause = Field<RoundedButton>(window, "quickPauseAll");
+                    RoundedButton quickResume = Field<RoundedButton>(window, "quickResumeAll");
+                    Check(quickRetry.Visible && quickRetry.Text == "重试失败 (2)", "顶部重试失败计数异常：" + quickRetry.Text);
+                    Check(quickPause.Visible && quickPause.Text == "全部暂停", "存在排队项时未显示全部暂停");
+                    Check(quickResume.Visible && quickResume.Text == "全部继续", "存在可继续项时未显示全部继续");
+
+                    ListBox list = Field<ListBox>(window, "list");
+                    list.SelectedIndex = TransferIndex(list, 501, 3);
+                    Check(Field<Button>(window, "action").Text == "打开文件" && Field<Button>(window, "secondary").Text == "打开位置",
+                        "已完成文件主/次按钮未统一为打开文件与打开位置");
+
+                    quickPause.PerformClick();
+                    PumpFor(60);
+                    Check(queued.Status == "已暂停" && !quickPause.Visible, "点击全部暂停未暂停排队项或未隐藏按钮");
+
+                    quickRetry.PerformClick();
+                    PumpFor(60);
+                    Check(failed1.Status == "排队中" && failed2.Status == "排队中" && !quickRetry.Visible,
+                        "点击重试失败未发起失败项或未隐藏按钮");
+                    Check(quickPause.Visible, "重试进入排队后未重新显示全部暂停");
+
                     window.Close();
                     main.ExitApplication();
                 }

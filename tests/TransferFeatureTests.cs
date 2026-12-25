@@ -193,6 +193,7 @@ namespace FeiqLight.Tests
                 Application.SetUnhandledExceptionMode(UnhandledExceptionMode.ThrowException);Application.EnableVisualStyles();Application.SetCompatibleTextRenderingDefault(false);WindowsFormsSynchronizationContext.AutoInstall=false;SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
                 Run("传输任务真实停滞TCP：直接取消与活跃拒绝释放句柄、保留同批终态",ActiveTransferOperationsRegression);
                 Run("正式落盘后拒收保留保存提示，仅通知同批实际拒收项", SavedDuringRejectionRegression);
+                Run("传输顶部快捷批量按钮：失败重试计数、全部暂停/继续与主按钮打开文件", QuickBatchAndOpenFileRegression);
                 Console.WriteLine("TOTAL "+passed+" passed, "+failed+" failed");return failed==0?0:1;
             }
             string sample=Path.Combine(root,"资料 中文 English.txt");File.WriteAllText(sample,"访客下载原文 😀",new UTF8Encoding(false));
@@ -373,9 +374,9 @@ namespace FeiqLight.Tests
                     main.TrackTransfer(new ChatRecord{PeerId="a",Packet=10,Sender="A",Time=time,Transfers=new[]{new FileTransferState{Id=1,Name="同时间.txt",Size=1,Status="已暂停"}}});
                     main.TrackTransfer(new ChatRecord{PeerId="z",Packet=11,Sender="Z",Time=time,Transfers=new[]{new FileTransferState{Id=1,Name="较新.txt",Size=1,Status="已暂停"}}});
                     window.Show();PumpFor(80);ListBox list=Field<ListBox>(window,"list");Check(list.Items.Cast<object>().Select(item=>Field<ChatRecord>(item,"Record").PeerId).SequenceEqual(new[]{"z","a","b"}),"相同时间的任务排序不稳定");
-                    list.SelectedIndex=2;Button action=Field<Button>(window,"action");Check(action.Text=="打开文件位置","已有文件未显示打开操作");File.Delete(cached);
-                    var timer=Field<System.Windows.Forms.Timer>(window,"timer");Tick(timer);Check(action.Text=="打开文件位置","未变化刷新仍同步查询磁盘");file.Percent=30;Tick(timer);Check(action.Text=="打开文件位置","仅进度变化重复查询本地文件");
-                    list.SelectedIndex=1;list.SelectedIndex=2;Check(action.Text=="继续接收","重新选择未核验文件存在性");File.WriteAllText(cached,"cache");file.Status="已暂停";Tick(timer);Check(action.Text=="打开文件位置","任务状态变化未重新核验文件");
+                    list.SelectedIndex=2;Button action=Field<Button>(window,"action");Check(action.Text=="打开文件","已有文件未显示打开操作");File.Delete(cached);
+                    var timer=Field<System.Windows.Forms.Timer>(window,"timer");Tick(timer);Check(action.Text=="打开文件","未变化刷新仍同步查询磁盘");file.Percent=30;Tick(timer);Check(action.Text=="打开文件","仅进度变化重复查询本地文件");
+                    list.SelectedIndex=1;list.SelectedIndex=2;Check(action.Text=="继续接收","重新选择未核验文件存在性");File.WriteAllText(cached,"cache");file.Status="已暂停";Tick(timer);Check(action.Text=="打开文件","任务状态变化未重新核验文件");
                     window.Close();main.ExitApplication();
                 }
             });
@@ -431,7 +432,7 @@ namespace FeiqLight.Tests
                     using(var main=new MainForm(network,store))using(var window=new TransferWindow(main))
                     {
                         main.Show();var file=new FileTransferState{Id=0,Name="已保存.bin",Size=4,Status="已保存",Percent=100,LocalPath=local};main.TrackTransfer(new ChatRecord{PeerId="browser-guests",Packet=1,Sender="浏览器访客",Time=DateTime.Now,Transfers=new[]{file}});
-                        window.Show();PumpFor(60);ListBox list=Field<ListBox>(window,"list");list.SelectedIndex=0;Check(Field<Button>(window,"action").Text=="打开文件位置","已有文件打开操作异常");
+                        window.Show();PumpFor(60);ListBox list=Field<ListBox>(window,"list");list.SelectedIndex=0;Check(Field<Button>(window,"action").Text=="打开文件","已有文件打开操作异常");
                         File.Delete(local);list.SelectedIndex=-1;list.SelectedIndex=0;Check(Field<Label>(window,"detail").Text=="本机文件已移动或删除："+local,"缺失的已保存文件仍显示保存成功");
                         Check(!Field<Button>(window,"action").Enabled,"已完成且缺失文件仍可重新接收");SaveSnapshot(window,"transfer-missing-saved-"+(dark?"dark":"light"));
                         file.Status="接收中";typeof(TransferWindow).GetMethod("RefreshRows",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(window,null);Check(Field<Button>(window,"action").Text=="继续接收","未完成文件受已保存提示逻辑影响");
@@ -462,7 +463,7 @@ namespace FeiqLight.Tests
                     invalidated.Clear();file.BytesPerSecond+=1;Tick(timer);Check(invalidated.Count==0,"显示速度与剩余时间未变仍重绘");
                     file.Status="已暂停";Tick(timer);Check(invalidated.Count==1&&invalidated[0]==list.GetItemRectangle(0),"状态变化没有精确刷新");Check(Field<Label>(window,"detail").Text=="已暂停","任务详情未更新状态");
                     invalidated.Clear();file.Error="连接中断，请继续接收";Tick(timer);Check(invalidated.Count==1&&Field<Label>(window,"detail").Text==file.Error,"错误变化未更新任务和详情");
-                    invalidated.Clear();file.LocalPath=sample;Tick(timer);Check(invalidated.Count==1&&action.Text=="打开文件位置","保存位置变化未更新任务操作");Check(Field<ToolTip>(window,"tips").GetToolTip(Field<Label>(window,"detail"))==sample,"保存位置提示未更新");
+                    invalidated.Clear();file.LocalPath=sample;Tick(timer);Check(invalidated.Count==1&&action.Text=="打开文件","保存位置变化未更新任务操作");Check(Field<ToolTip>(window,"tips").GetToolTip(Field<Label>(window,"detail"))==sample,"保存位置提示未更新");
                     object selected=list.SelectedItem;string fingerprint=Field<string>(selected,"Fingerprint");window.Hide();Application.DoEvents();invalidated.Clear();file.Percent++;Tick(timer);
                     Check(invalidated.Count==0&&Field<string>(selected,"Fingerprint")==fingerprint,"隐藏时仍定时刷新");window.Show();Check(Field<string>(selected,"Fingerprint")!=fingerprint,"重新显示未立即刷新");
                     window.WindowState=FormWindowState.Minimized;Application.DoEvents();fingerprint=Field<string>(selected,"Fingerprint");invalidated.Clear();file.Percent++;Tick(timer);

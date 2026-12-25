@@ -1296,9 +1296,10 @@ namespace FeiqLight.Tests
                             Check(Math.Abs(searchRow.PointToScreen(Point.Empty).Y-filter.PointToScreen(Point.Empty).Y)<10,"分类图标没有与搜索框同行");
                             Control tile=grid.Controls[0];Check(tile.Controls.OfType<PictureBox>().Single().Bottom<=tile.Controls.OfType<Label>().Single().Top,"缩略图遮住文件名");
                             Render(dialog,"preview-history-media-"+(dark?"dark":"light"));
-                            Find<TextBox>(dialog,"搜索聊天记录").Text="不存在 empty";Check(grid.Controls.Count==0,"媒体搜索仍显示旧结果");
+                            Find<TextBox>(dialog,"搜索聊天记录").Text="不存在 empty";
+                            Pump(()=>grid.Controls.Count==0,"媒体搜索仍显示旧结果");
                             Find<Button>(dialog,"全部记录").PerformClick();Find<TextBox>(dialog,"搜索聊天记录").Clear();
-                            Check(Find<BubbleHistory>(dialog,"聊天记录").Records.Length==1,"返回全部丢失消息");
+                            Pump(()=>Find<BubbleHistory>(dialog,"聊天记录").Records.Length==1,"返回全部丢失消息");
                             dialog.Size=dialog.MinimumSize;Application.DoEvents();Button link=Find<Button>(dialog,"链接");Check(link.Right<=link.Parent.ClientSize.Width,"窄窗分类图标被裁掉");
                             dialog.Size=new Size(880,690);dialog.Close();
                         }
@@ -1541,7 +1542,64 @@ namespace FeiqLight.Tests
                         typeof(Control).GetMethod("OnKeyDown",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(editor,new object[]{new KeyEventArgs(Keys.Control|Keys.V)});
                         List<string> queued=(List<string>)typeof(ChatForm).GetField("attachments",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(chat);
                         Check(queued.Count==1&&editor.Text=="保留图片草稿"&&store.History(peer.Id,20).Count==0,"粘贴图片夹带发送或损坏草稿");string removed=queued[0];Check(File.Exists(removed),"图片未落盘");
-                        Find<Button>(chat,"移除附件").PerformClick();Check(!File.Exists(removed)&&queued.Count==0,"移除未清理图片");
+                        AttachmentQueueStrip strip=(AttachmentQueueStrip)typeof(ChatForm).GetField("attachmentStrip",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(chat);
+                        Pump(()=>strip.ItemCount==1&&strip.CachedThumbnailCount==1,"待发附件条未展示图片缩略图");
+                        Rectangle chip0=strip.GetChipBounds(0);
+                        Check(!chip0.IsEmpty,"待发附件芯片缺少布局区域");
+                        typeof(Control).GetMethod("OnMouseMove",BindingFlags.Instance|BindingFlags.NonPublic)
+                            .Invoke(strip,new object[]{new MouseEventArgs(MouseButtons.None,0,chip0.Left+chip0.Width/2,chip0.Top+chip0.Height/2,0)});
+                        FieldInfo hoverField=typeof(AttachmentQueueStrip).GetField("hoverChip",BindingFlags.Instance|BindingFlags.NonPublic);
+                        Check((int)hoverField.GetValue(strip)==0,"待发附件芯片未进入悬停态");
+                        editor.Text="保留图片草稿+打字不重建";
+                        Check((int)hoverField.GetValue(strip)==0,"输入文字重复重建待发附件条并清空悬停态");
+                        string brokenImage=Path.Combine(folder,"broken.png");File.WriteAllBytes(brokenImage,new byte[]{1,2,3,4});
+                        chat.QueueSharedFiles(new[]{brokenImage});
+                        Pump(()=>strip.ItemCount==2&&strip.PendingThumbnailCount==0&&strip.FailedThumbnailCount==1,"损坏图片未记录失败缓存");
+                        string secondFile=Path.Combine(folder,"extra.txt");File.WriteAllText(secondFile,"extra");
+                        chat.QueueSharedFiles(new[]{secondFile});
+                        Check(strip.PendingThumbnailCount==0&&strip.FailedThumbnailCount==1,"新增其他文件后不应重复解码已失败图片");
+                        Rectangle brokenRemove=strip.GetRemoveBounds(1);
+                        typeof(Control).GetMethod("OnMouseDown",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(strip,new object[]{new MouseEventArgs(MouseButtons.Left,1,brokenRemove.Left+brokenRemove.Width/2,brokenRemove.Top+brokenRemove.Height/2,0)});
+                        typeof(Control).GetMethod("OnMouseUp",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(strip,new object[]{new MouseEventArgs(MouseButtons.Left,1,brokenRemove.Left+brokenRemove.Width/2,brokenRemove.Top+brokenRemove.Height/2,0)});
+                        Check(strip.FailedThumbnailCount==0,"移除损坏图片后未清理失败缓存");
+                        using(AttachmentQueueStrip transient=new AttachmentQueueStrip()){
+                            transient.SetItems(new[]{removed},false);
+                            transient.Dispose();
+                            Thread.Sleep(40);Application.DoEvents();
+                            Check(transient.CachedThumbnailCount==0,"异步缩略图未在释放时清理缓存");
+                        }
+                        string batchDir=Path.Combine(folder,"resize-batch");Directory.CreateDirectory(batchDir);
+                        byte[] tinyBytes=File.ReadAllBytes(removed);
+                        string[] manyImages=Enumerable.Range(0,56).Select(idx=>{
+                            string p=Path.Combine(batchDir,"img-"+idx+".png");File.WriteAllBytes(p,tinyBytes);return p;
+                        }).ToArray();
+                        using(Form host=new Form{ShowInTaskbar=false,StartPosition=FormStartPosition.Manual,Location=new Point(-3000,-3000),ClientSize=new Size(320,44)})
+                        using(AttachmentQueueStrip resizeStrip=new AttachmentQueueStrip{Dock=DockStyle.Fill}){
+                            host.Controls.Add(resizeStrip);host.Show();
+                            resizeStrip.SetItems(manyImages,false);
+                            Pump(()=>resizeStrip.CachedThumbnailCount==48&&resizeStrip.PendingThumbnailCount==0,"未达到 48 张缩略图缓存上限");
+                            int narrowW=Math.Max(120,resizeStrip.GetChipBounds(2).Left-4);
+                            int wideW=Math.Max(narrowW+200,resizeStrip.GetChipBounds(6).Left);
+                            host.ClientSize=new Size(narrowW,44);Application.DoEvents();
+                            MethodInfo scrollTo=typeof(AttachmentQueueStrip).GetMethod("ScrollTo",BindingFlags.Instance|BindingFlags.NonPublic);
+                            scrollTo.Invoke(resizeStrip,new object[]{resizeStrip.GetChipBounds(45).Left});
+                            Pump(()=>resizeStrip.PendingThumbnailCount==0,"滚动到尾部前段后缩略图队列未排空");
+                            var cacheDict=(System.Collections.IDictionary)typeof(AttachmentQueueStrip).GetField("thumbnails",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(resizeStrip);
+                            FieldInfo offsetField=typeof(AttachmentQueueStrip).GetField("offset",BindingFlags.Instance|BindingFlags.NonPublic);
+                            int offsetBefore=(int)offsetField.GetValue(resizeStrip);
+                            Check(!cacheDict.Contains(manyImages[49]),"拉宽前离屏第 50 张图片不应提前入缓存");
+                            host.ClientSize=new Size(wideW,44);Application.DoEvents();
+                            Check((int)offsetField.GetValue(resizeStrip)==offsetBefore,"拉宽验证需保持滚动偏移不变");
+                            Pump(()=>cacheDict.Contains(manyImages[49])&&resizeStrip.PendingThumbnailCount==0,"拉宽窗口且偏移未变时未补调度新露出的缩略图");
+                        }
+                        Label queueSummary=(Label)typeof(ChatForm).GetField("queued",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(chat);
+                        Check(strip.ItemCount==2&&queued.Count==2&&queueSummary.Text=="2 项","待发附件条项数统计异常："+queueSummary.Text);
+                        Rectangle removeRect=strip.GetRemoveBounds(0);
+                        Check(!removeRect.IsEmpty,"待发附件芯片缺少单项移除按钮");
+                        typeof(Control).GetMethod("OnMouseDown",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(strip,new object[]{new MouseEventArgs(MouseButtons.Left,1,removeRect.Left+removeRect.Width/2,removeRect.Top+removeRect.Height/2,0)});
+                        typeof(Control).GetMethod("OnMouseUp",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(strip,new object[]{new MouseEventArgs(MouseButtons.Left,1,removeRect.Left+removeRect.Width/2,removeRect.Top+removeRect.Height/2,0)});
+                        Check(!File.Exists(removed)&&queued.SequenceEqual(new[]{secondFile})&&strip.ItemCount==1&&strip.CachedThumbnailCount==0,"单项移除未清理粘贴图片或未释放缩略图");
+                        Find<Button>(chat,"移除附件").PerformClick();Check(queued.Count==0&&strip.ItemCount==0,"清空附件未移除剩余项");
                         editor.ContextMenuStrip.Show(editor,new Point(2,2));Check(editor.ContextMenuStrip.Items.Cast<ToolStripItem>().Single(i=>i.Text=="粘贴").Enabled,"图片右键粘贴被禁用");ClickMenu(editor.ContextMenuStrip,"粘贴");
                         string sentPath=queued.Single();IncomingMessage incoming=null;b.MessageReceived+=m=>incoming=m;Find<Button>(chat,"发送消息").PerformClick();Pump(()=>incoming!=null,"图片邀请未送达");
                         Task<string> transfer=b.ReceiveFileAsync(incoming.Peer,incoming.Record.Packet,incoming.Files.Single(),Path.Combine(folder,"received.png"),null,CancellationToken.None);Pump(()=>transfer.IsCompleted,"图片下载未完成");
@@ -1572,7 +1630,7 @@ namespace FeiqLight.Tests
                 foreach(var record in new[]{new ChatRecord {Packet=1,Text="搜索关键词重复 关键词\n换行后仍能高亮关键词 😊",Sender="对端",State="已收到",Time=DateTime.Now},new ChatRecord {Packet=2,Text="[文件] 关键词.png",Sender="我",Outgoing=true,State="已送达",Time=DateTime.Now,Transfers=new[]{new FileTransferState {Id=0,Name="关键词.png",Status="待接收"}}},new ChatRecord {Packet=3,Text=new string('长',650)+"摘要尾部",Sender="对端",State="已收到",Time=DateTime.Now}}){record.PeerId=peer.Id;store.Append(record);}
                 MessageLayout layout=new MessageLayout("xx ABCabc 😊\nabc",Theme.Body,45,"abc");Check(String.Join("",layout.Runs.Where(r=>r.Highlight).Select(r=>r.Text))=="ABCabcabc","换行或大小写高亮不完整");Check(new MessageLayout("😊😊",Theme.Body,100,"😊").Runs.All(r=>r.Highlight),"表情未高亮");
                 try {foreach(bool dark in new[]{false,true}) {Theme.Change(dark,"blue");using(HistoryDialog dialog=new HistoryDialog(store,peer)) {
-                    dialog.Show();Application.DoEvents();TextBox input=Find<TextBox>(dialog,"搜索聊天记录");BubbleHistory body=Find<BubbleHistory>(dialog,"聊天记录");input.Text="关键词";body.Refresh();
+                    dialog.Show();Application.DoEvents();TextBox input=Find<TextBox>(dialog,"搜索聊天记录");BubbleHistory body=Find<BubbleHistory>(dialog,"聊天记录");input.Text="关键词";Pump(()=>body.HighlightText=="关键词"&&Find<Label>(dialog,"聊天记录搜索结果").Text.Contains("2 条"),"搜索防抖后未更新结果");body.Refresh();
                     foreach (int width in new[] { dialog.ClientSize.Width, dialog.MinimumSize.Width })
                     {
                         dialog.ClientSize = new Size(width, dialog.ClientSize.Height);
@@ -1593,8 +1651,8 @@ namespace FeiqLight.Tests
                         Check(trailing <= 1, "聊天记录分类按钮右侧留有多余空白：剩余=" + trailing);
                     }
                     Check(body.HighlightText=="关键词"&&Find<Label>(dialog,"聊天记录搜索结果").Text.Contains("2 条"),"搜索数量或高亮未绑定");Check(dialog.Padding.Left>=6&&dialog.Text.Contains(peer.DisplayName)&&(bool)typeof(ModernWindow).GetField("secondaryWindow",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(dialog),"记录窗口缺少缩放区域或独立边框");
-                    Render(dialog,"preview-history-highlight-"+(dark?"dark":"light"));input.Text="摘要尾部";body.Refresh();Check(body.Text.Contains("摘要尾部"),"摘要外结果消失");
-                    var layouts=(List<MessageLayout>)typeof(BubbleHistory).GetField("textLayouts",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(body);Check(layouts.Single().Runs.Any(r=>r.Highlight),"摘要外命中未展示高亮");input.Text="不存在";Check(Find<Label>(dialog,"聊天记录搜索结果").Text.Contains("0 条"),"空结果未提示");dialog.Close();
+                    Render(dialog,"preview-history-highlight-"+(dark?"dark":"light"));input.Text="摘要尾部";Pump(()=>body.Text.Contains("摘要尾部"),"摘要外结果消失");body.Refresh();
+                    var layouts=(List<MessageLayout>)typeof(BubbleHistory).GetField("textLayouts",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(body);Check(layouts.Single().Runs.Any(r=>r.Highlight),"摘要外命中未展示高亮");input.Text="不存在";Pump(()=>Find<Label>(dialog,"聊天记录搜索结果").Text.Contains("0 条"),"空结果未提示");dialog.Close();
                 }}}finally {Theme.Change(false,"blue");}
             });
             test("拖入设置：旧配置默认关闭、保存持久化与取消",()=>{

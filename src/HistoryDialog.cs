@@ -11,13 +11,18 @@ namespace FeiqLight
     public sealed class HistoryDialog : ModernWindow
     {
         internal ChatRecord LocatedRecord { get; private set; }
+        internal event Action<ChatRecord> RecordLocated;
         private CancellationTokenSource reading;
         private readonly MainForm main;
         private readonly ToolTip tips = new ToolTip();
+        private readonly SearchBox input;
+        private readonly System.Windows.Forms.Timer searchDebounce = new System.Windows.Forms.Timer { Interval = 150 };
+        private bool suppressDebounce;
         private bool loaded;
         private WindowPlacement placement;
         private readonly Action render;
         private readonly Action<string> search;
+        private readonly Action resetPage;
         internal bool RestoreMaximized { get { return placement != null && placement.Maximized; } }
 
         public HistoryDialog(
@@ -64,7 +69,7 @@ namespace FeiqLight
             top.Controls.Add(searchRow);
             searchRow.BringToFront();
 
-            var input = new SearchBox { Dock = DockStyle.Fill, Margin = Padding.Empty };
+            input = new SearchBox { Dock = DockStyle.Fill, Margin = Padding.Empty };
             input.Input.AccessibleName = I18n.T("搜索聊天记录");
             input.Input.MaxLength = 200;
             input.Placeholder = I18n.T("搜索消息或文件名");
@@ -156,6 +161,7 @@ namespace FeiqLight
                 int selected = index;
                 Button tab = Theme.IconButton(glyphs[index], I18n.T(names[index]), delegate
                 {
+                    searchDebounce.Stop();
                     category = selected;
                     page = 0;
                     render();
@@ -218,6 +224,7 @@ namespace FeiqLight
             Button last = Theme.Button(I18n.T("末页"), delegate
             {
                 // 读取时按当前筛选的实际总数钳制，窗口打开后仍可能收到新消息。
+                searchDebounce.Stop();
                 page = Int32.MaxValue;
                 render();
             }, false);
@@ -250,6 +257,7 @@ namespace FeiqLight
                     destination.Select(0, destination.Text.Length);
                     return;
                 }
+                searchDebounce.Stop();
                 page = requested - 1;
                 render();
             };
@@ -293,8 +301,7 @@ namespace FeiqLight
                     LocalStore.ArchivePage found;
                     if (store.LargeHistory(peer.Id))
                     {
-                        summary.Text = I18n.T("正在读取聊天记录…");
-                        body.SetRecords(new ChatRecord[0], query);
+                        summary.Text = I18n.T(String.IsNullOrWhiteSpace(query) ? "正在读取聊天记录…" : "正在搜索…");
                         found = await Task.Run(
                             () => store.ReadArchive(
                                 peer.Id,
@@ -387,6 +394,7 @@ namespace FeiqLight
                         {
                             if (page != chosen - 1)
                             {
+                                searchDebounce.Stop();
                                 page = chosen - 1;
                                 render();
                             }
@@ -424,17 +432,32 @@ namespace FeiqLight
                     request.Dispose();
                 }
             };
-            input.Input.TextChanged += delegate
+            resetPage = delegate { page = 0; };
+            searchDebounce.Tick += delegate
             {
+                searchDebounce.Stop();
+                if (IsDisposed || Disposing) return;
                 page = 0;
                 render();
             };
+            input.Input.TextChanged += delegate
+            {
+                if (suppressDebounce) return;
+                searchDebounce.Stop();
+                searchDebounce.Start();
+            };
             search = query =>
             {
+                searchDebounce.Stop();
                 category = 0;
                 page = 0;
-                if (input.Input.Text == query) render();
-                else input.Input.Text = query;
+                if (input.Input.Text != query)
+                {
+                    suppressDebounce = true;
+                    try { input.Input.Text = query; }
+                    finally { suppressDebounce = false; }
+                }
+                render();
             };
             if (main != null)
             {
@@ -448,15 +471,47 @@ namespace FeiqLight
 
         internal void RefreshHistory(string query = null)
         {
+            searchDebounce.Stop();
             if (query == null) render();
             else search(query);
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == (Keys.Control | Keys.F))
+            {
+                input.Input.Focus();
+                input.Input.SelectAll();
+                return true;
+            }
+            if (keyData == Keys.Escape)
+            {
+                if (input.Input.TextLength > 0)
+                {
+                    searchDebounce.Stop();
+                    suppressDebounce = true;
+                    try { input.Input.Clear(); }
+                    finally { suppressDebounce = false; }
+                    resetPage();
+                    render();
+                    return true;
+                }
+                Close();
+                return true;
+            }
+            return base.ProcessCmdKey(ref msg, keyData);
         }
 
         private void Locate(ChatRecord record)
         {
             LocatedRecord = record;
-            DialogResult = DialogResult.OK;
-            if (!Modal) Close();
+            if (Modal)
+            {
+                DialogResult = DialogResult.OK;
+                return;
+            }
+            Action<ChatRecord> handler = RecordLocated;
+            if (handler != null) handler(record);
         }
 
         protected override void OnLoad(EventArgs e)
@@ -492,6 +547,8 @@ namespace FeiqLight
         {
             if (disposing && !IsDisposed)
             {
+                searchDebounce.Stop();
+                searchDebounce.Dispose();
                 if (reading != null) reading.Cancel();
                 if (main != null && !main.IsDisposed && !main.Disposing) main.FlushHistoryWindow(placement);
                 tips.Dispose();

@@ -241,9 +241,38 @@ namespace FeiqLight.Tests
                     Panel body = window.Surface.Controls.OfType<Panel>().Single();
                     File.WriteAllText(Path.Combine(root, "windows-tools-layout.txt"), "client=" + body.ClientSize + " padding=" + body.Padding + " display=" + body.DisplayRectangle + "\n" + String.Join("\n", body.Controls.Cast<Control>().Select(c => c.GetType().Name + " " + c.Bounds + " margin=" + c.Margin)), new UTF8Encoding(false));
                     Assert(!body.HorizontalScroll.Visible, "共享窗口最小尺寸出现横向滚动条");
+                    Assert(body is OverlayScrollPanel, "共享窗口未复用应用内自绘滚动容器");
+                    OverlayScrollPanel scrollPanel = (OverlayScrollPanel)body;
+                    Control scrollRail = window.Surface.Controls.Cast<Control>().Single(c => c.AccessibleRole == AccessibleRole.ScrollBar);
+                    Assert(scrollPanel.CanWheelScroll && scrollRail.Visible, "共享窗口最小尺寸自绘滚动条未激活");
+                    typeof(OverlayScrollPanel).GetMethod("ScrollTo", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                        .Invoke(scrollPanel, new object[] { 40.0 });
+                    Assert(scrollPanel.AutoScrollPosition.Y < 0, "共享窗口自绘滚动容器滚动未生效");
+                    typeof(OverlayScrollPanel).GetMethod("ScrollTo", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                        .Invoke(scrollPanel, new object[] { 0.0 });
                     using (Bitmap image = new Bitmap(window.Width, window.Height)) { window.DrawToBitmap(image, new Rectangle(Point.Empty, image.Size)); image.Save(Path.Combine(root, "windows-tools-minimum-" + (dark ? "dark" : "light") + ".png")); }
                     ToolsService service=(ToolsService)typeof(ToolsWindow).GetField("service",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(window);
+                    Button copyCodeBtn=(Button)typeof(ToolsWindow).GetField("copyCode",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(window);
+                    Button copyRemoteBtn=(Button)typeof(ToolsWindow).GetField("copyRemoteCode",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(window);
+                    Button forgetBtn=(Button)typeof(ToolsWindow).GetField("forget",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(window);
+                    Assert(!copyCodeBtn.Enabled && !copyRemoteBtn.Enabled && !forgetBtn.Enabled, "无连接码或无已配对设备时按钮未禁用");
                     service.Share(root);service.AllowRemote();typeof(ToolsWindow).GetMethod("UpdateState",System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).Invoke(window,null);Application.DoEvents();
+                    Assert(copyCodeBtn.Enabled && copyRemoteBtn.Enabled, "开启共享与远控后复制按钮未启用");
+                    IDataObject oldClip = Clipboard.GetDataObject();
+                    try
+                    {
+                        copyCodeBtn.PerformClick();
+                        Assert(copyCodeBtn.Text == "已复制" && Clipboard.GetText() == service.ShareCode, "共享复制按钮未反馈已复制");
+                        var shareCopyTimer = (System.Windows.Forms.Timer)typeof(ToolsWindow).GetField("shareCopyTimer", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(window);
+                        typeof(System.Windows.Forms.Timer).GetMethod("OnTick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(shareCopyTimer, new object[] { EventArgs.Empty });
+                        Assert(copyCodeBtn.Text == "复制连接码", "共享复制按钮反馈未复原");
+                        copyRemoteBtn.PerformClick();
+                        Assert(copyRemoteBtn.Text == "已复制" && Clipboard.GetText() == service.RemoteCode, "远控复制按钮未反馈已复制");
+                        var remoteCopyTimer = (System.Windows.Forms.Timer)typeof(ToolsWindow).GetField("remoteCopyTimer", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).GetValue(window);
+                        typeof(System.Windows.Forms.Timer).GetMethod("OnTick", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic).Invoke(remoteCopyTimer, new object[] { EventArgs.Empty });
+                        Assert(copyRemoteBtn.Text == "复制连接码", "远控复制按钮反馈未复原");
+                    }
+                    finally { if (oldClip != null) Clipboard.SetDataObject(oldClip, true); }
                     foreach(string field in new[]{"codeCaption","shareCode","remoteCode"})
                     {
                         Label label=(Label)typeof(ToolsWindow).GetField(field,System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic).GetValue(window);

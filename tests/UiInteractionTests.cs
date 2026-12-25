@@ -291,7 +291,7 @@ namespace FeiqLight.Tests
                         Mouse(results, 0x201, point);
                         Mouse(results, 0x202, point);
                         Pump(40);
-                        Check(dialog.IsDisposed && main.WindowState != FormWindowState.Minimized, "定位后未返回主窗口");
+                        Check(!dialog.IsDisposed && dialog.Visible && main.WindowState != FormWindowState.Minimized, "定位后未保持历史窗口或未返回主窗口");
                         Check(dialog.LocatedRecord != null && dialog.LocatedRecord.Outgoing == expected.Outgoing, "定位方向错误");
                         BubbleHistory history=All(main.ActiveChat).OfType<BubbleHistory>().Single();
                         ChatRecord located=(ChatRecord)typeof(BubbleHistory).GetProperty("SelectedRecord",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(history,null);
@@ -301,6 +301,7 @@ namespace FeiqLight.Tests
                         Check(target.IntersectsWith(history.ClientRectangle),"目标没有出现在聊天视口");Check(history.Text.Contains("上下文消息 359"),"定位丢失了后面的聊天上下文");
                         Check(editor.Text=="搜索定位保留的草稿","定位改写草稿");Render(main,"search-navigation-"+expected.Outgoing);
                     }
+                    foreach (HistoryDialog opened in Application.OpenForms.OfType<HistoryDialog>().ToArray()) opened.Close();
                     ChatRecord wrongPeer=new ChatRecord {PeerId="other",Packet=21};Check(!main.ActiveChat.LocateMessage(wrongPeer),"跨会话相同编号被错误定位");
                     using(HistoryDialog pages=new HistoryDialog(store,peer)) {
                         pages.Show();Pump(50);
@@ -316,7 +317,20 @@ namespace FeiqLight.Tests
                         All(pages).OfType<Button>().Single(button=>button.Text=="跳转").PerformClick();
                         Check(count.Text.Contains("第 4 / 4 页"),"输入页码没有直达末页");
                         pages.Size=pages.MinimumSize;Pump(30);Render(pages,"numbered-history-pages");
-                        All(pages).OfType<TextBox>().Single(control=>control.AccessibleName=="搜索聊天记录").Text="定位目标关键词";
+                        TextBox searchBox = All(pages).OfType<TextBox>().Single(control => control.AccessibleName == "搜索聊天记录");
+                        searchBox.Text = "上下文消息";
+                        destination.Text = "2";
+                        All(pages).OfType<Button>().Single(button => button.Text == "跳转").PerformClick();
+                        Check(count.Text.Contains("第 2 / 4 页"), "输入关键词后立即跳转未到达第 2 页");
+                        Pump(240);
+                        Check(count.Text.Contains("第 2 / 4 页"), "跳转后未停止搜索防抖，被回弹到第 1 页");
+                        searchBox.Text = "上下文";
+                        All(pages).OfType<Button>().Single(button => button.AccessibleName == "第 3 页").PerformClick();
+                        Check(count.Text.Contains("第 3 / 4 页"), "输入关键词后立即点页码未到达第 3 页");
+                        Pump(240);
+                        Check(count.Text.Contains("第 3 / 4 页"), "点击页码后未停止搜索防抖，被回弹到第 1 页");
+                        searchBox.Text = "定位目标关键词";
+                        Pump(220);
                         Check(count.Text.Contains("第 1 / 1 页"),"更换关键词后没有回到第 1 页");pages.Close();
                     }
                     for(int number=1000;number<1600;number++)store.Append(new ChatRecord {PeerId=peer.Id,Packet=number,Text=new string('a',7400),State="已收到"});
@@ -472,6 +486,102 @@ namespace FeiqLight.Tests
                         .SetItems(new ConversationList.Item[0]);
                     Pump(250);
                     Render(main, "main-" + dark + "-empty");
+                    main.ExitApplication();
+                }
+            });
+            Run("P1 快捷键、侧栏提示/未读角标/草稿标识与全局搜索动态高度", () =>
+            {
+                Theme.Configure(false, "blue");
+                LocalStore store = new LocalStore(Path.Combine(root, "p1-shortcuts-sidebar"));
+                Peer peerA = Contact("alpha");
+                Peer peerB = Contact("beta");
+                store.Append(new ChatRecord { PeerId = peerA.Id, Packet = 1, Text = "第一条历史消息", Sender = peerA.DisplayName, Time = DateTime.Now.AddMinutes(-2), State = "已收到" });
+                store.Append(new ChatRecord { PeerId = peerB.Id, Packet = 2, Text = "第二条历史消息", Sender = peerB.DisplayName, Time = DateTime.Now.AddMinutes(-1), State = "已收到" });
+                using (LanService node = Node(store))
+                using (MainForm main = new MainForm(node, store))
+                {
+                    var peersField = (Dictionary<string, Peer>)typeof(LanService).GetField("peers", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(node);
+                    peersField[peerA.Id] = peerA;
+                    peersField[peerB.Id] = peerB;
+                    var unreadMap = (Dictionary<string, int>)typeof(MainForm).GetField("unread", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(main);
+                    unreadMap[peerA.Id] = 2;
+                    unreadMap[peerB.Id] = 3;
+                    main.Show();
+                    main.NetworkStarted();
+                    Pump(50);
+
+                    Label statusLabel = (Label)typeof(MainForm).GetField("status", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(main);
+                    ToolTip homeTips = (ToolTip)typeof(MainForm).GetField("homeTips", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(main);
+                    Check(homeTips.GetToolTip(statusLabel) == statusLabel.Text && !String.IsNullOrEmpty(statusLabel.Text), "侧栏状态提示未同步到 ToolTip");
+
+                    var filterButtons = (List<RoundedButton>)typeof(MainForm).GetField("filters", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(main);
+                    Check(filterButtons[1].Badge == 5, "未读标签数字角标未汇总未读数：" + filterButtons[1].Badge);
+
+                    main.OpenChat(peerA);
+                    Pump(40);
+                    Check(filterButtons[1].Badge == 3, "打开会话清未读后角标未更新：" + filterButtons[1].Badge);
+
+                    ChatEditor editor = All(main.ActiveChat).OfType<ChatEditor>().Single();
+                    editor.Text = "未发送草稿内容";
+                    main.ActiveChat.SaveDraft();
+                    Pump(40);
+                    ConversationList convList = All(main).OfType<ConversationList>().Single(c => c.AccessibleName == "会话列表");
+                    Check(convList.Items.Single(i => i.Peer.Id == peerA.Id).Draft == "未发送草稿内容", "会话列表未同步草稿标识");
+                    editor.Clear();
+                    main.ActiveChat.SaveDraft();
+                    Pump(40);
+                    Check(String.IsNullOrEmpty(convList.Items.Single(i => i.Peer.Id == peerA.Id).Draft), "清空草稿后会话列表未移除草稿标识");
+
+                    Func<Form, Keys, bool> press = (form, key) =>
+                    {
+                        Message m = new Message();
+                        object[] argsArr = new object[] { m, key };
+                        return (bool)form.GetType().GetMethod("ProcessCmdKey", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(form, argsArr);
+                    };
+
+                    TextBox mainSearch = (TextBox)typeof(MainForm).GetField("search", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(main);
+                    Check(press(main, Keys.Control | Keys.F) && mainSearch.Focused, "Ctrl+F 未聚焦侧栏搜索框");
+
+                    main.Size = main.MinimumSize;
+                    Pump(50);
+                    mainSearch.Text = "历史";
+                    Pump(60);
+                    Control globalSearch = (Control)typeof(MainForm).GetField("globalSearch", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(main);
+                    Check(globalSearch.Visible && globalSearch.Height <= (int)Math.Ceiling(globalSearch.Parent.ClientSize.Height * 0.55) + 2,
+                        "最小窗口下全局搜索高度未动态夹限：" + globalSearch.Height + " / " + globalSearch.Parent.ClientSize.Height);
+
+                    BubbleHistory chatHistory = All(main.ActiveChat).OfType<BubbleHistory>().Single();
+                    chatHistory.BeginSelection();
+                    typeof(ChatForm).GetMethod("SetReply", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(main.ActiveChat, new object[] { new ChatRecord { PeerId = peerA.Id, Packet = 1, Text = "引用测试", Sender = peerA.DisplayName } });
+                    Check(chatHistory.SelectionMode, "测试未进入多选");
+                    Check(press(main, Keys.Escape) && !chatHistory.SelectionMode, "Esc 未优先退出消息多选");
+                    Check(typeof(ChatForm).GetField("replyTarget", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(main.ActiveChat) != null, "多选退出时误清了引用");
+                    Check(press(main, Keys.Escape) && typeof(ChatForm).GetField("replyTarget", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(main.ActiveChat) == null, "Esc 未次优取消引用回复");
+                    Check(mainSearch.TextLength > 0, "取消引用时误清了主搜索框");
+                    Check(press(main, Keys.Escape) && mainSearch.TextLength == 0, "Esc 未清空主搜索框");
+                    typeof(ChatForm).GetMethod("SetReply", BindingFlags.Instance | BindingFlags.NonPublic)
+                        .Invoke(main.ActiveChat, new object[] { new ChatRecord { PeerId = peerA.Id, Packet = 1, Text = "引用测试", Sender = peerA.DisplayName } });
+                    Check(press(main, Keys.Control | Keys.F) && mainSearch.Focused, "二次 Ctrl+F 未聚焦侧栏搜索框");
+                    mainSearch.Text = "历史";
+                    Pump(30);
+                    Check(press(main, Keys.Escape) && mainSearch.TextLength == 0, "搜索框聚焦时 Esc 未优先清空搜索词");
+                    Check(typeof(ChatForm).GetField("replyTarget", BindingFlags.Instance | BindingFlags.NonPublic)
+                        .GetValue(main.ActiveChat) != null, "搜索框聚焦按 Esc 时误清了引用回复");
+                    Check(press(main, Keys.Escape) && typeof(ChatForm).GetField("replyTarget", BindingFlags.Instance | BindingFlags.NonPublic)
+                        .GetValue(main.ActiveChat) == null, "清空搜索框后再次按 Esc 未取消引用回复");
+
+                    string beforePeerId = main.ActiveChat.PeerId;
+                    Check(press(main, Keys.Alt | Keys.Down) && main.ActiveChat.PeerId != beforePeerId, "Alt+Down 未切换下一会话");
+                    Check(press(main, Keys.Alt | Keys.Up) && main.ActiveChat.PeerId == beforePeerId, "Alt+Up 未切回上一会话");
+
+                    Check(press(main, Keys.Control | Keys.Shift | Keys.F), "Ctrl+Shift+F 未打开当前会话聊天记录");
+                    HistoryDialog historyDialog = Application.OpenForms.OfType<HistoryDialog>().Single();
+                    TextBox historyInput = All(historyDialog).OfType<TextBox>().Single(c => c.AccessibleName == "搜索聊天记录");
+                    Check(press(historyDialog, Keys.Control | Keys.F) && historyInput.Focused, "历史窗 Ctrl+F 未聚焦搜索框");
+                    historyInput.Text = "第一条";
+                    Pump(220);
+                    Check(press(historyDialog, Keys.Escape) && historyInput.TextLength == 0 && !historyDialog.IsDisposed, "历史窗 Esc 未先清空搜索词");
+                    Check(press(historyDialog, Keys.Escape) && historyDialog.IsDisposed, "历史窗搜索为空时 Esc 未关闭窗口");
                     main.ExitApplication();
                 }
             });

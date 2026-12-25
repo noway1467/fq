@@ -34,6 +34,14 @@ namespace FeiqLight
         {
             using (SHA256 hash = SHA256.Create()) return Convert.ToBase64String(hash.ComputeHash(Encoding.UTF8.GetBytes(token)));
         }
+        internal int ActiveCount
+        {
+            get
+            {
+                long now = DateTime.UtcNow.Ticks;
+                return items.Count(p => p.Until > now);
+            }
+        }
         internal bool Contains(string token, string scope)
         {
             return token.Length == 64 && items.Any(p => p.Hash == Hash(token) && p.Scope == scope && p.Until > DateTime.UtcNow.Ticks);

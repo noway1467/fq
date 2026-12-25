@@ -641,6 +641,13 @@
     $('type-text').disabled = true;
     input({type: 'text', text}, () => { if ($('remote-text').value === text) $('remote-text').value = ''; });
   };
+  $('remote-text').addEventListener('keydown', event => {
+    if (event.isComposing || event.keyCode === 229) return;
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+      event.preventDefault();
+      $('type-text').click();
+    }
+  });
   document.querySelectorAll('[data-phone-key]').forEach(button=>button.onclick=()=>input({type:'phone-key',key:button.dataset.phoneKey}));
   $('phone-enter').onclick=()=>input({type:'phone-enter'});
   const points = new Map(); let previous = null, start = null, moved = false, multi = false;
@@ -709,7 +716,9 @@
   const screenPosition=(x,y)=>{const r=$('screen').getBoundingClientRect();return {x:Math.max(0,clamp((x-r.left)/r.width*10000,10000)),y:Math.max(0,clamp((y-r.top)/r.height*10000,10000))};};
   const pair=()=>{const p=[...screenPoints.values()];return {x:(p[0].x+p[1].x)/2,y:(p[0].y+p[1].y)/2,d:Math.max(1,Math.hypot(p[0].x-p[1].x,p[0].y-p[1].y))};};
   $('screen-wrap').onpointerdown=event=>{
-    if(!token||!$('screen').naturalWidth)return;event.preventDefault();$('screen-wrap').setPointerCapture(event.pointerId);
+    if(!token||!$('screen').naturalWidth)return;event.preventDefault();
+    if(!phone&&event.pointerType!=='touch')$('screen-wrap').focus({preventScroll:true});
+    $('screen-wrap').setPointerCapture(event.pointerId);
     screenPoints.set(event.pointerId,{x:event.clientX,y:event.clientY});
     if(screenPoints.size===1){const r=$('screen').getBoundingClientRect();screenMulti=false;screenDown={inside:event.clientX>=r.left&&event.clientX<=r.right&&event.clientY>=r.top&&event.clientY<=r.bottom,x:event.clientX,y:event.clientY,time:Date.now(),left:$('screen-wrap').scrollLeft,top:$('screen-wrap').scrollTop,position:screenPosition(event.clientX,event.clientY),version:displayVersion,width:$('screen').naturalWidth,height:$('screen').naturalHeight};}
     if(screenPoints.size===2){screenMulti=true;const p=pair(),r=$('screen').getBoundingClientRect();pinch={...p,scale,xRatio:(p.x-r.left)/r.width,yRatio:(p.y-r.top)/r.height};}

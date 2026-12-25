@@ -66,6 +66,7 @@ namespace FeiqLight
             if (session == null && link == null) return;
             if (textWindow != null) textWindow.ClearAndClose();
             textWindow = null;
+            if (link == null) CloseQrDialog();
             copyReset.Stop();
             copy.Text = I18n.T("复制链接");
             if (link == null)
@@ -124,6 +125,8 @@ namespace FeiqLight
             private readonly Button modeToggle;
             private readonly Label summary = Theme.Label("", Theme.Body, Theme.Ink);
             private readonly Timer refresh = new Timer { Interval = 1000 };
+            private readonly System.Collections.Generic.Dictionary<Button, Timer> copyResetTimers =
+                new System.Collections.Generic.Dictionary<Button, Timer>();
             private bool showingSuspended;
             private string actionError;
             private GuestLink[] visibleLinks;
@@ -390,12 +393,14 @@ namespace FeiqLight
                         var copyLink = Theme.Button(I18n.T("复制链接"), delegate(object sender, EventArgs args)
                         {
                             if (!link.Server.Active) return;
+                            var button = (Button)sender;
                             try
                             {
                                 Clipboard.SetText(link.Server.Url(link.Address));
-                                ((Button)sender).Text = I18n.T("已复制");
+                                button.Text = I18n.T("已复制");
                             }
-                            catch (ExternalException) { ((Button)sender).Text = I18n.T("请重试"); }
+                            catch (ExternalException) { button.Text = I18n.T("请重试"); }
+                            ScheduleCopyReset(button);
                         }, false);
                         var view = Theme.Button(I18n.T("查看详情"), delegate
                         {
@@ -548,6 +553,34 @@ namespace FeiqLight
                     + (link.Upload && link.Files.Length > 0 ? "  ·  " + I18n.T("可上传") : "");
             }
 
+            private void ScheduleCopyReset(Button button)
+            {
+                if (IsDisposed || button == null || button.IsDisposed) return;
+                Timer resetTimer;
+                if (!copyResetTimers.TryGetValue(button, out resetTimer))
+                {
+                    resetTimer = new Timer { Interval = 1800 };
+                    resetTimer.Tick += delegate
+                    {
+                        resetTimer.Stop();
+                        if (!IsDisposed && !button.IsDisposed) button.Text = I18n.T("复制链接");
+                    };
+                    button.Disposed += delegate
+                    {
+                        Timer existing;
+                        if (copyResetTimers.TryGetValue(button, out existing))
+                        {
+                            copyResetTimers.Remove(button);
+                            existing.Stop();
+                            existing.Dispose();
+                        }
+                    };
+                    copyResetTimers[button] = resetTimer;
+                }
+                resetTimer.Stop();
+                resetTimer.Start();
+            }
+
             protected override void Dispose(bool disposing)
             {
                 if (disposing)
@@ -556,6 +589,12 @@ namespace FeiqLight
                     Theme.Changed -= OnTheme;
                     refresh.Stop();
                     refresh.Dispose();
+                    foreach (Timer resetTimer in copyResetTimers.Values.ToArray())
+                    {
+                        resetTimer.Stop();
+                        resetTimer.Dispose();
+                    }
+                    copyResetTimers.Clear();
                 }
                 base.Dispose(disposing);
             }

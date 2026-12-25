@@ -1,6 +1,8 @@
+param([string]$TemporaryDirectory = '')
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
-$out=Join-Path $root 'build/tmp/group-b-ui'
+. "$PSScriptRoot/test-workspace.ps1"
+$out=if($TemporaryDirectory){Resolve-TestTemporaryDirectory $TemporaryDirectory}else{Join-Path $root 'build/tmp/group-b-ui'}
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 $env:TEMP=$out; $env:TMP=$out; $env:TMPDIR=$out
 $sources=@(Get-ChildItem -LiteralPath "$root/src" -Filter '*.cs' | ForEach-Object FullName)

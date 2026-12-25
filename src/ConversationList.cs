@@ -9,7 +9,14 @@ namespace FeiqLight
 {
     public sealed class ConversationList : SmoothScrollView
     {
-        public sealed class Item { public Peer Peer; public string Preview; public int Unread; public DateTime Time; }
+        public sealed class Item
+        {
+            public Peer Peer;
+            public string Preview;
+            public string Draft;
+            public int Unread;
+            public DateTime Time;
+        }
         private List<Item> items = new List<Item>();
         public IList<Item> Items { get { return items.AsReadOnly(); } }
         public event Action<Peer> PeerActivated;
@@ -65,6 +72,21 @@ namespace FeiqLight
         public void ActivatePeer(int index)
         {
             if (index < 0 || index >= items.Count) return; SelectedId = items[index].Peer.Id; Invalidate(); if (PeerActivated != null) PeerActivated(items[index].Peer);
+        }
+
+        internal bool SelectAdjacent(int delta)
+        {
+            if (items.Count == 0 || delta == 0) return false;
+            int index = items.FindIndex(i => i.Peer.Id == SelectedId);
+            int next = index < 0
+                ? (delta > 0 ? 0 : items.Count - 1)
+                : Math.Max(0, Math.Min(items.Count - 1, index + delta));
+            int top = ListTop + next * RowHeight;
+            int bottom = top + RowHeight;
+            if (top < -AutoScrollPosition.Y) SmoothTo(top - ListTop);
+            else if (bottom > -AutoScrollPosition.Y + ClientSize.Height) SmoothTo(bottom + ListTop - ClientSize.Height);
+            ActivatePeer(next);
+            return true;
         }
         private int IndexAt(int y) { int row = y + ScrollOffset - ListTop; return row < 0 ? -1 : row / RowHeight; }
         protected override void OnMouseMove(MouseEventArgs e)
@@ -168,8 +190,28 @@ namespace FeiqLight
                 }
                 else if (item.Peer.Pinned) { int size = Dp(17); badgeWidth = size + Dp(8); Theme.Glyph(g, "pin", new Rectangle(right - size, row.Top + Dp(39), size, size), muted); }
                 Rectangle preview = new Rectangle(left, row.Top + Dp(37), Math.Max(Dp(20), right - left - badgeWidth), Dp(22));
+                string draftText = String.IsNullOrWhiteSpace(item.Draft)
+                    ? null
+                    : MessageText.NormalizeLineBreaks(item.Draft).Replace('\n', ' ').Trim();
                 string text = MessageText.NormalizeLineBreaks(item.Preview).Replace('\n', ' ');
-                if (text.StartsWith("你：") && text.Length > 2)
+                if (!String.IsNullOrEmpty(draftText))
+                {
+                    string tag = I18n.T("[草稿]") + " ";
+                    int prefix = TextRenderer.MeasureText(g, tag, Theme.Body, Size.Empty, Line).Width;
+                    TextRenderer.DrawText(
+                        g, tag, Theme.Body,
+                        new Rectangle(preview.X, preview.Y, Math.Min(prefix + Dp(4), preview.Width), preview.Height),
+                        selected ? Color.White : Theme.Danger,
+                        prefix <= preview.Width ? (Line & ~TextFormatFlags.EndEllipsis) : Line);
+                    if (preview.Width > prefix)
+                    {
+                        ColorEmoji.DrawSingleLine(
+                            g, draftText, Theme.Body,
+                            new Rectangle(preview.X + prefix, preview.Y, preview.Width - prefix, preview.Height),
+                            muted, Line);
+                    }
+                }
+                else if (text.StartsWith("你：") && text.Length > 2)
                 {
                     // 自己发出的预览前缀用强调色区分，正文保持次要色。
                     string you = I18n.T("你：");

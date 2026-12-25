@@ -26,6 +26,12 @@ public static class AndroidInteropHost
     private static int Run(string[] args)
     {
         Console.OutputEncoding = Encoding.UTF8;
+        if (args[0] == "--issuer-list")
+        {
+            using (var identity = new SecureIdentity(Path.Combine(args[1], "windows-security")))
+                VerifyIssuerList(identity, Int32.Parse(args[2]), args[3]);
+            return 0;
+        }
         long size = Int64.Parse(args[2]); byte[] bytes = new byte[65536]; for (int i = 0; i < bytes.Length; i++) bytes[i] = (byte)(i * 17 + 3);
         string source = Path.Combine(args[1], "Windows资料😀.bin");
         var historyBundle=new HistoryBackup.Bundle{contacts=new[]{new HistoryBackup.Contact{id="device:"+new string('3',32),name="历史 中文😀",avatar="builtin:5",messages=new[]{new HistoryBackup.Entry{packet=71,time=1700000000000L,text="跨端压缩加密\nEnglish 😀",files=new[]{new HistoryBackup.FileEntry{id=7,name="附件.txt",size=23}}}}}}};
@@ -83,29 +89,6 @@ public static class AndroidInteropHost
                         if(response!="OK")throw new Exception("Windows→Android 剪贴板未写入");node.SendMessage(message.Peer,"M3_CLIPBOARD_READY",null);return;
                     }
                     if(message.Record.Text=="M3_CLIPBOARD_CHECK") {if(clipboard!="Android 剪贴板😀\n第二行")throw new Exception("Android→Windows 剪贴板内容不一致");node.SendMessage(message.Peer,"M3_CLIPBOARD_OK",null);return;}
-                    if(message.Record.Text.StartsWith("ISSUER_LIST_TLS:",StringComparison.Ordinal)) {
-                        string[] parts = message.Record.Text.Split(':');
-                        int tlsPort = Int32.Parse(parts[1]);
-                        string expectedFingerprint = parts[2];
-                        for (int attempt = 0; attempt < 2; attempt++) {
-                            using (TcpClient client = new TcpClient()) {
-                                client.Connect(IPAddress.Loopback, tlsPort);
-                                using (var tls = node.Security.Client(client, expectedFingerprint)) {
-                                    if (SecureIdentity.ReadText(tls, 32) != "ISSUER_OK")
-                                        throw new Exception("服务端带 CA 列表时 Windows TLS 响应异常");
-                                }
-                            }
-                        }
-                        using (TcpClient wrong = new TcpClient()) {
-                            wrong.Connect(IPAddress.Loopback, tlsPort);
-                            bool rejected = false;
-                            try { node.Security.Client(wrong, new string('0', 64)); }
-                            catch (SecureIdentity.TrustException) { rejected = true; }
-                            if (!rejected) throw new Exception("错误指纹未被 TrustException 拦截");
-                        }
-                        node.SendMessage(message.Peer, "ISSUER_LIST_TLS_OK", null);
-                        return;
-                    }
                     if(message.Record.Text=="REQUEST_CANCEL_CONTROL") {cancelControl=node.SendMessage(message.Peer,"CANCEL_CONTROL",new[]{source});return;}
                     if(message.Record.Text=="CANCEL_CONTROL_START") {
                         message.Peer.Endpoint=new IPEndPoint(IPAddress.Loopback,1);
@@ -203,6 +186,36 @@ public static class AndroidInteropHost
             Thread.Sleep(500); Console.WriteLine("WINDOWS INTEROP PASS"); return 0;
         }
     }
+    private static void VerifyIssuerList(SecureIdentity identity, int port, string expectedFingerprint)
+    {
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            using (var client = new TcpClient())
+            {
+                client.Connect(IPAddress.Loopback, port);
+                using (var tls = identity.Client(client, expectedFingerprint))
+                {
+                    tls.ReadTimeout = 5000;
+                    if (SecureIdentity.ReadText(tls, 32) != "ISSUER_OK")
+                        throw new Exception("服务端带 CA 列表时 Windows TLS 响应异常");
+                }
+            }
+        }
+        using (var wrong = new TcpClient())
+        {
+            wrong.Connect(IPAddress.Loopback, port);
+            try
+            {
+                using (identity.Client(wrong, new string('0', 64)))
+                    throw new Exception("错误指纹未被 TrustException 拦截");
+            }
+            catch (SecureIdentity.TrustException)
+            {
+                return;
+            }
+        }
+    }
+
     internal static void VerifyPlaintextBoundary(LanService node)
     {
         var endpoint=new IPEndPoint(IPAddress.Loopback,node.Port);

@@ -68,9 +68,58 @@ namespace FeiqLight.Tests
                         ToolsService service = (ToolsService)typeof(ToolsWindow).GetField("service", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(window);
                         string[] paths = new[] { Path.Combine(data, theme, "共享资料"), Path.Combine(data, theme, "Design assets - English"), Path.Combine(data, theme, "这是用于验证长目录名称不会遮挡操作按钮的共享资料目录") };
                         foreach (string path in paths) Directory.CreateDirectory(path); service.AddFolders(paths); typeof(ToolsWindow).GetMethod("UpdateState", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(window, null);
-                        ListBox list = All(window).OfType<ListBox>().Single(); Check(list.Items.Count == 3 && Button(window, "复制连接码").Enabled, "列表或连接码未更新");
+                        ListBox list = All(window).OfType<ListBox>().Single();
+                        Button shareCopy = (Button)typeof(ToolsWindow).GetField("copyCode", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(window);
+                        Check(list.Items.Count == 3 && shareCopy.Enabled, "列表或连接码未更新");
+                        Rectangle workArea = Screen.FromControl(window).WorkingArea;
+                        Check(workArea.Contains(window.Bounds),
+                            "共享窗口默认开屏超出屏幕工作区：" + window.Bounds + " vs " + workArea);
                         Layout(window); Snapshot(window, "sharing-" + theme);
                         window.Size = window.MinimumSize; Layout(window); Check(list.Height >= list.ItemHeight, "最小尺寸连一行目录都显示不全"); Snapshot(window, "sharing-minimum-" + theme);
+                        TableLayoutPanel body = (TableLayoutPanel)typeof(ToolsWindow).GetField("body", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(window);
+                        float nativeScale = window.CurrentVerticalDpiScale();
+                        int nativeFixed = window.MeasureFixedBodyHeight();
+                        Check(body.Height >= ToolsWindow.MinimumBodyHeightForDpi(nativeScale, nativeFixed),
+                            "共享窗口最小高度低于当前 DPI 基线：" + body.Height);
+                        if (!dark)
+                        {
+                            Control sharePill = (Control)typeof(ToolsWindow).GetField(
+                                "sharePill", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(window);
+                            Button copyRemote = (Button)typeof(ToolsWindow).GetField(
+                                "copyRemoteCode", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(window);
+                            float[] scales = new[] { 1.0F, 1.25F, 1.5F, 2.0F };
+                            int previousFixed = 0;
+                            int previousBody = 0;
+                            try
+                            {
+                                for (int i = 0; i < scales.Length; i++)
+                                {
+                                    float scale = scales[i];
+                                    window.ApplyDpiLayout(scale, true);
+                                    window.Size = window.MinimumSize;
+                                    Layout(window);
+                                    int actualFixed = window.MeasureFixedBodyHeight();
+                                    int expectedBody = ToolsWindow.MinimumBodyHeightForDpi(scale, actualFixed);
+                                    int expectedList = (int)Math.Round(132F * scale);
+                                    Check(actualFixed > previousFixed, "高 DPI 固定行与边距未随缩放增长：" + scale);
+                                    Check(body.Height >= expectedBody && body.Height > previousBody,
+                                        "高 DPI 内容最小高度未同步放大：" + scale + " -> " + body.Height);
+                                    Check(expectedBody - actualFixed >= expectedList && list.Height >= list.ItemHeight,
+                                        "高 DPI 下目录列表可用高度被挤压：" + scale + " list=" + list.Height);
+                                    Check(sharePill.Height >= (int)Math.Round(26F * scale) &&
+                                        copyRemote.Height >= (int)Math.Round(28F * scale) &&
+                                        copyRemote.Parent.ClientRectangle.Contains(copyRemote.Bounds),
+                                        "高 DPI 下状态胶囊或远控复制按钮被固定行裁切：" + scale);
+                                    previousFixed = actualFixed;
+                                    previousBody = body.Height;
+                                }
+                            }
+                            finally
+                            {
+                                window.ApplyDpiLayout(nativeScale, true);
+                                Layout(window);
+                            }
+                        }
                         window.WindowState = FormWindowState.Maximized; Layout(window); Snapshot(window, "sharing-maximized-" + theme); window.WindowState = FormWindowState.Normal;
                         Button(window, "停止共享").PerformClick(); Check(service.Folder == null, "停止无效"); list.SelectedIndex = 1; Button(window, "移除所选").PerformClick(); Check(service.SavedFolders.Length == 2 && service.Folder == null && Directory.Exists(paths[1]), "移除重开共享或删除目录");
                         Button(window, "开启共享").PerformClick(); Check(service.Folders.Length == 2, "重新开启丢目录"); window.Close();

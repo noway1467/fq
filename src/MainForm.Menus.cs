@@ -78,14 +78,7 @@ namespace FeiqLight
                 window = new HistoryDialog(store, peer, this, query ?? "");
                 historyWindows.Add(id, window);
                 window.Disposed += delegate { historyWindows.Remove(id); };
-                window.FormClosed += async delegate
-                {
-                    ChatRecord target = window.LocatedRecord;
-                    if (target == null || exiting || IsDisposed || Disposing || peer.Hidden || peer.Id != id) return;
-                    Restore();
-                    OpenChat(peer);
-                    await ActiveChat.LocateMessageAsync(target);
-                };
+                window.RecordLocated += target => LocateHistoryRecord(peer, id, target);
             }
             else if (query != null) window.RefreshHistory(query);
             ShowOrActivate(window, null, window.RestoreMaximized ? FormWindowState.Maximized : FormWindowState.Normal);

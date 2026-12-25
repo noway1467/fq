@@ -1,9 +1,17 @@
-param([string]$RunId = [Guid]::NewGuid().ToString('N'))
+param(
+    [string]$RunId = [Guid]::NewGuid().ToString('N'),
+    [string]$TemporaryDirectory = '',
+    [string]$OutputDirectory = ''
+)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$temporary = Join-Path $root 'build/tmp/sharing-ui'
-$output = Join-Path $root 'build/sharing-ui'
-$data = Join-Path $root ('build/test-data/sharing-ui-' + $RunId)
+. "$PSScriptRoot/test-workspace.ps1"
+$temporary = if ($TemporaryDirectory) { Resolve-TestTemporaryDirectory $TemporaryDirectory } else { Join-Path $root 'build/tmp/sharing-ui' }
+$output = if ($OutputDirectory) { [IO.Path]::GetFullPath($OutputDirectory) } else { Join-Path $root 'build/sharing-ui' }
+if (!$output.StartsWith([IO.Path]::GetFullPath("$root/build/"), [StringComparison]::OrdinalIgnoreCase)) {
+    throw '验证日志必须位于项目 build 内'
+}
+$data = if ($TemporaryDirectory) { Join-Path $temporary ('data-' + $RunId.Substring(0, 8)) } else { Join-Path $root ('build/test-data/sharing-ui-' + $RunId) }
 New-Item -ItemType Directory -Force -Path $temporary,$output,$data | Out-Null
 $env:TEMP = $temporary; $env:TMP = $temporary; $env:TMPDIR = $temporary
 $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'

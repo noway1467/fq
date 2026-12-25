@@ -261,6 +261,13 @@
     draftRevision++;
     updateDraftSize();
   };
+  $('text-draft').addEventListener('keydown', event => {
+    if (event.isComposing || event.keyCode === 229) return;
+    if (event.key === 'Enter' && (!event.shiftKey || event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      $('text-send').click();
+    }
+  });
   $('text-send').onclick = async () => {
     if (!textEnabled || ended || textSending) return;
     const submittedRevision = draftRevision;

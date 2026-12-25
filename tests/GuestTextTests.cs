@@ -141,6 +141,20 @@ namespace FeiqLight.Tests
                         Check(!main.TransferRecords.Any(),"文本进入了聊天或文件历史");
                         SaveSnapshot(panel,"guest-text-"+(dark?"dark":"light"));
                         IDataObject clipboard=Clipboard.GetDataObject();try{Field<Button>(panel,"copy").PerformClick();Check(Clipboard.GetText().Contains("主机 中文 English"),"复制文本失败");}finally{if(clipboard!=null)Clipboard.SetDataObject(clipboard,true);}
+                        // 键盘发送：Shift+Enter 换行不发，Enter / Ctrl+Enter 发送
+                        ChatEditor keyDraft=Field<ChatEditor>(panel,"draft");
+                        MethodInfo keyDown=typeof(Control).GetMethod("OnKeyDown",BindingFlags.Instance|BindingFlags.NonPublic);
+                        keyDraft.Text="第一行";keyDraft.SelectionStart=keyDraft.TextLength;
+                        keyDown.Invoke(keyDraft,new object[]{new KeyEventArgs(Keys.Shift|Keys.Enter)});
+                        Check(keyDraft.Text.Contains("\n")&&history.Items.Count==2,"Shift+Enter 未换行或误发文本");
+                        ResetTextRate(session,true);
+                        keyDraft.AppendText("第二行");
+                        keyDown.Invoke(keyDraft,new object[]{new KeyEventArgs(Keys.Enter)});
+                        Check(history.Items.Count==3&&keyDraft.TextLength==0&&history.Items[2].Entry.Text=="第一行\n第二行","Enter 未发送多行文本");
+                        ResetTextRate(session,true);
+                        keyDraft.Text="快捷发送";
+                        keyDown.Invoke(keyDraft,new object[]{new KeyEventArgs(Keys.Control|Keys.Enter)});
+                        Check(history.Items.Count==4&&keyDraft.TextLength==0&&history.Items[3].Entry.Text=="快捷发送","Ctrl+Enter 未发送文本");
                         ResetTextRate(session,false);string longText=String.Join("\n",Enumerable.Repeat("中文 English 1234567890 😀",70))+"\n最后一行 TAIL";
                         Check(Json(session,"/api/text",new{text=longText}).Code==200,"长文本投递失败");Tick(Field<System.Windows.Forms.Timer>(panel,"timer"));
                         panel.Size=panel.MinimumSize;Application.DoEvents();

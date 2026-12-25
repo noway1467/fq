@@ -1,9 +1,11 @@
-param([string]$Label='fixed', [switch]$Preview)
+param([string]$Label='fixed', [switch]$Preview, [string]$TemporaryDirectory='', [string]$OutputDirectory='')
 $ErrorActionPreference='Stop'
 $projectRoot=Split-Path -Parent $PSScriptRoot
-$temporary=Join-Path $projectRoot 'build/tmp/ui-interaction-20261117'
-$validation=Join-Path $projectRoot 'build/ui-interaction-validation-20261117'
-$testData=Join-Path $projectRoot ('build/test-data/ui-interaction-'+[Guid]::NewGuid().ToString('N'))
+. "$PSScriptRoot/test-workspace.ps1"
+$temporary=if($TemporaryDirectory){Resolve-TestTemporaryDirectory $TemporaryDirectory}else{Join-Path $projectRoot 'build/tmp/ui-interaction-20261117'}
+$validation=if($OutputDirectory){[IO.Path]::GetFullPath($OutputDirectory)}else{Join-Path $projectRoot 'build/ui-interaction-validation-20261117'}
+if(!$validation.StartsWith([IO.Path]::GetFullPath("$projectRoot/build/"),[StringComparison]::OrdinalIgnoreCase)){throw '验证日志必须位于项目 build 内'}
+$testData=if($TemporaryDirectory){Join-Path $temporary ('data-'+[Guid]::NewGuid().ToString('N').Substring(0,8))}else{Join-Path $projectRoot ('build/test-data/ui-interaction-'+[Guid]::NewGuid().ToString('N'))}
 New-Item -ItemType Directory -Force -Path $temporary,$validation,$testData | Out-Null
 $env:TEMP=$temporary; $env:TMP=$temporary; $env:TMPDIR=$temporary
 $binary=Join-Path $temporary 'UiInteractionTests.exe'

@@ -102,6 +102,13 @@ Case '双端网络改动只安排一次真实互通，保留两端恢复测试' 
     $route = 'org.feiqlight.android.core.NetworkRecoveryTest.rejectedRouteExhaustsPendingTextAttempts'
     Check ($plan.AndroidTests -contains $route) '遗漏拨号前路由拒绝的重试上限'
 }
+Case '只改 Android 选证实现也要验证 Conscrypt 和双端握手' {
+    $plan = Get-VerificationPlan @('android/app/src/main/java/org/feiqlight/android/core/SecureIdentity.java')
+    $test = 'org.feiqlight.android.SecureFeaturesTest.conscryptClientPresentsSelfSignedCertWhenServerSendsTrustedIssuers'
+    Check ($plan.AndroidTests -contains $test) '遗漏 Conscrypt 客户端选证回归'
+    $hasJvmTest = $plan.AndroidTests -contains 'org.feiqlight.android.core.ConnectionCleanupTest'
+    Check ($plan.Interop -and $hasJvmTest) '遗漏双端互通或 JVM 选证'
+}
 Case 'Windows 版本文件触发当前版本与更新检查' {
     $plan = Get-VerificationPlan @('src/AssemblyInfo.cs')
     Check (!$plan.Unmapped.Count -and $plan.WindowsPerformance -contains 'U4') 'Windows 版本文件未登记更新检查'
@@ -150,5 +157,20 @@ Case '剪贴板授权与存储清理映射覆盖已确认回归' {
         'android/app/src/main/java/org/feiqlight/android/ClipboardSync.java')
     $clipboardTest = 'org.feiqlight.android.ClipboardTextRetryTest'
     Check (!$android.Unmapped.Count -and $android.AndroidTests -contains $clipboardTest) 'Android 隐藏联系人授权回归漏选'
+}
+Case '新增附件条、配对存储与 Windows UI 脚本均登记真实回归入口' {
+    $strip = Get-VerificationPlan @('src/AttachmentQueueStrip.cs', 'src/AttachmentQueueStrip.Thumbnails.cs', 'tests/ui-smoke.ps1')
+    Check (!$strip.Unmapped.Count -and $strip.WindowsUiSmoke.Count -eq 1 -and
+        $strip.WindowsSend -contains '草稿混合预览' -and $strip.PlanCheck) '附件条或 UI 烟测入口漏登记'
+    $smoke = Get-VerificationPlan @('src/AttachmentQueueStrip.cs', 'tests/UiSmokeTests.cs')
+    Check (!$smoke.Unmapped.Count -and ($smoke.WindowsUiSmoke -join ',') -eq '*') 'UI 烟测整套筛选未合并'
+    $pairings = Get-VerificationPlan @('src/ToolsPairings.cs')
+    Check (!$pairings.Unmapped.Count -and $pairings.WindowsShare -and
+        $pairings.WindowsTools -contains '移除过期远控') 'ToolsPairings 入口漏登记'
+    $uiScripts = Get-VerificationPlan @('tests/GuestTextTests.cs', 'tests/UiInteractionTests.cs',
+        'tests/SharingUiTests.cs', 'src/ToolsWindow.Layout.cs', 'tests/GroupBWindowTests.cs')
+    Check (!$uiScripts.Unmapped.Count -and $uiScripts.WindowsTransfer -contains 'guest-text' -and
+        $uiScripts.WindowsUiInteraction -and $uiScripts.WindowsSharingUi -and
+        $uiScripts.WindowsGroupBUi) 'Windows UI 回归脚本入口漏登记'
 }
 Write-Output "RESULT passed=$passed failed=0"

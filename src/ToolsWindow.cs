@@ -11,55 +11,31 @@ using Microsoft.Win32;
 
 namespace FeiqLight
 {
-    internal sealed class ToolsWindow : ModernWindow
+    internal sealed partial class ToolsWindow : ModernWindow
     {
-        // 圆角状态胶囊：带柔和底色与小状态点，随共享/远控状态更新。
-        private sealed class StatusPill : Control
-        {
-            private string caption = "";
-            private Color tone = Theme.Muted;
-            internal StatusPill() { DoubleBuffered = true; ResizeRedraw = true; Height = 26; BackColor = Theme.Ice; }
-            internal void Set(string text, Color accent)
-            {
-                if (caption == text && tone.ToArgb() == accent.ToArgb()) return;
-                caption = text ?? ""; tone = accent;
-                using (Graphics g = CreateGraphics())
-                {
-                    float scale = g.DpiX / 96F;
-                    int textW = TextRenderer.MeasureText(g, caption, Theme.Small, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix).Width;
-                    Width = Math.Max((int)(64 * scale), textW + (int)(28 * scale));
-                }
-                Invalidate();
-            }
-            protected override void OnPaint(PaintEventArgs e)
-            {
-                Graphics g = e.Graphics; g.Clear(Parent == null ? BackColor : Parent.BackColor); g.SmoothingMode = SmoothingMode.AntiAlias;
-                float scale = g.DpiX / 96F;
-                RectangleF pill = new RectangleF(.5F, (Height - 22F * scale) / 2F, Width - 1F, 22F * scale);
-                Color fill = Theme.Blend(tone, Theme.Surface, Theme.Dark ? .26F : .14F);
-                using (GraphicsPath path = Theme.RoundedF(pill, pill.Height / 2F)) using (SolidBrush brush = new SolidBrush(fill)) g.FillPath(brush, path);
-                float dot = 6F * scale;
-                Color labelTone = Theme.Dark ? Theme.Blend(Color.White, tone, .18F) : tone;
-                using (SolidBrush brush = new SolidBrush(labelTone)) g.FillEllipse(brush, pill.Left + 8F * scale, pill.Top + (pill.Height - dot) / 2F, dot, dot);
-                Rectangle text = new Rectangle((int)(pill.Left + 18F * scale), (int)pill.Top, Math.Max(1, (int)(pill.Width - 24F * scale)), (int)pill.Height);
-                TextRenderer.DrawText(g, caption, Theme.Small, text, labelTone, TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
-            }
-        }
         private readonly ToolsService service;
         private readonly RemoteDesktop desktop = new RemoteDesktop();
         private readonly RemoteTerminal terminal = new RemoteTerminal();
         private readonly StatusPill sharePill, remotePill;
-        private readonly Label shareCode, codeCaption, remoteCode, connection;
-        private readonly Panel emptyPanel;
+        private readonly Label shareTitle, remoteTitle, shareCode, codeCaption, remoteCode, connection;
+        private readonly OverlayScrollPanel scrollHost;
+        private readonly TableLayoutPanel body, summaryRow, shareMeta, codeRow, toolbar, remoteBody;
+        private readonly RoundedPanel summary, codeBox, listFrame, remoteCard;
+        private readonly FlowLayoutPanel shareActions, remoteActions;
+        private readonly Panel emptyPanel, footer;
         private readonly ModernListBox folders = new ModernListBox();
-        private readonly Button startShare, stopShare, removeFolder, copyCode, stopControl;
+        private readonly Button addFolder, startShare, stopShare, removeFolder;
+        private readonly Button copyCode, allowRemote, copyRemoteCode, stopControl, forget;
         private readonly ToggleSwitch clipboardRead;
         private readonly ToolTip tips = new ToolTip();
         private readonly Font codeFont = new Font("Consolas", 17F, FontStyle.Bold);
         private readonly Timer timer = new Timer { Interval = 1000 };
+        private readonly Timer shareCopyTimer = new Timer { Interval = 1800 };
+        private readonly Timer remoteCopyTimer = new Timer { Interval = 1800 };
         private Form banner;
         private bool hotkey;
         private string restoreError;
+        private float layoutDpiScale = 1F;
         [DllImport("user32.dll", SetLastError = true)] private static extern bool RegisterHotKey(IntPtr window, int id, uint modifiers, uint key);
         [DllImport("user32.dll")] private static extern bool UnregisterHotKey(IntPtr window, int id);
         internal ToolsWindow(int port, bool loopback, string root = null,SecureIdentity security=null)
@@ -74,55 +50,137 @@ namespace FeiqLight
             service.Terminal = terminal;
             service.ConfirmRemoteDevice = Confirm;
             service.ClipboardText = AccessClipboard;
-            // 保持 Surface 下仅包含 body 一个顶层 Panel，兼容窗口布局回归检测。
-            TableLayoutPanel body = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(24, 16, 24, 14), Margin = Padding.Empty, AutoScroll = true, AutoScrollMinSize = new Size(0, 510) };
+            // 保持 Surface 下仅包含 scrollHost 一个顶层 Panel，并挂载应用统一自绘滚动条覆盖层。
+            scrollHost = new OverlayScrollPanel
+            {
+                Dock = DockStyle.Fill,
+                AutoScroll = true,
+                BackColor = Theme.Surface
+            };
+            body = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                ColumnCount = 1,
+                RowCount = 5,
+                Padding = new Padding(24, 16, 24, 14),
+                Margin = Padding.Empty,
+                BackColor = Theme.Surface
+            };
             body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-            foreach (int height in new[] { 98, 48, -1, 150, 52 }) body.RowStyles.Add(new RowStyle(height < 0 ? SizeType.Percent : SizeType.Absolute, height < 0 ? 100 : height));
-            Surface.Controls.Add(body);
+            foreach (int height in new[] { 98, 48, -1, 150, 52 })
+            {
+                body.RowStyles.Add(new RowStyle(
+                    height < 0 ? SizeType.Percent : SizeType.Absolute,
+                    height < 0 ? 100 : height));
+            }
+            scrollHost.Controls.Add(body);
+            Surface.Controls.Add(scrollHost);
+            scrollHost.AttachRail();
 
             // 区块一：共享文件夹状态与 6 位连接码卡片
-            RoundedPanel summary = new RoundedPanel { Dock = DockStyle.Fill, Fill = Theme.Ice, Border = Theme.Line, Radius = 12, Padding = new Padding(16, 10, 14, 10), Margin = new Padding(0, 0, 0, 10) };
-            TableLayoutPanel summaryRow = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Theme.Ice, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
-            summaryRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); summaryRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 270)); summaryRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            TableLayoutPanel shareMeta = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Theme.Ice, ColumnCount = 1, RowCount = 2, Margin = new Padding(0, 0, 12, 0) };
-            shareMeta.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); shareMeta.RowStyles.Add(new RowStyle(SizeType.Percent, 56)); shareMeta.RowStyles.Add(new RowStyle(SizeType.Percent, 44));
-            FlowLayoutPanel shareHeader = new FlowLayoutPanel { Dock = DockStyle.Fill, BackColor = Theme.Ice, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Padding.Empty, Padding = Padding.Empty };
-            Label shareTitle = Theme.Label(I18n.T("共享文件夹"), Theme.Strong, Theme.Ink); shareTitle.AutoSize = true; shareTitle.Margin = new Padding(0, 4, 10, 0); shareHeader.Controls.Add(shareTitle);
+            summary = new RoundedPanel
+            {
+                Dock = DockStyle.Fill, Fill = Theme.Ice, Border = Theme.Line, Radius = 12,
+                Padding = new Padding(16, 10, 14, 10), Margin = new Padding(0, 0, 0, 10)
+            };
+            summaryRow = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill, BackColor = Theme.Ice, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty
+            };
+            summaryRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            summaryRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 270));
+            summaryRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            shareMeta = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill, BackColor = Theme.Ice, ColumnCount = 1, RowCount = 2,
+                Margin = new Padding(0, 0, 12, 0)
+            };
+            shareMeta.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            shareMeta.RowStyles.Add(new RowStyle(SizeType.Percent, 56));
+            shareMeta.RowStyles.Add(new RowStyle(SizeType.Percent, 44));
+            FlowLayoutPanel shareHeader = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill, BackColor = Theme.Ice, FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false, Margin = Padding.Empty, Padding = Padding.Empty
+            };
+            shareTitle = Theme.Label(I18n.T("共享文件夹"), Theme.Strong, Theme.Ink);
+            shareTitle.AutoSize = true;
+            shareTitle.Margin = new Padding(0, 4, 10, 0);
+            shareHeader.Controls.Add(shareTitle);
             sharePill = new StatusPill { Margin = Padding.Empty };
             shareMeta.Controls.Add(shareHeader, 0, 0);
             tips.SetToolTip(shareTitle, I18n.T("只读共享 · 最多 20 个文件夹 · 双击目录项打开本地位置"));
             shareMeta.Controls.Add(sharePill, 0, 1);
             summaryRow.Controls.Add(shareMeta, 0, 0);
 
-            RoundedPanel codeBox = new RoundedPanel { Dock = DockStyle.Fill, BackColor = Theme.Ice, Fill = Theme.Surface, Border = Theme.Line, Radius = Theme.ControlRadius, Padding = new Padding(12, 6, 8, 6), Margin = Padding.Empty };
-            TableLayoutPanel codeRow = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Theme.Surface, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
-            codeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); codeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 114)); codeRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            codeBox = new RoundedPanel
+            {
+                Dock = DockStyle.Fill, BackColor = Theme.Ice, Fill = Theme.Surface, Border = Theme.Line,
+                Radius = Theme.ControlRadius, Padding = new Padding(12, 6, 8, 6), Margin = Padding.Empty
+            };
+            codeRow = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill, BackColor = Theme.Surface, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty
+            };
+            codeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            codeRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 114));
+            codeRow.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             TableLayoutPanel codeText = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Theme.Surface, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty };
             codeText.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); codeText.RowStyles.Add(new RowStyle(SizeType.AutoSize)); codeText.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             // 标题按实际字体测量高度；16px 固定行在系统缩放下会裁掉中文底部。
             codeCaption = Theme.Label(I18n.T("6 位连接码"), Theme.Small, Theme.Muted); codeCaption.AutoSize = true; codeCaption.Dock = DockStyle.Fill; codeCaption.Padding = new Padding(0, 1, 0, 1); codeCaption.Margin = Padding.Empty; codeText.Controls.Add(codeCaption, 0, 0);
             shareCode = Theme.Label("—", codeFont, Theme.Ink); shareCode.Dock = DockStyle.Fill; shareCode.TextAlign = ContentAlignment.MiddleLeft; shareCode.Margin = Padding.Empty; shareCode.AccessibleName = I18n.T("共享连接码"); codeText.Controls.Add(shareCode, 0, 1);
             codeRow.Controls.Add(codeText, 0, 0);
-            copyCode = Theme.Button(I18n.T("复制连接码"), delegate { try { Clipboard.SetText(service.ShareCode); } catch (ExternalException) { using (NoticeDialog notice = new NoticeDialog("复制失败", "剪贴板正被其他程序占用，请稍后重试。")) notice.ShowDialog(this); } }, false);
+            copyCode = Theme.Button(I18n.T("复制连接码"), delegate
+            {
+                CopyCodeWithFeedback(service.ShareCode, copyCode, shareCopyTimer);
+            }, false);
             copyCode.Dock = DockStyle.Fill; copyCode.Margin = new Padding(6, 5, 0, 5); StyleCardButton(copyCode, true);
+            shareCopyTimer.Tick += delegate
+            {
+                shareCopyTimer.Stop();
+                if (!IsDisposed) copyCode.Text = I18n.T("复制连接码");
+            };
             codeRow.Controls.Add(copyCode, 1, 0); codeBox.Controls.Add(codeRow);
             summaryRow.Controls.Add(codeBox, 1, 0); summary.Controls.Add(summaryRow); body.Controls.Add(summary, 0, 0);
 
             // 操作工具栏：左侧主/次操作，右侧移除所选
-            TableLayoutPanel toolbar = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0, 0, 0, 8), BackColor = Theme.Surface };
-            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 104)); toolbar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            FlowLayoutPanel shareActions = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(0, 2, 0, 2), WrapContents = false, BackColor = Theme.Surface };
-            Button addFolder = AddButton(shareActions, I18n.T("添加文件夹"), Choose, true, 112);
-            startShare = AddButton(shareActions, I18n.T("开启共享"), delegate { ChangeSettings(service.StartSavedSharing); }, false, 116);
-            stopShare = AddButton(shareActions, I18n.T("停止共享"), delegate { ChangeSettings(service.StopSharing); }, false, 116);
+            toolbar = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1,
+                Margin = new Padding(0, 0, 0, 8), BackColor = Theme.Surface
+            };
+            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 104));
+            toolbar.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            shareActions = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(0, 2, 0, 2),
+                WrapContents = false, BackColor = Theme.Surface
+            };
+            addFolder = AddButton(shareActions, I18n.T("添加文件夹"), Choose, true, 112);
+            startShare = AddButton(
+                shareActions, I18n.T("开启共享"), delegate { ChangeSettings(service.StartSavedSharing); }, false, 116);
+            stopShare = AddButton(
+                shareActions, I18n.T("停止共享"), delegate { ChangeSettings(service.StopSharing); }, false, 116);
             toolbar.Controls.Add(shareActions, 0, 0);
-            removeFolder = Theme.Button(I18n.T("移除所选"), delegate { string path = folders.SelectedItem as string; if (path != null) ChangeSettings(() => service.RemoveFolder(path)); }, false);
-            removeFolder.Dock = DockStyle.Fill; removeFolder.Margin = new Padding(4, 2, 0, 2); StyleCardButton(removeFolder, false);
+            removeFolder = Theme.Button(I18n.T("移除所选"), delegate
+            {
+                string path = folders.SelectedItem as string;
+                if (path != null) ChangeSettings(() => service.RemoveFolder(path));
+            }, false);
+            removeFolder.Dock = DockStyle.Fill;
+            removeFolder.Margin = new Padding(4, 2, 0, 2);
+            StyleCardButton(removeFolder, false);
             toolbar.Controls.Add(removeFolder, 1, 0);
             body.Controls.Add(toolbar, 0, 1);
 
             // 共享目录列表卡片
-            RoundedPanel listFrame = new RoundedPanel { Dock = DockStyle.Fill, Fill = Theme.Surface, Border = Theme.Line, Radius = 12, Padding = new Padding(8), Margin = new Padding(0, 0, 0, 12) };
+            listFrame = new RoundedPanel
+            {
+                Dock = DockStyle.Fill, Fill = Theme.Surface, Border = Theme.Line,
+                Radius = 12, Padding = new Padding(8), Margin = new Padding(0, 0, 0, 12)
+            };
             folders.Dock = DockStyle.Fill;
             folders.BorderStyle = BorderStyle.None;
             folders.BackColor = Theme.Surface;
@@ -162,88 +220,187 @@ namespace FeiqLight
             tips.SetToolTip(shareCode, I18n.T("共享连接码 · 有效 10 分钟"));
 
             // 区块二：远程控制卡片（所有卡片内按钮均使用 Surface 底 + Line 描边，绝不与卡片底色融在一起）
-            RoundedPanel remoteCard = new RoundedPanel { Dock = DockStyle.Fill, Fill = Theme.Ice, Border = Theme.Line, Radius = 12, Padding = new Padding(16, 12, 16, 12), Margin = new Padding(0, 0, 0, 10) };
-            TableLayoutPanel remoteBody = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = Theme.Ice, Margin = Padding.Empty };
-            remoteBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); remoteBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 34)); remoteBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 46)); remoteBody.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            TableLayoutPanel remoteHeader = new TableLayoutPanel { Dock = DockStyle.Fill, BackColor = Theme.Ice, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty };
-            remoteHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); remoteHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); remoteHeader.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-            FlowLayoutPanel remoteTitleRow = new FlowLayoutPanel { Dock = DockStyle.Fill, BackColor = Theme.Ice, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Margin = Padding.Empty };
-            Label remoteTitle = Theme.Label(I18n.T("远程控制"), Theme.Strong, Theme.Ink); remoteTitle.AutoSize = true; remoteTitle.Margin = new Padding(0, 4, 10, 0); remoteTitleRow.Controls.Add(remoteTitle);
-            remotePill = new StatusPill { Margin = new Padding(0, 2, 8, 0) }; remoteTitleRow.Controls.Add(remotePill);
-            remoteCode = Theme.Label("", codeFont, Theme.Ink); remoteCode.Dock=DockStyle.Fill;remoteCode.TextAlign=ContentAlignment.MiddleRight;remoteCode.Margin=Padding.Empty; remoteCode.AccessibleName = I18n.T("远控连接码");
+            remoteCard = new RoundedPanel
+            {
+                Dock = DockStyle.Fill, Fill = Theme.Ice, Border = Theme.Line, Radius = 12,
+                Padding = new Padding(16, 12, 16, 12), Margin = new Padding(0, 0, 0, 10)
+            };
+            remoteBody = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, BackColor = Theme.Ice, Margin = Padding.Empty
+            };
+            remoteBody.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            remoteBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 34));
+            remoteBody.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+            remoteBody.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            TableLayoutPanel remoteHeader = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = Theme.Ice,
+                ColumnCount = 3,
+                RowCount = 1,
+                Margin = Padding.Empty
+            };
+            remoteHeader.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+            remoteHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            remoteHeader.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            remoteHeader.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+            FlowLayoutPanel remoteTitleRow = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill, BackColor = Theme.Ice, FlowDirection = FlowDirection.LeftToRight,
+                WrapContents = false, Margin = Padding.Empty
+            };
+            remoteTitle = Theme.Label(I18n.T("远程控制"), Theme.Strong, Theme.Ink);
+            remoteTitle.AutoSize = true;
+            remoteTitle.Margin = new Padding(0, 4, 10, 0);
+            remoteTitleRow.Controls.Add(remoteTitle);
+            remotePill = new StatusPill { Margin = new Padding(0, 2, 8, 0) };
+            remoteTitleRow.Controls.Add(remotePill);
+            remoteCode = Theme.Label("", codeFont, Theme.Ink);
+            remoteCode.Dock = DockStyle.Fill;
+            remoteCode.TextAlign = ContentAlignment.MiddleRight;
+            remoteCode.Margin = Padding.Empty;
+            remoteCode.AccessibleName = I18n.T("远控连接码");
+            copyRemoteCode = Theme.Button(I18n.T("复制连接码"), delegate
+            {
+                CopyCodeWithFeedback(service.RemoteCode, copyRemoteCode, remoteCopyTimer);
+            }, false);
+            copyRemoteCode.AccessibleName = I18n.T("复制远控连接码");
+            copyRemoteCode.MinimumSize = new Size(32, 28);
+            copyRemoteCode.Size = new Size(96, 28);
+            copyRemoteCode.Margin = new Padding(8, 3, 0, 3);
+            copyRemoteCode.Enabled = false;
+            StyleCardButton(copyRemoteCode, true);
+            remoteCopyTimer.Tick += delegate
+            {
+                remoteCopyTimer.Stop();
+                if (!IsDisposed) copyRemoteCode.Text = I18n.T("复制连接码");
+            };
             remoteHeader.Controls.Add(remoteTitleRow, 0, 0);
             remoteHeader.Controls.Add(remoteCode, 1, 0);
-            DpiChanged += delegate { MeasureRemoteCode(); };
+            remoteHeader.Controls.Add(copyRemoteCode, 2, 0);
+            DpiChanged += delegate
+            {
+                ApplyDpiLayout(CurrentVerticalDpiScale(), true);
+            };
             remoteBody.Controls.Add(remoteHeader, 0, 0);
             tips.SetToolTip(remotePill, I18n.T("连接需本机确认，已信任的设备除外。Ctrl+Alt+F12 停止。"));
-            FlowLayoutPanel remoteActions = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(0, 10, 0, 0), WrapContents = false, BackColor = Theme.Ice };
-            AddButton(remoteActions, I18n.T("生成连接码"), delegate { ChangeSettings(service.AllowRemote); }, false, 120);
+            remoteActions = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(0, 10, 0, 0),
+                WrapContents = false, BackColor = Theme.Ice
+            };
+            allowRemote = AddButton(
+                remoteActions, I18n.T("生成连接码"), delegate { ChangeSettings(service.AllowRemote); }, false, 120);
             stopControl = AddButton(remoteActions, I18n.T("停止远控"), StopRemote, false, 114);
-            tips.SetToolTip(stopControl,I18n.T("停止远控（Ctrl+Alt+F12）"));
-            remoteBody.Controls.Add(remoteActions, 0, 1); remoteCard.Controls.Add(remoteBody); body.Controls.Add(remoteCard, 0, 3);
-            clipboardRead = new ToggleSwitch { Text = I18n.T("允许读取剪贴板"), AccessibleName = I18n.T("允许远控读取本机剪贴板"), Dock = DockStyle.Fill, Margin = Padding.Empty, BackColor = Theme.Ice, Checked = service.RemoteClipboardRead };
-            clipboardRead.CheckedChanged += delegate { if (clipboardRead.Checked != service.RemoteClipboardRead) ChangeSettings(() => service.SetRemoteClipboardRead(clipboardRead.Checked)); };
+            tips.SetToolTip(stopControl, I18n.T("停止远控（Ctrl+Alt+F12）"));
+            remoteBody.Controls.Add(remoteActions, 0, 1);
+            remoteCard.Controls.Add(remoteBody);
+            body.Controls.Add(remoteCard, 0, 3);
+            clipboardRead = new ToggleSwitch
+            {
+                Text = I18n.T("允许读取剪贴板"), AccessibleName = I18n.T("允许远控读取本机剪贴板"),
+                Dock = DockStyle.Fill, Margin = Padding.Empty, BackColor = Theme.Ice,
+                Checked = service.RemoteClipboardRead
+            };
+            clipboardRead.CheckedChanged += delegate
+            {
+                if (clipboardRead.Checked != service.RemoteClipboardRead)
+                {
+                    ChangeSettings(() => service.SetRemoteClipboardRead(clipboardRead.Checked));
+                }
+            };
             tips.SetToolTip(clipboardRead, I18n.T("仅允许控制端点击后读取一次纯文本，不自动同步，不读取文件或图片。"));
             remoteBody.Controls.Add(clipboardRead, 0, 2);
 
             // 底栏：顶部 1px 细线 + 充足上下间距，彻底避免按钮贴底裁切
-            Panel footer = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty, Padding = new Padding(0, 12, 0, 2), BackColor = Theme.Surface };
-            footer.Paint += delegate(object sender, PaintEventArgs e) { using (Pen line = new Pen(Theme.Line)) e.Graphics.DrawLine(line, 0, 0, footer.Width, 0); };
-            Button forget = Theme.Button(I18n.T("清除已配对设备"), delegate { using (ConfirmDialog prompt = new ConfirmDialog("清除已配对设备？", "将断开连接并撤销信任，下次需重新配对。", "清除配对", true)) if (prompt.ShowDialog(this) == DialogResult.OK) ChangeSettings(service.ForgetPairings); }, false);
-            StyleCardButton(forget, false); forget.Dock = DockStyle.Right; forget.Width = 148; forget.Margin = Padding.Empty; footer.Controls.Add(forget);
-            connection = Theme.Label("", Theme.Small, Theme.Muted); connection.Dock = DockStyle.Fill; connection.AutoEllipsis = true; connection.Padding = new Padding(0, 0, 12, 0); footer.Controls.Add(connection); connection.BringToFront();
+            footer = new Panel
+            {
+                Dock = DockStyle.Fill, Margin = Padding.Empty,
+                Padding = new Padding(0, 12, 0, 2), BackColor = Theme.Surface
+            };
+            footer.Paint += delegate(object sender, PaintEventArgs e)
+            {
+                using (Pen line = new Pen(Theme.Line)) e.Graphics.DrawLine(line, 0, 0, footer.Width, 0);
+            };
+            forget = Theme.Button(I18n.T("清除已配对设备"), delegate
+            {
+                using (ConfirmDialog prompt = new ConfirmDialog(
+                    "清除已配对设备？", "将断开连接并撤销信任，下次需重新配对。", "清除配对", true))
+                {
+                    if (prompt.ShowDialog(this) == DialogResult.OK) ChangeSettings(service.ForgetPairings);
+                }
+            }, false);
+            StyleCardButton(forget, false);
+            forget.Dock = DockStyle.Right;
+            forget.Width = 148;
+            forget.Margin = Padding.Empty;
+            footer.Controls.Add(forget);
+            connection = Theme.Label("", Theme.Small, Theme.Muted);
+            connection.Dock = DockStyle.Fill;
+            connection.AutoEllipsis = true;
+            connection.Padding = new Padding(0, 0, 12, 0);
+            footer.Controls.Add(connection);
+            connection.BringToFront();
             body.Controls.Add(footer, 0, 4);
 
             Load += delegate
             {
-                MeasureRemoteCode();
-                using (Graphics graphics = folders.CreateGraphics()) folders.ItemHeight = (int)(62 * graphics.DpiX / 96F);
+                ApplyDpiLayout(CurrentVerticalDpiScale(), false);
                 UpdateState();
             };
             SystemEvents.SessionSwitch += OnSessionSwitch;
             SystemEvents.DisplaySettingsChanging += OnDisplayChange;
             SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
             Theme.Changed += ApplyTheme;
-            timer.Tick += delegate { if (!service.RemoteActive) desktop.Release(); UpdateState(); }; timer.Start(); UpdateState();
+            timer.Tick += delegate { if (!service.RemoteActive) desktop.Release(); UpdateState(); };
+            timer.Start();
             PrepareRestoredWindow();
+            ApplyDpiLayout(CurrentVerticalDpiScale(), true);
+            UpdateState();
             try { restoreError = service.RestoreSettings(); }
             catch (System.IO.IOException e) { restoreError = e.Message; }
             catch (UnauthorizedAccessException e) { restoreError = e.Message; }
             UpdateState();
         }
-        private void MeasureRemoteCode()
+        private void CopyCodeWithFeedback(string code, Button button, Timer feedbackTimer)
         {
-            using (Graphics graphics = remoteCode.CreateGraphics())
+            if (String.IsNullOrEmpty(code) || code.Length != 6 || !code.All(ch => ch >= '0' && ch <= '9')) return;
+            try
             {
-                int width = TextRenderer.MeasureText(graphics, "000000", codeFont, Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width;
-                remoteCode.MinimumSize = new Size(width + (int)Math.Ceiling(8 * graphics.DpiX / 96F), 0);
+                Clipboard.SetText(code);
+                button.Text = I18n.T("已复制");
+                feedbackTimer.Stop();
+                feedbackTimer.Start();
+            }
+            catch (ExternalException)
+            {
+                using (var notice = new NoticeDialog("复制失败", "剪贴板正被其他程序占用，请稍后重试。"))
+                {
+                    notice.ShowDialog(this);
+                }
             }
         }
-        private void ApplyTheme()
-        {
-            StyleCardButton(copyCode, true);
-            UpdateState(); sharePill.Invalidate(); remotePill.Invalidate(); stopControl.Invalidate(); copyCode.Invalidate();
-        }
-        private static void StyleCardButton(Button button, bool accentSoft)
-        {
-            RoundedButton rounded = button as RoundedButton;
-            button.BackColor = accentSoft ? Theme.Sky : Theme.Surface;
-            button.ForeColor = accentSoft ? Theme.Blue : Theme.Ink;
-            if (rounded != null) rounded.Border = accentSoft ? Theme.Blend(Theme.Blue, Theme.Line, .35F) : Theme.Line;
-        }
         internal void PrepareRestoredWindow() { if (!IsHandleCreated) CreateHandle(); }
-        internal void NetworkReset(){service.NetworkReset();}
-        protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); hotkey = RegisterHotKey(Handle, 941, 0x4003, 0x7b); }
+        internal void NetworkReset() { service.NetworkReset(); }
+        protected override void OnHandleCreated(EventArgs e)
+        {
+            base.OnHandleCreated(e);
+            hotkey = RegisterHotKey(Handle, 941, 0x4003, 0x7b);
+        }
         private void ChangeSettings(Action change)
         {
             try { change(); restoreError = null; UpdateState(); }
-            catch (Exception e) { if (!(e is System.IO.IOException || e is UnauthorizedAccessException || e is ToolsHttp.HttpError || e is ArgumentException)) throw; UpdateState(); using (NoticeDialog notice = new NoticeDialog("操作未完成", e.Message)) notice.ShowDialog(this); }
-        }
-        private static Button AddButton(FlowLayoutPanel row, string text, Action action, bool primary, int width)
-        {
-            Button button = Theme.Button(text, delegate { action(); }, primary);
-            if (!primary) StyleCardButton(button, false);
-            button.Size = new Size(width, 36); button.Margin = new Padding(0, 0, 8, 0); row.Controls.Add(button); return button;
+            catch (Exception e)
+            {
+                if (!(e is System.IO.IOException || e is UnauthorizedAccessException ||
+                    e is ToolsHttp.HttpError || e is ArgumentException))
+                {
+                    throw;
+                }
+                UpdateState();
+                using (NoticeDialog notice = new NoticeDialog("操作未完成", e.Message)) notice.ShowDialog(this);
+            }
         }
         private void Choose()
         {
@@ -252,51 +409,32 @@ namespace FeiqLight
                 string[] selected = SharedFolderPicker.Show(this);
                 if (selected.Length > 0) ChangeSettings(() => service.AddFolders(selected));
             }
-            catch (COMException e) { using (NoticeDialog notice = new NoticeDialog("无法打开文件夹选择器", e.Message)) notice.ShowDialog(this); }
+            catch (COMException e)
+            {
+                using (NoticeDialog notice = new NoticeDialog("无法打开文件夹选择器", e.Message)) notice.ShowDialog(this);
+            }
         }
         private void OpenSelectedFolder()
         {
             string path = folders.SelectedItem as string;
             if (string.IsNullOrEmpty(path)) return;
-            if (!Directory.Exists(path)) { using (NoticeDialog notice = new NoticeDialog("无法打开文件夹", "文件夹不存在或已被移动：\n" + path)) notice.ShowDialog(this); return; }
+            if (!Directory.Exists(path))
+            {
+                using (NoticeDialog notice = new NoticeDialog("无法打开文件夹", "文件夹不存在或已被移动：\n" + path))
+                {
+                    notice.ShowDialog(this);
+                }
+                return;
+            }
             try { Process.Start(new ProcessStartInfo(path) { UseShellExecute = true }); }
-            catch (Exception e) { if (!(e is System.ComponentModel.Win32Exception || e is InvalidOperationException || e is IOException || e is UnauthorizedAccessException)) throw; using (NoticeDialog notice = new NoticeDialog("无法打开文件夹", e.Message)) notice.ShowDialog(this); }
-        }
-        private void DrawFolder(object sender, DrawItemEventArgs e)
-        {
-            if (e.Index < 0 || e.Index >= folders.Items.Count) return;
-            float scale = e.Graphics.DpiX / 96F; string path = (string)folders.Items[e.Index]; bool selected = (e.State & DrawItemState.Selected) != 0;
-            e.Graphics.SmoothingMode = SmoothingMode.Default;
-            using (Brush back = new SolidBrush(Theme.Surface)) e.Graphics.FillRectangle(back, e.Bounds);
-            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            RectangleF card = new RectangleF(e.Bounds.Left + 2F * scale, e.Bounds.Top + 3F * scale, Math.Max(4F, e.Bounds.Width - 12F * scale), Math.Max(4F, e.Bounds.Height - 6F * scale));
-            using (GraphicsPath cardPath = Theme.RoundedF(card, 9F * scale))
+            catch (Exception e)
             {
-                using (Brush fill = new SolidBrush(selected ? Theme.Sky : Theme.Ice)) e.Graphics.FillPath(fill, cardPath);
-                using (Pen border = new Pen(selected ? Theme.Blend(Theme.Blue, Theme.Surface, .48F) : Theme.Line)) e.Graphics.DrawPath(border, cardPath);
-            }
-            RectangleF badge = new RectangleF(card.Left + 11F * scale, card.Top + (card.Height - 36F * scale) / 2F, 36F * scale, 36F * scale);
-            using (GraphicsPath badgePath = Theme.RoundedF(badge, 9F * scale))
-            using (Brush badgeFill = new SolidBrush(selected ? Theme.Surface : Theme.Outgoing))
-            {
-                e.Graphics.FillPath(badgeFill, badgePath);
-            }
-            float inset = 8F * scale;
-            Theme.Glyph(e.Graphics, "folder", new RectangleF(badge.Left + inset, badge.Top + inset, badge.Width - inset * 2F, badge.Height - inset * 2F), Theme.Blue);
-            int hintWidth = e.Bounds.Width >= (int)(360 * scale) ? (int)(74 * scale) : 0;
-            int textLeft = (int)(badge.Right + 12F * scale);
-            int textWidth = Math.Max(1, (int)(card.Right - textLeft - 12F * scale - hintWidth));
-            Rectangle text = new Rectangle(textLeft, (int)(card.Top + 8F * scale), textWidth, (int)(22 * scale));
-            TextRenderer.DrawText(e.Graphics, ToolsService.FolderName(path), Theme.Section, text, Theme.Ink, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
-            text.Y += (int)(21 * scale); text.Height = (int)(18 * scale); TextRenderer.DrawText(e.Graphics, path, Theme.Small, text, Theme.Muted, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.PathEllipsis);
-            if (hintWidth > 0)
-            {
-                RectangleF chip = new RectangleF(card.Right - hintWidth - 10F * scale, card.Top + (card.Height - 24F * scale) / 2F, hintWidth, 24F * scale);
-                if (selected) using (GraphicsPath chipPath = Theme.RoundedF(chip, 12F * scale)) using (Brush chipFill = new SolidBrush(Theme.Surface)) e.Graphics.FillPath(chipFill, chipPath);
-                TextRenderer.DrawText(e.Graphics, I18n.T("双击打开"), Theme.Small, Rectangle.Round(chip),
-                    selected ? Theme.Blue : Theme.Muted,
-                    TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine |
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                if (!(e is System.ComponentModel.Win32Exception || e is InvalidOperationException ||
+                    e is IOException || e is UnauthorizedAccessException))
+                {
+                    throw;
+                }
+                using (NoticeDialog notice = new NoticeDialog("无法打开文件夹", e.Message)) notice.ShowDialog(this);
             }
         }
         private int Confirm(string address)
@@ -387,6 +525,11 @@ namespace FeiqLight
             shareCode.Font = validShareCode ? codeFont : Theme.Small;
             shareCode.ForeColor = validShareCode ? Theme.Ink : Theme.Muted;
             copyCode.Enabled = validShareCode;
+            if (!validShareCode && shareCopyTimer.Enabled)
+            {
+                shareCopyTimer.Stop();
+                copyCode.Text = I18n.T("复制连接码");
+            }
             startShare.Enabled = saved.Length > 0; startShare.Text = I18n.T(sharing ? "更新连接码" : "开启共享");
             stopShare.Enabled = sharing; stopControl.Enabled = service.RemoteEnabled;
             RoundedButton stopControlButton = stopControl as RoundedButton;
@@ -400,11 +543,32 @@ namespace FeiqLight
                 folders.EndUpdate();
             }
             removeFolder.Enabled = folders.SelectedItem != null; emptyPanel.Visible = saved.Length == 0; folders.Visible = saved.Length > 0;
-            string remoteValue=service.RemoteCode;
+            string remoteValue = service.RemoteCode;
+            bool validRemoteCode = !active && service.RemoteEnabled &&
+                remoteValue.Length == 6 && remoteValue.All(ch => ch >= '0' && ch <= '9');
             if (active) { remotePill.Set(I18n.T("已连接"), Theme.Online); remoteCode.Text = ""; tips.SetToolTip(remotePill, I18n.Tf("控制端：{0}", service.RemoteAddress)); }
             else if (!service.RemoteEnabled) { remotePill.Set(I18n.T("未开启"), Theme.Muted); remoteCode.Text = ""; }
-            else if (remoteValue.Length == 6 && remoteValue.All(ch=>ch>='0'&&ch<='9')) { remotePill.Set(I18n.T("等待连接"), Theme.Blue); remoteCode.Text = remoteValue; }
+            else if (validRemoteCode) { remotePill.Set(I18n.T("等待连接"), Theme.Blue); remoteCode.Text = remoteValue; }
             else { remotePill.Set(I18n.T("等待已配对设备"), Theme.Blue); remoteCode.Text = ""; }
+            copyRemoteCode.Enabled = validRemoteCode;
+            if (!validRemoteCode && remoteCopyTimer.Enabled)
+            {
+                remoteCopyTimer.Stop();
+                copyRemoteCode.Text = I18n.T("复制连接码");
+            }
+            int pairedCount = service.PairedDeviceCount;
+            forget.Enabled = pairedCount > 0;
+            string forgetText = pairedCount > 0
+                ? I18n.Tf("清除已配对设备 ({0})", pairedCount)
+                : I18n.T("清除已配对设备");
+            if (forget.Text != forgetText)
+            {
+                forget.Text = forgetText;
+                using (Graphics graphics = forget.CreateGraphics())
+                {
+                    UpdateForgetWidth(Math.Max(layoutDpiScale, graphics.DpiX / 96F), graphics);
+                }
+            }
             connection.Text = restoreError != null ? I18n.Dynamic(restoreError) : ("TCP " + service.Port + (I18n.IsEnglish ? " · Runs in background" : " · 关闭窗口后继续运行")); connection.ForeColor = restoreError == null ? Theme.Muted : Theme.Danger; tips.SetToolTip(connection, restoreError != null ? I18n.Dynamic(restoreError) : I18n.T("关闭窗口只隐藏，需在此处或远控浮条手动停止。已配对设备可在电脑重启后连接上次。"));
             if (!active)
             {
@@ -431,6 +595,10 @@ namespace FeiqLight
                 Theme.Changed -= ApplyTheme;
                 timer.Stop();
                 timer.Dispose();
+                shareCopyTimer.Stop();
+                shareCopyTimer.Dispose();
+                remoteCopyTimer.Stop();
+                remoteCopyTimer.Dispose();
                 tips.Dispose();
                 codeFont.Dispose();
                 SystemEvents.SessionSwitch -= OnSessionSwitch;

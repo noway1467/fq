@@ -15,6 +15,7 @@ namespace FeiqLight.Tests
     {
         private static void Check(bool value,string message) {if(!value)throw new Exception(message);}
         private static T Field<T>(object value,string name) {return (T)value.GetType().GetField(name,BindingFlags.Instance|BindingFlags.NonPublic|BindingFlags.Public).GetValue(value);}
+        private static IEnumerable<Control> Controls(Control parent){foreach(Control child in parent.Controls){yield return child;foreach(Control nested in Controls(child))yield return nested;}}
         private static void Click(GuestWindow window,string field) {Field<Button>(window,field).PerformClick();Application.DoEvents();}
         private static void WaitUntil(Func<bool> condition,string message)
         {
@@ -170,8 +171,12 @@ namespace FeiqLight.Tests
                             Check(Field<Label>(window,"state").Text.Contains("整数"),"缺少范围错误提示");
                         }
                         SelectUnit(window,AppSettings.GuestUnitHours);
-                        input.Text="2";Click(window,"saveLifetime");
-                        Check(store.LoadSettings().GuestLifetimeMinutes==120&&store.LoadSettings().GuestLifetimeUnit==AppSettings.GuestUnitHours,"小时单位有效期没有持久保存");
+                        input.Text="3";
+                        typeof(Control).GetMethod("OnLeave",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(input,new object[]{EventArgs.Empty});
+                        Check(store.LoadSettings().GuestLifetimeMinutes==180&&store.LoadSettings().GuestLifetimeUnit==AppSettings.GuestUnitHours,"失焦未自动保存有效期");
+                        input.Text="2";
+                        typeof(Control).GetMethod("OnKeyDown",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(input,new object[]{new KeyEventArgs(Keys.Enter)});
+                        Check(store.LoadSettings().GuestLifetimeMinutes==120&&store.LoadSettings().GuestLifetimeUnit==AppSettings.GuestUnitHours,"回车未自动保存小时单位有效期");
                         using(var timer=new Timer{Interval=30}) {
                             timer.Tick+=delegate {var dialog=Application.OpenForms.OfType<SettingsDialog>().FirstOrDefault();if(dialog!=null){timer.Stop();((Button)dialog.AcceptButton).PerformClick();}};
                             timer.Start();main.OpenSettings();
@@ -202,6 +207,15 @@ namespace FeiqLight.Tests
                         try{Get(session,new string('0',64));throw new Exception("接受无效令牌");}catch(WebException e){Check(((HttpWebResponse)e.Response).StatusCode==HttpStatusCode.Forbidden,"令牌错误状态");e.Response.Close();}
                         string suffix=dark?"dark":"light";
                         Snapshot(window,Path.Combine(output,"guest-active-"+suffix+".png"));
+                        Control qrCard = Field<Control>(window, "qrCard");
+                        PictureBox qrImage = Field<PictureBox>(window, "qrImage");
+                        Control pill = Field<Control>(window, "permissionPill");
+                        Label pillLabel = Field<Label>(window, "permissionLabel");
+                        Check(qrCard.Visible && qrImage.Image != null, "激活态宽屏未显示内嵌二维码");
+                        Check(pill.Visible && pillLabel.Text.Contains("允许上传") && pillLabel.Text.Contains("文本互传") && pillLabel.Text.Contains("127.0.0.1"),
+                            "激活态未显示完整只读权限胶囊：" + pillLabel.Text);
+                        Check(qrCard.Parent.ClientRectangle.Contains(qrCard.Bounds) && pill.Parent.ClientRectangle.Contains(pill.Bounds),
+                            "宽屏二维码卡片或权限胶囊越界");
                         window.Size = window.MinimumSize;
                         Application.DoEvents();
                         Control save = Field<Button>(window, "saveLifetime");
@@ -211,8 +225,112 @@ namespace FeiqLight.Tests
                         Control copy = Field<Button>(window, "copy"), qr = Field<Button>(window, "qr");
                         Check(copy.Visible && qr.Visible && copy.Height == qr.Height && copy.Right < qr.Left
                             && qr.Parent.ClientRectangle.Contains(qr.Bounds), "复制和二维码按钮尺寸或间距异常");
+                        Check(!qrCard.Visible && pill.Visible && pill.Parent.ClientRectangle.Contains(pill.Bounds),
+                            "窄屏未收起内嵌二维码或权限胶囊越界");
+                        ((Button)qr).PerformClick();
+                        Application.DoEvents();
+                        Form qrDialog = Field<Form>(window, "qrDialog");
+                        Check(qrDialog != null && qrDialog.Visible, "点击二维码未打开原生二维码小窗");
+                        qrDialog.Size = qrDialog.MinimumSize;
+                        Application.DoEvents();
+                        PictureBox dialogQrBox = Field<PictureBox>(qrDialog, "qrBox");
+                        Label dialogSummary = Field<Label>(qrDialog, "summaryLabel");
+                        TextBox dialogUrlBox = Field<TextBox>(qrDialog, "urlBox");
+                        Bitmap dialogQrMin = dialogQrBox.Image as Bitmap;
+                        Check(dialogQrMin != null &&
+                            dialogQrMin.Width <= dialogQrBox.ClientSize.Width &&
+                            dialogQrMin.Height <= dialogQrBox.ClientSize.Height,
+                            "最小尺寸二维码弹窗裁切了码区");
+                        Check(dialogQrMin.GetPixel(0, 0).ToArgb() == Color.White.ToArgb() &&
+                            dialogQrMin.GetPixel(dialogQrMin.Width - 1, dialogQrMin.Height - 1).ToArgb() == Color.White.ToArgb(),
+                            "二维码安静区缺失");
+                        MethodInfo refreshQr = typeof(GuestWindow).GetMethod(
+                            "RefreshInlineQr", BindingFlags.Instance | BindingFlags.NonPublic);
+                        refreshQr.Invoke(window, null);
+                        Check(ReferenceEquals(dialogQrMin, Field<Bitmap>(qrDialog, "qrBitmap")),
+                            "未变化时刷新不应重复重建二维码位图");
+                        bool previousUpload = node.Settings.GuestAllowUpload;
+                        node.Settings.GuestAllowUpload = false;
+                        GuestLink otherLink = main.GuestShares.Create(new SendBatch.Item[0], "127.0.0.1");
+                        node.Settings.GuestAllowUpload = previousUpload;
+                        try
+                        {
+                            Click(window, "sharesButton");
+                            Form switchList = Field<Form>(window, "shareList");
+                            Control otherRow = Field<Panel>(switchList, "rows").Controls.Cast<Control>()
+                                .Single(row => ReferenceEquals(row.Tag, otherLink));
+                            Controls(otherRow).OfType<Button>().Single(b => b.Text == "查看详情").PerformClick();
+                            Application.DoEvents();
+                            Bitmap switchedQr = Field<Bitmap>(qrDialog, "qrBitmap");
+                            Check(ReferenceEquals(qrDialog, Field<Form>(window, "qrDialog")) && qrDialog.Visible &&
+                                dialogUrlBox.Text == otherLink.Server.Url(otherLink.Address) &&
+                                dialogSummary.Text.Contains("仅下载") &&
+                                !dialogSummary.Text.Contains("允许上传") &&
+                                switchedQr != null && !ReferenceEquals(dialogQrMin, switchedQr),
+                                "从分享列表切换其他活跃分享详情时未实时同步已打开的二维码弹窗");
+                            GuestLink primaryLink = main.GuestShares.Active()
+                                .Single(link => ReferenceEquals(link.Server, session));
+                            Click(window, "sharesButton");
+                            switchList = Field<Form>(window, "shareList");
+                            Control primaryRow = Field<Panel>(switchList, "rows").Controls.Cast<Control>()
+                                .Single(row => ReferenceEquals(row.Tag, primaryLink));
+                            Controls(primaryRow).OfType<Button>().Single(b => b.Text == "查看详情").PerformClick();
+                            Application.DoEvents();
+                            Check(dialogUrlBox.Text == session.Url("127.0.0.1") &&
+                                dialogSummary.Text.Contains("允许上传"),
+                                "切回原活跃分享详情后二维码弹窗未恢复原链接与权限摘要");
+                        }
+                        finally
+                        {
+                            main.GuestShares.End(otherLink.Server, GuestTransfer.StopReason.Manual);
+                            Application.DoEvents();
+                        }
+                        string previousLang = I18n.Language;
+                        try
+                        {
+                            I18n.Configure("en");
+                            window.ApplyLanguage();
+                            Application.DoEvents();
+                            Check(qrDialog.Text == "Web Drop QR Code" &&
+                                dialogSummary.Text.Contains("Allow Upload") &&
+                                dialogSummary.Text.Contains("Text Exchange") &&
+                                pillLabel.Text.Contains("Allow Upload"),
+                                "切换英文后二维码弹窗权限摘要未同步：" + dialogSummary.Text);
+                        }
+                        finally
+                        {
+                            I18n.Configure(previousLang);
+                            window.ApplyLanguage();
+                            Application.DoEvents();
+                        }
+                        qrDialog.Close();
+                        Application.DoEvents();
+                        Check(Field<Form>(window, "qrDialog") == null, "关闭二维码弹窗后未清空 qrDialog 引用");
+                        ((Button)qr).PerformClick();
+                        Application.DoEvents();
+                        Check(Field<Form>(window, "qrDialog") != null, "关闭后再次点击二维码未能重新打开");
+                        // 打开分享列表并验证复制链接 1.8s 自动复原计时器
+                        Click(window, "sharesButton");
+                        Application.DoEvents();
+                        Form shareList = Field<Form>(window, "shareList");
+                        Check(shareList != null && shareList.Visible, "分享列表窗口未打开");
+                        Button listCopy = Controls(shareList).OfType<Button>().First(b => b.Text == "复制链接");
+                        IDataObject savedClip = Clipboard.GetDataObject();
+                        try
+                        {
+                            listCopy.PerformClick();
+                            Check(listCopy.Text == "已复制" || listCopy.Text == "请重试", "列表复制按钮未进入反馈状态");
+                            var timers = (Dictionary<Button, Timer>)shareList.GetType()
+                                .GetField("copyResetTimers", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(shareList);
+                            Check(timers.ContainsKey(listCopy) && timers[listCopy].Interval == 1800, "列表复制按钮未注册 1.8s 复原计时器");
+                            typeof(Timer).GetMethod("OnTick", BindingFlags.Instance | BindingFlags.NonPublic).Invoke(timers[listCopy], new object[] { EventArgs.Empty });
+                            Check(listCopy.Text == "复制链接", "列表复制按钮计时到期未复原");
+                        }
+                        finally { if (savedClip != null) Clipboard.SetDataObject(savedClip, true); shareList.Close(); }
                         Snapshot(window,Path.Combine(output,"guest-min-"+suffix+".png"));
                         window.Stop();WaitUntil(()=>Field<GuestTransfer>(window,"session")==null,"主动关闭未完成清理");Check(!session.Active,"主动关闭未失效");
+                        Check(Field<Bitmap>(window, "cachedQrBitmap") == null && Field<Form>(window, "qrDialog") == null,
+                            "停止会话未清理内嵌二维码位图或未关闭原生二维码窗");
                         Check(!linkBlock.Visible && save.Visible && save.Parent.ClientRectangle.Contains(save.Bounds),
                             "最小窗口的新建分享布局异常");
                         Check(input.Parent.ClientRectangle.Contains(unitButton.Bounds), "最小窗口单位选择按钮越界");

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -11,8 +12,161 @@ namespace FeiqLight
     {
         private bool batchOperationPending;
         private int batchGeneration;
+        private Panel summaryRow;
+        private FlowLayoutPanel quickBatchPanel;
+        private RoundedButton quickRetryFailed;
+        private RoundedButton quickPauseAll;
+        private RoundedButton quickResumeAll;
 
         internal bool IsBatchBusy { get { return batchOperationPending; } }
+
+        private Control CreateSummaryRow()
+        {
+            summaryRow = new BufferedPanel
+            {
+                Dock = DockStyle.Fill,
+                Margin = Padding.Empty,
+                BackColor = Theme.Surface
+            };
+            quickBatchPanel = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Right,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                WrapContents = false,
+                FlowDirection = FlowDirection.LeftToRight,
+                Margin = Padding.Empty,
+                Padding = Padding.Empty,
+                BackColor = Theme.Surface
+            };
+            quickRetryFailed = CreateQuickBatchButton(I18n.T("重试失败"), delegate { RetryFailedCurrentScope(); });
+            quickPauseAll = CreateQuickBatchButton(I18n.T("全部暂停"), delegate { PauseCurrentScope(); });
+            quickResumeAll = CreateQuickBatchButton(I18n.T("全部继续"), delegate { ResumeCurrentScope(); });
+            quickBatchPanel.Controls.Add(quickRetryFailed);
+            quickBatchPanel.Controls.Add(quickPauseAll);
+            quickBatchPanel.Controls.Add(quickResumeAll);
+
+            summary.Dock = DockStyle.Fill;
+            summary.AutoEllipsis = true;
+            summary.TextAlign = ContentAlignment.MiddleLeft;
+            summaryRow.Controls.Add(summary);
+            summaryRow.Controls.Add(quickBatchPanel);
+            summary.BringToFront();
+            summaryRow.SizeChanged += delegate { ResizeQuickBatchButtons(); };
+            return summaryRow;
+        }
+
+        private RoundedButton CreateQuickBatchButton(string label, EventHandler click)
+        {
+            var button = (RoundedButton)Theme.Button(label, click, false);
+            button.Font = Theme.Small;
+            button.Radius = 8;
+            button.Visible = false;
+            button.Margin = new Padding(6, 2, 0, 2);
+            button.MinimumSize = Size.Empty;
+            button.AccessibleName = label;
+            return button;
+        }
+
+        private void ApplyQuickBatchColors()
+        {
+            if (summaryRow == null) return;
+            summaryRow.BackColor = Theme.Surface;
+            summary.BackColor = Theme.Surface;
+            quickBatchPanel.BackColor = Theme.Surface;
+            quickRetryFailed.BackColor = Theme.DangerSurface;
+            quickRetryFailed.ForeColor = Theme.DangerInk;
+            quickRetryFailed.Border = Theme.Blend(Theme.Danger, Theme.Line, 0.35F);
+            foreach (RoundedButton button in new[] { quickPauseAll, quickResumeAll })
+            {
+                button.BackColor = Theme.Ice;
+                button.ForeColor = Theme.Ink;
+                button.Border = Theme.Line;
+            }
+        }
+
+        private void ResizeQuickBatchButtons()
+        {
+            if (summaryRow == null || quickBatchPanel == null || !summaryRow.IsHandleCreated) return;
+            int availH = summaryRow.ClientSize.Height;
+            if (availH <= 0) return;
+            using (Graphics g = summaryRow.CreateGraphics())
+            {
+                float scale = g.DpiX / 96F;
+                int inset = (int)Math.Round(2 * scale);
+                int maxH = availH > inset * 2 ? availH - inset * 2 : availH;
+                int targetH = Math.Min((int)Math.Round(24 * scale), Math.Max(1, maxH));
+                int padY = Math.Max(0, (availH - targetH) / 2);
+                int gapX = (int)Math.Round(6 * scale);
+                foreach (RoundedButton button in new[] { quickRetryFailed, quickPauseAll, quickResumeAll })
+                {
+                    if (!button.Visible) continue;
+                    int textW = TextRenderer.MeasureText(
+                        g, button.Text, button.Font, Size.Empty,
+                        TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding).Width;
+                    var desiredSize = new Size(textW + (int)Math.Round(18 * scale), targetH);
+                    var desiredMargin = new Padding(gapX, padY, 0, padY);
+                    if (button.Size != desiredSize) button.Size = desiredSize;
+                    if (button.Margin != desiredMargin) button.Margin = desiredMargin;
+                }
+            }
+        }
+
+        private void UpdateQuickBatchButtons(Item[] rows)
+        {
+            if (quickBatchPanel == null) return;
+            int failedCount = 0;
+            bool canPause = false;
+            bool canResume = false;
+            var outgoingPackets = new HashSet<string>(StringComparer.Ordinal);
+            for (int i = 0; i < rows.Length; i++)
+            {
+                Item item = rows[i];
+                if (IsFailedRetryableIncoming(item))
+                {
+                    failedCount++;
+                }
+                else if (IsFailedRetryableOutgoing(item))
+                {
+                    if (outgoingPackets.Add(item.Record.PeerId + "/" + item.Record.Packet)) failedCount++;
+                }
+                if (!canPause && CanChangeReceive(item, true)) canPause = true;
+                if (!canResume && CanChangeReceive(item, false)) canResume = true;
+            }
+            bool busy = batchOperationPending || taskOperationPending || marked.Count > 0;
+            bool changed = false;
+
+            string retryText = I18n.Tf("重试失败 ({0})", failedCount);
+            bool retryVisible = failedCount > 0;
+            if (quickRetryFailed.Visible != retryVisible) { quickRetryFailed.Visible = retryVisible; changed = true; }
+            if (retryVisible && quickRetryFailed.Text != retryText)
+            {
+                quickRetryFailed.Text = retryText;
+                changed = true;
+            }
+            if (quickRetryFailed.Enabled == busy) quickRetryFailed.Enabled = !busy;
+
+            string pauseText = I18n.T("全部暂停");
+            if (quickPauseAll.Visible != canPause) { quickPauseAll.Visible = canPause; changed = true; }
+            if (canPause && quickPauseAll.Text != pauseText) { quickPauseAll.Text = pauseText; changed = true; }
+            if (quickPauseAll.Enabled == busy) quickPauseAll.Enabled = !busy;
+
+            string resumeText = I18n.T("全部继续");
+            if (quickResumeAll.Visible != canResume) { quickResumeAll.Visible = canResume; changed = true; }
+            if (canResume && quickResumeAll.Text != resumeText) { quickResumeAll.Text = resumeText; changed = true; }
+            if (quickResumeAll.Enabled == busy) quickResumeAll.Enabled = !busy;
+
+            if (changed) ResizeQuickBatchButtons();
+        }
+
+        private void SyncQuickBatchEnabled()
+        {
+            if (quickBatchPanel == null) return;
+            bool enabled = !batchOperationPending && !taskOperationPending && marked.Count == 0;
+            if (quickRetryFailed.Enabled != enabled) quickRetryFailed.Enabled = enabled;
+            if (quickPauseAll.Enabled != enabled) quickPauseAll.Enabled = enabled;
+            if (quickResumeAll.Enabled != enabled) quickResumeAll.Enabled = enabled;
+        }
 
         internal void ApplyLanguage()
         {
@@ -22,6 +176,12 @@ namespace FeiqLight
             query.AccessibleName = I18n.T("搜索传输任务");
             more.AccessibleName = I18n.T("任务操作");
             list.AccessibleName = I18n.T("传输任务列表");
+            if (quickRetryFailed != null)
+            {
+                quickRetryFailed.AccessibleName = I18n.T("重试失败");
+                quickPauseAll.AccessibleName = I18n.T("全部暂停");
+                quickResumeAll.AccessibleName = I18n.T("全部继续");
+            }
             sources.ApplyLanguage();
             foreach (RoundedButton tab in filters)
             {

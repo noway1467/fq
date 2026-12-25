@@ -298,26 +298,43 @@ function Get-VerificationPlan([string[]]$Files) {
         @{ Pattern = '^assets/i18n/en\.txt$'
             WindowsPerformance = @('UI')
             AndroidTests = @("${android}UiSettingsFlowTest.languageSettingPersistsRerendersEnglishWithoutOverflowAndRestoresChinese") },
-        @{ Pattern = '^src/(I18n|Program|ConfirmDialog\.Connection|ConnectionCodeDialog|ConversationList|ChatForm\.ClipboardSync|EmojiPicker|GuestTextWindow|HistoryCleanupDialog|HistoryDialog|MessageActionPopup|Motion|SettingsDialog\.(Navigation|Appearance)|ThemedControls|ToolsWindow|TransferSourceStrip)\.cs$'
+        @{ Pattern = '^src/(I18n|Program|ConfirmDialog\.Connection|ConnectionCodeDialog|ConversationList|ChatForm\.ClipboardSync|EmojiPicker|GuestTextWindow|HistoryCleanupDialog|HistoryDialog|MessageActionPopup|Motion|SettingsDialog\.(Navigation|Appearance)|ThemedControls|ToolsWindow(\.Layout)?|TransferSourceStrip)\.cs$'
             WindowsPerformance = @('UI') },
         @{ Pattern = '^tests/UiSmokeTests\.SettingsTabs\.cs$'
             WindowsPerformance = @('UI') },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(I18n|MainActivityViews|ClipboardSettingsUi|ConversationAdapter|ConversationBrowser|ConnectionPrompt|FeiQTileService|GlobalSearchPanel|HistorySearchUi|MessageActionPopup|PhoneRemoteActivity|RemoteActivity|ScrollBottomButton)\.java$'
             AndroidTests = @("${android}UiSettingsFlowTest.languageSettingPersistsRerendersEnglishWithoutOverflowAndRestoresChinese") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/FastScrollRail\.java$'
-            AndroidTests = @("${android}FastScrollRailTest") }
+            AndroidTests = @("${android}FastScrollRailTest") },
+        @{ Pattern = '^src/AttachmentQueueStrip(\..+)?\.cs$'
+            WindowsUiSmoke = @('图片粘贴：快捷键与右键、真实 PNG 传输、移除清理及已发保留')
+            WindowsSend = @('草稿混合预览') },
+        @{ Pattern = '^tests/UiSmokeTests\.cs$'; WindowsUiSmoke = @('*') },
+        @{ Pattern = '^tests/ui-smoke\.ps1$'
+            WindowsUiSmoke = @('图片粘贴：快捷键与右键、真实 PNG 传输、移除清理及已发保留')
+            PlanCheck = $true },
+        @{ Pattern = '^src/ToolsPairings\.cs$'
+            WindowsShare = $true; WindowsTools = @('移除过期远控') },
+        @{ Pattern = '^tests/GuestTextTests\.cs$'; WindowsTransfer = @('guest-text') },
+        @{ Pattern = '^tests/(UiInteractionTests\.cs|ui-interaction\.ps1)$|^src/(MainForm\.Shell|HistoryDialog)\.cs$'
+            WindowsUiInteraction = $true },
+        @{ Pattern = '^tests/(SharingUiTests\.cs|sharing-ui\.ps1)$|^src/ToolsWindow(\.Layout)?\.cs$'
+            WindowsSharingUi = $true },
+        @{ Pattern = '^tests/(GroupBWindowTests\.cs|group-b-ui\.ps1)$'
+            WindowsGroupBUi = $true }
     )
     $plan = [ordered]@{
         Files = @($Files | Sort-Object -Unique)
         WindowsReview = @(); WindowsRecheck = @(); WindowsSend = @(); WindowsConnection = @(); WindowsPerformance = @()
         AndroidTests = @(); Browser = @(); WindowsChat = @(); DeviceTests = @()
+        WindowsUiSmoke = @(); WindowsUiInteraction = $false; WindowsSharingUi = $false; WindowsGroupBUi = $false
         Interop = $false; WindowsShare = $false; WindowsTools = @(); DesktopInput = $false
         GuestQueue = $false; GuestBrowser = $false; WindowsGuest = $false
         WindowsFileSync = $false; WindowsMedia = $false; WindowsClipboard = $false
         PlanCheck = $false; ProtocolVectors = $false; WindowsTransfer = @(); Unmapped = @(); Documentation = @(); Reasons = @()
     }
     $listKeys = @('WindowsReview', 'WindowsRecheck', 'WindowsSend', 'WindowsConnection', 'WindowsPerformance',
-        'WindowsTools', 'WindowsTransfer', 'AndroidTests', 'Browser', 'WindowsChat', 'DeviceTests')
+        'WindowsTools', 'WindowsTransfer', 'AndroidTests', 'Browser', 'WindowsChat', 'DeviceTests', 'WindowsUiSmoke')
     foreach ($file in $plan.Files) {
         if ($file -match '\.md$|^LICENSE$|^\.agents/|^\.gitignore$') {
             $plan.Documentation += $file
@@ -345,6 +362,9 @@ function Get-VerificationPlan([string[]]$Files) {
             if ($rule.WindowsGuest) { $plan.WindowsGuest = $true }
             if ($rule.GuestQueue) { $plan.GuestQueue = $true }
             if ($rule.GuestBrowser) { $plan.GuestBrowser = $true }
+            if ($rule.WindowsUiInteraction) { $plan.WindowsUiInteraction = $true }
+            if ($rule.WindowsSharingUi) { $plan.WindowsSharingUi = $true }
+            if ($rule.WindowsGroupBUi) { $plan.WindowsGroupBUi = $true }
             $plan.Reasons += [pscustomobject]@{ file = $file; rule = $rule.Pattern }
         }
         if (!$matched) { $plan.Unmapped += $file }

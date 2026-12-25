@@ -70,6 +70,8 @@ namespace FeiqLight
                 textWindow.ClearAndClose();
                 textWindow = null;
             }
+            CloseQrDialog();
+            ClearInlineQrBitmap();
             copyReset.Stop();
             copy.Text = I18n.T("复制链接");
             if (ended.SavedFiles.Length > 0) hasReceivedFiles = true;

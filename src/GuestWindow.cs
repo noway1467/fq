@@ -91,6 +91,7 @@ namespace FeiqLight
                 }
             }, false);
             saveLifetime.AccessibleName = I18n.T("保存有效期");
+            ConfigureLifetimeAutoSave();
             tips.SetToolTip(upload, I18n.T("每次最多接收 1000 个文件，共 100 GiB"));
             tips.SetToolTip(lifetime, I18n.T("从开启时起计算，退出期间也计时。重启后在原网络恢复有效分享。"));
             Text = I18n.T("临时浏览器传输");
@@ -198,6 +199,7 @@ namespace FeiqLight
             inspectorPane.Controls.Add(lifetimeTitle);
             inspectorPane.Controls.Add(lifetimeField);
             inspectorPane.Controls.Add(saveLifetime);
+            InitializeQrSection();
 
             workspace.Controls.Add(filesPane);
             workspace.Controls.Add(inspectorPane);
@@ -303,13 +305,14 @@ namespace FeiqLight
                 int bodyHeight = Math.Max(120, footerBar.Top - headerHeight);
                 workspace.SetBounds(0, headerHeight, width, bodyHeight);
                 int panelWidth = split ? Math.Min((int)(340 * s), Math.Max((int)(290 * s), width * 37 / 100)) : available;
-                int panelHeight = LayoutInspector(panelWidth, s, split, active);
+                int panelHeight = LayoutInspector(panelWidth, bodyHeight, s, split, active);
                 int filesHeight = split ? bodyHeight : Math.Max(80, bodyHeight - gap - panelHeight);
                 int filesWidth = split ? available - gap - panelWidth : available;
                 filesPane.SetBounds(outer, 0, filesWidth, filesHeight);
                 inspectorPane.SetBounds(split ? filesPane.Right + gap : outer, split ? 0 : filesHeight + gap,
                     panelWidth, panelHeight);
                 LayoutFilesPane(filesWidth, filesHeight, s);
+                if (active) RefreshInlineQr();
             }
             finally { ResumeLayout(true); }
         }
@@ -340,7 +343,7 @@ namespace FeiqLight
             listHost.Bounds = new Rectangle(padX, filesHeader.Bottom, innerW, Math.Max(40, ph - filesHeader.Bottom - padY));
         }
 
-        private int LayoutInspector(int width, float scale, bool split, bool active)
+        private int LayoutInspector(int width, int availableHeight, float scale, bool split, bool active)
         {
             int gap = (int)Math.Round(12 * scale), height = (int)Math.Round(36 * scale);
             int columnGap = 2 * gap;
@@ -360,7 +363,11 @@ namespace FeiqLight
             saveLifetime.SetBounds(width - saveWidth, lifetimeTop + heading, saveWidth, height);
             lifetimeField.SetBounds(right, saveLifetime.Top, saveLifetime.Left - right - gap, height);
             LayoutLifetimeUnitButton(scale);
-            if (!active) return saveLifetime.Bottom;
+            if (!active)
+            {
+                HideActiveQrAndPill();
+                return saveLifetime.Bottom;
+            }
 
             int pad = (int)Math.Round(14 * scale);
             int inside = width - 2 * pad;
@@ -374,7 +381,7 @@ namespace FeiqLight
             qr.SetBounds(buttonWidth + gap, 0, buttonWidth, height);
             linkBlock.SetBounds(0, 0, width, linkActions.Bottom + pad);
             LayoutLinkBox();
-            return linkBlock.Height;
+            return LayoutActiveQrAndPill(width, availableHeight, scale, split, linkBlock.Bottom + gap);
         }
 
         private static void StyleToolbarIcon(Button button, bool accentTonal)
@@ -472,6 +479,7 @@ namespace FeiqLight
             }
             UpdateStatusChip();
             UpdateLinkCardStyle();
+            ApplyQrColors();
             statusChip.Invalidate();
             addressPicker.Invalidate();
             files.Invalidate();
@@ -654,6 +662,7 @@ namespace FeiqLight
                 linkBox.Clear();
             }
             UpdateLinkCardStyle();
+            RefreshInlineQr();
         }
 
         private void CopyLink()
@@ -667,12 +676,6 @@ namespace FeiqLight
             }
             catch (ExternalException) { SetState("剪贴板正被占用，请直接从上方链接框复制", true); }
             catch (Exception e) { SetState(e.Message, true); }
-        }
-
-        private void OpenQr()
-        {
-            try { Process.Start(new ProcessStartInfo(Link() + "&qr") { UseShellExecute = true }); }
-            catch (Exception e) { SetState("无法打开浏览器显示二维码：" + e.Message, true); }
         }
 
         private void Toggle()
@@ -763,6 +766,8 @@ namespace FeiqLight
                 copyReset.Stop(); copyReset.Dispose();
                 tips.Dispose();
                 if (lifetimeUnitMenu != null) lifetimeUnitMenu.Dispose();
+                ClearInlineQrBitmap();
+                CloseQrDialog();
                 monoFont.Dispose();
                 if(textWindow!=null){textWindow.ClearAndClose();textWindow=null;}
             }

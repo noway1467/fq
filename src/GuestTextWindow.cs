@@ -181,7 +181,24 @@ namespace FeiqLight
             draft.Enter+=delegate{inputShell.Border=Theme.Blue;inputShell.Invalidate();};
             draft.Leave+=delegate{inputShell.Border=Color.Empty;inputShell.Invalidate();};
             draft.TextChanged+=delegate{textSize.Text=I18n.Tf("{0} / 4096 UTF-8 字节", Encoding.UTF8.GetByteCount(draft.Text));};
+            draft.KeyDown += delegate(object sender, KeyEventArgs e)
+            {
+                if (draft.IsComposing) return;
+                if (e.KeyCode == Keys.Enter)
+                {
+                    e.SuppressKeyPress = true;
+                    if (e.Shift && !e.Control)
+                    {
+                        if (!draft.ReadOnly) draft.SelectedText = "\n";
+                    }
+                    else
+                    {
+                        Publish();
+                    }
+                }
+            };
             send=Theme.Button(I18n.T("发布给访客"),delegate{Publish();},true);
+            tips.SetToolTip(send, I18n.T("Enter 发送，Shift+Enter 换行"));
             copy=Theme.Button(I18n.T("复制文本"),delegate{Copy();},false);copy.Enabled=false;
             ((RoundedButton)copy).Glyph="copy";((RoundedButton)copy).ShowLabel=true;
             history.SelectionChanged+=delegate{copy.Enabled=history.SelectedItem!=null;};history.CopyRequested+=Copy;

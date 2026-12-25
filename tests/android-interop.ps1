@@ -30,12 +30,14 @@ $core = @('Protocol.cs','Models.cs','ChatRecord.cs','LocalStore.cs','LocalStore.
 & $csc /nologo /utf8output /target:exe /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Web.Extensions.dll `
     "/out:$out\InteropHost.exe" @core @service "$PSScriptRoot\AndroidInterop.cs"
 if ($LASTEXITCODE -ne 0) { throw '桌面互通测试入口编译失败' }
-$temp = Join-Path ([IO.Path]::GetTempPath()) ('FeiqLight-interop-' + [Guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Path $temp | Out-Null
+# 为 .NET Framework 导入历史时生成的子目录和长文件名留出路径长度。
+$dataName = 'it-' + [Guid]::NewGuid().ToString('N').Substring(0, 12)
+$temp = Join-Path $workspaceTemp $dataName
 Add-Type -Path "$PSScriptRoot/LoopbackPorts.cs"
 $a=[FeiqLight.Tests.LoopbackPorts]::Chat(); do { $b=[FeiqLight.Tests.LoopbackPorts]::Chat() } while ($a -eq $b)
 $process=$null
 $size = if ($LargeFiles) { 273L*1024*1024+7 } else { 3L*1024*1024+7 }
+New-Item -ItemType Directory -Path $temp | Out-Null
 try {
     $process=Start-Process -FilePath "$out\InteropHost.exe" -ArgumentList @($a,('"'+$temp+'"'),$size) -PassThru -WindowStyle Hidden -RedirectStandardOutput "$logs\windows.log" -RedirectStandardError "$logs\windows-errors.log"
     # PowerShell 5.1 必须在进程退出前保留句柄，否则已退出进程的 ExitCode 可能为 null，误判真实互通失败。
@@ -52,7 +54,8 @@ try {
         Start-Sleep -Milliseconds 50
     }
     if(!$ready) { throw '桌面测试节点未就绪' }
-    & $java '-Dfile.encoding=UTF-8' -cp $out AndroidInterop $b $a $temp $size | Tee-Object -FilePath "$logs/android.log"
+    & $java '-Dfile.encoding=UTF-8' -cp $out AndroidInterop $b $a $temp $size $process.Path |
+        Tee-Object -FilePath "$logs/android.log"
     if ($LASTEXITCODE -ne 0) { throw '安卓与 Windows 互通失败' }
     if(!$process.WaitForExit(10000)) { throw '桌面测试节点未退出' }
     Get-Content -LiteralPath "$logs\windows.log"
@@ -60,9 +63,12 @@ try {
 } finally {
     if ($process -and !$process.HasExited) { Stop-Process -Id $process.Id -Force }
     if($process) { $process.Dispose() }
-    $resolved=[IO.Path]::GetFullPath($temp)
-    $prefix=[IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\FeiqLight-interop-'
-    if (!$resolved.StartsWith($prefix,[StringComparison]::OrdinalIgnoreCase)) { throw '拒绝清理意外目录' }
+    $data = Get-Item -LiteralPath $temp
+    $resolved = $data.FullName
+    if ($data.Parent.FullName -ne $workspaceTemp.TrimEnd('\','/') -or $data.Name -ne $dataName -or
+        ($data.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+        throw '拒绝清理意外目录'
+    }
     Write-Output "清理已核验的回环测试资料：$resolved"
     Remove-Item -LiteralPath $resolved -Recurse -Force
 }

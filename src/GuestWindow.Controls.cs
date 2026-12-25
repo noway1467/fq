@@ -599,6 +599,7 @@ namespace FeiqLight
             }
             ApplyLifetimeColors();
             LayoutLifetimeUnitButton(CurrentDpiScale());
+            if (userAction) TryAutoSaveLifetime(false);
         }
 
         private int MeasureLifetimeUnitWidth(float scale)
@@ -690,6 +691,7 @@ namespace FeiqLight
                 }
             }
             SelectLifetimeUnit(lifetimeUnit, false);
+            ApplyQrLanguage();
             if (session != null && session.Active) SetState(StateText(), false);
             UpdateActions();
             Relayout();

@@ -105,7 +105,7 @@ namespace FeiqLight.Tests
                 string local=Path.Combine(store.Root,"file.txt");File.WriteAllText(local,"ok");DateTime time=DateTime.Now;
                 var first=new ChatRecord{PeerId=network.Peers.Single().Id,Packet=11,Time=time,Sender="设备",Transfers=new[]{new FileTransferState{Id=3,Name="保存.txt",LocalPath=local,Size=2,Status="已保存"}}};
                 main.TrackTransfer(first);window.NotifyRecordsChanged();window.NotifyRecordsChanged();Check(timer.Enabled,"事件没有唤醒刷新");Tick(timer);Check(!timer.Enabled,"完成项未重新休眠");
-                ListBox list=Field<ListBox>(window,"list");Check(list.Items.Count==1,"事件未加入新任务");Field<Button>(window,"action").Focus();File.Delete(local);Tick(timer);Check(Field<Button>(window,"action").Text=="打开文件位置","500ms 路径重复访问磁盘");
+                ListBox list=Field<ListBox>(window,"list");Check(list.Items.Count==1,"事件未加入新任务");Field<Button>(window,"action").Focus();File.Delete(local);Tick(timer);Check(Field<Button>(window,"action").Text=="打开文件","500ms 路径重复访问磁盘");
                 Tick(storage);Pump(250);Check(main.IsLocalFileMissing(local),"3s 后台检查未发现外部删除");
                 window.LocalNow=()=>time.AddDays(1);Tick(storage);Check(Field<DateTime>(window,"lastListDate")==time.Date.AddDays(1),"空闲跨日未刷新");
                 var queued=new FileTransferState{Id=4,Name="排队.txt",Size=2,Status="排队中"};var next=new ChatRecord{PeerId=first.PeerId,Packet=12,Sender="设备",Time=time.AddMinutes(1),Transfers=new[]{queued}};
@@ -118,12 +118,12 @@ namespace FeiqLight.Tests
             var store=new LocalStore(Path.Combine(output,"guest"));var settings=new AppSettings{CloseToTray=false,Notifications=false,ReceiveFolder=Path.Combine(store.Root,"received")};
             using(LanService network=new LanService(settings,LoopbackPorts.Chat(),true,"group-b-guest"))using(MainForm main=new MainForm(network,store))using(GuestWindow window=new GuestWindow(main,network)){
                 main.Show();window.Show();Pump(60);Field<ToggleSwitch>(window,"allowText").Checked=true;Field<Button>(window,"start").PerformClick();GuestTransfer first=Field<GuestTransfer>(window,"session");
-                System.Threading.Tasks.Task.Run(()=>Call(window,"CloseNetworkSession")).Wait();Check(!first.Active,"切网未立即撤销旧会话");window.Stop();
+                System.Threading.Tasks.Task.Run(()=>Call(main.GuestShares,"Suspend")).Wait();Check(!first.Active,"切网未立即撤销旧会话");window.Stop();
                 Check(Field<Label>(window,"state").Text.Contains("网络已切换"),"旧会话原因被手动停止覆盖");
-                Field<ToggleSwitch>(window,"allowText").Checked=true;Field<Button>(window,"start").PerformClick();GuestTransfer next=Field<GuestTransfer>(window,"session");Application.DoEvents();
+                Field<ToggleSwitch>(window,"allowText").Checked=true;Field<Button>(window,"start").PerformClick();GuestTransfer next=Field<GuestTransfer>(window,"session");Pump(120);
                 Check(next!=first&&ReferenceEquals(Field<GuestTransfer>(window,"session"),next)&&next.Active,"旧切网回调误停新会话");
                 IDictionary uploads=Field<IDictionary>(next,"uploads");object pending=Activator.CreateInstance(typeof(GuestTransfer).GetNestedType("Upload",BindingFlags.NonPublic),true);pending.GetType().GetField("Partial",Private).SetValue(pending,store.Root);uploads.Add("cleanup-test",pending);
-                typeof(GuestTransfer).GetField("lifetimeMilliseconds",Private).SetValue(next,0L);Tick(Field<Timer>(window,"timer"));
+                typeof(GuestTransfer).GetField("lifetimeMilliseconds",Private).SetValue(next,0L);Tick(Field<Timer>(window,"timer"));Pump(150);
                 Check(next.EndReason==GuestTransfer.StopReason.Expired&&next.CleanupError!=null && Field<Label>(window,"state").Text==next.CleanupError,"到期提示覆盖了清理失败");
                 Field<ToggleSwitch>(window,"allowText").Checked=true;Field<Button>(window,"start").PerformClick();Field<Button>(window,"start").PerformClick();Check(Field<Label>(window,"state").Text.Contains("完整文件已保留"),"手动停止状态不正确");window.Close();main.ExitApplication();
             }

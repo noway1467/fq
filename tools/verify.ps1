@@ -87,6 +87,28 @@ function Invoke-SelectedRegressions($selection) {
             '-TemporaryDirectory', "$work/clipboard", '-OutputDirectory', "$report/clipboard"
         ) ($noCompiler ?? $noDesktop)
     }
+    if ($selection.WindowsUiSmoke.Count) {
+        $smokeOptions = @('-TemporaryDirectory', "$work/ui-smoke", '-OutputDirectory', "$report/ui-smoke")
+        if ($selection.WindowsUiSmoke -notcontains '*') {
+            $smokeOptions += @('-TestFilter', ($selection.WindowsUiSmoke -join '|'))
+        }
+        Invoke-Script 'ui-smoke' 'tests/ui-smoke.ps1' $smokeOptions ($noCompiler ?? $noDesktop)
+    }
+    if ($selection.WindowsUiInteraction) {
+        Invoke-Script 'ui-interaction' 'tests/ui-interaction.ps1' @(
+            '-TemporaryDirectory', "$work/ui-interaction", '-OutputDirectory', "$report/ui-interaction"
+        ) ($noCompiler ?? $noDesktop)
+    }
+    if ($selection.WindowsSharingUi) {
+        Invoke-Script 'sharing-ui' 'tests/sharing-ui.ps1' @(
+            '-TemporaryDirectory', "$work/sharing-ui", '-OutputDirectory', "$report/sharing-ui"
+        ) ($noCompiler ?? $noDesktop)
+    }
+    if ($selection.WindowsGroupBUi) {
+        Invoke-Script 'group-b-ui' 'tests/group-b-ui.ps1' @(
+            '-TemporaryDirectory', "$work/group-b-ui"
+        ) ($noCompiler ?? $noDesktop)
+    }
     if ($selection.WindowsGuest) {
         Invoke-Script 'guest-lifetime' 'tests/protocol-guest.ps1' @(
             '-TemporaryDirectory', "$work/p", '-OutputDirectory', "$report/protocol"

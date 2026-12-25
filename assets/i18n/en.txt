@@ -1403,3 +1403,21 @@ Wi-Fi / 以太网	Wi-Fi / Ethernet
 来源不可用，请重新选择	Source unavailable. Select again.
 连接服务已变化，请重新清理	Service changed. Clear again.
 分享内容无效：{0}	Invalid shared content: {0}
+[草稿]	[Draft]
+打开位置	Show Folder
+待发送附件列表	Pending attachments
+当前分享权限	Current share permissions
+点击查看大图二维码	Click to view larger QR code
+复制远控连接码	Copy remote code
+临时传输二维码	Web Drop QR Code
+清除已配对设备 ({0})	Clear Paired ({0})
+清空待发送附件	Clear pending attachments
+全部继续	Resume All
+全部暂停	Pause All
+扫码访问二维码	Scan QR code to open
+手机扫码直接访问	Scan with phone to open
+移除此附件	Remove attachment
+重试失败	Retry Failed
+重试失败 ({0})	Retry Failed ({0})
+正在搜索…	Searching…
+仅下载	Download Only
