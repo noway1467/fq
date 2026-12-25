@@ -361,6 +361,35 @@ public final class TaskSelectionTest extends UiTestSupport {
         }
     }
 
+    @Test public void savedProgressSupersedesOldRowUntilNextStorageCheck() throws Exception {
+        try (Fixture f = new Fixture()) {
+            LanNode.Peer sender = peer("fresh-save", "接收设备");
+            f.contacts(sender);
+            ChatStore.FileTask item = file(sender.id(), 62, "新文件.txt", 200);
+            f.io.submit(() -> f.store.message(sender, item.message, false, false)).get(5, TimeUnit.SECONDS);
+            f.show();
+            TaskAdapter tasks = f.activity.taskAdapter;
+            ChatStore.FileTask before = tasks.items.get(0);
+            assertFalse(before.stored);
+            File local = f.service.receivedFile(sender, item.message.number, item.file);
+            Files.write(local.toPath(), new byte[]{42});
+            ChatService.FileProgress saved = f.service.transfers.receiveProgress(sender.id(), item.message.number,
+                    item.file.id, 100, "已保存", 0, null, org.feiqlight.android.core.ReceiveRetry.STOPPED);
+            saved.openUri = ReceivedFileProvider.uri(f.service, local, item.file.name);
+            settle(f.service);
+            assertEquals("已保存", f.activity.taskState(before));
+            assertEquals(saved.openUri, f.activity.taskUri(before));
+            assertTrue(descendants(f.taskRow(0)).stream().anyMatch(view -> view instanceof Button
+                    && "打开".contentEquals(((Button) view).getText()) && view.getVisibility() == View.VISIBLE));
+            Files.delete(local.toPath());
+            f.activity.transferTasksUi.taskActions(before);
+            UiTest.awaitFileQuery(f.activity);
+            assertEquals("本机文件已删除", f.activity.taskState(before));
+            assertNull(f.activity.taskUri(before));
+            assertNotNull(text(ShadowDialog.getLatestDialog(), "重新接收"));
+        }
+    }
+
     @Test public void recordMenuKeepsRedownloadAndProtectsRestoredFile() throws Exception {
         try (Fixture f = new Fixture()) {
             LanNode.Peer sender = peer("missing", "接收设备");

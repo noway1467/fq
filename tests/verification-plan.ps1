@@ -159,6 +159,16 @@ Case '剪贴板授权与存储清理映射覆盖已确认回归' {
     Check (!$android.Unmapped.Count -and $android.AndroidTests -contains $clipboardTest) 'Android 隐藏联系人授权回归漏选'
 }
 Case '新增附件条、配对存储与 Windows UI 脚本均登记真实回归入口' {
+    $wheel = Get-VerificationPlan @('src/MouseWheelHoverRouter.cs', 'src/SmoothScrollView.cs')
+    Check (!$wheel.Unmapped.Count -and $wheel.WindowsTransfer -contains 'scrollbar') '遗漏滚轮跨区路由回归'
+    $stages = Get-VerificationPlan @('android/app/src/main/java/org/feiqlight/android/core/TransferStage.java')
+    $active = 'org.feiqlight.android.TaskI18nTest.resumedVerificationStaysActiveUntilSave'
+    Check (!$stages.Unmapped.Count -and $stages.AndroidTests -contains $active) '遗漏续传校验筛选回归'
+    $page = Get-VerificationPlan @('android/app/src/main/java/org/feiqlight/android/TaskPageQuery.java')
+    $receive = 'org.feiqlight.android.TransferFeatureTest.taskButtonsReceivePauseCancelRejectOpenAndReReceive'
+    Check ($page.AndroidTests -contains $receive) '遗漏接收保存后立即打开文件的回归'
+    $language = Get-VerificationPlan @('assets/i18n/en.txt')
+    Check ($language.WindowsUiSmoke -contains '设置标签页：独立内容、跨页保留、错误定位及保存取消') '遗漏英文词表实际加载'
     $strip = Get-VerificationPlan @('src/AttachmentQueueStrip.cs', 'src/AttachmentQueueStrip.Thumbnails.cs', 'tests/ui-smoke.ps1')
     Check (!$strip.Unmapped.Count -and $strip.WindowsUiSmoke.Count -eq 1 -and
         $strip.WindowsSend -contains '草稿混合预览' -and $strip.PlanCheck) '附件条或 UI 烟测入口漏登记'

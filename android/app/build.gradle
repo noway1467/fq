@@ -8,8 +8,8 @@ android {
         applicationId 'org.feiqlight.android'
         minSdk 26
         targetSdk 36
-        versionCode 133
-        versionName '1.0.5'
+        versionCode 134
+        versionName '1.0.6'
         if (project.hasProperty('feiqOfflineChatTest')) {
             testInstrumentationRunner 'org.feiqlight.android.OfflineChatInstrumentation'
         }

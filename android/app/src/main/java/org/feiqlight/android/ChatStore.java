@@ -536,6 +536,11 @@ final class ChatStore extends SQLiteOpenHelper {
         java.io.File guestFile;
         android.net.Uri openUri;
         boolean stored,unavailable;
+        // 保存完成会发布新进度对象。后续实物复核仍可确认同一份文件已从系统中删除。
+        ChatService.FileProgress checkedSave;
+        boolean savedSinceCheck(ChatService.FileProgress progress) {
+            return progress != null && progress != checkedSave && progress.openUri != null && "已保存".equals(progress.state);
+        }
         ReceivedStorage.SourceState sourceState;
         TransferState savedProgress;
         long messageId = -1;

@@ -348,6 +348,7 @@ final class TransferTasksUi {
     }
 
     static String taskState(ChatStore.FileTask item, ChatService.FileProgress progress) {
+        if (item.savedSinceCheck(progress)) return "已保存";
         if (item.unavailable) return ReceivedStorage.UNAVAILABLE;
         if (item.guestFile != null) return item.stored ? "已保存" : "本机文件已删除";
         if (!item.message.outgoing) {
@@ -414,13 +415,10 @@ final class TransferTasksUi {
                     : source.receivedFile(item.peer, item.message.number, item.file);
             return a.receivedStorage.readableUri(local, item.file.name);
         }
-        if (item.unavailable) return null;
         ChatService.FileProgress live = source == null || item.guestFile != null ? null
                 : source.progress(item.peer, item.message.number, item.file.id, false);
-        if (live != null) {
-            if ("本机文件已删除".equals(live.state)) return null;
-            if ("已保存".equals(live.state) && live.openUri != null) return live.openUri;
-        }
+        if (item.savedSinceCheck(live)) return live.openUri;
+        if (item.unavailable || live != null && "本机文件已删除".equals(live.state)) return null;
         return item.stored ? item.openUri : null;
     }
 
@@ -529,9 +527,9 @@ final class TransferTasksUi {
     void requestRejectFile(LanNode.Peer peer, long packet, Protocol.Attachment file) {
         ChatService source = a.service;
         if (source == null) return;
-        a.fileActionsUi.confirm(
-                "拒绝此文件？",
-                file.name + "\n" + I18n.t("将拒绝此文件并清理它的接收断点，同批其他文件和聊天记录保留。"),
+        a.fileActionsUi.confirmFile(
+                "拒绝此文件？", file.name,
+                "将拒绝此文件并清理它的接收断点，同批其他文件和聊天记录保留。",
                 "拒绝此文件",
                 () -> {
                     if (a.service == source) source.reject(peer, packet, file.id);
@@ -649,13 +647,16 @@ final class TransferTasksUi {
         File local = item.guestFile != null
                 ? item.guestFile
                 : a.service.receivedFile(item.peer, item.message.number, item.file);
+        ChatService.FileProgress before = taskProgress(item);
         a.readFile(
                 () -> a.receivedStorage.readableUri(local, item.file.name),
                 () -> a.fileClick == click && owner == a.tasksDialog && (owner == null || owner.isShowing()),
                 uri -> {
-                    item.openUri = uri;
-                    item.stored = uri != null;
-                    item.unavailable = uri == null && a.receivedStorage.saved(local) != null;
+                    item.checkedSave = before != null && "已保存".equals(before.state) ? before : null;
+                    ChatService.FileProgress current = taskProgress(item);
+                    item.openUri = item.savedSinceCheck(current) ? current.openUri : uri;
+                    item.stored = item.openUri != null;
+                    item.unavailable = !item.stored && a.receivedStorage.saved(local) != null;
                     if (a.taskAdapter != null) a.taskAdapter.refresh();
                     showTaskActions(item);
                 });
@@ -678,7 +679,7 @@ final class TransferTasksUi {
         LinearLayout content = a.column();
         String status = taskLabel(item, state, taskProgress(item));
         content.addView(a.text(status + " · " + MainActivity.size(item.file.size), 13, a.MUTED));
-        Dialog actions = a.sheet(item.file.name, content, null, null);
+        Dialog actions = a.fileActionsUi.itemSheet(item.file.name, content);
         if (!item.message.outgoing && uri != null) {
             File local = source.receivedFile(item.peer, item.message.number, item.file);
             a.fileActionsUi.fileAction(content, actions, "打开文件", () -> a.openFile(uri, item.file.name, false));
@@ -687,9 +688,9 @@ final class TransferTasksUi {
             a.fileActionsUi.fileAction(content, actions, "分享文件", () -> a.openFile(uri, item.file.name, true));
             a.fileActionsUi.fileAction(content, actions, "查看保存位置",
                     () -> a.fileActionsUi.showFileLocation(local, item.file));
-            a.fileActionsUi.fileAction(content, actions, "删除文件", () -> a.fileActionsUi.confirm(
-                    "删除这个文件？",
-                    item.file.name + "\n" + I18n.t("将删除已保存的文件，聊天记录与对方文件保留。此操作无法撤销。"),
+            a.fileActionsUi.fileAction(content, actions, "删除文件", () -> a.fileActionsUi.confirmFile(
+                    "删除这个文件？", item.file.name,
+                    "将删除已保存的文件，聊天记录与对方文件保留。此操作无法撤销。",
                     "删除文件",
                     () -> {
                         if (a.service == source) {
@@ -741,7 +742,7 @@ final class TransferTasksUi {
     private void showGuestTaskActions(ChatStore.FileTask item) {
         LinearLayout box = a.column();
         box.addView(a.text(I18n.t("浏览器访客") + " · " + taskLabel(item, taskState(item), null), 13, a.MUTED));
-        Dialog dialog = a.sheet(item.file.name, box, null, null);
+        Dialog dialog = a.fileActionsUi.itemSheet(item.file.name, box);
         Uri uri = item.openUri;
         if (uri != null) {
             a.fileActionsUi.fileAction(box, dialog, "打开文件", () -> a.openFile(uri, item.file.name, false));
@@ -749,9 +750,9 @@ final class TransferTasksUi {
                     () -> a.fileActionsUi.openFileWith(uri, item.file.name, false, true));
             a.fileActionsUi.fileAction(box, dialog, "分享文件", () -> a.openFile(uri, item.file.name, true));
             ChatService source = a.service;
-            a.fileActionsUi.fileAction(box, dialog, "删除文件", () -> a.fileActionsUi.confirm(
-                    "删除这个文件？",
-                    item.file.name + "\n" + I18n.t("将删除已保存的文件，接收记录保留，无法重新接收。此操作无法撤销。"),
+            a.fileActionsUi.fileAction(box, dialog, "删除文件", () -> a.fileActionsUi.confirmFile(
+                    "删除这个文件？", item.file.name,
+                    "将删除已保存的文件，接收记录保留，无法重新接收。此操作无法撤销。",
                     "删除文件",
                     () -> {
                         if (source != null && a.service == source) source.deleteGuestFile(item.guestFile);

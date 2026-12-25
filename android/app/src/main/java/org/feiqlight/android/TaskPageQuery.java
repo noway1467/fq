@@ -172,8 +172,11 @@ final class TaskPageQuery {
         task.openUri = service.storage.readableUri(local, task.file.name);
         task.stored = task.openUri != null;
         task.unavailable = !task.stored && service.storage.saved(local) != null;
-        if (task.guestFile != null || task.unavailable) return;
-        ChatService.FileProgress previous = TransferTasksUi.taskProgress(task, progress.get(taskKey(task)));
+        if (task.guestFile != null) return;
+        ChatService.FileProgress live = progress.get(taskKey(task));
+        if (live != null && "已保存".equals(live.state)) task.checkedSave = live;
+        if (task.unavailable) return;
+        ChatService.FileProgress previous = TransferTasksUi.taskProgress(task, live);
         String state = previous != null ? previous.state : task.message.state;
         // 即使这一项因磁盘变化离开筛选，也须把订正带回主线程；普通未变项不额外保留。
         if (ChatService.wasStored(state) && task.stored == "本机文件已删除".equals(state))

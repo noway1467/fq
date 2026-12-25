@@ -70,7 +70,8 @@ function Get-VerificationPlan([string[]]$Files) {
             WindowsMedia = $true; WindowsTransfer = @('selection') },
         @{ Pattern = '^src/Dialogs[.]cs$'; WindowsTransfer = @('local-files', 'selection') },
         @{ Pattern = '^src/Theme[.]cs$'; WindowsTransfer = @('selection', 'source-layout') },
-        @{ Pattern = '^tests/ScrollbarTests[.]cs$'; WindowsTransfer = @('scrollbar') },
+        @{ Pattern = '^(tests/ScrollbarTests|src/(MouseWheelHoverRouter|SmoothScrollView))[.]cs$'
+            WindowsTransfer = @('scrollbar') },
         @{ Pattern = '^src/TransferWindow([.](Selection|Thumbnails|Batch))?[.]cs$'
             WindowsTransfer = @('selection', 'scrollbar') },
         @{ Pattern = '^(src/MainForm[.]TransferActions|src/LocalStore[.]ReceivedRecovery|tests/TransferFeatureTests[.]Selection)[.]cs$'
@@ -79,6 +80,15 @@ function Get-VerificationPlan([string[]]$Files) {
                 '(TaskSelection|TaskThumbnails|TaskFileDeletion|TaskRecordDeletion|' +
                 'TaskAdapter|TransferTasksUi|TransferBatchActions|ReceivedFilesManager|TaskPageQuery|FileTaskIndex)[.]java$')
             AndroidTests = @("${android}TaskSelectionTest", "${android}TaskSourceTest") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/core/TransferStage[.]java$'
+            AndroidTests = @("${android}TaskI18nTest.resumedVerificationStaysActiveUntilSave",
+                "${android}TransferFeatureTest.finishingAtHundredPercentBlocksDeletionAndDisconnectEndsAllActiveStages",
+                "${android}core.IncomingBatchVectorTest") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(FileActionsUi|TaskAdapter|I18n)[.]java$'
+            AndroidTests = @("${android}TaskI18nTest") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(ChatStore|TaskPageQuery|TransferTasksUi)[.]java$'
+            AndroidTests = @("${android}TransferFeatureTest.taskButtonsReceivePauseCancelRejectOpenAndReReceive",
+                "${android}TaskSelectionTest.savedProgressSupersedesOldRowUntilNextStorageCheck") },
         @{ Pattern = '^src/(ChatForm(\.(Send|SendRecovery))?|MainForm\.AutoRetry|ChatRecord)\.cs$'
             WindowsSend = @('*'); WindowsRecheck = @('草稿') },
         @{ Pattern = '^src/(MainForm\.TransferActions|CommitPublish)\.cs$'
@@ -257,7 +267,7 @@ function Get-VerificationPlan([string[]]$Files) {
             WindowsPerformance = @('P2'); WindowsTransfer = @('active-actions') },
         @{ Pattern = '^src/TransferFailureFeedback\.cs$'; WindowsPerformance = @('U1', 'UI') },
         @{ Pattern = '^src/TransferWindow\.Batch\.cs$'
-            WindowsPerformance = @('U2'); WindowsTransfer = @('sources') },
+            WindowsPerformance = @('U2'); WindowsTransfer = @('sources', 'active-actions') },
         @{ Pattern = '^src/HistoryCleanup\.cs$'
             WindowsPerformance = @('U3'); WindowsTransfer = @('local-files') },
         @{ Pattern = '^src/HistoryCleanupDialog\.cs$'; WindowsPerformance = @('U3', 'UI') },
@@ -300,14 +310,16 @@ function Get-VerificationPlan([string[]]$Files) {
             AndroidTests = @("${android}UiSettingsFlowTest.languageSettingPersistsRerendersEnglishWithoutOverflowAndRestoresChinese") },
         @{ Pattern = '^src/(I18n|Program|ConfirmDialog\.Connection|ConnectionCodeDialog|ConversationList|ChatForm\.ClipboardSync|EmojiPicker|GuestTextWindow|HistoryCleanupDialog|HistoryDialog|MessageActionPopup|Motion|SettingsDialog\.(Navigation|Appearance)|ThemedControls|ToolsWindow(\.Layout)?|TransferSourceStrip)\.cs$'
             WindowsPerformance = @('UI') },
-        @{ Pattern = '^tests/UiSmokeTests\.SettingsTabs\.cs$'
-            WindowsPerformance = @('UI') },
+        @{ Pattern = '^(tests/UiSmokeTests[.]SettingsTabs[.]cs|src/I18n[.]cs|assets/i18n/en[.]txt)$'
+            WindowsPerformance = @('UI')
+            WindowsUiSmoke = @('设置标签页：独立内容、跨页保留、错误定位及保存取消') },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(I18n|MainActivityViews|ClipboardSettingsUi|ConversationAdapter|ConversationBrowser|ConnectionPrompt|FeiQTileService|GlobalSearchPanel|HistorySearchUi|MessageActionPopup|PhoneRemoteActivity|RemoteActivity|ScrollBottomButton)\.java$'
             AndroidTests = @("${android}UiSettingsFlowTest.languageSettingPersistsRerendersEnglishWithoutOverflowAndRestoresChinese") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/FastScrollRail\.java$'
             AndroidTests = @("${android}FastScrollRailTest") },
         @{ Pattern = '^src/AttachmentQueueStrip(\..+)?\.cs$'
             WindowsUiSmoke = @('图片粘贴：快捷键与右键、真实 PNG 传输、移除清理及已发保留')
+            WindowsUiInteraction = $true
             WindowsSend = @('草稿混合预览') },
         @{ Pattern = '^tests/UiSmokeTests\.cs$'; WindowsUiSmoke = @('*') },
         @{ Pattern = '^tests/ui-smoke\.ps1$'
