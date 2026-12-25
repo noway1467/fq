@@ -24,39 +24,27 @@
 
 ## Features
 
-- **Chat and history** — Send text, pictures and emoji, quote or forward messages, and remove individual attachments. Search chats by keyword or category, back up conversations, and reconnect old chats after pairing again.
-- **File transfers** — Send folders, receive multiple files at once, and resume interrupted downloads. FeiQ verifies file hashes and avoids overwriting existing files. You can pause, cancel or decline a transfer and enable automatic retries.
-- **Clipboard sync** — Share text and images with selected contacts. Android can also sync new screenshots and use Shizuku for background clipboard access.
-- **Temporary browser transfers** — Scan a QR code to exchange files, folders and text or download a ZIP. Sessions expire after one hour by default. Use this plain HTTP feature only on a trusted network.
-- **Sharing and remote control** — Share read-only folders with a six-digit code and browse photo and video thumbnails. Remote control requires approval on the target device. Windows supports multiple displays, zoom, shortcuts and an interactive terminal.
-- **Pairing and connectivity** — Scan a QR code or compare pairing codes. Chat and file transfers use TLS 1.2. FeiQ supports Wi-Fi, Ethernet, hotspots and USB tethering.
-- **Desktop and mobile integration** — Drag and drop files, use the Windows Send to menu and keyboard shortcuts, or share from Android apps. Customize the theme, background, font size and avatar.
+- **Chat and history** — Text, images, emoji, replies, forwarding and per-attachment deletion; keyword/category search, standard or passphrase-encrypted `.fqh` backups, and linking old chats after re-pairing.
+- **File transfers** — Folders, concurrent downloads, resume, SHA-256 verification and safe naming; batch selection, pause, cancel, decline and optional auto-retry.
+- **Clipboard sync** — Two-way text and image sync per contact; Android also supports new screenshot sync and Shizuku background clipboard reading.
+- **Web Drop** — Exchange folders, text and streamed ZIPs in a browser via QR code, with multiple active shares and reconnect recovery (plain HTTP, trusted LAN only).
+- **Sharing and remote control** — Read-only folder sharing with a 6-digit code (paging, previews and directory ZIP); approved remote control for desktop or phone, with multi-display, zoom, shortcuts and an interactive terminal on Windows.
+- **Security and appearance** — TLS 1.2 device pairing via QR or pairing code over Wi-Fi, Ethernet, hotspot or USB tethering; Chinese/English UI, light/dark/system themes, backgrounds, font sizes and avatars.
 
 ## Getting started
 
-1. Download [FeiQ for Windows or Android](https://github.com/noway1467/fq/releases). Windows requires .NET Framework 4.8. Android requires version 8.0 or later.
-2. Connect both devices to the same local network. Run `FeiQ.exe` on Windows and tap **连接** (Connect) on Android. Scan a QR code and confirm pairing, or compare the codes on both devices. If discovery fails, add the other device by IPv4 address. The default port is `2425`.
-3. Open a contact to chat. On Windows, press `Enter` to send or `Shift+Enter` for a new line. Files dropped into a chat wait for you to send them by default.
+1. Download `FeiQ.exe` (Windows, .NET Framework 4.8) and `FeiQ-android.apk` (Android 8.0+) from [Releases](https://github.com/noway1467/fq/releases).
+2. Connect to the same LAN, run FeiQ on Windows and tap **Connect** on Android. Scan the QR code or compare pairing codes (add by IPv4 if discovery fails; default port `2425`).
+3. Open a contact to chat or transfer files. On Windows, press `Enter` to send, `Shift+Enter` for a new line, or drag/paste files and images; use **Web Drop** in the top bar for browser transfers to other devices.
 
-**Chat history** — Open the history icon next to Transfers. Use **末页** (Last page) to find the oldest results for your current search or category. On Windows, restore the independent history window from the taskbar. Select a message to jump to it in the original conversation.
-
-**Themes** — Open the Windows main menu or tap your avatar in the top left on Android. The half-shaded circle follows the system theme, the sun selects light mode and the moon selects dark mode. Changes take effect immediately and are saved. On Android, the large avatar and **设置** (Settings) both open settings.
-
-**Clipboard** — Enable **剪贴板同步** (Clipboard sync) for the contact on both devices. On Android, grant full photo access to sync new screenshots. To send clipboard content copied in another app, return to FeiQ or enable Shizuku 13+ under **后台剪贴板与截图**. Android may display a clipboard notification.
-
-**Background operation** — Android's **后台常驻** settings include a background helper. When enabled, FeiQ hides its card from Recents by default. Return through the notification or app icon. Shizuku can restore the helper with permission. You can also add the FeiQ Quick Settings tile to start or stop the connection. Force stops and manufacturer power controls can interrupt it.
-
-**Updates** — Check the version or look for updates under **关于** (About). On Windows, exit FeiQ and replace `FeiQ.exe` in its current folder to retain the notification area icon preference. On Android, install `FeiQ-android.apk` over the existing app to keep settings and history.
-
-**File storage** — Android saves incoming files to `Download/FeiQ` unless you chose a different folder. Under **设置 → 文件** (Settings → Files), choose a folder, move files from older internal storage or clean up received files. Android 8 and 9 require storage permission.
-
-**Backups** — Under **设置 → 文件 → 聊天记录保存、导入与导出**, select contacts and export a standard or passphrase-protected `.fqh` backup. Anyone with a standard backup can import it using FeiQ. Protected backups require the original passphrase. Save attachment files separately. Windows can move the history folder. Android can save encrypted copies in a folder you choose.
-
-**Reconnecting an old chat** — Clearing app data generates a new device identity. Pair again, then select **关联旧会话** (Link old conversation) in the new contact's menu. The old chat and files remain available. Trust and transfer permissions require fresh approval.
+- **Updating** — Exit FeiQ and replace `FeiQ.exe` in the same folder on Windows (preserves tray icon preferences), or install `FeiQ-android.apk` over the existing app on Android. Settings and history are kept.
+- **Clipboard & background (Android)** — Enable **Clipboard Sync** in a contact's menu; background clipboard reading or auto-restoring the background helper requires Shizuku 13+. You can also add the FeiQ Quick Settings tile.
+- **Storage & backups** — Android saves to `Download/FeiQ` by default; change the folder, clean received files or import/export `.fqh` backups under **Settings → Files**.
+- **Reconnecting after clearing data** — Pair again, then choose **Link Old Chat** in the new contact's menu to merge previous history.
 
 ## Development
 
-Use PowerShell 7. Windows builds require .NET Framework 4.8. Android builds require JDK 17 and Android SDK 36.
+Use PowerShell 7. Windows builds require .NET Framework 4.8; Android builds require JDK 17 and Android SDK 36.
 
 ```powershell
 pwsh -NoProfile -File build.ps1
@@ -65,4 +53,4 @@ pwsh -NoProfile -File build-android.ps1
 
 Builds go to `build/out` by default. Add `-Test` to run regression tests or `-Publish` to update `dist`. See the [project documentation in Chinese](docs/README.md).
 
-Source code is licensed under [MIT](LICENSE). [Twemoji](https://github.com/jdecked/twemoji) artwork uses [CC BY 4.0](docs/Twemoji-LICENSE-GRAPHICS.txt). [Nayuki QR](https://www.nayuki.io/page/qr-code-generator-library) and the [Shizuku API](android/app/src/main/assets/licenses/Shizuku-MIT.txt) use MIT. [ZXing and ZXing.Net](src/third_party/qr/README.md) use Apache-2.0.
+Source code is licensed under [MIT](LICENSE). [Twemoji](https://github.com/jdecked/twemoji) artwork uses [CC BY 4.0](docs/Twemoji-LICENSE-GRAPHICS.txt). [Nayuki QR](https://www.nayuki.io/page/qr-code-generator-library) and the [Shizuku API](android/app/src/main/assets/licenses/Shizuku-MIT.txt) use MIT. [ZXing and ZXing.Net](src/third_party/qr/README.md) use Apache-2.0. [libwebp](src/third_party/webp/COPYING) uses BSD-3-Clause.
