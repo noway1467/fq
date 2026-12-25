@@ -258,6 +258,35 @@ const server = http.createServer(async (req, res) => {
       assert.equal(await page.locator('#keyboard').getAttribute('aria-pressed'), 'true');
       pass('空剪贴板保草稿及收起状态，非空仍能读取：' + (dark ? '暗' : '亮'));
     }
+    const field = page.locator('#remote-text');
+    const submitted = await field.inputValue();
+    let finishInput;
+    const heldInput = new Promise(resolve => { finishInput = resolve; });
+    let textPosts = 0;
+    await page.route('**/api/input', async route => {
+      textPosts++;
+      await heldInput;
+      await route.fulfill({json:{ok:true}});
+    });
+    const sent = page.waitForRequest('**/api/input');
+    await field.press('Control+Enter');
+    assert.equal((await sent).postDataJSON().text, submitted);
+    await field.fill('');
+    await field.fill(submitted);
+    finishInput();
+    await page.waitForFunction(() => !document.querySelector('#type-text').disabled);
+    assert.equal(await field.inputValue(), submitted);
+    const prevented = await field.evaluate(node => ['repeat','ime'].map(kind => {
+      const event = new KeyboardEvent('keydown', {
+        key:'Enter', ctrlKey:true, bubbles:true, cancelable:true, repeat:kind === 'repeat', keyCode:kind === 'ime' ? 229 : 13
+      });
+      return !node.dispatchEvent(event);
+    }));
+    assert.deepEqual(prevented, [true, false]);
+    assert.equal(await page.locator('#type-text').isEnabled(), true);
+    assert.equal(textPosts, 1);
+    await page.unroute('**/api/input');
+    pass('快捷发送保留重新编辑的同文草稿，长按及输入法选词不重复提交');
     const sentTypes = [];
     await page.route('**/api/input', async route => {
       sentTypes.push(route.request().postDataJSON().type);
@@ -306,11 +335,31 @@ const server = http.createServer(async (req, res) => {
       await page.evaluate(value => {
         document.documentElement.dataset.theme = value ? 'dark' : 'light';
       }, dark);
-      await page.screenshot({path:path.join(output, 'phone-restricted-' + (dark ? 'dark' : 'light') + '.png')});
+      await page.screenshot({
+        animations: 'disabled',
+        path: path.join(output, 'phone-restricted-' + (dark ? 'dark' : 'light') + '.png')
+      });
     }
     await page.waitForTimeout(5000);
     assert.equal(await page.locator('#remote-error').isVisible(), false);
     pass('提示展示期结束后恢复普通画面状态');
+    for (const width of [960, 768, 640]) {
+      await page.setViewportSize({width, height:540});
+      for (const label of ['上下布局', '左右布局']) {
+        assert.equal(await page.locator('#layout').textContent(), label);
+        const clipped = await page.locator('.remote-toolbar > button:visible').evaluateAll(buttons =>
+          buttons.filter(button => {
+            const box = button.getBoundingClientRect();
+            const range = document.createRange();
+            range.selectNodeContents(button);
+            const text = range.getBoundingClientRect();
+            return text.left < box.left || text.right > box.right || button.scrollWidth > button.clientWidth;
+          }).map(button => button.textContent));
+        assert.deepEqual(clipped, [], width + 'px 下工具栏文字超出按钮');
+        await page.locator('#layout').click();
+      }
+    }
+    pass('控手机横屏面板在宽窄窗口与两种布局下完整显示按钮文字');
     }
     await page.close();
     }

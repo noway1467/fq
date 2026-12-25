@@ -637,7 +637,16 @@ button.file-open{display:block;max-width:100%;min-height:0;padding:0;border:0;bo
 .phone-target .pointer-controls,.phone-target .shortcuts,.phone-target .type-buttons [data-key],.phone-target #keyboard,.phone-target .desktop-keys{display:none}
 .phone-target #control-panel{display:flex;padding:10px;gap:8px;background:var(--container)}
 .phone-target .remote-toolbar{display:flex;flex-wrap:wrap;gap:6px;flex-shrink:0}
-.phone-target .remote-toolbar>button{flex:1 1 0;min-width:0;min-height:36px;padding:6px 8px;border-radius:10px;font-size:13px;background:var(--surface);border-color:var(--line)}
+.phone-target .remote-toolbar>button {
+  flex:1 0 auto;
+  min-width:max-content;
+  min-height:36px;
+  padding:6px;
+  border-radius:10px;
+  font-size:13px;
+  background:var(--surface);
+  border-color:var(--line)
+}
 .phone-target .remote-toolbar>#remote-disconnect{color:var(--error);background:color-mix(in srgb,var(--error) 10%,var(--surface));border-color:color-mix(in srgb,var(--error) 28%,var(--line));font-weight:600}
 .phone-target .remote-toolbar>#remote-disconnect:hover{background:color-mix(in srgb,var(--error) 16%,var(--surface))}
 .phone-target .remote-controls{flex-direction:column;gap:8px;min-height:0;flex:1}

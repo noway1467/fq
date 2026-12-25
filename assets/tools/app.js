@@ -598,6 +598,8 @@
       const keys=fixed[button.dataset.key]||[button.dataset.key];sendChord(keys[keys.length-1],[...modifiers,...keys.slice(0,-1)]);
     } else input({type: 'key', key: button.dataset.key});
   }; });
+  let remoteDraftRevision = 0;
+  $('remote-text').addEventListener('input', () => { remoteDraftRevision++; });
   async function clipboard(read) {
     if(!token)return;
     const version=generation; $('clipboard-send').disabled=$('clipboard-read').disabled=true;
@@ -609,6 +611,7 @@
           status('对方剪贴板没有文本');
           return;
         }
+        remoteDraftRevision++;
         $('remote-text').value = data.text;
         document.body.classList.add('typing-mode', 'rail-drawer-open');
         $('keyboard').textContent = '鼠标';
@@ -638,14 +641,17 @@
   $('type-text').onclick = () => {
     const text = $('remote-text').value;
     if (!text || !token || pagePaused || !$('screen').width) return;
+    const submittedRevision = remoteDraftRevision;
     $('type-text').disabled = true;
-    input({type: 'text', text}, () => { if ($('remote-text').value === text) $('remote-text').value = ''; });
+    input({type: 'text', text}, () => {
+      if (remoteDraftRevision === submittedRevision && $('remote-text').value === text) $('remote-text').value = '';
+    });
   };
   $('remote-text').addEventListener('keydown', event => {
     if (event.isComposing || event.keyCode === 229) return;
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
       event.preventDefault();
-      $('type-text').click();
+      if (!event.repeat) $('type-text').click();
     }
   });
   document.querySelectorAll('[data-phone-key]').forEach(button=>button.onclick=()=>input({type:'phone-key',key:button.dataset.phoneKey}));
@@ -780,7 +786,7 @@
     else if (!pagePaused) window.feiqCheck();
   });
   document.addEventListener('keydown', event => {
-    if (!token || phone || terminal.isOpen() || mode !== 'remote' || event.isComposing ||
+    if (!token || phone || terminal.isOpen() || mode !== 'remote' || event.isComposing || event.keyCode === 229 ||
         !['screen-wrap','touchpad'].includes(document.activeElement.id)) return;
     const keys = {Escape:'escape',Tab:'tab',Backspace:'backspace',ArrowLeft:'left',ArrowRight:'right',ArrowUp:'up',ArrowDown:'down',PageUp:'pageup',PageDown:'pagedown',Home:'home',End:'end'};
     const chords = {a:'selectall',c:'copy',v:'paste',z:'undo',f:'find'};

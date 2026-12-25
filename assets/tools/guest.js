@@ -265,7 +265,7 @@
     if (event.isComposing || event.keyCode === 229) return;
     if (event.key === 'Enter' && (!event.shiftKey || event.ctrlKey || event.metaKey)) {
       event.preventDefault();
-      $('text-send').click();
+      if (!event.repeat) $('text-send').click();
     }
   });
   $('text-send').onclick = async () => {

@@ -19,7 +19,8 @@ class Element {
   replaceChildren(...children) { this.children = children; }
   remove() { if (this.parentNode) this.parentNode.children = this.parentNode.children.filter(child => child !== this); }
   select() {}
-  addEventListener() {}
+  addEventListener(type, handler) { this['on' + type] = handler; }
+  click() { if (!this.disabled) return this.onclick(); }
   setAttribute(name, value) { this.attributes[name] = value; }
   removeAttribute(name) { delete this.attributes[name]; }
 }
@@ -370,7 +371,15 @@ async function run(name, test) {
   } finally {await retryPoll.dispose();}
   const ambiguousPost=browser(60,false,{text:true,failTextPost:true});
   try {
-    await tick();ambiguousPost.element('text-draft').value='结果未知';await ambiguousPost.element('text-send').onclick();
+    await tick();
+    const draft = ambiguousPost.element('text-draft');
+    draft.value = '结果未知';
+    const enter = {key:'Enter', preventDefault() { this.prevented = true; }};
+    draft.onkeydown(enter);
+    await tick();
+    assert.equal(enter.prevented, true);
+    assert.equal(ambiguousPost.textPosts.length, 1);
+    draft.onkeydown({...enter, repeat:true});
     ambiguousPost.advance(10000);await tick();
     assert.equal(ambiguousPost.textPosts.length,1);assert.equal(ambiguousPost.element('text-draft').value,'结果未知');
     assert.ok(ambiguousPost.element('text-status').textContent.includes('确认'));pass('文本POST结果不明保留草稿且绝不自动重发');
