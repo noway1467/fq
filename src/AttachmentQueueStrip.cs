@@ -135,6 +135,7 @@ namespace FeiqLight
                 if (items[i].IsLongText) items[i].Name = I18n.T("长文本.txt");
             }
             RebuildLayout();
+            ScheduleThumbnails();
             Invalidate();
         }
 

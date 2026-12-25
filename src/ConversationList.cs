@@ -61,6 +61,14 @@ namespace FeiqLight
             foreach (string id in rowMotion.Keys.Where(id => !ids.Contains(id)).ToArray()) rowMotion.Remove(id);
             AutoScrollMinSize = new Size(0, items.Count * RowHeight + ListTop * 2); Invalidate();
         }
+        internal void UpdateDraft(string peerId, string preview)
+        {
+            int index = items.FindIndex(item => item.Peer.Id == peerId);
+            if (index < 0 || items[index].Draft == preview) return;
+            items[index].Draft = preview;
+            Invalidate(new Rectangle(0, ListTop + index * RowHeight - ScrollOffset, ClientSize.Width, RowHeight));
+        }
+
         private void SetHovered(int index)
         {
             if (hover == index) return;
@@ -190,9 +198,7 @@ namespace FeiqLight
                 }
                 else if (item.Peer.Pinned) { int size = Dp(17); badgeWidth = size + Dp(8); Theme.Glyph(g, "pin", new Rectangle(right - size, row.Top + Dp(39), size, size), muted); }
                 Rectangle preview = new Rectangle(left, row.Top + Dp(37), Math.Max(Dp(20), right - left - badgeWidth), Dp(22));
-                string draftText = String.IsNullOrWhiteSpace(item.Draft)
-                    ? null
-                    : MessageText.NormalizeLineBreaks(item.Draft).Replace('\n', ' ').Trim();
+                string draftText = item.Draft;
                 string text = MessageText.NormalizeLineBreaks(item.Preview).Replace('\n', ' ');
                 if (!String.IsNullOrEmpty(draftText))
                 {

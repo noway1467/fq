@@ -78,40 +78,29 @@ namespace FeiqLight
             }
         }
 
-        private bool IsPathVisible(string path)
+        private void TrimThumbnails()
         {
-            if (ClientSize.Width <= 0 || chipBounds.Length != items.Count) return false;
+            if (thumbnails.Count <= MaxCachedThumbnails) return;
+            // 超宽视口可能同时显示超过缓存目标的图片。只淘汰离屏项，避免同屏互相挤出后反复解码。
+            var visible = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             for (int i = 0; i < items.Count; i++)
             {
                 Rectangle card = GetChipBounds(i);
-                if (card.Right < 0) continue;
+                if (card.Right <= 0) continue;
                 if (card.Left >= ClientSize.Width) break;
-                Chip chip = items[i];
-                if (!chip.IsLongText && String.Equals(chip.Path, path, StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
+                visible.Add(items[i].Path);
             }
-            return false;
+            var node = thumbnailOrder.First;
+            while (node != null && thumbnails.Count > MaxCachedThumbnails)
+            {
+                var next = node.Next;
+                if (!visible.Contains(node.Value)) RemoveCachedThumbnail(node.Value);
+                node = next;
+            }
         }
 
         private void StoreThumbnail(string path, Bitmap bitmap)
         {
-            if (thumbnails.ContainsKey(path)) RemoveCachedThumbnail(path);
-            while (thumbnails.Count >= MaxCachedThumbnails && thumbnailOrder.First != null)
-            {
-                string evict = null;
-                for (LinkedListNode<string> node = thumbnailOrder.First; node != null; node = node.Next)
-                {
-                    if (!IsPathVisible(node.Value))
-                    {
-                        evict = node.Value;
-                        break;
-                    }
-                }
-                if (evict == null) evict = thumbnailOrder.First.Value;
-                RemoveCachedThumbnail(evict);
-            }
             thumbnails[path] = bitmap;
             thumbnailNodes[path] = thumbnailOrder.AddLast(path);
         }
@@ -132,7 +121,7 @@ namespace FeiqLight
                 for (int i = 0; i < items.Count; i++)
                 {
                     Rectangle card = GetChipBounds(i);
-                    if (card.Right < 0) continue;
+                    if (card.Right <= 0) continue;
                     if (card.Left >= ClientSize.Width) break;
                     if (NeedsThumbnail(items[i])) return items[i].Path;
                 }
@@ -148,6 +137,7 @@ namespace FeiqLight
         private void ScheduleThumbnails()
         {
             if (IsDisposed || Disposing || activeImagePaths.Count == 0) return;
+            TrimThumbnails();
             int targetSize = thumbnailPixelSize > 0 ? thumbnailPixelSize : ThumbnailPixelSize();
             thumbnailPixelSize = targetSize;
             while (inFlightDecodes < MaxConcurrentDecodes)

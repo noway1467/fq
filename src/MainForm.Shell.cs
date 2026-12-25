@@ -401,17 +401,27 @@ namespace FeiqLight
             catch (Exception e) { status.Text = I18n.Dynamic("记录保存失败：" + e.Message); }
         }
 
-        private void EnsureDraftLoaded(string peerId)
+        private static string DraftPreview(string text)
         {
-            if (String.IsNullOrEmpty(peerId) || !draftLoaded.Add(peerId)) return;
+            if (String.IsNullOrWhiteSpace(text)) return null;
+            // 与会话预览使用同一长度，完整草稿仍由编辑器和本地存储持有。
+            string prefix = Protocol.Prefix(text.TrimStart(), 160);
+            return MessageText.NormalizeLineBreaks(prefix).Replace('\n', ' ').TrimEnd();
+        }
+
+        private string LoadDraftPreview(string peerId)
+        {
+            string preview;
+            if (draftPreviews.TryGetValue(peerId, out preview)) return preview;
             try
             {
-                string loaded = store.LoadDraft(peerId);
-                if (!String.IsNullOrWhiteSpace(loaded)) drafts[peerId] = loaded;
-                else drafts.Remove(peerId);
+                preview = DraftPreview(store.LoadDraft(peerId));
+                draftPreviews[peerId] = preview;
+                return preview;
             }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
+            // 预览读取失败不缓存空值；打开会话时由编辑器报告原始读取错误。
+            catch (IOException) { return null; }
+            catch (UnauthorizedAccessException) { return null; }
         }
 
         internal void SaveDraft(string peerId, string text)
@@ -419,18 +429,16 @@ namespace FeiqLight
             try
             {
                 store.SaveDraft(peerId, text);
-                draftLoaded.Add(peerId);
-                string normalized = String.IsNullOrWhiteSpace(text) ? null : text;
-                string previous;
-                drafts.TryGetValue(peerId, out previous);
-                if (!String.Equals(previous, normalized, StringComparison.Ordinal))
-                {
-                    if (normalized == null) drafts.Remove(peerId);
-                    else drafts[peerId] = normalized;
-                    if (!exiting && !IsDisposed && !Disposing && IsHandleCreated) RefreshPeers();
-                }
             }
-            catch (Exception e) { status.Text = I18n.Dynamic("草稿保存失败：" + e.Message); }
+            catch (Exception e)
+            {
+                status.Text = I18n.Dynamic("草稿保存失败：" + e.Message);
+                return;
+            }
+            // 文本提交期间发送线程持有网络锁，草稿保存无需重新取联系人和传输快照。
+            string preview = DraftPreview(text);
+            draftPreviews[peerId] = preview;
+            if (!exiting && !IsDisposed && !Disposing) contacts.UpdateDraft(peerId, preview);
         }
 
         internal void Sent(Peer peer, ChatRecord record)
@@ -541,7 +549,6 @@ namespace FeiqLight
         {
             bool persisted = RememberPeerAddresses();
             List<Peer> all = network.Peers.Where(p => !p.Hidden).ToList();
-            foreach (Peer p in all) EnsureDraftLoaded(p.Id);
             int totalUnread = all.Sum(p => unread.ContainsKey(p.Id) ? unread[p.Id] : 0);
             if (filters.Count > 1 && filters[1].Badge != totalUnread)
             {
@@ -555,8 +562,7 @@ namespace FeiqLight
                     p => p.Id + p.DisplayName + p.Pinned + p.Online + p.Group + p.Endpoint + p.Host + p.Avatar)) +
                 "|" + String.Join("|", recent) +
                 "|" + String.Join("|", unread.Select(p => p.Key + p.Value)) +
-                "|" + String.Join("|", previews.Values) +
-                "|" + String.Join("|", all.Select(p => drafts.ContainsKey(p.Id) ? p.Id + "=" + drafts[p.Id] : ""));
+                "|" + String.Join("|", previews.Values);
             if (next == fingerprint) return;
             fingerprint = next;
             if (globalSearch != null) globalSearch.UpdateQuery(query, all);
@@ -575,7 +581,7 @@ namespace FeiqLight
                 {
                     Peer = p,
                     Preview = previews.ContainsKey(p.Id) ? previews[p.Id] : I18n.T(p.Online ? "在线" : "离线"),
-                    Draft = drafts.ContainsKey(p.Id) ? drafts[p.Id] : null,
+                    Draft = LoadDraftPreview(p.Id),
                     Unread = unread.ContainsKey(p.Id) ? unread[p.Id] : 0,
                     Time = times.ContainsKey(p.Id) ? times[p.Id] : default(DateTime)
                 });

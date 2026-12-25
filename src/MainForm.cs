@@ -19,8 +19,8 @@ namespace FeiqLight
         private readonly Dictionary<string, ChatForm> chats = new Dictionary<string, ChatForm>();
         private readonly Dictionary<string, int> unread = new Dictionary<string, int>();
         private readonly Dictionary<string, string> previews = new Dictionary<string, string>();
-        private readonly Dictionary<string, string> drafts = new Dictionary<string, string>(StringComparer.Ordinal);
-        private readonly HashSet<string> draftLoaded = new HashSet<string>(StringComparer.Ordinal);
+        private readonly Dictionary<string, string> draftPreviews =
+            new Dictionary<string, string>(StringComparer.Ordinal);
         private readonly Dictionary<string, DateTime> times = new Dictionary<string, DateTime>();
         private readonly List<string> recent = new List<string>();
         private readonly ConversationList contacts = new ConversationList();
@@ -421,6 +421,7 @@ namespace FeiqLight
             homeTips.SetToolTip(homeTransfersButton, homeTransfersButton.AccessibleName);
             homeTips.SetToolTip(homeGuestButton, homeGuestButton.AccessibleName);
             search.AccessibleName = I18n.T("查找联系人");
+            contacts.AccessibleName = I18n.T("会话列表");
             bool compact = searchBox.Parent != null && searchBox.Parent.Width < 280 * WindowScale;
             searchBox.Placeholder = I18n.T(compact ? "搜索" : "搜索联系人或消息");
             searchBox.Invalidate();
@@ -449,7 +450,11 @@ namespace FeiqLight
             fingerprint = null;
             RefreshPeers();
             foreach (ChatForm chat in chats.Values) if (!chat.IsDisposed) chat.ApplyLanguage();
-            if (transferWindow != null && !transferWindow.IsDisposed) transferWindow.ApplyLanguage();
+            if (transferWindow != null && !transferWindow.IsDisposed)
+            {
+                transferWindow.ApplyLanguage();
+                RefreshResumeSummary();
+            }
             if (guestWindow != null && !guestWindow.IsDisposed) guestWindow.ApplyLanguage();
         }
 
