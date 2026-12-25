@@ -426,7 +426,7 @@ namespace FeiqLight
                 if (status == "已保存") main.SetLocalFileMissing(path, false);
             }
             state.MarkCurrent();
-            if (status == "已保存" || status.StartsWith("连接中")) state.Error = null;
+            if (status == "已保存" || FileTransferState.Connecting(status)) state.Error = null;
             main.TrackTransfer(item.Record);
             main.WatchTransferRate(item.Record, state);
             history.Delivery(item.Record);

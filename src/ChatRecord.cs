@@ -25,7 +25,8 @@ namespace FeiqLight
             text = text ?? "";
             if (text.StartsWith("待接收", StringComparison.Ordinal) || text == "等待接收") return ReceiveRetry.Invitation;
             if (text.StartsWith("已恢复", StringComparison.Ordinal) || text.StartsWith("接收失败", StringComparison.Ordinal) ||
-                text == "连接已断开" || text == "上次退出，未完成" || text == "上次退出 · 点击续传") return ReceiveRetry.Interrupted;
+                text == "连接已断开" || text == "连接中断 · 点击重试" ||
+                text == "上次退出，未完成" || text == "上次退出 · 点击续传") return ReceiveRetry.Interrupted;
             return FileTransferState.ActiveStage(text) ? ReceiveRetry.Active : ReceiveRetry.Stopped;
         }
 
@@ -484,7 +485,7 @@ namespace FeiqLight
             {
                 return WasStored(next)
                     || next == "排队中"
-                    || (next != null && next.StartsWith("连接中", StringComparison.Ordinal));
+                    || FileTransferState.Connecting(next);
             }
             return true;
         }

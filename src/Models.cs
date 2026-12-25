@@ -716,19 +716,23 @@ namespace FeiqLight
 
         internal static bool Finishing(string state)
         {
+            if (state == null) return false;
             return state == AwaitingSave ||
                 state == ReplayAwaitingSave ||
-                state == "正在校验" ||
-                state == "正在核验" ||
-                (state ?? "").StartsWith("保存中", StringComparison.Ordinal);
+                state.StartsWith("正在校验", StringComparison.Ordinal) ||
+                state.StartsWith("正在核验", StringComparison.Ordinal) ||
+                state.StartsWith("保存中", StringComparison.Ordinal);
+        }
+
+        internal static bool Connecting(string state)
+        {
+            // “连接中断”也是合法的历史状态，不能按“连接中”前缀识别。
+            return state == "连接中" || (state != null && state.StartsWith("连接中 · ", StringComparison.Ordinal));
         }
 
         internal static bool ActiveStage(string state)
         {
-            return MovingBytes(state) ||
-                Finishing(state) ||
-                state == "排队中" ||
-                (state ?? "").StartsWith("连接中", StringComparison.Ordinal);
+            return MovingBytes(state) || Finishing(state) || state == "排队中" || Connecting(state);
         }
 
         internal static bool ShowsPercent(string state, int percent)

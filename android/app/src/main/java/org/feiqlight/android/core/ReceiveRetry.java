@@ -29,8 +29,9 @@ public enum ReceiveRetry {
         if (state == null) return STOPPED;
         if (state.startsWith("待接收") || state.equals("等待接收")) return INVITATION;
         if (state.startsWith("已恢复") || state.startsWith("接收失败") || state.equals("连接已断开")
-                || state.equals("上次退出，未完成") || state.equals("上次退出 · 点击续传")) return INTERRUPTED;
-        if (TransferStage.active(state) || state.startsWith("正在校验") || state.startsWith("正在核验")) return ACTIVE;
+                || state.equals("连接中断 · 点击重试") || state.equals("上次退出，未完成")
+                || state.equals("上次退出 · 点击续传")) return INTERRUPTED;
+        if (TransferStage.active(state)) return ACTIVE;
         return STOPPED;
     }
 }

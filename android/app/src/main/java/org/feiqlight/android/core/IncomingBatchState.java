@@ -132,7 +132,7 @@ public final class IncomingBatchState {
         if (wasStored(prior)) {
             return wasStored(next)
                     || "排队中".equals(next)
-                    || (next != null && next.startsWith("连接中"));
+                    || TransferStage.connecting(next);
         }
         return true;
     }

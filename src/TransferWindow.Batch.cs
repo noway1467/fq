@@ -176,6 +176,14 @@ namespace FeiqLight
             query.AccessibleName = I18n.T("搜索传输任务");
             more.AccessibleName = I18n.T("任务操作");
             list.AccessibleName = I18n.T("传输任务列表");
+            pauseSelected.AccessibleName = I18n.T("暂停接收");
+            resumeSelected.AccessibleName = I18n.T("继续接收");
+            exitSelection.AccessibleName = I18n.T("退出多选");
+            foreach (Button button in new[] { pauseSelected, resumeSelected, exitSelection })
+            {
+                button.Text = button.AccessibleName;
+                tips.SetToolTip(button, button.AccessibleName);
+            }
             if (quickRetryFailed != null)
             {
                 quickRetryFailed.AccessibleName = I18n.T("重试失败");
@@ -241,29 +249,16 @@ namespace FeiqLight
         private bool IsFailedRetryableIncoming(Item item)
         {
             if (item == null || item.Record.Outgoing || item.Record.PeerId == "browser-guests") return false;
-            if (item.Ended || item.Complete || item.Queued || main.ReceivingTask(item.Record, item.File.Id)) return false;
-            string state = item.State ?? "";
-            if (state == "已暂停" || state == "已拒绝" || state == "对方已取消发送" || state == "本机文件已删除") return false;
-            if (state.StartsWith("待接收", StringComparison.Ordinal)) return false;
-            return item.File.RetryPolicy == ReceiveRetry.Interrupted ||
-                !String.IsNullOrEmpty(item.File.Error) ||
-                state.Contains("失败") ||
-                state.Contains("断开") ||
-                state.Contains("中断") ||
-                state.Contains("重试") ||
-                state.Contains("续传");
+            if (item.Ended || item.Active || main.ReceivingTask(item.Record, item.File.Id)) return false;
+            // 手动取消仍可单独重试，批量操作只恢复中断的接收。
+            return item.File.RetryPolicy == ReceiveRetry.Interrupted;
         }
 
         private bool IsFailedRetryableOutgoing(Item item)
         {
             if (item == null || !item.Record.Outgoing || item.Record.PeerId == "browser-guests") return false;
-            if (item.Ended || item.Complete || item.Active) return false;
-            string state = item.State ?? "";
-            if (state == "对方已校验保存" || state == "对方已拒绝" || state == "已取消发送") return false;
-            return item.Record.CanRetryManually ||
-                state.Contains("失败") ||
-                state.Contains("未确认") ||
-                state.Contains("中断");
+            // 附件流和邀请的投递状态相互独立，只有原邀请能重试时才计入按钮。
+            return !item.Ended && !item.Active && item.Record.CanRetryManually;
         }
 
         private bool IsCancelableIncoming(Item item)
@@ -340,7 +335,7 @@ namespace FeiqLight
 
         internal int RetryFailedCurrentScope()
         {
-            if (batchOperationPending || IsDisposed) return 0;
+            if (batchOperationPending || taskOperationPending || IsDisposed) return 0;
             batchOperationPending = true;
             int count = 0;
             try
@@ -363,7 +358,7 @@ namespace FeiqLight
                         }
                     }
                 }
-                if (count > 0) main.FileReceiveStatus("已重新发起当前范围 " + count + " 项失败任务。");
+                if (count > 0) main.FileReceiveStatus(I18n.Tf("已重新发起当前范围 {0} 项失败任务。", count));
             }
             finally
             {
@@ -416,7 +411,7 @@ namespace FeiqLight
                     if (IsDisposed || generation != batchGeneration) break;
                     if (await main.CancelOutgoingTransferSilentAsync(item.Record, item.File.Id)) canceled++;
                 }
-                if (canceled > 0) main.FileReceiveStatus("已取消当前范围 " + canceled + " 项未完成任务。");
+                if (canceled > 0) main.FileReceiveStatus(I18n.Tf("已取消当前范围 {0} 项未完成任务。", canceled));
             }
             catch (Exception error)
             {

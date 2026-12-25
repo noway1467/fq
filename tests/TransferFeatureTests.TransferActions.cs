@@ -327,6 +327,15 @@ namespace FeiqLight.Tests
                 var failed2 = new FileTransferState { Id = 1, Name = "f2.bin", Size = 10, Status = "连接中断 · 点击重试", Sha256 = new string('2', 64), ReceiveRetryCode = (int)ReceiveRetry.Interrupted };
                 var queued = new FileTransferState { Id = 2, Name = "q1.bin", Size = 10, Status = "排队中", Sha256 = new string('3', 64) };
                 var saved = new FileTransferState { Id = 3, Name = "done.txt", Size = 2, Status = "已保存", Percent = 100, LocalPath = savedPath };
+                var canceled = new FileTransferState
+                {
+                    Id = 4, Name = "canceled.bin", Size = 10, Sha256 = new string('4', 64)
+                };
+                canceled.SetReceiveStatus("已取消 · 点击重试", ReceiveRetry.Stopped);
+                var checking = new FileTransferState
+                {
+                    Id = 5, Name = "checking.bin", Status = "正在校验 45%", Percent = 100
+                };
                 var record = new ChatRecord
                 {
                     PeerId = peer.Id,
@@ -334,8 +343,19 @@ namespace FeiqLight.Tests
                     Sender = peer.DisplayName,
                     Time = DateTime.Now,
                     HasAttachments = true,
-                    Transfers = new[] { failed1, failed2, queued, saved }
+                    Transfers = new[] { failed1, failed2, queued, saved, canceled, checking }
                 };
+                var acknowledged = new ChatRecord
+                {
+                    PeerId = peer.Id, Packet = 502, Time = DateTime.Now, Outgoing = true, HasAttachments = true,
+                    Transfers = new[]
+                    {
+                        new FileTransferState { Name = "interrupted.txt", Status = "传输中断或保存确认未送达" }
+                    }
+                };
+                acknowledged.SetDelivery("已送达", SendRetry.Stopped);
+                store.Append(acknowledged);
+                main.TrackTransfer(acknowledged);
                 store.Append(record);
                 main.TrackTransfer(record);
                 typeof(MainForm).GetField("automaticReceiving", BindingFlags.Instance | BindingFlags.NonPublic).SetValue(main, true);
@@ -347,11 +367,16 @@ namespace FeiqLight.Tests
                     RoundedButton quickRetry = Field<RoundedButton>(window, "quickRetryFailed");
                     RoundedButton quickPause = Field<RoundedButton>(window, "quickPauseAll");
                     RoundedButton quickResume = Field<RoundedButton>(window, "quickResumeAll");
+                    var filters = Field<RoundedButton[]>(window, "filters");
+                    ListBox list = Field<ListBox>(window, "list");
+                    filters[1].PerformClick();
+                    Check(list.Items.Cast<object>().Any(item => item.ToString().Contains(checking.Name)),
+                        "续传校验进度未列入进行中");
+                    filters[0].PerformClick();
                     Check(quickRetry.Visible && quickRetry.Text == "重试失败 (2)", "顶部重试失败计数异常：" + quickRetry.Text);
                     Check(quickPause.Visible && quickPause.Text == "全部暂停", "存在排队项时未显示全部暂停");
                     Check(quickResume.Visible && quickResume.Text == "全部继续", "存在可继续项时未显示全部继续");
 
-                    ListBox list = Field<ListBox>(window, "list");
                     list.SelectedIndex = TransferIndex(list, 501, 3);
                     Check(Field<Button>(window, "action").Text == "打开文件" && Field<Button>(window, "secondary").Text == "打开位置",
                         "已完成文件主/次按钮未统一为打开文件与打开位置");
@@ -365,6 +390,8 @@ namespace FeiqLight.Tests
                     Check(failed1.Status == "排队中" && failed2.Status == "排队中" && !quickRetry.Visible,
                         "点击重试失败未发起失败项或未隐藏按钮");
                     Check(quickPause.Visible, "重试进入排队后未重新显示全部暂停");
+                    Check(canceled.Status == "已取消 · 点击重试" && !acknowledged.CanRetryManually,
+                        "只重试失败项误处理了手动取消或已经送达的任务");
 
                     window.Close();
                     main.ExitApplication();

@@ -254,6 +254,7 @@ public class PerformanceExperienceTest {
         assertTrue(TransferBatchActions.isFailedRetryableIncoming(task, "连接已断开", null));
         assertFalse(TransferBatchActions.isFailedRetryableIncoming(task, "待接收 · 点击接收", null));
         assertFalse(TransferBatchActions.isFailedRetryableIncoming(task, "已暂停", null));
+        assertFalse(TransferBatchActions.isFailedRetryableIncoming(task, "已取消 · 点击重试", null));
         assertFalse(TransferBatchActions.isFailedRetryableIncoming(task, "已保存", null));
         assertFalse(TransferBatchActions.isFailedRetryableIncoming(task, "已拒绝", null));
         assertFalse(TransferBatchActions.isFailedRetryableIncoming(task, "对方已取消发送", null));
@@ -275,6 +276,9 @@ public class PerformanceExperienceTest {
         assertFalse(TransferBatchActions.isFailedRetryableOutgoing(outTask, "对方已校验保存"));
         assertFalse(TransferBatchActions.isFailedRetryableOutgoing(outTask, "对方已拒绝"));
         assertFalse(TransferBatchActions.isFailedRetryableOutgoing(outTask, "已取消发送"));
+        SendRetry.STOPPED.set(outFailed, "已送达");
+        assertFalse(TransferBatchActions.isFailedRetryableOutgoing(outTask, "传输中断或保存确认未送达"));
+        assertFalse(TransferBatchActions.isFailedRetryableOutgoing(outTask, "上次发送完毕，保存未确认"));
     }
 
     @Test public void u3FilteredCleanupPreviewCancelAndSeparateConfirmationsProtectOriginalsAndBusy() throws Exception {

@@ -37,13 +37,10 @@ final class TransferBatchActions {
                 || state.startsWith("待接收")) {
             return false;
         }
-        if (progress != null && progress.retryPolicy == ReceiveRetry.INTERRUPTED) return true;
-        return item.retryPolicy() == ReceiveRetry.INTERRUPTED
-                || state.contains("失败")
-                || state.contains("断开")
-                || state.contains("中断")
-                || state.contains("重试")
-                || state.contains("续传");
+        // 主动取消同样提供单项重试，但不属于本次批量恢复的失败项。
+        if (progress != null) return progress.retryPolicy == ReceiveRetry.INTERRUPTED;
+        if (item.savedProgress != null) return item.retryPolicy() == ReceiveRetry.INTERRUPTED;
+        return ReceiveRetry.legacy(state) == ReceiveRetry.INTERRUPTED;
     }
 
     static boolean isFailedRetryableOutgoing(ChatStore.FileTask item, String state) {
@@ -52,13 +49,8 @@ final class TransferBatchActions {
                 || TransferTasksUi.taskActive(state)) {
             return false;
         }
-        if ("对方已校验保存".equals(state) || "对方已拒绝".equals(state) || "已取消发送".equals(state)) {
-            return false;
-        }
-        return item.message.canRetry()
-                || state.contains("失败")
-                || state.contains("未确认")
-                || state.contains("中断");
+        // 附件流中断或保存回执未到时，原邀请本身仍可能已经送达。
+        return item.message.canRetry();
     }
 
     static boolean isCancelableIncoming(ChatStore.FileTask item, String state) {
