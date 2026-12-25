@@ -36,7 +36,9 @@ namespace FeiqLight
             }
             internal TextHistory()
             {
-                AccessibleName="会话文本列表";AccessibleRole=AccessibleRole.List;TabStop=true;
+                AccessibleName = I18n.T("会话文本列表");
+                AccessibleRole = AccessibleRole.List;
+                TabStop = true;
             }
             private const TextFormatFlags BodyFlags=TextFormatFlags.WordBreak|TextFormatFlags.TextBoxControl|TextFormatFlags.NoPrefix|TextFormatFlags.NoPadding;
             private readonly List<Rectangle> stamps=new List<Rectangle>();
@@ -162,7 +164,8 @@ namespace FeiqLight
         private readonly Label textSize=Theme.Label(I18n.Tf("{0} / 4096 UTF-8 字节", 0),Theme.Small,Theme.Muted);
         private readonly RoundedPanel inputShell=new RoundedPanel{Radius=8,Border=Color.Empty};
         private readonly ChatEditor draft=new ChatEditor{BorderStyle=BorderStyle.None,ScrollBars=RichTextBoxScrollBars.None,DetectUrls=false,MaxLength=4096,Placeholder=I18n.T("输入或手动粘贴文本…"),AccessibleName=I18n.T("发送给访客的纯文本")};
-        private readonly Label status=Theme.Label(I18n.T("点击气泡选中后可复制"),Theme.Small,Theme.Muted);
+        private readonly Label status = Theme.Label("", Theme.Small, Theme.Muted);
+        private string statusMessage = "点击气泡选中后可复制";
         private readonly Button send,copy;
         private readonly Timer timer=new Timer{Interval=250};
         private readonly ToolTip tips=new ToolTip();
@@ -172,7 +175,9 @@ namespace FeiqLight
         internal GuestTextWindow(GuestTransfer session,Func<bool> current)
         {
             this.session=session;this.current=current;
-            Text=I18n.T("文本互传");ClientSize=new Size(560,620);MinimumSize=new Size(440,480);UseSecondaryChrome();
+            ClientSize = new Size(560, 620);
+            MinimumSize = new Size(440, 480);
+            UseSecondaryChrome();
             privacy.AutoEllipsis=true;status.AutoEllipsis=true;status.TextAlign=ContentAlignment.MiddleLeft;textSize.TextAlign=ContentAlignment.MiddleRight;
             historyShell.Controls.Add(history);composer.Controls.Add(draftLabel);composer.Controls.Add(textSize);composer.Controls.Add(inputShell);
             draft.Dock=DockStyle.Fill;draft.Font=Theme.Body;inputShell.Controls.Add(draft);
@@ -180,7 +185,7 @@ namespace FeiqLight
             Theme.AttachEditMenu(draft);
             draft.Enter+=delegate{inputShell.Border=Theme.Blue;inputShell.Invalidate();};
             draft.Leave+=delegate{inputShell.Border=Color.Empty;inputShell.Invalidate();};
-            draft.TextChanged+=delegate{textSize.Text=I18n.Tf("{0} / 4096 UTF-8 字节", Encoding.UTF8.GetByteCount(draft.Text));};
+            draft.TextChanged += delegate { UpdateTextSize(); };
             draft.KeyDown += delegate(object sender, KeyEventArgs e)
             {
                 if (draft.IsComposing) return;
@@ -198,7 +203,6 @@ namespace FeiqLight
                 }
             };
             send=Theme.Button(I18n.T("发布给访客"),delegate{Publish();},true);
-            tips.SetToolTip(send, I18n.T("Enter 发送，Shift+Enter 换行"));
             copy=Theme.Button(I18n.T("复制文本"),delegate{Copy();},false);copy.Enabled=false;
             ((RoundedButton)copy).Glyph="copy";((RoundedButton)copy).ShowLabel=true;
             history.SelectionChanged+=delegate{copy.Enabled=history.SelectedItem!=null;};history.CopyRequested+=Copy;
@@ -213,7 +217,38 @@ namespace FeiqLight
                 RefreshTexts();
             };
             ApplyColors();
+            ApplyLanguage();
+        }
+
+        private void UpdateTextSize()
+        {
+            textSize.Text = I18n.Tf("{0} / 4096 UTF-8 字节", Encoding.UTF8.GetByteCount(draft.Text));
+        }
+
+        internal void ApplyLanguage()
+        {
+            Text = I18n.T("文本互传");
+            privacy.Text = I18n.T("仅本次会话 · 结束自动清空");
+            history.AccessibleName = I18n.T("会话文本列表");
+            draftLabel.Text = send.Text = I18n.T("发布给访客");
+            draft.AccessibleName = I18n.T("发送给访客的纯文本");
+            draft.Placeholder = I18n.T("输入或手动粘贴文本…");
+            draft.Invalidate();
+            copy.Text = I18n.T("复制文本");
+            tips.SetToolTip(send, I18n.T("Enter 发送，Shift+Enter 换行"));
+            summary.Text = I18n.Tf("收到 {0} / 64 条 · 已发布 {1} / 64 条", receivedCount, publishedCount);
+            UpdateTextSize();
+            SetStatus(statusMessage, statusError);
             Relayout();
+        }
+
+        private void SetStatus(string message, bool error)
+        {
+            statusMessage = message;
+            statusError = error;
+            status.Text = I18n.Dynamic(message);
+            status.ForeColor = error ? Theme.Danger : Theme.Muted;
+            tips.SetToolTip(status, status.Text);
         }
         private void Relayout()
         {
@@ -261,17 +296,28 @@ namespace FeiqLight
         {
             if(!current()){ClearAndClose();return;}
             if(draft.IsComposing)return;
-            try{session.PublishText(draft.Text);statusError=false;draft.Clear();status.Text=I18n.T("已发布给本次会话的访客");RefreshTexts();history.SelectedIndex=history.Items.FindLastIndex(item=>item.Published);history.ScrollToLatest();draft.Focus();}
-            catch(ToolsHttp.HttpError error){statusError=true;status.Text=I18n.Dynamic(error.Message);}
-            tips.SetToolTip(status,status.Text);ApplyColors();
+            try
+            {
+                session.PublishText(draft.Text);
+                draft.Clear();
+                SetStatus("已发布给本次会话的访客", false);
+                RefreshTexts();
+                history.SelectedIndex = history.Items.FindLastIndex(item => item.Published);
+                history.ScrollToLatest();
+                draft.Focus();
+            }
+            catch (ToolsHttp.HttpError error) { SetStatus(error.Message, true); }
         }
         private void Copy()
         {
             if(!current()){ClearAndClose();return;}
             Item item=history.SelectedItem;if(item==null)return;
-            try{Clipboard.SetText(item.Entry.Text);statusError=false;status.Text=I18n.T("已复制选中文本");}
-            catch(ExternalException){statusError=true;status.Text=I18n.T("剪贴板正被占用，请稍后重试复制");}
-            tips.SetToolTip(status,status.Text);ApplyColors();
+            try
+            {
+                Clipboard.SetText(item.Entry.Text);
+                SetStatus("已复制选中文本", false);
+            }
+            catch (ExternalException) { SetStatus("剪贴板正被占用，请稍后重试复制", true); }
         }
         private void SessionEnded()
         {

@@ -489,6 +489,27 @@ namespace FeiqLight.Tests
                     main.ExitApplication();
                 }
             });
+            Run("超宽待发附件条保护同屏图片，缩窄后回收离屏缓存", () =>
+            {
+                string folder = Path.Combine(root, "wide-strip");
+                Directory.CreateDirectory(folder);
+                string[] images = Enumerable.Range(0, 51).Select(i => Path.Combine(folder, i + ".png")).ToArray();
+                using (var image = new Bitmap(32, 32))
+                {
+                    foreach (string path in images) image.Save(path, ImageFormat.Png);
+                }
+                using (var strip = new AttachmentQueueStrip { Size = new Size(20000, 44) })
+                {
+                    strip.SetItems(images, false);
+                    Check(strip.ClientRectangle.Contains(strip.GetChipBounds(50)), "末张图片未进入视口");
+                    var clock = Stopwatch.StartNew();
+                    while (strip.PendingThumbnailCount > 0 && clock.ElapsedMilliseconds < 8000) Pump(10);
+                    Check(strip.PendingThumbnailCount == 0 && strip.CachedThumbnailCount == images.Length,
+                        "超宽窗口同屏缩略图反复解码或丢失");
+                    strip.Width = 320;
+                    Check(strip.CachedThumbnailCount == 48 && strip.PendingThumbnailCount == 0, "缩窄后未按预算回收缓存");
+                }
+            });
             Run("P1 快捷键、侧栏提示/未读角标/草稿标识与全局搜索动态高度", () =>
             {
                 Theme.Configure(false, "blue");
@@ -527,6 +548,11 @@ namespace FeiqLight.Tests
                     Pump(40);
                     ConversationList convList = All(main).OfType<ConversationList>().Single(c => c.AccessibleName == "会话列表");
                     Check(convList.Items.Single(i => i.Peer.Id == peerA.Id).Draft == "未发送草稿内容", "会话列表未同步草稿标识");
+                    string fullDraft = new string('文', 159) + "😀\n第二行";
+                    editor.Text = fullDraft;
+                    main.ActiveChat.SaveDraft();
+                    Check(convList.Items.Single(i => i.Peer.Id == peerA.Id).Draft == new string('文', 159) &&
+                        store.LoadDraft(peerA.Id) == fullDraft, "长草稿预览截断表情或影响完整正文");
                     editor.Clear();
                     main.ActiveChat.SaveDraft();
                     Pump(40);
@@ -580,6 +606,19 @@ namespace FeiqLight.Tests
                     Check(press(historyDialog, Keys.Control | Keys.F) && historyInput.Focused, "历史窗 Ctrl+F 未聚焦搜索框");
                     historyInput.Text = "第一条";
                     Pump(220);
+                    try
+                    {
+                        I18n.Configure("en");
+                        main.ApplyLanguage();
+                        Check(historyDialog.Text.StartsWith("History · ") && historyInput.Text == "第一条" &&
+                            All(historyDialog).OfType<Label>().Any(label => label.Text == "All · 1 match · Page 1 / 1"),
+                            "已打开的历史窗口切语时未保留搜索或未刷新结果");
+                    }
+                    finally
+                    {
+                        I18n.Configure("zh");
+                        main.ApplyLanguage();
+                    }
                     Check(press(historyDialog, Keys.Escape) && historyInput.TextLength == 0 && !historyDialog.IsDisposed, "历史窗 Esc 未先清空搜索词");
                     Check(press(historyDialog, Keys.Escape) && historyDialog.IsDisposed, "历史窗搜索为空时 Esc 未关闭窗口");
                     main.ExitApplication();

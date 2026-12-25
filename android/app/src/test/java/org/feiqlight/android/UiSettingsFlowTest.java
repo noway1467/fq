@@ -676,6 +676,9 @@ public final class UiSettingsFlowTest extends UiTestSupport {
             assertEquals("~2 hr 15 min left", I18n.dynamic("剩余约 2 小时 15 分钟"));
             assertEquals("2d 3 hr left", I18n.dynamic("剩余 2 天 3 小时"));
             assertEquals("剩余 -1 分钟", I18n.dynamic("剩余 -1 分钟"));
+            for (String raw : new String[]{"A 等 个文件", "剩余 1 天 小时", "剩余 1 小时 分钟"}) {
+                assertEquals(raw, I18n.dynamic(raw));
+            }
             assertEquals(
                     "Check failed (Update checks are rate-limited. Try again later.)",
                     I18n.dynamic("检查失败（检查更新过于频繁，请稍后重试）"));

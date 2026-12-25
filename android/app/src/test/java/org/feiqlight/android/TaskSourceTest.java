@@ -303,6 +303,14 @@ public final class TaskSourceTest {
             assertEquals(Collections.singletonList("中文 English 54.txt"), fileNames(tasks));
             f.search("没有这种文件"); settle(f.service);
             assertEquals(0, tasks.getCount());
+            try {
+                I18n.setLanguage(I18n.EN);
+                f.search("Web Guest");
+                f.awaitPages();
+                assertEquals(Collections.singletonList("访客.txt"), fileNames(tasks));
+            } finally {
+                I18n.setLanguage(I18n.ZH);
+            }
             f.search(""); settle(f.service);
             f.pick("guest"); settle(f.service);
             assertEquals(Collections.singletonList("访客.txt"), fileNames(tasks));

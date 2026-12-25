@@ -488,7 +488,7 @@ final class NavigationMenusUi {
 
     void conversationMenu(ChatStore.Conversation c) {
         LinearLayout options = a.column();
-        Dialog menu = a.sheet(c.displayName(), options, null, null);
+        Dialog menu = a.fileActionsUi.itemSheet(c.displayName(), options);
         a.fileActionsUi.fileAction(options, menu, "设置备注", () -> {
             LinearLayout box = a.column();
             EditText note = a.fileActionsUi.formField(box, "仅本机显示，留空恢复昵称", c.note == null ? "" : c.note);
@@ -732,7 +732,7 @@ final class NavigationMenusUi {
             if (!a.isChangingConfigurations() && !a.isDestroyed()) a.shareHandled = true;
         });
         for (ChatStore.Conversation contact : choices) {
-            a.fileActionsUi.fileAction(box, dialog, contact.displayName(), () -> {
+            a.fileActionsUi.contactAction(box, dialog, contact.displayName(), () -> {
                 a.shareHandled = true;
                 try {
                     ArrayList<Uri> uris = Intent.ACTION_SEND_MULTIPLE.equals(action)

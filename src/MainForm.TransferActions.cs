@@ -206,7 +206,7 @@ namespace FeiqLight
         {
             if (transferWindow == null || transferWindow.IsDisposed || collectingResumes) return;
             string summary = ResumeSummary(resumeItems.Values);
-            transferWindow.Text = summary.Length == 0 ? "传输任务" : "传输任务 · " + summary;
+            transferWindow.Text = summary.Length == 0 ? I18n.T("传输任务") : I18n.Tf("传输任务 · {0}", summary);
         }
 
         internal static string ResumeSummary(ICollection<FileTransferState> items)
@@ -221,8 +221,9 @@ namespace FeiqLight
                 else if (file.RetryPolicy == ReceiveRetry.Interrupted || file.Error != null) failed++;
                 else stopped++;
             }
-            return "本次接收 " + saved + " / " + items.Count + (failed > 0 ? " · 失败 " + failed : "")
-                + (stopped > 0 ? " · 已停止 " + stopped : "");
+            return I18n.Tf("本次接收 {0} / {1}", saved, items.Count)
+                + (failed > 0 ? " · " + I18n.Tf("失败 {0}", failed) : "")
+                + (stopped > 0 ? " · " + I18n.Tf("已停止 {0}", stopped) : "");
         }
 
         internal bool CanCancelTransfer(ChatRecord record, int fileId)

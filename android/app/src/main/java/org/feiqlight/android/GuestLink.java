@@ -44,11 +44,28 @@ final class GuestLink {
             throw new IOException("分享记录格式无效");
     }
 
-    String title() {
-        if (files.length() == 0) return upload ? (text ? "接收文件与文本互传" : "接收文件") : "文本互传";
-        String first = files.optJSONObject(0) == null ? "" : files.optJSONObject(0).optString("name", "");
-        if (first.isEmpty()) first = "临时分享";
-        return files.length() == 1 ? first : first + " 等 " + files.length() + " 个文件";
+    // 待恢复快照可能跨越切语操作，仅保留首文件名和数量，展示时才翻译系统文字。
+    static final class Title {
+        private final String name;
+        private final int count;
+
+        Title(String first, int count, boolean upload, boolean text) {
+            this.count = count;
+            if (count > 0) name = first;
+            else if (upload) name = text ? "接收文件与文本互传" : "接收文件";
+            else name = "文本互传";
+        }
+
+        String display() {
+            if (count == 0) return I18n.t(name);
+            String first = name.isEmpty() ? I18n.t("临时分享") : name;
+            return count == 1 ? first : I18n.tf("{0} 等 {1} 个文件", first, count);
+        }
+    }
+
+    Title title() {
+        JSONObject first = files.optJSONObject(0);
+        return new Title(first == null ? "" : first.optString("name", ""), files.length(), upload, text);
     }
 
     static java.util.function.Function<Context, SharedPreferences> indexOverride;

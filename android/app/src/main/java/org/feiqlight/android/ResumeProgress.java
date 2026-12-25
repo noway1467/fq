@@ -45,7 +45,8 @@ final class ResumeProgress {
 
     String summary() {
         if (items.size() < 2) return "";
-        return "本次接收 " + saved + " / " + items.size() + (failed > 0 ? " · 失败 " + failed : "")
-                + (stopped > 0 ? " · 已停止 " + stopped : "");
+        return I18n.tf("本次接收 {0} / {1}", saved, items.size())
+                + (failed > 0 ? " · " + I18n.tf("失败 {0}", failed) : "")
+                + (stopped > 0 ? " · " + I18n.tf("已停止 {0}", stopped) : "");
     }
 }

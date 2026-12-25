@@ -146,7 +146,12 @@ namespace FeiqLight
             int batchCount;
             if (batchFiles.Success && Int32.TryParse(batchFiles.Groups[2].Value, out batchCount) && batchCount >= 2)
             {
-                return batchFiles.Groups[1].Value + " (" + batchCount + " files)";
+                return Tf("{0} 等 {1} 个文件", batchFiles.Groups[1].Value, batchCount);
+            }
+            if (text.StartsWith("正在校验 ", StringComparison.Ordinal) && text.EndsWith("%", StringComparison.Ordinal))
+            {
+                string percent = SliceBetween(text, "正在校验 ", "%");
+                if (IsAsciiDigits(percent)) return Tf("正在校验 {0}%", percent);
             }
             Match deletedHistory = DeletedHistoryPattern.Match(text);
             if (deletedHistory.Success)
@@ -184,9 +189,11 @@ namespace FeiqLight
                 return "Sharing" + text.Substring(3);
             if (text.StartsWith("已停止", StringComparison.Ordinal))
                 return "Stopped" + text.Substring(3);
-            if (text.StartsWith("已选 ", StringComparison.Ordinal) && text.EndsWith(" 条", StringComparison.Ordinal))
+            if (text.Length > 5 && text.StartsWith("已选 ", StringComparison.Ordinal) &&
+                text.EndsWith(" 条", StringComparison.Ordinal))
                 return text.Substring(3, text.Length - 5) + " selected";
-            if (text.StartsWith("第 ", StringComparison.Ordinal) && text.EndsWith(" 页", StringComparison.Ordinal))
+            if (text.Length > 4 && text.StartsWith("第 ", StringComparison.Ordinal) &&
+                text.EndsWith(" 页", StringComparison.Ordinal))
                 return "Page " + text.Substring(2, text.Length - 4);
             if (text.EndsWith(" 人在线", StringComparison.Ordinal))
                 return text.Substring(0, text.Length - 4) + " online";

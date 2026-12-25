@@ -696,6 +696,7 @@ namespace FeiqLight
             UpdateActions();
             Relayout();
             if (shareList != null && !shareList.IsDisposed) shareList.ApplyLanguage();
+            if (textWindow != null && !textWindow.IsDisposed) textWindow.ApplyLanguage();
         }
     }
 }

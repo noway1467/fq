@@ -94,7 +94,8 @@ namespace FeiqLight
             GuestTransfer current = session;
             if (current == null || !current.Active) return "";
             var parts = new List<string>(3);
-            parts.Add(I18n.T(current.AllowUpload ? "允许上传" : "仅下载"));
+            if (current.AllowUpload) parts.Add(I18n.T("允许上传"));
+            else if (files.Items.Count > 0) parts.Add(I18n.T("仅下载"));
             if (current.AllowText) parts.Add(I18n.T("文本互传"));
             string ip = addressPicker.SelectedItem;
             if (!String.IsNullOrEmpty(ip)) parts.Add(ip);
@@ -303,6 +304,7 @@ namespace FeiqLight
             private readonly Button copyButton;
             private readonly Button closeButton;
             private readonly Timer copyTimer = new Timer { Interval = 1800 };
+            private string copyLabel = "复制链接";
             private Bitmap qrBitmap;
             private string currentUrl;
             private string renderedQrUrl;
@@ -332,8 +334,7 @@ namespace FeiqLight
                 closeButton = Theme.Button(I18n.T("关闭"), delegate { Close(); }, false);
                 copyTimer.Tick += delegate
                 {
-                    copyTimer.Stop();
-                    if (!IsDisposed) copyButton.Text = I18n.T("复制链接");
+                    if (!IsDisposed) ResetCopyFeedback();
                 };
 
                 Surface.Controls.AddRange(new Control[]
@@ -364,7 +365,7 @@ namespace FeiqLight
                 Text = I18n.T("临时传输二维码");
                 qrBox.AccessibleName = I18n.T("扫码访问二维码");
                 urlBox.AccessibleName = I18n.T("临时传输链接");
-                copyButton.Text = I18n.T(copyTimer.Enabled ? "已复制" : "复制链接");
+                copyButton.Text = I18n.T(copyLabel);
                 closeButton.Text = I18n.T("关闭");
             }
 
@@ -375,6 +376,7 @@ namespace FeiqLight
                 bool urlChanged = !String.Equals(currentUrl, nextUrl, StringComparison.Ordinal);
                 if (urlChanged)
                 {
+                    ResetCopyFeedback();
                     currentUrl = nextUrl;
                     urlBox.Text = currentUrl;
                 }
@@ -432,22 +434,28 @@ namespace FeiqLight
                 renderedQrPixels = 0;
             }
 
+            private void ResetCopyFeedback()
+            {
+                copyTimer.Stop();
+                copyLabel = "复制链接";
+                copyButton.Text = I18n.T(copyLabel);
+            }
+
             private void CopyUrl()
             {
                 if (String.IsNullOrEmpty(currentUrl)) return;
                 try
                 {
                     Clipboard.SetText(currentUrl);
-                    copyButton.Text = I18n.T("已复制");
-                    copyTimer.Stop();
-                    copyTimer.Start();
+                    copyLabel = "已复制";
                 }
                 catch (ExternalException)
                 {
-                    copyButton.Text = I18n.T("请重试");
-                    copyTimer.Stop();
-                    copyTimer.Start();
+                    copyLabel = "请重试";
                 }
+                copyButton.Text = I18n.T(copyLabel);
+                copyTimer.Stop();
+                copyTimer.Start();
             }
 
             private void LayoutContent()

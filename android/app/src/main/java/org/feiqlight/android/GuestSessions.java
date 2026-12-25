@@ -19,14 +19,14 @@ import org.feiqlight.android.core.LanNode;
 final class GuestSessions {
     static final class SuspendedShare {
         final String id;
-        final String title;
+        final GuestLink.Title title;
         final int port;
         final long until;
         final String reason;
         final boolean expired;
         final boolean corrupted;
 
-        SuspendedShare(String id, String title, int port, long until, String reason,
+        SuspendedShare(String id, GuestLink.Title title, int port, long until, String reason,
                        boolean expired, boolean corrupted) {
             this.id = id;
             this.title = title;
@@ -46,7 +46,8 @@ final class GuestSessions {
         }
 
         String displayName() {
-            return port > 0 ? title + " · 端口 " + port : title;
+            if (corrupted) return I18n.tf("损坏的分享记录 ({0})", id.substring(0, Math.min(8, id.length())));
+            return title.display() + " · " + I18n.tf("端口 {0}", port);
         }
     }
 
@@ -402,9 +403,8 @@ final class GuestSessions {
         try {
             link = GuestLink.read(service, id);
         } catch (Exception error) {
-            String shortId = id.length() > 8 ? id.substring(0, 8) : id;
             putSuspendedIfCurrent(run, id, expectedRev, new SuspendedShare(
-                    id, "损坏的分享记录 (" + shortId + ")", 0, 0L,
+                    id, null, 0, 0L,
                     "记录缺失或已损坏，请清理记录", false, true));
             return;
         }

@@ -639,6 +639,20 @@ Enter 发送，Shift+Enter 换行	Enter to send, Shift+Enter newline
 接收中	Receiving
 发送中	Sending
 传输中	Transferring
+正在校验	Verifying
+正在校验 {0}%	Verifying {0}%
+正在核验	Verifying
+保存中	Saving
+保存中 · 点击取消	Saving · Click to cancel
+已发送，等待校验保存	Sent · Awaiting verification and save
+重新发送中	Resending
+重新发送完毕，等待校验保存	Resent · Awaiting verification and save
+重新发送中断，保留上次结果	Resend interrupted · Previous result kept
+传输中断或保存确认未送达	Transfer interrupted or save unconfirmed
+上次发送完毕，保存未确认	Sent previously · Save unconfirmed
+上次退出 · 点击续传	Interrupted on exit · Click to resume
+上次退出，未完成	Interrupted on exit
+点击续传	Click to resume
 已保存	Saved
 已接收	Received
 已发送	Sent
@@ -657,6 +671,7 @@ Enter 发送，Shift+Enter 换行	Enter to send, Shift+Enter newline
 已取消 · 点击重试	Canceled · Click to retry
 已取消，可重新接收	Canceled, can receive again
 连接中 · 点击取消	Connecting · Click to cancel
+连接中断 · 点击重试	Disconnected · Click to retry
 接收中 · 点击取消	Receiving · Click to cancel
 失败，可续传	Failed, resumable
 接收失败 · 点击续传	Failed · Click to resume
@@ -835,6 +850,9 @@ Enter 发送，Shift+Enter 换行	Enter to send, Shift+Enter newline
 服务已停止，请重新导入	Service stopped. Import again.
 
 # Guest / Web Drop
+临时分享	Temporary share
+损坏的分享记录 ({0})	Damaged share ({0})
+{0} 等 {1} 个文件	{0} ({1} files)
 待分享文件	Files to Share
 已分享文件	Shared Files
 0 个文件	0 files
@@ -1227,13 +1245,16 @@ Shizuku 剪贴板状态	Shizuku status
 最近检查：{0} · 检查失败（{1}）	Last check: {0} · Failed ({1})
 上次成功：{0}	Last OK: {0}
 {0} 个文件 · {1} 个已完成	{0} files · {1} done
+1 个文件 · {0} 个已完成	1 file · {0} done
 第 {0} / {1} 页	Page {0} / {1}
 第 {0} 页	Page {0}
 请输入 1 至 {0} 的页码	Enter page 1–{0}
 {0} 条记录	{0} messages
 {0} 条匹配记录	{0} matches
 共 {0} 条记录	{0} messages
+共 1 条记录	1 message
 找到 {0} 条匹配记录	{0} matches
+找到 1 条匹配记录	1 match
 （共 {0} 项）	 ({0} items)
 已接收 {0} 个文件	Received {0} files
 单次最多选择 {0} 个文件	Up to {0} files per share
@@ -1265,7 +1286,9 @@ Shizuku 剪贴板状态	Shizuku status
 已导出 {0} 个联系人 · {1}	Exported {0} contacts · {1}
 已合并 {0} 条记录。	Merged {0} records.
 {0} 个文件	{0} files
+1 个文件	1 file
 {0} 项	{0} items
+1 项	1 item
 单批最多 {0} 项，可在设置中调整。	Max {0} items per batch (adjustable in Settings).
 单批最多选择 {0} 项，请先发送或移除附件。	Max {0} items per batch. Send or remove some first.
 例如 192.168.1.100（默认端口 {0}）	e.g. 192.168.1.100 (default port {0})
@@ -1322,6 +1345,11 @@ M月d日 HH:mm	MMM d, HH:mm
 已选 {0} 项，跳过 {1} 项。	{0} selected, {1} skipped.
 开放中	Active
 总进度 {0}%	Total {0}%
+已接收 {0} / {1}	Received {0} / {1}
+对方已保存 {0} / {1}	Peer saved {0} / {1}
+本次接收 {0} / {1}	Received {0} / {1}
+失败 {0}	Failed {0}
+已停止 {0}	Stopped {0}
 恢复联系人 {0}，{1}	Restore contact {0}, {1}
 拒绝 {0}	Declined {0}
 文件名	Filename

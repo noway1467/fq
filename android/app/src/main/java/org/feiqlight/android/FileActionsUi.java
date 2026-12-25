@@ -190,8 +190,16 @@ final class FileActionsUi {
     }
 
     Dialog sheet(String name, View content, String action, Consumer<Dialog> handler) {
+        return showSheet(I18n.dynamic(name), content, action, handler);
+    }
+
+    // 文件名和联系人名称是用户内容，可能与命令或系统文案完全同名。
+    Dialog itemSheet(String title, View content) {
+        return showSheet(title, content, null, null);
+    }
+
+    private Dialog showSheet(String displayTitle, View content, String action, Consumer<Dialog> handler) {
         a.fileClick++;
-        if (name.equals("设置")) return a.settingsUi.settingsPanel(content, handler);
         a.finishSelection();
         Dialog dialog = new Dialog(a) {
             @Override public boolean dispatchTouchEvent(MotionEvent event) {
@@ -218,7 +226,6 @@ final class FileActionsUi {
 
         LinearLayout heading = a.row();
         heading.setPadding(a.dp(2), 0, 0, a.dp(8));
-        String displayTitle = I18n.dynamic(name);
         TextView caption = a.text(displayTitle, 18, a.INK);
         caption.setTypeface(null, Typeface.BOLD);
         caption.setMaxLines(2);
@@ -287,9 +294,18 @@ final class FileActionsUi {
     }
 
     Dialog confirm(String title, CharSequence body, String action, Runnable confirm) {
+        CharSequence message = body instanceof String ? I18n.dynamic((String) body) : body;
+        return showConfirmation(title, message, action, confirm);
+    }
+
+    Dialog confirmFile(String title, String name, String detail, String action, Runnable confirm) {
+        return showConfirmation(title, name + "\n" + I18n.t(detail), action, confirm);
+    }
+
+    Dialog showConfirmation(String title, CharSequence body, String action, Runnable confirm) {
         LinearLayout panel = a.column();
         TextView content = a.text("", 15, MainActivity.blendColor(a.INK, a.MUTED, .82f));
-        content.setText(body instanceof String ? I18n.dynamic((String) body) : body);
+        content.setText(body);
         content.setLineSpacing(a.dp(5), 1f);
         content.setPadding(a.dp(2), a.dp(2), a.dp(2), a.dp(16));
         panel.addView(content);
@@ -331,6 +347,15 @@ final class FileActionsUi {
     void fileAction(LinearLayout options, Dialog dialog, String label, Runnable action) {
         boolean danger = label.equals("断开") || label.equals("取消发送") || label.startsWith("拒绝")
                 || label.startsWith("删除") || label.startsWith("清空") || label.startsWith("结束");
+        addAction(options, dialog, label, I18n.t(label), danger, action);
+    }
+
+    void contactAction(LinearLayout options, Dialog dialog, String name, Runnable action) {
+        addAction(options, dialog, "联系人资料", name, false, action);
+    }
+
+    private void addAction(LinearLayout options, Dialog dialog, String label, String display,
+                           boolean danger, Runnable action) {
         if (danger && options.getChildCount() > 0) {
             View line = new View(a);
             line.setBackgroundColor(MainActivity.blendColor(a.INK, a.SURFACE, .09f));
@@ -339,7 +364,7 @@ final class FileActionsUi {
             options.addView(line, separator);
         }
         int color = danger ? 0xffd24e54 : a.INK;
-        Button item = a.button(I18n.t(label), false);
+        Button item = a.button(display, false);
         item.setTag(label);
         item.setTextColor(color);
         item.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
@@ -364,7 +389,7 @@ final class FileActionsUi {
     void sentFileActions(Uri uri, String name, LanNode.Message message, LanNode.Peer peer, int fileId) {
         int generation = a.editorGeneration;
         LinearLayout options = a.column();
-        Dialog dialog = sheet(name, options, null, null);
+        Dialog dialog = itemSheet(name, options);
         if (message != null
                 && peer != null
                 && message.outgoing
@@ -470,16 +495,16 @@ final class FileActionsUi {
                 return;
             }
             LinearLayout options = a.column();
-            Dialog dialog = sheet(file.name, options, null, null);
+            Dialog dialog = itemSheet(file.name, options);
             if (uri != null) {
                 fileAction(options, dialog, "打开文件", () -> openFile(uri, file.name, false));
                 fileAction(options, dialog, "打开方式…", () -> openFileWith(uri, file.name, false, true));
                 fileAction(options, dialog, "分享文件", () -> openFile(uri, file.name, true));
                 fileAction(options, dialog, "查看保存位置", () -> showFileLocation(cached, file));
                 ChatService source = a.service;
-                fileAction(options, dialog, "删除本机文件", () -> confirm(
-                        "删除这个文件？",
-                        file.name + "\n将删除本机保存的文件，聊天记录与对方文件保留。此操作无法撤销。",
+                fileAction(options, dialog, "删除本机文件", () -> confirmFile(
+                        "删除这个文件？", file.name,
+                        "将删除本机保存的文件，聊天记录与对方文件保留。此操作无法撤销。",
                         "删除文件",
                         () -> {
                             if (a.service == source) source.deleteReceivedFile(peer, packet, file);

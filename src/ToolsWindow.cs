@@ -353,6 +353,7 @@ namespace FeiqLight
             SystemEvents.DisplaySettingsChanging += OnDisplayChange;
             SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
             Theme.Changed += ApplyTheme;
+            I18n.Changed += ApplyLanguage;
             timer.Tick += delegate { if (!service.RemoteActive) desktop.Release(); UpdateState(); };
             timer.Start();
             PrepareRestoredWindow();
@@ -516,6 +517,7 @@ namespace FeiqLight
             if (active && banner == null) ShowBanner();
             string[] saved = service.SavedFolders; bool sharing = service.Folders.Length > 0; string code = service.ShareCode;
             bool validShareCode = sharing && code.Length == 6;
+            bool shareCodeChanged = shareCode.Text != code;
             if (sharing && !validShareCode) sharePill.Set(I18n.T("共享中 · 码已过期"), Theme.Danger);
             else if (sharing) sharePill.Set(I18n.IsEnglish ? "Sharing · " + saved.Length : "共享中 · " + saved.Length + " 个", Theme.Online);
             else if (saved.Length == 0) sharePill.Set(I18n.T("未共享"), Theme.Muted);
@@ -525,7 +527,7 @@ namespace FeiqLight
             shareCode.Font = validShareCode ? codeFont : Theme.Small;
             shareCode.ForeColor = validShareCode ? Theme.Ink : Theme.Muted;
             copyCode.Enabled = validShareCode;
-            if (!validShareCode && shareCopyTimer.Enabled)
+            if ((!validShareCode || shareCodeChanged) && shareCopyTimer.Enabled)
             {
                 shareCopyTimer.Stop();
                 copyCode.Text = I18n.T("复制连接码");
@@ -544,6 +546,7 @@ namespace FeiqLight
             }
             removeFolder.Enabled = folders.SelectedItem != null; emptyPanel.Visible = saved.Length == 0; folders.Visible = saved.Length > 0;
             string remoteValue = service.RemoteCode;
+            bool remoteCodeChanged = remoteCode.Text != remoteValue;
             bool validRemoteCode = !active && service.RemoteEnabled &&
                 remoteValue.Length == 6 && remoteValue.All(ch => ch >= '0' && ch <= '9');
             if (active) { remotePill.Set(I18n.T("已连接"), Theme.Online); remoteCode.Text = ""; tips.SetToolTip(remotePill, I18n.Tf("控制端：{0}", service.RemoteAddress)); }
@@ -551,7 +554,7 @@ namespace FeiqLight
             else if (validRemoteCode) { remotePill.Set(I18n.T("等待连接"), Theme.Blue); remoteCode.Text = remoteValue; }
             else { remotePill.Set(I18n.T("等待已配对设备"), Theme.Blue); remoteCode.Text = ""; }
             copyRemoteCode.Enabled = validRemoteCode;
-            if (!validRemoteCode && remoteCopyTimer.Enabled)
+            if ((!validRemoteCode || remoteCodeChanged) && remoteCopyTimer.Enabled)
             {
                 remoteCopyTimer.Stop();
                 copyRemoteCode.Text = I18n.T("复制连接码");
@@ -593,6 +596,7 @@ namespace FeiqLight
             if (disposing)
             {
                 Theme.Changed -= ApplyTheme;
+                I18n.Changed -= ApplyLanguage;
                 timer.Stop();
                 timer.Dispose();
                 shareCopyTimer.Stop();

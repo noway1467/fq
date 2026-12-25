@@ -305,6 +305,37 @@ namespace FeiqLight
             scrollHost.PerformLayout();
         }
 
+        private void ApplyLanguage()
+        {
+            Text = I18n.T("共享与远控");
+            shareTitle.Text = I18n.T("共享文件夹");
+            shareCode.AccessibleName = I18n.T("共享连接码");
+            folders.AccessibleName = I18n.T("共享文件夹列表");
+            addFolder.Text = I18n.T("添加文件夹");
+            stopShare.Text = I18n.T("停止共享");
+            removeFolder.Text = I18n.T("移除所选");
+            remoteTitle.Text = I18n.T("远程控制");
+            remoteCode.AccessibleName = I18n.T("远控连接码");
+            copyCode.Text = I18n.T(shareCopyTimer.Enabled ? "已复制" : "复制连接码");
+            copyRemoteCode.Text = I18n.T(remoteCopyTimer.Enabled ? "已复制" : "复制连接码");
+            copyRemoteCode.AccessibleName = I18n.T("复制远控连接码");
+            allowRemote.Text = I18n.T("生成连接码");
+            stopControl.Text = I18n.T("停止远控");
+            clipboardRead.Text = I18n.T("允许读取剪贴板");
+            clipboardRead.AccessibleName = I18n.T("允许远控读取本机剪贴板");
+            tips.SetToolTip(shareTitle, I18n.T("只读共享 · 最多 20 个文件夹 · 双击目录项打开本地位置"));
+            tips.SetToolTip(addFolder, I18n.T("支持多选；已连接设备会自动刷新目录。"));
+            tips.SetToolTip(removeFolder, I18n.T("取消所选目录的共享，保留文件和其他目录的连接。"));
+            tips.SetToolTip(startShare, I18n.T("连接码有效 10 分钟；更新连接码不影响已连接设备。"));
+            tips.SetToolTip(shareCode, I18n.T("共享连接码 · 有效 10 分钟"));
+            tips.SetToolTip(remotePill, I18n.T("连接需本机确认，已信任的设备除外。Ctrl+Alt+F12 停止。"));
+            tips.SetToolTip(stopControl, I18n.T("停止远控（Ctrl+Alt+F12）"));
+            tips.SetToolTip(clipboardRead, I18n.T("仅允许控制端点击后读取一次纯文本，不自动同步，不读取文件或图片。"));
+            UpdateState();
+            ApplyDpiLayout(CurrentVerticalDpiScale(), false);
+            Invalidate(true);
+        }
+
         private void ApplyTheme()
         {
             scrollHost.BackColor = Theme.Surface;
@@ -373,7 +404,9 @@ namespace FeiqLight
             RectangleF glyphBounds = new RectangleF(
                 badge.Left + inset, badge.Top + inset, badge.Width - inset * 2F, badge.Height - inset * 2F);
             Theme.Glyph(e.Graphics, "folder", glyphBounds, Theme.Blue);
-            int hintWidth = e.Bounds.Width >= (int)(360 * scale) ? (int)(74 * scale) : 0;
+            string hint = I18n.T("双击打开");
+            int hintWidth = MeasureTextWidth(e.Graphics, Theme.Small, hint) + Dp(14, scale);
+            if (e.Bounds.Width < Dp(286, scale) + hintWidth) hintWidth = 0;
             int textLeft = (int)(badge.Right + 12F * scale);
             int textWidth = Math.Max(1, (int)(card.Right - textLeft - 12F * scale - hintWidth));
             Rectangle text = new Rectangle(textLeft, (int)(card.Top + 8F * scale), textWidth, (int)(22 * scale));
@@ -399,7 +432,7 @@ namespace FeiqLight
                     }
                 }
                 TextRenderer.DrawText(
-                    e.Graphics, I18n.T("双击打开"), Theme.Small, Rectangle.Round(chip),
+                    e.Graphics, hint, Theme.Small, Rectangle.Round(chip),
                     selected ? Theme.Blue : Theme.Muted,
                     TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine |
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);

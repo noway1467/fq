@@ -321,7 +321,7 @@ final class ChatCardUi {
                 bytes += weight;
                 done += weight * (complete ? 100 : percent) / 100.0;
             }
-            String label = I18n.t(m.outgoing ? "对方已保存 " : "已接收 ") + received + " / " + m.files.size();
+            String label = I18n.tf(m.outgoing ? "对方已保存 {0} / {1}" : "已接收 {0} / {1}", received, m.files.size());
             if (received + refused + canceled < m.files.size())
                 label = I18n.tf("总进度 {0}%", (int) (done * 100 / bytes)) + " · " + label;
             if (unavailable > 0) label += " · " + I18n.tf("暂不可用 {0}", unavailable);

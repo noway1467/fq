@@ -706,9 +706,8 @@ namespace FeiqLight
             bool active = session != null && session.Active;
             int count = files.Items.Count;
             long totalSize = files.Items.Cast<ShareEntry>().Sum(e => e.Size);
-            fileSummary.Text = count == 0
-                ? ""
-                : I18n.Tf("{0} 个文件", count) + " · " + Theme.SizeText(totalSize);
+            string countLabel = count == 1 ? I18n.T("1 个文件") : I18n.Tf("{0} 个文件", count);
+            fileSummary.Text = count == 0 ? "" : countLabel + " · " + Theme.SizeText(totalSize);
             emptyPanel.Visible = count == 0;
             files.Visible = count > 0;
 

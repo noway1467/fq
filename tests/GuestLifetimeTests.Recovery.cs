@@ -123,9 +123,11 @@ namespace FeiqLight.Tests
                     Snapshot(list, Path.Combine(output, "g02-pending-light.png"));
 
                     // 占用期间重试不换端口
-                    FindButton(pendingRow, "重试恢复").PerformClick();
+                    FindButton(listRows, "重试恢复").PerformClick();
                     Application.DoEvents();
-                    WaitUntil(() => !main.GuestShares.IsRestoring, "G02 占用重试未完成");
+                    // 恢复线程先释放忙状态，随后才经 BeginInvoke 重建列表按钮。
+                    WaitUntil(() => !main.GuestShares.IsRestoring && HasButton(listRows, "重试恢复"),
+                        "G02 占用重试完成后未恢复按钮");
                     Check(main.GuestShares.Active().Length == 1 && main.GuestShares.Suspended().Length == 1,
                         "G02 端口仍占用时状态异常");
 
@@ -134,10 +136,10 @@ namespace FeiqLight.Tests
                     blocker = null;
                     FindButton(listRows.Controls[0], "重试恢复").PerformClick();
                     Application.DoEvents();
-                    WaitUntil(() => !main.GuestShares.IsRestoring && main.GuestShares.Active().Length == 2,
+                    WaitUntil(() => !main.GuestShares.IsRestoring && main.GuestShares.Active().Length == 2 &&
+                        !Field<Button>(win, "pendingButton").Visible,
                         "G02 释放端口后未能恢复 B");
                     Check(main.GuestShares.Suspended().Length == 0, "G02 恢复后仍残留待恢复");
-                    Check(!Field<Button>(win, "pendingButton").Visible, "G02 恢复后未隐藏待恢复入口");
                     var restoredB = main.GuestShares.Active().Single(l => l.Port == portB);
                     Check(restoredB.Server.Url(restoredB.Address) == urlB, "G02 B 恢复后链接改变");
 
@@ -289,7 +291,8 @@ namespace FeiqLight.Tests
                 Check(!File.Exists(pathC) && main.GuestShares.Suspended().Length == 1, "G03 结束 C 后网络不匹配项应保留");
                 // 同一地址上的不同网络保持暂停，系统重新识别原网络后按旧链接恢复。
                 main.GuestShares.Retry(netDiffPath);
-                WaitUntil(() => !main.GuestShares.IsRestoring, "G03 异网重试未完成");
+                WaitUntil(() => !main.GuestShares.IsRestoring && HasButton(rowsPanel, "重试恢复"),
+                    "G03 异网重试后未恢复按钮");
                 Check(main.GuestShares.Suspended().Length == 1, "G03 异网同地址误恢复");
                 GuestNetwork.OverrideLookup = _ => new Dictionary<string, string>
                 {
@@ -373,7 +376,7 @@ namespace FeiqLight.Tests
                 Text = false,
                 Minutes = 1,
                 Unit = AppSettings.GuestUnitMinutes,
-                UntilTicks = DateTime.UtcNow.AddMilliseconds(350).Ticks,
+                UntilTicks = DateTime.UtcNow.AddMinutes(1).Ticks,
                 Files = new GuestLink.Source[0]
             };
             soonExpired.Save(linksDir);
@@ -381,14 +384,17 @@ namespace FeiqLight.Tests
             using (var node = new LanService(settings, FreePort(), true, "rec-g06-exp"))
             using (var main = new MainForm(node, store))
             {
+                DateTime deadline = new DateTime(soonExpired.UntilTicks, DateTimeKind.Utc);
+                main.GuestShares.UtcNow = () => deadline.AddSeconds(-1);
                 main.Show();
                 main.PrepareNetworkCallbacks();
                 node.Start();
                 main.NetworkStarted();
                 WaitUntil(() => !main.GuestShares.IsRestoring, "G06 暂停有限分享未完成扫描");
-                Thread.Sleep(500);
+                Check(main.GuestShares.Suspended().Single().CanRetryAt(deadline.Ticks - 1), "G06 到期前应可重试");
+                main.GuestShares.UtcNow = () => deadline;
                 var projected = main.GuestShares.Suspended();
-                Check(projected.Length == 1 && projected[0].Expired && !projected[0].CanRetryAt(DateTime.UtcNow.Ticks),
+                Check(projected.Length == 1 && projected[0].Expired && !projected[0].CanRetryAt(deadline.Ticks),
                     "G06 暂停中的有限分享到期后未即时转为仅清理状态");
                 // 锁定文件时触发重试，应保留已到期清理失败入口而非续命
                 using (File.Open(soonPath, FileMode.Open, FileAccess.Read, FileShare.Read))

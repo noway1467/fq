@@ -356,9 +356,11 @@ final class TaskAdapter extends BaseAdapter {
         }
         String signature=content.toString();int queued=host.service==null?0:host.service.queuedTransfers();
         boolean paged = page > 0 || more;
-        String batch = host.service == null ? "" : I18n.dynamic(host.service.transfers.resumed.summary());
+        String batch = host.service == null ? "" : host.service.transfers.resumed.summary();
+        String totals = next.size() == 1 ? I18n.tf("1 个文件 · {0} 个已完成", completed)
+                : I18n.tf("{0} 个文件 · {1} 个已完成", next.size(), completed);
         String summary = (paged ? I18n.tf("第 {0} 页 · ", page + 1) : "")
-                + I18n.tf("{0} 个文件 · {1} 个已完成", next.size(), completed)
+                + totals
                 + (total > 0 ? (paged ? "\n" : " · ") + MainActivity.size((long) done) + " / " + MainActivity.size((long) total) : "")
                 + (queued > 0 ? "\n" + I18n.tf("另有 {0} 项文件操作排队中", queued) : "")
                 + (batch.isEmpty() ? "" : "\n" + batch);

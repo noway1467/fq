@@ -75,6 +75,15 @@ namespace FeiqLight.Tests
                         Check(workArea.Contains(window.Bounds),
                             "共享窗口默认开屏超出屏幕工作区：" + window.Bounds + " vs " + workArea);
                         Layout(window); Snapshot(window, "sharing-" + theme);
+                        try
+                        {
+                            I18n.Configure("en");
+                            Layout(window);
+                            Check(window.Text == "Share & Remote" && shareCopy.Text == "Copy Code" &&
+                                list.Items.Count == 3 && service.Folders.Length == 3, "切语后共享窗口或活动目录状态异常");
+                            Snapshot(window, "sharing-en-" + theme);
+                        }
+                        finally { I18n.Configure("zh"); }
                         window.Size = window.MinimumSize; Layout(window); Check(list.Height >= list.ItemHeight, "最小尺寸连一行目录都显示不全"); Snapshot(window, "sharing-minimum-" + theme);
                         TableLayoutPanel body = (TableLayoutPanel)typeof(ToolsWindow).GetField("body", BindingFlags.NonPublic | BindingFlags.Instance).GetValue(window);
                         float nativeScale = window.CurrentVerticalDpiScale();

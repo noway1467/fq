@@ -1,5 +1,7 @@
 package org.feiqlight.android;
 
+import android.app.Dialog;
+import android.content.ClipboardManager;
 import android.text.TextUtils;
 import android.widget.TextView;
 import org.feiqlight.android.core.LanNode;
@@ -10,6 +12,7 @@ import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.GraphicsMode;
+import org.robolectric.shadows.ShadowDialog;
 import java.io.File;
 import java.util.Collections;
 import java.util.List;
@@ -21,6 +24,30 @@ import static org.junit.Assert.*;
 @Config(sdk = 35, qualifiers = "w393dp-h750dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public final class TaskI18nTest {
+    @Test public void fileMenusKeepNamesThatLookLikeCommandsOrTranslations() throws Exception {
+        try (TaskSourceTest.Fixture f = new TaskSourceTest.Fixture()) {
+            I18n.setLanguage(I18n.EN);
+            for (String name : new String[]{"设置", "A 等 个文件", "报告 等 3 个文件", "报告 · 设置"}) {
+                f.activity.fileActionsUi.sentFileActions(null, name, null, null, 0);
+                Dialog menu = ShadowDialog.getLatestDialog();
+                assertNull(menu.getWindow().getDecorView().findViewWithTag("settings-full-page"));
+                assertTrue(name, GuestRecoveryTest.hasText(menu, name));
+                GuestRecoveryTest.findButton(menu, "Copy Name").performClick();
+                ClipboardManager clipboard = f.activity.getSystemService(ClipboardManager.class);
+                assertEquals(name, clipboard.getPrimaryClip().getItemAt(0).getText().toString());
+            }
+        } finally {
+            I18n.setLanguage(I18n.ZH);
+        }
+    }
+
+    @Test public void resumedVerificationStaysActiveUntilSave() {
+        String checking = "正在校验 45%";
+        assertTrue(new TaskPageQuery("", "", 1, 0).matchesState(checking));
+        assertFalse(new TaskPageQuery("", "", 2, 0).matchesState(checking));
+        assertFalse(new TaskPageQuery("", "", 1, 0).matchesState("连接中断 · 点击重试"));
+    }
+
     @Test public void englishTaskMetaWrapsAndMatchesLocalizedSourceSearch() throws Exception {
         TimeZone previous = TimeZone.getDefault();
         TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai"));
@@ -57,12 +84,21 @@ public final class TaskI18nTest {
                 TextView outMeta = f.taskRow(1).findViewWithTag("task-meta");
                 assertEquals("To Laptop · 2.0 KB · 09:10", outMeta.getText().toString());
 
+                f.state(removed, 100, "正在校验 45%", null);
+                TextView status = f.taskRow(2).findViewWithTag("task-status");
+                assertEquals("100% · Verifying 45%", status.getText().toString());
+                f.service.transfers.resumed.add("saved", true);
+                f.service.transfers.resumed.add("failed", false);
+                f.rows(guest, outgoing, removed);
+                assertTrue(f.activity.taskAdapter.count.getText().toString().contains("Received 0 / 2 · Failed 1"));
+
                 List<String> sources = TaskSourceTest.sourceNames(f.sources());
                 assertTrue("来源栏应显示英文 Web Guest: " + sources, sources.contains("Web Guest"));
                 assertTrue("来源栏应显示英文 Removed device: " + sources, sources.contains("Removed device"));
 
                 f.search("Web Guest");
                 assertEquals(Collections.singletonList("archive.zip"), TaskSourceTest.fileNames(f.adapter()));
+                assertTrue(f.activity.taskAdapter.count.getText().toString().startsWith("1 file · "));
 
                 f.search("Removed device");
                 assertEquals(Collections.singletonList("old.log"), TaskSourceTest.fileNames(f.adapter()));

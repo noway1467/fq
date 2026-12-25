@@ -262,9 +262,9 @@ final class ChatMessageActionsUi {
                         Protocol.Attachment file = message.files.stream()
                                 .filter(item -> item.id == fileId).findFirst().orElseThrow();
                         ChatService current = a.service;
-                        a.fileActionsUi.confirm(
-                                "删除此附件记录？",
-                                file.name + "\n" + I18n.t("将停止此附件尚未完成的传输并移除记录。同批其他附件、正文和本机文件保留。"),
+                        a.fileActionsUi.confirmFile(
+                                "删除此附件记录？", file.name,
+                                "将停止此附件尚未完成的传输并移除记录。同批其他附件、正文和本机文件保留。",
                                 "删除记录",
                                 () -> {
                                     if (a.service == current
@@ -290,9 +290,9 @@ final class ChatMessageActionsUi {
                     Protocol.Attachment file = message.files.stream()
                             .filter(item -> item.id == fileId).findFirst().orElseThrow();
                     ChatService current = a.service;
-                    a.fileActionsUi.confirm(
-                            "删除这个文件？",
-                            file.name + "\n" + I18n.t("将删除本机保存的文件，聊天记录与对方文件保留。此操作无法撤销。"),
+                    a.fileActionsUi.confirmFile(
+                            "删除这个文件？", file.name,
+                            "将删除本机保存的文件，聊天记录与对方文件保留。此操作无法撤销。",
                             "删除文件",
                             () -> {
                                 if (a.service == current

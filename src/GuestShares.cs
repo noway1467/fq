@@ -10,7 +10,7 @@ namespace FeiqLight
     internal sealed class SuspendedGuestShare
     {
         internal readonly string StoragePath;
-        internal readonly string Title;
+        internal readonly GuestShareTitle Title;
         internal readonly int Port;
         internal readonly string Address;
         internal readonly long UntilTicks;
@@ -18,7 +18,7 @@ namespace FeiqLight
         internal readonly bool Expired;
         internal readonly bool Corrupted;
 
-        internal SuspendedGuestShare(string storagePath, string title, int port, string address,
+        internal SuspendedGuestShare(string storagePath, GuestShareTitle title, int port, string address,
             long untilTicks, string reason, bool expired, bool corrupted)
         {
             StoragePath = storagePath;
@@ -45,8 +45,8 @@ namespace FeiqLight
         {
             get
             {
-                if (Port > 0) return Title + "  ·  端口 " + Port;
-                return Title;
+                if (Corrupted) return I18n.Tf("损坏的分享记录 ({0})", Path.GetFileName(StoragePath));
+                return Title.DisplayName + "  ·  " + I18n.Tf("端口 {0}", Port);
             }
         }
     }
@@ -72,6 +72,7 @@ namespace FeiqLight
         private bool disposed;
         private string directoryError;
         private string cleanupError;
+        internal Func<DateTime> UtcNow = () => DateTime.UtcNow;
         internal Action<string> BeforePublishHook;
         internal event Action Changed;
 
@@ -108,7 +109,7 @@ namespace FeiqLight
 
         internal SuspendedGuestShare[] Suspended()
         {
-            long now = DateTime.UtcNow.Ticks;
+            long now = UtcNow().Ticks;
             lock (gate)
             {
                 var snapshot = new SuspendedGuestShare[suspended.Count];
@@ -185,7 +186,7 @@ namespace FeiqLight
                         if (GetPathRevisionLocked(restoredPath) != expectedPathRev
                             || !File.Exists(restoredPath)
                             || opened.Any(item => SamePath(item.StoragePath, restoredPath))
-                            || (link.UntilTicks != 0 && link.UntilTicks <= DateTime.UtcNow.Ticks))
+                            || (link.UntilTicks != 0 && link.UntilTicks <= UtcNow().Ticks))
                         {
                             throw new StaleRestoreException();
                         }
@@ -419,13 +420,12 @@ namespace FeiqLight
             }
             catch (Exception error)
             {
-                string title = "损坏的分享记录 (" + Path.GetFileName(normPath) + ")";
                 PutSuspendedIfCurrent(expected, pathRev, normPath, new SuspendedGuestShare(
-                    normPath, title, 0, null, 0, "记录无法读取或已损坏：" + error.Message, false, true));
+                    normPath, null, 0, null, 0, "记录无法读取或已损坏：" + error.Message, false, true));
                 return;
             }
 
-            if (link.UntilTicks != 0 && link.UntilTicks <= DateTime.UtcNow.Ticks)
+            if (link.UntilTicks != 0 && link.UntilTicks <= UtcNow().Ticks)
             {
                 TryCleanExpired(expected, pathRev, normPath, link);
                 return;
@@ -461,7 +461,7 @@ namespace FeiqLight
             }
             catch (Exception error)
             {
-                if (link.UntilTicks != 0 && link.UntilTicks <= DateTime.UtcNow.Ticks)
+                if (link.UntilTicks != 0 && link.UntilTicks <= UtcNow().Ticks)
                 {
                     TryCleanExpired(expected, pathRev, normPath, link);
                     return;

@@ -314,9 +314,8 @@ final class GuestTransfer implements AutoCloseable {
     }
 
     String title() {
-        if (downloads.isEmpty()) return allowUpload ? (allowText ? "接收文件与文本互传" : "接收文件") : "文本互传";
-        String name = downloads.values().iterator().next().name;
-        return downloads.size() == 1 ? name : name + " 等 " + downloads.size() + " 个文件";
+        String first = downloads.isEmpty() ? "" : downloads.values().iterator().next().name;
+        return new GuestLink.Title(first, downloads.size(), allowUpload, allowText).display();
     }
     int port() { return http.port(); }
     void activateRestored() { awaitingRestore = false; }

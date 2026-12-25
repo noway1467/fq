@@ -9,6 +9,30 @@ using System.Web.Script.Serialization;
 
 namespace FeiqLight
 {
+    // 待恢复分享只保留标题所需的元数据。切换语言时文件名始终作为原文插入。
+    internal sealed class GuestShareTitle
+    {
+        private readonly string label;
+        private readonly int count;
+
+        internal GuestShareTitle(GuestLink link)
+        {
+            count = link.Files.Length;
+            if (count > 0) label = Path.GetFileName(link.Files[0].Path);
+            else if (link.Upload) label = link.Text ? "接收文件与文本互传" : "接收文件";
+            else label = "文本互传";
+        }
+
+        internal string DisplayName
+        {
+            get
+            {
+                if (count == 0) return I18n.T(label);
+                return count == 1 ? label : I18n.Tf("{0} 等 {1} 个文件", label, count);
+            }
+        }
+    }
+
     internal sealed class GuestLink
     {
         internal sealed class Source
@@ -36,15 +60,7 @@ namespace FeiqLight
         internal GuestTransfer Server;
         internal string StoragePath;
 
-        internal string Title
-        {
-            get
-            {
-                if (Files.Length == 0) return Upload ? (Text ? "接收文件与文本互传" : "接收文件") : "文本互传";
-                string first = Path.GetFileName(Files[0].Path);
-                return Files.Length == 1 ? first : first + " 等 " + Files.Length + " 个文件";
-            }
-        }
+        internal GuestShareTitle Title { get { return new GuestShareTitle(this); } }
 
         internal void ValidateSources(Source[] current)
         {

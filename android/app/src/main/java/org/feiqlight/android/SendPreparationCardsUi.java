@@ -123,7 +123,7 @@ final class SendPreparationCardsUi extends LinearLayout {
         LinearLayout options = a.column();
         ChatStore.Conversation contact = a.conversation(item.peer);
         String name = contact == null ? item.target.name : contact.displayName();
-        menu = a.sheet(name + " · " + scope, options, null, null);
+        menu = a.fileActionsUi.itemSheet(name + " · " + scope, options);
         options.addView(a.text(I18n.dynamic(item.state), 14, a.MUTED));
         if (draft || partial) {
             a.fileActionsUi.fileAction(options, menu, draft ? "重新发送" : "继续剩余", () -> {
@@ -138,7 +138,7 @@ final class SendPreparationCardsUi extends LinearLayout {
             if (!current()) return;
             String detail = draft ? scope : name + " · " + scope
                     + "\n" + I18n.t(partial ? "已提交的邀请和原文件保留。" : "原文件保留。");
-            menu = a.fileActionsUi.confirm(action + "？", detail, action, () -> {
+            menu = a.fileActionsUi.showConfirmation(action + "？", detail, action, () -> {
                 if (current()) source.cancelPreparation(item.id);
             });
         });

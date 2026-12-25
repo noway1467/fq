@@ -273,7 +273,8 @@ public final class GuestRecoveryTest {
 
         FileFeaturesTest.Docs docs = FileFeaturesTest.provider(app);
         docs.stableMetadata = true;
-        String sharedId = docs.createDocument("root", "text/plain", "共享文档 English 长文件名.txt");
+        String sharedName = "设置 · 共享文档 English 长文件名.txt";
+        String sharedId = docs.createDocument("root", "text/plain", sharedName);
         Uri sharedUri = DocumentsContract.buildDocumentUri("feiq.documents", sharedId);
         byte[] sharedBytes = "shared-uri-payload-2026".getBytes(StandardCharsets.UTF_8);
         Files.write(docs.files.get(sharedId).toPath(), sharedBytes);
@@ -351,6 +352,23 @@ public final class GuestRecoveryTest {
                 assertEquals(2, sessions.suspended().size());
 
                 MainActivity activity = ac2.get();
+                try {
+                    I18n.setLanguage(I18n.EN);
+                    activity.guestSharingUi.showPanel(sessions.active().get(0));
+                    Dialog detail = ShadowDialog.getLatestDialog();
+                    assertTrue(hasText(detail, sharedName));
+                    detail.dismiss();
+                    activity.guestSharingUi.showGuest();
+                    Dialog active = ShadowDialog.getLatestDialog();
+                    assertTrue(hasText(active, sharedName));
+                    active.dismiss();
+                    new GuestListUi(activity, service2).showSuspended();
+                    Dialog pending = ShadowDialog.getLatestDialog();
+                    assertTrue(hasText(pending, sharedName + " · Port " + portB));
+                    pending.dismiss();
+                } finally {
+                    I18n.setLanguage(I18n.ZH);
+                }
                 activity.guestSharingUi.showGuest();
                 Dialog listDialog = ShadowDialog.getLatestDialog();
                 assertTrue("默认列表标题应显示开放数 1", hasText(listDialog, "分享列表 · 1"));

@@ -71,7 +71,7 @@ namespace FeiqLight
                 ResizeComposer();
             }
             int totalCount = attachments.Count + (longText ? 1 : 0);
-            queued.Text = totalCount > 0 ? I18n.Tf("{0} 项", totalCount) : "";
+            queued.Text = !show ? "" : totalCount == 1 ? I18n.T("1 项") : I18n.Tf("{0} 项", totalCount);
             attachmentStrip.SetItems(attachments, longText);
             if (clearAttachmentsButton != null) clearAttachmentsButton.Enabled = attachments.Count > 0;
         }

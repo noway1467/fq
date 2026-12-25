@@ -287,7 +287,7 @@ final class GuestListUi {
         LinearLayout card = a.column();
         card.setBackground(a.shape(a.PALE, MainActivity.CONTROL_RADIUS));
         card.setPadding(a.dp(12), a.dp(12), a.dp(12), a.dp(10));
-        TextView title = a.text(I18n.dynamic(server.title()), 15, a.INK);
+        TextView title = a.text(server.title(), 15, a.INK);
         title.setTypeface(null, Typeface.BOLD);
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);
@@ -344,7 +344,7 @@ final class GuestListUi {
         LinearLayout card = a.column();
         card.setBackground(a.shape(a.PALE, MainActivity.CONTROL_RADIUS));
         card.setPadding(a.dp(12), a.dp(12), a.dp(12), a.dp(10));
-        TextView title = a.text(I18n.dynamic(item.displayName()), 15, a.INK);
+        TextView title = a.text(item.displayName(), 15, a.INK);
         title.setTypeface(null, Typeface.BOLD);
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);

@@ -146,13 +146,18 @@ final class I18n {
         if (remaining != null) return remaining;
         int batchSplit = text.lastIndexOf(" 等 ");
         if (batchSplit > 0 && text.endsWith(" 个文件")) {
-            String count = text.substring(batchSplit + 3, text.length() - 4);
+            String count = sliceBetween(text.substring(batchSplit), " 等 ", " 个文件");
             if (isAsciiDigits(count)) {
                 try {
                     int total = Integer.parseInt(count);
-                    if (total >= 2) return text.substring(0, batchSplit) + " (" + total + " files)";
+                    if (total >= 2) return tf("{0} 等 {1} 个文件", text.substring(0, batchSplit), total);
                 } catch (NumberFormatException ignored) { }
             }
+            return text;
+        }
+        if (text.startsWith("正在校验 ") && text.endsWith("%")) {
+            String percent = sliceBetween(text, "正在校验 ", "%");
+            if (isAsciiDigits(percent)) return tf("正在校验 {0}%", percent);
         }
         if (text.startsWith("对方已保存 ")) return "Peer saved " + text.substring(6);
         if (text.startsWith("已接收 ")) return "Received " + text.substring(4);
@@ -167,10 +172,10 @@ final class I18n {
         if (text.startsWith("发送给 ")) return "To " + text.substring(4);
         if (text.startsWith("来自 ")) return "From " + text.substring(3);
         if (text.startsWith("端口 ")) return "Port " + text.substring(3);
-        if (text.startsWith("已选 ") && text.endsWith(" 条")) {
+        if (text.length() > 5 && text.startsWith("已选 ") && text.endsWith(" 条")) {
             return text.substring(3, text.length() - 2) + " selected";
         }
-        if (text.startsWith("第 ") && text.endsWith(" 页")) {
+        if (text.length() > 4 && text.startsWith("第 ") && text.endsWith(" 页")) {
             return "Page " + text.substring(2, text.length() - 2);
         }
         if (text.endsWith(" 人在线")) return text.substring(0, text.length() - 4) + " online";
@@ -224,7 +229,7 @@ final class I18n {
             if (isAsciiDigits(days)) {
                 if (after.isEmpty()) return lead + days + "d left";
                 if (after.startsWith(" ") && after.endsWith(" 小时")) {
-                    String hours = after.substring(1, after.length() - 3);
+                    String hours = sliceBetween(after, " ", " 小时");
                     if (isAsciiDigits(hours)) return lead + days + "d " + hours + " hr left";
                 }
             }
@@ -236,7 +241,7 @@ final class I18n {
             if (isAsciiDigits(hours)) {
                 if (after.isEmpty()) return lead + hours + " hr left";
                 if (after.startsWith(" ") && after.endsWith(" 分钟")) {
-                    String mins = after.substring(1, after.length() - 3);
+                    String mins = sliceBetween(after, " ", " 分钟");
                     if (isAsciiDigits(mins)) return lead + hours + " hr " + mins + " min left";
                 }
             }

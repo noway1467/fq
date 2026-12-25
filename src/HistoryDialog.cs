@@ -23,6 +23,7 @@ namespace FeiqLight
         private readonly Action render;
         private readonly Action<string> search;
         private readonly Action resetPage;
+        private readonly Action languageChanged;
         internal bool RestoreMaximized { get { return placement != null && placement.Maximized; } }
 
         public HistoryDialog(
@@ -154,6 +155,7 @@ namespace FeiqLight
 
             int page = 0;
             int totalPages = 0;
+            int totalRecords = 0;
             string[] names = { "全部记录", "图片 / 视频", "文件", "链接" };
             string[] glyphs = { "history", "image", "folder", "link" };
             for (int index = 0; index < names.Length; index++)
@@ -280,6 +282,40 @@ namespace FeiqLight
             Surface.Controls.Add(pageBar);
             frame.BringToFront();
 
+            Action updateSummary = delegate
+            {
+                bool filtered = input.Input.TextLength > 0;
+                string totalText = totalRecords == 1
+                    ? I18n.T(filtered ? "找到 1 条匹配记录" : "共 1 条记录")
+                    : I18n.Tf(filtered ? "找到 {0} 条匹配记录" : "共 {0} 条记录", totalRecords);
+                summary.Text = I18n.T(names[category]) + " · " + totalText +
+                    (totalPages == 0 ? "" : " · " + I18n.Tf("第 {0} / {1} 页", page + 1, totalPages));
+            };
+            languageChanged = delegate
+            {
+                Text = I18n.Tf("聊天记录 · {0}", peer.DisplayName);
+                summary.AccessibleName = I18n.T("聊天记录搜索结果");
+                input.Input.AccessibleName = I18n.T("搜索聊天记录");
+                input.Placeholder = I18n.T("搜索消息或文件名");
+                input.Invalidate();
+                destination.AccessibleName = I18n.T("跳转页码");
+                destinationShell.Placeholder = I18n.T("页码");
+                last.Text = last.AccessibleName = I18n.T("末页");
+                go.Text = I18n.T("跳转");
+                foreach (Control number in numbers.Controls) number.AccessibleName = I18n.Tf("第 {0} 页", number.Text);
+                for (int index = 0; index < names.Length; index++)
+                {
+                    Control tab = categoryTabs.Controls[index];
+                    tab.AccessibleName = I18n.T(names[index]);
+                    tab.AccessibleDescription = index == category ? I18n.T("已选中") : "";
+                    tips.SetToolTip(tab, tab.AccessibleName);
+                }
+                body.RefreshLanguage();
+                if (searchDebounce.Enabled) return;
+                // 媒体卡片含文件数，读取失败时也需按当前语言重新呈现错误。
+                if (category == 1 || !pageBar.Enabled) render();
+                else updateSummary();
+            };
             render = async delegate
             {
                 if (reading != null) reading.Cancel();
@@ -383,7 +419,8 @@ namespace FeiqLight
                         }
                     }
                     if (main != null) main.CheckLocalFilesAsync(found.Records);
-                    totalPages = found.Total == 0 ? 0 : (found.Total - 1) / LocalStore.ArchivePage.Size + 1;
+                    totalRecords = found.Total;
+                    totalPages = totalRecords == 0 ? 0 : (totalRecords - 1) / LocalStore.ArchivePage.Size + 1;
                     while (numbers.Controls.Count > 0) numbers.Controls[0].Dispose();
                     int first = Math.Max(1, Math.Min(page, totalPages - 2));
                     for (int number = first; number <= Math.Min(totalPages, first + 2); number++)
@@ -410,11 +447,7 @@ namespace FeiqLight
                     last.Enabled = page + 1 < totalPages;
                     pageBar.Enabled = true;
                     pageBar.Visible = totalPages > 1;
-                    string totalText = query.Length == 0
-                        ? I18n.Tf("共 {0} 条记录", found.Total)
-                        : I18n.Tf("找到 {0} 条匹配记录", found.Total);
-                    summary.Text = I18n.T(names[category]) + " · " + totalText +
-                        (totalPages == 0 ? "" : " · " + I18n.Tf("第 {0} / {1} 页", page + 1, totalPages));
+                    updateSummary();
                 }
                 catch (OperationCanceledException) { }
                 catch (Exception error)
@@ -466,6 +499,7 @@ namespace FeiqLight
                     main.DeleteMessages(peer, selected, this);
                 };
             }
+            I18n.Changed += languageChanged;
             render();
         }
 
@@ -547,6 +581,7 @@ namespace FeiqLight
         {
             if (disposing && !IsDisposed)
             {
+                I18n.Changed -= languageChanged;
                 searchDebounce.Stop();
                 searchDebounce.Dispose();
                 if (reading != null) reading.Cancel();

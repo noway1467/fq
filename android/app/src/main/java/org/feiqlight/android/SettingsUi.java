@@ -206,7 +206,7 @@ final class SettingsUi {
         autoUpdates.setContentDescription(I18n.t("自动检查更新"));
         box.addView(a.navigationMenusUi.aboutContent(autoUpdates));
 
-        Dialog settingsDialog = a.sheet("设置", box, "保存", dialog -> saveSettings(
+        Dialog settingsDialog = settingsPanel(box, dialog -> saveSettings(
                 dialog, prefs, name, group, port, avatarValue[0], languageValue[0], initialLanguage,
                 autoConnect, keepBackground, diagnosticValue[0], autoUpdates, filesSettings, appearance,
                 initialAccent, initialBackground, initialBackgroundImage, initialFontSize));
@@ -666,7 +666,8 @@ final class SettingsUi {
                 new Rect(0, 0, field.getWidth(), field.getHeight()), true));
     }
 
-    Dialog settingsPanel(View content, Consumer<Dialog> handler) {
+    private Dialog settingsPanel(View content, Consumer<Dialog> handler) {
+        a.fileClick++;
         a.finishSelection();
         Dialog dialog = new Dialog(a, R.style.AppTheme) {
             @Override public boolean dispatchTouchEvent(MotionEvent event) {

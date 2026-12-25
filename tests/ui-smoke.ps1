@@ -31,6 +31,7 @@ foreach ($asset in $webAssets) {
 }
 $arguments += @("/resource:$project/src/emoji-atlas.png,FeiqLight.EmojiAtlas.png",
     "/resource:$project/src/emoji-atlas.txt,FeiqLight.EmojiAtlas.txt",
+    "/resource:$project/assets/i18n/en.txt,FeiqLight.I18n.en.txt",
     "/resource:$project/assets/avatars/atlas.png,FeiqLight.Avatars.png",
     "/resource:$project/assets/avatars/catalog.txt,FeiqLight.Avatars.txt")
 . "$project/tools/webp-resources.ps1"

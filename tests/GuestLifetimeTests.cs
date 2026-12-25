@@ -47,7 +47,8 @@ namespace FeiqLight.Tests
             long deadline = 0;
             string source = Path.Combine(root, "分享目录");
             Directory.CreateDirectory(source);
-            File.WriteAllText(Path.Combine(source, "资料 English 长文件名.txt"), "original");
+            const string sourceName = "设置 · 资料 English 长文件名.txt";
+            File.WriteAllText(Path.Combine(source, sourceName), "original");
             for (int run = 0; run < 2; run++)
             {
                 Theme.Configure(run > 0, "blue");
@@ -108,6 +109,18 @@ namespace FeiqLight.Tests
                     Click(window, "sharesButton");
                     var panel = Field<Form>(window, "shareList");
                     Snapshot(panel, Path.Combine(output, run == 0 ? "list-light.png" : "list-dark.png"));
+                    try
+                    {
+                        I18n.Configure("en");
+                        main.ApplyLanguage();
+                        Check(Controls(panel).OfType<Label>().Any(label => label.Text == sourceName),
+                            "英文分享列表改写了文件名");
+                    }
+                    finally
+                    {
+                        I18n.Configure("zh");
+                        main.ApplyLanguage();
+                    }
                     if (run == 1)
                     {
                         Check(timed.Server.Texts(true).Length == 0, "重启恢复了文本");
@@ -255,6 +268,18 @@ namespace FeiqLight.Tests
                         node.Settings.GuestAllowUpload = previousUpload;
                         try
                         {
+                            Button qrCopy = Field<Button>(qrDialog, "copyButton");
+                            IDataObject original = Clipboard.GetDataObject();
+                            try
+                            {
+                                qrCopy.PerformClick();
+                                Check(qrCopy.Text == "已复制", "二维码复制未反馈");
+                            }
+                            finally
+                            {
+                                if (original != null) Clipboard.SetDataObject(original, true);
+                                else Clipboard.Clear();
+                            }
                             Click(window, "sharesButton");
                             Form switchList = Field<Form>(window, "shareList");
                             Control otherRow = Field<Panel>(switchList, "rows").Controls.Cast<Control>()
@@ -264,10 +289,12 @@ namespace FeiqLight.Tests
                             Bitmap switchedQr = Field<Bitmap>(qrDialog, "qrBitmap");
                             Check(ReferenceEquals(qrDialog, Field<Form>(window, "qrDialog")) && qrDialog.Visible &&
                                 dialogUrlBox.Text == otherLink.Server.Url(otherLink.Address) &&
-                                dialogSummary.Text.Contains("仅下载") &&
+                                dialogSummary.Text.Contains("文本互传") && !dialogSummary.Text.Contains("仅下载") &&
                                 !dialogSummary.Text.Contains("允许上传") &&
+                                pillLabel.Text == dialogSummary.Text &&
                                 switchedQr != null && !ReferenceEquals(dialogQrMin, switchedQr),
-                                "从分享列表切换其他活跃分享详情时未实时同步已打开的二维码弹窗");
+                                "纯文本分享切换后二维码或权限不符：" + dialogSummary.Text);
+                            Check(qrCopy.Text == "复制链接", "新链接沿用了旧链接的已复制提示");
                             GuestLink primaryLink = main.GuestShares.Active()
                                 .Single(link => ReferenceEquals(link.Server, session));
                             Click(window, "sharesButton");
@@ -288,9 +315,16 @@ namespace FeiqLight.Tests
                         string previousLang = I18n.Language;
                         try
                         {
+                            Click(window, "textTransfer");
+                            var textPanel = Field<GuestTextWindow>(window, "textWindow");
+                            Field<ChatEditor>(textPanel, "draft").Text = "设置";
                             I18n.Configure("en");
                             window.ApplyLanguage();
                             Application.DoEvents();
+                            Check(textPanel.Text == "Text Exchange" &&
+                                Field<ChatEditor>(textPanel, "draft").Text == "设置",
+                                "文本互传窗口切语失败或改写了草稿");
+                            textPanel.Close();
                             Check(qrDialog.Text == "Web Drop QR Code" &&
                                 dialogSummary.Text.Contains("Allow Upload") &&
                                 dialogSummary.Text.Contains("Text Exchange") &&

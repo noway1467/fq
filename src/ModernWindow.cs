@@ -376,6 +376,7 @@ namespace FeiqLight
             chrome.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 138));
             chrome.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             caption.Dock = DockStyle.Fill;
+            caption.UseMnemonic = false;
             caption.Padding = new Padding(15, 0, 0, 0);
             caption.Margin = Padding.Empty;
             chrome.Controls.Add(caption, 0, 0);

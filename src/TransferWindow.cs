@@ -418,7 +418,11 @@ namespace FeiqLight
             if (empty.Visible != emptyVisible) empty.Visible = emptyVisible;
             if (empty.Text != emptyText) empty.Text = emptyText;
             double total=rows.Sum(i=>(double)i.File.Size),done=rows.Sum(i=>i.File.Size*(i.DisplayPercent/100.0));
-            string summaryText = I18n.Tf("{0} 个文件 · {1} 个已完成", rows.Length, rows.Count(i => i.Complete)) + (total > 0 ? " · " + Theme.SizeText((long)done) + " / " + Theme.SizeText((long)total) : "");
+            int completed = rows.Count(i => i.Complete);
+            string summaryText = rows.Length == 1
+                ? I18n.Tf("1 个文件 · {0} 个已完成", completed)
+                : I18n.Tf("{0} 个文件 · {1} 个已完成", rows.Length, completed);
+            if (total > 0) summaryText += " · " + Theme.SizeText((long)done) + " / " + Theme.SizeText((long)total);
             if (summary.Text != summaryText) summary.Text = summaryText;
             UpdateQuickBatchButtons(rows);
             timer.Enabled = Visible && WindowState != FormWindowState.Minimized && rows.Any(row => row.Active);
