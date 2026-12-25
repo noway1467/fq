@@ -179,6 +179,16 @@ namespace FeiqLight
                 RenderList(true);
             }
 
+            internal void ApplyLanguage()
+            {
+                if (IsDisposed || Disposing) return;
+                create.Text = I18n.T("新建分享");
+                visibleLinks = null;
+                visibleSuspendedSignature = null;
+                themeDirty = true;
+                RenderList(true);
+            }
+
             private void OnSharesChanged()
             {
                 if (IsDisposed || Disposing) return;
@@ -364,7 +374,7 @@ namespace FeiqLight
                             BackColor = Theme.Canvas, Tag = link
                         };
                         row.SetBounds(pad, y, width, (int)(99 * scale));
-                        var titleLabel = Theme.Label(link.Title, Theme.Section, Theme.Ink);
+                        var titleLabel = Theme.Label(I18n.Dynamic(link.Title), Theme.Section, Theme.Ink);
                         var detailLabel = Theme.Label(Status(link), Theme.Small, Theme.Muted);
                         foreach (Label label in new[] { titleLabel, detailLabel })
                         {
@@ -451,7 +461,7 @@ namespace FeiqLight
                             Radius = 12, Border = Color.Empty, Fill = Theme.Surface, BackColor = Theme.Canvas
                         };
                         noticeCard.SetBounds(pad, y, width, (int)(54 * scale));
-                        var msg = Theme.Label(dirError, Theme.Small, Theme.Danger);
+                        var msg = Theme.Label(I18n.Dynamic(dirError), Theme.Small, Theme.Danger);
                         msg.AutoSize = false;
                         msg.AutoEllipsis = true;
                         msg.BackColor = Theme.Surface;
@@ -473,7 +483,7 @@ namespace FeiqLight
                             BackColor = Theme.Canvas, Tag = current
                         };
                         row.SetBounds(pad, y, width, (int)(99 * scale));
-                        var title = Theme.Label(current.DisplayName, Theme.Section, Theme.Ink);
+                        var title = Theme.Label(I18n.Dynamic(current.DisplayName), Theme.Section, Theme.Ink);
                         var detail = Theme.Label(I18n.Dynamic(current.Reason), Theme.Small, Theme.Danger);
                         foreach (Label label in new[] { title, detail })
                         {

@@ -271,7 +271,7 @@ final class NavigationMenusUi {
         repoBg.setStroke(a.dp(1), a.LINE);
         repository.setBackground(new RippleDrawable(ColorStateList.valueOf(a.accentSoftColor()), repoBg, null));
         repository.setFocusable(true);
-        repository.setContentDescription("GitHub 仓库：github.com/noway1467/fq");
+        repository.setContentDescription(I18n.t("GitHub 仓库：github.com/noway1467/fq"));
         IconButton source = new IconButton(a, "code", "源码", a.BLUE);
         source.setClickable(false);
         source.setFocusable(false);
@@ -722,9 +722,7 @@ final class NavigationMenusUi {
         String action = request.getAction();
         if (!Intent.ACTION_SEND.equals(action) && !Intent.ACTION_SEND_MULTIPLE.equals(action)) return;
         List<ChatStore.Conversation> choices = new ArrayList<>();
-        for (ChatStore.Conversation c : a.service.conversations()) {
-            if (c.peer.online) choices.add(c);
-        }
+        for (ChatStore.Conversation c : a.service.conversations()) if (c.peer.online) choices.add(c);
         if (choices.isEmpty()) return;
         LinearLayout box = a.column();
         Dialog dialog = a.sheet("分享到飞Q · 选择联系人", box, null, null);
@@ -754,13 +752,11 @@ final class NavigationMenusUi {
                     CharSequence text = request.getCharSequenceExtra(Intent.EXTRA_TEXT);
                     if (!uris.isEmpty()) a.service.sendFiles(contact.peer, uris);
                     if (text != null && !text.toString().trim().isEmpty()) {
-                        a.service.send(
-                                contact.peer, MessageText.normalizeLineBreaks(text.toString()),
-                                false, success -> { });
+                        a.service.send(contact.peer, MessageText.normalizeLineBreaks(text.toString()), false, s -> { });
                     }
                     a.open(contact.peer.id());
                 } catch (RuntimeException error) {
-                    a.error("分享内容无效：" + error.getMessage());
+                    a.error(I18n.tf("分享内容无效：{0}", error.getMessage()));
                 }
             });
         }

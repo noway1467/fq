@@ -329,13 +329,15 @@ final class TaskAdapter extends BaseAdapter {
         List<ChatStore.FileTask> next=new ArrayList<>();
         int completed=0;
         double total=0,done=0;
-        StringBuilder content=new StringBuilder();
+        StringBuilder content=new StringBuilder(I18n.language()).append('\0');
         for(ChatStore.FileTask item:all){String source=item.guestFile!=null?"guest":"peer:"+item.peer;
             if(!selectedSource.isEmpty()&&!selectedSource.equals(source))continue;
             String state=host.taskState(item);
             ChatStore.Conversation contact=host.conversation(item.peer);
-            String name=item.guestFile!=null?"浏览器访客":contact==null?"已移除的设备":contact.displayName();
-            if (!selection.matchesText(item, name) || !selection.matchesState(state)) continue;
+            String rawName=item.guestFile!=null?"浏览器访客":contact==null?"已移除的设备":contact.displayName();
+            String name=item.guestFile!=null?I18n.t("浏览器访客"):contact==null?I18n.t("已移除的设备"):contact.displayName();
+            if ((!selection.matchesText(item, name) && !selection.matchesText(item, rawName))
+                    || !selection.matchesState(state)) continue;
             next.add(item);
             if (MediaPreview.supported(item.file.name)) {
                 content.append(TaskThumbnails.origin(host, item)).append('\0');
@@ -430,9 +432,13 @@ final class TaskAdapter extends BaseAdapter {
         TaskThumbnails.Icon icon = box.findViewWithTag("task-icon");
         int percent=MainActivity.taskComplete(state)?100:state.equals("本机文件已删除")||p==null?0:p.percent;
         icon.bind(item, state, percent);
-        ((TextView)box.findViewWithTag("task-meta")).setText(I18n.t(item.message.outgoing?"发送给 ":"来自 ")
-                +(item.guestFile!=null?I18n.t("浏览器访客"):contact==null?I18n.t("已移除的设备"):contact.displayName())
-                +" · "+MainActivity.size(item.file.size)+(time.isEmpty()?"":" · "+time));
+        String peerName = item.guestFile != null
+                ? I18n.t("浏览器访客")
+                : contact == null ? I18n.t("已移除的设备") : contact.displayName();
+        String metaText = I18n.tf(item.message.outgoing ? "发送给 {0}" : "来自 {0}", peerName)
+                + " · " + MainActivity.size(item.file.size)
+                + (time.isEmpty() ? "" : " · " + time);
+        ((TextView) box.findViewWithTag("task-meta")).setText(metaText);
         String label=host.taskLabel(item,state,p);
         TextView status=box.findViewWithTag("task-status");
         status.setText(label);

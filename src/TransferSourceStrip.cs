@@ -30,14 +30,21 @@ namespace FeiqLight
         private int MaximumOffset { get { return Math.Max(0, items.Length * ItemWidth - Viewport.Width); } }
         bool IWheelScrollTarget.CanWheelScroll { get { return MaximumOffset > 0; } }
 
+        internal void ApplyLanguage()
+        {
+            AccessibleName = I18n.T("传输任务来源");
+            AccessibleDescription = I18n.T("鼠标滚轮或按住拖动横向滚动，左右键切换来源");
+            Invalidate();
+        }
+
         internal TransferSourceStrip()
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
             TabStop = true;
             BackColor = Theme.Surface;
-            AccessibleName = "传输任务来源";
+            AccessibleName = I18n.T("传输任务来源");
             AccessibleRole = AccessibleRole.List;
-            AccessibleDescription = "鼠标滚轮或按住拖动横向滚动，左右键切换来源";
+            AccessibleDescription = I18n.T("鼠标滚轮或按住拖动横向滚动，左右键切换来源");
             Theme.Changed += ApplyColors;
         }
 
@@ -228,9 +235,17 @@ namespace FeiqLight
             private int Index { get { return Array.FindIndex(owner.items, item => item.Id == id); } }
             internal SourceAccessibility(TransferSourceStrip owner, int index) { this.owner = owner; id = owner.items[index].Id; name = owner.items[index].Name; }
             public override AccessibleObject Parent { get { return owner.AccessibilityObject; } }
-            public override string Name { get { int index = Index; return (index < 0 ? name : owner.items[index].Name) + (id == owner.selectedId ? " · 已选中" : " · 未选中"); } }
+            public override string Name
+            {
+                get
+                {
+                    int index = Index;
+                    string label = index < 0 ? name : owner.items[index].Name;
+                    return label + " · " + I18n.T(id == owner.selectedId ? "已选中" : "未选中");
+                }
+            }
             public override AccessibleRole Role { get { return AccessibleRole.RadioButton; } }
-            public override string DefaultAction { get { return "选择"; } }
+            public override string DefaultAction { get { return I18n.T("选择"); } }
             public override Rectangle Bounds { get { int index = Index; return index < 0 ? Rectangle.Empty : owner.RectangleToScreen(Rectangle.Intersect(owner.ItemBounds(index), owner.Viewport)); } }
             public override AccessibleStates State
             {

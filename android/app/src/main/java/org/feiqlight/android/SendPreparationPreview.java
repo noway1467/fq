@@ -30,7 +30,7 @@ final class SendPreparationPreview {
         uri = item.previews.getOrDefault(original, original);
         name = index < item.names.size() ? item.names.get(index) : null;
         if (TextUtils.isEmpty(name)) name = original.getLastPathSegment();
-        if (TextUtils.isEmpty(name)) name = item.tree == null ? "文件" : "文件夹";
+        if (TextUtils.isEmpty(name)) name = I18n.t(item.tree == null ? "文件" : "文件夹");
         name = name.substring(name.lastIndexOf('/') + 1);
     }
 
@@ -86,7 +86,7 @@ final class SendPreparationPreview {
             });
         }
         if (total - start > count) {
-            TextView all = a.text("查看全部 " + (total - start) + " 个文件", 14, a.outgoingMeta());
+            TextView all = a.text(I18n.tf("查看全部 {0} 个文件", total - start), 14, a.outgoingMeta());
             all.setMinHeight(a.dp(42));
             all.setGravity(Gravity.CENTER_VERTICAL);
             all.setOnClickListener(view -> showNames(a, item, start));
@@ -97,7 +97,7 @@ final class SendPreparationPreview {
     private static void showNames(MainActivity a, Preparation item, int start) {
         LinearLayout list = a.column();
         Dialog dialog = a.sheet("本批文件", list, null, null);
-        TextView next = a.text("显示更多文件", 14, a.BLUE);
+        TextView next = a.text(I18n.t("显示更多文件"), 14, a.BLUE);
         next.setGravity(Gravity.CENTER);
         next.setMinHeight(a.dp(48));
         list.addView(next);
@@ -148,8 +148,8 @@ final class SendPreparationPreview {
         title.setOnClickListener(v -> a.sheet("文件名", a.text(name, 15, a.INK), null, null));
         if (media) info.addView(title, a.weight());
         else info.addView(title);
-        String detail = directory ? "文件夹" : size >= 0 ? MainActivity.size(size) : "";
-        if (unavailable) detail = "来源不可用，请重新选择";
+        String detail = directory ? I18n.t("文件夹") : size >= 0 ? MainActivity.size(size) : "";
+        if (unavailable) detail = I18n.t("来源不可用，请重新选择");
         if (!detail.isEmpty()) info.addView(a.text(detail, 12, a.outgoingMeta()));
         slot.addView(row);
     }

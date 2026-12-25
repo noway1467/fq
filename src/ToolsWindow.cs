@@ -123,7 +123,14 @@ namespace FeiqLight
 
             // 共享目录列表卡片
             RoundedPanel listFrame = new RoundedPanel { Dock = DockStyle.Fill, Fill = Theme.Surface, Border = Theme.Line, Radius = 12, Padding = new Padding(8), Margin = new Padding(0, 0, 0, 12) };
-            folders.Dock = DockStyle.Fill; folders.BorderStyle = BorderStyle.None; folders.BackColor = Theme.Surface; folders.ForeColor = Theme.Ink; folders.IntegralHeight = false; folders.DrawMode = DrawMode.OwnerDrawFixed; folders.ItemHeight = 62; folders.AccessibleName = "共享文件夹列表";
+            folders.Dock = DockStyle.Fill;
+            folders.BorderStyle = BorderStyle.None;
+            folders.BackColor = Theme.Surface;
+            folders.ForeColor = Theme.Ink;
+            folders.IntegralHeight = false;
+            folders.DrawMode = DrawMode.OwnerDrawFixed;
+            folders.ItemHeight = 62;
+            folders.AccessibleName = I18n.T("共享文件夹列表");
             folders.DrawItem += DrawFolder; folders.SelectedIndexChanged += delegate { removeFolder.Enabled = folders.SelectedItem != null; tips.SetToolTip(folders, folders.SelectedItem as string); };
             folders.DoubleClick += delegate { OpenSelectedFolder(); };
             folders.MouseMove += delegate(object sender, MouseEventArgs e) { int index = folders.IndexFromPoint(e.Location); string path = index < 0 ? "" : (string)folders.Items[index]; if (tips.GetToolTip(folders) != path) tips.SetToolTip(folders, path); };
@@ -286,7 +293,10 @@ namespace FeiqLight
             {
                 RectangleF chip = new RectangleF(card.Right - hintWidth - 10F * scale, card.Top + (card.Height - 24F * scale) / 2F, hintWidth, 24F * scale);
                 if (selected) using (GraphicsPath chipPath = Theme.RoundedF(chip, 12F * scale)) using (Brush chipFill = new SolidBrush(Theme.Surface)) e.Graphics.FillPath(chipFill, chipPath);
-                TextRenderer.DrawText(e.Graphics, "双击打开", Theme.Small, Rectangle.Round(chip), selected ? Theme.Blue : Theme.Muted, TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine | TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                TextRenderer.DrawText(e.Graphics, I18n.T("双击打开"), Theme.Small, Rectangle.Round(chip),
+                    selected ? Theme.Blue : Theme.Muted,
+                    TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine |
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
             }
         }
         private int Confirm(string address)

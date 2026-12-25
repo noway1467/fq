@@ -665,6 +665,30 @@ public final class UiSettingsFlowTest extends UiTestSupport {
 
             assertEquals(I18n.EN, context.getSharedPreferences("settings", 0).getString(I18n.KEY, ""));
             assertEquals(I18n.EN, I18n.language());
+            assertEquals("Receive files & text", I18n.dynamic("接收文件与文本互传"));
+            assertEquals("Receive files & text  ·  Port 54321", I18n.dynamic("接收文件与文本互传  ·  端口 54321"));
+            assertEquals("report.pdf (3 files)", I18n.dynamic("report.pdf 等 3 个文件"));
+            assertEquals("report.pdf (3 files)  ·  Port 54321", I18n.dynamic("report.pdf 等 3 个文件  ·  端口 54321"));
+            assertEquals("Share File", I18n.t("分享文件"));
+            assertEquals("Shared Files", I18n.t("已分享文件"));
+            assertEquals("Copied File location", I18n.tf("已复制{0}", I18n.t("文件位置")));
+            assertEquals("59 min left", I18n.dynamic("剩余 59 分钟"));
+            assertEquals("~2 hr 15 min left", I18n.dynamic("剩余约 2 小时 15 分钟"));
+            assertEquals("2d 3 hr left", I18n.dynamic("剩余 2 天 3 小时"));
+            assertEquals("剩余 -1 分钟", I18n.dynamic("剩余 -1 分钟"));
+            assertEquals(
+                    "Check failed (Update checks are rate-limited. Try again later.)",
+                    I18n.dynamic("检查失败（检查更新过于频繁，请稍后重试）"));
+            Bitmap refreshBmp = Bitmap.createBitmap(24, 24, Bitmap.Config.ARGB_8888);
+            try {
+                MenuIcon retryIcon = new MenuIcon(activity, "只重试当前列表中的失败项", Color.BLACK);
+                retryIcon.setBounds(0, 0, 24, 24);
+                retryIcon.draw(new Canvas(refreshBmp));
+                assertEquals("刷新箭头不应画在旧歪斜位置 (15,3)", 0, Color.alpha(refreshBmp.getPixel(15, 3)));
+                assertTrue("刷新箭头末端应位于右下切线区", Color.alpha(refreshBmp.getPixel(19, 8)) > 0);
+            } finally {
+                refreshBmp.recycle();
+            }
             assertEquals("0 online", ((TextView) field(activity, "subtitle")).getText().toString());
             EditText search = (EditText) field(activity, "search");
             assertEquals("Search", search.getHint().toString());

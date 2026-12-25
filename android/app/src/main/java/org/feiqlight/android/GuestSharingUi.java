@@ -115,7 +115,7 @@ final class GuestSharingUi {
         badge.setBackground(a.shape(
                 MainActivity.blendColor(a.ONLINE, a.SURFACE, a.isDarkTheme() ? .28f : .14f), 99));
         card.addView(badge, new LinearLayout.LayoutParams(-2, -2));
-        TextView title = a.text(active.title(), 15, a.INK);
+        TextView title = a.text(I18n.dynamic(active.title()), 15, a.INK);
         title.setPadding(0, a.dp(8), 0, 0);
         title.setMaxLines(2);
         title.setEllipsize(TextUtils.TruncateAt.END);

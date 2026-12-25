@@ -108,9 +108,16 @@ final class I18n {
             String[] parts = line.split(" · ", -1);
             boolean changed = false;
             for (int i = 0; i < parts.length; i++) {
-                String next = translateSegment(parts[i], map);
-                if (!next.equals(parts[i])) {
-                    parts[i] = next;
+                String part = parts[i];
+                String trimmed = part.trim();
+                if (trimmed.isEmpty()) continue;
+                String next = translateSegment(trimmed, map);
+                if (!next.equals(trimmed)) {
+                    int lead = 0;
+                    while (lead < part.length() && Character.isWhitespace(part.charAt(lead))) lead++;
+                    int end = part.length();
+                    while (end > lead && Character.isWhitespace(part.charAt(end - 1))) end--;
+                    parts[i] = part.substring(0, lead) + next + part.substring(end);
                     changed = true;
                 }
             }
@@ -135,10 +142,17 @@ final class I18n {
             }
         }
 
-        if (text.startsWith("剩余约 ")) {
-            String rest = text.substring(4);
-            if (rest.endsWith(" 分钟")) return "~" + rest.substring(0, rest.length() - 3) + " min left";
-            if (rest.endsWith(" 秒")) return "~" + rest.substring(0, rest.length() - 2) + "s left";
+        String remaining = translateRemaining(text);
+        if (remaining != null) return remaining;
+        int batchSplit = text.lastIndexOf(" 等 ");
+        if (batchSplit > 0 && text.endsWith(" 个文件")) {
+            String count = text.substring(batchSplit + 3, text.length() - 4);
+            if (isAsciiDigits(count)) {
+                try {
+                    int total = Integer.parseInt(count);
+                    if (total >= 2) return text.substring(0, batchSplit) + " (" + total + " files)";
+                } catch (NumberFormatException ignored) { }
+            }
         }
         if (text.startsWith("对方已保存 ")) return "Peer saved " + text.substring(6);
         if (text.startsWith("已接收 ")) return "Received " + text.substring(4);
@@ -166,8 +180,14 @@ final class I18n {
         if (text.endsWith(" 条记录")) return text.substring(0, text.length() - 4) + " messages";
         if (text.endsWith(" 条匹配")) return text.substring(0, text.length() - 4) + " matches";
         if (text.endsWith(" 项")) return text.substring(0, text.length() - 2) + " items";
-        if (text.endsWith(" 分钟")) return text.substring(0, text.length() - 3) + " min";
-        if (text.endsWith(" 秒")) return text.substring(0, text.length() - 2) + "s";
+        if (text.endsWith(" 分钟")) {
+            String value = text.substring(0, text.length() - 3);
+            if (isAsciiDigits(value)) return value + " min";
+        }
+        if (text.endsWith(" 秒")) {
+            String value = text.substring(0, text.length() - 2);
+            if (isAsciiDigits(value)) return value + "s";
+        }
         if (text.endsWith(" 已监听")) return text.substring(0, text.length() - 4) + " listening";
         if (text.startsWith("当前已是最新版本 ")) return "Up to date (" + text.substring(9) + ")";
         if (text.startsWith("已是最新版 ")) return "Up to date (" + text.substring(6) + ")";
@@ -190,6 +210,59 @@ final class I18n {
         if (text.startsWith("[文件] ")) return "[File] " + text.substring(5);
         if ("等待数据".equals(text)) return "Waiting for data";
         return text;
+    }
+
+    private static String translateRemaining(String text) {
+        boolean approx = text.startsWith("剩余约 ");
+        if (!approx && !text.startsWith("剩余 ")) return null;
+        String rest = text.substring(approx ? 4 : 3);
+        String lead = approx ? "~" : "";
+        int daySep = rest.indexOf(" 天");
+        if (daySep > 0) {
+            String days = rest.substring(0, daySep);
+            String after = rest.substring(daySep + 2);
+            if (isAsciiDigits(days)) {
+                if (after.isEmpty()) return lead + days + "d left";
+                if (after.startsWith(" ") && after.endsWith(" 小时")) {
+                    String hours = after.substring(1, after.length() - 3);
+                    if (isAsciiDigits(hours)) return lead + days + "d " + hours + " hr left";
+                }
+            }
+        }
+        int hourSep = rest.indexOf(" 小时");
+        if (hourSep > 0) {
+            String hours = rest.substring(0, hourSep);
+            String after = rest.substring(hourSep + 3);
+            if (isAsciiDigits(hours)) {
+                if (after.isEmpty()) return lead + hours + " hr left";
+                if (after.startsWith(" ") && after.endsWith(" 分钟")) {
+                    String mins = after.substring(1, after.length() - 3);
+                    if (isAsciiDigits(mins)) return lead + hours + " hr " + mins + " min left";
+                }
+            }
+        }
+        if (rest.endsWith(" 分钟")) {
+            String value = rest.substring(0, rest.length() - 3);
+            if (isAsciiDigits(value)) return lead + value + " min left";
+        }
+        if (rest.endsWith(" 秒")) {
+            String value = rest.substring(0, rest.length() - 2);
+            if (isAsciiDigits(value)) return lead + value + "s left";
+        }
+        if (rest.endsWith(" 个")) {
+            String value = rest.substring(0, rest.length() - 2);
+            if (isAsciiDigits(value)) return lead + value + " left";
+        }
+        return null;
+    }
+
+    private static boolean isAsciiDigits(String value) {
+        if (value == null || value.isEmpty()) return false;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c < '0' || c > '9') return false;
+        }
+        return true;
     }
 
     private static String sliceBetween(String text, String prefix, String suffix) {

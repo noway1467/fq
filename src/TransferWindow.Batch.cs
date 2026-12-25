@@ -22,16 +22,55 @@ namespace FeiqLight
             query.AccessibleName = I18n.T("搜索传输任务");
             more.AccessibleName = I18n.T("任务操作");
             list.AccessibleName = I18n.T("传输任务列表");
+            sources.ApplyLanguage();
             foreach (RoundedButton tab in filters)
             {
                 string key = tab.Tag as string;
                 if (key != null) tab.Text = I18n.T(key);
                 tab.Invalidate();
             }
+            UpdateTabs();
             signature = null;
             localFileSignature = null;
             RefreshRows();
             UpdateActions();
+        }
+
+        protected override void OnLoad(EventArgs e)
+        {
+            base.OnLoad(e);
+            WindowPlacement saved = main.TransferWindowPlacement;
+            placement = saved;
+            if (saved != null && saved.Width > 0 && saved.Height > 0)
+            {
+                WindowGeometry.Restore(this, saved);
+            }
+            ApplyColors();
+            windowLoaded = true;
+            TrackWindowPlacement(this, EventArgs.Empty);
+        }
+
+        private void TrackWindowPlacement(object sender, EventArgs e)
+        {
+            if (!windowLoaded || !WindowGeometry.Track(this, ref placement)) return;
+            placementPending = true;
+            windowSaveTimer.Stop();
+            windowSaveTimer.Start();
+        }
+
+        private void SaveWindowPlacement()
+        {
+            if (!windowLoaded || placement == null || !placementPending || main.IsDisposed || main.Disposing) return;
+            main.SaveTransferWindowPlacement(placement);
+            placementPending = false;
+        }
+
+        protected override void OnFormClosing(FormClosingEventArgs e)
+        {
+            TrackWindowPlacement(this, EventArgs.Empty);
+            windowSaveTimer.Stop();
+            if (placementPending && !main.IsDisposed && !main.Disposing) SaveWindowPlacement();
+            base.OnFormClosing(e);
         }
 
         private Item[] CurrentScopeItems()

@@ -319,6 +319,19 @@ GitHub 仓库\ngithub.com/noway1467/fq	GitHub Repository\ngithub.com/noway1467/f
 复制未完成	Copy failed
 打开下载页	Download
 无法读取更新信息，请稍后重试。	Unable to check updates. Try again later.
+检查更新过于频繁，请稍后重试。	Update checks are rate-limited. Try again later.
+检查更新过于频繁，请稍后重试	Update checks are rate-limited. Try again later.
+暂时没有已发布的版本。	No published releases yet.
+暂时没有已发布的版本	No published releases yet.
+更新信息无效，请稍后重试。	Invalid update info. Try again later.
+更新信息无效，请稍后重试	Invalid update info. Try again later.
+更新信息过大，请稍后重试。	Update info too large. Try again later.
+更新信息过大，请稍后重试	Update info too large. Try again later.
+无法检查更新，请检查网络后重试。	Unable to check updates. Check your network and retry.
+无法检查更新，请检查网络后重试	Unable to check updates. Check your network and retry.
+无法检查更新，请稍后重试	Unable to check updates. Try again later.
+检查更新超时，请稍后重试	Update check timed out. Try again later.
+无法连接更新服务器，请检查网络	Cannot reach update server. Check your network.
 检查更新失败	Update Check Failed
 自动检查更新未完成	Auto update check failed
 手动检查更新未完成	Update check failed
@@ -573,6 +586,11 @@ Enter 发送，Shift+Enter 换行	Enter to send, Shift+Enter newline
 预览不可用	No preview
 预览不可用 · 点击定位	No preview · Locate
 正在生成预览	Generating preview
+正在生成预览…	Generating preview…
+预览队列繁忙 · 点击查看	Preview busy · Tap to open
+预览不可用 · 点击尝试打开	No preview · Tap to open
+预览不可用 · 长按文件操作	No preview · Long-press for options
+显示更多文件	Show more files
 引用消息	Quoted message
 定位引用消息	Jump to quoted message
 原消息未在本机历史中	Original message not in local history
@@ -818,6 +836,7 @@ Enter 发送，Shift+Enter 换行	Enter to send, Shift+Enter newline
 
 # Guest / Web Drop
 待分享文件	Files to Share
+已分享文件	Shared Files
 0 个文件	0 files
 分享链接	Share Link
 允许上传	Allow Upload
@@ -915,6 +934,13 @@ Enter 发送，Shift+Enter 换行	Enter to send, Shift+Enter newline
 没有可用的局域网地址。	No LAN address available.
 没有可用的局域网，请先连接 Wi-Fi、热点或以太网。	No LAN available. Connect Wi-Fi, hotspot, or Ethernet.
 已忽略空文件夹、链接及名称不安全或不可读取的条目	Skipped empty folders, symlinks, or unreadable items
+无法确认当前局域网身份，请点击刷新地址或切换网络后重试	Cannot verify current LAN. Refresh IP or switch network and retry.
+无法确认当前局域网身份，请刷新地址或切换网络后重试	Cannot verify current LAN. Refresh IP or switch network and retry.
+无法确认这些分享来自同一 Wi-Fi，请逐条重试	Cannot verify these shares came from the same Wi-Fi. Retry individually.
+网络或分享状态已变化，请重新检查后重试	Network or share state changed. Check and retry.
+分享文件数量已改变	Shared file count changed
+分享文件已更改或被替换，请重新选择	Shared files changed or were replaced. Select again.
+无法识别分享记录	Unrecognized share record
 
 # Shared Folders, Remote Control & Tools
 共享文件夹	Shared Folders
@@ -951,6 +977,18 @@ Enter 发送，Shift+Enter 换行	Enter to send, Shift+Enter newline
 清除配对	Clear
 无法打开文件夹选择器	Cannot open folder picker
 无法打开文件夹	Cannot open folder
+无法打开文件	Cannot Open File
+无法定位文件	Cannot Locate File
+无法预览	Cannot Preview
+无法打开浏览器	Cannot Open Browser
+共享与远控未开启	Share & Remote Failed
+请检查额外 TCP 端口是否被占用。	Check whether the extra TCP port is in use.
+文件夹不存在或已被移动	Folder does not exist or was moved
+可在文件菜单选择打开方式，或打开文件所在目录。	Use Open With or Show in Folder from the file menu.
+传输已开始，请等待、拒绝或取消发送后再删除。	Transfer already started. Wait, decline, or cancel before deleting.
+选中的消息含有待接收文件，请先接收或拒绝。	Selected messages contain pending files. Receive or decline them first.
+文件正在处理或已变动，请重新检查保存位置	File is busy or changed. Check save location again.
+文件位置	File location
 双击打开	Double-click to open
 共享中 · 码已过期	Sharing · Code expired
 未共享	Not sharing
@@ -1194,6 +1232,11 @@ Shizuku 剪贴板状态	Shizuku status
 请输入 1 至 {0} 的页码	Enter page 1–{0}
 {0} 条记录	{0} messages
 {0} 条匹配记录	{0} matches
+共 {0} 条记录	{0} messages
+找到 {0} 条匹配记录	{0} matches
+（共 {0} 项）	 ({0} items)
+已接收 {0} 个文件	Received {0} files
+单次最多选择 {0} 个文件	Up to {0} files per share
 {0} 条匹配 · {1} 个会话	{0} matches · {1} chats
 发送给 {0}	To {0}
 来自 {0}	From {0}
@@ -1234,6 +1277,10 @@ Shizuku 剪贴板状态	Shizuku status
 失败原因：{0}	Reason: {0}
 下一步：{0}	Next: {0}
 查看全部 {0} 项	View all {0} items
+查看全部 {0} 个文件	View all {0} files
+系统没有支持此文件格式的应用（{0}）。请安装支持该格式的应用，或使用分享文件交给其他应用。	No app supports this file type ({0}). Install a compatible app or use Share File.
+检查并清理本机已接收的 {0} 个文件，共 {1}。已修改、无法核实原内容或新收到的文件保留。聊天与传输记录保留，删除后文件不再保留；聊天附件在对方在线且邀请有效时可重新接收。	Clean {0} received files ({1})? Modified, unverified, or newly received files stay. Chat and transfer records stay; chat files can be received again while the peer is online and the offer is valid.
+注意：其中 {0} 个来自临时浏览器传输，清理后无法重新接收。	Note: {0} came from Web Drop and cannot be received again after deletion.
 M月d日	MMM d
 yyyy年M月d日	MMM d, yyyy
 M月d日 HH:mm	MMM d, HH:mm
@@ -1348,3 +1395,11 @@ Wi-Fi / 以太网	Wi-Fi / Ethernet
 连接服务未就绪，请重新选择	Service not ready; select again
 连接服务尚未就绪，请重新选择文件	Service not ready; choose files again
 读取批量接收任务失败，请重试	Failed to read batch tasks; retry
+已复制{0}	Copied {0}
+已清理 {0} 个已接收文件，释放 {1}	Cleared {0} received files, freed {1}
+已清理 {0} 个已接收文件，释放 {1}；保留 {2} 个已修改或无法核实的文件	Cleared {0} received files, freed {1}; kept {2} modified or unverified
+请在设置 → 文件中重新选择原保存目录。	Please re-select the original save folder in Settings → Files.
+{0}，媒体预览	{0}, media preview
+来源不可用，请重新选择	Source unavailable. Select again.
+连接服务已变化，请重新清理	Service changed. Clear again.
+分享内容无效：{0}	Invalid shared content: {0}

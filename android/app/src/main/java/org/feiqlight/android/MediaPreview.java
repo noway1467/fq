@@ -322,13 +322,13 @@ final class MediaPreview {
             addView(picture, new LayoutParams(-1, -1));
             int pad = Math.round(8 * getResources().getDisplayMetrics().density);
             status = new TextView(activity);
-            status.setText("正在生成预览…");
+            status.setText(I18n.t("正在生成预览…"));
             status.setTextSize(12);
             status.setTextColor(look.ink);
             status.setGravity(Gravity.CENTER);
             status.setPadding(pad, pad, pad, pad);
             addView(status, new LayoutParams(-1, -1));
-            setContentDescription(name + "，媒体预览");
+            setContentDescription(I18n.tf("{0}，媒体预览", name));
             setLayoutParams(new LinearLayout.LayoutParams(look.width, look.height));
             setOnClickListener(v -> openFile.run());
             setOnLongClickListener(v -> {
@@ -357,10 +357,10 @@ final class MediaPreview {
             };
             try {
                 worker.execute(request);
-                status.setText("正在生成预览…");
+                status.setText(I18n.t("正在生成预览…"));
             } catch (RejectedExecutionException busy) {
                 request = null;
-                status.setText("预览队列繁忙 · 点击查看");
+                status.setText(I18n.t("预览队列繁忙 · 点击查看"));
             }
         }
 
@@ -380,9 +380,9 @@ final class MediaPreview {
                         retriever.release();
                     }
                 } else result = image(activity, uri, look.width, look.height);
-                if (result == null) caption = "预览不可用 · 点击尝试打开";
+                if (result == null) caption = I18n.t("预览不可用 · 点击尝试打开");
             } catch (Exception | OutOfMemoryError e) {
-                caption = "预览不可用 · 长按文件操作";
+                caption = I18n.t("预览不可用 · 长按文件操作");
             }
             Bitmap bitmap = result;
             String text = caption, time = length;
@@ -404,7 +404,7 @@ final class MediaPreview {
             if (request != null) worker.remove(request);
             request = null;
             picture.setImageBitmap(null);
-            status.setText("正在生成预览…");
+            status.setText(I18n.t("正在生成预览…"));
         }
 
         @Override protected void onDetachedFromWindow() {

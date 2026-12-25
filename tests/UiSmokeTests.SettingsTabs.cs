@@ -138,6 +138,52 @@ namespace FeiqLight.Tests
                     "剪贴板图片接收状态未翻译");
                 Check(I18n.Preview("[文件] demo.png") == "[File] demo.png",
                     "会话文件预览前缀未翻译：" + I18n.Preview("[文件] demo.png"));
+                Check(I18n.Dynamic("剩余 59 分钟") == "59 min left",
+                    "剩余分钟未翻译：" + I18n.Dynamic("剩余 59 分钟"));
+                Check(I18n.Dynamic("剩余约 2 小时 15 分钟") == "~2 hr 15 min left",
+                    "剩余小时分钟未翻译：" + I18n.Dynamic("剩余约 2 小时 15 分钟"));
+                Check(I18n.Dynamic("剩余 2 天 3 小时") == "2d 3 hr left",
+                    "剩余天小时未翻译：" + I18n.Dynamic("剩余 2 天 3 小时"));
+                Check(I18n.Dynamic("接收文件与文本互传") == "Receive files & text",
+                    "访客标题未翻译：" + I18n.Dynamic("接收文件与文本互传"));
+                Check(I18n.Dynamic("接收文件与文本互传  ·  端口 54321") == "Receive files & text  ·  Port 54321",
+                    "待恢复访客双空格标题未翻译：" + I18n.Dynamic("接收文件与文本互传  ·  端口 54321"));
+                Check(I18n.Dynamic("report.pdf 等 3 个文件") == "report.pdf (3 files)",
+                    "访客多文件标题未翻译：" + I18n.Dynamic("report.pdf 等 3 个文件"));
+                Check(I18n.Dynamic("report.pdf 等 3 个文件  ·  端口 54321") == "report.pdf (3 files)  ·  Port 54321",
+                    "待恢复多文件标题未翻译：" + I18n.Dynamic("report.pdf 等 3 个文件  ·  端口 54321"));
+                Check(I18n.Dynamic("剩余 -1 分钟") == "剩余 -1 分钟",
+                    "非法负数剩余时间不应误匹配：" + I18n.Dynamic("剩余 -1 分钟"));
+                Check(I18n.Dynamic("检查失败（检查更新过于频繁，请稍后重试。）")
+                        == "Check failed (Update checks are rate-limited. Try again later.)",
+                    "更新频控报错未翻译：" + I18n.Dynamic("检查失败（检查更新过于频繁，请稍后重试。）"));
+                Check(I18n.T("分享文件") == "Share File"
+                        && I18n.T("已分享文件") == "Shared Files"
+                        && I18n.Tf("已接收 {0} 个文件", 2) == "Received 2 files",
+                    "Web Drop / 分享文件英文词条异常");
+                using (var stream = typeof(I18n).Assembly.GetManifestResourceStream("FeiqLight.I18n.en.txt"))
+                using (var reader = new System.IO.StreamReader(stream, System.Text.Encoding.UTF8))
+                {
+                    var keys = new System.Collections.Generic.HashSet<string>(StringComparer.Ordinal);
+                    for (string raw; (raw = reader.ReadLine()) != null;)
+                    {
+                        if (raw.Length == 0 || raw[0] == '#') continue;
+                        int tab = raw.IndexOf('\t');
+                        if (tab <= 0) continue;
+                        string key = raw.Substring(0, tab);
+                        Check(keys.Add(key), "英文词表存在重复键：" + key);
+                    }
+                }
+                var histPeer = new Peer { DeviceId = "en-hist-peer", Nickname = "Peer" };
+                using (var historyDialog = new HistoryDialog(store, histPeer))
+                {
+                    historyDialog.Show();
+                    Application.DoEvents();
+                    Label histSummary = All(historyDialog).OfType<Label>()
+                        .Single(l => l.AccessibleName == "Search results");
+                    Check(histSummary.Text == "All · 0 messages",
+                        "英文历史记录摘要未翻译：" + histSummary.Text);
+                }
                 var popupActions = new[] { "复制", "转发", "引用", "删除记录", "删除文件", "多选", "文件操作" }
                     .Select(name => new MessageActionPopup.ActionItem
                     {

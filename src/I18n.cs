@@ -14,6 +14,15 @@ namespace FeiqLight
         public const string En = "en";
 
         private static readonly object Gate = new object();
+        private static readonly Regex BatchFilesPattern = new Regex(@"^(.+) 等 (\d+) 个文件$", RegexOptions.Compiled);
+        private static readonly Regex RemainingDaysPattern =
+            new Regex(@"^(\d+) 天(?: (\d+) 小时)?$", RegexOptions.Compiled);
+        private static readonly Regex RemainingHoursPattern =
+            new Regex(@"^(\d+) 小时(?: (\d+) 分钟)?$", RegexOptions.Compiled);
+        private static readonly Regex DeletedHistoryPattern =
+            new Regex(@"^已删除 (\d+) 条聊天记录，已接收文件与原件保留。?$", RegexOptions.Compiled);
+        private static readonly Regex WinErrorPattern =
+            new Regex(@"^(.+?)（Windows 错误 (\d+)）$", RegexOptions.Compiled);
         private static volatile string language = Zh;
         private static volatile Dictionary<string, string> english;
 
@@ -94,10 +103,15 @@ namespace FeiqLight
                 bool changed = false;
                 for (int i = 0; i < parts.Length; i++)
                 {
-                    string next = TranslateSegment(parts[i], map);
-                    if (!String.Equals(next, parts[i], StringComparison.Ordinal))
+                    string part = parts[i];
+                    string trimmed = part.Trim();
+                    if (trimmed.Length == 0) continue;
+                    string next = TranslateSegment(trimmed, map);
+                    if (!String.Equals(next, trimmed, StringComparison.Ordinal))
                     {
-                        parts[i] = next;
+                        int lead = part.Length - part.TrimStart().Length;
+                        int trail = part.Length - part.TrimEnd().Length;
+                        parts[i] = part.Substring(0, lead) + next + part.Substring(part.Length - trail);
                         changed = true;
                     }
                 }
@@ -126,13 +140,19 @@ namespace FeiqLight
                 }
             }
 
-            if (text.StartsWith("剩余约 ", StringComparison.Ordinal))
+            string remaining = TranslateRemaining(text);
+            if (remaining != null) return remaining;
+            Match batchFiles = BatchFilesPattern.Match(text);
+            int batchCount;
+            if (batchFiles.Success && Int32.TryParse(batchFiles.Groups[2].Value, out batchCount) && batchCount >= 2)
             {
-                string rest = text.Substring(4);
-                if (rest.EndsWith(" 分钟", StringComparison.Ordinal))
-                    return "~" + rest.Substring(0, rest.Length - 3) + " min left";
-                if (rest.EndsWith(" 秒", StringComparison.Ordinal))
-                    return "~" + rest.Substring(0, rest.Length - 2) + "s left";
+                return batchFiles.Groups[1].Value + " (" + batchCount + " files)";
+            }
+            Match deletedHistory = DeletedHistoryPattern.Match(text);
+            if (deletedHistory.Success)
+            {
+                return "Deleted " + deletedHistory.Groups[1].Value
+                    + " messages; saved files and originals kept.";
             }
             if (text.StartsWith("对方已保存 ", StringComparison.Ordinal))
                 return "Peer saved " + text.Substring(6);
@@ -183,9 +203,15 @@ namespace FeiqLight
             if (text.EndsWith(" 项", StringComparison.Ordinal))
                 return text.Substring(0, text.Length - 2) + " items";
             if (text.EndsWith(" 分钟", StringComparison.Ordinal))
-                return text.Substring(0, text.Length - 3) + " min";
+            {
+                string value = text.Substring(0, text.Length - 3);
+                if (IsAsciiDigits(value)) return value + " min";
+            }
             if (text.EndsWith(" 秒", StringComparison.Ordinal))
-                return text.Substring(0, text.Length - 2) + "s";
+            {
+                string value = text.Substring(0, text.Length - 2);
+                if (IsAsciiDigits(value)) return value + "s";
+            }
             if (text.EndsWith(" 已监听", StringComparison.Ordinal))
                 return text.Substring(0, text.Length - 4) + " listening";
             if (text.StartsWith("当前已是最新版本 ", StringComparison.Ordinal))
@@ -232,13 +258,59 @@ namespace FeiqLight
             if (text.StartsWith("[文件] ", StringComparison.Ordinal))
                 return "[File] " + text.Substring(5);
 
-            Match m = Regex.Match(text, @"^(.+?)（Windows 错误 (\d+)）$");
+            Match m = WinErrorPattern.Match(text);
             if (m.Success)
             {
                 string prefix = TranslatePrefix(m.Groups[1].Value, map);
                 return prefix + " (Windows error " + m.Groups[2].Value + ")";
             }
             return text;
+        }
+
+        private static string TranslateRemaining(string text)
+        {
+            bool approx = text.StartsWith("剩余约 ", StringComparison.Ordinal);
+            if (!approx && !text.StartsWith("剩余 ", StringComparison.Ordinal)) return null;
+            string rest = text.Substring(approx ? 4 : 3);
+            string lead = approx ? "~" : "";
+            Match m = RemainingDaysPattern.Match(rest);
+            if (m.Success)
+            {
+                string hours = m.Groups[2].Success ? " " + m.Groups[2].Value + " hr" : "";
+                return lead + m.Groups[1].Value + "d" + hours + " left";
+            }
+            m = RemainingHoursPattern.Match(rest);
+            if (m.Success)
+            {
+                string mins = m.Groups[2].Success ? " " + m.Groups[2].Value + " min" : "";
+                return lead + m.Groups[1].Value + " hr" + mins + " left";
+            }
+            if (rest.EndsWith(" 分钟", StringComparison.Ordinal))
+            {
+                string value = rest.Substring(0, rest.Length - 3);
+                if (IsAsciiDigits(value)) return lead + value + " min left";
+            }
+            if (rest.EndsWith(" 秒", StringComparison.Ordinal))
+            {
+                string value = rest.Substring(0, rest.Length - 2);
+                if (IsAsciiDigits(value)) return lead + value + "s left";
+            }
+            if (rest.EndsWith(" 个", StringComparison.Ordinal))
+            {
+                string value = rest.Substring(0, rest.Length - 2);
+                if (IsAsciiDigits(value)) return lead + value + " left";
+            }
+            return null;
+        }
+
+        private static bool IsAsciiDigits(string value)
+        {
+            if (String.IsNullOrEmpty(value)) return false;
+            for (int i = 0; i < value.Length; i++)
+            {
+                if (value[i] < '0' || value[i] > '9') return false;
+            }
+            return true;
         }
 
         private static string SliceBetween(string text, string prefix, string suffix)
@@ -281,6 +353,12 @@ namespace FeiqLight
                 case "临时传输窗口状态保存失败": return "Web Drop window save failed";
                 case "临时传输未开启": return "Web Drop failed";
                 case "临时传输配置保存失败": return "Web Drop config save failed";
+                case "无法打开浏览器显示二维码": return "Cannot open browser for QR code";
+                case "无法选择文件夹": return "Cannot select folder";
+                case "文件夹不存在或已被移动": return "Folder does not exist or was moved";
+                case "本机文件已移动或删除": return "Local file moved or deleted";
+                case "本机原文件已移动或删除": return "Original file moved or deleted";
+                case "文件已删除或不可用": return "File deleted or unavailable";
                 case "共享与远控未恢复": return "Share & Remote restore failed";
                 case "开机自启动更新失败": return "Startup update failed";
                 case "启动项读取失败，其他设置仍可保存": return "Startup read failed; other settings still save";

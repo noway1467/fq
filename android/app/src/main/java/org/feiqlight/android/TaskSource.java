@@ -18,12 +18,13 @@ final class TaskSource {
         for (Map.Entry<String, Long> entry : times.entrySet()) {
             String key = entry.getKey();
             if (key.equals("guest")) {
-                result.add(new TaskSource(key, "浏览器访客", null, entry.getValue()));
+                result.add(new TaskSource(key, I18n.t("浏览器访客"), null, entry.getValue()));
                 continue;
             }
             String peer = key.substring(5);
             String avatar = avatars.get(peer);
-            result.add(new TaskSource(key, names.getOrDefault(peer, "已移除的设备"),
+            String name = names.containsKey(peer) ? names.get(peer) : I18n.t("已移除的设备");
+            result.add(new TaskSource(key, name,
                     avatar == null ? null : Protocol.normalizeAvatar(avatar), entry.getValue()));
         }
         result.sort(Comparator.comparingLong((TaskSource item) -> item.time).reversed()

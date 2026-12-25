@@ -345,7 +345,7 @@ namespace FeiqLight
                                 BackColor = Theme.Surface
                             };
                             string labelText = (mediaFiles.Length == 0 ? record.ReplySummary() : mediaFiles[0].Name) +
-                                (mediaFiles.Length > 1 ? "（共 " + mediaFiles.Length + " 项）" : "");
+                                (mediaFiles.Length > 1 ? I18n.Tf("（共 {0} 项）", mediaFiles.Length) : "");
                             Label caption = Theme.Label(labelText, Theme.Small, Theme.Ink);
                             caption.Dock = DockStyle.Bottom;
                             caption.Height = 40;
@@ -357,7 +357,7 @@ namespace FeiqLight
                                 SizeMode = PictureBoxSizeMode.Zoom,
                                 BackColor = Theme.SurfaceContainerLow,
                                 Cursor = Cursors.Hand,
-                                AccessibleName = "定位媒体消息"
+                                AccessibleName = I18n.T("定位媒体消息")
                             };
                             tile.Controls.Add(picture);
                             picture.BringToFront();
@@ -392,7 +392,7 @@ namespace FeiqLight
                             }
                         }, current);
                         if (!current) DialogLayout.StyleSecondary(pick);
-                        pick.AccessibleName = "第 " + number + " 页";
+                        pick.AccessibleName = I18n.Tf("第 {0} 页", number);
                         pick.Width = Math.Max(38, TextRenderer.MeasureText(pick.Text, pick.Font).Width + 16);
                         pick.Height = 34;
                         pick.Margin = new Padding(0, 1, 6, 0);
@@ -402,10 +402,11 @@ namespace FeiqLight
                     last.Enabled = page + 1 < totalPages;
                     pageBar.Enabled = true;
                     pageBar.Visible = totalPages > 1;
-                    summary.Text = names[category] + " · " +
-                        (query.Length == 0 ? "共 " : "找到 ") + found.Total + " 条" +
-                        (query.Length == 0 ? "记录" : "匹配记录") +
-                        (totalPages == 0 ? "" : " · 第 " + (page + 1) + " / " + totalPages + " 页");
+                    string totalText = query.Length == 0
+                        ? I18n.Tf("共 {0} 条记录", found.Total)
+                        : I18n.Tf("找到 {0} 条匹配记录", found.Total);
+                    summary.Text = I18n.T(names[category]) + " · " + totalText +
+                        (totalPages == 0 ? "" : " · " + I18n.Tf("第 {0} / {1} 页", page + 1, totalPages));
                 }
                 catch (OperationCanceledException) { }
                 catch (Exception error)
@@ -414,7 +415,7 @@ namespace FeiqLight
                     {
                         body.SetRecords(new ChatRecord[0]);
                         while (mediaGrid.Controls.Count > 0) mediaGrid.Controls[0].Dispose();
-                        summary.Text = "读取失败：" + error.Message;
+                        summary.Text = I18n.Dynamic("读取失败：" + error.Message);
                     }
                 }
                 finally

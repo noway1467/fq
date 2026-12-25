@@ -325,7 +325,7 @@ final class FileActionsUi {
 
     void copyText(String label, String value) {
         a.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText(label, value));
-        a.error("已复制" + label);
+        a.error(I18n.tf("已复制{0}", I18n.t(label)));
     }
 
     void fileAction(LinearLayout options, Dialog dialog, String label, Runnable action) {
@@ -381,7 +381,7 @@ final class FileActionsUi {
             fileAction(options, dialog, "打开方式…", () -> openFileWith(uri, name, false, true));
             fileAction(options, dialog, "分享文件", () -> openFile(uri, name, true));
         } else {
-            options.addView(a.text("文件已删除或读取授权已失效，消息记录仍可删除。", 14, a.MUTED));
+            options.addView(a.text(I18n.t("文件已删除或读取授权已失效，消息记录仍可删除。"), 14, a.MUTED));
         }
         fileAction(options, dialog, "复制文件名", () -> copyText("文件名", name));
     }
@@ -395,10 +395,10 @@ final class FileActionsUi {
         }
         if (!button.isEnabled()) return;
         button.setEnabled(false);
-        button.setText("正在统计…");
+        button.setText(I18n.t("正在统计…"));
         Runnable restore = () -> {
             button.setEnabled(true);
-            button.setText("清理已接收文件");
+            button.setText(I18n.t("清理已接收文件"));
         };
         source.reviewReceivedFiles(review -> {
             restore.run();
@@ -407,20 +407,25 @@ final class FileActionsUi {
                 a.error("没有可清理的已接收文件");
                 return;
             }
-            String detail = "检查并清理本机已接收的 " + review.files + " 个文件，共 " + MainActivity.size(review.bytes)
-                    + "。已修改、无法核实原内容或新收到的文件保留。聊天与传输记录保留，删除后文件不再保留；聊天附件在对方在线且邀请有效时可重新接收。";
+            String detail = I18n.tf(
+                    "检查并清理本机已接收的 {0} 个文件，共 {1}。已修改、无法核实原内容或新收到的文件保留。"
+                            + "聊天与传输记录保留，删除后文件不再保留；聊天附件在对方在线且邀请有效时可重新接收。",
+                    review.files, MainActivity.size(review.bytes));
             if (review.guestFiles > 0) {
-                detail += "\n注意：其中 " + review.guestFiles + " 个来自临时浏览器传输，清理后无法重新接收。";
+                detail += "\n" + I18n.tf("注意：其中 {0} 个来自临时浏览器传输，清理后无法重新接收。", review.guestFiles);
             }
             confirm("清理已接收文件", detail, "清理", () -> {
                 if (a.service != source) {
-                    a.error("连接服务已变化，请重新清理");
+                    a.error(I18n.t("连接服务已变化，请重新清理"));
                     return;
                 }
                 source.clearFiles(review, result -> {
                     if (!a.isFinishing() && !a.isDestroyed() && a.service == source) {
-                        a.error("已清理 " + result.files + " 个已接收文件，释放 " + MainActivity.size(result.bytes)
-                                + (result.skipped > 0 ? "；保留 " + result.skipped + " 个已修改或无法核实的文件" : ""));
+                        String size = MainActivity.size(result.bytes);
+                        a.error(result.skipped > 0
+                                ? I18n.tf("已清理 {0} 个已接收文件，释放 {1}；保留 {2} 个已修改或无法核实的文件",
+                                    result.files, size, result.skipped)
+                                : I18n.tf("已清理 {0} 个已接收文件，释放 {1}", result.files, size));
                     }
                 });
             });
@@ -480,8 +485,10 @@ final class FileActionsUi {
                             if (a.service == source) source.deleteReceivedFile(peer, packet, file);
                         }));
             } else if (unavailable) {
-                options.addView(a.text(
-                        ReceivedStorage.UNAVAILABLE + "。请在设置 → 文件中重新选择原保存目录。", 14, a.MUTED));
+                String unavailableText = I18n.isEnglish()
+                        ? I18n.t(ReceivedStorage.UNAVAILABLE) + ". " + I18n.t("请在设置 → 文件中重新选择原保存目录。")
+                        : ReceivedStorage.UNAVAILABLE + "。请在设置 → 文件中重新选择原保存目录。";
+                options.addView(a.text(unavailableText, 14, a.MUTED));
                 fileAction(options, dialog, "重新授权保存目录", this::chooseFolder);
             } else if (accept != null) {
                 ChatService source = a.service;
@@ -499,7 +506,7 @@ final class FileActionsUi {
                 }
             } else {
                 ChatService.FileProgress state = a.cardUi.chatProgress(peer.id(), packet, file.id, false);
-                options.addView(a.text(state == null ? "文件邀请已结束" : state.state, 14, a.MUTED));
+                options.addView(a.text(I18n.dynamic(state == null ? "文件邀请已结束" : state.state), 14, a.MUTED));
             }
             fileAction(options, dialog, "复制文件名", () -> copyText("文件名", file.name));
         });
@@ -533,12 +540,13 @@ final class FileActionsUi {
         intent.setClipData(ClipData.newRawUri(name, uri));
         try {
             a.startActivity(share || chooser
-                    ? Intent.createChooser(intent, share ? "分享文件" : "选择打开方式")
+                    ? Intent.createChooser(intent, I18n.t(share ? "分享文件" : "选择打开方式"))
                     : intent);
         } catch (ActivityNotFoundException e) {
             sheet("没有可用的打开方式",
-                    a.text("系统没有支持此文件格式的应用（" + ReceivedStorage.mime(name)
-                            + "）。请安装支持该格式的应用，或使用分享文件交给其他应用。", 15, a.INK),
+                    a.text(I18n.tf(
+                            "系统没有支持此文件格式的应用（{0}）。请安装支持该格式的应用，或使用分享文件交给其他应用。",
+                            ReceivedStorage.mime(name)), 15, a.INK),
                     "确定", Dialog::dismiss);
         } catch (SecurityException e) {
             a.error("文件授权已失效，请在设置中重新选择保存文件夹后重试");
@@ -556,11 +564,11 @@ final class FileActionsUi {
             Uri saved = (Uri) result[1];
             Uri tree = (Uri) result[2];
             LinearLayout content = a.column();
-            String location = internal ? "完整文件保存在应用内，可保存到当前文件夹。"
+            String location = internal ? I18n.t("完整文件保存在应用内，可保存到当前文件夹。")
                     : tree != null ? DocumentsContract.getTreeDocumentId(tree)
                             : saved != null ? a.receivedStorage.savedPath(file)
                                     : a.receivedStorage.saved(file) != null
-                                            ? ReceivedStorage.UNAVAILABLE : "本机文件已删除";
+                                            ? I18n.dynamic(ReceivedStorage.UNAVAILABLE) : I18n.t("本机文件已删除");
             TextView path = a.text(location, 15, a.INK);
             a.selectable(path);
             content.addView(path);
@@ -656,12 +664,12 @@ final class FileActionsUi {
         content.addView(infoRow, infoParams);
 
         LinearLayout actions = a.row();
-        Button reject = a.button("拒绝此文件", false);
+        Button reject = a.button(I18n.t("拒绝此文件"), false);
         reject.setTextColor(0xffd24e54);
         GradientDrawable rejectBg = a.shape(a.PALE, MainActivity.CONTROL_RADIUS);
         rejectBg.setStroke(a.dp(1), a.LINE);
         reject.setBackground(new RippleDrawable(ColorStateList.valueOf(a.accentSoftColor()), rejectBg, null));
-        Button accept = a.button(action, true);
+        Button accept = a.button(I18n.t(action), true);
         accept.setTag("sheet-primary");
         LinearLayout.LayoutParams left = a.weight();
         left.rightMargin = a.dp(10);

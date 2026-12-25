@@ -442,6 +442,7 @@ namespace FeiqLight
             RefreshPeers();
             foreach (ChatForm chat in chats.Values) if (!chat.IsDisposed) chat.ApplyLanguage();
             if (transferWindow != null && !transferWindow.IsDisposed) transferWindow.ApplyLanguage();
+            if (guestWindow != null && !guestWindow.IsDisposed) guestWindow.ApplyLanguage();
         }
 
     }

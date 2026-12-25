@@ -82,11 +82,11 @@ namespace FeiqLight
                 try
                 {
                     SaveLifetime();
-                    SetState(I18n.T("有效期已保存"), false);
+                    SetState("有效期已保存", false);
                 }
                 catch (Exception error)
                 {
-                    SetState(I18n.Dynamic(error.Message), true);
+                    SetState(error.Message, true);
                     if (!lifetime.ReadOnly) lifetime.Focus();
                 }
             }, false);
@@ -122,7 +122,7 @@ namespace FeiqLight
             chooseFolder = Theme.IconButton("folder", I18n.T("添加文件夹"), delegate {
                 if(session!=null)return;
                 try { string[] selected=SharedFolderPicker.Show(this);if(selected.Length>0)AddFiles(selected); }
-                catch(COMException error){SetState(I18n.Dynamic("无法选择文件夹："+error.Message),true);}
+                catch(COMException error){SetState("无法选择文件夹："+error.Message,true);}
             }, false);
             tips.SetToolTip(chooseFolder,I18n.T("添加文件夹（包含子目录文件，不发送空文件夹）"));
             removeBtn = Theme.IconButton("trash", I18n.T("移除所选"), delegate { RemoveSelectedFile(); }, false);
@@ -141,7 +141,7 @@ namespace FeiqLight
             files.DrawMode = DrawMode.OwnerDrawFixed;
             files.ItemHeight = 56;
             files.IntegralHeight = false;
-            files.AccessibleName = "临时分享文件";
+            files.AccessibleName = I18n.T("临时分享文件");
             files.DrawItem += DrawFileItem;
             files.SelectedIndexChanged += delegate { UpdateActions(); };
             files.KeyDown += (sender, e) => { if (e.KeyCode == Keys.Delete && session == null) { e.Handled = true; RemoveSelectedFile(); } };
@@ -168,7 +168,7 @@ namespace FeiqLight
             linkCaption.AutoEllipsis = true;
             linkCaption.TextAlign = ContentAlignment.MiddleLeft;
             linkBox.Font = monoFont;
-            linkBox.AccessibleName = "临时传输链接";
+            linkBox.AccessibleName = I18n.T("临时传输链接");
             Theme.AttachEditMenu(linkBox);
             linkFieldWrap.Controls.Add(linkBox);
             linkFieldWrap.Layout += delegate { LayoutLinkBox(); };
@@ -487,11 +487,12 @@ namespace FeiqLight
             if (active)
             {
                 string label = session.NeverExpires
-                    ? "开放中 · 不过期"
-                    : "开放中 · " + GuestTransfer.FormatRemaining(session.RemainingMilliseconds, true);
+                    ? I18n.T("开放中 · 不过期")
+                    : I18n.T("开放中") + " · "
+                        + I18n.Dynamic(GuestTransfer.FormatRemaining(session.RemainingMilliseconds, true));
                 statusChip.Set(label, true);
             }
-            else statusChip.Set("新建分享", false);
+            else statusChip.Set(I18n.T("新建分享"), false);
         }
 
         private void UpdateLinkCardStyle()
@@ -545,7 +546,7 @@ namespace FeiqLight
         private void PickFiles()
         {
             if (session != null) return;
-            using (var picker = new OpenFileDialog { Multiselect = true, Title = "选择临时分享的文件" })
+            using (var picker = new OpenFileDialog { Multiselect = true, Title = I18n.T("选择临时分享的文件") })
                 if (picker.ShowDialog(this) == DialogResult.OK) AddFiles(picker.FileNames);
         }
 
@@ -561,7 +562,14 @@ namespace FeiqLight
                 try
                 {
                     var expanded=SendBatch.Expand(new[]{raw},StoreZipStream.MaxEntries);
-                    if(files.Items.Count+expanded.Count(item=>!existing.Contains(item.Path))>StoreZipStream.MaxEntries){files.EndUpdate();UpdateActions();SetState("单次最多选择 "+StoreZipStream.MaxEntries+" 个文件",true);return;}
+                    int incomingCount = expanded.Count(item => !existing.Contains(item.Path));
+                    if (files.Items.Count + incomingCount > StoreZipStream.MaxEntries)
+                    {
+                        files.EndUpdate();
+                        UpdateActions();
+                        SetState(I18n.Tf("单次最多选择 {0} 个文件", StoreZipStream.MaxEntries), true);
+                        return;
+                    }
                     foreach(var item in expanded) {
                         FileInfo info=new FileInfo(item.Path);
                         if((ReadAttributes(info)&FileAttributes.ReparsePoint)!=0){skipped++;continue;}
@@ -623,15 +631,16 @@ namespace FeiqLight
         private string StateText()
         {
             int received = session.SavedFiles.Length;
-            return received == 0 ? "" : "已接收 " + received + " 个文件";
+            return received == 0 ? "" : I18n.Tf("已接收 {0} 个文件", received);
         }
 
         private void SetState(string text, bool error)
         {
+            string display = I18n.Dynamic(text ?? "");
             stateError = error;
-            state.Text = text;
+            state.Text = display;
             state.ForeColor = error ? Theme.Danger : Theme.Muted;
-            tips.SetToolTip(state, text);
+            tips.SetToolTip(state, display);
         }
 
         private void UpdateLinkPreview()
@@ -694,16 +703,18 @@ namespace FeiqLight
             bool active = session != null && session.Active;
             int count = files.Items.Count;
             long totalSize = files.Items.Cast<ShareEntry>().Sum(e => e.Size);
-            fileSummary.Text = count == 0 ? "" : count + " 个文件 · " + Theme.SizeText(totalSize);
+            fileSummary.Text = count == 0
+                ? ""
+                : I18n.Tf("{0} 个文件", count) + " · " + Theme.SizeText(totalSize);
             emptyPanel.Visible = count == 0;
             files.Visible = count > 0;
 
             UpdateStatusChip();
             statusChip.Location = new Point(statusChip.Left, (headerStrip.Height - statusChip.Height) / 2);
-            listTitle.Text = active ? "分享文件" : "待分享文件";
+            listTitle.Text = I18n.T(active ? "已分享文件" : "待分享文件");
             LayoutShareButton(CurrentDpiScale());
 
-            start.Text = active ? "结束临时传输" : "开启临时传输";
+            start.Text = I18n.T(active ? "结束临时传输" : "开启临时传输");
             StyleActionButton(start, active ? 3 : 4, 8);
             start.Invalidate();
 

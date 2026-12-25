@@ -130,7 +130,7 @@ namespace FeiqLight
                 ResizeRedraw = true;
                 TabStop = true;
                 Cursor = Cursors.Hand;
-                AccessibleName = "临时传输网络地址";
+                AccessibleName = I18n.T("临时传输网络地址");
                 AccessibleRole = AccessibleRole.ComboBox;
             }
 
@@ -526,7 +526,7 @@ namespace FeiqLight
         private void ConfigureLifetimeUnit()
         {
             lifetimeUnitButton = (RoundedButton)Theme.Button("", null, false);
-            lifetimeUnitButton.AccessibleName = "链接有效期单位";
+            lifetimeUnitButton.AccessibleName = I18n.T("链接有效期单位");
             lifetimeUnitButton.Glyph = "chevron-down";
             lifetimeUnitButton.ShowLabel = true;
             lifetimeUnitButton.Font = Theme.Small;
@@ -640,6 +640,60 @@ namespace FeiqLight
                 lifetimeUnitButton.Invalidate();
             }
             lifetimeField.Invalidate();
+        }
+
+        internal void ApplyLanguage()
+        {
+            if (IsDisposed || Disposing) return;
+            Text = I18n.T("临时浏览器传输");
+            linkCaption.Text = I18n.T("分享链接");
+            linkBox.AccessibleName = I18n.T("临时传输链接");
+            upload.Text = I18n.T("允许上传");
+            upload.AccessibleName = I18n.T("允许浏览器上传");
+            allowText.Text = I18n.T("文本互传");
+            allowText.AccessibleName = I18n.T("允许文本互传");
+            netTitle.Text = I18n.T("局域网地址");
+            addressPicker.AccessibleName = I18n.T("临时传输网络地址");
+            addressPicker.Invalidate();
+            lifetimeTitle.Text = I18n.T("链接有效期");
+            lifetime.AccessibleName = I18n.T("链接有效期");
+            saveLifetime.Text = I18n.T("保存");
+            saveLifetime.AccessibleName = I18n.T("保存有效期");
+            files.AccessibleName = I18n.T("临时分享文件");
+            choose.AccessibleName = I18n.T("添加文件");
+            chooseFolder.AccessibleName = I18n.T("添加文件夹");
+            removeBtn.AccessibleName = I18n.T("移除所选");
+            clearBtn.AccessibleName = I18n.T("清空列表");
+            refreshIp.AccessibleName = I18n.T("刷新局域网地址");
+            copy.Text = I18n.T(copyReset.Enabled ? "已复制" : "复制链接");
+            qr.Text = I18n.T("二维码");
+            openTasks.Text = I18n.T("查看已接收");
+            textTransfer.Text = I18n.T("文本互传");
+            tips.SetToolTip(upload, I18n.T("每次最多接收 1000 个文件，共 100 GiB"));
+            tips.SetToolTip(lifetime, I18n.T("从开启时起计算，退出期间也计时。重启后在原网络恢复有效分享。"));
+            tips.SetToolTip(choose, I18n.T("添加待分享文件"));
+            tips.SetToolTip(chooseFolder, I18n.T("添加文件夹（包含子目录文件，不发送空文件夹）"));
+            tips.SetToolTip(removeBtn, I18n.T("移除选中文件"));
+            tips.SetToolTip(clearBtn, I18n.T("清空待分享列表"));
+            tips.SetToolTip(refreshIp, I18n.T("重新扫描本机局域网地址"));
+            tips.SetToolTip(allowText, I18n.T("仅本次会话开放；文本不进聊天历史，会话结束自动清空。"));
+            if (lifetimeUnitButton != null)
+            {
+                lifetimeUnitButton.AccessibleName = I18n.T("链接有效期单位");
+            }
+            if (lifetimeUnitMenu != null)
+            {
+                foreach (ToolStripMenuItem item in lifetimeUnitMenu.Items.OfType<ToolStripMenuItem>())
+                {
+                    string unit = item.Tag as string;
+                    if (unit != null) item.Text = I18n.T(GuestTransfer.UnitLabel(unit));
+                }
+            }
+            SelectLifetimeUnit(lifetimeUnit, false);
+            if (session != null && session.Active) SetState(StateText(), false);
+            UpdateActions();
+            Relayout();
+            if (shareList != null && !shareList.IsDisposed) shareList.ApplyLanguage();
         }
     }
 }

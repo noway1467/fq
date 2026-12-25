@@ -258,7 +258,7 @@ namespace FeiqLight
                 tab.Font = selected ? Theme.Section : Theme.Body;
                 tab.BackColor = selected ? Theme.Sky : Theme.Surface;
                 tab.ForeColor = selected ? Theme.OnPrimaryContainer : Theme.Muted;
-                tab.AccessibleDescription = selected ? "已选中" : null;
+                tab.AccessibleDescription = selected ? I18n.T("已选中") : null;
             }
         }
         private void ApplyColors()
@@ -332,7 +332,7 @@ namespace FeiqLight
                     return new TransferSourceStrip.Source
                     {
                         Id = latest.PeerId,
-                        Name = guest ? "浏览器访客" : peer == null ? latest.Sender : peer.DisplayName,
+                        Name = guest ? I18n.T("浏览器访客") : peer == null ? latest.Sender : peer.DisplayName,
                         Avatar = peer == null ? null : peer.Avatar,
                         Glyph = guest ? "link" : "",
                         LatestTime = ChatRecord.LocalTime(latest.Time)
@@ -342,20 +342,30 @@ namespace FeiqLight
                 .ThenBy(source => source.Name, StringComparer.Ordinal)
                 .ThenBy(source => source.Id, StringComparer.Ordinal)
                 .ToList();
-            if(selectedSourceId.Length>0&&!sourceItems.Any(source=>source.Id==selectedSourceId))
+            if (selectedSourceId.Length > 0 && !sourceItems.Any(source => source.Id == selectedSourceId))
             {
-                Peer peer=main.TransferPeer(selectedSourceId); TransferSourceStrip.Source previousSource=sources.Items.FirstOrDefault(source=>source.Id==selectedSourceId);
-                sourceItems.Insert(0,new TransferSourceStrip.Source { Id=selectedSourceId,Name=selectedSourceId=="browser-guests"?"浏览器访客":peer==null?(previousSource==null?selectedSourceId:previousSource.Name):peer.DisplayName,Avatar=peer==null?null:peer.Avatar,Glyph=selectedSourceId=="browser-guests"?"link":"" });
+                Peer peer = main.TransferPeer(selectedSourceId);
+                TransferSourceStrip.Source prev = sources.Items.FirstOrDefault(s => s.Id == selectedSourceId);
+                string fallback = selectedSourceId == "browser-guests" ? I18n.T("浏览器访客")
+                    : peer == null ? (prev == null ? selectedSourceId : prev.Name) : peer.DisplayName;
+                sourceItems.Insert(0, new TransferSourceStrip.Source
+                {
+                    Id = selectedSourceId, Name = fallback,
+                    Avatar = peer == null ? null : peer.Avatar,
+                    Glyph = selectedSourceId == "browser-guests" ? "link" : ""
+                });
             }
-            sourceItems.Insert(0,new TransferSourceStrip.Source { Id="",Name="全部",Glyph="transfer" }); sources.SetItems(sourceItems.ToArray(),selectedSourceId);
-            DateTime now=LocalNow();
-            lastListDate=now.Date;
+            sourceItems.Insert(0, new TransferSourceStrip.Source { Id = "", Name = I18n.T("全部"), Glyph = "transfer" });
+            sources.SetItems(sourceItems.ToArray(), selectedSourceId);
+            DateTime now = LocalNow();
+            lastListDate = now.Date;
             string searchText = query.Text.Trim();
             var rows = records.Where(r => selectedSourceId.Length == 0 || r.PeerId == selectedSourceId)
                 .SelectMany(record =>
                 {
                     Peer peer = main.TransferPeer(record.PeerId);
-                    string name = peer == null ? record.Sender : peer.DisplayName;
+                    string name = record.PeerId == "browser-guests" ? I18n.T("浏览器访客")
+                        : peer == null ? record.Sender : peer.DisplayName;
                     return (record.Transfers ?? new FileTransferState[0]).Select(file => new Item { Record = record, File = file,
                         LocalMissing = main.IsLocalFileMissing(file.LocalPath), Peer = name });
                 })
@@ -748,38 +758,6 @@ namespace FeiqLight
         {
             bool missing = reveal ? MediaPreview.RevealFileAndCheckMissing(this, item.File.LocalPath) : MediaPreview.OpenFileAndCheckMissing(this, item.File.LocalPath, choose);
             if (missing) main.ReportMissingLocalFile(item.Record, item.File.LocalPath);
-        }
-        protected override void OnLoad(EventArgs e)
-        {
-            base.OnLoad(e);
-            WindowPlacement saved = main.TransferWindowPlacement;
-            placement = saved;
-            if (saved != null && saved.Width > 0 && saved.Height > 0)
-            {
-                WindowGeometry.Restore(this, saved);
-            }
-            ApplyColors();
-            windowLoaded = true;
-            TrackWindowPlacement(this, EventArgs.Empty);
-        }
-        private void TrackWindowPlacement(object sender, EventArgs e)
-        {
-            if (!windowLoaded || !WindowGeometry.Track(this, ref placement)) return;
-            placementPending = true;
-            windowSaveTimer.Stop();
-            windowSaveTimer.Start();
-        }
-        private void SaveWindowPlacement()
-        {
-            if (!windowLoaded || placement == null || !placementPending || main.IsDisposed || main.Disposing) return;
-            main.SaveTransferWindowPlacement(placement);
-            placementPending = false;
-        }
-        protected override void OnFormClosing(FormClosingEventArgs e)
-        {
-            TrackWindowPlacement(this, EventArgs.Empty); windowSaveTimer.Stop();
-            if (placementPending && !main.IsDisposed && !main.Disposing) SaveWindowPlacement();
-            base.OnFormClosing(e);
         }
         protected override void Dispose(bool disposing)
         {

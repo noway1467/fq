@@ -38,7 +38,7 @@ namespace FeiqLight
                 this.entries = entries;
                 this.rawNotes = rawNotes;
                 copyMenu = Theme.Menu(140);
-                copyMenu.Items.Add("复制更新日志", null, delegate { CopyNotes(); });
+                copyMenu.Items.Add(I18n.T("复制更新日志"), null, delegate { CopyNotes(); });
                 ContextMenuStrip = copyMenu;
             }
 

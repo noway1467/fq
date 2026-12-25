@@ -108,7 +108,11 @@ final class TaskPageQuery {
         if (!word.isEmpty()) for (String id : result.sources.keySet()) {
             if (!id.startsWith("peer:")) continue;
             String owner = id.substring(5);
-            if ((peer == null || peer.equals(owner)) && names.getOrDefault(owner, "已移除的设备").toLowerCase(Locale.ROOT).contains(word))
+            String rawOwner = names.getOrDefault(owner, "已移除的设备");
+            String localOwner = names.containsKey(owner) ? rawOwner : I18n.t("已移除的设备");
+            if ((peer == null || peer.equals(owner))
+                    && (rawOwner.toLowerCase(Locale.ROOT).contains(word)
+                        || localOwner.toLowerCase(Locale.ROOT).contains(word)))
                 matchingPeers.add(owner);
         }
         Key cursor = all ? null : after;
@@ -133,8 +137,10 @@ final class TaskPageQuery {
             if (guest < guests.size() && (task == null || ORDER.compare(guests.get(guest), task) < 0)) task = guests.get(guest++);
             else if (task != null) next++;
             else break;
-            String name = task.guestFile == null ? names.getOrDefault(task.peer, "已移除的设备") : "浏览器访客";
-            if (!matchesText(task, name)) continue;
+            String rawName = task.guestFile == null ? names.getOrDefault(task.peer, "已移除的设备") : "浏览器访客";
+            String localName = task.guestFile != null ? I18n.t("浏览器访客")
+                    : names.containsKey(task.peer) ? rawName : I18n.t("已移除的设备");
+            if (!matchesText(task, localName) && !matchesText(task, rawName)) continue;
             if (filter != 0) {
                 inspectStorage(service, task, result, progress);
                 String key = ChatService.fileKey(task.peer, task.message.number, task.file.id, task.message.outgoing);
