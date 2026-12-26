@@ -504,14 +504,15 @@ namespace FeiqLight.Tests
                         Check(!Field<Label>(chat,"peerStatus").Text.Contains(peer.Endpoint.Address.ToString()),"同名联系人顶栏仍显示 IP");
                         using(var profile=new ContactProfileDialog(peer,note=>true))Check(Controls(profile).Single(control=>control.AccessibleName=="联系人资料地址").Text==peer.Endpoint.ToString(),"资料页丢失地址");
                         buttons[3].PerformClick();ContextMenuStrip chatMenu=Field<ContextMenuStrip>(chat,"chatMenu");
-                        Check(chatMenu.Items[0].Text=="设置备注…"&&chatMenu.Items[1].Text=="置顶会话","备注和置顶不在菜单顶部");
+                        Check(chatMenu.Items[0].Text=="设置备注"&&chatMenu.Items[1].Text=="置顶会话","备注和置顶不在菜单顶部");
                         Check(!chatMenu.Items.Cast<ToolStripItem>().Any(item=>item.Text=="聊天记录"),"聊天记录仍在菜单重复显示");
                         SaveMenu(chatMenu,"chat-menu-"+dark);chatMenu.Items[1].PerformClick();chatMenu.Close();
                         Check(peer.Pinned&&store.LoadSettings().Conversations.Single().Pinned,"置顶没有保存");
                         buttons[3].PerformClick();Check(chatMenu.Items[1].Text=="取消置顶","再次打开菜单未更新置顶文案");chatMenu.Items[1].PerformClick();chatMenu.Close();Check(!peer.Pinned,"取消置顶失效");
                         for(int i=0;i<buttons.Length;i++){Check(head.GetColumn(buttons[i])==i+2,"顶部按钮顺序错误");Check(Field<ToolTip>(chat,"headTips").GetToolTip(buttons[i])==names[i],"顶部按钮缺少提示");}
                         Check(((RoundedButton)buttons[2]).Glyph=="history","聊天记录入口未使用历史图标");
-                        Check(((RoundedButton)buttons[0]).Glyph=="link"&&((RoundedButton)buttons[1]).Glyph=="transfer"&&Theme.MenuGlyph("传输任务…")=="transfer"&&Theme.MenuGlyph("临时浏览器传输…")=="link","传输或访客菜单图标未匹配");
+                        Check(((RoundedButton)buttons[0]).Glyph=="link"&&((RoundedButton)buttons[1]).Glyph=="transfer" &&
+                            Theme.MenuGlyph("传输任务")=="transfer"&&Theme.MenuGlyph("临时浏览器传输")=="link","传输或访客菜单图标未匹配");
                         foreach(int width in new[]{1120,720})
                         {
                             main.ClientSize=new Size(width,680);Application.DoEvents();
@@ -550,7 +551,8 @@ namespace FeiqLight.Tests
                     foreach(float scale in new[]{1F,1.25F})using(var dialog=new AddressDialog(2425,()=>"invalid-test-code")) {
                         dialog.Show();if(scale!=1F)dialog.Scale(new SizeF(scale,scale));Application.DoEvents();
                         Check(dialog.ClientSize.Height<280*scale,"添加联系人窗口仍保留多余底部留白");
-                        Button image=Controls(dialog).OfType<Button>().Single(button=>button.Text=="从图片识别…"),own=Controls(dialog).OfType<Button>().Single(button=>button.Text=="我的连接二维码");
+                        Button image=Controls(dialog).OfType<Button>().Single(button=>button.Text=="从图片识别");
+                        Button own=Controls(dialog).OfType<Button>().Single(button=>button.Text=="我的连接二维码");
                         Check(Math.Abs(image.Width-own.Width)<=1&&own.Left-image.Right>=8*scale,"二维码按钮不等宽或间距不足");
                         Check(image.Left==0&&own.Right==own.Parent.ClientSize.Width,"二维码操作行存在多余左右空白");
                         foreach(Button button in new[]{image,own})Check(button.Width>=TextRenderer.MeasureText(button.Text,button.Font).Width+24*scale,"二维码按钮文字被裁切");

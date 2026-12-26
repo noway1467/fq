@@ -191,7 +191,9 @@ namespace FeiqLight
             ((ToolStripMenuItem)copy).ShortcutKeyDisplayString = "Ctrl+C";
             ToolStripItem copyAll = menu.Items.Add(I18n.T("复制整条消息"), null, delegate { ChatRecord record = SelectedRecord; if (record != null) CopyText(MessageText.NormalizeLineBreaks(record.Text)); });
             ToolStripItem full = menu.Items.Add(I18n.T("查看全文 / 选段复制"), null, delegate { ShowFullText(); });
-            ToolStripItem forward = menu.Items.Add(I18n.T("转发…"), null, delegate { if (SelectedRecord != null && ForwardRequested != null) ForwardRequested(SelectedRecord); });
+            ToolStripItem forward = menu.Items.Add(I18n.T("转发"), null, delegate {
+                if (SelectedRecord != null && ForwardRequested != null) ForwardRequested(SelectedRecord);
+            });
             ToolStripItem quote=menu.Items.Add(I18n.T("引用回复"),null,delegate{if(SelectedRecord!=null&&QuoteRequested!=null)QuoteRequested(SelectedRecord);});
             ToolStripMenuItem selectMode = new ToolStripMenuItem(I18n.T("选择多条消息"));
             selectMode.Click += delegate { if (multiSelectMode) EndSelection(); else BeginSelection(); };
@@ -202,7 +204,7 @@ namespace FeiqLight
             ToolStripItem deleteFiles=menu.Items.Add(I18n.T("删除所选本机文件"),null,delegate {DeleteSelectedFiles();});deleteFiles.ForeColor=Theme.Danger;
             ToolStripSeparator fileGroup = new ToolStripSeparator(), retryGroup = new ToolStripSeparator();
             menu.Items.Add(fileGroup);
-            ToolStripMenuItem open=new ToolStripMenuItem(I18n.T("打开文件")),openWith=new ToolStripMenuItem(I18n.T("打开方式…"));
+            ToolStripMenuItem open=new ToolStripMenuItem(I18n.T("打开文件")),openWith=new ToolStripMenuItem(I18n.T("打开方式"));
             menu.Items.Add(open);menu.Items.Add(openWith);
             open.Click+=delegate {if(open.Tag is string)OpenLocalFile(SelectedRecord,(string)open.Tag,false);};
             openWith.Click+=delegate {if(openWith.Tag is string)OpenLocalFile(SelectedRecord,(string)openWith.Tag,true);};
@@ -230,9 +232,11 @@ namespace FeiqLight
                 // 未选中气泡时不弹出全是禁用项的空菜单。
                 if (record == null) return;
                 copyAll.Text = I18n.T("复制整条消息"); full.Text = I18n.T("查看全文 / 选段复制");
-                forward.Text = I18n.T("转发…"); quote.Text = I18n.T("引用回复");
+                forward.Text = I18n.T("转发");
+                quote.Text = I18n.T("引用回复");
                 deleteFiles.Text = I18n.T("删除所选本机文件"); open.Text = I18n.T("打开文件");
-                openWith.Text = I18n.T("打开方式…"); folder.Text = I18n.T("打开文件所在目录");
+                openWith.Text = I18n.T("打开方式");
+                folder.Text = I18n.T("打开文件所在目录");
                 path.Text = I18n.T("复制文件路径"); retry.Text = I18n.T("重新发送（可能重复）");
                 cancelFile.Text = I18n.T("取消此文件"); receiveAgain.Text = I18n.T("重新接收");
                 rejectFiles.Text = I18n.T("拒绝这批文件"); rejectFile.Text = I18n.T("拒绝单个文件");

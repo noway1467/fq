@@ -167,17 +167,17 @@ namespace FeiqLight
             if (conversationMenu == null) conversationMenu = Theme.Menu();
             foreach (ToolStripItem item in conversationMenu.Items.Cast<ToolStripItem>().ToArray()) item.Dispose();
             conversationMenu.Items.Clear();
-            conversationMenu.Items.Add(I18n.T("设置备注…"), null, delegate { EditConversation(peer); });
+            conversationMenu.Items.Add(I18n.T("设置备注"), null, delegate { EditConversation(peer); });
             conversationMenu.Items.Add(I18n.T(peer.Pinned ? "取消置顶" : "置顶会话"), null, delegate { ToggleConversationPin(peer); });
             if (!managementOnly)
             {
                 conversationMenu.Items.Add(new ToolStripSeparator());
-                conversationMenu.Items.Add(I18n.T("关联旧会话…"), null, delegate { AssociateConversation(peer); });
-                conversationMenu.Items.Add(I18n.T("浏览共享文件…"), null, delegate { OpenShared(peer); });
-                conversationMenu.Items.Add(I18n.T("控制 Android 手机…"), null, delegate { OpenPhone(peer); });
+                conversationMenu.Items.Add(I18n.T("关联旧会话"), null, delegate { AssociateConversation(peer); });
+                conversationMenu.Items.Add(I18n.T("浏览共享文件"), null, delegate { OpenShared(peer); });
+                conversationMenu.Items.Add(I18n.T("控制 Android 手机"), null, delegate { OpenPhone(peer); });
                 if (network.Security != null && peer.Fingerprint != null)
                 {
-                    conversationMenu.Items.Add(I18n.T("撤销设备信任…"), null, delegate
+                    conversationMenu.Items.Add(I18n.T("撤销设备信任"), null, delegate
                     {
                         using (var confirm = new ConfirmDialog(
                             "撤销设备信任？",
@@ -195,8 +195,8 @@ namespace FeiqLight
                 }
                 conversationMenu.Items.Add(new ToolStripSeparator());
             }
-            conversationMenu.Items.Add(I18n.T("清空聊天记录…"), null, delegate { DeleteConversation(peer, true); });
-            conversationMenu.Items.Add(I18n.T("删除联系人…"), null, delegate { DeleteConversation(peer, false); });
+            conversationMenu.Items.Add(I18n.T("清空聊天记录"), null, delegate { DeleteConversation(peer, true); });
+            conversationMenu.Items.Add(I18n.T("删除联系人"), null, delegate { DeleteConversation(peer, false); });
             Theme.StyleMenu(conversationMenu);
             conversationMenu.PerformLayout();
             conversationMenu.Show(Cursor.Position);
@@ -719,9 +719,9 @@ namespace FeiqLight
                 mainMenu.Items.Add(I18n.T("刷新"), null, delegate { RefreshNetwork(); });
                 var themeModes = new ThemeModeMenu(homeTips, SetThemeMode);
                 mainMenu.Items.Add(themeModes);
-                mainMenu.Items.Add(I18n.T("共享与远控…"), null, delegate { OpenTools(); });
-                mainMenu.Items.Add(I18n.T("传输任务…"), null, delegate { OpenTransfers(); });
-                mainMenu.Items.Add(I18n.T("添加到 Windows 发送到菜单…"), null, delegate
+                mainMenu.Items.Add(I18n.T("共享与远控"), null, delegate { OpenTools(); });
+                mainMenu.Items.Add(I18n.T("传输任务"), null, delegate { OpenTransfers(); });
+                mainMenu.Items.Add(I18n.T("添加到 Windows 发送到菜单"), null, delegate
                 {
                     try
                     {
@@ -741,7 +741,7 @@ namespace FeiqLight
                         OnError(e.Message);
                     }
                 });
-                mainMenu.Items.Add(I18n.T("已移除的联系人…"), null, delegate
+                mainMenu.Items.Add(I18n.T("已移除的联系人"), null, delegate
                 {
                     using (var dialog = new ForwardDialog(network.Peers.Where(p => p.Hidden).ToArray(), -1))
                     {

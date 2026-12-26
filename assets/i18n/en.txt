@@ -123,6 +123,7 @@ English	English
 上次远程连接	Last Remote Session
 已移除的联系人	Hidden Contacts
 已移除的联系人…	Hidden Contacts…
+添加到 Windows 发送到菜单	Add to Send To Menu
 添加到 Windows 发送到菜单…	Add to Send To Menu…
 资源管理器右键文件 → 发送到 → 飞Q。选择联系人后再确认发送。	Right-click a file in Explorer -> Send to -> FeiQ, then pick a contact.
 没有找到联系人	No contacts found
@@ -256,6 +257,7 @@ English	English
 网格	Grid
 极光	Aurora
 我的图片	Image
+选择背景图片	Choose Image
 选择背景图片…	Choose Image…
 已选择背景图片 · 更换	Image selected · Change
 选择聊天背景（不超过 20 MiB）	Choose wallpaper (max 20 MiB)
@@ -362,6 +364,7 @@ TLS 加密	TLS Encrypted
 头像	Avatar
 头像大图	Full avatar
 头像图片无法解码	Cannot decode avatar image
+选择本地图片	Local Image
 选择本地图片…	Local Image…
 选择头像图片	Choose Avatar Image
 使用默认头像	Default Avatar
@@ -412,6 +415,7 @@ TLS 加密	TLS Encrypted
 IP 地址或连接码串	IP or pairing code
 好友 IP 地址	Peer IP address
 添加联系人结果	Add contact result
+从图片识别	Scan Image
 从图片识别…	Scan Image…
 扫一扫 / 从图片识别	Scan QR / Image
 我的连接二维码	My QR Code
@@ -502,7 +506,9 @@ Enter 发送，Shift+Enter 换行	Enter to send, Shift+Enter newline
 批量删除本机文件	Delete local files
 消息悬浮菜单	Message actions
 消息操作：复制、转发、引用、删除、删除文件、多选	Message actions
+管理会话	Manage Chat
 管理会话…	Manage Chat…
+外观设置	Appearance
 外观设置…	Appearance…
 关闭会话	Close Chat
 查看全文	Full Text
@@ -543,6 +549,7 @@ Enter 发送，Shift+Enter 换行	Enter to send, Shift+Enter newline
 删除所选文件？	Delete selected files?
 删除选中的本机文件？	Delete selected local files?
 打开文件	Open File
+打开方式	Open With
 打开方式…	Open With…
 打开文件所在目录	Show in Folder
 打开文件位置	Show in Folder
@@ -1137,6 +1144,11 @@ Shizuku 剪贴板状态	Shizuku status
 请释放存储空间或更改接收目录后重试。	Free up storage or change download folder and retry.
 请释放磁盘空间或更改接收目录后重试。	Free up disk space or change download folder and retry.
 源文件已移动、删除或内容变化	Source file moved, deleted, or modified
+原附件已改变	Original file changed
+原附件已改变 {0}	Changed files {0}
+原附件已改变，请作为新附件发送	Original attachment changed; send it as a new file
+原附件已改变，请作为新附件发送。	Original attachment changed; send it as a new file.
+原文件不可访问或已改变，请重新选择原文件发送	Original file unavailable or changed; select and send it again
 请确认原文件位置后重新选择并发送。	Verify file location, select again, and resend.
 对方当前离线或未响应	Peer offline or not responding
 请确认对方已打开飞Q且在同一局域网，上线后再重试。	Ensure peer has FeiQ open on the same LAN and retry.

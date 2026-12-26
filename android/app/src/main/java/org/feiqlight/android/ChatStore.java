@@ -354,7 +354,7 @@ final class ChatStore extends SQLiteOpenHelper {
                 // 网络线程传来的是状态快照；取消落库后，旧失败或 ACK 快照不能覆盖这个本机终态。
                 if (!inserted && m.outgoing) {
                     String prior = existing.getString(1);
-                    if ("已取消发送".equals(prior) || m.textRecipient != null &&
+                    if ("已取消发送".equals(prior) || "原附件已改变，请作为新附件发送".equals(prior) || m.textRecipient != null &&
                             (LanNode.Message.STOPPED_TEXT.equals(prior) || "设备信任已撤销，已停止发送".equals(prior)
                                     || "已送达".equals(prior))) {
                         v.put("state", prior);
@@ -696,6 +696,34 @@ final class ChatStore extends SQLiteOpenHelper {
         values.put("send_retry", policy.code);
         return getWritableDatabase().update("messages", values, "peer=? AND packet=? AND outgoing=1 AND state=?",
                 new String[]{peer, Long.toString(packet), prior}) == 1;
+    }
+    List<String> markRetrySourceChanged(String peer, LanNode.Message record, int[] changedFileIds) {
+        SQLiteDatabase db = getWritableDatabase();
+        List<String> written = new ArrayList<>();
+        db.beginTransactionNonExclusive();
+        try {
+            LanNode.Message latest = findMessage(peer, record.number, true);
+            if (latest == null || !latest.canRetry() || !record.state.equals(latest.state)
+                    || SendRetry.of(record) != SendRetry.of(latest)) return Collections.emptyList();
+            for (int fileId : changedFileIds) {
+                if (latest.files.stream().noneMatch(file -> file.id == fileId)) continue;
+                String key = ChatService.fileKey(peer, record.number, fileId, true);
+                if (writeTransfer(db, key, peer, record.number, 0, "原附件已改变", false, ReceiveRetry.STOPPED)) {
+                    written.add(key);
+                }
+            }
+            if (written.isEmpty()) return Collections.emptyList();
+            ContentValues values = new ContentValues();
+            values.put("state", "原附件已改变，请作为新附件发送");
+            values.put("send_retry", SendRetry.STOPPED.code);
+            int updated = db.update("messages", values, "peer=? AND packet=? AND outgoing=1",
+                    new String[]{peer, Long.toString(record.number)});
+            if (updated != 1) return Collections.emptyList();
+            db.setTransactionSuccessful();
+            return written;
+        } finally {
+            db.endTransaction();
+        }
     }
     List<LanNode.Message> historyAround(String peer,LanNode.Message target) {
         SQLiteDatabase database=getReadableDatabase();long time,rowId;

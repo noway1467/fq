@@ -478,6 +478,11 @@ namespace FeiqLight
                 await Task.Run(() => network.RetryMessage(peer, snapshot, epoch, true));
                 if (!IsDisposed && !exiting) MergeRetry(record, snapshot);
             }
+            catch (LanService.SourceChangedException changed)
+            {
+                if (!IsDisposed && !exiting && epoch == network.TransportEpoch && recovery == networkRecoveryEpoch)
+                    MarkRetrySourceChanged(record, snapshot, changed.FileIds);
+            }
             catch (Exception)
             {
                 diagnostics.Record(DiagnosticEvent.NetworkError);
@@ -618,6 +623,57 @@ namespace FeiqLight
             TrySave(source);
             ChatForm chat;
             if (chats.TryGetValue(source.PeerId, out chat) && !chat.IsDisposed) chat.Delivery(source);
+        }
+
+        internal bool MarkRetrySourceChanged(ChatRecord source, ChatRecord snapshot, int[] changedFileIds)
+        {
+            if (!EndRetry(snapshot) || snapshot.RetryInvalidated || source.Deleted) return false;
+            ChatRecord basis = CurrentTransferRecord(source);
+            if (basis.Deleted || !basis.CanRetryManually || basis.State != snapshot.State ||
+                basis.DeliveryPolicy != snapshot.DeliveryPolicy) return false;
+            ChatRecord updated = basis.Snapshot();
+            updated.SetDelivery(ChatRecord.SourceChanged, SendRetry.Stopped);
+            var changedSet = new HashSet<int>(changedFileIds);
+            bool applied = false;
+            foreach (FileTransferState file in updated.Transfers ?? new FileTransferState[0])
+            {
+                if (!changedSet.Contains(file.Id) || FileTransferState.OutgoingEnded(file.Status)) continue;
+                file.SetOutgoingProgress(0, "原附件已改变", 0);
+                file.Error = null;
+                applied = true;
+            }
+            if (!applied) return false;
+            try
+            {
+                CommitRecord(updated);
+            }
+            catch (Exception error)
+            {
+                status.Text = I18n.Dynamic("记录保存失败：" + error.Message);
+                return false;
+            }
+            ApplySourceChangedState(source, updated);
+            if (!Object.ReferenceEquals(basis, source)) ApplySourceChangedState(basis, updated);
+            TrackTransfer(basis);
+            if (transferWindow != null && !transferWindow.IsDisposed && transferWindow.Visible)
+                transferWindow.RefreshLocalFiles();
+            ChatForm chat;
+            if (chats.TryGetValue(basis.PeerId, out chat) && !chat.IsDisposed) chat.Delivery(basis);
+            return true;
+        }
+
+        private static void ApplySourceChangedState(ChatRecord target, ChatRecord committed)
+        {
+            target.SetDelivery(committed.State, committed.DeliveryPolicy);
+            if (target.Transfers == null || committed.Transfers == null) return;
+            Dictionary<int, FileTransferState> byId = committed.Transfers.ToDictionary(file => file.Id);
+            foreach (FileTransferState file in target.Transfers)
+            {
+                FileTransferState next;
+                if (!byId.TryGetValue(file.Id, out next) || next.Status != "原附件已改变") continue;
+                file.SetOutgoingProgress(0, "原附件已改变", 0);
+                file.Error = null;
+            }
         }
 
         private void InvalidateRetry(ChatRecord record)

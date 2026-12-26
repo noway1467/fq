@@ -39,7 +39,9 @@ namespace FeiqLight
             // 改为按本项实际宽度排布：正文左对齐到右侧留白前，快捷键右对齐到同一位置，不再截掉末字。
             int left = shortcut
                 ? e.TextRectangle.Left
-                : Math.Max(e.TextRectangle.Left, Theme.MenuTextLeft(e.ToolStrip, scale));
+                : e.Item.Image != null
+                    ? Math.Max(e.TextRectangle.Left, Theme.MenuTextLeft(e.ToolStrip, scale))
+                    : Theme.MenuTextLeft(e.ToolStrip, scale);
             int right = e.Item.Width - Theme.MenuTrailing(e.Item, scale);
             e.TextRectangle = new Rectangle(left, 0, Math.Max(1, right - left), e.Item.Height);
             e.TextFormat |= TextFormatFlags.VerticalCenter;

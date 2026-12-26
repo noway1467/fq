@@ -76,6 +76,7 @@ namespace FeiqLight
     {
         internal const string WaitingText = "等待上线自动发送";
         internal const string StoppedText = "已停止自动发送，未确认送达";
+        internal const string SourceChanged = "原附件已改变，请作为新附件发送";
         public string TextRecipient { get; set; }
         internal bool WaitingForTextDelivery
         {

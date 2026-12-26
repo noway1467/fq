@@ -377,6 +377,7 @@ final class TransferTasksUi {
         return taskComplete(state)
                 || state.contains("已拒绝")
                 || state.contains("已取消发送")
+                || state.equals("原附件已改变")
                 || state.equals("本机文件已删除")
                 || state.equals(ReceivedStorage.UNAVAILABLE)
                 || state.equals("已导入记录");
@@ -683,7 +684,7 @@ final class TransferTasksUi {
         if (!item.message.outgoing && uri != null) {
             File local = source.receivedFile(item.peer, item.message.number, item.file);
             a.fileActionsUi.fileAction(content, actions, "打开文件", () -> a.openFile(uri, item.file.name, false));
-            a.fileActionsUi.fileAction(content, actions, "打开方式…",
+            a.fileActionsUi.fileAction(content, actions, "打开方式",
                     () -> a.fileActionsUi.openFileWith(uri, item.file.name, false, true));
             a.fileActionsUi.fileAction(content, actions, "分享文件", () -> a.openFile(uri, item.file.name, true));
             a.fileActionsUi.fileAction(content, actions, "查看保存位置",
@@ -746,7 +747,7 @@ final class TransferTasksUi {
         Uri uri = item.openUri;
         if (uri != null) {
             a.fileActionsUi.fileAction(box, dialog, "打开文件", () -> a.openFile(uri, item.file.name, false));
-            a.fileActionsUi.fileAction(box, dialog, "打开方式…",
+            a.fileActionsUi.fileAction(box, dialog, "打开方式",
                     () -> a.fileActionsUi.openFileWith(uri, item.file.name, false, true));
             a.fileActionsUi.fileAction(box, dialog, "分享文件", () -> a.openFile(uri, item.file.name, true));
             ChatService source = a.service;

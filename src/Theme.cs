@@ -223,28 +223,46 @@ namespace FeiqLight
         {
             menu.BackColor=Surface; menu.ForeColor=Ink; menu.Font=Body;
             // 与渲染器同取实际绘制 DPI：未启用每监视器 DPI 时 DeviceDpi 恒为 96，125% 下会比绘制的图标栏和文字窄一截。
-            float scale; using(Graphics screen=Graphics.FromHwnd(IntPtr.Zero)) scale=screen.DpiX/96F;
-            int content=0;
-            foreach(ToolStripItem item in menu.Items)
+            float scale;
+            int content = 0;
+            using (Graphics screen = Graphics.FromHwnd(IntPtr.Zero))
             {
-                if (item.Tag as string == "theme-modes")
+                scale = screen.DpiX / 96F;
+                var textFlags = TextFormatFlags.SingleLine;
+                foreach (ToolStripItem item in menu.Items)
                 {
-                    item.Padding = Padding.Empty;
-                    // WinForms 给托管控件额外预留了图标栏，抵消它并按普通菜单项计算整行宽度。
-                    item.Margin = new Padding(-menu.Padding.Left, 0, 0, 0);
-                    item.Width = 1;
-                    content = Math.Max(content, (int)(242 * scale));
-                    continue;
+                    if (item.Tag as string == "theme-modes")
+                    {
+                        item.Padding = Padding.Empty;
+                        // WinForms 给托管控件额外预留了图标栏，抵消它并按普通菜单项计算整行宽度。
+                        item.Margin = new Padding(-menu.Padding.Left, 0, 0, 0);
+                        item.Width = 1;
+                        content = Math.Max(content, (int)(242 * scale));
+                        continue;
+                    }
+                    item.Padding = item is ToolStripSeparator
+                        ? new Padding(0, (int)(4 * scale), 0, (int)(4 * scale))
+                        : new Padding((int)(10 * scale), (int)(8 * scale), (int)(18 * scale), (int)(8 * scale));
+                    item.Margin = Padding.Empty;
+                    ToolStripMenuItem child = item as ToolStripMenuItem;
+                    if (child != null && child.HasDropDownItems)
+                    {
+                        child.DropDown.Renderer = menu.Renderer;
+                        PrepareDropDown(child.DropDown);
+                        StyleMenu(child.DropDown);
+                    }
+                    // 资料项自绘并省略过长昵称，不参与撑宽；隐藏项也计入，Opening 中切换可见性时宽度不跳。
+                    if (child == null || item.Tag as string == "profile") continue;
+                    int need = MenuTextLeft(menu, scale)
+                        + TextRenderer.MeasureText(screen, child.Text, menu.Font, Size.Empty, textFlags).Width
+                        + MenuTrailing(item, scale) + menu.Padding.Right + (int)Math.Ceiling(4 * scale);
+                    if (!String.IsNullOrEmpty(child.ShortcutKeyDisplayString))
+                    {
+                        need += (int)(24 * scale)
+                            + TextRenderer.MeasureText(screen, child.ShortcutKeyDisplayString, menu.Font, Size.Empty, textFlags).Width;
+                    }
+                    content = Math.Max(content, need);
                 }
-                item.Padding=item is ToolStripSeparator?new Padding(0,(int)(4*scale),0,(int)(4*scale)):new Padding((int)(10*scale),(int)(8*scale),(int)(18*scale),(int)(8*scale));
-                item.Margin=Padding.Empty;
-                ToolStripMenuItem child=item as ToolStripMenuItem;
-                if(child!=null && child.HasDropDownItems) { child.DropDown.Renderer=menu.Renderer; PrepareDropDown(child.DropDown); StyleMenu(child.DropDown); }
-                // 资料项自绘并省略过长昵称，不参与撑宽；隐藏项也计入，Opening 中切换可见性时宽度不跳。
-                if(child==null || item.Tag as string=="profile") continue;
-                int need=MenuTextLeft(menu,scale)+TextRenderer.MeasureText(child.Text,item.Font).Width+MenuTrailing(item,scale);
-                if(!String.IsNullOrEmpty(child.ShortcutKeyDisplayString)) need+=(int)(24*scale)+TextRenderer.MeasureText(child.ShortcutKeyDisplayString,item.Font).Width;
-                content=Math.Max(content,need);
             }
             // 原生下拉菜单只按共享文字区求宽且会把 Padding 改回 (图标栏,2,1,2)，自设的项宽不会撑开窗口。
             // 宽度写回 MinimumSize；短托盘菜单可指定紧凑下限，仍按文字宽度防止裁切。
@@ -275,7 +293,11 @@ namespace FeiqLight
             return (int)((menuItem!=null&&menuItem.HasDropDownItems?40:16)*scale);
         }
         // 只有会丢弃数据或结束程序的操作标红；收起会话不是破坏性操作。
-        public static bool DestructiveMenu(string text) { return text=="退出" || text=="断开" || text.StartsWith("删除") || text.StartsWith("清空") || text.StartsWith("拒绝") || I18n.DestructiveMenu(text); }
+        public static bool DestructiveMenu(string text)
+        {
+            return text == "退出" || text == "断开" || text == "撤销设备信任" || text.StartsWith("删除") ||
+                text.StartsWith("清空") || text.StartsWith("拒绝") || I18n.DestructiveMenu(text);
+        }
         public static string MenuGlyph(string text)
         {
             if(text.Contains("剪贴板"))return "paste";
@@ -318,7 +340,7 @@ namespace FeiqLight
             if(text=="退出") return "power";
             if(text.Contains("添加")) return "plus";
             if(text.StartsWith("取消") || text.Contains("关闭") || DestructiveMenu(text)) return "close";
-            if(text.Contains("记录")) return "history";
+            if(text.Contains("记录") || text == "关联旧会话") return "history";
             // 数值和未知菜单项不使用省略号冒充语义图标。
             return I18n.MenuGlyph(text);
         }

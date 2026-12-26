@@ -88,8 +88,41 @@ public final class FileFeaturesTest {
             assertEquals(1,store.history(peer.id()).stream().filter(item->item.outgoing&&item.number==outbound.number).count());
             Map<?,?> attempts=(Map<?,?>)field(service,"autoRetriedSends");int count=attempts.size();service.scheduleAutoRetry();settle(service);assertEquals(count,attempts.size());
             byte[] changed=bytes.clone();changed[0]^=1;Files.write(original.toPath(),changed);outbound.state="上次退出，未确认送达";
-            try{receiver.retryMessage(peer,outbound);fail("原附件变化后仍重发");}catch(IOException expected){assertTrue(expected.getMessage().contains("原文件不可访问或已改变"));}
+            LanNode.SourceChangedException expected = assertThrows(LanNode.SourceChangedException.class,
+                    () -> receiver.retryMessage(peer, outbound));
+            assertArrayEquals(new int[]{0}, expected.fileIds);
             assertTrue(errors.toString(),errors.isEmpty());
+            io.submit(()->store.message(peer,outbound,true,false)).get();
+            String outgoingKey = ChatService.fileKey(peer.id(), outbound.number, 0, true);
+            io.submit(() -> {
+                store.getWritableDatabase().execSQL("CREATE TEMP TRIGGER fail_stop BEFORE UPDATE OF send_retry ON messages "
+                        + "BEGIN SELECT RAISE(ABORT,'stop failed'); END");
+                try {
+                    assertThrows(android.database.sqlite.SQLiteException.class,
+                            () -> store.markRetrySourceChanged(peer.id(), outbound, expected.fileIds));
+                    assertTrue(store.findMessage(peer.id(), outbound.number, true).canRetry());
+                    assertNull(store.transfer(outgoingKey));
+                } finally {
+                    store.getWritableDatabase().execSQL("DROP TRIGGER fail_stop");
+                }
+            }).get();
+            java.util.concurrent.atomic.AtomicBoolean retryDone=new java.util.concurrent.atomic.AtomicBoolean();
+            service.retryMessage(peer,outbound,ok->retryDone.set(true));
+            waitFor(service,retryDone::get);
+            LanNode.Message stopped=store.findMessage(peer.id(),outbound.number,true);
+            assertNotNull(stopped);
+            assertFalse(stopped.canRetry());
+            assertEquals("原附件已改变，请作为新附件发送", stopped.state);
+            ChatStore.TransferState changedState = store.transfer(outgoingKey);
+            assertNotNull(changedState);
+            assertEquals("原附件已改变", changedState.state);
+            ChatStore.FileTask task = new ChatStore.FileTask(peer.id(), stopped, stopped.files.get(0));
+            assertFalse(TransferBatchActions.isFailedRetryableOutgoing(task, changedState.state));
+            assertEquals(errors.toString(), 1, errors.size());
+            assertTrue(errors.get(0).contains("源文件已移动、删除或内容变化"));
+            assertFalse(errors.get(0).contains("请检查连接状态与目标文件后重试"));
+            io.submit(() -> store.message(peer, outbound, true, false)).get();
+            assertFalse(store.findMessage(peer.id(), outbound.number, true).canRetry());
         } finally {controller.destroy();}
     }
     @Test public void offlineFolderVerificationCanBeCanceledBeforeConnectTimeout()throws Exception {
@@ -365,7 +398,16 @@ public final class FileFeaturesTest {
             LanNode.Message sent=a.sendSources(peer,Collections.singletonList(source));assertNotNull(received.poll(3,TimeUnit.SECONDS));assertNotNull(updates.poll(3,TimeUnit.SECONDS));
             File replacement=File.createTempFile("replacement-",".bin",context.getCacheDir());Files.write(replacement.toPath(),new byte[]{9,8,7,6});assertTrue(replacement.setLastModified(original.lastModified()));docs.files.put(id,replacement);
             assertTrue("新构造的来源只能核验新文件自身",new DocumentSource(context,uri,TREE,stat).verifiedUnchanged());
-            sent.state="未确认送达";assertThrows(IOException.class,()->a.retryMessage(peer,sent));assertThrows(IOException.class,source::verifiedUnchanged);
+            sent.state = "未确认送达";
+            LanNode.SourceChangedException changed = assertThrows(LanNode.SourceChangedException.class,
+                    () -> a.retryMessage(peer, sent));
+            assertArrayEquals(new int[]{0}, changed.fileIds);
+            assertThrows(LanNode.SourceChangedException.class, source::verifiedUnchanged);
+            context.getContentResolver().releasePersistableUriPermission(TREE, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            IOException unavailable = assertThrows(IOException.class, () -> a.retryMessage(peer, sent));
+            assertFalse(unavailable instanceof LanNode.SourceChangedException);
+            sent.files.get(0).sha256 = null;
+            assertThrows(LanNode.SourceChangedException.class, () -> a.retryMessage(peer, sent));
         }
     }
     @Test public void folderUsesStableGrantedSourcesAndGuestAllowsTwelveHundred()throws Exception {

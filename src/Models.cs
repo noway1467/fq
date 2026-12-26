@@ -711,6 +711,7 @@ namespace FeiqLight
                 state == "已发送（非保存确认）" ||
                 state == "已取消发送" ||
                 state == "对方已拒绝" ||
+                state == "原附件已改变" ||
                 state == "设备信任已撤销，已停止发送";
         }
 

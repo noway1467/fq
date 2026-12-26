@@ -492,12 +492,21 @@ final class LanOfferStore {
         for(Protocol.Attachment file:m.files)if(!m.canceledFileIds.contains(file.id))retryFiles.add(file);
         if(m.text.trim().isEmpty()&&retryFiles.isEmpty())throw new IOException("这条消息的附件已全部取消，无需重发");
         Map<String,Offer> additions=new HashMap<>();
-        if(!retryFiles.isEmpty()&&m.localPaths.size()!=m.files.size())throw new IOException("原文件不可访问或已改变，请重新选择原文件发送");
+        List<Integer> changedIds = new ArrayList<>();
+        IOException accessError = null;
         for(int index=0;index<m.files.size();index++) {
             Protocol.Attachment attachment=m.files.get(index);
-            if(m.canceledFileIds.contains(attachment.id))continue;
+            if (m.canceledFileIds.contains(attachment.id) || m.savedFileIds.contains(attachment.id)) continue;
             Offer existing;synchronized(node.gate){existing=node.offers.get(m.number+":"+attachment.id);
                 if(isOfferCompleted(existing)&&item.deviceId.equals(existing.deviceId)&&item.fingerprint.equals(existing.fingerprint)&&Objects.equals(attachment.sha256,existing.sha256))continue;}
+            if (!SecureIdentity.validFingerprint(attachment.sha256)) {
+                changedIds.add(attachment.id);
+                continue;
+            }
+            if (m.localPaths.size() != m.files.size()) {
+                accessError = new IOException("原文件不可访问或已改变，请重新选择原文件发送");
+                continue;
+            }
             String origin=m.localPaths.get(index);Offer offer=new Offer();String hash;
             try {
                 boolean reuse=existing!=null&&existing.verifiedSource&&!existing.canceled&&!existing.sourceMissing&&existing.expires>=System.nanoTime()
@@ -516,13 +525,29 @@ final class LanOfferStore {
                         &&offer.file.getCanonicalPath().startsWith(new File(node.dataRoot,"offers").getCanonicalPath()+File.separator);
                     if(reuse)try(InputStream ignored=new FileInputStream(offer.file)){hash=existing.sha256;}else hash=SecureIdentity.hashFile(offer.file);
                 }
-                if(offer.size!=attachment.size || !SecureIdentity.validFingerprint(attachment.sha256) || !hash.equals(attachment.sha256) || !sourceUnchanged(offer))throw new IOException("文件已改变");
-            } catch(IOException|SecurityException e) { throw new IOException("原文件不可访问或已改变，请重新选择原文件发送",e); }
+                if (offer.file != null && !offer.file.isFile()) throw new IOException("文件不存在");
+                if (offer.size != attachment.size || !hash.equals(attachment.sha256) || !sourceUnchanged(offer)) {
+                    changedIds.add(attachment.id);
+                    continue;
+                }
+            } catch (LanNode.SourceChangedException changed) {
+                changedIds.add(attachment.id);
+                continue;
+            } catch (IOException | SecurityException e) {
+                if (accessError == null) accessError = new IOException("原文件不可访问或已改变，请重新选择原文件发送", e);
+                continue;
+            }
             offer.storedOrigin=origin;offer.expires=System.nanoTime()+TimeUnit.DAYS.toNanos(7);
             offer.peer=peer;offer.message=m;offer.packet=m.number;offer.id=attachment.id;
             offer.deviceId=item.deviceId;offer.fingerprint=item.fingerprint;offer.sha256=hash;offer.verifiedSource=true;
             additions.put(m.number+":"+attachment.id,offer);
         }
+        if (!changedIds.isEmpty()) {
+            int[] ids = new int[changedIds.size()];
+            for (int i = 0; i < changedIds.size(); i++) ids[i] = changedIds.get(i);
+            throw new LanNode.SourceChangedException("原文件不可访问或已改变，请重新选择原文件发送", ids);
+        }
+        if (accessError != null) throw accessError;
         item.message=m;
         item.bytes=Protocol.encode(m.number,node.login,node.host,Protocol.MESSAGE|Protocol.CHECK|Protocol.UTF8|(retryFiles.isEmpty()?0:Protocol.FILE),
             m.text,retryFiles.isEmpty()?null:Protocol.files(retryFiles),node.deviceId,null,node.security.fingerprint,m.replyOutgoing?node.deviceId:peer.deviceId,m.replyPacket);

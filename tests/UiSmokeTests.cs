@@ -2083,9 +2083,14 @@ namespace FeiqLight.Tests
                                 foreach(bool dark in new[]{false,true}) {
                                     Theme.Change(dark,"blue");Find<Button>(chatA,"会话菜单").PerformClick();ContextMenuStrip menu=(ContextMenuStrip)OpenMenu();
                                     var actions=menu.Items.OfType<ToolStripMenuItem>().ToArray();var glyphs=actions.Select(i=>Theme.MenuGlyph(i.Text)).ToArray();
-                                    Check(glyphs.Length==11&&glyphs.All(s=>s.Length>0&&s!="more"),"聊天菜单图标缺失");Check(actions[0].Text=="设置备注…"&&actions[1].Text.Contains("置顶")&&!actions.Any(i=>i.Text.Contains("聊天记录")),"备注置顶未居前或聊天记录仍重复出现在菜单");Check(actions.Any(i=>i.Text=="剪贴板同步"&&i.Tag as string=="switch"&&Theme.MenuGlyph(i.Text)=="paste")&&!actions.Any(i=>i.Text=="媒体、文件与链接"),"同步开关、图标或合并分类入口不正确");Check(actions.Any(i=>i.Text=="发送文件夹…"&&Theme.MenuGlyph(i.Text)=="folder"),"缺少发送文件夹入口或图标");
-                                    Check(actions.Any(i=>i.Text=="浏览共享文件…"&&Theme.MenuGlyph(i.Text)=="folder"),"缺少共享文件入口或图标");
-                                    Check(actions.Any(i=>i.Text=="控制 Android 手机…"&&Theme.MenuGlyph(i.Text)=="monitor"),"缺少手机远控入口或图标");
+                                    Check(glyphs.Length==11&&glyphs.All(s=>s.Length>0&&s!="more"),"聊天菜单图标缺失");
+                                    Check(actions[0].Text=="设置备注"&&actions[1].Text.Contains("置顶") &&
+                                        !actions.Any(i=>i.Text.Contains("聊天记录")),"备注置顶未居前或聊天记录仍重复出现在菜单");
+                                    Check(actions.Any(i=>i.Text=="剪贴板同步"&&i.Tag as string=="switch" &&
+                                        Theme.MenuGlyph(i.Text)=="paste")&&!actions.Any(i=>i.Text=="媒体、文件与链接"),"同步开关、图标或合并分类入口不正确");
+                                    Check(actions.Any(i=>i.Text=="发送文件夹"&&Theme.MenuGlyph(i.Text)=="folder"),"缺少发送文件夹入口或图标");
+                                    Check(actions.Any(i=>i.Text=="浏览共享文件"&&Theme.MenuGlyph(i.Text)=="folder"),"缺少共享文件入口或图标");
+                                    Check(actions.Any(i=>i.Text=="控制 Android 手机"&&Theme.MenuGlyph(i.Text)=="monitor"),"缺少手机远控入口或图标");
                                     Check(menu.Items.OfType<ToolStripSeparator>().Count()==3&&menu.Width>=220,"菜单分组或宽度未生效");CheckMenuText(menu,"preview-chat-menu-text-"+(dark?"dark":"light"));
                                     ToolStripMenuItem font=actions.Single(i=>i.Text=="字号");font.ShowDropDown();Application.DoEvents();
                                     ToolStripDropDown sizes=font.DropDown;var options=sizes.Items.OfType<ToolStripMenuItem>().ToArray();
@@ -2268,7 +2273,11 @@ namespace FeiqLight.Tests
                                     Theme.Change(dark,"purple");
                                     using(ContextMenuStrip menu=Theme.Menu())
                                     {
-                                        menu.Items.Add(new ToolStripMenuItem("复制消息") { ShortcutKeyDisplayString="Ctrl+C" });menu.Items.Add("转发…");menu.Items.Add("打开文件所在目录");menu.Items.Add(new ToolStripSeparator());menu.Items.Add("删除");
+                                        menu.Items.Add(new ToolStripMenuItem("复制消息") { ShortcutKeyDisplayString="Ctrl+C" });
+                                        menu.Items.Add("转发");
+                                        menu.Items.Add("打开文件所在目录");
+                                        menu.Items.Add(new ToolStripSeparator());
+                                        menu.Items.Add("删除");
                                         menu.Show(mainA,new Point(70,90));menu.Items[1].Select();Application.DoEvents();
                                         Check(menu.ShowImageMargin&&menu.Items[0].Padding.Vertical>=14,"菜单缺少图标留白或垂直间距");CheckMenuText(menu,"preview-menu-text-"+(dark?"dark":"light"));
                                         using(Bitmap bitmap=new Bitmap(menu.Width,menu.Height)) {menu.DrawToBitmap(bitmap,new Rectangle(Point.Empty,menu.Size));bitmap.Save(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"preview-menu-"+(dark?"dark":"light")+".png"),ImageFormat.Png);}

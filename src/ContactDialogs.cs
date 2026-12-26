@@ -289,7 +289,7 @@ namespace FeiqLight
             alternatives.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             body.Controls.Add(alternatives);
             alternatives.BringToFront();
-            Button image = Theme.Button(I18n.T("从图片识别…"), async delegate
+            Button image = Theme.Button(I18n.T("从图片识别"), async delegate
             {
                 using (var picker = new OpenFileDialog
                 {
@@ -626,7 +626,7 @@ namespace FeiqLight
             top.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
             preview.BackColor = Theme.Ice;
             top.Controls.Add(preview, 0, 0);
-            localImage = Theme.Button(I18n.T("选择本地图片…"), async delegate
+            localImage = Theme.Button(I18n.T("选择本地图片"), async delegate
             {
                 using (var picker = new OpenFileDialog
                 {
@@ -691,7 +691,7 @@ namespace FeiqLight
         {
             selectionVersion++;
             localImage.Enabled = useAvatar.Enabled = true;
-            localImage.Text = I18n.T("选择本地图片…");
+            localImage.Text = I18n.T("选择本地图片");
             SelectedValue = value;
             Image old = preview.Image;
             preview.Image = Theme.ContactAvatar(64, identity, false, value);
@@ -736,7 +736,7 @@ namespace FeiqLight
                 if (CurrentImage(version))
                 {
                     localImage.Enabled = useAvatar.Enabled = true;
-                    localImage.Text = I18n.T("选择本地图片…");
+                    localImage.Text = I18n.T("选择本地图片");
                 }
             }
         }

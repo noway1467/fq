@@ -443,7 +443,7 @@ final class TaskAdapter extends BaseAdapter {
         String label=host.taskLabel(item,state,p);
         TextView status=box.findViewWithTag("task-status");
         status.setText(label);
-        boolean failed=state.contains("失败")||state.contains("拒绝")||state.contains("取消")||state.equals("本机文件已删除");
+        boolean failed=state.contains("失败")||state.contains("拒绝")||state.contains("取消")||state.contains("改变")||state.equals("本机文件已删除");
         int color = failed ? host.taskButtonInk(true) : host.MUTED;
         if (MainActivity.taskActive(state)) color = host.BLUE;
         if (MainActivity.taskComplete(state)) {

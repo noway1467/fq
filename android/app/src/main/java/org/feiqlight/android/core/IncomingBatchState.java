@@ -121,7 +121,10 @@ public final class IncomingBatchState {
     }
 
     public static boolean outgoingTerminal(String state) {
-        return "对方已校验保存".equals(state) || "已取消发送".equals(state) || "对方已拒绝".equals(state);
+        return "对方已校验保存".equals(state)
+                || "已取消发送".equals(state)
+                || "对方已拒绝".equals(state)
+                || "原附件已改变".equals(state);
     }
 
     public static boolean canTransitionTransfer(boolean outgoing, String prior, String next) {

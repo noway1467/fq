@@ -32,14 +32,23 @@ namespace FeiqLight
                     if (LocalMissing && !String.IsNullOrEmpty(File.LocalPath))
                     {
                         if (!Record.Outgoing && !FileTransferState.ActiveStage(raw) && (raw == "已保存" || raw.StartsWith("已接收", StringComparison.Ordinal))) return "本机文件已删除";
-                        if (Record.Outgoing && !FileTransferState.MovingBytes(raw) && !FileTransferState.Finishing(raw) && raw != "对方已校验保存") return "文件已删除或不可用";
+                        if (Record.Outgoing && !FileTransferState.OutgoingEnded(File.Status) &&
+                            !FileTransferState.MovingBytes(raw) && !FileTransferState.Finishing(raw)) return "文件已删除或不可用";
                     }
                     return raw;
                 }
             }
             internal int DisplayPercent { get { return State == "本机文件已删除" || State == "文件已删除或不可用" ? 0 : File.DisplayPercent; } }
             internal bool Complete { get { return State == "已保存" || State == "对方已校验保存"; } }
-            internal bool Ended { get { return Complete || State.Contains("已拒绝") || State.Contains("已取消发送") || State == "本机文件已删除" || State == "文件已删除或不可用" || State=="已导入记录"; } }
+            internal bool Ended
+            {
+                get
+                {
+                    string state = State;
+                    return Complete || state.Contains("已拒绝") || state.Contains("已取消发送") || state == "原附件已改变" ||
+                        state == "本机文件已删除" || state == "文件已删除或不可用" || state == "已导入记录";
+                }
+            }
             internal bool Active { get { return FileTransferState.ActiveStage(State) && !Ended; } }
             internal bool Queued { get { return !Record.Outgoing && State == "排队中"; } }
             internal string StatusText
@@ -557,6 +566,7 @@ namespace FeiqLight
                             || item.State.Contains("取消")
                             || item.State.Contains("删除")
                             || item.State.Contains("不可用")
+                            || item.State.Contains("改变")
                             ? Theme.Danger
                             : Theme.Muted;
                 if (item.LocalMissing && item.Complete) statusColor = Theme.Muted;
@@ -734,7 +744,7 @@ namespace FeiqLight
             if(local)
             {
                 menu.Items.Add(I18n.T("打开文件"),null,delegate {OpenLocalFile(item,false);});
-                menu.Items.Add(I18n.T("打开方式…"),null,delegate {OpenLocalFile(item,true);});
+                menu.Items.Add(I18n.T("打开方式"),null,delegate {OpenLocalFile(item,true);});
                 menu.Items.Add(I18n.T("打开文件位置"),null,delegate {OpenLocalFile(item,false,true);});
                 if (CanDeleteTask(item))
                     menu.Items.Add(I18n.T("删除文件"), null, delegate

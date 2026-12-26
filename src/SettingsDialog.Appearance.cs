@@ -242,7 +242,7 @@ namespace FeiqLight
                 {
                     image.Text = backgroundMode == "image"
                         ? I18n.Tf("背景图片 · {0}", Path.GetFileName(backgroundPath))
-                        : I18n.T("选择背景图片…");
+                        : I18n.T("选择背景图片");
                     StyleChoice(image, backgroundMode == "image");
                 }
             };
@@ -259,7 +259,7 @@ namespace FeiqLight
             refreshPattern();
             appearance.Controls.Add(patterns, 0, 4);
 
-            image = Theme.Button(I18n.T(backgroundMode == "image" ? "已选择背景图片 · 更换" : "选择背景图片…"), async delegate
+            image = Theme.Button(I18n.T(backgroundMode == "image" ? "已选择背景图片 · 更换" : "选择背景图片"), async delegate
             {
                 using (var picker = new OpenFileDialog
                 {

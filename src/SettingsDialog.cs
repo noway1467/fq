@@ -137,7 +137,7 @@ namespace FeiqLight
             avatarRow.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 76));
             avatarRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
             avatarRow.Controls.Add(avatarPreview, 0, 0);
-            Button avatarButton = Theme.Button(I18n.T("更换头像…"), delegate
+            Button avatarButton = Theme.Button(I18n.T("更换头像"), delegate
             {
                 using (var picker = new AvatarPickerDialog(avatarValue, avatarIdentity))
                 {

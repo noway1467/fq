@@ -77,6 +77,8 @@ public final class LanNode implements AutoCloseable {
         // 仅本机发送流程填写，绝不编码进网络报文。
         public List<String> localPaths = new ArrayList<>();
         public Set<Integer> canceledFileIds = new HashSet<>();
+        // 冷启动后邀请缓存可能已过期，已保存项仍随原邀请发送，但不再读取本机原件。
+        public Set<Integer> savedFileIds = new HashSet<>();
 
         public Message copy() {
             Message copy = new Message();
@@ -88,6 +90,7 @@ public final class LanNode implements AutoCloseable {
             copy.files = new ArrayList<>(files);
             copy.localPaths = new ArrayList<>(localPaths);
             copy.canceledFileIds = new HashSet<>(canceledFileIds);
+            copy.savedFileIds = new HashSet<>(savedFileIds);
             copy.replyPacket = replyPacket;
             copy.replyOutgoing = replyOutgoing;
             copy.replySender = replySender;
@@ -147,6 +150,16 @@ public final class LanNode implements AutoCloseable {
         private static final long serialVersionUID = 1L;
         public TransportUnavailableException(String message) { super(message); }
         public TransportUnavailableException(IOException cause) { super(cause.getMessage(), cause); }
+    }
+
+    public static final class SourceChangedException extends IOException {
+        private static final long serialVersionUID = 1L;
+        public final int[] fileIds;
+
+        public SourceChangedException(String message, int[] fileIds) {
+            super(message);
+            this.fileIds = fileIds == null ? new int[0] : fileIds.clone();
+        }
     }
 
     public static final class Transfer implements AutoCloseable {

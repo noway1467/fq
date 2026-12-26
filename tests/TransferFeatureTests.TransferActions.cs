@@ -229,7 +229,7 @@ namespace FeiqLight.Tests
                     foreach (string text in new[]
                     {
                         "打开文件",
-                        "打开方式…",
+                        "打开方式",
                         "打开文件位置",
                         "删除文件",
                         "查看所在会话"

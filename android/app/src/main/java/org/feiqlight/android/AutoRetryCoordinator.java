@@ -558,6 +558,8 @@ final class AutoRetryCoordinator {
                     ChatService.fileKey(peer.id(), record.number, file.id, true));
             if (saved != null && ("已取消发送".equals(saved.state) || "对方已拒绝".equals(saved.state))) {
                 record.canceledFileIds.add(file.id);
+            } else if (saved != null && "对方已校验保存".equals(saved.state)) {
+                record.savedFileIds.add(file.id);
             }
         }
         String key = peer.id() + "/" + record.number;
@@ -573,6 +575,7 @@ final class AutoRetryCoordinator {
         try {
             (record.files.isEmpty() ? service.textRetries : service.retries).execute(() -> {
                 boolean success = false;
+                LanNode.SourceChangedException sourceChanged = null;
                 try {
                     if (!valid.getAsBoolean() || !service.retrying.contains(key)) {
                         throw new IOException("消息或网络已变化，未重发");
@@ -584,14 +587,20 @@ final class AutoRetryCoordinator {
                             trusted,
                             () -> valid.getAsBoolean() && service.retrying.contains(key));
                     success = true;
+                } catch (LanNode.SourceChangedException changed) {
+                    sourceChanged = changed;
                 } catch (Exception error) {
                     if (done != null) service.fail(error);
                     else service.diagnostics.record(Diagnostics.Event.TaskFailed);
                 }
                 boolean result = success;
+                LanNode.SourceChangedException changedError = sourceChanged;
                 if (autoFile) filePreparation.release();
                 service.queue(() -> {
-                    service.retrying.remove(key);
+                    boolean owned = service.retrying.remove(key);
+                    if (changedError != null && owned && valid.getAsBoolean() && current.transportEpoch() == transport) {
+                        markRetrySourceChanged(peer.id(), record, changedError, done != null);
+                    }
                     retryAfterTask();
                     if (done != null) service.main.post(() -> done.accept(result));
                 });
@@ -601,6 +610,27 @@ final class AutoRetryCoordinator {
             service.retrying.remove(key);
             if (done != null) service.main.post(() -> done.accept(false));
         }
+    }
+
+    private void markRetrySourceChanged(String peerId, LanNode.Message record,
+                                        LanNode.SourceChangedException changed, boolean manual) {
+        List<String> written;
+        try {
+            written = service.store.markRetrySourceChanged(peerId, record, changed.fileIds);
+        } catch (RuntimeException error) {
+            service.diagnostics.record(Diagnostics.Event.TaskFailed);
+            if (manual) service.fail(error);
+            return;
+        }
+        if (written.isEmpty()) return;
+        synchronized (service.autoRetriedSends) {
+            service.autoRetriedSends.remove(peerId + "/" + record.number);
+        }
+        for (String fileKey : written) {
+            service.fileProgress.put(fileKey, new ChatService.FileProgress(0, "原附件已改变", null));
+        }
+        service.publish();
+        if (manual) service.fail(changed);
     }
 
     synchronized void close() {

@@ -36,7 +36,7 @@ namespace FeiqLight.Tests
                 Button menuButton = Controls(main).OfType<Button>().Single(button => button.AccessibleName == "菜单");
                 menuButton.PerformClick();
                 ContextMenuStrip mainMenu = Field<ContextMenuStrip>(main, "mainMenu");
-                mainMenu.Items.Cast<ToolStripItem>().Single(item => item.Text == "传输任务…").PerformClick(); mainMenu.Close();
+                mainMenu.Items.Cast<ToolStripItem>().Single(item => item.Text == "传输任务").PerformClick(); mainMenu.Close();
                 TransferWindow window = Field<TransferWindow>(main, "transferWindow");
                 Application.DoEvents(); Check(window.Visible && window.SelectedSourceId == "", "主菜单初次进入没有选中全部");
                 window.Close();
@@ -54,7 +54,9 @@ namespace FeiqLight.Tests
                 Check(query.Visible && query.Text == "入口" && Field<int>(window, "filter") == 3, "切换入口丢失了已展开搜索或状态筛选");
                 TransferSourceStrip strip = Field<TransferSourceStrip>(window, "sources");
                 Check(strip.Items[1].Id == second.Id && Field<ListBox>(window, "list").Items.Count == 0, "没有记录的会话来源未保留在全部之后");
-                menuButton.PerformClick(); mainMenu.Items.Cast<ToolStripItem>().Single(item => item.Text == "传输任务…").PerformClick(); mainMenu.Close();
+                menuButton.PerformClick();
+                mainMenu.Items.Cast<ToolStripItem>().Single(item => item.Text == "传输任务").PerformClick();
+                mainMenu.Close();
                 Check(window.SelectedSourceId == second.Id && query.Text == "入口" && Field<int>(window, "filter") == 3, "主菜单重入重置了来源、搜索或状态");
 
                 using (var guest = new GuestWindow(main, network))

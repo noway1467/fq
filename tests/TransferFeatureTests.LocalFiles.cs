@@ -42,7 +42,7 @@ namespace FeiqLight.Tests
             foreach (string name in new[]
             {
                 "打开文件",
-                "打开方式…",
+                "打开方式",
                 "打开文件所在目录",
                 "复制文件路径",
                 "删除本机文件"

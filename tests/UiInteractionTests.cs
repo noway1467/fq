@@ -346,7 +346,7 @@ namespace FeiqLight.Tests
                     main.ExitApplication();Check(store.LoadDraft(peer.Id)=="搜索定位保留的草稿","退出未保留草稿");
                 }
             });
-            Run("会话菜单「管理会话…」：级联子菜单保持主菜单展开、同步置顶与主题且保留联系人右键", () =>
+            Run("会话菜单「管理会话」：级联子菜单保持主菜单展开、同步置顶与主题且保留联系人右键", () =>
             {
                 Theme.Configure(false, "blue");
                 LocalStore store = new LocalStore(Path.Combine(root, "chat-manage-submenu"));
@@ -367,11 +367,11 @@ namespace FeiqLight.Tests
                         .GetValue(main.ActiveChat);
                     Check(chatMenu != null && chatMenu.Visible, "会话菜单未打开");
                     ToolStripMenuItem manage = chatMenu.Items.OfType<ToolStripMenuItem>()
-                        .Single(item => item.Text == "管理会话…");
-                    Check(manage.HasDropDownItems, "管理会话…不是级联子菜单");
+                        .Single(item => item.Text == "管理会话");
+                    Check(manage.HasDropDownItems, "管理会话不是级联子菜单");
                     Check(
                         manage.DropDownItems.Cast<ToolStripItem>().Select(i => i.Text)
-                            .SequenceEqual(new[] { "设置备注…", "置顶会话", "清空聊天记录…", "删除联系人…" }),
+                            .SequenceEqual(new[] { "设置备注", "置顶会话", "清空聊天记录", "删除联系人" }),
                         "管理会话子菜单项集合不完整");
                     var manageMenu = (ToolStripDropDownMenu)manage.DropDown;
                     Check(
@@ -381,31 +381,38 @@ namespace FeiqLight.Tests
                         manageMenu.BackColor == Theme.Surface && manageMenu.ForeColor == Theme.Ink,
                         "管理会话子菜单初始主题色未同步");
                     Check(
-                        Theme.DestructiveMenu("清空聊天记录…") && Theme.DestructiveMenu("删除联系人…"),
+                        Theme.DestructiveMenu("清空聊天记录") && Theme.DestructiveMenu("删除联系人") &&
+                        Theme.DestructiveMenu("撤销设备信任") && Theme.DestructiveMenu("Revoke Trust"),
                         "危险操作未保留红字规则");
+                    Check(Theme.MenuGlyph("关联旧会话") == "history" && Theme.MenuGlyph("Merge Old Chat") == "history",
+                        "关联旧会话菜单图标缺失");
 
                     float scale;
-                    using (Graphics g = Graphics.FromHwnd(IntPtr.Zero)) scale = g.DpiX / 96F;
-                    Check(
-                        Theme.MenuTextLeft(chatMenu, scale) +
-                            TextRenderer.MeasureText(manage.Text, manage.Font).Width +
-                            Theme.MenuTrailing(manage, scale) <= chatMenu.Width,
-                        "主菜单「管理会话…」文字与右箭头间距不足");
-
-                    Point manageCenter = new Point(
-                        manage.Bounds.Left + manage.Bounds.Width / 2,
-                        manage.Bounds.Top + manage.Bounds.Height / 2);
-                    Mouse(chatMenu, 0x201, manageCenter);
-                    Mouse(chatMenu, 0x202, manageCenter);
-                    Pump(40);
-                    Check(chatMenu.Visible && manageMenu.Visible, "点击「管理会话…」后主菜单被收回或子菜单未展开");
-                    foreach (ToolStripMenuItem sub in manage.DropDownItems)
+                    using (Graphics g = Graphics.FromHwnd(IntPtr.Zero))
                     {
+                        scale = g.DpiX / 96F;
                         Check(
-                            Theme.MenuTextLeft(manageMenu, scale) +
-                                TextRenderer.MeasureText(sub.Text, sub.Font).Width +
-                                Theme.MenuTrailing(sub, scale) <= manageMenu.Width,
-                            "管理会话子菜单文字被裁切：" + sub.Text);
+                            Theme.MenuTextLeft(chatMenu, scale) +
+                                TextRenderer.MeasureText(g, manage.Text, chatMenu.Font, Size.Empty, TextFormatFlags.SingleLine).Width +
+                                Theme.MenuTrailing(manage, scale) <= manage.Width,
+                            "主菜单「管理会话」文字与右箭头间距不足");
+
+                        Point manageCenter = new Point(
+                            manage.Bounds.Left + manage.Bounds.Width / 2,
+                            manage.Bounds.Top + manage.Bounds.Height / 2);
+                        Mouse(chatMenu, 0x201, manageCenter);
+                        Mouse(chatMenu, 0x202, manageCenter);
+                        Pump(40);
+                        Check(chatMenu.Visible && manageMenu.Visible, "点击「管理会话」后主菜单被收回或子菜单未展开");
+                        Render(manageMenu, "manage-light");
+                        foreach (ToolStripMenuItem sub in manage.DropDownItems)
+                        {
+                            Check(
+                                Theme.MenuTextLeft(manageMenu, scale) +
+                                    TextRenderer.MeasureText(g, sub.Text, manageMenu.Font, Size.Empty, TextFormatFlags.SingleLine).Width +
+                                    Theme.MenuTrailing(sub, scale) <= sub.Width,
+                                "管理会话子菜单文字被裁切：" + sub.Text);
+                        }
                     }
                     Rectangle firstChatBounds = chatMenu.Bounds;
                     Size firstSubSize = manageMenu.Size;
@@ -440,6 +447,7 @@ namespace FeiqLight.Tests
                         chatMenu.Visible && manageMenu.Visible &&
                             manageMenu.BackColor == Theme.Surface && manageMenu.ForeColor == Theme.Ink,
                         "切换深色主题后缓存的子菜单未刷新配色");
+                    Render(manageMenu, "manage-dark");
                     chatMenu.Close();
 
                     main.ShowConversationMenu(peer);
@@ -453,8 +461,8 @@ namespace FeiqLight.Tests
                         .ToArray();
                     foreach (string expected in new[]
                     {
-                        "设置备注…", "置顶会话", "关联旧会话…", "浏览共享文件…",
-                        "控制 Android 手机…", "清空聊天记录…", "删除联系人…"
+                        "设置备注", "置顶会话", "关联旧会话", "浏览共享文件",
+                        "控制 Android 手机", "清空聊天记录", "删除联系人"
                     })
                     {
                         Check(rightClickTexts.Contains(expected), "联系人右键菜单缺少项：" + expected);
@@ -465,7 +473,7 @@ namespace FeiqLight.Tests
                     Pump(20);
                     Check(
                         conversationMenu.Items.Cast<ToolStripItem>().Select(i => i.Text)
-                            .SequenceEqual(new[] { "设置备注…", "置顶会话", "清空聊天记录…", "删除联系人…" }),
+                            .SequenceEqual(new[] { "设置备注", "置顶会话", "清空聊天记录", "删除联系人" }),
                         "ShowConversationMenu(peer, true) 兼容入口行为被破坏");
                     conversationMenu.Close();
                     Theme.Configure(false, "blue");

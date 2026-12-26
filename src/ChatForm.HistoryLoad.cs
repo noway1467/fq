@@ -68,9 +68,7 @@ namespace FeiqLight
 
         private ChatRecord ProjectRecord(ChatRecord record)
         {
-            ChatRecord outgoing = record.Outgoing ? network.OutgoingRecord(peer.Id, record.Packet) : null;
-            if (outgoing != null && record.State == "已送达") outgoing.State = record.State;
-            ChatRecord shown = outgoing ?? record;
+            ChatRecord shown = main.ProjectOutgoingRecord(record);
             store.FilterDeletedAttachments(shown);
             return shown;
         }

@@ -40,6 +40,13 @@ namespace FeiqLight
             string text = rawMessage ?? (cause == null ? "" : cause.Message ?? "");
             string lower = text.ToLowerInvariant();
 
+            if (error is LanService.SourceChangedException || cause is LanService.SourceChangedException)
+            {
+                return Advice(
+                    TransferFailureKind.SourceChanged,
+                    "源文件已移动、删除或内容变化",
+                    "请确认原文件位置后重新选择并发送。");
+            }
             if (cause is UnauthorizedAccessException || cause is SecurityException ||
                 ContainsAny(text, "授权", "权限", "拒绝访问", "不可访问", "只读", "受限") ||
                 ContainsAny(lower, "access denied", "permission denied", "security"))
@@ -59,7 +66,7 @@ namespace FeiqLight
                     "请释放磁盘空间或更改接收目录后重试。");
             }
             if (cause is FileNotFoundException || cause is DirectoryNotFoundException ||
-                ContainsAny(text, "已不存在", "不存在", "已移动", "已修改", "已变更", "文件变化", "已替换", "摘要", "校验") ||
+                ContainsAny(text, "已改变", "已不存在", "不存在", "已移动", "已修改", "已变更", "文件变化", "已替换", "摘要", "校验") ||
                 ContainsAny(lower, "file not found", "no such file", "checksum", "digest"))
             {
                 return Advice(

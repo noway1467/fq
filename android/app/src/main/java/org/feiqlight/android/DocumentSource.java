@@ -90,9 +90,18 @@ final class DocumentSource implements LanNode.Source {
         boolean granted=false;
         for(UriPermission permission:resolver.getPersistedUriPermissions())if(permission.isReadPermission()&&permission.getUri().equals(grant))granted=true;
         if(!granted)throw new IOException("文件来源权限已失效");
-        try(Cursor cursor=resolver.query(uri,new String[]{DocumentsContract.Document.COLUMN_SIZE,DocumentsContract.Document.COLUMN_LAST_MODIFIED},null,cancellation)){
-            if(cursor==null||!cursor.moveToFirst()||cursor.isNull(0)||cursor.isNull(1)||cursor.getLong(0)!=size||cursor.getLong(1)!=modified)throw new IOException("文件来源已改变，请重新选择发送");
-        }catch(RuntimeException error){throw new IOException("文件来源权限已失效",error);}
+        String[] columns = {DocumentsContract.Document.COLUMN_SIZE, DocumentsContract.Document.COLUMN_LAST_MODIFIED};
+        try (Cursor cursor = resolver.query(uri, columns, null, cancellation)) {
+            if (cursor == null || !cursor.moveToFirst() || cursor.isNull(0) || cursor.isNull(1)
+                    || cursor.getLong(0) < 0 || cursor.getLong(1) <= 0) {
+                throw new IOException("来源未提供稳定的大小和修改时间");
+            }
+            if (cursor.getLong(0) != size || cursor.getLong(1) != modified) {
+                throw new LanNode.SourceChangedException("文件来源已改变，请重新选择发送", null);
+            }
+        } catch (RuntimeException error) {
+            throw new IOException("文件来源权限已失效", error);
+        }
     }
     public InputStream open(long offset)throws IOException {return open(offset,null);}
     InputStream open(long offset,CancellationSignal cancellation)throws IOException {
@@ -102,13 +111,18 @@ final class DocumentSource implements LanNode.Source {
         catch(RuntimeException error){throw new IOException("文件来源权限已失效",error);}
         if(descriptor==null)throw new IOException("文件来源不可读");ParcelFileDescriptor.AutoCloseInputStream input=new ParcelFileDescriptor.AutoCloseInputStream(descriptor);
         try{
-            if(cancellation!=null)cancellation.throwIfCanceled();if(descriptor.getStatSize()!=size)throw new IOException("文件大小已改变");
+            if (cancellation != null) cancellation.throwIfCanceled();
+            long actualSize = descriptor.getStatSize();
+            if (actualSize < 0) throw new IOException("来源未提供稳定的大小和修改时间");
+            if (actualSize != size) throw new LanNode.SourceChangedException("文件大小已改变", null);
             if(android.os.Build.VERSION.SDK_INT>=27)try {
                 android.system.StructStat current=fileStat.read(descriptor.getFileDescriptor());
                 if(android.system.OsConstants.S_ISREG(current.st_mode)&&current.st_ino!=0) {
                     if(identity!=null&&(identity.st_dev!=current.st_dev||identity.st_ino!=current.st_ino||identity.st_size!=current.st_size
                         ||identity.st_mtim.tv_sec!=current.st_mtim.tv_sec||identity.st_mtim.tv_nsec!=current.st_mtim.tv_nsec
-                        ||identity.st_ctim.tv_sec!=current.st_ctim.tv_sec||identity.st_ctim.tv_nsec!=current.st_ctim.tv_nsec))throw new IOException("文件来源已修改或替换，请重新选择发送");
+                        ||identity.st_ctim.tv_sec!=current.st_ctim.tv_sec||identity.st_ctim.tv_nsec!=current.st_ctim.tv_nsec)) {
+                        throw new LanNode.SourceChangedException("文件来源已修改或替换，请重新选择发送", null);
+                    }
                     if(identity==null)identity=current;
                 }else if(identity!=null)throw new IOException("无法核对原文件身份，请重新选择发送");
             }catch(android.system.ErrnoException unavailable){
@@ -116,6 +130,11 @@ final class DocumentSource implements LanNode.Source {
                 if(identity!=null)throw new IOException("无法核对原文件身份，请重新选择发送",unavailable);
             }
             input.getChannel().position(offset);return input;
-        }catch(IOException|RuntimeException e){input.close();throw new IOException("文件来源不支持续传或已变化",e);}
+        } catch (IOException | RuntimeException error) {
+            try { input.close(); }
+            catch (IOException closeError) { error.addSuppressed(closeError); }
+            if (error instanceof LanNode.SourceChangedException) throw (LanNode.SourceChangedException) error;
+            throw new IOException("文件来源不支持续传或已变化", error);
+        }
     }
 }

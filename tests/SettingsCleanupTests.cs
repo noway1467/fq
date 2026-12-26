@@ -225,15 +225,18 @@ namespace FeiqLight.Tests
                     {
                         main.Show(); Peer peer = network.Peers.Single(); main.OpenChat(peer); PumpFor(40);
                         main.ShowConversationMenu(peer, true); var management = Field<ContextMenuStrip>(main, "conversationMenu");
-                        Check(management.Items.Cast<ToolStripItem>().Select(i => i.Text).SequenceEqual(new[] { "设置备注…", "置顶会话", "清空聊天记录…", "删除联系人…" }), "管理菜单仍包含非会话操作");
+                        Check(management.Items.Cast<ToolStripItem>().Select(i => i.Text)
+                            .SequenceEqual(new[] { "设置备注", "置顶会话", "清空聊天记录", "删除联系人" }), "管理菜单仍包含非会话操作");
                         SaveMenu(management, "conversation-management-" + theme); management.Close();
-                        main.ShowConversationMenu(peer); Check(management.Items.Cast<ToolStripItem>().Any(i => i.Text == "浏览共享文件…"), "联系人右键功能被移除"); management.Close();
+                        main.ShowConversationMenu(peer);
+                        Check(management.Items.Cast<ToolStripItem>().Any(i => i.Text == "浏览共享文件"), "联系人右键功能被移除");
+                        management.Close();
                         ChatForm chat = Field<System.Collections.Generic.Dictionary<string, ChatForm>>(main, "chats")[peer.Id];
                         Controls(chat).OfType<Button>().Single(b => b.AccessibleName == "会话菜单").PerformClick();
                         var menu = Field<ContextMenuStrip>(chat, "chatMenu"); bool appearance = false;
                         using (var timer = new System.Windows.Forms.Timer { Interval = 25 }) {
                             timer.Tick += delegate { var dialog = Application.OpenForms.OfType<SettingsDialog>().FirstOrDefault(); if (dialog == null) return; timer.Stop(); appearance = Controls(dialog).Single(c => c.AccessibleName == "设置内容：外观").Visible; SaveSnapshot(dialog, "settings-appearance-" + theme); dialog.Close(); };
-                            timer.Start(); menu.Items.Cast<ToolStripItem>().Single(i => i.Text == "外观设置…").PerformClick();
+                            timer.Start(); menu.Items.Cast<ToolStripItem>().Single(i => i.Text == "外观设置").PerformClick();
                         }
                         Check(appearance, "聊天入口没有直接打开外观"); menu.Close();
                         var saved = SavedFile(store, 5, Path.Combine(settings.ReceiveFolder, "接收.txt"), false, peer.Id); string path = saved.LocalFiles[0];

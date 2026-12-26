@@ -309,6 +309,18 @@ internal static partial class SendPreparationRecoveryTests
                 "凌晨消息恢复后跨日或时刻错误");
             Check(rows[1].Time == default(DateTime) && (string)stamp.Invoke(null, new object[] { rows[1] }) == "",
                 "历史中缺失的时间被转换成了可见时刻");
+            // 模拟历史已提交而网络邀请快照仍为旧值的退出时序。
+            stored.SetDelivery(ChatRecord.SourceChanged, SendRetry.Stopped);
+            stored.Transfers[0].SetOutgoingProgress(0, "原附件已改变", 0);
+            f.Store.Append(stored);
+        }
+        using (var f = new Fixture(directory))
+        {
+            var history = (BubbleHistory)Field(f.Chat, "history");
+            ChatRecord shown = history.Records.Single();
+            Check(ReferenceEquals(f.Local.OutgoingRecord(f.Target.Id, shown.Packet), shown) &&
+                !shown.CanRetryManually && shown.State == ChatRecord.SourceChanged &&
+                shown.Transfers[0].Status == "原附件已改变", "旧邀请快照覆盖了原附件已改变终态");
         }
     }
 

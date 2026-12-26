@@ -288,6 +288,14 @@ namespace FeiqLight
         {
             internal TransportUnavailableException(string message) : base(message) { }
         }
+        internal sealed class SourceChangedException : IOException
+        {
+            internal readonly int[] FileIds;
+            internal SourceChangedException(string message, int[] fileIds) : base(message)
+            {
+                FileIds = fileIds ?? new int[0];
+            }
+        }
 
         private void BindClient(TcpClient client, IPEndPoint destination)
         {

@@ -403,7 +403,7 @@ final class FileActionsUi {
         }
         if (uri != null) {
             fileAction(options, dialog, "打开文件", () -> openFile(uri, name, false));
-            fileAction(options, dialog, "打开方式…", () -> openFileWith(uri, name, false, true));
+            fileAction(options, dialog, "打开方式", () -> openFileWith(uri, name, false, true));
             fileAction(options, dialog, "分享文件", () -> openFile(uri, name, true));
         } else {
             options.addView(a.text(I18n.t("文件已删除或读取授权已失效，消息记录仍可删除。"), 14, a.MUTED));
@@ -498,7 +498,7 @@ final class FileActionsUi {
             Dialog dialog = itemSheet(file.name, options);
             if (uri != null) {
                 fileAction(options, dialog, "打开文件", () -> openFile(uri, file.name, false));
-                fileAction(options, dialog, "打开方式…", () -> openFileWith(uri, file.name, false, true));
+                fileAction(options, dialog, "打开方式", () -> openFileWith(uri, file.name, false, true));
                 fileAction(options, dialog, "分享文件", () -> openFile(uri, file.name, true));
                 fileAction(options, dialog, "查看保存位置", () -> showFileLocation(cached, file));
                 ChatService source = a.service;

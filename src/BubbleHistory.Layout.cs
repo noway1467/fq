@@ -306,7 +306,7 @@ namespace FeiqLight
                 ChatRecord current = records[index];
                 if (!ReferenceEquals(current, record))
                 {
-                    current.State = record.State;
+                    current.SetDelivery(record.State, record.DeliveryPolicy);
                     current.LocalFiles = record.LocalFiles;
                     current.Transfers = record.Transfers;
                     current.Text = record.Text;

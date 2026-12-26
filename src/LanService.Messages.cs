@@ -259,7 +259,8 @@ namespace FeiqLight
             lock (gate)
             {
                 // 取消是本机的终态，晚到的切网或发送失败回调不能重新开启重发入口。
-                if (record.Outgoing && record.State == "已取消发送" && state != "已取消发送") return;
+                if (record.Outgoing && (record.State == ChatRecord.SourceChanged ||
+                    record.State == "已取消发送" && state != "已取消发送")) return;
                 record.SetDelivery(state, policy);
             }
             NotifyDelivery(record);
@@ -533,34 +534,79 @@ namespace FeiqLight
                         canceledFileIds.Add(file.Id);
                 }
             }
+            var changedIds = new List<int>();
+            Exception accessError = null;
             if (paths != null)
             {
-                int id = 0;
-                foreach (string path in paths)
+                for (int id = 0; id < paths.Count; id++)
                 {
                     cancellation.ThrowIfCancellationRequested();
-                    FileTransferState previous=original!=null&&original.Transfers!=null&&id<original.Transfers.Length?original.Transfers[id]:null;
-                    if (previous != null && canceledFileIds.Contains(previous.Id)) { id++; continue; }
+                    string path = paths[id];
+                    FileTransferState previous = original != null && original.Transfers != null && id < original.Transfers.Length
+                        ? original.Transfers[id] : null;
+                    if (previous != null && canceledFileIds.Contains(previous.Id)) continue;
                     Offer existing=null;
                     if(previous!=null)lock(gate)offers.TryGetValue(number+":"+previous.Id,out existing);
                     if(previous!=null&&(previous.Status=="对方已校验保存"||existing!=null&&IsOfferCompleted(existing)&&existing.DeviceId==delivery.DeviceId&&existing.Fingerprint==delivery.Fingerprint&&existing.Sha256==previous.Sha256)) {
                         completedFileIds.Add(previous.Id);preparedPaths[previous.Id]=path;
-                        files.Add(new Attachment{Id=previous.Id,Name=previous.Name,Size=previous.Size,Modified=previous.Modified,Sha256=previous.Sha256,RelativePath=previous.RelativePath});id++;continue;
+                        files.Add(new Attachment {
+                            Id = previous.Id, Name = previous.Name, Size = previous.Size, Modified = previous.Modified,
+                            Sha256 = previous.Sha256, RelativePath = previous.RelativePath
+                        });
+                        continue;
                     }
-                    if (String.IsNullOrEmpty(path)) throw new IOException("原附件不可访问，请重新选择文件。");
-                    FileInfo info = new FileInfo(Path.GetFullPath(path));
-                    if (!info.Exists || !Protocol.SafeFileName(info.Name)) throw new IOException("文件不存在、文件名不安全或过长：" + info.Name);
-                    FileStamp stamp;string digest;long changed;
-                    using(var source=new FileStream(info.FullName,FileMode.Open,FileAccess.Read,FileShare.Read)) {
-                        if (!FileStamp.Read(source, out stamp, out changed)) throw new IOException("无法核对原文件身份。",
-                            new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()));
-                        info.Refresh();
-                        bool reuse=existing!=null&&!existing.Canceled&&!existing.SourceMissing&&existing.Expires>=DateTime.UtcNow&&existing.VerifiedSource.HasValue
-                            &&existing.VerifiedSource.Value.Same(stamp)&&existing.Path==info.FullName&&existing.DeviceId==delivery.DeviceId&&existing.Fingerprint==delivery.Fingerprint
-                            &&changed>0&&existing.VerifiedChangeTime==changed&&previous!=null&&existing.Sha256==previous.Sha256;
-                        digest=reuse?existing.Sha256:HashOutgoingFile == (Func<string,string>)SecureIdentity.HashFile ? SecureIdentity.HashFile(info.FullName,cancellation,(read,total,speed)=>{
-                            if(preparation!=null)preparation.Report(new TransferProgress((int)(read*100.0/Math.Max(1,total)),speed,"正在准备"+(paths.Count>1?"（"+(id+1)+"/"+paths.Count+"）":"")));
-                        }):HashOutgoingFile(info.FullName);
+                    if (previous != null && !SecureIdentity.ValidFingerprint(previous.Sha256))
+                    {
+                        changedIds.Add(previous.Id);
+                        continue;
+                    }
+                    FileInfo info;
+                    FileStamp stamp;
+                    string digest;
+                    long changed;
+                    try
+                    {
+                        if (String.IsNullOrEmpty(path)) throw new IOException("原附件不可访问，请重新选择文件。");
+                        info = new FileInfo(Path.GetFullPath(path));
+                        if (!info.Exists || !Protocol.SafeFileName(info.Name))
+                            throw new IOException("文件不存在、文件名不安全或过长：" + info.Name);
+                        using (var source = new FileStream(info.FullName, FileMode.Open, FileAccess.Read, FileShare.Read))
+                        {
+                            if (!FileStamp.Read(source, out stamp, out changed))
+                                throw new IOException("无法核对原文件身份。",
+                                    new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()));
+                            info.Refresh();
+                            bool reuse = existing != null && !existing.Canceled && !existing.SourceMissing
+                                && existing.Expires >= DateTime.UtcNow && existing.VerifiedSource.HasValue
+                                && existing.VerifiedSource.Value.Same(stamp) && existing.Path == info.FullName
+                                && existing.DeviceId == delivery.DeviceId && existing.Fingerprint == delivery.Fingerprint
+                                && changed > 0 && existing.VerifiedChangeTime == changed && existing.Sha256 == previous.Sha256;
+                            if (reuse) digest = existing.Sha256;
+                            else if (HashOutgoingFile != (Func<string, string>)SecureIdentity.HashFile)
+                                digest = HashOutgoingFile(info.FullName);
+                            else digest = SecureIdentity.HashFile(info.FullName, cancellation, (read, total, speed) => {
+                                if (preparation == null) return;
+                                string label = "正在准备" + (paths.Count > 1 ? "（" + (id + 1) + "/" + paths.Count + "）" : "");
+                                preparation.Report(new TransferProgress((int)(read * 100.0 / Math.Max(1, total)), speed, label));
+                            });
+                        }
+                    }
+                    catch (IOException error)
+                    {
+                        if (previous == null) throw;
+                        accessError = accessError ?? error;
+                        continue;
+                    }
+                    catch (UnauthorizedAccessException error)
+                    {
+                        if (previous == null) throw;
+                        accessError = accessError ?? error;
+                        continue;
+                    }
+                    if (previous != null && (previous.Name != info.Name || previous.Size != info.Length || previous.Sha256 != digest))
+                    {
+                        changedIds.Add(previous.Id);
+                        continue;
                     }
                     Attachment file = new Attachment {
                         Id = previous==null?id:previous.Id, RelativePath=previous==null?null:previous.RelativePath, Name = info.Name, Size = info.Length, Modified = (long)(info.LastWriteTimeUtc - new DateTime(1970, 1, 1)).TotalSeconds,
@@ -568,7 +614,6 @@ namespace FeiqLight
                     };
                     files.Add(file);
                     preparedPaths[file.Id]=info.FullName;
-                    id++;
                     if(relatives!=null)file.RelativePath=relatives[info.FullName];
                     additions[number + ":" + file.Id] = new Offer {
                         Path = info.FullName, Size = info.Length, Modified = info.LastWriteTimeUtc,
@@ -576,6 +621,10 @@ namespace FeiqLight
                     };
                 }
             }
+            // 同批可能同时有暂不可读和已改变的文件，后者会使原邀请永久无法重发。
+            if (changedIds.Count > 0)
+                throw new SourceChangedException("原附件已改变，请作为新附件发送。", changedIds.ToArray());
+            if (accessError != null) throw accessError;
             if (String.IsNullOrWhiteSpace(text) && files.Count == 0) throw new InvalidOperationException("这条消息的附件已全部取消，无需重发。");
             uint command = Protocol.SendMessage | Protocol.SendCheck | Protocol.Utf8 | (files.Count > 0 ? Protocol.FileAttach : 0);
             long replyPacket=original!=null?original.ReplyPacket:reply==null?0:reply.Packet;
@@ -597,8 +646,6 @@ namespace FeiqLight
             foreach(FileTransferState file in record.Transfers)if(completedFileIds.Contains(file.Id)){file.Percent=100;file.Status="对方已校验保存";}
             if (original != null)
             {
-                if (original.Transfers != null && original.Transfers.Any(old => !canceledFileIds.Contains(old.Id) && !files.Any(f => f.Id == old.Id && f.Name == old.Name && f.Size == old.Size && f.Sha256 == old.Sha256)))
-                    throw new IOException("原附件已改变，请作为新附件发送。");
                 retryTransfers = original.Transfers == null || original.Transfers.Length == 0 ? record.Transfers : original.Transfers.Select(old => {
                     FileTransferState fresh = record.Transfers.FirstOrDefault(file => file.Id == old.Id);
                     if (fresh != null) return fresh;

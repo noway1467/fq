@@ -300,7 +300,7 @@ final class ChatCardUi {
             if (a.service != sourceService || !cardPeer.equals(a.selected)) return;
             double bytes = 0;
             double done = 0;
-            int received = 0, kept = 0, refused = 0, canceled = 0, unavailable = 0;
+            int received = 0, kept = 0, refused = 0, canceled = 0, unavailable = 0, changed = 0;
             for (Protocol.Attachment file : m.files) {
                 ChatService.FileProgress p = chatProgress(m, file);
                 String state = p == null ? m.state : p.state;
@@ -316,17 +316,19 @@ final class ChatCardUi {
                 if (complete) received++;
                 else if (IncomingBatchState.REFUSED.equals(state) || "对方已拒绝".equals(state)) refused++;
                 else if (IncomingBatchState.CANCELED.equals(state) || "已取消发送".equals(state)) canceled++;
+                else if ("原附件已改变".equals(state)) changed++;
                 double weight = Math.max(1, file.size);
                 bytes += weight;
                 done += weight * (complete ? 100 : percent) / 100.0;
             }
             String label = I18n.tf(m.outgoing ? "对方已保存 {0} / {1}" : "已接收 {0} / {1}", received, m.files.size());
-            if (received + refused + canceled < m.files.size())
+            if (received + refused + canceled + changed < m.files.size())
                 label = I18n.tf("总进度 {0}%", (int) (done * 100 / bytes)) + " · " + label;
             if (unavailable > 0) label += " · " + I18n.tf("暂不可用 {0}", unavailable);
             else if (!m.outgoing && kept < received) label += " · " + I18n.tf("本机保留 {0}", kept);
             if (refused > 0) label += " · " + I18n.tf("拒绝 {0}", refused);
             if (canceled > 0) label += " · " + I18n.tf("取消 {0}", canceled);
+            if (changed > 0) label += " · " + I18n.tf("原附件已改变 {0}", changed);
             if (!label.contentEquals(total.getText())) {
                 total.setText(label);
                 a.progressCardUpdates++;

@@ -276,6 +276,13 @@ public class PerformanceExperienceTest {
         assertFalse(TransferBatchActions.isFailedRetryableOutgoing(outTask, "对方已校验保存"));
         assertFalse(TransferBatchActions.isFailedRetryableOutgoing(outTask, "对方已拒绝"));
         assertFalse(TransferBatchActions.isFailedRetryableOutgoing(outTask, "已取消发送"));
+        assertFalse(TransferBatchActions.isFailedRetryableOutgoing(outTask, "原附件已改变"));
+        assertTrue(TransferTasksUi.taskEnded("原附件已改变"));
+        LanNode.SourceChangedException changedErr = new LanNode.SourceChangedException(
+                "原文件不可访问或已改变，请重新选择原文件发送", new int[]{0});
+        TransferFailureFeedback.Advice changedAdvice = TransferFailureFeedback.classify(changedErr, null);
+        assertEquals(TransferFailureFeedback.Kind.SOURCE_CHANGED, changedAdvice.kind);
+        assertFalse(TransferFailureFeedback.formatUserMessage(changedErr, null).contains("请检查连接状态与目标文件后重试"));
         SendRetry.STOPPED.set(outFailed, "已送达");
         assertFalse(TransferBatchActions.isFailedRetryableOutgoing(outTask, "传输中断或保存确认未送达"));
         assertFalse(TransferBatchActions.isFailedRetryableOutgoing(outTask, "上次发送完毕，保存未确认"));

@@ -503,6 +503,11 @@ namespace FeiqLight
             if((error!=null||canceled)&&request.Submitted==0)RestorePreparedDraft(request);
             if (error != null && !canceled)
             {
+                var sourceChanged = error as LanService.SourceChangedException;
+                if (request.Retry != null && sourceChanged != null && request.Epoch == network.TransportEpoch)
+                {
+                    main.MarkRetrySourceChanged(request.RetrySource, request.Retry, sourceChanged.FileIds);
+                }
                 string feedback = main.RecordAndFormatFailure(error);
                 string reason = (request.Title ?? "消息") + "：" + feedback;
                 if (request.Submitted > 0) reason += "（已提交 " + request.Submitted + " / " + request.Total + " 个文件，请勿整批重发）";

@@ -49,6 +49,13 @@ final class TransferFailureFeedback {
         String text = rawMessage != null ? rawMessage : (cause != null && cause.getMessage() != null ? cause.getMessage() : "");
         String lower = text.toLowerCase(Locale.ROOT);
 
+        if (error instanceof LanNode.SourceChangedException
+                || cause instanceof LanNode.SourceChangedException) {
+            return new Advice(
+                    Kind.SOURCE_CHANGED,
+                    "源文件已移动、删除或内容变化",
+                    "请确认原文件位置后重新选择并发送。");
+        }
         if (cause instanceof SecurityException
                 || containsAny(text, "授权", "权限", "拒绝访问", "不可访问", "只读", ReceivedStorage.UNAVAILABLE)
                 || containsAny(lower, "permission denied", "eacces", "security")) {
@@ -65,7 +72,7 @@ final class TransferFailureFeedback {
                     "请释放存储空间或更改接收目录后重试。");
         }
         if (cause instanceof FileNotFoundException
-                || containsAny(text, "已不存在", "不存在", "已移动", "已修改", "已变更", "文件变化", "已替换", "摘要", "校验")
+                || containsAny(text, "已改变", "已不存在", "不存在", "已移动", "已修改", "已变更", "文件变化", "已替换", "摘要", "校验")
                 || containsAny(lower, "no such file", "file not found", "checksum", "digest")) {
             return new Advice(
                     Kind.SOURCE_CHANGED,
@@ -129,6 +136,7 @@ final class TransferFailureFeedback {
                 || state.contains("失败")
                 || state.contains("已取消")
                 || state.contains("已拒绝")
+                || state.contains("改变")
                 || "本机文件已删除".equals(state);
     }
 

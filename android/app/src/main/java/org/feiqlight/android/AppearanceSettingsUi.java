@@ -213,7 +213,7 @@ final class AppearanceSettingsUi {
             updatePreview.run();
             addPresets(box, preview, keys, swatchEdge, updatePreview);
 
-            Button chooseBackground = a.viewsUi.styleCardAction(a.button(I18n.t("选择背景图片…"), false), null);
+            Button chooseBackground = a.viewsUi.styleCardAction(a.button(I18n.t("选择背景图片"), false), null);
             box.addView(chooseBackground, a.settingsUi.settingSpacing(0, 4));
             chooseBackground.setOnClickListener(v -> {
                 Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*")

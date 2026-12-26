@@ -512,6 +512,9 @@ namespace FeiqLight
                 Tuple.Create((Exception)new LanService.TransportUnavailableException("网络已切换"), TransferFailureKind.NetworkDisconnected),
                 Tuple.Create((Exception)new IOException("联系人离线，请等待上线"), TransferFailureKind.PeerOffline),
                 Tuple.Create((Exception)new FileNotFoundException("源文件已不存在"), TransferFailureKind.SourceChanged),
+                Tuple.Create((Exception)new LanService.SourceChangedException("原附件已改变，请作为新附件发送。", new[] { 0 }),
+                    TransferFailureKind.SourceChanged),
+                Tuple.Create((Exception)new IOException("原附件已改变，请作为新附件发送。"), TransferFailureKind.SourceChanged),
                 Tuple.Create((Exception)new IOException("目标磁盘空间不足"), TransferFailureKind.InsufficientSpace),
                 Tuple.Create((Exception)new UnauthorizedAccessException("目录访问权限被拒绝"), TransferFailureKind.PermissionRevoked)
             };
@@ -521,6 +524,8 @@ namespace FeiqLight
                 Check(adv.Kind == c.Item2, "U1: 分类不匹配 expected=" + c.Item2 + " actual=" + adv.Kind);
                 string formatted = TransferFailureFeedback.FormatUserMessage(c.Item1);
                 Check(formatted.Contains("失败原因：") && formatted.Contains("下一步："), "U1: 提示缺少原因或下一步: " + formatted);
+                if (c.Item2 == TransferFailureKind.SourceChanged)
+                    Check(!formatted.Contains("请检查连接状态与目标文件后重试"), "U1: 源文件变化提示仍要求重连重试: " + formatted);
             }
 
             // 隐私脱敏：正文和凭据绝不进入连接详情
@@ -682,6 +687,135 @@ namespace FeiqLight
                 }
                 main.ExitApplication();
             }
+
+            // 原附件内容变化后点「重试失败」：提示归类正确、落盘终结重试态、保留同批已保存项且重启不复发
+            string scDir = NewDir(root, "u2-source-changed");
+            var scStore = new LocalStore(scDir);
+            var scSettings = scStore.LoadSettings();
+            scSettings.CloseToTray = false;
+            scSettings.AutoCheckUpdates = false;
+            string keptSrc = Path.Combine(scDir, "kept-out.txt");
+            string changedSrc = Path.Combine(scDir, "changed-out.txt");
+            File.WriteAllText(keptSrc, "kept-content");
+            File.WriteAllText(changedSrc, "original-content");
+            string keptSha = SecureIdentity.HashFile(keptSrc);
+            string origSha = SecureIdentity.HashFile(changedSrc);
+            Peer scPeer = MakePeer("device:u2-sc-peer", "设备SC", LoopbackPorts.Chat());
+            var outRecord = new ChatRecord
+            {
+                Packet = 505,
+                PeerId = scPeer.Id,
+                Sender = "我",
+                Text = "[文件] kept-out.txt、changed-out.txt",
+                Time = DateTime.Now,
+                Outgoing = true,
+                HasAttachments = true,
+                AttachmentNames = new[] { "kept-out.txt", "changed-out.txt" },
+                LocalFiles = new[] { keptSrc, changedSrc },
+                Transfers = new[]
+                {
+                    new FileTransferState
+                    {
+                        Id = 0, Name = "kept-out.txt", Size = new FileInfo(keptSrc).Length,
+                        Sha256 = keptSha, Status = "对方已校验保存", Percent = 100, LocalPath = keptSrc
+                    },
+                    new FileTransferState
+                    {
+                        Id = 1, Name = "changed-out.txt", Size = new FileInfo(changedSrc).Length,
+                        Sha256 = origSha, Status = "等待对方接收", Percent = 0, LocalPath = changedSrc
+                    }
+                }
+            };
+            outRecord.SetDelivery("未确认送达，请检查网络后重发", SendRetry.Retryable);
+            scStore.Append(outRecord);
+            File.WriteAllText(changedSrc, "modified-content-different-bytes");
+
+            using (var scNet = new LanService(scSettings, LoopbackPorts.Chat(), true, "u2-sc"))
+            using (var scMain = new MainForm(scNet, scStore))
+            {
+                scNet.ConfigureSecurity(scDir, (name, code) => true);
+                scNet.Start();
+                scMain.Show();
+                Pump(80);
+                var scPeers = (Dictionary<string, Peer>)typeof(LanService)
+                    .GetField("peers", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(scNet);
+                scPeers[scPeer.Id] = scPeer;
+                scMain.TrackTransfer(outRecord);
+                ChatRecord mixed = outRecord.Snapshot();
+                mixed.Transfers[0].Status = "等待对方接收";
+                mixed.Transfers[0].LocalPath = Path.Combine(scDir, "missing.txt");
+                try
+                {
+                    scNet.RetryMessage(scPeer, mixed);
+                    throw new Exception("U2: 缺失项与改变项混合时仍提交了重发");
+                }
+                catch (LanService.SourceChangedException changed)
+                {
+                    Check(changed.FileIds.SequenceEqual(new[] { 1 }), "U2: 临时缺失项掩盖了同批改变项或被误判为改变");
+                }
+                ChatRecord obsolete = scMain.BeginRetry(outRecord);
+                ChatRecord currentRetry = scMain.BeginRetry(outRecord);
+                Check(!scMain.MarkRetrySourceChanged(outRecord, obsolete, new[] { 1 }) &&
+                    outRecord.CanRetryManually && scMain.EndRetry(currentRetry), "U2: 迟到的旧回调终止了新重试");
+                string historyPath = (string)typeof(LocalStore).GetMethod("HistoryPath",
+                    BindingFlags.Instance | BindingFlags.NonPublic).Invoke(scStore, new object[] { scPeer.Id });
+                using (File.Open(historyPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    ChatRecord blocked = scMain.BeginRetry(outRecord);
+                    Check(!scMain.MarkRetrySourceChanged(outRecord, blocked, new[] { 1 }) &&
+                        outRecord.CanRetryManually && outRecord.Transfers[1].Status == "等待对方接收",
+                        "U2: 写入受阻时提前发布了不可重试终态");
+                }
+                scMain.OpenChat(scPeer);
+                scMain.OpenTransfers(scPeer.Id);
+                Pump(80);
+                TransferWindow scWin = GetField<TransferWindow>(scMain, "transferWindow");
+                GetField<RoundedButton[]>(scWin, "filters")[2].PerformClick();
+                Pump(80);
+                RoundedButton quickRetry = GetField<RoundedButton>(scWin, "quickRetryFailed");
+                Check(quickRetry.Visible && quickRetry.Text.Contains("(1)"),
+                    "U2: 原附件变化前应显示 1 项可重试失败，实际=" + quickRetry.Text);
+                string noticeText = null;
+                Func<Control, IEnumerable<Control>> walk = null;
+                walk = ctrl => new[] { ctrl }.Concat(ctrl.Controls.Cast<Control>().SelectMany(c => walk(c)));
+                using (var noticeTimer = new System.Windows.Forms.Timer { Interval = 25 })
+                {
+                    noticeTimer.Tick += delegate
+                    {
+                        var notice = Application.OpenForms.OfType<NoticeDialog>().FirstOrDefault();
+                        if (notice == null) return;
+                        noticeTimer.Stop();
+                        noticeText = string.Join("\n", walk(notice).OfType<Label>().Select(l => l.Text));
+                        notice.Close();
+                    };
+                    noticeTimer.Start();
+                    Check(scWin.RetryFailedCurrentScope() == 1, "U2: 重试失败未触发出站重试");
+                    Check(WaitUntil(() => !outRecord.CanRetryManually && !quickRetry.Visible, 5000),
+                        "U2: 原附件已改变后重试失败按钮未消失或记录仍可重试 (canRetry=" + outRecord.CanRetryManually +
+                        ", visible=" + quickRetry.Visible + ", state=" + outRecord.State + ", notice=" + (noticeText ?? "") + ")");
+                    noticeTimer.Stop();
+                }
+                Check(outRecord.DeliveryPolicy == SendRetry.Stopped && outRecord.State == "原附件已改变，请作为新附件发送",
+                    "U2: 内存记录未转为不可重试终态: " + outRecord.State);
+                Check(outRecord.Transfers[0].Status == "对方已校验保存" && outRecord.Transfers[1].Status == "原附件已改变",
+                    "U2: 逐项状态异常: " + outRecord.Transfers[0].Status + " / " + outRecord.Transfers[1].Status);
+                BubbleHistory scHistory = GetField<BubbleHistory>(scMain.ActiveChat, "history");
+                Check(scHistory.BatchSummary(outRecord) == "对方已保存 1 / 2 · 原附件已改变 1", "U2: 终态批次仍显示传输中进度");
+                if (noticeText != null)
+                {
+                    Check(!noticeText.Contains("请检查连接状态与目标文件后重试"),
+                        "U2: 原附件变化弹窗仍提示检查连接后重试: " + noticeText);
+                }
+                scMain.ExitApplication();
+            }
+            ChatRecord reloaded = new LocalStore(scDir).AttachmentHistory(scPeer.Id)
+                .SingleOrDefault(r => r.Outgoing && r.Packet == 505);
+            Check(reloaded != null && !reloaded.CanRetryManually &&
+                reloaded.DeliveryPolicy == SendRetry.Stopped &&
+                reloaded.Transfers != null && reloaded.Transfers.Length == 2 &&
+                reloaded.Transfers[0].Status == "对方已校验保存" &&
+                reloaded.Transfers[1].Status == "原附件已改变",
+                "U2: 重启读回后原附件变化终态未持久化");
             Pass("U2 Windows 范围批量暂停、继续、只重试失败、取消未完成及切页防锁死");
         }
 

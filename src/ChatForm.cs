@@ -713,7 +713,7 @@ namespace FeiqLight
             if (chatMenu == null)
             {
                 chatMenu = Theme.Menu(); chatMenu.MinimumSize = new Size((int)(236 * DeviceDpi / 96F), 0);
-                chatMenu.Items.Add(I18n.T("设置备注…"), null, delegate { main.EditConversation(peer); });
+                chatMenu.Items.Add(I18n.T("设置备注"), null, delegate { main.EditConversation(peer); });
                 ToolStripItem pin = chatMenu.Items.Add(I18n.T(peer.Pinned ? "取消置顶" : "置顶会话"), null, delegate { main.ToggleConversationPin(peer); });
                 chatMenu.Opening += delegate { pin.Text = I18n.T(peer.Pinned ? "取消置顶" : "置顶会话"); };
                 chatMenu.Items.Add(new ToolStripSeparator());
@@ -722,17 +722,23 @@ namespace FeiqLight
                 sync.Click += async delegate { await ToggleClipboardSync(sync); };
                 chatMenu.Items.Add(sync);
                 chatMenu.Opening += delegate { sync.Checked = network.ClipboardSyncEnabled(peer); };
-                chatMenu.Items.Add(I18n.T("发送文件夹…"),null,delegate {using(FolderBrowserDialog dialog=new FolderBrowserDialog{Description=I18n.T("选择发送的文件夹，保留内部目录结构")})if(dialog.ShowDialog(this)==DialogResult.OK)QueueFiles(new[]{dialog.SelectedPath});});
-                chatMenu.Items.Add(I18n.T("浏览共享文件…"), null, delegate { main.OpenShared(peer); });
-                chatMenu.Items.Add(I18n.T("控制 Android 手机…"), null, delegate { main.OpenPhone(peer); });
+                chatMenu.Items.Add(I18n.T("发送文件夹"), null, delegate {
+                    using (var dialog = new FolderBrowserDialog())
+                    {
+                        dialog.Description = I18n.T("选择发送的文件夹，保留内部目录结构");
+                        if (dialog.ShowDialog(this) == DialogResult.OK) QueueFiles(new[] { dialog.SelectedPath });
+                    }
+                });
+                chatMenu.Items.Add(I18n.T("浏览共享文件"), null, delegate { main.OpenShared(peer); });
+                chatMenu.Items.Add(I18n.T("控制 Android 手机"), null, delegate { main.OpenPhone(peer); });
                 chatMenu.Items.Add(new ToolStripSeparator());
-                var manage = new ToolStripMenuItem(I18n.T("管理会话…"));
+                var manage = new ToolStripMenuItem(I18n.T("管理会话"));
                 ToolStripItemCollection items = manage.DropDownItems;
-                items.Add(I18n.T("设置备注…"), null, delegate { main.EditConversation(peer); });
+                items.Add(I18n.T("设置备注"), null, delegate { main.EditConversation(peer); });
                 ToolStripItem managePin = items.Add(
                     I18n.T(peer.Pinned ? "取消置顶" : "置顶会话"), null, delegate { main.ToggleConversationPin(peer); });
-                items.Add(I18n.T("清空聊天记录…"), null, delegate { main.DeleteConversation(peer, true); });
-                items.Add(I18n.T("删除联系人…"), null, delegate { main.DeleteConversation(peer, false); });
+                items.Add(I18n.T("清空聊天记录"), null, delegate { main.DeleteConversation(peer, true); });
+                items.Add(I18n.T("删除联系人"), null, delegate { main.DeleteConversation(peer, false); });
                 var manageMenu = (ToolStripDropDownMenu)manage.DropDown;
                 manageMenu.Padding = new Padding(6);
                 manageMenu.MinimumSize = new Size((int)(180 * DeviceDpi / 96F), 0);
@@ -757,7 +763,7 @@ namespace FeiqLight
                 Action updateSize = delegate { foreach (ToolStripMenuItem item in font.DropDownItems) item.Checked = (int)item.Tag == network.Settings.ChatFontSize; };
                 chatMenu.Opening += delegate { updateSize(); }; font.DropDownOpening += delegate { updateSize(); };
                 chatMenu.Items.Add(font);
-                chatMenu.Items.Add(I18n.T("外观设置…"),null,delegate {main.OpenSettings(SettingsPage.Appearance);});
+                chatMenu.Items.Add(I18n.T("外观设置"),null,delegate {main.OpenSettings(SettingsPage.Appearance);});
                 chatMenu.Items.Add(new ToolStripSeparator());
                 chatMenu.Items.Add(I18n.T("关闭会话"), null, delegate { main.CloseChat(this); });
             }
