@@ -155,6 +155,18 @@ namespace FeiqLight.Tests
                             Check(Math.Abs(top.R-bottom.R)+Math.Abs(top.G-bottom.G)+Math.Abs(top.B-bottom.B)<=6,"聚焦搜索框上下描边不等粗或被裁切："+top+" / "+bottom);
                             Check(Math.Abs(left.R-right.R)+Math.Abs(left.G-right.G)+Math.Abs(left.B-right.B)<=6,"聚焦搜索框左右描边不等粗或被裁切："+left+" / "+right);
                         }
+                        using(RoundedInput outlined=new RoundedInput {Outlined=true,Width=320,Height=46,Location=new Point(20,120)}) {
+                            form.Controls.Add(outlined);outlined.Input.Focus();Pump(220);
+                            using(Bitmap image=Snapshot(outlined)) {
+                                for(int d=0;d<6;d++) {
+                                    Color top=image.GetPixel(image.Width/2,d),bottom=image.GetPixel(image.Width/2,image.Height-1-d);
+                                    Color left=image.GetPixel(d,image.Height/2),right=image.GetPixel(image.Width-1-d,image.Height/2);
+                                    Check(Math.Abs(top.R-bottom.R)+Math.Abs(top.G-bottom.G)+Math.Abs(top.B-bottom.B)<=6,"描边输入框上下不对称("+d+")："+top+" / "+bottom);
+                                    Check(Math.Abs(left.R-right.R)+Math.Abs(left.G-right.G)+Math.Abs(left.B-right.B)<=6,"描边输入框左右不对称("+d+")："+left+" / "+right);
+                                }
+                            }
+                            form.Controls.Remove(outlined);
+                        }
                         Event(search.Input,"OnKeyDown",new KeyEventArgs(Keys.Escape));Check(search.Input.TextLength==0,"Escape 清除搜索失效");form.Close();
                     }
                 }

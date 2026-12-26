@@ -481,6 +481,7 @@ namespace FeiqLight
             e.Graphics.Clear(BackColor);
             if (Width < 4 || Height < 4) return;
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            e.Graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
             float scale = e.Graphics.DpiX / 96F;
             double f = focus.Value;
             if (Outlined)
@@ -489,10 +490,10 @@ namespace FeiqLight
                 return;
             }
             float stroke = 1F + (1.5F * scale - 1F) * (float)f;
-            // 描边居中绘制；按实际线宽内缩，防止高 DPI 聚焦时底边和右边被裁成细线。
+            // HighQuality 像素偏移下画布区间为 [0, Width]×[0, Height]，按半个笔宽内缩使四边与圆角完全对称。
             float inset = stroke / 2F;
-            float w = Width - 1 - stroke;
-            float h = Height - 1 - stroke;
+            float w = Math.Max(2F, Width - stroke);
+            float h = Math.Max(2F, Height - stroke);
             float radius = Math.Min(Theme.ControlRadius * scale, Math.Min(w, h) / 2F);
             using (GraphicsPath path = Theme.RoundedF(new RectangleF(inset, inset, w, h), radius))
             {

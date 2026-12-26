@@ -50,14 +50,21 @@ namespace FeiqLight
                 Graphics g = e.Graphics;
                 g.Clear(Theme.Surface);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 float scale = g.DpiX / 96F;
                 Color fill = hovered ? Theme.Blend(Theme.Blue, Theme.Ice, .08F) : Theme.Ice;
+                bool showFocus = Focused && ShowFocusCues;
+                float stroke = showFocus ? 2F * scale : Math.Max(1F, scale);
+                float inset = stroke / 2F;
                 using (GraphicsPath shape = Theme.RoundedF(
-                    new RectangleF(.5F, .5F, Width - 1, Height - 1), Theme.ControlRadius * scale))
+                    new RectangleF(inset, inset, Math.Max(2F, Width - stroke), Math.Max(2F, Height - stroke)),
+                    Theme.ControlRadius * scale))
                 {
                     using (var brush = new SolidBrush(fill)) g.FillPath(brush, shape);
-                    using (var border = new Pen(Focused && ShowFocusCues ? Theme.Blue : Theme.OutlineVariant,
-                        Focused && ShowFocusCues ? 2 * scale : scale)) g.DrawPath(border, shape);
+                    using (var border = new Pen(showFocus ? Theme.Blue : Theme.OutlineVariant, stroke))
+                    {
+                        g.DrawPath(border, shape);
+                    }
                 }
                 Theme.Glyph(g, "code", new RectangleF(14 * scale, (Height - 24 * scale) / 2, 24 * scale, 24 * scale),
                     Enabled ? Theme.Blue : Theme.Muted);

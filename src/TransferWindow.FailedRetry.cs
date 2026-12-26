@@ -265,7 +265,8 @@ namespace FeiqLight
             private readonly Label pageLabel = Theme.Label("", Theme.Small, Theme.Muted);
             private readonly RoundedButton prevButton;
             private readonly RoundedButton nextButton;
-            private readonly Panel listHost;
+            private readonly Panel listViewport;
+            private readonly OverlayScrollPanel listHost;
             private readonly Panel listContent;
             private readonly Label emptyLabel = Theme.Label("", Theme.Body, Theme.Muted);
             private readonly Label footerHint = Theme.Label("", Theme.Small, Theme.Muted);
@@ -350,18 +351,22 @@ namespace FeiqLight
                 summaryLabel.BringToFront();
                 root.Controls.Add(header, 0, 0);
 
-                listHost = new BufferedPanel
+                listViewport = new BufferedPanel
+                {
+                    Dock = DockStyle.Fill,
+                    Margin = Padding.Empty
+                };
+                listHost = new OverlayScrollPanel
                 {
                     Dock = DockStyle.Fill,
                     AutoScroll = true,
-                    Padding = new Padding(20, 4, 20, 8),
+                    Padding = Padding.Empty,
                     Margin = Padding.Empty
                 };
-                Theme.ThemeScrollbars(listHost);
                 listContent = new BufferedPanel
                 {
-                    Location = new Point(20, 4),
-                    Width = 512,
+                    Location = Point.Empty,
+                    Width = 560,
                     Height = 0,
                     Margin = Padding.Empty
                 };
@@ -371,7 +376,9 @@ namespace FeiqLight
                 listHost.Controls.Add(emptyLabel);
                 emptyLabel.BringToFront();
                 listHost.SizeChanged += delegate { LayoutCardWidths(); };
-                root.Controls.Add(listHost, 0, 1);
+                listViewport.Controls.Add(listHost);
+                listHost.AttachRail();
+                root.Controls.Add(listViewport, 0, 1);
 
                 footerPanel = new BufferedPanel
                 {
@@ -448,7 +455,7 @@ namespace FeiqLight
             private void ApplyColors()
             {
                 BackColor = Theme.Surface;
-                listHost.BackColor = listContent.BackColor = emptyLabel.BackColor = Theme.Surface;
+                listViewport.BackColor = listHost.BackColor = listContent.BackColor = emptyLabel.BackColor = Theme.Surface;
                 summaryLabel.ForeColor = pageLabel.ForeColor = emptyLabel.ForeColor = footerHint.ForeColor = Theme.Muted;
                 footerDivider.BackColor = Theme.Line;
                 footerPanel.BackColor = Theme.SurfaceContainerLow;
@@ -517,8 +524,12 @@ namespace FeiqLight
                 using (Graphics g = CreateGraphics()) scale = g.DpiX / 96F;
                 int cardH = (int)Math.Round(86 * scale);
                 int gap = (int)Math.Round(8 * scale);
-                int width = ComputeCardWidth();
-                int y = 0;
+                int padX = (int)Math.Round(20 * scale);
+                int padTop = (int)Math.Round(4 * scale);
+                int padBottom = (int)Math.Round(8 * scale);
+                int hostW = Math.Max(1, listHost.ClientSize.Width);
+                int width = ComputeCardWidth(hostW, padX);
+                int y = padTop;
                 for (int i = 0; i < count; i++)
                 {
                     FailedRetryEntry entry = entries[start + i];
@@ -526,13 +537,13 @@ namespace FeiqLight
                         delegate { ownerWindow.LocateTaskByKey(entry.LocateKey); },
                         delegate { ownerWindow.RetryFailedEntry(entry); },
                         async delegate { await ownerWindow.DismissFailedRetryEntryAsync(entry); });
-                    card.Location = new Point(0, y);
+                    card.Location = new Point(padX, y);
                     card.Size = new Size(width, cardH);
                     listContent.Controls.Add(card);
                     y += cardH + gap;
                 }
-                listContent.Location = new Point(listHost.Padding.Left, listHost.Padding.Top);
-                listContent.Size = new Size(width, Math.Max(0, y - (count > 0 ? gap : 0)));
+                listContent.Location = Point.Empty;
+                listContent.Size = new Size(hostW, count > 0 ? y - gap + padBottom : 0);
                 listContent.ResumeLayout(true);
                 listHost.ResumeLayout(true);
                 LayoutCardWidths();
@@ -540,20 +551,32 @@ namespace FeiqLight
                 SyncEnabledState();
             }
 
-            private int ComputeCardWidth()
+            private static int ComputeCardWidth(int hostWidth, int padX)
             {
-                int scrollbar = listHost.VerticalScroll.Visible ? SystemInformation.VerticalScrollBarWidth : 0;
-                return Math.Max(260, listHost.ClientSize.Width - listHost.Padding.Horizontal - scrollbar - 2);
+                return Math.Max(220, hostWidth - padX * 2);
             }
 
             private void LayoutCardWidths()
             {
                 if (listContent == null || listContent.IsDisposed) return;
-                int width = ComputeCardWidth();
-                if (listContent.Width == width) return;
+                float scale;
+                using (Graphics g = CreateGraphics()) scale = g.DpiX / 96F;
+                int padX = (int)Math.Round(20 * scale);
+                int hostW = Math.Max(1, listHost.ClientSize.Width);
+                int width = ComputeCardWidth(hostW, padX);
+                if (listContent.Width == hostW &&
+                    (listContent.Controls.Count == 0 ||
+                        (listContent.Controls[0].Left == padX && listContent.Controls[0].Width == width)))
+                {
+                    return;
+                }
                 listContent.SuspendLayout();
-                listContent.Width = width;
-                foreach (Control child in listContent.Controls) child.Width = width;
+                listContent.Width = hostW;
+                foreach (Control child in listContent.Controls)
+                {
+                    child.Left = padX;
+                    child.Width = width;
+                }
                 listContent.ResumeLayout(true);
             }
 
@@ -679,6 +702,7 @@ namespace FeiqLight
                 g.SmoothingMode = SmoothingMode.Default;
                 using (var clear = new SolidBrush(Theme.Surface)) g.FillRectangle(clear, ClientRectangle);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 float s = g.DpiX / 96F;
                 var cardRect = new RectangleF(0.5F, 0.5F, Math.Max(1F, Width - 1F), Math.Max(1F, Height - 1F));
                 using (GraphicsPath cardPath = Theme.RoundedF(cardRect, 10F * s))

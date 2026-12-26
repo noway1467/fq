@@ -240,8 +240,11 @@ namespace FeiqLight
                 Graphics g = e.Graphics;
                 g.Clear(Parent == null ? Theme.Canvas : Parent.BackColor);
                 g.SmoothingMode = SmoothingMode.AntiAlias;
+                g.PixelOffsetMode = PixelOffsetMode.HighQuality;
                 float scale = g.DpiX / 96F;
-                var box = new RectangleF(.5F, .5F, Math.Max(4F, Width - 1F), Math.Max(4F, Height - 1F));
+                float stroke = Focused ? Math.Max(1.5F, 1.5F * scale) : 0F;
+                float inset = Focused ? stroke / 2F : 0.5F;
+                var box = new RectangleF(inset, inset, Math.Max(4F, Width - inset * 2F), Math.Max(4F, Height - inset * 2F));
                 Color fill = Enabled
                     ? (hovered ? Theme.Blend(Theme.Ink, Theme.Surface, .03F) : Theme.Surface)
                     : Theme.SurfaceContainerLow;
@@ -250,7 +253,7 @@ namespace FeiqLight
                     using (var brush = new SolidBrush(fill)) g.FillPath(brush, path);
                     if (Focused)
                     {
-                        using (var pen = new Pen(Theme.Blue, 1.5F)) g.DrawPath(pen, path);
+                        using (var pen = new Pen(Theme.Blue, stroke)) g.DrawPath(pen, path);
                     }
                 }
                 int chevronW = (int)Math.Round(28 * scale);

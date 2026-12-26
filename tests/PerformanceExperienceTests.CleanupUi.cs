@@ -331,7 +331,41 @@ namespace FeiqLight
                 Check(fileRefreshed && rowsRefreshed, "清理已落盘，但聊天或任务仍显示旧内容");
                 Check(!File.Exists(partial) && !network.CanCancelOutgoingFile(peer.Id, 75, 0)
                     && retry.RetryInvalidated && File.Exists(original), "条件清理遗留断点、出站授权或重试快照，或误删原件");
+                CheckScrollablePeerPicker(main, store, network);
                 main.ExitApplication();
+            }
+        }
+
+        private static void CheckScrollablePeerPicker(MainForm main, LocalStore store, LanService network)
+        {
+            var peerMap = GetField<Dictionary<string, Peer>>(network, "peers");
+            for (int i = 1; i <= 16; i++)
+            {
+                Peer extra = MakePeer("scroll-peer-" + i, "滚动联系人 #" + i, 54400 + i);
+                peerMap[extra.Id] = extra;
+            }
+            using (var dialog = new HistoryCleanupDialog(store, network, main))
+            {
+                dialog.Show(main);
+                Check(WaitUntil(() => dialog.CurrentPreview != null), "多联系人清理弹窗未生成预览");
+                Control picker = GetField<Control>(dialog, "peerPicker");
+                picker.Focus();
+                Pump(20);
+                CheckBorderSymmetry(picker, "多联系人清理弹窗聚焦 peerPicker");
+                ToolStripDropDown menu = OpenCleanupMenu(picker);
+                var popup = (HistoryCleanupDialog.ICleanupPickerPopup)menu;
+                Check(popup.ItemCount >= 17 && popup.MaxScroll > 0,
+                    "联系人过多时未启用可滚动列表：count=" + popup.ItemCount + " maxScroll=" + popup.MaxScroll);
+                Check(menu.Height <= 560, "联系人滚动弹窗高度未受控：" + menu.Height);
+                popup.ListView.AutoScrollPosition = new Point(0, popup.MaxScroll);
+                Pump(20);
+                Check(popup.ScrollOffset > 0, "联系人滚动列表滚动后偏移未变化");
+                int last = popup.ItemCount - 1;
+                Check(popup.SelectRow(last), "无法选中滚到底部的联系人");
+                if (menu.Visible) menu.Close(ToolStripDropDownCloseReason.ItemClicked);
+                Check(WaitUntil(() => dialog.CurrentPreview != null && !String.IsNullOrEmpty(dialog.CurrentPreview.Filter.PeerId)),
+                    "选中滚动列表末项后未更新筛选条件");
+                dialog.Close();
             }
         }
 
@@ -415,20 +449,40 @@ namespace FeiqLight
             }
         }
 
-        private static ContextMenuStrip OpenCleanupMenu(Control picker)
+        private static ToolStripDropDown OpenCleanupMenu(Control picker)
         {
             picker.Focus();
             typeof(Control).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)
                 .Invoke(picker, new object[] { EventArgs.Empty });
-            ContextMenuStrip menu = null;
+            ToolStripDropDown menu = null;
             EnumThreadWindows(GetCurrentThreadId(), (window, state) =>
             {
-                var candidate = Control.FromHandle(window) as ContextMenuStrip;
-                if (candidate != null && candidate.Visible && candidate.SourceControl == picker) menu = candidate;
+                var candidate = Control.FromHandle(window) as ToolStripDropDown;
+                var popup = candidate as HistoryCleanupDialog.ICleanupPickerPopup;
+                if (candidate != null && candidate.Visible && popup != null && popup.SourcePicker == picker)
+                {
+                    menu = candidate;
+                }
                 return menu == null;
             }, IntPtr.Zero);
             Check(menu != null, "未打开筛选菜单：" + picker.AccessibleName);
             return menu;
+        }
+
+        private static void CheckBorderSymmetry(Control control, string label)
+        {
+            using (var bmp = new Bitmap(control.Width, control.Height))
+            {
+                control.DrawToBitmap(bmp, new Rectangle(0, 0, bmp.Width, bmp.Height));
+                Color top = bmp.GetPixel(bmp.Width / 2, 0);
+                Color bottom = bmp.GetPixel(bmp.Width / 2, bmp.Height - 1);
+                Color left = bmp.GetPixel(0, bmp.Height / 2);
+                Color right = bmp.GetPixel(bmp.Width - 1, bmp.Height / 2);
+                Check(Math.Abs(top.R - bottom.R) + Math.Abs(top.G - bottom.G) + Math.Abs(top.B - bottom.B) <= 6,
+                    label + " 上下边框不等粗或被裁切：" + top + " / " + bottom);
+                Check(Math.Abs(left.R - right.R) + Math.Abs(left.G - right.G) + Math.Abs(left.B - right.B) <= 6,
+                    label + " 左右边框不等粗或被裁切：" + left + " / " + right);
+            }
         }
 
         private static void ExerciseCleanupPickers(HistoryCleanupDialog cleanup, bool dark)
@@ -438,22 +492,29 @@ namespace FeiqLight
             foreach (string name in new[] { "peerPicker", "datePicker", "sizePicker" })
             {
                 Control picker = GetField<Control>(cleanup, name);
+                picker.Focus();
+                Pump(20);
+                CheckBorderSymmetry(picker, "聚焦 " + name);
                 Console.WriteLine("打开并关闭 " + name);
                 OpenCleanupMenu(picker).Close(ToolStripDropDownCloseReason.Keyboard);
                 Pump(30);
                 var menu = OpenCleanupMenu(picker);
+                var popup = (HistoryCleanupDialog.ICleanupPickerPopup)menu;
                 var before = cleanup.CurrentPreview;
-                menu.Items[1].PerformClick();
+                Check(popup.SelectRow(1), "无法选中第 2 项：" + name);
                 if (menu.Visible) menu.Close(ToolStripDropDownCloseReason.ItemClicked);
                 Check(WaitUntil(() => cleanup.CurrentPreview != null && cleanup.CurrentPreview != before),
                     "切换筛选后预览未刷新：" + name);
                 var reopened = OpenCleanupMenu(picker);
-                Check(((ToolStripMenuItem)reopened.Items[1]).Checked, "重开后没有标记选中项：" + name);
+                var reopenedPopup = (HistoryCleanupDialog.ICleanupPickerPopup)reopened;
+                string rowLabel, rowIdentity, rowDetail;
+                bool rowSelected;
+                reopenedPopup.DescribeRow(1, out rowLabel, out rowIdentity, out rowDetail, out rowSelected);
+                Check(rowSelected && reopenedPopup.SelectedIndex == 1, "重开后没有标记选中项：" + name);
                 if (name == "peerPicker")
                 {
-                    var profile = reopened.Items[1] as ProfileMenuItem;
-                    Check(profile != null && profile.Identity == cleanup.CurrentPreview.Filter.PeerId &&
-                        !String.IsNullOrEmpty(profile.Detail), "头像、地址和实际清理对象应一致");
+                    Check(rowIdentity == cleanup.CurrentPreview.Filter.PeerId &&
+                        !String.IsNullOrEmpty(rowDetail), "头像、地址和实际清理对象应一致");
                     CaptureCleanup(reopened, "contacts", dark);
                 }
                 reopened.Close(ToolStripDropDownCloseReason.AppClicked);

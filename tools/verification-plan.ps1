@@ -270,7 +270,7 @@ function Get-VerificationPlan([string[]]$Files) {
             WindowsPerformance = @('U2'); WindowsTransfer = @('sources', 'active-actions') },
         @{ Pattern = '^src/HistoryCleanup\.cs$'
             WindowsPerformance = @('U3'); WindowsTransfer = @('local-files') },
-        @{ Pattern = '^src/HistoryCleanupDialog\.cs$'; WindowsPerformance = @('U3', 'UI') },
+        @{ Pattern = '^src/HistoryCleanupDialog(\.Picker)?\.cs$'; WindowsPerformance = @('U3', 'UI') },
         @{ Pattern = '^src/Widgets\.cs$'; WindowsPerformance = @('UI'); WindowsTransfer = @('sources') },
         @{ Pattern = '^src/(SettingsDialog\.About|UpdatePrompt|UpdateDialog(\.Notes)?)\.cs$'
             WindowsPerformance = @('U4', 'UI'); WindowsReview = @('持久化更新记录') },
@@ -308,7 +308,7 @@ function Get-VerificationPlan([string[]]$Files) {
         @{ Pattern = '^assets/i18n/en\.txt$'
             WindowsPerformance = @('UI')
             AndroidTests = @("${android}UiSettingsFlowTest.languageSettingPersistsRerendersEnglishWithoutOverflowAndRestoresChinese") },
-        @{ Pattern = '^src/(I18n|Program|ConfirmDialog\.Connection|ConnectionCodeDialog|ConversationList|ChatForm\.ClipboardSync|EmojiPicker|GuestTextWindow|HistoryCleanupDialog|HistoryDialog|MessageActionPopup|Motion|SettingsDialog\.(Navigation|Appearance)|ThemedControls|ToolsWindow(\.Layout)?|TransferSourceStrip)\.cs$'
+        @{ Pattern = '^src/(I18n|Program|ConfirmDialog\.Connection|ConnectionCodeDialog|ConversationList|ChatForm\.ClipboardSync|EmojiPicker|GuestTextWindow|HistoryCleanupDialog(\.Picker)?|HistoryDialog|MessageActionPopup|Motion|SettingsDialog\.(Navigation|Appearance)|ThemedControls|ToolsWindow(\.Layout)?|TransferSourceStrip)\.cs$'
             WindowsPerformance = @('UI') },
         @{ Pattern = '^(tests/UiSmokeTests[.]SettingsTabs[.]cs|src/I18n[.]cs|assets/i18n/en[.]txt)$'
             WindowsPerformance = @('UI')

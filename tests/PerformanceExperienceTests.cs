@@ -860,6 +860,9 @@ namespace FeiqLight
                     Application.OpenForms.OfType<TransferWindow.FailedRetryDialog>().FirstOrDefault();
                 Check(failDlg != null && failDlg.Visible, "U2: 未打开待重试失败项面板");
                 Check(failDlg.Owner == scWin && !failDlg.Modal, "U2: 失败列表需要随传输窗口关闭且允许切换筛选");
+                var failHost = GetField<OverlayScrollPanel>(failDlg, "listHost");
+                Check(failHost != null && failHost.Parent != null && failHost.Parent.Controls.Count == 2,
+                    "U2: 待重试失败项面板未复用应用细滚动条容器");
                 foreach (bool dark in new[] { false, true })
                 {
                     Theme.Change(dark, "blue");
