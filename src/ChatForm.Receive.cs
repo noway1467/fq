@@ -169,8 +169,8 @@ namespace FeiqLight
                         files.Invalidate();
                     }
                 }), () => (selected.PauseRequested || selected.ShutdownRequested || selected.NetworkInterrupted
-                    || selected.NetworkEpoch != network.TransportEpoch) && !selected.OfferCanceled
-                    && !selected.Rejected && !selected.CancelRequested, selected.AutoRetry);
+                    || selected.NetworkEpoch != network.TransportEpoch || selected.CancelRequested)
+                    && !selected.OfferCanceled && !selected.Rejected, selected.AutoRetry);
                 if (IsDisposed) return;
                 selected.Status = "已保存";
                 selected.Record.LocalFiles = selected.Record.GetLocalFiles().Concat(new[] { saved })
@@ -189,10 +189,11 @@ namespace FeiqLight
             catch (OfferRevokedException) { if (!IsDisposed) OfferCanceled(selected.Packet, selected.File.Id); }
             catch (OperationCanceledException)
             {
-                if (!IsDisposed && !selected.OfferCanceled && !selected.Rejected)
+                // 主动取消由等待句柄释放的调用方统一提交，避免先发布一次可重试状态。
+                if (!IsDisposed && !selected.OfferCanceled && !selected.Rejected && !selected.CancelRequested)
                 {
-                    bool keep = (selected.PauseRequested || selected.ShutdownRequested || selected.NetworkInterrupted
-                        || selected.NetworkEpoch != network.TransportEpoch) && !selected.CancelRequested;
+                    bool keep = selected.PauseRequested || selected.ShutdownRequested || selected.NetworkInterrupted
+                        || selected.NetworkEpoch != network.TransportEpoch;
                     selected.Status = selected.PauseRequested ? "已暂停" : keep ? "连接已断开" : "已取消 · 点击重试";
                     fileStatus.Text = I18n.Dynamic(keep ? selected.Status + "，保留断点" : "已取消，可重新接收");
                     FileState(selected, keep ? (int?)null : 0, selected.Status,
@@ -252,6 +253,37 @@ namespace FeiqLight
                     catch (Exception e) { main.FileReceiveStatus("对方已取消发送；断点清理未完成：" + e.Message); }
                 }
             }
+        }
+        private void FinishReceiveCancellation(ReceivedFile item)
+        {
+            // 等待下载退出期间可能已经保存成功，按当前附件复核，不能覆盖正式文件。
+            FileTransferState file = item.Record.Transfers.FirstOrDefault(f => f.Id == item.File.Id);
+            if (file == null || !String.IsNullOrEmpty(file.LocalPath) || IncomingBatchState.Ended(file.Status)) return;
+            string status = file.SavedBefore ? IncomingBatchState.Deleted : "已取消 · 点击重试";
+            ChatRecord snapshot = item.Record.Snapshot();
+            FileTransferState canceled = snapshot.Transfers.First(f => f.Id == item.File.Id);
+            canceled.SetReceiveStatus(status, ReceiveRetry.Stopped);
+            canceled.Percent = 0;
+            canceled.Error = null;
+            canceled.MarkCurrent();
+            try { main.CommitRecord(snapshot); }
+            catch (Exception)
+            {
+                // 写盘失败时下载线程已停，保留断点和手动操作入口。
+                if (FileTransferState.ActiveStage(file.Status))
+                {
+                    item.Status = "已暂停";
+                    FileState(item, null, item.Status);
+                }
+                throw;
+            }
+            file.Error = null;
+            item.Status = status;
+            if (file.SavedBefore) RemoveReceived(item);
+            FileState(item, 0, status);
+            fileStatus.Text = I18n.T(file.SavedBefore ? status : "已取消，可重新接收");
+            DeletePartials(item);
+            main.FileReceiveStatus("已取消接收并清理断点。");
         }
         private void DeletePartials(ReceivedFile item)
         {

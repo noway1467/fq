@@ -523,10 +523,8 @@ namespace FeiqLight
                     main.Receives.CancelWaiting(ReceiveCoordinator.Key(peer.Id,item.Packet,item.File.Id));
                     await finished;
                 }
-                if(IsDisposed||item.Rejected||item.OfferCanceled||!String.IsNullOrEmpty(state.LocalPath)||state.Status=="已保存")return;
-                DeletePartials(item);item.Status="已取消，可重试";
-                FileState(item,0,"已取消 · 点击重试");main.TrySave(item.Record);
-                main.FileReceiveStatus("已取消接收并清理断点。");
+                if (IsDisposed || item.Rejected || item.OfferCanceled) return;
+                FinishReceiveCancellation(item);
             }
             finally{item.CancelRequested=false;}
         }

@@ -89,8 +89,10 @@ final class ReceiveScheduler {
                 File target = service.receivedFile(peer, packet, attachment);
                 if (service.storage.exists(target) || service.storage.saved(target) != null) return;
                 String key = fileKey(peer, packet, file, false);
-                boolean hadFile = service.receivedBefore.contains(key) || auth != null && wasStored(auth.state);
-                if (!queued && hadFile) return;
+                // 暂停或中断的重收已离队，曾保存标记只决定取消后恢复的状态。
+                boolean stored = auth != null && wasStored(auth.state);
+                if (!queued && stored) return;
+                boolean hadFile = stored || service.receivedBefore.contains(key);
                 LanNode.Peer source = service.store.findPeer(peer);
                 if (source == null || !service.receivedFileOperations.add(target)) return;
                 try {

@@ -699,9 +699,34 @@ namespace FeiqLight.Tests
                 Check(mixed.Transfers[0].Status == "本机文件已删除" && mixed.Transfers[1].Status == "对方已取消发送" &&
                     mixed.State == "已接收 1 / 2 · 本机已删除 1 · 对方已取消发送 1" &&
                     Field<Label>(main, "status").Text.Contains("对方已取消发送"), "混合批次的取消摘要与逐项状态不一致");
-                // 会话内点「重新接收」后对方撤销：先记下曾保存，再恢复删除态。
                 main.OpenChat(peer);
                 ChatForm chat = main.ActiveChat;
+                int pending = chat.PendingFileCount;
+                chat.QueueTask(opened, 0);
+                chat.PauseTask(opened, 0);
+                attachment.Name = opened.Transfers[0].Name;
+                attachment.RelativePath = attachment.Name;
+                string retryPart = LanService.PartialPath(peer, opened.Packet, attachment,
+                    SendBatch.Destination(settings.ReceiveFolder, attachment));
+                File.WriteAllBytes(retryPart, new byte[128]);
+                Check(opened.Transfers[0].Status == "已暂停", "重收未暂停");
+                bool writeFailed = false;
+                string historyPath = Directory.GetFiles(store.Root, "history-*.jsonl").Single();
+                using (File.Open(historyPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    try { main.CancelReceiveTask(opened, 0).GetAwaiter().GetResult(); }
+                    catch (IOException) { writeFailed = true; }
+                }
+                Check(writeFailed && File.Exists(retryPart) && opened.Transfers[0].Status == "已暂停",
+                    "取消重收写入失败后丢失断点或提前发布终态");
+                main.CancelReceiveTask(opened, 0).GetAwaiter().GetResult();
+                ChatRecord canceled = new LocalStore(store.Root).History(peer.Id, 10).Single(row => row.Packet == opened.Packet);
+                Check(!File.Exists(retryPart) && chat.PendingFileCount == pending && !chat.HasPendingMessages(new[] { opened })
+                    && opened.Transfers[0].Status == IncomingBatchState.Deleted
+                    && canceled.Transfers[0].Status == IncomingBatchState.Deleted
+                    && canceled.Transfers[0].RetryPolicy == ReceiveRetry.Stopped && canceled.State == "已保存",
+                    "取消暂停的重收未恢复删除态或仍占待接收名额：" + canceled.Transfers[0].Status + " / " + chat.PendingFileCount);
+                // 取消后立即重新接收，再由对方撤销邀请。
                 chat.QueueTask(opened, 0);
                 Check(opened.Transfers[0].SavedBefore && opened.Transfers[0].Status != "本机文件已删除", "重新接收未登记曾保存标记");
                 chat.OfferCanceled(203);

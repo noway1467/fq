@@ -606,6 +606,25 @@ public class ReceiveRejectionTest {
             settle(service);
             assertEquals("本机文件已删除", service.store.transfer(savedKey).state);
             assertFalse(service.receivedBefore.contains(savedKey));
+            // 再次发起重收，暂停后已经离开等待队列，此时取消仍须清掉本次断点。
+            Protocol.Attachment savedFile = savedMsg.files.get(0);
+            service.receive(peer, savedMsg.number, savedFile);
+            settle(service);
+            File target = service.receivedFile(peer, savedMsg.number, savedFile);
+            File part = LanNode.partialFile(peer, savedMsg.number, savedFile, target);
+            Files.createDirectories(part.toPath().getParent());
+            Files.write(part.toPath(), new byte[]{1, 2, 3});
+            service.pauseFile(peer.id(), savedMsg.number, savedFile.id);
+            settle(service);
+            assertTrue(service.waiting.isEmpty());
+            assertEquals("已暂停", service.store.transfer(savedKey).state);
+            assertTrue(part.isFile());
+            service.cancelFile(peer.id(), savedMsg.number, savedFile.id);
+            settle(service);
+            assertEquals("本机文件已删除", service.store.transfer(savedKey).state);
+            assertEquals("本机文件已删除", service.progress(peer.id(), savedMsg.number, savedFile.id, false).state);
+            assertFalse(part.exists());
+            assertFalse(service.receivedBefore.contains(savedKey));
             release.countDown();
             waitFor(service, () -> service.activeReceives.isEmpty());
 

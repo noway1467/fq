@@ -389,14 +389,19 @@ namespace FeiqLight
             times[peer.Id] = record.Time;
         }
 
+        internal void CommitRecord(ChatRecord record)
+        {
+            store.Append(record);
+            ForgetFinishedAttempts(record);
+        }
+
         internal void TrySave(ChatRecord record)
         {
             InvalidateRetry(record);
             TrackTransfer(record);
             try
             {
-                store.Append(record);
-                ForgetFinishedAttempts(record);
+                CommitRecord(record);
             }
             catch (Exception e) { status.Text = I18n.Dynamic("记录保存失败：" + e.Message); }
         }
