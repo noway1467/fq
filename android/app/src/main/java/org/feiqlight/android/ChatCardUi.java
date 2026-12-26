@@ -236,8 +236,7 @@ final class ChatCardUi {
         name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         words.addView(name);
         TextView label = a.text("", 12, message.outgoing ? a.outgoingMeta() : a.MUTED);
-        label.setMaxLines(2);
-        label.setEllipsize(TextUtils.TruncateAt.END);
+        // 停流时会追加等待提示，窄屏下仍要显示末尾的文件大小。
         label.setPadding(0, a.dp(3), 0, 0);
         words.addView(label);
         card.setContentDescription(file.name + "，"

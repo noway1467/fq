@@ -302,13 +302,15 @@ final class TaskAdapter extends BaseAdapter {
             pick.addView(circle,new LinearLayout.LayoutParams(host.dp(44),host.dp(44)));
             TextView name=host.text(label,12,chosen?host.BLUE:host.MUTED);
             name.setSingleLine();
-            name.setEllipsize(TextUtils.TruncateAt.END);
+            name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
             name.setGravity(Gravity.CENTER);
             name.setIncludeFontPadding(false);
             name.setPadding(0,host.dp(1),0,0);
             name.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
             pick.addView(name,new LinearLayout.LayoutParams(-1,-2));
-            sourceItems.addView(pick,new LinearLayout.LayoutParams(host.dp(68),-2));
+            int preferred = (int) Math.ceil(name.getPaint().measureText(label)) + host.dp(8);
+            int width = Math.max(host.dp(68), Math.min(host.dp(120), preferred));
+            sourceItems.addView(pick, new LinearLayout.LayoutParams(width, -2));
             pick.setOnClickListener(v->{if(!selectedSource.equals(item.key)){selectedSource=item.key;resetPage();}});
         }
         sourceItems.post(()->{if(host.taskAdapter==this&&dialog.isShowing())showSelectedSource();});
@@ -399,14 +401,11 @@ final class TaskAdapter extends BaseAdapter {
             name.setGravity(Gravity.CENTER_VERTICAL);
             info.addView(name,new LinearLayout.LayoutParams(-1,-2));
             TextView meta = host.text("", 12, host.MUTED);
-            meta.setSingleLine(false);
-            meta.setMaxLines(2);
-            meta.setEllipsize(TextUtils.TruncateAt.END);
+            // 长设备名后还有文件大小和日期，限行会优先截掉这两项。
             meta.setTag("task-meta");
             meta.setPadding(0, host.dp(4), 0, 0);
             info.addView(meta,new LinearLayout.LayoutParams(-1,-2));
             TextView status=host.text("",12,host.MUTED);
-            status.setMaxLines(2);
             status.setTag("task-status");
             status.setPadding(0, host.dp(3), 0, 0);
             info.addView(status,new LinearLayout.LayoutParams(-1,-2));

@@ -2,7 +2,7 @@ package org.feiqlight.android;
 
 import android.app.Dialog;
 import android.content.ClipboardManager;
-import android.text.TextUtils;
+import android.view.View;
 import android.widget.TextView;
 import org.feiqlight.android.core.LanNode;
 import org.feiqlight.android.core.Protocol;
@@ -78,11 +78,16 @@ public final class TaskI18nTest {
 
                 TextView guestMeta = f.taskRow(0).findViewWithTag("task-meta");
                 assertEquals("From Web Guest · 1.5 MB · 11-25 08:05", guestMeta.getText().toString());
-                assertEquals(2, guestMeta.getMaxLines());
-                assertEquals(TextUtils.TruncateAt.END, guestMeta.getEllipsize());
+                assertFullyVisible(guestMeta, f.activity.dp(96));
 
                 TextView outMeta = f.taskRow(1).findViewWithTag("task-meta");
                 assertEquals("To Laptop · 2.0 KB · 09:10", outMeta.getText().toString());
+                ChatService.FileProgress moving = new ChatService.FileProgress(45, "接收中 · 点击取消", 0, null);
+                moving.waitingForData = true;
+                TextView waiting = f.taskRow(2).findViewWithTag("task-status");
+                waiting.setText(f.activity.taskLabel(removed, moving.state, moving));
+                assertTrue(waiting.getText().toString().contains("Waiting for data"));
+                assertFullyVisible(waiting, f.activity.dp(96));
 
                 f.state(removed, 100, "正在校验 45%", null);
                 TextView status = f.taskRow(2).findViewWithTag("task-status");
@@ -109,6 +114,17 @@ public final class TaskI18nTest {
             I18n.setLanguage(I18n.ZH);
             TimeZone.setDefault(previous);
         }
+    }
+
+    private static void assertFullyVisible(TextView label, int width) {
+        label.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        label.layout(0, 0, width, label.getMeasuredHeight());
+        int last = label.getLineCount() - 1;
+        assertTrue("窄屏应换行", last > 0);
+        assertEquals(0, label.getLayout().getEllipsisCount(last));
+        assertEquals(label.length(), label.getLayout().getLineEnd(last));
+        assertTrue(label.getLayout().getLineBottom(last) <= label.getHeight() - label.getTotalPaddingTop());
     }
 
     private static ChatStore.FileTask sizedFile(String peer, long packet, String name, long size, long time) {

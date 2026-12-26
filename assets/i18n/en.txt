@@ -49,6 +49,8 @@ English	English
 未读	Unread
 在线	Online
 离线	Offline
+聊天	Chat
+正在读取会话…	Loading chat…
 连接	Connect
 断开	Disconnect
 连接中	Connecting
@@ -570,7 +572,7 @@ Enter 发送，Shift+Enter 换行	Enter to send, Shift+Enter newline
 取消此文件	Cancel File
 取消本条全部未完成文件	Cancel All Pending
 取消接收	Cancel Receive
-取消任务	Cancel
+取消任务	Stop
 取消当前任务？	Cancel current transfer?
 文件传输	File Transfer
 文件操作	File Actions
@@ -637,6 +639,19 @@ Enter 发送，Shift+Enter 换行	Enter to send, Shift+Enter newline
 等待对方接收	Waiting for peer
 排队中	Queued
 接收中	Receiving
+点击取消	Click to cancel
+点击关闭	Tap to dismiss
+等待数据	Waiting for data
+准备文件…	Preparing files…
+文件任务已完成	File task completed
+文件任务失败	File task failed
+全部文件邀请已发送，接收状态见各文件	All offers sent. Check each file for its status.
+已取消，已发邀请保留	Canceled. Sent offers remain active.
+已取消，已发邀请保留；未发文件需重新选择	Sent offers kept. Select unsent files again.
+已取消，可重新操作	Canceled. You can try again.
+迁移已取消，未完成的文件保留在应用内	Move canceled. Remaining files stay in the app.
+原文件不可用，请重新选择	Source unavailable. Select it again.
+临时授权已失效，请重新选择文件或文件夹	Access expired. Select the file or folder again.
 发送中	Sending
 传输中	Transferring
 正在校验	Verifying
@@ -673,6 +688,7 @@ Enter 发送，Shift+Enter 换行	Enter to send, Shift+Enter newline
 连接中 · 点击取消	Connecting · Click to cancel
 连接中断 · 点击重试	Disconnected · Click to retry
 接收中 · 点击取消	Receiving · Click to cancel
+接收中 · 点击取消 · 等待数据	Waiting for data · Click to cancel
 失败，可续传	Failed, resumable
 接收失败 · 点击续传	Failed · Click to resume
 已恢复 · 点击续传	Resumed · Click to resume
@@ -733,7 +749,7 @@ Enter 发送，Shift+Enter 换行	Enter to send, Shift+Enter newline
 取消排队	Cancel Queue
 当前范围内没有可重试的失败项	No failed tasks to retry here
 当前范围内没有可取消的未完成任务	No pending tasks to cancel here
-取消当前范围未完成任务？	Cancel pending tasks in scope?
+取消当前范围未完成任务？	Stop pending transfers?
 所选任务中没有可暂停的接收	No active receives to pause
 所选任务中没有可继续的接收	No paused receives to resume
 传输记录刷新失败	Failed to refresh transfers
@@ -1333,7 +1349,7 @@ M月d日 HH:mm	MMM d, HH:mm
 将删除已保存的文件，接收记录保留，无法重新接收。此操作无法撤销。	Deletes the saved file. Record stays and it cannot be received again. This cannot be undone.
 将删除已保存的文件，聊天记录与对方文件保留。此操作无法撤销。	Deletes the saved file. Chat history and peer's file stay. This cannot be undone.
 将删除本机保存的文件，聊天记录与对方文件保留。此操作无法撤销。	Deletes the saved local file. Chat history and peer's file stay. This cannot be undone.
-将取消当前筛选范围内 {0} 项未完成任务（接收 {1} 项、已发邀请 {2} 项）。\n已保存、已拒绝及其他会话的任务不受影响，本机原文件保留。	Cancels {0} incomplete tasks in the current filter ({1} incoming, {2} outgoing).\nSaved, declined, other chats' tasks, and local originals stay untouched.
+将取消当前筛选范围内 {0} 项未完成任务（接收 {1} 项、已发邀请 {2} 项）。\n已保存、已拒绝及其他会话的任务不受影响，本机原文件保留。	{0} in this view ({1} incoming, {2} outgoing).\nSaved files, declined transfers, other chats and original files are unaffected.
 将应用内已接收的文件保存到 {0}。复制并校验成功后移除内部副本，聊天与传输记录保留。同名文件另取名字。	Saves app-internal received files to {0}. Removes internal copies after verification; history and task records stay. Duplicate names are renamed.
 将拒绝此文件并清理它的接收断点，同批其他文件和聊天记录保留。	Declines this file and clears its resume data. Other files in this batch and chat history stay.
 已删除 {0} 条聊天记录，已接收文件与原件保留	Deleted {0} messages; saved files and originals kept

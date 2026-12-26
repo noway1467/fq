@@ -1,5 +1,6 @@
 package org.feiqlight.android;
 
+import android.text.TextUtils;
 import android.view.View;
 import android.widget.LinearLayout;
 import org.feiqlight.android.core.LanNode;
@@ -19,18 +20,19 @@ final class ChatPageLoader {
             a.editor.setText(saved);
         }
         ChatStore.Conversation item = a.conversation(a.selected);
-        a.title.setText(item == null ? "聊天" : item.displayName());
+        a.title.setEllipsize(item != null && item.duplicateName ? TextUtils.TruncateAt.MIDDLE : TextUtils.TruncateAt.END);
+        a.title.setText(item == null ? I18n.t("聊天") : item.displayName());
         if (a.chatAvatar != null) {
             a.bindAvatar(a.chatAvatar, a.selected, item == null ? "?" : item.displayName(),
                     item != null && item.peer.online, item == null ? null : item.peer.avatar);
         }
-        a.subtitle.setText(item == null ? "正在读取会话…" : (item.peer.online ? "在线" : "离线"));
+        a.subtitle.setText(I18n.t(item == null ? "正在读取会话…" : (item.peer.online ? "在线" : "离线")));
         if (item != null) a.title.setContentDescription(item.displayName() + " · " + item.peer.id());
         if (a.service == null) return;
 
         String transferLabel = a.service.transferStatus();
         a.transferStatus.setText(transferLabel.isEmpty() ? ""
-                : transferLabel + (a.service.busy.get() ? " · 点击取消" : " · 点击关闭"));
+                : I18n.dynamic(transferLabel) + " · " + I18n.t(a.service.busy.get() ? "点击取消" : "点击关闭"));
         a.transferStatus.setVisibility(
                 transferLabel.isEmpty() || a.service.preparing(a.selected).stream()
                         .anyMatch(batch -> batch.phase == SendPreparationQueue.Phase.ACTIVE)

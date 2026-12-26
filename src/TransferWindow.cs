@@ -147,7 +147,7 @@ namespace FeiqLight
                     RefreshRows();
                 }, false);
                 filters[i].Tag = labels[i];
-                toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, i == 0 ? 54 : 74));
+                toolbar.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute));
                 filters[i].Dock = DockStyle.Fill;
                 filters[i].Margin = new Padding(2, 3, 2, 3);
                 toolbar.Controls.Add(filters[i], i + 1, 0);
@@ -252,10 +252,19 @@ namespace FeiqLight
         }
         private void UpdateTabs()
         {
+            var toolbar = (TableLayoutPanel)search.Parent;
+            float scale = toolbar.DeviceDpi / 96F;
             for (int i = 0; i < filters.Length; i++)
             {
                 bool selected = filter == i;
                 RoundedButton tab = filters[i];
+                // 按选中时的粗体预留宽度，切换页签时搜索框和相邻按钮保持原位。
+                int label = TextRenderer.MeasureText(tab.Text, Theme.Section, Size.Empty,
+                    TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width;
+                int width = Math.Max((int)Math.Round((i == 0 ? 54 : 74) * scale),
+                    label + tab.Margin.Horizontal + (int)Math.Round(10 * scale));
+                ColumnStyle column = toolbar.ColumnStyles[i + 1];
+                if (column.Width != width) column.Width = width;
                 tab.Active = selected;
                 tab.Font = selected ? Theme.Section : Theme.Body;
                 tab.BackColor = selected ? Theme.Sky : Theme.Surface;

@@ -21,6 +21,7 @@ import android.text.Layout;
 import android.text.SpannableStringBuilder;
 import android.text.TextUtils;
 import android.text.TextWatcher;
+import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
@@ -238,8 +239,8 @@ final class MainPagesUi {
         a.title = a.text(I18n.t("飞Q"), 20, a.INK);
         a.title.setTypeface(null, Typeface.BOLD);
         a.subtitle = a.text("", 12, a.MUTED);
-        a.title.setSingleLine();
-        a.title.setEllipsize(TextUtils.TruncateAt.END);
+        a.title.setMaxLines(1);
+        a.title.setAutoSizeTextTypeUniformWithConfiguration(15, 20, 1, TypedValue.COMPLEX_UNIT_SP);
         a.subtitle.setSingleLine();
         a.subtitle.setEllipsize(TextUtils.TruncateAt.END);
         if (a.selected.isEmpty()) {

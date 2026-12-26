@@ -298,14 +298,15 @@ namespace FeiqLight
             if (record.Transfers != null && record.Transfers.Length > 1)
             {
                 string summaryText = I18n.Dynamic(BatchSummary(record));
+                int summaryHeight = BatchLabelHeight(summaryText, m.ContentWidth);
                 TextRenderer.DrawText(
                     g,
                     summaryText,
                     Theme.Small,
-                    new Rectangle(origin.X, y, m.ContentWidth, Dp(20)),
+                    new Rectangle(origin.X, y, m.ContentWidth, summaryHeight),
                     meta,
-                    Tight | TextFormatFlags.EndEllipsis);
-                y += Dp(20);
+                    FileLabelFlags);
+                y += summaryHeight;
             }
             if (record.Transfers != null && record.Transfers.Length > 0)
             {
@@ -313,12 +314,10 @@ namespace FeiqLight
                 {
                     FileTransferState file = record.Transfers[fileIndex];
                     Size size = m.Media[fileIndex];
-                    var area = new Rectangle(
-                        origin.X,
-                        y,
-                        size.IsEmpty ? m.ContentWidth : size.Width,
-                        size.IsEmpty ? FileRow : size.Height + (m.Solo ? 0 : Caption + Dp(4)));
-                    if (CardMedia(record, file)) DrawMediaCard(g, area, record, file, meta, m.Solo, item);
+                    bool media = CardMedia(record, file);
+                    int height = size.Height + (media && !m.Solo ? Caption + Dp(4) : 0);
+                    var area = new Rectangle(origin.X, y, size.Width, height);
+                    if (media) DrawMediaCard(g, area, record, file, meta, m.Solo, item);
                     else DrawFileCard(g, area, record, file, meta, back);
                     fileHits.Add(Tuple.Create(area, record, file.Id));
                     y = area.Bottom + Dp(4);
@@ -489,7 +488,7 @@ namespace FeiqLight
                 ? (record.Outgoing ? "arrow-up" : "close")
                 : Receivable(record, file) ? "download" : null;
             Theme.DrawFilePage(g, icon, file.Name, ended, active ? file.DisplayPercent : -1, glyph);
-            int left = icon.Right + Dp(10);
+            int left = area.Left + FileLabelOffset;
             int width = Math.Max(Dp(20), area.Right - left);
             var name = new Rectangle(left, area.Y + Dp(7), width, Dp(20));
             if (highlightText.Length > 0)
@@ -524,13 +523,8 @@ namespace FeiqLight
                     TextFormatFlags.EndEllipsis | Tight | TextFormatFlags.VerticalCenter);
             }
             string label = FileProgressLabel(record, file);
-            TextRenderer.DrawText(
-                g,
-                label,
-                Theme.Small,
-                new Rectangle(left, area.Y + Dp(28), width, Dp(18)),
-                meta,
-                TextFormatFlags.EndEllipsis | Tight | TextFormatFlags.VerticalCenter);
+            var labelArea = new Rectangle(left, area.Y + Dp(28), width, area.Height - Dp(28));
+            TextRenderer.DrawText(g, label, Theme.Small, labelArea, meta, FileLabelFlags);
         }
 
         private void DrawMediaCard(

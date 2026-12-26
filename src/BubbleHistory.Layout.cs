@@ -17,7 +17,14 @@ namespace FeiqLight
         private int PadTop { get { return Dp(7); } }
         private int PadBottom { get { return Dp(7); } }
         private int AvatarSize { get { return Dp(54); } }
-        private int FileRow { get { return Dp(52); } }
+        private const TextFormatFlags FileLabelFlags = TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix
+            | TextFormatFlags.WordBreak | TextFormatFlags.TextBoxControl;
+        private int FileLabelOffset { get { return Dp(44) + Dp(10); } }
+        private int BatchLabelHeight(string label, int width)
+        {
+            int height = TextRenderer.MeasureText(label, Theme.Small, new Size(width, Int32.MaxValue), FileLabelFlags).Height;
+            return Math.Max(Dp(20), height + Dp(2));
+        }
         private int Caption { get { return Dp(20); } }
         private int stampHeight;
         private int stampDpi;
@@ -193,6 +200,11 @@ namespace FeiqLight
             }
             contentKey += "\u0001" + r.ReplyPacket + "/" + r.ReplyOutgoing + "/" + r.ReplySender + "/" + r.ReplyPreview;
             string key = contentKey + "\u0001" + maxBubble;
+            // 停流、速率和百分比都可能改变换行，只让文件卡片的尺寸缓存失效。
+            string[] labels = cards ? r.Transfers.Select((file, i) =>
+                paths[i] == null ? FileProgressLabel(r, file) : null).ToArray() : null;
+            string summary = cards && r.Transfers.Length > 1 ? I18n.Dynamic(BatchSummary(r)) : null;
+            if (cards) key += "\u0001" + String.Join("|", labels) + "\u0001" + summary;
             Measure m;
             if (measures.TryGetValue(r, out m) && m.Key == key) return m;
             MessageLayout previous = m != null && m.ContentKey == contentKey ? m.Layout : null;
@@ -224,11 +236,23 @@ namespace FeiqLight
             int height = PadTop + m.TextSize.Height + m.ReplyHeight;
             if (cards)
             {
-                height += (display.Length > 0 ? Dp(6) : Dp(1)) +
-                    m.Media.Sum(size => size.IsEmpty ? FileRow : size.Height + Caption + Dp(4)) +
-                    Dp(4) * (r.Transfers.Length - 1);
+                height += (display.Length > 0 ? Dp(6) : Dp(1)) + Dp(4) * (r.Transfers.Length - 1);
+                int labelWidth = Math.Max(Dp(20), m.ContentWidth - FileLabelOffset);
+                for (int i = 0; i < m.Media.Length; i++)
+                {
+                    if (labels[i] == null)
+                    {
+                        height += m.Media[i].Height + Caption + Dp(4);
+                        continue;
+                    }
+                    int labelHeight = TextRenderer.MeasureText(labels[i], Theme.Small,
+                        new Size(labelWidth, Int32.MaxValue), FileLabelFlags).Height;
+                    int rowHeight = Math.Max(Dp(52), Dp(28) + labelHeight + Dp(6));
+                    m.Media[i] = new Size(m.ContentWidth, rowHeight);
+                    height += rowHeight;
+                }
             }
-            if (cards && r.Transfers.Length > 1) height += Dp(20);
+            if (summary != null) height += BatchLabelHeight(summary, m.ContentWidth);
             if (media.Length > 0)
             {
                 height += (display.Length > 0 ? Dp(6) : Dp(1)) +

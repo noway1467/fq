@@ -386,10 +386,9 @@ namespace FeiqLight
             if (total == 0) return 0;
             if (requireConfirm)
             {
-                string detail = "将取消当前筛选范围内 " + total + " 项未完成任务"
-                    + "（接收 " + incomingTargets.Length + " 项、已发邀请 " + outgoingTargets.Length
-                    + " 项）。\n"
-                    + "已保存、已拒绝及其他会话的任务不受影响，本机原文件保留。";
+                string detail = I18n.Tf("将取消当前筛选范围内 {0} 项未完成任务（接收 {1} 项、已发邀请 {2} 项）。\n"
+                    + "已保存、已拒绝及其他会话的任务不受影响，本机原文件保留。",
+                    total, incomingTargets.Length, outgoingTargets.Length);
                 using (var confirm = new ConfirmDialog("取消当前范围未完成任务？", detail, "取消任务", true))
                 {
                     if (confirm.ShowDialog(this) != DialogResult.OK) return 0;
