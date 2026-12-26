@@ -76,7 +76,11 @@ final class ReceiveScheduler {
             p.task.close();
             return;
         }
-        service.queue(() -> {
+        cancelInactive(peer, packet, file, queued, null);
+    }
+
+    void cancelInactive(String peer, long packet, long file, boolean queued, Runnable done) {
+        boolean accepted = service.queue(() -> {
             try {
                 LanNode.Message message = service.store.findMessage(peer, packet, false);
                 if (message == null) return;
@@ -94,11 +98,14 @@ final class ReceiveScheduler {
                 if (!queued && stored) return;
                 boolean hadFile = stored || service.receivedBefore.contains(key);
                 LanNode.Peer source = service.store.findPeer(peer);
-                if (source == null || !service.receivedFileOperations.add(target)) return;
+                if (source == null) {
+                    service.showError("联系人已移除，请重新添加后操作");
+                    return;
+                }
+                if (!service.receivedFileOperations.add(target)) return;
                 try {
                     String status = hadFile ? "本机文件已删除" : "已取消 · 点击重试";
                     if (!service.store.transfer(key, peer, packet, 0, status, false, ReceiveRetry.STOPPED)) return;
-                    LanNode.discardPartial(source, packet, attachment, target);
                     if (hadFile) service.rememberReceivedBefore(key, false);
                     service.main.post(() -> {
                         if (!service.stopped) {
@@ -106,11 +113,15 @@ final class ReceiveScheduler {
                             service.changed();
                         }
                     });
+                    LanNode.discardPartial(source, packet, attachment, target);
                 } finally { service.receivedFileOperations.remove(target); }
             } catch (IOException error) {
                 service.fail(error);
+            } finally {
+                if (done != null) service.main.post(done);
             }
         });
+        if (!accepted && done != null) done.run();
     }
     void pauseFile(String peer, long packet, long file) {
         FileProgress p = service.progress(peer, packet, file, false);

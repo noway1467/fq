@@ -137,6 +137,87 @@ public final class TaskSourceTest {
         }
     }
 
+    @Test public void failedRetriesSpanPagesAndDismissOnlyTheChosenBatch() throws Exception {
+        for (boolean dark : new boolean[]{false, true}) {
+            RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit()
+                    .putBoolean("dark_mode", dark).putString(I18n.KEY, dark ? I18n.EN : I18n.ZH).commit();
+            try (Fixture f = new Fixture()) {
+                LanNode.Peer peer = peer("retry-pages-" + dark, "跨页 English 设备");
+                f.contacts(peer);
+                f.io.submit(() -> {
+                    for (int packet = 1; packet <= 6; packet++) {
+                        LanNode.Message batch = file(peer.id(), packet, packet + "-0.txt", packet).message;
+                        for (int i = 1; i < 20; i++) {
+                            batch.files.add(new Protocol.Attachment(i, packet + "-" + i + "-混合列表测试文件.pdf", 1, 1));
+                        }
+                        if (packet == 1) {
+                            batch.outgoing = true;
+                            SendRetry.MANUAL.set(batch, "设备信任已撤销，未确认送达");
+                        }
+                        f.store.message(peer, batch, false, false);
+                        if (packet == 1) {
+                            f.store.transfer(ChatService.fileKey(peer.id(), 1, 0, true), peer.id(), 1, 100, "对方已校验保存");
+                        } else if (packet <= 4) {
+                            for (int i = packet == 4 ? 10 : 0; i < 20; i++) {
+                                String key = ChatService.fileKey(peer.id(), packet, i, false);
+                                f.store.transfer(key, peer.id(), packet, 20, "连接已断开", false, ReceiveRetry.INTERRUPTED);
+                            }
+                        }
+                    }
+                }).get(5, TimeUnit.SECONDS);
+                f.show("peer:" + peer.id());
+                TaskAdapter tasks = f.activity.taskAdapter;
+                assertEquals(50, tasks.items.size());
+                assertEquals(View.VISIBLE, tasks.quickRetryFailed.getVisibility());
+                assertEquals(I18n.tf("重试失败 ({0})", 51), tasks.quickRetryFailed.getText().toString());
+                tasks.turnPage(1);
+                f.awaitPages();
+                assertEquals(I18n.tf("重试失败 ({0})", 51), tasks.quickRetryFailed.getText().toString());
+                int observers = f.service.observers.size();
+                tasks.quickRetryFailed.performClick();
+                settle(f.service);
+                Dialog sheet = ShadowDialog.getLatestDialog();
+                View decor = sheet.getWindow().getDecorView();
+                assertTrue(findDescription(decor, I18n.t("下一页")).performClick());
+                measure(decor, 786, 1500);
+                preview(decor, "failed-retries-" + (dark ? "dark" : "light") + ".png");
+                View dismiss = decor.findViewWithTag("dismiss:out:" + peer.id() + "/1");
+                assertNotNull(dismiss);
+                assertTrue(dismiss.performClick());
+                settle(f.service);
+                assertEquals("已取消发送", f.store.findMessage(peer.id(), 1, true).state);
+                assertEquals("对方已校验保存", f.store.transfer(ChatService.fileKey(peer.id(), 1, 0, true)).state);
+                assertEquals(I18n.tf("重试失败 ({0})", 50), tasks.quickRetryFailed.getText().toString());
+                String incoming = ChatService.fileKey(peer.id(), 4, 10, false);
+                Protocol.Attachment attachment = f.store.findMessage(peer.id(), 4, false).files.get(10);
+                File target = f.service.receivedFile(peer.id(), 4, attachment);
+                File partial = LanNode.partialFile(f.store.findPeer(peer.id()), 4, attachment, target);
+                Files.createDirectories(partial.toPath().getParent());
+                Files.write(partial.toPath(), new byte[]{42});
+                f.io.submit(() -> f.store.getWritableDatabase().execSQL(
+                        "CREATE TEMP TRIGGER fail_cancel BEFORE INSERT ON transfer_states "
+                        + "BEGIN SELECT RAISE(ABORT,'cancel failed'); END")).get();
+                assertTrue(decor.findViewWithTag("dismiss:in:" + incoming).performClick());
+                settle(f.service);
+                assertEquals(ReceiveRetry.INTERRUPTED, f.store.transfer(incoming).retryPolicy);
+                assertTrue(partial.isFile());
+                f.io.submit(() -> f.store.getWritableDatabase().execSQL("DROP TRIGGER fail_cancel")).get();
+                assertTrue(decor.findViewWithTag("dismiss:in:" + incoming).performClick());
+                settle(f.service);
+                assertEquals(ReceiveRetry.STOPPED, f.store.transfer(incoming).retryPolicy);
+                assertFalse(partial.exists());
+                sheet.dismiss();
+                Shadows.shadowOf(Looper.getMainLooper()).idle();
+                assertEquals(observers, f.service.observers.size());
+                f.search("6-0.txt");
+                f.awaitPages();
+                assertEquals(View.GONE, tasks.quickRetryFailed.getVisibility());
+            } finally {
+                I18n.setLanguage(I18n.ZH);
+            }
+        }
+    }
+
     @Test public void rapidPageClicksDuringReloadUseEachPageBoundary() throws Exception {
         try (Fixture fixture = new Fixture()) {
             LanNode.Peer sender = peer("rapid", "连续翻页");
@@ -708,7 +789,7 @@ public final class TaskSourceTest {
                 LanNode.Peer[] contacts=new LanNode.Peer[10];List<ChatStore.FileTask> rows=new ArrayList<>();
                 for(int i=0;i<contacts.length;i++){contacts[i]=peer("preview-"+i,i==1?"中文 English 很长联系人名称":"联系人 "+i);contacts[i].avatar="builtin:"+i;for(int j=0;j<(i==1?8:1);j++)rows.add(file(contacts[i].id(),i*10+j+1,j==0?"中文与 English 很长文件名-Project-delivery-2026.zip":"项目资料 "+j+".pdf",now-i*60000));}
                 contacts[0].avatar=customAvatar();f.contacts(contacts);f.show("peer:"+contacts[1].id());setField(f.adapter(),"clock",(java.util.function.LongSupplier)()->now);f.rows(rows.toArray(new ChatStore.FileTask[0]));View decor=f.dialog().getWindow().getDecorView();measure(decor,786,1500);Shadows.shadowOf(Looper.getMainLooper()).idle();measure(decor,786,1500);
-                int accent=(Integer)field(f.activity,"BLUE");View selected=f.sources().findViewWithTag("task-source:peer:"+contacts[1].id());assertTrue(selected.isSelected());assertEquals(accent,((TextView)((ViewGroup)selected).getChildAt(1)).getCurrentTextColor());assertEquals(dp(f.activity,68),selected.getWidth());View circle=((ViewGroup)selected).getChildAt(0);assertEquals(dp(f.activity,44),circle.getWidth());assertEquals(dp(f.activity,40),((ViewGroup)circle).getChildAt(0).getWidth());
+                int accent=(Integer)field(f.activity,"BLUE");View selected=f.sources().findViewWithTag("task-source:peer:"+contacts[1].id());assertTrue(selected.isSelected());assertEquals(accent,((TextView)((ViewGroup)selected).getChildAt(1)).getCurrentTextColor());assertEquals(dp(f.activity,120),selected.getWidth());assertEquals(dp(f.activity,68),f.sources().findViewWithTag("task-source:").getWidth());View circle=((ViewGroup)selected).getChildAt(0);assertEquals(dp(f.activity,44),circle.getWidth());assertEquals(dp(f.activity,40),((ViewGroup)circle).getChildAt(0).getWidth());
                 assertNull(findDescription(decor,"向右滚动来源"));assertNull(findDescription(decor,"向左滚动来源"));HorizontalScrollView scroller=(HorizontalScrollView)field(f.adapter(),"sourceScroll");View sourceBar=(View)field(f.adapter(),"sourceBar");assertEquals(sourceBar.getWidth()-sourceBar.getPaddingLeft()-sourceBar.getPaddingRight(),scroller.getWidth());assertTrue(f.sources().getWidth()>scroller.getWidth());preview(decor,"transfers-sources-"+(dark?"dark":"light")+".png");
                 f.search("项目");Shadows.shadowOf(Looper.getMainLooper()).idle();measure(decor,786,1500);assertTrue(f.input().hasFocus());assertEquals(View.VISIBLE,f.input().getVisibility());assertEquals(7,f.adapter().getCount());preview(decor,"transfers-sources-search-"+(dark?"dark":"light")+".png");
                 f.pick("peer:"+contacts[9].id());Shadows.shadowOf(Looper.getMainLooper()).idle();measure(decor,786,1500);selected=f.sources().findViewWithTag("task-source:peer:"+contacts[9].id());assertTrue(scroller.getScrollX()>0);assertTrue(selected.getLeft()>=scroller.getScrollX());assertTrue(selected.getRight()<=scroller.getScrollX()+scroller.getWidth());assertEquals(View.VISIBLE,f.input().getVisibility());assertEquals(0,f.adapter().getCount());preview(decor,"transfers-sources-scrolled-"+(dark?"dark":"light")+".png");

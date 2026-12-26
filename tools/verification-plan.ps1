@@ -72,13 +72,13 @@ function Get-VerificationPlan([string[]]$Files) {
         @{ Pattern = '^src/Theme[.]cs$'; WindowsTransfer = @('selection', 'source-layout') },
         @{ Pattern = '^(tests/ScrollbarTests|src/(MouseWheelHoverRouter|SmoothScrollView))[.]cs$'
             WindowsTransfer = @('scrollbar') },
-        @{ Pattern = '^src/TransferWindow([.](Selection|Thumbnails|Batch))?[.]cs$'
+        @{ Pattern = '^src/TransferWindow([.](Selection|Thumbnails|Batch|FailedRetry))?[.]cs$'
             WindowsTransfer = @('selection', 'scrollbar') },
         @{ Pattern = '^(src/MainForm[.]TransferActions|src/LocalStore[.]ReceivedRecovery|tests/TransferFeatureTests[.]Selection)[.]cs$'
             WindowsTransfer = @('selection', 'local-files') },
         @{ Pattern = ('^android/app/src/main/java/org/feiqlight/android/' +
                 '(TaskSelection|TaskThumbnails|TaskFileDeletion|TaskRecordDeletion|' +
-                'TaskAdapter|TransferTasksUi|TransferBatchActions|ReceivedFilesManager|TaskPageQuery|FileTaskIndex)[.]java$')
+                'TaskAdapter|TransferTasksUi|TransferBatchActions|FailedRetrySheetUi|ReceivedFilesManager|TaskPageQuery|FileTaskIndex)[.]java$')
             AndroidTests = @("${android}TaskSelectionTest", "${android}TaskSourceTest") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/core/TransferStage[.]java$'
             AndroidTests = @("${android}TaskI18nTest.resumedVerificationStaysActiveUntilSave",
@@ -266,7 +266,7 @@ function Get-VerificationPlan([string[]]$Files) {
         @{ Pattern = '^src/ReceiveCoordinator\.cs$'
             WindowsPerformance = @('P2'); WindowsTransfer = @('active-actions') },
         @{ Pattern = '^src/TransferFailureFeedback\.cs$'; WindowsPerformance = @('U1', 'UI') },
-        @{ Pattern = '^src/TransferWindow\.Batch\.cs$'
+        @{ Pattern = '^src/TransferWindow\.(Batch|FailedRetry)\.cs$'
             WindowsPerformance = @('U2'); WindowsTransfer = @('sources', 'active-actions') },
         @{ Pattern = '^src/HistoryCleanup\.cs$'
             WindowsPerformance = @('U3'); WindowsTransfer = @('local-files') },
@@ -290,7 +290,7 @@ function Get-VerificationPlan([string[]]$Files) {
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/TransferFailureFeedback\.java$'
             AndroidTests = @("${android}PerformanceExperienceTest.u1ClassifiesAllFiveFailuresRedactsSecretsAndClearsOnNetworkReset",
                 "${android}PerformanceExperienceTest.p3CoalescesDuplicateProgressAndRefreshesOnlyVisibleCardsAndTerminal") },
-        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/TransferBatchActions\.java$'
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(TransferBatchActions|FailedRetrySheetUi)\.java$'
             AndroidTests = @("${android}PerformanceExperienceTest.u2BatchFilterProtectsSavedRefusedWaitingAndOtherPeers",
                 "${android}TaskSourceTest") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/HistoryCleanup\.java$'

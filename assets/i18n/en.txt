@@ -710,6 +710,16 @@ Enter 发送，Shift+Enter 换行	Enter to send, Shift+Enter newline
 等待对方确认	Awaiting ack
 未确认	Unconfirmed
 未确认送达	Unconfirmed
+未确认送达，请检查网络后重发	Unconfirmed · Check network and retry
+设备信任已撤销，未确认送达	Trust revoked · Unconfirmed
+设备身份核对未通过，未确认送达	Device verification failed · Unconfirmed
+身份核对未通过，未确认送达	Verification failed · Unconfirmed
+网络已切换，未确认送达	Network changed · Unconfirmed
+上次退出，未确认送达	Interrupted on exit · Unconfirmed
+已退出，未确认送达	Exited · Unconfirmed
+已断开，未确认送达	Disconnected · Unconfirmed
+已停止自动发送，未确认送达	Auto-send stopped · Unconfirmed
+设备信任已撤销，已停止发送	Trust revoked · Send stopped
 发送未确认	Unconfirmed
 （对方程序已收到，不代表已读）	(Delivered to app, not read receipt)
 等待再次上线重试	Waiting for peer to reconnect
@@ -750,6 +760,20 @@ Enter 发送，Shift+Enter 换行	Enter to send, Shift+Enter newline
 继续当前列表中的接收	Resume Listed Receives
 暂停当前列表中的接收	Pause Listed Receives
 只重试当前列表中的失败项	Retry Listed Failed
+查看待重试失败项	Manage Failed Retries
+待重试失败项	Failed Retries
+查看并管理待重试的失败项	View and manage failed retries
+当前筛选范围内共 {0} 项待重试	{0} failed items in current view
+当前没有待重试的失败项	No failed items to retry
+移出仅停止重试，保留原文件与记录	Stops retries only; files & history kept
+重试此项	Retry this item
+移出重试列表	Remove from retry list
+重试 {0}	Retry {0}
+移出 {0}	Remove {0}
+停止重试	Stop Retrying
+已移出重试列表，本机原文件保留。	Removed from retry list. Local file kept.
+已停止重试，本机原文件保留。	Stopped retrying. Local file kept.
+另有 {0} 个文件	{0} more files
 取消当前列表中的未完成任务	Cancel Listed Pending
 取消排队发送任务	Cancel Queued Sends
 取消排队发送任务？	Cancel queued sends?
@@ -1144,6 +1168,9 @@ Shizuku 剪贴板状态	Shizuku status
 请释放存储空间或更改接收目录后重试。	Free up storage or change download folder and retry.
 请释放磁盘空间或更改接收目录后重试。	Free up disk space or change download folder and retry.
 源文件已移动、删除或内容变化	Source file moved, deleted, or modified
+源文件已移动、删除或内容变化（原附件已改变，请作为新附件发送。）	Original attachment changed. Send it as a new file.
+源文件已移动、删除或内容变化（原文件不可访问或已改变，请重新选择原文件发送）	Original file unavailable or changed. Select and send it again.
+发送未完成	Send incomplete
 原附件已改变	Original file changed
 原附件已改变 {0}	Changed files {0}
 原附件已改变，请作为新附件发送	Original attachment changed; send it as a new file

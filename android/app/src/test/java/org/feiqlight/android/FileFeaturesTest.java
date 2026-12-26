@@ -119,10 +119,74 @@ public final class FileFeaturesTest {
             ChatStore.FileTask task = new ChatStore.FileTask(peer.id(), stopped, stopped.files.get(0));
             assertFalse(TransferBatchActions.isFailedRetryableOutgoing(task, changedState.state));
             assertEquals(errors.toString(), 1, errors.size());
+            assertTrue(errors.get(0).contains(original.getName()));
             assertTrue(errors.get(0).contains("源文件已移动、删除或内容变化"));
             assertFalse(errors.get(0).contains("请检查连接状态与目标文件后重试"));
             io.submit(() -> store.message(peer, outbound, true, false)).get();
             assertFalse(store.findMessage(peer.id(), outbound.number, true).canRetry());
+
+            // 附件行已是终态（例如原附件已改变或信任撤销停止发送）时，仍须提交消息级 STOPPED 终态
+            LanNode.Message revokedOut = outbound.copy();
+            revokedOut.number = outbound.number + 10;
+            SendRetry.MANUAL.set(revokedOut, "设备信任已撤销，未确认送达");
+            String revokedKey = ChatService.fileKey(peer.id(), revokedOut.number, 0, true);
+            io.submit(() -> {
+                store.message(peer, revokedOut, false, false);
+                store.transfer(revokedKey, peer.id(), revokedOut.number, 0, "设备信任已撤销，已停止发送");
+            }).get();
+            ChatStore.OutgoingStopCommit revokedCommit = io.submit(
+                    () -> store.markRetrySourceChanged(peer.id(), revokedOut, new int[]{0})).get();
+            assertTrue(revokedCommit.committed);
+            assertFalse(store.findMessage(peer.id(), revokedOut.number, true).canRetry());
+            assertEquals("原附件已改变", store.transfer(revokedKey).state);
+
+            // 单项移出重试列表：提交已取消发送与 STOPPED，同时保留同批已保存项
+            LanNode.Message stopOut = outbound.copy();
+            stopOut.number = outbound.number + 11;
+            Protocol.Attachment keptAtt = new Protocol.Attachment(1, "kept.txt", 4, 1);
+            keptAtt.sha256 = outbound.files.get(0).sha256;
+            stopOut.files.add(keptAtt);
+            SendRetry.RETRYABLE.set(stopOut, "未确认送达，请检查网络后重发");
+            String stopKey0 = ChatService.fileKey(peer.id(), stopOut.number, 0, true);
+            String stopKey1 = ChatService.fileKey(peer.id(), stopOut.number, 1, true);
+            io.submit(() -> {
+                store.message(peer, stopOut, false, false);
+                store.transfer(stopKey1, peer.id(), stopOut.number, 100, "对方已校验保存");
+            }).get();
+            String retryKey = peer.id() + "/" + stopOut.number;
+            Object preparing = new Object();
+            service.retrying.put(retryKey, preparing);
+            io.submit(() -> store.getWritableDatabase().execSQL(
+                    "CREATE TEMP TRIGGER fail_dismiss BEFORE UPDATE OF send_retry ON messages "
+                    + "BEGIN SELECT RAISE(ABORT,'dismiss failed'); END")).get();
+            java.util.concurrent.atomic.AtomicBoolean failed = new java.util.concurrent.atomic.AtomicBoolean();
+            service.transfers.stopOutgoingRetry(peer.id(), stopOut, ok -> failed.set(!ok));
+            waitFor(service, failed::get);
+            assertSame(preparing, service.retrying.get(retryKey));
+            assertTrue(store.findMessage(peer.id(), stopOut.number, true).canRetry());
+            assertNull(store.transfer(stopKey0));
+            assertNull(service.fileProgress.get(stopKey0));
+            io.submit(() -> store.getWritableDatabase().execSQL("DROP TRIGGER fail_dismiss")).get();
+            java.util.concurrent.atomic.AtomicBoolean stoppedDone = new java.util.concurrent.atomic.AtomicBoolean();
+            service.transfers.stopOutgoingRetry(peer.id(), stopOut, ok -> stoppedDone.set(ok));
+            waitFor(service, stoppedDone::get);
+            assertFalse(service.retrying.containsKey(retryKey));
+            LanNode.Message stopReloaded = store.findMessage(peer.id(), stopOut.number, true);
+            assertFalse(stopReloaded.canRetry());
+            assertEquals("已取消发送", stopReloaded.state);
+            assertEquals("已取消发送", store.transfer(stopKey0).state);
+            assertEquals("对方已校验保存", store.transfer(stopKey1).state);
+            LanNode.Message removed = outbound.copy();
+            removed.number = outbound.number + 12;
+            removed.text = "保留配文";
+            SendRetry.MANUAL.set(removed, "未确认送达");
+            io.submit(() -> {
+                store.message(peer, removed, false, false);
+                store.deleteAttachmentRecord(peer.id(), removed.number, true, 0);
+                assertFalse(store.markRetrySourceChanged(peer.id(), removed, new int[]{0}).committed);
+                assertFalse(store.stopOutgoingRetry(peer.id(), removed.number).committed);
+                assertTrue(store.findMessage(peer.id(), removed.number, true).canRetry());
+            }).get();
         } finally {controller.destroy();}
     }
     @Test public void offlineFolderVerificationCanBeCanceledBeforeConnectTimeout()throws Exception {

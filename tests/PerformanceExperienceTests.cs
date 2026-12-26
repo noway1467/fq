@@ -785,7 +785,9 @@ namespace FeiqLight
                         var notice = Application.OpenForms.OfType<NoticeDialog>().FirstOrDefault();
                         if (notice == null) return;
                         noticeTimer.Stop();
-                        noticeText = string.Join("\n", walk(notice).OfType<Label>().Select(l => l.Text));
+                        noticeText = string.Join("\n", walk(notice)
+                            .Where(c => c is Label || c is TextBoxBase)
+                            .Select(c => c.Text));
                         notice.Close();
                     };
                     noticeTimer.Start();
@@ -801,21 +803,174 @@ namespace FeiqLight
                     "U2: 逐项状态异常: " + outRecord.Transfers[0].Status + " / " + outRecord.Transfers[1].Status);
                 BubbleHistory scHistory = GetField<BubbleHistory>(scMain.ActiveChat, "history");
                 Check(scHistory.BatchSummary(outRecord) == "对方已保存 1 / 2 · 原附件已改变 1", "U2: 终态批次仍显示传输中进度");
-                if (noticeText != null)
+                Check(noticeText != null && noticeText.Contains("changed-out.txt") && !noticeText.Contains("消息："),
+                    "U2: 原附件变化弹窗未显示具体文件名: " + (noticeText ?? ""));
+                Check(!noticeText.Contains("请检查连接状态与目标文件后重试"),
+                    "U2: 原附件变化弹窗仍提示检查连接后重试: " + noticeText);
+
+                // 信任撤销态附件原文件已改变 + 失败重试列表单项重试/单项移出
+                string revokedSrc = Path.Combine(scDir, "revoked-changed.apk");
+                string dismissSrc = Path.Combine(scDir, "dismiss-out.bin");
+                File.WriteAllText(revokedSrc, "revoked-original");
+                File.WriteAllText(dismissSrc, "dismiss-original");
+                var revokedRec = new ChatRecord
                 {
-                    Check(!noticeText.Contains("请检查连接状态与目标文件后重试"),
-                        "U2: 原附件变化弹窗仍提示检查连接后重试: " + noticeText);
+                    Packet = 506, PeerId = scPeer.Id, Sender = "我", Text = "[文件] revoked-changed.apk",
+                    Time = DateTime.Now, Outgoing = true, HasAttachments = true,
+                    AttachmentNames = new[] { "revoked-changed.apk" }, LocalFiles = new[] { revokedSrc },
+                    Transfers = new[]
+                    {
+                        new FileTransferState
+                        {
+                            Id = 0, Name = "revoked-changed.apk", Size = new FileInfo(revokedSrc).Length,
+                            Sha256 = SecureIdentity.HashFile(revokedSrc),
+                            Status = "设备信任已撤销，已停止发送", Percent = 0, LocalPath = revokedSrc
+                        }
+                    }
+                };
+                revokedRec.SetDelivery("设备信任已撤销，未确认送达", SendRetry.Manual);
+                var dismissRec = new ChatRecord
+                {
+                    Packet = 507, PeerId = scPeer.Id, Sender = "我", Text = "[文件] dismiss-out.bin",
+                    Time = DateTime.Now.AddSeconds(1), Outgoing = true, HasAttachments = true,
+                    AttachmentNames = new[] { "dismiss-out.bin" }, LocalFiles = new[] { dismissSrc },
+                    Transfers = new[]
+                    {
+                        new FileTransferState
+                        {
+                            Id = 0, Name = "dismiss-out.bin", Size = new FileInfo(dismissSrc).Length,
+                            Sha256 = SecureIdentity.HashFile(dismissSrc),
+                            Status = "等待对方接收", Percent = 0, LocalPath = dismissSrc
+                        }
+                    }
+                };
+                dismissRec.SetDelivery("未确认送达，请检查网络后重发", SendRetry.Retryable);
+                scStore.Append(revokedRec);
+                scStore.Append(dismissRec);
+                File.WriteAllText(revokedSrc, "revoked-modified-bytes");
+                scMain.TrackTransfer(revokedRec);
+                scMain.TrackTransfer(dismissRec);
+                scWin.RefreshLocalFiles();
+                Pump(80);
+                Check(quickRetry.Visible && quickRetry.Text == "重试失败 (2)",
+                    "U2: 信任撤销+待重试出站项计数异常: " + quickRetry.Text);
+                quickRetry.PerformClick();
+                Pump(80);
+                TransferWindow.FailedRetryDialog failDlg =
+                    Application.OpenForms.OfType<TransferWindow.FailedRetryDialog>().FirstOrDefault();
+                Check(failDlg != null && failDlg.Visible, "U2: 未打开待重试失败项面板");
+                Check(failDlg.Owner == scWin && !failDlg.Modal, "U2: 失败列表需要随传输窗口关闭且允许切换筛选");
+                foreach (bool dark in new[] { false, true })
+                {
+                    Theme.Change(dark, "blue");
+                    I18n.Configure(dark ? I18n.En : I18n.Zh);
+                    scWin.ApplyLanguage();
+                    Pump(40);
+                    using (var bitmap = new Bitmap(failDlg.Width, failDlg.Height))
+                    {
+                        failDlg.DrawToBitmap(bitmap, new Rectangle(Point.Empty, bitmap.Size));
+                        bitmap.Save(Path.Combine(scDir, dark ? "retry-dark.png" : "retry-light.png"));
+                    }
                 }
+                I18n.Configure(I18n.Zh);
+                Theme.Change(false, "blue");
+                scWin.ApplyLanguage();
+                ChatRecord preparing = scMain.BeginRetry(dismissRec);
+                using (File.Open(historyPath, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    Check(!scMain.StopOutgoingRetryAsync(dismissRec).Result && !preparing.RetryInvalidated &&
+                        dismissRec.CanRetryManually, "U2: 移出写盘失败后提前取消了准备或发布了终态");
+                }
+                var dismissBtn = walk(failDlg).OfType<RoundedButton>()
+                    .FirstOrDefault(b => (b.Tag as string) == "dismiss:" + scPeer.Id + "/507/out");
+                var retryRevokedBtn = walk(failDlg).OfType<RoundedButton>()
+                    .FirstOrDefault(b => (b.Tag as string) == "retry:" + scPeer.Id + "/506/out");
+                Check(dismissBtn != null && retryRevokedBtn != null, "U2: 失败项图标按钮缺失");
+                dismissBtn.PerformClick();
+                Check(WaitUntil(() => !dismissRec.CanRetryManually && quickRetry.Text == "重试失败 (1)", 3000),
+                    "U2: 单项移出未生效或影响了另一项: " + quickRetry.Text);
+                Check(File.Exists(dismissSrc) && dismissRec.State == "已取消发送", "U2: 移出误删了原文件或状态错误");
+                Check(preparing.RetryInvalidated && !scMain.MarkRetrySourceChanged(dismissRec, preparing, new[] { 0 }),
+                    "U2: 移出后旧准备回调仍能提交");
+                ChatRecord directCancel = revokedRec.Snapshot();
+                directCancel.Packet = 510;
+                scStore.Append(directCancel);
+                scMain.TrackTransfer(directCancel);
+                ChatRecord delayed = directCancel.Snapshot();
+                directCancel.Transfers[0].SetOutgoingProgress(0, "已取消发送", 0);
+                var onTransfer = typeof(MainForm).GetMethod("OnTransfer", BindingFlags.Instance | BindingFlags.NonPublic);
+                var onDelivery = typeof(MainForm).GetMethod("OnDelivery", BindingFlags.Instance | BindingFlags.NonPublic);
+                onTransfer.Invoke(scMain, new object[] { directCancel, 0, 0, "已取消发送", 0d });
+                Pump(40);
+                Check(new LocalStore(scDir).AttachmentHistory(scPeer.Id, 510).Single().Transfers[0].Status == "已取消发送",
+                    "U2: 网络层已先设置的单项取消未落盘");
+                directCancel.SetDelivery("已取消发送", SendRetry.Stopped);
+                onDelivery.Invoke(scMain, new object[] { directCancel });
+                onDelivery.Invoke(scMain, new object[] { delayed });
+                onTransfer.Invoke(scMain, new object[] { delayed, 0, 55, "发送中", 0d });
+                Pump(40);
+                ChatRecord persistedCancel = new LocalStore(scDir).AttachmentHistory(scPeer.Id, 510).Single();
+                Check(persistedCancel.State == "已取消发送" && persistedCancel.Transfers[0].Status == "已取消发送",
+                    "U2: 网络层取消未落盘或迟到消息复活了传输");
+                foreach (string status in new[] { "已发送（非保存确认）", "原附件已改变" })
+                {
+                    ChatRecord changed = revokedRec.Snapshot();
+                    changed.Packet = status == "原附件已改变" ? 509 : 508;
+                    changed.Transfers[0].Status = status;
+                    scStore.Append(changed);
+                    ChatRecord attempt = scMain.BeginRetry(changed);
+                    changed.SetDelivery("网络已切换，未确认送达", SendRetry.Retryable);
+                    scMain.TrySave(changed);
+                    Check(scMain.MarkRetrySourceChanged(changed, attempt, new[] { 0 }) &&
+                        changed.DeliveryPolicy == SendRetry.Stopped && changed.Transfers[0].Status == "原附件已改变",
+                        "U2: 切网后原件检查丢失 " + status);
+                }
+                string revokedNotice = null;
+                using (var noticeTimer2 = new System.Windows.Forms.Timer { Interval = 25 })
+                {
+                    noticeTimer2.Tick += delegate
+                    {
+                        var notice = Application.OpenForms.OfType<NoticeDialog>().FirstOrDefault();
+                        if (notice == null) return;
+                        noticeTimer2.Stop();
+                        revokedNotice = string.Join("\n", walk(notice)
+                            .Where(c => c is Label || c is TextBoxBase)
+                            .Select(c => c.Text));
+                        notice.Close();
+                    };
+                    noticeTimer2.Start();
+                    retryRevokedBtn = walk(failDlg).OfType<RoundedButton>()
+                        .FirstOrDefault(b => (b.Tag as string) == "retry:" + scPeer.Id + "/506/out");
+                    Check(retryRevokedBtn != null, "U2: 移出后另一项重试按钮消失");
+                    retryRevokedBtn.PerformClick();
+                    Check(WaitUntil(() => !revokedRec.CanRetryManually && !quickRetry.Visible, 5000),
+                        "U2: 信任撤销态附件改变后重试未清理按钮 (state=" + revokedRec.State + ", visible=" + quickRetry.Visible + ")");
+                    noticeTimer2.Stop();
+                }
+                Check(revokedNotice != null && revokedNotice.Contains("revoked-changed.apk"),
+                    "U2: 信任撤销态改变提示未包含文件名: " + (revokedNotice ?? ""));
+                failDlg.Close();
                 scMain.ExitApplication();
             }
-            ChatRecord reloaded = new LocalStore(scDir).AttachmentHistory(scPeer.Id)
+            var rereadStore = new LocalStore(scDir);
+            ChatRecord reloaded = rereadStore.AttachmentHistory(scPeer.Id)
                 .SingleOrDefault(r => r.Outgoing && r.Packet == 505);
+            ChatRecord reloadedRevoked = rereadStore.AttachmentHistory(scPeer.Id)
+                .SingleOrDefault(r => r.Outgoing && r.Packet == 506);
+            ChatRecord reloadedDismissed = rereadStore.AttachmentHistory(scPeer.Id)
+                .SingleOrDefault(r => r.Outgoing && r.Packet == 507);
             Check(reloaded != null && !reloaded.CanRetryManually &&
                 reloaded.DeliveryPolicy == SendRetry.Stopped &&
                 reloaded.Transfers != null && reloaded.Transfers.Length == 2 &&
                 reloaded.Transfers[0].Status == "对方已校验保存" &&
                 reloaded.Transfers[1].Status == "原附件已改变",
                 "U2: 重启读回后原附件变化终态未持久化");
+            Check(reloadedRevoked != null && !reloadedRevoked.CanRetryManually &&
+                reloadedRevoked.Transfers[0].Status == "原附件已改变",
+                "U2: 信任撤销态改变后重启未持久化终态");
+            Check(reloadedDismissed != null && !reloadedDismissed.CanRetryManually &&
+                reloadedDismissed.State == "已取消发送",
+                "U2: 移出重试列表后重启未持久化");
             Pass("U2 Windows 范围批量暂停、继续、只重试失败、取消未完成及切页防锁死");
         }
 

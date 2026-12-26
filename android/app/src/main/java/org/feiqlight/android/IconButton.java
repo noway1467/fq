@@ -98,6 +98,13 @@ final class IconButton extends View {
         else if(kind.equals("more")) { for(int y=5;y<=19;y+=7) canvas.drawCircle(12,y,1,p); }
         else if(kind.equals("search")) { canvas.drawCircle(10,10,6,p);canvas.drawLine(14.5f,14.5f,21,21,p); }
         else if(kind.equals("close")) { canvas.drawLine(5,5,19,19,p); canvas.drawLine(19,5,5,19,p); }
+        else if (kind.equals("refresh")) {
+            canvas.drawArc(4.5f, 4.5f, 19.5f, 19.5f, 35f, 285f, false, p);
+            path.moveTo(19.6f, 4.4f);
+            path.lineTo(19.4f, 8.9f);
+            path.lineTo(15.0f, 8.6f);
+            canvas.drawPath(path, p);
+        }
         else if (kind.equals("pause")) {
             p.setStyle(Paint.Style.FILL);
             canvas.drawRoundRect(5.5f, 4.5f, 10, 19.5f, 1.5f, 1.5f, p);

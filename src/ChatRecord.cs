@@ -473,7 +473,7 @@ namespace FeiqLight
 
         internal static bool OutgoingTerminal(string state)
         {
-            return state == "对方已校验保存" || state == "已取消发送" || state == "对方已拒绝";
+            return state == "对方已校验保存" || state == "已取消发送" || state == "对方已拒绝" || state == "原附件已改变";
         }
 
         internal static bool CanTransitionTransfer(bool outgoing, string prior, string next)

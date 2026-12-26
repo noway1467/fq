@@ -240,7 +240,11 @@ namespace FeiqLight
         {
             if (record == null || !record.Outgoing || !record.CanRetryManually) return false;
             Peer peer = TransferPeer(record.PeerId);
-            if (peer == null) return false;
+            if (peer == null)
+            {
+                FileReceiveStatus("联系人已移除，请重新添加后操作");
+                return false;
+            }
             GetOrCreateChat(peer).RetryRecord(CurrentTransferRecord(record));
             return true;
         }

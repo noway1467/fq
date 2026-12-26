@@ -88,6 +88,7 @@ final class TaskPageQuery {
     static final class Page {
         final List<ChatStore.FileTask> rows = new ArrayList<>();
         final List<ChatStore.FileTask> storageChanges = new ArrayList<>();
+        final Set<String> otherPageFailures = new HashSet<>();
         final Map<String, Long> sources;
         List<TaskSource> orderedSources;
         int number;
@@ -162,6 +163,19 @@ final class TaskPageQuery {
             result.rows.add(task);
         }
         if (result.rows.isEmpty()) result.number = Math.max(0, page - 1);
+        if (!all && (page > 0 || result.more) && !"guest".equals(source) && (filter == 0 || filter == 2)) {
+            Set<String> candidates = reader.taskIndex.retryCandidates(peer, progress);
+            for (ChatStore.FileTask visible : result.rows) candidates.remove(taskKey(visible));
+            if (!candidates.isEmpty()) {
+                TaskPageQuery remaining = new TaskPageQuery(source, search, filter, 0, null, candidates);
+                Page others = remaining.read(service, reader, new ArrayList<>(), names, progress, true);
+                for (ChatStore.FileTask item : others.rows) {
+                    ChatService.FileProgress sample = TransferTasksUi.taskProgress(item, progress.get(taskKey(item)));
+                    String key = TransferBatchActions.failedKey(item, sample);
+                    if (key != null) result.otherPageFailures.add(key);
+                }
+            }
+        }
         return result;
     }
 

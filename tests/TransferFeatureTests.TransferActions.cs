@@ -387,11 +387,19 @@ namespace FeiqLight.Tests
 
                     quickRetry.PerformClick();
                     PumpFor(60);
+                    TransferWindow.FailedRetryDialog retryDialog =
+                        Application.OpenForms.OfType<TransferWindow.FailedRetryDialog>().FirstOrDefault();
+                    Check(retryDialog != null && retryDialog.Visible, "点击重试失败未打开待重试失败项窗口");
+                    Button retryAll = Field<Button>(retryDialog, "retryAllButton");
+                    Check(retryAll != null && retryAll.Enabled, "待重试失败项窗口缺少全部重试按钮");
+                    retryAll.PerformClick();
+                    PumpFor(60);
                     Check(failed1.Status == "排队中" && failed2.Status == "排队中" && !quickRetry.Visible,
-                        "点击重试失败未发起失败项或未隐藏按钮");
+                        "点击全部重试未发起失败项或未隐藏按钮");
                     Check(quickPause.Visible, "重试进入排队后未重新显示全部暂停");
                     Check(canceled.Status == "已取消 · 点击重试" && !acknowledged.CanRetryManually,
                         "只重试失败项误处理了手动取消或已经送达的任务");
+                    retryDialog.Close();
 
                     window.Close();
                     main.ExitApplication();

@@ -383,7 +383,7 @@ final class AutoRetryCoordinator {
                 cursor = new ChatStore.OutgoingCursor(candidate.message.time, candidate.rowId);
                 LanNode.Message message = candidate.message;
                 String key = peer.id() + "/" + message.number;
-                if (service.retrying.contains(key) || !autoRetryReady(service.autoRetriedSends, key, token)) continue;
+                if (service.retrying.containsKey(key) || !autoRetryReady(service.autoRetriedSends, key, token)) continue;
                 if (message.files.isEmpty()) {
                     if (!needText) continue;
                     if (message.textRecipient != null
@@ -536,7 +536,7 @@ final class AutoRetryCoordinator {
                         () -> service.node == current && !service.stopped,
                         done);
             } catch (Exception error) {
-                service.fail(error);
+                service.failWithLabel(retryLabel(original, null), error);
                 service.main.post(() -> done.accept(false));
             }
         });
@@ -563,21 +563,23 @@ final class AutoRetryCoordinator {
             }
         }
         String key = peer.id() + "/" + record.number;
-        if (!service.retrying.add(key)) {
+        // 同号重试可以在旧线程返回前重新排队，只有本轮持有者能提交和释放标记。
+        Object attempt = new Object();
+        if (service.retrying.putIfAbsent(key, attempt) != null) {
             if (done != null) service.main.post(() -> done.accept(false));
             return;
         }
         boolean autoFile = done == null && !record.files.isEmpty();
         if (autoFile && !filePreparation.tryAcquire()) {
-            service.retrying.remove(key);
+            service.retrying.remove(key, attempt);
             return;
         }
         try {
             (record.files.isEmpty() ? service.textRetries : service.retries).execute(() -> {
                 boolean success = false;
-                LanNode.SourceChangedException sourceChanged = null;
+                Exception failure = null;
                 try {
-                    if (!valid.getAsBoolean() || !service.retrying.contains(key)) {
+                    if (!valid.getAsBoolean() || service.retrying.get(key) != attempt) {
                         throw new IOException("消息或网络已变化，未重发");
                     }
                     current.retryMessage(
@@ -585,52 +587,68 @@ final class AutoRetryCoordinator {
                             record,
                             transport,
                             trusted,
-                            () -> valid.getAsBoolean() && service.retrying.contains(key));
+                            () -> valid.getAsBoolean() && service.retrying.get(key) == attempt);
                     success = true;
-                } catch (LanNode.SourceChangedException changed) {
-                    sourceChanged = changed;
                 } catch (Exception error) {
-                    if (done != null) service.fail(error);
-                    else service.diagnostics.record(Diagnostics.Event.TaskFailed);
+                    failure = error;
                 }
                 boolean result = success;
-                LanNode.SourceChangedException changedError = sourceChanged;
+                Exception error = failure;
                 if (autoFile) filePreparation.release();
                 service.queue(() -> {
-                    boolean owned = service.retrying.remove(key);
-                    if (changedError != null && owned && valid.getAsBoolean() && current.transportEpoch() == transport) {
-                        markRetrySourceChanged(peer.id(), record, changedError, done != null);
+                    boolean owned = service.retrying.remove(key, attempt);
+                    if (owned && error instanceof LanNode.SourceChangedException) {
+                        markRetrySourceChanged(peer.id(), record, (LanNode.SourceChangedException) error, done != null);
+                    } else if (owned && error != null) {
+                        if (done != null) service.failWithLabel(retryLabel(record, null), error);
+                        else service.diagnostics.record(Diagnostics.Event.TaskFailed);
                     }
                     retryAfterTask();
-                    if (done != null) service.main.post(() -> done.accept(result));
+                    if (done != null) service.main.post(() -> done.accept(owned && result));
                 });
             });
         } catch (RejectedExecutionException closed) {
             if (autoFile) filePreparation.release();
-            service.retrying.remove(key);
+            service.retrying.remove(key, attempt);
             if (done != null) service.main.post(() -> done.accept(false));
         }
     }
 
+    private static String retryLabel(LanNode.Message record, int[] changedFileIds) {
+        if (record == null || record.files == null || record.files.isEmpty()) return null;
+        List<String> names = new ArrayList<>();
+        if (changedFileIds != null && changedFileIds.length > 0) {
+            Set<Integer> changed = new HashSet<>();
+            for (int id : changedFileIds) changed.add(id);
+            for (Protocol.Attachment file : record.files) {
+                if (changed.contains(file.id) && file.name != null && !file.name.isEmpty()) names.add(file.name);
+            }
+        }
+        if (names.isEmpty()) {
+            for (Protocol.Attachment file : record.files) {
+                if (file.name != null && !file.name.isEmpty()) names.add(file.name);
+            }
+        }
+        if (names.isEmpty()) return null;
+        return names.size() == 1 ? names.get(0) : I18n.tf("{0} 等 {1} 个文件", names.get(0), names.size());
+    }
+
     private void markRetrySourceChanged(String peerId, LanNode.Message record,
                                         LanNode.SourceChangedException changed, boolean manual) {
-        List<String> written;
+        ChatStore.OutgoingStopCommit committed;
         try {
-            written = service.store.markRetrySourceChanged(peerId, record, changed.fileIds);
+            committed = service.store.markRetrySourceChanged(peerId, record, changed.fileIds);
         } catch (RuntimeException error) {
             service.diagnostics.record(Diagnostics.Event.TaskFailed);
-            if (manual) service.fail(error);
+            if (manual) service.failWithLabel(retryLabel(record, changed.fileIds), error);
             return;
         }
-        if (written.isEmpty()) return;
+        if (!committed.committed) return;
         synchronized (service.autoRetriedSends) {
             service.autoRetriedSends.remove(peerId + "/" + record.number);
         }
-        for (String fileKey : written) {
-            service.fileProgress.put(fileKey, new ChatService.FileProgress(0, "原附件已改变", null));
-        }
-        service.publish();
-        if (manual) service.fail(changed);
+        service.transfers.publishOutgoingStop(committed, "原附件已改变");
+        if (manual) service.failWithLabel(retryLabel(record, changed.fileIds), changed);
     }
 
     synchronized void close() {

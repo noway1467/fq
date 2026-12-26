@@ -189,6 +189,7 @@ final class TaskSelection {
         back.setVisibility(active() ? View.GONE : View.VISIBLE);
         queueMenu.setVisibility(back.getVisibility());
         exit.setVisibility(active() ? View.VISIBLE : View.GONE);
+        adapter.updateQuickRetryBadge();
         adapter.notifyDataSetChanged();
     }
 

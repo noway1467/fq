@@ -33,6 +33,8 @@ final class TaskAdapter extends BaseAdapter {
     boolean completeCatalog;
     Map<String, Long> sources = Collections.emptyMap();
     IconButton previous, next;
+    Button quickRetryFailed;
+    private Set<String> otherPageFailures = Collections.emptySet();
     private final MainActivity host;
     final LinearLayout sourceBar,sourceItems;
     final HorizontalScrollView sourceScroll;
@@ -129,6 +131,7 @@ final class TaskAdapter extends BaseAdapter {
         page = 0;
         targetPage = 0;
         pageStarts.clear();
+        otherPageFailures = Collections.emptySet();
         pageStarts.add(null);
         more = false;
         updatePaging();
@@ -147,6 +150,7 @@ final class TaskAdapter extends BaseAdapter {
         boolean moved = page != result.number;
         page = result.number;
         all = result.rows;
+        otherPageFailures = result.otherPageFailures;
         loadedRows = all;
         orderedSources = result.orderedSources;
         sources = result.sources;
@@ -370,6 +374,7 @@ final class TaskAdapter extends BaseAdapter {
         items=next;
         // 其他页勾选的任务也会收到进度，当前页没有变化时仍需更新操作栏。
         selected.reconcile();
+        updateQuickRetryBadge();
         String emptyText=!query.isEmpty()?I18n.t("没有匹配的文件或设备"):!selectedSource.isEmpty()||
                 filter!=0?I18n.t("当前筛选下没有传输任务"):I18n.t("暂无传输任务\n收到或发送的文件会显示在这里");
         if(empty!=null&&!emptyText.contentEquals(empty.getText()))empty.setText(emptyText);
@@ -377,6 +382,22 @@ final class TaskAdapter extends BaseAdapter {
         contentSignature=signature;summaryText=summary;
         if(summaryChanged&&!summary.contentEquals(count.getText()))count.setText(summary);
         if(rowsChanged)notifyDataSetChanged();
+    }
+
+    void updateQuickRetryBadge() {
+        if (quickRetryFailed == null) return;
+        Set<String> visible = new HashSet<>();
+        for (ChatStore.FileTask item : items) {
+            String key = TransferBatchActions.failedKey(item, host.taskProgress(item));
+            if (key != null && !otherPageFailures.contains(key)) visible.add(key);
+        }
+        int failedCount = otherPageFailures.size() + visible.size();
+        boolean show = failedCount > 0 && !selected.active();
+        quickRetryFailed.setVisibility(show ? View.VISIBLE : View.GONE);
+        if (show) {
+            String label = I18n.tf("重试失败 ({0})", failedCount);
+            if (!label.contentEquals(quickRetryFailed.getText())) quickRetryFailed.setText(label);
+        }
     }
     public int getCount(){return items.size();}
     public Object getItem(int position){return items.get(position);}

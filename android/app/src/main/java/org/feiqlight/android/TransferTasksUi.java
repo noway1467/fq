@@ -115,6 +115,23 @@ final class TransferTasksUi {
         paging.setGravity(Gravity.CENTER_VERTICAL);
         paging.setPadding(a.dp(16), 0, a.dp(16), 0);
         paging.addView(count, a.weight());
+        Button quickRetry = a.button(I18n.t("重试失败"), false);
+        quickRetry.setTextSize(12);
+        quickRetry.setSingleLine(true);
+        quickRetry.setMinWidth(0);
+        quickRetry.setMinimumWidth(0);
+        quickRetry.setMinHeight(a.dp(30));
+        quickRetry.setMinimumHeight(a.dp(30));
+        quickRetry.setPadding(a.dp(10), a.dp(4), a.dp(10), a.dp(4));
+        quickRetry.setTextColor(taskButtonInk(true));
+        quickRetry.setBackground(taskButtonBackground(true));
+        quickRetry.setVisibility(View.GONE);
+        quickRetry.setTag("quick-retry-failed");
+        quickRetry.setOnClickListener(v -> showFailedRetrySheet());
+        LinearLayout.LayoutParams retryPlace = new LinearLayout.LayoutParams(-2, -2);
+        retryPlace.setMarginStart(a.dp(8));
+        paging.addView(quickRetry, retryPlace);
+        tasks.quickRetryFailed = quickRetry;
         tasks.previous = new IconButton(a, "previousPage", "上一页", a.BLUE);
         tasks.next = new IconButton(a, "nextPage", "下一页", a.BLUE);
         for (IconButton button : new IconButton[]{tasks.previous, tasks.next}) {
@@ -213,6 +230,7 @@ final class TransferTasksUi {
         Dialog menu = a.sheet("传输任务操作", options, null, null);
         a.fileActionsUi.fileAction(options, menu, "继续当前列表中的接收", this::continueCurrentReceives);
         a.fileActionsUi.fileAction(options, menu, "暂停当前列表中的接收", batchActions::pauseCurrentScope);
+        a.fileActionsUi.fileAction(options, menu, "查看待重试失败项", this::showFailedRetrySheet);
         a.fileActionsUi.fileAction(options, menu, "只重试当前列表中的失败项", batchActions::retryFailedCurrentScope);
         a.fileActionsUi.fileAction(options, menu, "取消当前列表中的未完成任务",
                 () -> batchActions.cancelCurrentScope(true));
@@ -537,6 +555,11 @@ final class TransferTasksUi {
                 });
     }
 
+    void showFailedRetrySheet() {
+        if (a.service == null || a.taskAdapter == null) return;
+        new FailedRetrySheetUi(a, this).show();
+    }
+
     void requestCancelOutgoingTask(ChatStore.FileTask item) {
         a.messageActionsUi.requestCancelOutgoingFile(
                 item.peer, item.message, item.file.id, this::loadTaskRows);
@@ -727,6 +750,16 @@ final class TransferTasksUi {
             a.fileActionsUi.fileAction(content, actions, "拒绝此文件",
                     () -> requestRejectFile(contact.peer, item.message.number, item.file));
             a.fileActionsUi.fileAction(content, actions, "继续当前列表中的接收", this::continueCurrentReceives);
+        }
+        if (item.message.outgoing && contact != null && TransferBatchActions.isFailedRetryableOutgoing(item, state)) {
+            a.fileActionsUi.fileAction(content, actions, "重新发送", () -> {
+                if (a.service == source) source.retryMessage(contact.peer, item.message, ignored -> loadTaskRows());
+            });
+            a.fileActionsUi.fileAction(content, actions, "停止重试", () -> {
+                if (a.service == source) {
+                    source.transfers.stopOutgoingRetry(item.peer, item.message, ignored -> loadTaskRows());
+                }
+            });
         }
         if (item.message.outgoing
                 && a.service.canCancelOutgoingFile(item.peer, item.message.number, item.file.id)) {

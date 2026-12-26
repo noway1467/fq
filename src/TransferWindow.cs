@@ -774,6 +774,17 @@ namespace FeiqLight
             if (HasCancelableInScope())
                 menu.Items.Add(I18n.T("取消当前列表中的未完成任务"), null, async delegate { await CancelCurrentScopeAsync(true); }).ForeColor = Theme.Danger;
             if(item.Record.PeerId!="browser-guests")menu.Items.Add(I18n.T("查看所在会话"),null,async delegate {try{await ShowConversation(item);}catch(Exception error){if(IsDisposed||Disposing)main.FileReceiveStatus("无法定位："+error.Message);else using(var notice=new NoticeDialog("无法定位",error.Message))notice.ShowDialog(this);}});
+            if (IsFailedRetryableOutgoing(item))
+            {
+                menu.Items.Add(I18n.T("重新发送"), null, delegate
+                {
+                    if (main.RetryOutgoingRecordFromTasks(item.Record)) RefreshRows();
+                });
+                menu.Items.Add(I18n.T("停止重试"), null, async delegate
+                {
+                    await StopOutgoingFromMenuAsync(item.Record);
+                }).ForeColor = Theme.Danger;
+            }
             if (main.CanCancelTransfer(item.Record, item.File.Id))
                 menu.Items.Add(I18n.T("取消此文件"), null, delegate { main.CancelTransfer(item.Record, item.File.Id, this); })
                     .ForeColor = Theme.Danger;
@@ -797,6 +808,7 @@ namespace FeiqLight
         {
             if (disposing && !IsDisposed)
             {
+                if (failedRetryDialog != null && !failedRetryDialog.IsDisposed) failedRetryDialog.Close();
                 longPress.Dispose();
                 ResetThumbnails();
                 windowSaveTimer.Stop(); if (placementPending && !main.IsDisposed && !main.Disposing) SaveWindowPlacement(); windowSaveTimer.Dispose();

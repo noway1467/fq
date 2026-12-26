@@ -137,7 +137,7 @@ public class HistoryCleanupTest {
         service.replayProgress.put(incomingKey, new ChatService.FileProgress(30, "已暂停", null));
         service.outgoingExists.put(outgoingKey, true);
         service.receivedBefore.add(incomingKey);
-        service.retrying.add("files/42");
+        service.retrying.put("files/42", new Object());
         File target = service.receivedFile(peer, 41, incoming.files.get(0));
         File partial = LanNode.partialFile(peer, 41, incoming.files.get(0), target);
         Files.write(partial.toPath(), new byte[]{3, 1, 4});
@@ -157,7 +157,7 @@ public class HistoryCleanupTest {
             assertTrue(partial.isFile());
             assertTrue(service.fileProgress.containsKey(incomingKey));
             assertTrue(service.outgoingExists.containsKey(outgoingKey));
-            assertTrue(service.retrying.contains("files/42"));
+            assertTrue(service.retrying.containsKey("files/42"));
             assertEquals(0, notices.get());
         } finally {
             db.execSQL("DROP TRIGGER deny_cleanup");
@@ -169,7 +169,7 @@ public class HistoryCleanupTest {
         assertFalse(service.replayProgress.containsKey(incomingKey));
         assertFalse(service.outgoingExists.containsKey(outgoingKey));
         assertFalse(service.receivedBefore.contains(incomingKey));
-        assertFalse(service.retrying.contains("files/42"));
+        assertFalse(service.retrying.containsKey("files/42"));
         assertTrue(notices.get() > 0);
     }
 }

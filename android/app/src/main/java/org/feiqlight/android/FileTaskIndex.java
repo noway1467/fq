@@ -7,6 +7,7 @@ import java.util.*;
 import org.feiqlight.android.core.LanNode;
 import org.feiqlight.android.core.Protocol;
 import org.feiqlight.android.core.ReceiveRetry;
+import org.feiqlight.android.core.SendRetry;
 
 /** SQLite 中可从消息与逐项进度重建的附件索引；正文、授权与最终状态仍由原表提供。 */
 final class FileTaskIndex {
@@ -121,6 +122,36 @@ final class FileTaskIndex {
     List<ChatStore.FileTask> retryPage(String peer, boolean automatic, RetryCursor after, int limit) {
         if (limit < 1) throw new IllegalArgumentException("limit");
         return read(peer, automatic, null, after, limit, "", Collections.emptyList());
+    }
+
+    Set<String> retryCandidates(String peer, Map<String, ChatService.FileProgress> progress) {
+        // 分页摘要先按索引缩小范围，避免每次翻页都对全部历史逐项访问文件提供方。
+        Set<String> keys = new HashSet<>();
+        String sql = "SELECT a.task,m.outgoing,m.send_retry,m.state FROM attachment_tasks a"
+                + " JOIN messages m ON m.id=a.message_id WHERE (m.outgoing=1 OR a.retry_code IN (-1,?,?))";
+        List<String> args = new ArrayList<>();
+        args.add(Integer.toString(ReceiveRetry.INTERRUPTED.code));
+        args.add(Integer.toString(ReceiveRetry.ACTIVE.code));
+        if (peer != null) {
+            sql += " AND a.peer=?";
+            args.add(peer);
+        }
+        LanNode.Message outgoing = new LanNode.Message();
+        outgoing.outgoing = true;
+        try (Cursor cursor = store.getReadableDatabase().rawQuery(sql, args.toArray(new String[0]))) {
+            while (cursor.moveToNext()) {
+                if (cursor.getInt(1) != 0) {
+                    String label = cursor.getString(3);
+                    SendRetry.persisted(cursor.getInt(2), label).set(outgoing, label);
+                    if (!outgoing.canRetry()) continue;
+                }
+                keys.add(cursor.getString(0));
+            }
+        }
+        progress.forEach((key, sample) -> {
+            if (sample.retryPolicy == ReceiveRetry.INTERRUPTED) keys.add(key);
+        });
+        return keys;
     }
 
     List<ChatStore.FileTask> selected(Set<String> chosen) {

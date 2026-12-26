@@ -397,7 +397,8 @@ namespace FeiqLight
 
         internal void TrySave(ChatRecord record)
         {
-            InvalidateRetry(record);
+            // 切网或撤销信任可改变失败原因，仍属于同一次原件检查。删除和取消另有显式失效入口。
+            if (record.Deleted || !record.CanRetryManually || !record.HasAttachments) InvalidateRetry(record);
             TrackTransfer(record);
             try
             {

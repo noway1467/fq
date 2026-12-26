@@ -17,6 +17,7 @@ namespace FeiqLight
         private RoundedButton quickRetryFailed;
         private RoundedButton quickPauseAll;
         private RoundedButton quickResumeAll;
+        private FailedRetryDialog failedRetryDialog;
 
         internal bool IsBatchBusy { get { return batchOperationPending; } }
 
@@ -39,7 +40,8 @@ namespace FeiqLight
                 Padding = Padding.Empty,
                 BackColor = Theme.Surface
             };
-            quickRetryFailed = CreateQuickBatchButton(I18n.T("重试失败"), delegate { RetryFailedCurrentScope(); });
+            quickRetryFailed = CreateQuickBatchButton(I18n.T("重试失败"), delegate { OpenFailedRetryDialog(); });
+            tips.SetToolTip(quickRetryFailed, I18n.T("查看并管理待重试的失败项"));
             quickPauseAll = CreateQuickBatchButton(I18n.T("全部暂停"), delegate { PauseCurrentScope(); });
             quickResumeAll = CreateQuickBatchButton(I18n.T("全部继续"), delegate { ResumeCurrentScope(); });
             quickBatchPanel.Controls.Add(quickRetryFailed);
@@ -115,21 +117,13 @@ namespace FeiqLight
         private void UpdateQuickBatchButtons(Item[] rows)
         {
             if (quickBatchPanel == null) return;
-            int failedCount = 0;
+            FailedRetryEntry[] failedEntries = CollectFailedRetryEntries(rows);
+            int failedCount = failedEntries.Length;
             bool canPause = false;
             bool canResume = false;
-            var outgoingPackets = new HashSet<string>(StringComparer.Ordinal);
             for (int i = 0; i < rows.Length; i++)
             {
                 Item item = rows[i];
-                if (IsFailedRetryableIncoming(item))
-                {
-                    failedCount++;
-                }
-                else if (IsFailedRetryableOutgoing(item))
-                {
-                    if (outgoingPackets.Add(item.Record.PeerId + "/" + item.Record.Packet)) failedCount++;
-                }
                 if (!canPause && CanChangeReceive(item, true)) canPause = true;
                 if (!canResume && CanChangeReceive(item, false)) canResume = true;
             }
@@ -157,6 +151,8 @@ namespace FeiqLight
             if (quickResumeAll.Enabled == busy) quickResumeAll.Enabled = !busy;
 
             if (changed) ResizeQuickBatchButtons();
+            if (failedRetryDialog != null && !failedRetryDialog.IsDisposed)
+                failedRetryDialog.UpdateEntries(failedEntries, busy);
         }
 
         private void SyncQuickBatchEnabled()
@@ -166,6 +162,8 @@ namespace FeiqLight
             if (quickRetryFailed.Enabled != enabled) quickRetryFailed.Enabled = enabled;
             if (quickPauseAll.Enabled != enabled) quickPauseAll.Enabled = enabled;
             if (quickResumeAll.Enabled != enabled) quickResumeAll.Enabled = enabled;
+            if (failedRetryDialog != null && !failedRetryDialog.IsDisposed)
+                failedRetryDialog.SetBusy(!enabled);
         }
 
         internal void ApplyLanguage()
@@ -187,9 +185,12 @@ namespace FeiqLight
             if (quickRetryFailed != null)
             {
                 quickRetryFailed.AccessibleName = I18n.T("重试失败");
+                tips.SetToolTip(quickRetryFailed, I18n.T("查看并管理待重试的失败项"));
                 quickPauseAll.AccessibleName = I18n.T("全部暂停");
                 quickResumeAll.AccessibleName = I18n.T("全部继续");
             }
+            if (failedRetryDialog != null && !failedRetryDialog.IsDisposed)
+                failedRetryDialog.ApplyLanguage();
             sources.ApplyLanguage();
             foreach (RoundedButton tab in filters)
             {

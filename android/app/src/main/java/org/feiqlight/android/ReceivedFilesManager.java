@@ -345,7 +345,7 @@ final class ReceivedFilesManager {
                 service.store.remove(id, clear, hide);
                 if (clear) {
                     cleanDeletedHistoryPartials(peer, incoming);
-                    service.retrying.removeIf(key -> key.startsWith(id + "/"));
+                    service.retrying.keySet().removeIf(key -> key.startsWith(id + "/"));
                     synchronized (service.outgoingExists) {
                         service.outgoingExists.keySet().removeIf(key -> key.startsWith(id + "/"));
                     }

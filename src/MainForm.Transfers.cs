@@ -47,8 +47,9 @@ namespace FeiqLight
             ChatRecord outgoing = network.OutgoingRecord(record.PeerId, record.Packet);
             if (outgoing == null) return record;
             // 邀请快照可能早于历史终态。保留网络引用，让后续同批进度落到同一条记录。
-            if (record.State == ChatRecord.SourceChanged) ApplySourceChangedState(outgoing, record);
-            else if (record.State == "已送达" && outgoing.State != ChatRecord.SourceChanged)
+            if (record.State == ChatRecord.SourceChanged || record.State == "已取消发送")
+                ApplyTerminalOutgoingState(outgoing, record);
+            else if (record.State == "已送达" && outgoing.State != ChatRecord.SourceChanged && outgoing.State != "已取消发送")
                 outgoing.SetDelivery(record.State, record.DeliveryPolicy);
             return outgoing;
         }
@@ -169,7 +170,9 @@ namespace FeiqLight
                     }
                 }
                 ChatRecord current = CurrentTransferRecord(record);
-                if (current.State == ChatRecord.SourceChanged) return;
+                // 网络层会先在共享记录上设置取消，再通知 UI 持久化。只拦截迟到的其他快照。
+                if (current.State == ChatRecord.SourceChanged ||
+                    current.State == "已取消发送" && !Object.ReferenceEquals(current, record)) return;
                 if (record.RetrySubmitted && !Object.ReferenceEquals(current, record))
                 {
                     MergeRetry(current, record);
@@ -308,7 +311,8 @@ namespace FeiqLight
                     ? null
                     : record.Transfers.FirstOrDefault(f => f.Id == id);
                 if (file == null) return;
-                if (file.Status == "原附件已改变") return;
+                if (file.Status == "原附件已改变" ||
+                    (file.Status == "已取消发送" || file.Status == "对方已拒绝") && file.Status != statusText) return;
                 if (file.Status == "对方已校验保存" &&
                     statusText != "对方已校验保存" &&
                     statusText != FileTransferState.ReplaySending &&

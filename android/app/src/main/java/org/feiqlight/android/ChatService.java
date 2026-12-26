@@ -190,7 +190,7 @@ public final class ChatService extends Service {
     final ExecutorService receiveWorker = Executors.newFixedThreadPool(6);
     final ExecutorService retries = Executors.newSingleThreadExecutor();
     final ExecutorService textRetries = Executors.newSingleThreadExecutor();
-    final Set<String> retrying = ConcurrentHashMap.newKeySet();
+    final ConcurrentMap<String, Object> retrying = new ConcurrentHashMap<>();
     final AtomicBoolean busy = new AtomicBoolean();
     // 接收、转发读取与本机删除只互斥同一文件；删除不占用整个传输通道。
     final Set<File> receivedFileOperations = ConcurrentHashMap.newKeySet();
@@ -767,9 +767,14 @@ public final class ChatService extends Service {
     void clearFiles(ReceivedReview review, Consumer<Usage> done) { storageMaintenance.clearFiles(review, done); }
     void clearOffers(Consumer<Usage> done) { storageMaintenance.clearOffers(done); }
     void fail(Exception error) {
+        failWithLabel(null, error);
+    }
+    void failWithLabel(String label, Exception error) {
         diagnostics.record(Diagnostics.Event.Error);
         connections.failureTracker.record(error, error.getMessage(), false);
-        showError(TransferFailureFeedback.formatUserMessage(error, error.getMessage()));
+        String message = TransferFailureFeedback.formatUserMessage(error, error.getMessage());
+        String display = label == null || label.isEmpty() ? message : label + "：" + message;
+        main.post(() -> { for (Observer observer : new ArrayList<>(observers)) observer.error(display); });
     }
     void showError(String text) {
         if (connections != null) connections.failureTracker.record(null, text, true);

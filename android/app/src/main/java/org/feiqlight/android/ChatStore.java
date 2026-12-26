@@ -697,30 +697,72 @@ final class ChatStore extends SQLiteOpenHelper {
         return getWritableDatabase().update("messages", values, "peer=? AND packet=? AND outgoing=1 AND state=?",
                 new String[]{peer, Long.toString(packet), prior}) == 1;
     }
-    List<String> markRetrySourceChanged(String peer, LanNode.Message record, int[] changedFileIds) {
+    static final class OutgoingStopCommit {
+        final boolean committed;
+        final List<String> writtenKeys;
+
+        OutgoingStopCommit(boolean committed, List<String> writtenKeys) {
+            this.committed = committed;
+            this.writtenKeys = writtenKeys;
+        }
+    }
+
+    OutgoingStopCommit markRetrySourceChanged(String peer, LanNode.Message record, int[] changedFileIds) {
+        if (changedFileIds == null || changedFileIds.length == 0) {
+            return new OutgoingStopCommit(false, Collections.emptyList());
+        }
         SQLiteDatabase db = getWritableDatabase();
         List<String> written = new ArrayList<>();
         db.beginTransactionNonExclusive();
         try {
             LanNode.Message latest = findMessage(peer, record.number, true);
-            if (latest == null || !latest.canRetry() || !record.state.equals(latest.state)
-                    || SendRetry.of(record) != SendRetry.of(latest)) return Collections.emptyList();
+            if (latest == null || !latest.canRetry()) return new OutgoingStopCommit(false, Collections.emptyList());
+            boolean matchedAny = false;
             for (int fileId : changedFileIds) {
                 if (latest.files.stream().noneMatch(file -> file.id == fileId)) continue;
+                matchedAny = true;
                 String key = ChatService.fileKey(peer, record.number, fileId, true);
                 if (writeTransfer(db, key, peer, record.number, 0, "原附件已改变", false, ReceiveRetry.STOPPED)) {
                     written.add(key);
                 }
             }
-            if (written.isEmpty()) return Collections.emptyList();
+            if (!matchedAny) return new OutgoingStopCommit(false, Collections.emptyList());
             ContentValues values = new ContentValues();
             values.put("state", "原附件已改变，请作为新附件发送");
             values.put("send_retry", SendRetry.STOPPED.code);
             int updated = db.update("messages", values, "peer=? AND packet=? AND outgoing=1",
                     new String[]{peer, Long.toString(record.number)});
-            if (updated != 1) return Collections.emptyList();
+            if (updated != 1) return new OutgoingStopCommit(false, Collections.emptyList());
             db.setTransactionSuccessful();
-            return written;
+            return new OutgoingStopCommit(true, written);
+        } finally {
+            db.endTransaction();
+        }
+    }
+
+    OutgoingStopCommit stopOutgoingRetry(String peer, long packet) {
+        SQLiteDatabase db = getWritableDatabase();
+        List<String> written = new ArrayList<>();
+        db.beginTransactionNonExclusive();
+        try {
+            LanNode.Message latest = findMessage(peer, packet, true);
+            if (latest == null || !latest.canRetry() || latest.files.isEmpty()) {
+                return new OutgoingStopCommit(false, Collections.emptyList());
+            }
+            for (Protocol.Attachment file : latest.files) {
+                String key = ChatService.fileKey(peer, packet, file.id, true);
+                if (writeTransfer(db, key, peer, packet, 0, "已取消发送", false, ReceiveRetry.STOPPED)) {
+                    written.add(key);
+                }
+            }
+            ContentValues values = new ContentValues();
+            values.put("state", "已取消发送");
+            values.put("send_retry", SendRetry.STOPPED.code);
+            int updated = db.update("messages", values, "peer=? AND packet=? AND outgoing=1",
+                    new String[]{peer, Long.toString(packet)});
+            if (updated != 1) return new OutgoingStopCommit(false, Collections.emptyList());
+            db.setTransactionSuccessful();
+            return new OutgoingStopCommit(true, written);
         } finally {
             db.endTransaction();
         }

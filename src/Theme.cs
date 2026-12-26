@@ -339,7 +339,7 @@ namespace FeiqLight
             if(text=="关于") return "info";
             if(text=="退出") return "power";
             if(text.Contains("添加")) return "plus";
-            if(text.StartsWith("取消") || text.Contains("关闭") || DestructiveMenu(text)) return "close";
+            if(text.StartsWith("取消") || text.StartsWith("停止") || text.Contains("关闭") || DestructiveMenu(text)) return "close";
             if(text.Contains("记录") || text == "关联旧会话") return "history";
             // 数值和未知菜单项不使用省略号冒充语义图标。
             return I18n.MenuGlyph(text);
@@ -515,6 +515,7 @@ namespace FeiqLight
                         }
                         break;
                     case "chevron-down": g.DrawLines(p, new[] { new PointF(6, 9.5F), new PointF(12, 15.5F), new PointF(18, 9.5F) }); break;
+                    case "chevron-left": g.DrawLines(p, new[] { new PointF(14.5F, 6), new PointF(8.5F, 12), new PointF(14.5F, 18) }); break;
                     case "chevron-right": g.DrawLines(p, new[] { new PointF(9.5F, 6), new PointF(15.5F, 12), new PointF(9.5F, 18) }); break;
                     case "play": using (GraphicsPath tri = new GraphicsPath()) { tri.AddPolygon(new[] { new PointF(8.5F, 5.5F), new PointF(19, 12), new PointF(8.5F, 18.5F) }); g.FillPath(b, tri); using (Pen join = new Pen(color, 1.6F) { LineJoin = LineJoin.Round }) g.DrawPath(join, tri); } break;
                     case "moon": using (GraphicsPath moon = new GraphicsPath()) { moon.AddBezier(20, 14.2F, 18.6F, 18.2F, 15.2F, 20.6F, 11.6F, 20.6F); moon.AddBezier(11.6F, 20.6F, 7, 20.6F, 3.4F, 16.9F, 3.4F, 12.3F); moon.AddBezier(3.4F, 12.3F, 3.4F, 8.5F, 6, 5.2F, 9.7F, 4.2F); moon.AddBezier(9.7F, 4.2F, 8.4F, 10, 13.6F, 16, 20, 14.2F); g.DrawPath(p, moon); } break;

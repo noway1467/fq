@@ -18,7 +18,7 @@ namespace FeiqLight
             internal int Attempts;
             internal string AttemptToken;
             internal DateTime NextAttempt;
-            internal string Text, Title, BadgeName;
+            internal string Text, Title, BadgeName, FailureLabel;
             internal string PreparationStatus;
             internal string DraftId;
             internal string[] Paths;
@@ -132,6 +132,13 @@ namespace FeiqLight
             catch (Exception error) { Error("取消发送失败", error.Message); }
         }
         internal void RetryRecord(ChatRecord previous) { RetryMessage(previous); }
+        internal void CancelRetrySend(long packet)
+        {
+            foreach (QueuedSend entry in sendQueue.Where(item => item.Retry != null && item.Retry.Packet == packet).ToArray())
+            {
+                CancelPreparingSend(entry);
+            }
+        }
         private void RetryMessage(ChatRecord previous)
         {
             if (!previous.CanRetryManually) return;
@@ -145,11 +152,36 @@ namespace FeiqLight
                 return;
             }
             if (sendQueue.Any(item => item.Retry != null && item.Retry.Packet == previous.Packet)) return;
-            EnqueueSend("", previous.GetLocalFiles(), false, previous);
+            string[] retryPaths = previous.Transfers != null && previous.Transfers.Length > 0
+                ? previous.Transfers.Select(file => file.LocalPath ?? "").ToArray()
+                : previous.GetLocalFiles();
+            EnqueueSend("", retryPaths, false, previous);
         }
         private bool CanCancelSend(ChatRecord record)
         {
             return record.WaitingForTextDelivery || network.CanCancelOutgoing(peer.Id, record.Packet);
+        }
+        private static string RetryFailureLabel(ChatRecord record, int[] changedFileIds = null)
+        {
+            if (record == null) return "消息";
+            string[] names = null;
+            if (record.Transfers != null && record.Transfers.Length > 0)
+            {
+                if (changedFileIds != null && changedFileIds.Length > 0)
+                {
+                    var changed = new HashSet<int>(changedFileIds);
+                    names = record.Transfers.Where(file => changed.Contains(file.Id))
+                        .Select(file => file.Name).Where(n => !String.IsNullOrEmpty(n)).ToArray();
+                }
+                if (names == null || names.Length == 0)
+                    names = record.Transfers.Select(file => file.Name).Where(n => !String.IsNullOrEmpty(n)).ToArray();
+            }
+            if ((names == null || names.Length == 0) && record.AttachmentNames != null && record.AttachmentNames.Length > 0)
+                names = record.AttachmentNames.Where(n => !String.IsNullOrEmpty(n)).ToArray();
+            if (names == null || names.Length == 0)
+                names = record.GetLocalFiles().Select(Path.GetFileName).Where(n => !String.IsNullOrEmpty(n)).ToArray();
+            if (names.Length == 0) return "消息";
+            return names.Length == 1 ? names[0] : I18n.Tf("{0} 等 {1} 个文件", names[0], names.Length);
         }
         private static void SetPreparationTitle(QueuedSend request)
         {
@@ -163,6 +195,7 @@ namespace FeiqLight
             }
             request.BadgeName = name;
             request.Title = paths.Length > 1 ? name + " 等 " + paths.Length + " 项" : name;
+            request.FailureLabel = request.RetrySource != null ? RetryFailureLabel(request.RetrySource) : request.Title;
         }
 
         private bool EnqueueSend(string text, string[] paths, bool fromEditor, ChatRecord retry, QueuedSend draft = null)
@@ -504,12 +537,15 @@ namespace FeiqLight
             if (error != null && !canceled)
             {
                 var sourceChanged = error as LanService.SourceChangedException;
-                if (request.Retry != null && sourceChanged != null && request.Epoch == network.TransportEpoch)
+                if (request.Retry != null && sourceChanged != null)
                 {
                     main.MarkRetrySourceChanged(request.RetrySource, request.Retry, sourceChanged.FileIds);
                 }
                 string feedback = main.RecordAndFormatFailure(error);
-                string reason = (request.Title ?? "消息") + "：" + feedback;
+                string label = request.RetrySource != null && sourceChanged != null
+                    ? RetryFailureLabel(request.RetrySource, sourceChanged.FileIds)
+                    : (request.FailureLabel ?? request.Title ?? "消息");
+                string reason = label + "：" + feedback;
                 if (request.Submitted > 0) reason += "（已提交 " + request.Submitted + " / " + request.Total + " 个文件，请勿整批重发）";
                 failedSendCount++;
                 if (sendErrors.Count < 4) sendErrors.Add(reason);

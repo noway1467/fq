@@ -1,8 +1,10 @@
 package org.feiqlight.android;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.feiqlight.android.core.ReceiveRetry;
 
@@ -94,6 +96,140 @@ final class TransferBatchActions {
         ChatService.FileProgress progress = ui.taskProgress(item);
         return "排队中".equals(state) || progress != null && progress.task != null
                 || source.activeReceives.containsKey(TaskPageQuery.taskKey(item));
+    }
+
+    static final class FailedEntry {
+        final String id;
+        final boolean outgoing;
+        final ChatStore.FileTask primary;
+        final String primaryFileName;
+        final String displayTitle;
+        final String peerName;
+        final String metaText;
+        final String failureReason;
+        final int fileCount;
+
+        FailedEntry(String id, boolean outgoing, ChatStore.FileTask primary, String primaryFileName,
+                String displayTitle, String peerName, String metaText, String failureReason, int fileCount) {
+            this.id = id;
+            this.outgoing = outgoing;
+            this.primary = primary;
+            this.primaryFileName = primaryFileName;
+            this.displayTitle = displayTitle;
+            this.peerName = peerName;
+            this.metaText = metaText;
+            this.failureReason = failureReason;
+            this.fileCount = fileCount;
+        }
+    }
+
+    static String failedKey(ChatStore.FileTask item, ChatService.FileProgress progress) {
+        String state = TransferTasksUi.taskState(item, progress);
+        if (isFailedRetryableIncoming(item, state, progress)) return "in:" + TaskPageQuery.taskKey(item);
+        if (isFailedRetryableOutgoing(item, state)) return "out:" + item.peer + "/" + item.message.number;
+        return null;
+    }
+
+    List<FailedEntry> collectFailedEntries(List<ChatStore.FileTask> rows, long now) {
+        List<FailedEntry> result = new ArrayList<>();
+        if (rows == null || rows.isEmpty()) return result;
+        Map<String, List<ChatStore.FileTask>> outgoingGroups = new HashMap<>();
+        List<String> order = new ArrayList<>();
+        Map<String, ChatStore.FileTask> incomingByKey = new HashMap<>();
+        for (ChatStore.FileTask item : rows) {
+            String key = failedKey(item, ui.taskProgress(item));
+            if (key == null) continue;
+            if (!item.message.outgoing) {
+                if (!incomingByKey.containsKey(key)) {
+                    incomingByKey.put(key, item);
+                    order.add(key);
+                }
+            } else {
+                List<ChatStore.FileTask> group = outgoingGroups.get(key);
+                if (group == null) {
+                    group = new ArrayList<>();
+                    outgoingGroups.put(key, group);
+                    order.add(key);
+                }
+                group.add(item);
+            }
+        }
+        for (String key : order) {
+            if (key.startsWith("in:")) {
+                ChatStore.FileTask item = incomingByKey.get(key);
+                String state = ui.taskState(item);
+                ChatService.FileProgress progress = ui.taskProgress(item);
+                ChatStore.Conversation contact = a.conversation(item.peer);
+                String peerName = contact == null ? I18n.t("已移除的设备") : contact.displayName();
+                String time = TransferTasksUi.taskTime(item.message.time, now);
+                String meta = I18n.tf("来自 {0}", peerName) + " · " + MainActivity.size(item.file.size)
+                        + (time.isEmpty() ? "" : " · " + time);
+                String reason = ui.taskLabel(item, state, progress);
+                result.add(new FailedEntry(key, false, item, item.file.name, item.file.name,
+                        peerName, meta, reason, 1));
+            } else {
+                List<ChatStore.FileTask> group = outgoingGroups.get(key);
+                ChatStore.FileTask first = group.get(0);
+                int count = group.size();
+                long totalSize = 0;
+                for (ChatStore.FileTask f : group) totalSize += f.file.size;
+                ChatStore.Conversation contact = a.conversation(first.peer);
+                String peerName = contact == null ? I18n.t("已移除的设备") : contact.displayName();
+                String time = TransferTasksUi.taskTime(first.message.time, now);
+                String title = count == 1 ? first.file.name
+                        : I18n.tf("{0} 等 {1} 个文件", first.file.name, count);
+                String meta = I18n.tf("发送给 {0}", peerName) + " · " + MainActivity.size(totalSize)
+                        + (time.isEmpty() ? "" : " · " + time);
+                String recordState = first.message.state == null ? "" : first.message.state;
+                String fileState = ui.taskState(first);
+                String rawReason = !recordState.isEmpty() ? recordState : fileState;
+                if (rawReason == null || rawReason.isEmpty()) rawReason = "发送失败";
+                result.add(new FailedEntry(key, true, first, first.file.name, title,
+                        peerName, meta, I18n.dynamic(rawReason), count));
+            }
+        }
+        return result;
+    }
+
+    boolean retryEntry(FailedEntry entry) {
+        ChatService source = a.service;
+        if (busy || source == null || entry == null) return false;
+        if (!entry.id.equals(failedKey(entry.primary, ui.taskProgress(entry.primary)))) return false;
+        ChatStore.Conversation contact = a.conversation(entry.primary.peer);
+        if (contact == null) {
+            a.error("联系人已移除，请重新添加后操作");
+            return false;
+        }
+        if (!entry.outgoing) {
+            source.receive(contact.peer, entry.primary.message.number, entry.primary.file);
+        } else {
+            source.retryMessage(contact.peer, entry.primary.message, ignored -> {
+                if (a.taskAdapter != null) a.taskAdapter.requestImmediateRefresh();
+            });
+        }
+        if (a.taskAdapter != null) a.taskAdapter.requestImmediateRefresh();
+        return true;
+    }
+
+    void dismissEntry(FailedEntry entry, Runnable done) {
+        ChatService source = a.service;
+        if (busy || source == null || entry == null) {
+            if (done != null) done.run();
+            return;
+        }
+        if (!entry.outgoing) {
+            ChatStore.FileTask item = entry.primary;
+            if (!entry.id.equals(failedKey(item, ui.taskProgress(item))) || canPauseReceive(item, ui.taskState(item))) {
+                if (done != null) done.run();
+                return;
+            }
+            source.receives.cancelInactive(item.peer, item.message.number, item.file.id, false, done);
+            return;
+        }
+        source.transfers.stopOutgoingRetry(entry.primary.peer, entry.primary.message, stopped -> {
+            if (a.taskAdapter != null) a.taskAdapter.requestImmediateRefresh();
+            if (done != null) done.run();
+        });
     }
 
     void retryFailedCurrentScope() {
