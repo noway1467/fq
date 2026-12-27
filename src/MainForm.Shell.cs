@@ -499,11 +499,11 @@ namespace FeiqLight
                     chat.Show();
                     chat.OnChatActivated();
                     chat.BringToFront();
-                });
+                }, chat.FocusEditor);
             }
             bool clearedUnread = unread.Remove(peer.Id);
             contacts.SelectedId = peer.Id;
-            chat.FocusEditor();
+            if (sameActive) chat.FocusEditor();
             if (previous != null && previous != chat && !previous.IsDisposed) previous.SaveDraft();
             if (!sameActive || clearedUnread || unhid) RefreshPeers();
             contacts.Invalidate();

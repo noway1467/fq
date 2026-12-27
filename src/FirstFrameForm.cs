@@ -323,25 +323,41 @@ namespace FeiqLight
             }
         }
 
-        internal static void FreezeRedraw(Control control, Action action)
+        internal static void FreezeRedraw(Control control, Action action, Action focusBeforePaint = null)
         {
             if (control == null || !control.IsHandleCreated || !control.Visible)
             {
                 action();
+                if (focusBeforePaint != null) focusBeforePaint();
                 return;
             }
             IntPtr handle = control.Handle;
+            int style = GetWindowLong(handle, ExtendedStyle);
+            bool compose = focusBeforePaint != null && (style & Composited) == 0;
+            if (compose) SetWindowLong(handle, ExtendedStyle, style | Composited);
             SendMessage(handle, WmSetRedraw, IntPtr.Zero, IntPtr.Zero);
+            bool completed = false;
             try
             {
                 action();
+                completed = true;
             }
             finally
             {
                 if (!control.IsDisposed && control.IsHandleCreated && control.Handle == handle)
                 {
                     SendMessage(handle, WmSetRedraw, new IntPtr(1), IntPtr.Zero);
-                    RedrawTree(control);
+                    try
+                    {
+                        // WM_SETREDRAW 恢复可见性后才能聚焦原生编辑器。先确定焦点再一起提交边框和子窗口。
+                        if (completed && focusBeforePaint != null) focusBeforePaint();
+                        RedrawTree(control);
+                    }
+                    finally
+                    {
+                        if (compose && control.IsHandleCreated && control.Handle == handle)
+                            SetWindowLong(handle, ExtendedStyle, GetWindowLong(handle, ExtendedStyle) & ~Composited);
+                    }
                 }
             }
         }

@@ -65,6 +65,10 @@ function Get-VerificationPlan([string[]]$Files) {
             Interop = $true; PlanCheck = $true },
         @{ Pattern = '^tests/AndroidInterop\.(cs|java)$'; Interop = $true },
         @{ Pattern = '^src/AssemblyInfo\.cs$'; WindowsPerformance = @('U4') },
+        @{ Pattern = '^src/(FirstFrameForm|MainForm[.]Shell)[.]cs$'
+            WindowsUiInteraction = $true
+            WindowsChat = @('输入法消息：选词时不发送、不保存临时拼音，完成后恢复草稿与布局')
+            WindowsUiSmoke = @('输入区：短文本无滚动箭头、长文本滚轮直滚、多行首行可见与按钮不变形') },
         @{ Pattern = '^src/(MediaBrowserGrid|HistoryDialog)[.]cs$'
             WindowsMedia = $true; WindowsRecheck = @('旧格式历史媒体')
             WindowsUiSmoke = @('历史分类：统一入口、空态、搜索与窗口尺寸记忆') },

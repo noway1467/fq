@@ -18,6 +18,8 @@ namespace FeiqLight.Tests
     {
         private static int passed, failed;
         private static string root, output;
+        [DllImport("user32.dll")]
+        private static extern int GetWindowLong(IntPtr window, int index);
         [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wparam, IntPtr lparam);
         private static void Check(bool value, string message) { if (!value) throw new Exception(message); }
         private static void Run(string name, Action action) { try { action(); passed++; Console.WriteLine("PASS " + name); } catch (Exception error) { failed++; Console.WriteLine("FAIL " + name + ": " + error); } }
@@ -79,6 +81,35 @@ namespace FeiqLight.Tests
                     SetCursor(button); Check(Cursor.Current==Cursors.Hand,"按钮手形被覆盖");
                     Rectangle before=window.Bounds; Mouse(window,0x201,new Point(200,180)); Mouse(window,0x200,new Point(240,210)); Mouse(window,0x202,new Point(240,210)); Check(window.Bounds==before,"内部空白触发缩放");
                     window.Close();
+                }
+            });
+            Run("聊天输入框首次绘制已聚焦，切换后保留草稿并释放临时合成", () =>
+            {
+                var store = new LocalStore(Path.Combine(root, "composer-frame"));
+                using (LanService node = Node(store))
+                using (var main = new MainForm(node, store))
+                {
+                    main.Show();
+                    ChatHost host = All(main).OfType<ChatHost>().Single();
+                    bool? focusedAtFirstPaint = null;
+                    host.ControlAdded += delegate(object sender, ControlEventArgs added)
+                    {
+                        var editor = All(added.Control).OfType<ChatEditor>().Single();
+                        editor.Parent.Paint += delegate
+                        {
+                            if (!focusedAtFirstPaint.HasValue) focusedAtFirstPaint = editor.Focused;
+                        };
+                    };
+                    Peer peer = Contact("peer");
+                    main.OpenChat(peer);
+                    Check(focusedAtFirstPaint == true, "输入框首次显示仍是失焦状态");
+                    var first = All(main.ActiveChat).OfType<ChatEditor>().Single();
+                    first.Text = "草稿 English";
+                    main.OpenChat(Contact("second"));
+                    main.OpenChat(peer);
+                    Check(first.Focused && first.Text == "草稿 English", "切回会话丢失焦点或草稿");
+                    Check((GetWindowLong(host.Handle, -20) & 0x02000000) == 0, "输入框显示后仍占用临时合成");
+                    main.ExitApplication();
                 }
             });
             Run("聊天标题、状态及空白不打开资料，头像仍可打开",()=>{
