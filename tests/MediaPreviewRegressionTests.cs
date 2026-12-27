@@ -173,26 +173,67 @@ namespace FeiqLight.Tests
 
         private static void GridResize()
         {
-            using (Form form = new Form { Location = new Point(-3200, -3200), Size = new Size(1000, 900) })
-            using (MediaBrowserGrid grid = new MediaBrowserGrid())
+            string path = Path.Combine(directory, "grid.png");
+            using (var sample = new Bitmap(320, 240))
+            using (Graphics graphics = Graphics.FromImage(sample))
             {
-                Panel tile = new Panel { Size = new Size(660, 700) };
-                PictureBox picture = new PictureBox { Size = new Size(600, 640) };
-                tile.Controls.Add(picture);
-                grid.Controls.Add(tile);
+                graphics.Clear(Color.SeaGreen);
+                sample.Save(path, ImageFormat.Png);
+            }
+            using (var form = new Form { StartPosition = FormStartPosition.Manual, Location = new Point(-3200, -3200) })
+            using (var grid = new MediaBrowserGrid { Dock = DockStyle.None })
+            {
                 form.Controls.Add(grid);
-                grid.Register(picture, Picture());
                 form.Show();
-                Pump(() => picture.Image != null);
-                Image old = picture.Image;
-                picture.Size = new Size(320, 320);
-                Pump(() => picture.Image != null && !Object.ReferenceEquals(old, picture.Image));
+                float scale = grid.DeviceDpi / 96F;
+                grid.Size = new Size((int)(1120 * scale), (int)(880 * scale));
+                var records = Enumerable.Range(1, 100).Select(i => new ChatRecord
+                {
+                    Packet = i, Transfers = new[] { new FileTransferState
+                    {
+                        Name = "中文 & English " + i + " 长文件名截图.png", LocalPath = path
+                    } }
+                }).ToArray();
+                grid.SetRecords(records);
+                var recent = (System.Collections.IList)typeof(MediaBrowserGrid)
+                    .GetField("recent", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(grid);
+                Func<int, bool> rendered = index =>
+                {
+                    Rectangle preview = grid.PreviewBounds(index);
+                    using (var snapshot = new Bitmap(grid.Width, grid.Height))
+                    {
+                        grid.DrawToBitmap(snapshot, grid.ClientRectangle);
+                        Color pixel = snapshot.GetPixel(preview.Left + preview.Width / 2, preview.Top + preview.Height / 2);
+                        return pixel.G > pixel.R + 50 && pixel.G > pixel.B + 20;
+                    }
+                };
+                // 离屏窗体可能收不到 WM_PAINT，主动绘制完整视口再核对解码结果。
+                Console.WriteLine("GRID viewport " + grid.ClientSize + " item 30 " + grid.PreviewBounds(29));
+                Pump(() => rendered(29) && recent.Count >= 30);
+                Check(grid.Controls.Count == 0 && grid.CanWheelScroll, "媒体页仍逐项创建子窗口或无法滚动");
+                int last = records.Length - 1;
+                Console.WriteLine("GRID loaded " + recent.Count + ", scrolling to last");
+                grid.AutoScrollPosition = new Point(0, Int32.MaxValue);
+                Pump(() => grid.PreviewBounds(last).Bottom <= grid.Height && rendered(last));
+                ChatRecord located = null;
+                grid.RecordActivated += record => located = record;
+                Rectangle card = grid.TileBounds(last);
+                var click = new MouseEventArgs(MouseButtons.Left, 1, card.Left + 30, card.Bottom - 12, 0);
+                foreach (string method in new[] { "OnMouseDown", "OnMouseUp" })
+                    typeof(MediaBrowserGrid).GetMethod(method, BindingFlags.Instance | BindingFlags.NonPublic)
+                        .Invoke(grid, new object[] { click });
+                Check(located == records[0], "滚动到底部点击文件名定位错误");
+                Console.WriteLine("GRID last located, resizing");
+                grid.Size = new Size((int)(570 * scale), (int)(420 * scale));
+                grid.AutoScrollPosition = Point.Empty;
+                Pump(() => rendered(0) && recent.Count <= 24);
                 grid.Visible = false;
-                Pump(() => picture.Image == null);
+                Check(recent.Count == 0, "隐藏网格未释放缩略图");
                 grid.Visible = true;
-                Pump(() => picture.Image != null);
-                picture.Image.Dispose();
-                picture.Image = null;
+                Pump(() => rendered(0));
+                grid.SetRecords(new ChatRecord[0]);
+                Application.DoEvents();
+                Check(!grid.CanWheelScroll && recent.Count == 0, "清空后仍显示旧页");
             }
         }
 

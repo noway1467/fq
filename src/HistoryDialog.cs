@@ -1,7 +1,5 @@
 using System;
 using System.Drawing;
-using System.IO;
-using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -85,6 +83,8 @@ namespace FeiqLight
                 RecordLimit = 500,
                 CharacterLimit = Int32.MaxValue
             };
+            var mediaGrid = new MediaBrowserGrid { Visible = false };
+            mediaGrid.RecordActivated += Locate;
             if (main != null)
             {
                 body.IsPathMissing = main.IsLocalFileMissing;
@@ -92,6 +92,7 @@ namespace FeiqLight
                 Action<string[]> refresh = paths =>
                 {
                     if (!body.IsDisposed) body.NotifyLocalFilesChanged(paths);
+                    if (!mediaGrid.IsDisposed) mediaGrid.NotifyLocalFilesChanged(paths);
                 };
                 main.LocalFilesChanged += refresh;
                 body.Disposed += delegate { main.LocalFilesChanged -= refresh; };
@@ -108,11 +109,6 @@ namespace FeiqLight
             Surface.Controls.Add(top);
 
             int category = categories ? 1 : 0;
-            var mediaGrid = new MediaBrowserGrid
-            {
-                Visible = false,
-                BackColor = Theme.SurfaceContainerLow
-            };
             frame.Controls.Add(mediaGrid);
             var categoryTabs = new FlowLayoutPanel
             {
@@ -334,89 +330,35 @@ namespace FeiqLight
                 }
                 try
                 {
+                    Func<LocalStore.ArchivePage> read = () => store.ReadArchive(
+                        peer.Id, query, wanted, null, request.Token,
+                        record => GlobalHistorySearch.MatchesCategory(record, wantedCategory));
+                    // 归档筛选要逐行反序列化整份历史，即使没达到聊天页的冷读阈值也可能卡住界面。
                     LocalStore.ArchivePage found;
-                    if (store.LargeHistory(peer.Id))
+                    if (store.LargeHistory(peer.Id, 8 * 1024))
                     {
                         summary.Text = I18n.T(String.IsNullOrWhiteSpace(query) ? "正在读取聊天记录…" : "正在搜索…");
-                        found = await Task.Run(
-                            () => store.ReadArchive(
-                                peer.Id,
-                                query,
-                                wanted,
-                                null,
-                                request.Token,
-                                record => GlobalHistorySearch.MatchesCategory(record, wantedCategory)),
-                            request.Token);
+                        frame.Enabled = false;
+                        // 构造窗口或由原生消息触发翻页时，当前线程可能还没有 WinForms 上下文。
+                        if (!(SynchronizationContext.Current is WindowsFormsSynchronizationContext))
+                            SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
+                        found = await Task.Run(read, request.Token);
+                    }
+                    else found = read();
+                    if (request.IsCancellationRequested || IsDisposed) return;
+                    page = found.Page;
+                    if (category == 1)
+                    {
+                        body.Visible = false;
+                        mediaGrid.SetRecords(found.Records);
+                        mediaGrid.Visible = true;
                     }
                     else
                     {
-                        found = store.ReadArchive(
-                            peer.Id,
-                            query,
-                            wanted,
-                            null,
-                            request.Token,
-                            record => GlobalHistorySearch.MatchesCategory(record, wantedCategory));
-                    }
-                    if (request.IsCancellationRequested || IsDisposed) return;
-                    page = found.Page;
-                    body.SetRecords(found.Records, query);
-                    body.Visible = category != 1;
-                    mediaGrid.Visible = category == 1;
-                    while (mediaGrid.Controls.Count > 0) mediaGrid.Controls[0].Dispose();
-                    if (category == 1)
-                    {
-                        foreach (ChatRecord record in found.Records.AsEnumerable().Reverse())
-                        {
-                            FileTransferState[] mediaFiles = (record.Transfers ?? new FileTransferState[0])
-                                .Where(file => MediaPreview.Supported(file.Name))
-                                .ToArray();
-                            if (mediaFiles.Length == 0)
-                            {
-                                mediaFiles = record.GetLocalFiles().Where(MediaPreview.Supported)
-                                    .Select(localPath => new FileTransferState
-                                    {
-                                        Name = Path.GetFileName(localPath),
-                                        LocalPath = localPath
-                                    }).ToArray();
-                            }
-                            var tile = new Panel
-                            {
-                                Width = 164,
-                                Height = 178,
-                                Margin = new Padding(6),
-                                BackColor = Theme.Surface
-                            };
-                            string labelText = (mediaFiles.Length == 0 ? record.ReplySummary() : mediaFiles[0].Name) +
-                                (mediaFiles.Length > 1 ? I18n.Tf("（共 {0} 项）", mediaFiles.Length) : "");
-                            Label caption = Theme.Label(labelText, Theme.Small, Theme.Ink);
-                            caption.Dock = DockStyle.Bottom;
-                            caption.Height = 40;
-                            caption.AutoEllipsis = true;
-                            tile.Controls.Add(caption);
-                            var picture = new PictureBox
-                            {
-                                Dock = DockStyle.Fill,
-                                SizeMode = PictureBoxSizeMode.Zoom,
-                                BackColor = Theme.SurfaceContainerLow,
-                                Cursor = Cursors.Hand,
-                                AccessibleName = I18n.T("定位媒体消息")
-                            };
-                            tile.Controls.Add(picture);
-                            picture.BringToFront();
-                            picture.Disposed += delegate
-                            {
-                                if (picture.Image != null) picture.Image.Dispose();
-                            };
-                            Action locate = () => Locate(record);
-                            picture.Click += delegate { locate(); };
-                            caption.Click += delegate { locate(); };
-                            mediaGrid.Controls.Add(tile);
-                            string path = mediaFiles
-                                .Select(file => file.LocalPath)
-                                .FirstOrDefault(value => !String.IsNullOrEmpty(value));
-                            mediaGrid.Register(picture, path);
-                        }
+                        mediaGrid.Visible = false;
+                        mediaGrid.SetRecords(new ChatRecord[0]);
+                        body.SetRecords(found.Records, query);
+                        body.Visible = true;
                     }
                     if (main != null) main.CheckLocalFilesAsync(found.Records);
                     totalRecords = found.Total;
@@ -455,13 +397,17 @@ namespace FeiqLight
                     if (!request.IsCancellationRequested && !IsDisposed)
                     {
                         body.SetRecords(new ChatRecord[0]);
-                        while (mediaGrid.Controls.Count > 0) mediaGrid.Controls[0].Dispose();
+                        mediaGrid.SetRecords(new ChatRecord[0]);
                         summary.Text = I18n.Dynamic("读取失败：" + error.Message);
                     }
                 }
                 finally
                 {
-                    if (reading == request) reading = null;
+                    if (reading == request)
+                    {
+                        reading = null;
+                        if (!IsDisposed) frame.Enabled = true;
+                    }
                     request.Dispose();
                 }
             };
@@ -476,6 +422,7 @@ namespace FeiqLight
             input.Input.TextChanged += delegate
             {
                 if (suppressDebounce) return;
+                if (reading != null) reading.Cancel();
                 searchDebounce.Stop();
                 searchDebounce.Start();
             };

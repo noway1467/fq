@@ -599,6 +599,7 @@ namespace FeiqLight.Tests
                         using (HistoryDialog dialog = new HistoryDialog(new LocalStore(store.Root), peer))
                         {
                             dialog.Show(main); BubbleHistory stored = Find<BubbleHistory>(dialog, "聊天记录");
+                            Pump(() => stored.Records.Any(r => r.Packet == single.Packet), "附件历史未完成加载");
                             SelectHistoryPacket(stored,single.Packet);
                             IDataObject clipboard = CaptureClipboard();
                             try { stored.ContextMenuStrip.Show(stored, new Point(20, 20)); ClickMenu(stored.ContextMenuStrip, "复制文件路径"); Check(File.Exists(Clipboard.GetText()), "历史右键未复制真实路径"); }
@@ -1290,16 +1291,19 @@ namespace FeiqLight.Tests
                         using(var dialog=new HistoryDialog(store,peer,main)){
                             dialog.Show(main);Application.DoEvents();Check(dialog.Width>760,"聊天记录默认宽度没有增加");
                             Find<Button>(dialog,"图片 / 视频").PerformClick();Application.DoEvents();
-                            MediaBrowserGrid grid=All(dialog).OfType<MediaBrowserGrid>().Single();Check(grid.Visible&&grid.Controls.Count==1,"媒体分类没有在聊天记录内显示");
+                            MediaBrowserGrid grid = All(dialog).OfType<MediaBrowserGrid>().Single();
+                            Pump(() => grid.Visible && grid.AccessibilityObject.GetChildCount() == 1, "媒体分类没有在聊天记录内显示");
                             Button filter=Find<Button>(dialog,"图片 / 视频");SearchBox searchRow=All(dialog).OfType<SearchBox>().Single();
                             Check(filter.RectangleToScreen(filter.ClientRectangle).Bottom<=grid.RectangleToScreen(grid.ClientRectangle).Top,"筛选图标被媒体内容覆盖");
                             Check(Math.Abs(searchRow.PointToScreen(Point.Empty).Y-filter.PointToScreen(Point.Empty).Y)<10,"分类图标没有与搜索框同行");
-                            Control tile=grid.Controls[0];Check(tile.Controls.OfType<PictureBox>().Single().Bottom<=tile.Controls.OfType<Label>().Single().Top,"缩略图遮住文件名");
+                            Check(grid.TileBounds(0).Bottom - grid.PreviewBounds(0).Bottom >= Theme.Small.Height,
+                                "缩略图遮住文件名");
                             Render(dialog,"preview-history-media-"+(dark?"dark":"light"));
                             Find<TextBox>(dialog,"搜索聊天记录").Text="不存在 empty";
-                            Pump(()=>grid.Controls.Count==0,"媒体搜索仍显示旧结果");
+                            Pump(() => grid.AccessibilityObject.GetChildCount() == 0, "媒体搜索仍显示旧结果");
                             Find<Button>(dialog,"全部记录").PerformClick();Find<TextBox>(dialog,"搜索聊天记录").Clear();
-                            Pump(()=>Find<BubbleHistory>(dialog,"聊天记录").Records.Length==1,"返回全部丢失消息");
+                            Pump(() => !grid.Visible && Find<BubbleHistory>(dialog, "聊天记录").Records.Length == 1,
+                                "返回全部丢失消息");
                             dialog.Size=dialog.MinimumSize;Application.DoEvents();Button link=Find<Button>(dialog,"链接");Check(link.Right<=link.Parent.ClientSize.Width,"窄窗分类图标被裁掉");
                             dialog.Size=new Size(880,690);dialog.Close();
                         }

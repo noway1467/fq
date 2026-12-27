@@ -65,6 +65,9 @@ function Get-VerificationPlan([string[]]$Files) {
             Interop = $true; PlanCheck = $true },
         @{ Pattern = '^tests/AndroidInterop\.(cs|java)$'; Interop = $true },
         @{ Pattern = '^src/AssemblyInfo\.cs$'; WindowsPerformance = @('U4') },
+        @{ Pattern = '^src/(MediaBrowserGrid|HistoryDialog)[.]cs$'
+            WindowsMedia = $true; WindowsRecheck = @('旧格式历史媒体')
+            WindowsUiSmoke = @('历史分类：统一入口、空态、搜索与窗口尺寸记忆') },
         @{ Pattern = ('^(src/(MediaPreview|WebpPreview|MediaBrowserGrid)[.]cs|src/third_party/webp/.*|' +
                 'tools/webp-resources[.]ps1|tests/(media-preview[.]ps1|MediaPreviewRegressionTests[.]cs))$')
             WindowsMedia = $true; WindowsTransfer = @('selection') },

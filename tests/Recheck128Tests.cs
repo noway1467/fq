@@ -276,14 +276,24 @@ internal static class Recheck128Tests
             using (var dialog = new HistoryDialog(store, peer, null, "", true))
             {
                 dialog.Show();
-                Pump(() => Controls(dialog).OfType<PictureBox>().Any(p => p.Image != null), "旧媒体未加载缩略图");
-                var picture = Controls(dialog).OfType<PictureBox>().Single();
                 var grid = Controls(dialog).OfType<MediaBrowserGrid>().Single();
-                Check(Field<Dictionary<PictureBox, string>>(grid, "sources")[picture] == imagePath, "未使用旧本机路径");
-                Check(Controls(dialog).OfType<Label>().Any(l => l.Text == Path.GetFileName(imagePath)), "旧文件名未展示");
+                Rectangle preview = grid.PreviewBounds(0);
+                int x = preview.Left + preview.Width / 2;
+                int y = preview.Top + preview.Height / 2;
+                using (var bitmap = new Bitmap(grid.Width, grid.Height))
+                {
+                    Pump(() =>
+                    {
+                        grid.DrawToBitmap(bitmap, grid.ClientRectangle);
+                        return bitmap.GetPixel(x, y).ToArgb() == Color.CornflowerBlue.ToArgb();
+                    }, "旧媒体未从本机路径加载正确缩略图");
+                    Check(bitmap.GetPixel(0, 0).ToArgb() == Theme.Wallpaper.ToArgb(), "媒体与历史背景不一致");
+                }
+                Check(grid.AccessibilityObject.GetChild(0).Name == Path.GetFileName(imagePath), "旧文件名未展示");
                 Snapshot(dialog, Path.Combine(output, "legacy-media-" + (dark ? "dark" : "light") + ".png"));
-                typeof(Control).GetMethod("OnClick", BindingFlags.Instance | BindingFlags.NonPublic)
-                    .Invoke(picture, new object[] { EventArgs.Empty });
+                var click = new MouseEventArgs(MouseButtons.Left, 1, x, y, 0);
+                Invoke(grid, "OnMouseDown", click);
+                Invoke(grid, "OnMouseUp", click);
                 Check(dialog.LocatedRecord.Packet == 128, "媒体点击未定位原消息");
             }
         }

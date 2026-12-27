@@ -31,6 +31,13 @@ namespace FeiqLight.Tests
         private static void SetCursor(Control control) { SendMessage(control.Handle,0x20,control.Handle,new IntPtr(0x02000001)); }
         private static Bitmap Snapshot(Control control) { Bitmap image=new Bitmap(control.Width,control.Height); control.DrawToBitmap(image,new Rectangle(Point.Empty,image.Size)); return image; }
         private static void Render(Control control, string name) { using(Bitmap image=Snapshot(control))image.Save(Path.Combine(output,name+".png"),ImageFormat.Png); }
+        private static void WaitForHistory(Func<bool> ready, string reason)
+        {
+            Stopwatch watch = Stopwatch.StartNew();
+            while (!ready() && watch.ElapsedMilliseconds < 10000) Pump(10);
+            Check(ready(), reason);
+        }
+
         private static void Fill(MainForm main)
         {
             Peer peer=Contact("peer"); main.OpenChat(peer);
@@ -293,8 +300,9 @@ namespace FeiqLight.Tests
                         main.OpenHistory(peer, "定位目标关键词");
                         main.OpenChat(Contact("second"));
                         main.WindowState = FormWindowState.Minimized;
-                        Pump(50);
                         BubbleHistory results = All(dialog).OfType<BubbleHistory>().Single();
+                        WaitForHistory(() => results.Enabled && results.HighlightText == "定位目标关键词" && results.Records.Length == 2,
+                            "搜索结果没有完成加载");
                         results.Refresh();
                         int index = Array.FindIndex(results.Records, r => r.Packet == expected.Packet && r.Outgoing == expected.Outgoing);
                         var areas = (List<Rectangle>)typeof(BubbleHistory).GetField("bounds",
@@ -318,32 +326,32 @@ namespace FeiqLight.Tests
                     using(HistoryDialog pages=new HistoryDialog(store,peer)) {
                         pages.Show();Pump(50);
                         Label count=All(pages).OfType<Label>().Single(label=>label.AccessibleName=="聊天记录搜索结果");
-                        Check(count.Text.Contains("第 1 / 4 页"),"没有显示当前页与总页数");
+                        WaitForHistory(() => count.Text.Contains("第 1 / 4 页"), "没有显示当前页与总页数");
                         Button last = All(pages).OfType<Button>().Single(button => button.Text == "末页");
                         last.PerformClick();
-                        Check(!last.Enabled && count.Text.Contains("第 4 / 4 页"), "末页没有直达最早记录");
+                        WaitForHistory(() => !last.Enabled && count.Text.Contains("第 4 / 4 页"), "末页没有直达最早记录");
                         All(pages).OfType<Button>().Single(button=>button.AccessibleName=="第 3 页").PerformClick();
-                        Check(count.Text.Contains("第 3 / 4 页"),"点击页码没有直达第 3 页");
+                        WaitForHistory(() => count.Text.Contains("第 3 / 4 页"), "点击页码没有直达第 3 页");
                         Check(last.Enabled, "离开末页后按钮仍不可用");
                         TextBox destination=All(pages).OfType<TextBox>().Single(control=>control.AccessibleName=="跳转页码");destination.Text="4";
                         All(pages).OfType<Button>().Single(button=>button.Text=="跳转").PerformClick();
-                        Check(count.Text.Contains("第 4 / 4 页"),"输入页码没有直达末页");
+                        WaitForHistory(() => count.Text.Contains("第 4 / 4 页"), "输入页码没有直达末页");
                         pages.Size=pages.MinimumSize;Pump(30);Render(pages,"numbered-history-pages");
                         TextBox searchBox = All(pages).OfType<TextBox>().Single(control => control.AccessibleName == "搜索聊天记录");
                         searchBox.Text = "上下文消息";
                         destination.Text = "2";
                         All(pages).OfType<Button>().Single(button => button.Text == "跳转").PerformClick();
-                        Check(count.Text.Contains("第 2 / 4 页"), "输入关键词后立即跳转未到达第 2 页");
+                        WaitForHistory(() => count.Text.Contains("第 2 / 4 页"), "输入关键词后立即跳转未到达第 2 页");
                         Pump(240);
                         Check(count.Text.Contains("第 2 / 4 页"), "跳转后未停止搜索防抖，被回弹到第 1 页");
                         searchBox.Text = "上下文";
                         All(pages).OfType<Button>().Single(button => button.AccessibleName == "第 3 页").PerformClick();
-                        Check(count.Text.Contains("第 3 / 4 页"), "输入关键词后立即点页码未到达第 3 页");
+                        WaitForHistory(() => count.Text.Contains("第 3 / 4 页"), "输入关键词后立即点页码未到达第 3 页");
                         Pump(240);
                         Check(count.Text.Contains("第 3 / 4 页"), "点击页码后未停止搜索防抖，被回弹到第 1 页");
                         searchBox.Text = "定位目标关键词";
-                        Pump(220);
-                        Check(count.Text.Contains("第 1 / 1 页"),"更换关键词后没有回到第 1 页");pages.Close();
+                        WaitForHistory(() => count.Text.Contains("第 1 / 1 页"), "更换关键词后没有回到第 1 页");
+                        pages.Close();
                     }
                     for(int number=1000;number<1600;number++)store.Append(new ChatRecord {PeerId=peer.Id,Packet=number,Text=new string('a',7400),State="已收到"});
                     ChatRecord oldest=records.First();

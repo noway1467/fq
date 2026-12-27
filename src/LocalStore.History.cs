@@ -594,10 +594,10 @@ namespace FeiqLight
             }
         }
 
-        internal bool LargeHistory(string peerId)
+        internal bool LargeHistory(string peerId, long threshold = LargeHistoryBytes)
         {
             var file = new FileInfo(HistoryPath(peerId));
-            return file.Exists && file.Length > LargeHistoryBytes;
+            return file.Exists && file.Length > threshold;
         }
 
         internal sealed class ArchivePage
