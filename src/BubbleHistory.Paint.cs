@@ -315,9 +315,10 @@ namespace FeiqLight
                     FileTransferState file = record.Transfers[fileIndex];
                     Size size = m.Media[fileIndex];
                     bool media = CardMedia(record, file);
-                    int height = size.Height + (media && !m.Solo ? Caption + Dp(4) : 0);
+                    FileTitle caption = media && !m.Solo ? MeasureFileTitle(file, Theme.Small, size.Width) : null;
+                    int height = size.Height + (caption == null ? 0 : caption.Height + Dp(4));
                     var area = new Rectangle(origin.X, y, size.Width, height);
-                    if (media) DrawMediaCard(g, area, record, file, meta, m.Solo, item);
+                    if (media) DrawMediaCard(g, area, record, file, meta, caption, item);
                     else DrawFileCard(g, area, record, file, meta, back);
                     fileHits.Add(Tuple.Create(area, record, file.Id));
                     y = area.Bottom + Dp(4);
@@ -490,47 +491,38 @@ namespace FeiqLight
             Theme.DrawFilePage(g, icon, file.Name, ended, active ? file.DisplayPercent : -1, glyph);
             int left = area.Left + FileLabelOffset;
             int width = Math.Max(Dp(20), area.Right - left);
-            var name = new Rectangle(left, area.Y + Dp(7), width, Dp(20));
-            if (highlightText.Length > 0)
+            FileTitle title = MeasureFileTitle(file, Theme.Section, width);
+            int top = area.Y + Dp(7);
+            DrawFileTitle(g, title, left, top, Theme.Ink);
+            int labelTop = top + title.Height + Dp(1);
+            var labelArea = new Rectangle(left, labelTop, width, area.Bottom - labelTop);
+            TextRenderer.DrawText(g, FileProgressLabel(record, file), Theme.Small, labelArea, meta, FileLabelFlags);
+        }
+
+        private void DrawFileTitle(Graphics g, FileTitle title, int left, int top, Color color)
+        {
+            if (title.Highlight != null)
             {
                 GraphicsState clip = g.Save();
-                g.SetClip(name, CombineMode.Intersect);
-                FileHighlight cached = fileHighlights.GetValue(file, key => new FileHighlight());
-                if (cached.Layout == null ||
-                    cached.Name != file.Name ||
-                    cached.Query != highlightText ||
-                    cached.Font != Theme.Section ||
-                    cached.Dpi != g.DpiX)
-                {
-                    cached.Name = file.Name;
-                    cached.Query = highlightText;
-                    cached.Font = Theme.Section;
-                    cached.Dpi = g.DpiX;
-                    cached.Layout = new MessageLayout(file.Name, Theme.Section, Int32.MaxValue / 2, highlightText);
-                }
+                g.SetClip(new Rectangle(left, top, title.Width, title.Height), CombineMode.Intersect);
                 fileLabelLinks.Clear();
-                cached.Layout.Draw(g, name.Location, Theme.Section, fileLabelLinks);
+                title.Highlight.Draw(g, new Point(left, top), title.Font, fileLabelLinks);
                 g.Restore(clip);
+                return;
             }
-            else
-            {
-                TextRenderer.DrawText(
-                    g,
-                    file.Name,
-                    Theme.Section,
-                    name,
-                    Theme.Ink,
-                    TextFormatFlags.EndEllipsis | Tight | TextFormatFlags.VerticalCenter);
-            }
-            string label = FileProgressLabel(record, file);
-            var labelArea = new Rectangle(left, area.Y + Dp(28), width, area.Height - Dp(28));
-            TextRenderer.DrawText(g, label, Theme.Small, labelArea, meta, FileLabelFlags);
+            var line = new Rectangle(left, top, title.Width, title.LineHeight);
+            const TextFormatFlags flags = Tight | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis;
+            TextRenderer.DrawText(g, title.FirstLine, title.Font, line, color, flags);
+            if (title.SecondLine == null) return;
+            line.Y += title.LineHeight;
+            TextRenderer.DrawText(g, title.SecondLine, title.Font, line, color, flags);
         }
 
         private void DrawMediaCard(
-            Graphics g, Rectangle area, ChatRecord record, FileTransferState file, Color meta, bool solo, Item item)
+            Graphics g, Rectangle area, ChatRecord record, FileTransferState file, Color meta, FileTitle caption, Item item)
         {
-            var preview = new Rectangle(area.X, area.Y, area.Width, area.Height - (solo ? 0 : Caption + Dp(4)));
+            bool solo = caption == null;
+            var preview = new Rectangle(area.X, area.Y, area.Width, area.Height - (solo ? 0 : caption.Height + Dp(4)));
             DrawPreview(
                 g,
                 preview,
@@ -557,16 +549,7 @@ namespace FeiqLight
                 Rectangle.Inflate(pill, -Dp(7), 0),
                 Color.White,
                 TextFormatFlags.EndEllipsis | Tight | TextFormatFlags.VerticalCenter);
-            if (!solo)
-            {
-                TextRenderer.DrawText(
-                    g,
-                    file.Name,
-                    Theme.Small,
-                    new Rectangle(area.X, preview.Bottom + Dp(4), area.Width, Caption),
-                    meta,
-                    TextFormatFlags.EndEllipsis | Tight | TextFormatFlags.VerticalCenter);
-            }
+            if (!solo) DrawFileTitle(g, caption, area.X, preview.Bottom + Dp(4), meta);
         }
 
         // 预览按“铺满裁切”显示并圆角；系统缩略图异步生成，未就绪时显示占位而不阻塞绘制。

@@ -689,6 +689,7 @@ Enter 发送，Shift+Enter 换行	Enter to send, Shift+Enter newline
 送达	Delivered
 已发送（非保存确认）	Sent (not yet saved)
 对方已校验保存	Saved by peer
+对方已保存	Saved by peer
 对方已拒绝	Declined by peer
 已拒绝	Declined
 已暂停	Paused

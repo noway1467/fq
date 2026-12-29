@@ -190,8 +190,8 @@ final class ChatCardUi {
         addMediaStatus(frame, m, f, conversation);
         if (!solo) {
             TextView caption = a.text(f.name, 12, m.outgoing ? a.outgoingMeta() : a.MUTED);
-            caption.setSingleLine();
-            caption.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+            caption.setMaxLines(2);
+            caption.setEllipsize(TextUtils.TruncateAt.END);
             caption.setMinHeight(a.dp(26));
             caption.setGravity(Gravity.CENTER_VERTICAL);
             caption.setContentDescription(f.name + "，" + I18n.t("文件操作"));
@@ -232,8 +232,8 @@ final class ChatCardUi {
         card.addView(words, textLayout);
         TextView name = a.text(file.name, 15, a.INK);
         name.setTypeface(null, Typeface.BOLD);
-        name.setSingleLine();
-        name.setEllipsize(TextUtils.TruncateAt.MIDDLE);
+        name.setMaxLines(2);
+        name.setEllipsize(TextUtils.TruncateAt.END);
         words.addView(name);
         TextView label = a.text("", 12, message.outgoing ? a.outgoingMeta() : a.MUTED);
         // 停流时会追加等待提示，窄屏下仍要显示末尾的文件大小。

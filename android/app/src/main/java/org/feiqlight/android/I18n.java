@@ -88,6 +88,7 @@ final class I18n {
     }
 
     static String dynamic(String text) {
+        if ("对方已校验保存".equals(text)) return t("对方已保存");
         if (!isEnglish() || text == null || text.isEmpty()) return text;
         Map<String, String> map = ensureLoaded();
         String exact = map.get(text);

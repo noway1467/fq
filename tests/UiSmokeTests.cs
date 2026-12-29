@@ -1764,6 +1764,43 @@ namespace FeiqLight.Tests
                     // 与自绘控件相同，使用实际 Graphics DPI；系统缩放下 DeviceDpi 不一定等于绘图 DPI。
                     using(Graphics graphics=history.CreateGraphics())Check(rectangles[0].Height<=220*graphics.DpiY/96F&&rectangles[1].Height<=135*graphics.DpiY/96F,"文件气泡残留过大固定空白");
                     var hits=(System.Collections.ICollection)typeof(BubbleHistory).GetField("fileHits",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(history);Check(hits.Count==3,"缺少每个文件的独立卡片");
+                    var cards = (List<Tuple<Rectangle, ChatRecord, int>>)hits;
+                    int shortHeight = cards[0].Item1.Height;
+                    sent.Transfers[0].Name = "Windows-Android-2026-交付资料.zip";
+                    sent.Transfers[1].Name = new string('W', 70) + ".pdf";
+                    sent.Text = "[文件] " + String.Join("、", sent.Transfers.Select(file => file.Name));
+                    sent.Transfers[1].SetOutgoingProgress(100, "对方已校验保存", 0);
+                    history.Delivery(sent);
+                    history.Refresh();
+                    var measureTitle = typeof(BubbleHistory).GetMethod("MeasureFileTitle", BindingFlags.Instance | BindingFlags.NonPublic);
+                    int offset = (int)typeof(BubbleHistory).GetProperty("FileLabelOffset",
+                        BindingFlags.Instance | BindingFlags.NonPublic).GetValue(history, null);
+                    for (int i = 0; i < 2; i++)
+                    {
+                        var file = sent.Transfers[i];
+                        Rectangle card = cards[i].Item1;
+                        object title = measureTitle.Invoke(history, new object[] { file, Theme.Section, card.Width - offset });
+                        string firstLine = (string)title.GetType().GetField("FirstLine", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(title);
+                        string secondLine = (string)title.GetType().GetField("SecondLine", BindingFlags.Instance | BindingFlags.NonPublic).GetValue(title);
+                        Check(card.Height > shortHeight && !String.IsNullOrEmpty(secondLine), "长文件名未撑开第二行");
+                        Check(i == 0 ? firstLine + secondLine == file.Name : secondLine.EndsWith("…"), "文件名省略位置错误");
+                    }
+                    Check(cards[0].Item1.Bottom < cards[1].Item1.Top, "换行后文件点击区域重叠");
+                    Render(window, "preview-file-titles-light");
+                    try
+                    {
+                        I18n.Configure(I18n.En);
+                        Theme.Change(true, "blue");
+                        history.RefreshLanguage();
+                        Check(history.FileProgressLabel(sent, sent.Transfers[1]).Contains("Saved by peer"), "英文回执丢失");
+                        Render(window, "preview-file-titles-dark-en");
+                    }
+                    finally
+                    {
+                        I18n.Configure(I18n.Zh);
+                        Theme.Change(false, "blue");
+                        history.RefreshLanguage();
+                    }
                     for(int i=0;i<12;i++)history.Append(new ChatRecord{Packet=100+i,Text="旧消息阅读位置",Sender="测试",Time=DateTime.Now});
                     history.AutoScrollPosition=new Point(0,40);int y=history.AutoScrollPosition.Y;sent.Transfers[0].Percent=83;history.Delivery(sent);Application.DoEvents();
                     Check(history.AutoScrollPosition.Y==y,"发送进度抢走旧消息位置");Check(received.Transfers[0].Percent==26,"同号入站进度被出站覆盖");

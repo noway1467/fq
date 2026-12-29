@@ -682,6 +682,8 @@ namespace FeiqLight
 
         internal string ProgressStage(string stage)
         {
+            // 已保存回执仍按原状态持久化，聊天和任务列表只缩短展示文字。
+            if (stage == "对方已校验保存") return "对方已保存";
             return waitingForData && MovingBytes(stage) ? stage + " · 等待数据" : stage;
         }
         public string Error { get; set; }

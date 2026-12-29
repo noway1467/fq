@@ -25,7 +25,43 @@ namespace FeiqLight
             int height = TextRenderer.MeasureText(label, Theme.Small, new Size(width, Int32.MaxValue), FileLabelFlags).Height;
             return Math.Max(Dp(20), height + Dp(2));
         }
-        private int Caption { get { return Dp(20); } }
+        private FileTitle MeasureFileTitle(FileTransferState file, Font font, int width)
+        {
+            FileTitle title = fileTitles.GetValue(file, key => new FileTitle());
+            string name = file.Name ?? "";
+            if (title.Name == name && title.Query == highlightText && title.Font == font &&
+                title.Width == width && title.Dpi == DeviceDpi) return title;
+
+            title.Name = name;
+            title.Query = highlightText;
+            title.Font = font;
+            title.Width = width;
+            title.Dpi = DeviceDpi;
+            title.FirstLine = name;
+            title.SecondLine = null;
+            title.Highlight = null;
+            title.LineHeight = Math.Max(Dp(20), TextRenderer.MeasureText("国Ag", font, Size.Empty, Tight).Height + 2);
+            if (highlightText.Length == 0 && TextRenderer.MeasureText(name, font, Size.Empty, Tight).Width <= width)
+                return title;
+
+            // 文件名常常没有空格。复用正文的字符边界，避免拆开表情或组合字符。
+            var layout = new MessageLayout(name, font, width, highlightText);
+            if (layout.LineEnds.Count > 2)
+            {
+                int dots = TextRenderer.MeasureText("…", font, Size.Empty, Tight).Width;
+                MessageLayout shortened = layout.Reflow(Math.Max(1, width - dots));
+                name = shortened.Slice(0, shortened.LineEnds[1]) + "…";
+                layout = new MessageLayout(name, font, width, highlightText);
+            }
+            title.FirstLine = layout.Slice(0, layout.LineEnds[0]);
+            if (layout.LineEnds.Count > 1) title.SecondLine = layout.Slice(layout.LineStarts[1], name.Length);
+            if (highlightText.Length > 0)
+            {
+                title.Highlight = layout;
+                title.LineHeight = layout.LineHeight;
+            }
+            return title;
+        }
         private int stampHeight;
         private int stampDpi;
         private readonly Dictionary<string, int> stampWidths = new Dictionary<string, int>();
@@ -196,7 +232,7 @@ namespace FeiqLight
             if (cards)
             {
                 contentKey += "\u0001" + String.Join(
-                    "|", r.Transfers.Select(file => EffectiveStatus(r, file) + ":" + HasAvailableLocalFile(r, file)));
+                    "|", r.Transfers.Select(file => file.Name + ":" + EffectiveStatus(r, file) + ":" + HasAvailableLocalFile(r, file)));
             }
             contentKey += "\u0001" + r.ReplyPacket + "/" + r.ReplyOutgoing + "/" + r.ReplySender + "/" + r.ReplyPreview;
             string key = contentKey + "\u0001" + maxBubble;
@@ -242,12 +278,14 @@ namespace FeiqLight
                 {
                     if (labels[i] == null)
                     {
-                        height += m.Media[i].Height + Caption + Dp(4);
+                        FileTitle caption = MeasureFileTitle(r.Transfers[i], Theme.Small, m.Media[i].Width);
+                        height += m.Media[i].Height + caption.Height + Dp(4);
                         continue;
                     }
                     int labelHeight = TextRenderer.MeasureText(labels[i], Theme.Small,
                         new Size(labelWidth, Int32.MaxValue), FileLabelFlags).Height;
-                    int rowHeight = Math.Max(Dp(52), Dp(28) + labelHeight + Dp(6));
+                    FileTitle title = MeasureFileTitle(r.Transfers[i], Theme.Section, labelWidth);
+                    int rowHeight = Math.Max(Dp(52), Dp(7) + title.Height + Dp(1) + labelHeight + Dp(6));
                     m.Media[i] = new Size(m.ContentWidth, rowHeight);
                     height += rowHeight;
                 }
@@ -280,6 +318,7 @@ namespace FeiqLight
             foreach (FileTransferState f in r.Transfers ?? new FileTransferState[0])
             {
                 sb.Append(f.Id).Append(':')
+                    .Append(f.Name).Append(':')
                     .Append(f.Percent).Append(':')
                     .Append(f.ProgressStage(EffectiveStatus(r, f))).Append(':')
                     .Append(f.BytesPerSecond > 0 ? Theme.SizeText((long)f.BytesPerSecond) : "").Append(':')

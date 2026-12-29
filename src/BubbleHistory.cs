@@ -85,8 +85,16 @@ namespace FeiqLight
         internal bool IsDraggingFile { get; private set; }
         private Action pressedAction;
         private string highlightText = "";
-        private sealed class FileHighlight { internal string Name,Query;internal Font Font;internal float Dpi;internal MessageLayout Layout; }
-        private readonly System.Runtime.CompilerServices.ConditionalWeakTable<FileTransferState,FileHighlight> fileHighlights=new System.Runtime.CompilerServices.ConditionalWeakTable<FileTransferState,FileHighlight>();
+        private sealed class FileTitle
+        {
+            internal string Name, Query, FirstLine, SecondLine;
+            internal Font Font;
+            internal int Dpi, Width, LineHeight;
+            internal MessageLayout Highlight;
+            internal int Height { get { return SecondLine == null ? LineHeight : LineHeight * 2; } }
+        }
+        private readonly System.Runtime.CompilerServices.ConditionalWeakTable<FileTransferState, FileTitle> fileTitles =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<FileTransferState, FileTitle>();
         private readonly List<Tuple<Rectangle,string>> fileLabelLinks=new List<Tuple<Rectangle,string>>();
         internal int RecordLimit = 200;
         internal int CharacterLimit = 200000;

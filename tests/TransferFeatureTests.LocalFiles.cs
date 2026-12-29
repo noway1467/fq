@@ -386,7 +386,7 @@ namespace FeiqLight.Tests
                     list.SelectedIndex = TransferIndex(list, complete.Packet, 0);
                     row = list.SelectedItem;
                     Check(Property<bool>(row, "Complete") && Property<int>(row, "DisplayPercent") == 100 &&
-                        Property<string>(row, "StatusText") == "本机已删除 · 100% · 对方已校验保存" &&
+                        Property<string>(row, "StatusText") == "本机已删除 · 100% · 对方已保存" &&
                         Field<Label>(window, "detail").Text == "本机原文件已移动或删除：" + path, "出站原文件缺失覆盖了对方保存证明");
                     File.WriteAllText(path, "source");
                     CheckStorage(main);

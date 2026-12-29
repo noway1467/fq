@@ -157,6 +157,12 @@ function Get-VerificationPlan([string[]]$Files) {
             GuestBrowser = $true; WindowsTransfer = @('guest-text') },
         @{ Pattern = '^src/SettingsDialog(\.Controls)?\.cs$'; WindowsSend = @('自动重试开关') },
         @{ Pattern = '^src/BubbleHistory\.Layout\.cs$'; WindowsRecheck = @('草稿') },
+        @{ Pattern = '^src/(BubbleHistory([.](Paint|Layout))?|Models|TransferWindow)[.]cs$'
+            WindowsChat = @('媒体传输进度：等待、续传、校验与重收不丢百分比')
+            WindowsUiSmoke = @('文件进度卡片：逐文件渲染、方向隔离与更新不抢滚动') },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(ChatCardUi|I18n)[.]java$'
+            AndroidTests = @("${android}UiTest.fileProgressRendersPerCardAndUpdatesWithoutRebuildingOrStealingScroll",
+                "${android}UiTest.mediaBubblesKeepAspectRatioOverlayMenuAndStableDecodedLayout") },
         @{ Pattern = '^src/BubbleHistory[.](Paint|Media)[.]cs$'
             WindowsChat = @('图片气泡：比例、贴边、状态标签、文件命中与异步阅读位置') },
         @{ Pattern = '^(src/BubbleHistory(\.Layout)?|tests/ChatRegressionTests(\.Runner)?)\.cs$'

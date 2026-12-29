@@ -332,7 +332,10 @@ public final class UiTest extends UiTestSupport {
         try {
             settle(service);LanNode.Peer peer=new LanNode.Peer(LanNode.endpoint("127.0.0.1:32425"),"progress","test","文件传输测试","");
             LanNode.Message sent=new LanNode.Message();sent.number=88;sent.outgoing=true;sent.time=System.currentTimeMillis();sent.state="已送达";sent.text="";
-            sent.files.add(new Protocol.Attachment(0,"大文件.zip",1073741824,0));sent.files.add(new Protocol.Attachment(1,"报告.pdf",2048,0));
+            String twoLines = "Windows-Android-2026-交付资料.zip";
+            String tooLong = "Project-".repeat(10) + "报告.pdf";
+            sent.files.add(new Protocol.Attachment(0, twoLines, 1073741824, 0));
+            sent.files.add(new Protocol.Attachment(1, tooLong, 2048, 0));
             LanNode.Message received=new LanNode.Message();received.number=88;received.time=sent.time;received.state="已收到";received.text="";received.files.add(new Protocol.Attachment(0,"接收文件.mp4",1073741824,0));
             service.incoming(peer,sent,false);service.incoming(peer,received,false);settle(service);invoke(activity,"open",String.class,peer.id());settle(service);service.remove(activity);
             Method progress=ChatService.class.getDeclaredMethod("fileProgress",String.class,long.class,long.class,boolean.class,int.class,String.class,LanNode.Transfer.class);progress.setAccessible(true);
@@ -345,6 +348,14 @@ public final class UiTest extends UiTestSupport {
             LinearLayout messages=(LinearLayout)field(activity,"messages");List<FileBadge> bars=new ArrayList<>();for(View v:descendants(messages))if(v instanceof FileBadge)bars.add((FileBadge)v);
             assertEquals(3,bars.size());assertEquals(47,bars.get(0).getProgress());assertEquals(0,bars.get(1).getProgress());assertEquals(26,bars.get(2).getProgress());
             assertEquals(FileBadge.SENDING,bars.get(0).mode());assertEquals("ZIP",bars.get(0).extension());assertEquals(FileBadge.FILE,bars.get(1).mode());assertEquals("PDF",bars.get(1).extension());assertEquals(FileBadge.RECEIVING,bars.get(2).mode());
+            for (String name : new String[]{twoLines, tooLong}) {
+                TextView title = (TextView) descendants(messages).stream()
+                        .filter(v -> v instanceof TextView && name.contentEquals(((TextView) v).getText()))
+                        .findFirst().orElseThrow();
+                assertEquals(name, 2, title.getLineCount());
+                assertEquals(name, name.equals(tooLong), title.getLayout().getEllipsisCount(1) > 0);
+                assertEquals(name, 0, title.getLayout().getEllipsisCount(0));
+            }
             screenshot(activity,"android-file-progress");
             List<View> bubbles=new ArrayList<>();for(View v:descendants(messages))if(v.getBackground() instanceof BubbleDrawable)bubbles.add(v);
             float density=activity.getResources().getDisplayMetrics().density;
@@ -420,7 +431,10 @@ public final class UiTest extends UiTestSupport {
                     activity.transfersChanged();shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400));measure(root,786,1704,true);
                     final String prefix=percents[phase]+"% · ";
                     TextView badge=(TextView)descendants(frame).stream().filter(v->v instanceof TextView&&((TextView)v).getText().toString().startsWith(prefix)).findFirst().orElseThrow(()->new AssertionError("媒体卡没有百分比："+prefix));
-                    assertTrue(badge.getText().toString().contains(phases[phase]));assertEquals(phase==1,badge.getText().toString().contains("/s"));assertEquals(rings[phase],picture.progress());
+                    String label = "对方已校验保存".equals(phases[phase]) ? "对方已保存" : phases[phase];
+                    assertTrue(badge.getText().toString().contains(label));
+                    assertEquals(phase == 1, badge.getText().toString().contains("/s"));
+                    assertEquals(rings[phase], picture.progress());
                     if(phase==2)snapshotView(root,"android-progress-"+(dark?"dark":"light"));
                     if(phase==4){settle(service);ChatStore.TransferState stored=((ChatStore)field(service,"store")).transfer(ChatService.fileKey(peer.id(),rows.get(0).number,0,true));assertEquals("对方已校验保存",stored.state);assertEquals(100,stored.percent);}
                 }

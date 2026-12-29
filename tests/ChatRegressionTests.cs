@@ -193,7 +193,7 @@ namespace FeiqLight.Tests
                 current.SetOutgoingProgress(100,"已发送，等待校验保存",0);history.Delivery(record);history.Refresh();
                 Check(BubbleHistory.FileProgressLabel(current).StartsWith("100% · 已发送，等待校验保存") && !BubbleHistory.FileProgressLabel(current).Contains("/s") && RingPixels(history,second,"progress-"+(dark?"dark":"light"))>35,"100% 等待确认时错画播放按钮、大小或假速度");
                 current.SetOutgoingProgress(100,"对方已校验保存",0);history.Delivery(record);history.Refresh();
-                Check(BubbleHistory.FileProgressLabel(current).StartsWith("100% · 对方已校验保存") && RingPixels(history,second,null)==0,"已确认保存仍在转圈或丢失最终进度");
+                Check(BubbleHistory.FileProgressLabel(current).StartsWith("100% · 对方已保存") && RingPixels(history,second,null)==0,"已确认保存仍在转圈或丢失最终进度");
                 Check(!current.SetOutgoingProgress(27,"重新发送中",2048) && current.DisplayPercent==27 && current.Percent==100,"重收瞬时进度改写了原保存确认");
                 var store=new LocalStore(Path.Combine(folder,dark?"dark":"light"));store.Append(record);
                 var saved=store.History(record.PeerId,1).Single().Transfers[1];Check(saved.DisplayStatus()=="对方已校验保存"&&saved.DisplayPercent==100,"重启后出现伪造的活跃重收");

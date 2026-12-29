@@ -660,7 +660,8 @@ namespace FeiqLight
                     if (secondary.ForeColor != color) secondary.ForeColor = color;
                     bool enabled=!taskOperationPending;if(secondary.Enabled!=enabled)secondary.Enabled=enabled;
                 }
-                detailText = local ? item.File.LocalPath : I18n.Dynamic(String.IsNullOrEmpty(item.File.Error) ? item.State : item.File.Error);
+                detailText = local ? item.File.LocalPath : I18n.Dynamic(String.IsNullOrEmpty(item.File.Error)
+                    ? item.File.ProgressStage(item.State) : item.File.Error);
                 if (!local && !item.Record.Outgoing && !String.IsNullOrEmpty(item.File.LocalPath) && (item.RawState == "已保存" || item.RawState.StartsWith("已接收", StringComparison.Ordinal))) detailText = I18n.Dynamic("本机文件已移动或删除：" + item.File.LocalPath);
                 if (!local && item.Record.Outgoing && !String.IsNullOrEmpty(item.File.LocalPath)) detailText = I18n.Dynamic((item.RawState == "对方已校验保存" ? "本机原文件已移动或删除：" : "文件已删除或不可用：") + item.File.LocalPath);
             }
