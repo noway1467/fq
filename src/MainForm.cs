@@ -99,6 +99,7 @@ namespace FeiqLight
                 () => network.Settings.AutoRetryTransfers);
             Receives.Changed = ScheduleReceives;
             diagnostics = new Diagnostics(store.Root, () => network.Settings.DiagnosticsEnabled);
+            network.BeginRefreshTiming = diagnostics.BeginRefresh;
             this.network = network;
             this.store = store;
             GuestShares = new GuestShares(this, network, store.Root);

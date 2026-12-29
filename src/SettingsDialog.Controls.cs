@@ -528,6 +528,42 @@ namespace FeiqLight
             get { return Theme.Dark ? Theme.Canvas : Theme.Surface; }
         }
 
+        private void ExportDiagnostics(Diagnostics journal)
+        {
+            string title = I18n.T("导出诊断记录");
+            try
+            {
+                using (var picker = new SaveFileDialog
+                {
+                    Title = title,
+                    Filter = I18n.T("文本文件 (*.txt)|*.txt"),
+                    FileName = "FeiQ-diagnostics-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".txt",
+                    DefaultExt = "txt",
+                    RestoreDirectory = true,
+                    OverwritePrompt = false
+                })
+                {
+                    picker.FileOk += delegate(object sender, System.ComponentModel.CancelEventArgs e)
+                    {
+                        if (!System.IO.File.Exists(picker.FileName)) return;
+                        e.Cancel = true;
+                        using (var notice = new NoticeDialog(title, I18n.T("文件已存在，请换个文件名。")))
+                            notice.ShowDialog(this);
+                    };
+                    if (picker.ShowDialog(this) != DialogResult.OK) return;
+                    string result = journal.Export(picker.FileName)
+                        ? I18n.T("诊断记录已导出")
+                        : I18n.T("暂无记录。请开启诊断并保存，再刷新联系人。");
+                    using (var notice = new NoticeDialog(title, result)) notice.ShowDialog(this);
+                }
+            }
+            catch (Exception error)
+            {
+                using (var notice = new NoticeDialog(I18n.T("诊断导出失败"), I18n.Dynamic(error.Message)))
+                    notice.ShowDialog(this);
+            }
+        }
+
         private TableLayoutPanel StorageActions(params Button[] buttons)
         {
             var grid = new BufferedLayoutTable

@@ -54,11 +54,14 @@ namespace FeiqLight
         }
         private void CancelReverseRequests(){CloseFileBatches(null);transportEpoch++;foreach(ReverseRequest request in reverseRequests.Values)request.Ready.Set();reverseRequests.Clear();}
 
-        private void Send(byte[] bytes, IPEndPoint endpoint)
+        private void Send(byte[] bytes, IPEndPoint endpoint, RefreshTiming timing = null, bool broadcast = false)
         {
+            if (timing != null) timing.Step(RefreshPhase.SendWait);
             lock (sendGate)
             {
+                if (timing != null) timing.Step(RefreshPhase.Route);
                 ConfigureDatagramRoute(endpoint);
+                if (timing != null) timing.Step(broadcast ? RefreshPhase.BroadcastUdp : RefreshPhase.UnicastUdp);
                 udp.Send(bytes, bytes.Length, endpoint);
             }
         }

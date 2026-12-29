@@ -146,6 +146,9 @@ function Get-VerificationPlan([string[]]$Files) {
         @{ Pattern = '^(src/RemoteDesktop|tests/ToolsTests\.Desktop)\.cs$'; DesktopInput = $true; Browser = @('interaction') },
         @{ Pattern = '^src/LanService\.cs$'; WindowsSend = @('工具回连额度'); Interop = $true },
         @{ Pattern = '^src/LanService(\.Transport)?\.cs$'; WindowsConnection = @('退出') },
+        @{ Pattern = '^src/(Diagnostics|LanService([.](RefreshTiming|Discovery|Transport))?|MainForm([.]Menus)?|SettingsDialog([.]Controls)?)[.]cs$'
+            WindowsConnection = @('慢刷新')
+            WindowsUiSmoke = @('诊断：默认关闭、持久化、轮转限额及清除不影响历史') },
         @{ Pattern = '^src/History(Backup|StorageDialog)\.cs$'; WindowsReview = @('历史缺失时间', '旧附件备份') },
         @{ Pattern = '^src/(ChatRecord|LocalStore\.History|GlobalHistorySearch)\.cs$'
             WindowsReview = @('旧附件检索', '旧附件备份'); WindowsRecheck = @('旧格式历史媒体') },

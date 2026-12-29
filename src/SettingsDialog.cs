@@ -52,7 +52,8 @@ namespace FeiqLight
             Func<Task<HistoryCompactionResult>> compactHistory = null,
             Action<IWin32Window> manageHistory = null,
             Func<string> connectionDetails = null,
-            Action<IWin32Window> cleanupHistory = null)
+            Action<IWin32Window> cleanupHistory = null,
+            Diagnostics journal = null)
         {
             Text = I18n.T("设置");
             ClientSize = new Size(740, 720);
@@ -416,13 +417,13 @@ namespace FeiqLight
             {
                 Text = I18n.T("记录故障诊断"),
                 AccessibleName = I18n.T("记录故障诊断"),
-                Description = I18n.T("仅记时间与事件码（限 128 KiB），不含聊天与路径"),
+                Description = I18n.T("保存后记录事件、刷新耗时和设备数量，最多 128 KiB"),
                 Checked = current.DiagnosticsEnabled,
                 BackColor = Theme.Surface
             };
             diagnostics.SetBounds(26, 700, 458, 52);
             body.Controls.Add(diagnostics);
-            var journal = new Diagnostics(dataPath, () => current.DiagnosticsEnabled);
+            if (journal == null) journal = new Diagnostics(dataPath, () => current.DiagnosticsEnabled);
             Button viewLog = Theme.Button(I18n.T("查看诊断记录"), delegate
             {
                 try
@@ -441,6 +442,8 @@ namespace FeiqLight
             viewLog.SetBounds(26, 798, 168, 36);
             StyleAction(viewLog);
             body.Controls.Add(viewLog);
+            Button exportLog = Theme.Button(I18n.T("导出诊断记录"), delegate { ExportDiagnostics(journal); }, false);
+            StyleAction(exportLog);
             Button clearLog = Theme.Button(I18n.T("清除诊断记录"), delegate
             {
                 try { journal.Clear(); }
@@ -715,20 +718,19 @@ namespace FeiqLight
                 {
                     var logActions = new TableLayoutPanel
                     {
-                        ColumnCount = 2,
+                        ColumnCount = 3,
                         RowCount = 1,
                         Height = 40,
                         Margin = new Padding(cardInset, 4, cardInset, 6),
                         BackColor = Theme.Surface
                     };
-                    logActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-                    logActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
-                    viewLog.Dock = DockStyle.Fill;
-                    clearLog.Dock = DockStyle.Fill;
-                    viewLog.Margin = new Padding(0, 0, 6, 0);
-                    clearLog.Margin = new Padding(6, 0, 0, 0);
-                    logActions.Controls.Add(viewLog, 0, 0);
-                    logActions.Controls.Add(clearLog, 1, 0);
+                    foreach (Button action in new[] { viewLog, exportLog, clearLog })
+                    {
+                        logActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F / 3));
+                        action.Dock = DockStyle.Fill;
+                        action.Margin = new Padding(action == viewLog ? 0 : 4, 0, action == clearLog ? 0 : 4, 0);
+                        logActions.Controls.Add(action);
+                    }
                     row = logActions;
                 }
                 else

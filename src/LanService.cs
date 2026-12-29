@@ -118,6 +118,7 @@ namespace FeiqLight
         private volatile HashSet<IPAddress> localAddresses;
         private readonly object sendGate = new object();
         internal Func<List<LanNetwork.Link>> NetworkLinks = LanNetwork.Scan;
+        internal Func<RefreshSource, RefreshTiming> BeginRefreshTiming { get; set; }
         private List<LanNetwork.Link> links = new List<LanNetwork.Link>();
         private string networkKey;
         private TimeSpan lastMaintenance;
@@ -212,7 +213,7 @@ namespace FeiqLight
                 if (!LoopbackOnly) { NetworkChange.NetworkAddressChanged += OnNetworkChanged; NetworkChange.NetworkAvailabilityChanged += OnNetworkChanged; }
                 lastMaintenance=clock.Elapsed;
                 timer = new Timer(Tick, null, 1000, 1000);
-                Refresh();
+                RefreshAutomatic(RefreshSource.Startup);
                 string receiveRoot = Settings.ReceiveFolder;
                 Task.Run(() => { try { ReceiveStorage.CleanExpiredPartials(receiveRoot, DateTime.UtcNow); } catch (Exception e) { Report("过期断点清理未完成：" + e.Message); } });
             }

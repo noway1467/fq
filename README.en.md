@@ -40,6 +40,7 @@
 - **Updating** — Exit FeiQ and replace `FeiQ.exe` in the same folder on Windows (preserves tray icon preferences), or install `FeiQ-android.apk` over the existing app on Android. Settings and history are kept.
 - **Clipboard & background (Android)** — Enable **Clipboard Sync** in a contact's menu; background clipboard reading or auto-restoring the background helper requires Shizuku 13+. You can also add the FeiQ Quick Settings tile.
 - **Storage & backups** — Android saves to `Download/FeiQ` by default; change the folder, clean received files or import/export `.fqh` backups under **Settings → Files**.
+- **Slow contact refresh on Windows** — Enable **Diagnostic logging** under **Settings → Logs** and save. During or after a slow refresh, return to **Logs**, select **Export Logs** and share the `.txt` file with the developer.
 - **Reconnecting after clearing data** — Pair again, then choose **Link Old Chat** in the new contact's menu to merge previous history.
 
 ## Development

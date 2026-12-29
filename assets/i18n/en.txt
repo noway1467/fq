@@ -266,6 +266,13 @@ English	English
 请先选择背景图片	Choose a wallpaper image first
 背景图片不可用，已使用内置背景	Wallpaper unavailable; using built-in
 记录故障诊断	Diagnostic logging
+保存后记录事件、刷新耗时和设备数量，最多 128 KiB	Logs events, refresh times and device counts after saving (128 KiB max)
+导出诊断记录	Export Logs
+诊断记录已导出	Diagnostic logs exported
+诊断导出失败	Could not export logs
+暂无记录。请开启诊断并保存，再刷新联系人。	No logs yet. Enable logging, save settings and refresh contacts.
+文件已存在，请换个文件名。	File already exists. Choose another name.
+文本文件 (*.txt)|*.txt	Text files (*.txt)|*.txt
 仅记时间与事件码（限 128 KiB），不含聊天与路径	Logs timestamps and event codes only (max 128 KiB), no text or paths
 查看诊断记录	View Logs
 清除诊断记录	Clear Logs

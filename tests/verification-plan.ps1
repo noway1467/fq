@@ -60,7 +60,11 @@ Case '共用终端和页面只选一次浏览器回归' {
 }
 Case '连接状态与退出回归有登记入口，同一套筛选只执行一次' {
     $plan = Get-VerificationPlan @('src/LanService.cs', 'src/LanService.Transport.cs')
-    Check ($plan.WindowsConnection.Count -eq 1 -and $plan.WindowsConnection -contains '退出') '遗漏退出回归'
+    Check ($plan.WindowsConnection.Count -eq 2 -and $plan.WindowsConnection -contains '退出' -and
+        $plan.WindowsConnection -contains '慢刷新') '遗漏退出或慢刷新回归'
+    $plan = Get-VerificationPlan @('src/Diagnostics.cs', 'src/LanService.RefreshTiming.cs')
+    Check (!$plan.Unmapped.Count -and $plan.WindowsConnection -contains '慢刷新' -and
+        $plan.WindowsUiSmoke -match '诊断：默认关闭') '刷新计时或诊断开关未选测'
     $plan = Get-VerificationPlan @('src/LanService.Transport.cs', 'tests/ConnectionStatusTests.cs',
         'tests/connection-status.ps1')
     Check ($plan.WindowsConnection.Count -eq 1 -and $plan.WindowsConnection -contains '*') '连接状态筛选未合并'

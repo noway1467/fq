@@ -33,19 +33,32 @@ namespace FeiqLight
         private readonly Dictionary<IPEndPoint,ProbeCooldown> probeCooldowns=new Dictionary<IPEndPoint,ProbeCooldown>();
         private readonly SemaphoreSlim coldProbeSlots=new SemaphoreSlim(2,2);
         public void Probe(IPEndPoint endpoint) { Probe(endpoint, false, true); }
-        private void Probe(IPEndPoint endpoint, bool broadcast,bool urgent=false)
+        private void Probe(IPEndPoint endpoint, bool broadcast, bool urgent = false, RefreshTiming timing = null)
         {
             if (endpoint.Address.AddressFamily != AddressFamily.InterNetwork) throw new ArgumentException("目前仅支持 IPv4。");
             bool allowed = LoopbackOnly ? IPAddress.IsLoopback(endpoint.Address) : LanNetwork.Route(links, endpoint.Address) != null;
             bool schedule = !broadcast && tcp != null && !disposed && HeartbeatRetry >= TimeSpan.FromSeconds(1) && allowed;
             try
             {
-                Send(Encode(Protocol.Entry | Protocol.CapUtf8 | Protocol.FileAttach, Protocol.Field(Settings.Nickname), Protocol.Field(Settings.Group)), endpoint);
+                if (timing != null)
+                {
+                    if (broadcast) timing.Broadcasts++;
+                    else timing.Unicasts++;
+                }
+                byte[] packet = Encode(Protocol.Entry | Protocol.CapUtf8 | Protocol.FileAttach,
+                    Protocol.Field(Settings.Nickname), Protocol.Field(Settings.Group));
+                Send(packet, endpoint, timing, broadcast);
+            }
+            catch (SocketException e)
+            {
+                if (timing != null) timing.Error(e);
+                throw;
             }
             finally
             {
                 if (schedule)
                 {
+                    if (timing != null) timing.Step(RefreshPhase.ScheduleTcp);
                     lock (gate) {
                         if(urgent)probeCooldowns.Remove(endpoint);
                         ProbeCooldown cooldown;
@@ -53,30 +66,82 @@ namespace FeiqLight
                     }
                     ScheduleTcpFallback();
                 }
+                if (timing != null) timing.Step(broadcast ? RefreshPhase.Broadcast : RefreshPhase.Unicast);
             }
         }
-        public void Refresh() { Refresh(true); }
-        private void Refresh(bool urgent)
+
+        private void RefreshAutomatic(RefreshSource source)
+        {
+            RefreshTiming timing = BeginRefreshTiming == null ? null : BeginRefreshTiming(source);
+            try
+            {
+                if (source == RefreshSource.NetworkChange) RevalidateWithTiming(timing);
+                else Refresh(source != RefreshSource.Timer, timing);
+            }
+            catch (Exception error)
+            {
+                if (timing != null) timing.Error(error);
+                throw;
+            }
+            finally
+            {
+                if (timing != null) timing.Finish();
+            }
+        }
+
+        public void Refresh() { Refresh(true, null); }
+        private void Refresh(bool urgent, RefreshTiming timing)
         {
             // 切换网络后本机地址会变，先更新自身过滤再广播，避免把自己的新地址当成联系人。
             lastRefresh = DateTime.UtcNow;
             if (!LoopbackOnly)
             {
-                List<LanNetwork.Link> next=NetworkLinks();string key=LanNetwork.Key(next);
-                bool reset=networkKey!=null&&networkKey!=key;lock(sendGate){links=next;networkKey=key;}
-                localAddresses=new HashSet<IPAddress>(next.Select(l=>l.Address));localAddresses.Add(IPAddress.Loopback);
-                if(reset)ResetNetwork();
+                if (timing != null) timing.Step(RefreshPhase.Scan);
+                List<LanNetwork.Link> next = NetworkLinks();
+                string key = LanNetwork.Key(next);
+                bool reset = networkKey != null && networkKey != key;
+                if (timing != null)
+                {
+                    timing.Links = next.Count;
+                    timing.Step(RefreshPhase.PublishWait);
+                }
+                lock (sendGate)
+                {
+                    if (timing != null) timing.Step(RefreshPhase.ApplyLinks);
+                    links = next;
+                    networkKey = key;
+                }
+                localAddresses = new HashSet<IPAddress>(next.Select(l => l.Address));
+                localAddresses.Add(IPAddress.Loopback);
+                if (reset)
+                {
+                    if (timing != null) timing.Step(RefreshPhase.Reset);
+                    ResetNetwork();
+                }
+                if (timing != null) timing.Step(RefreshPhase.Broadcast);
                 foreach (IPAddress address in next.Select(l=>l.Broadcast).Distinct())
-                    try { Probe(new IPEndPoint(address, Port), true); } catch (SocketException e) { Report("广播失败：" + e.Message); }
+                {
+                    try { Probe(new IPEndPoint(address, Port), true, false, timing); }
+                    catch (SocketException e) { Report("广播失败：" + e.Message); }
+                }
             }
             // 单播补充广播；只有收到真实报文才置为在线，不把历史地址伪装成在线联系人。
+            if (timing != null) timing.Step(RefreshPhase.Targets);
             List<Peer> known = Peers;
-            IEnumerable<IPEndPoint> targets = known.Select(p => p.Endpoint).Concat(AppSettings.NormalizeKnownPeers(Settings.KnownPeers).Select(AppSettings.ParseKnownPeer)).Distinct();
+            if (timing != null)
+            {
+                timing.Peers = known.Count;
+                timing.Online = known.Count(peer => peer.Online);
+            }
+            IEnumerable<IPEndPoint> targets = known.Select(p => p.Endpoint)
+                .Concat(AppSettings.NormalizeKnownPeers(Settings.KnownPeers).Select(AppSettings.ParseKnownPeer)).Distinct();
+            if (timing != null) timing.Step(RefreshPhase.Unicast);
             foreach (IPEndPoint target in targets)
             {
                 if (LoopbackOnly && !IPAddress.IsLoopback(target.Address)) continue;
                 if(!LoopbackOnly&&LanNetwork.Route(links,target.Address)==null)continue;
-                try { Probe(target,false,urgent); } catch (SocketException e) { Report("刷新联系人失败：" + e.Message); }
+                try { Probe(target, false, urgent, timing); }
+                catch (SocketException e) { Report("刷新联系人失败：" + e.Message); }
             }
         }
         private void ResetNetwork()
@@ -98,15 +163,17 @@ namespace FeiqLight
             Action reset=NetworkReset;if(reset!=null)reset();Changed();
         }
         // 网络切换或用户刷新时立即复核：仍能回应的联系人保持在线，失联者约 6 秒内离线。
-        public void Revalidate()
+        public void Revalidate() { RevalidateWithTiming(null); }
+        internal void RevalidateWithTiming(RefreshTiming timing)
         {
+            if (timing != null) timing.Step(RefreshPhase.Verify);
             lock (gate)
             {
                 verifyFrom = clock.Elapsed;
                 foreach (Peer peer in peers.Values)
                     if (peer.Misses == 0) peer.Probed = verifyFrom - HeartbeatRetry;
             }
-            Refresh();
+            Refresh(true, timing);
         }
         // 系统地址通知常成批到达，只记标记，由每秒维护合并处理。
         private void OnNetworkChanged(object sender, EventArgs e) { Interlocked.Exchange(ref networkDirty, 1); }
@@ -243,8 +310,8 @@ namespace FeiqLight
                 RetryReleases();
                 foreach (Pending item in failed) NotifyDelivery(item.Record);
                 if (changed) Changed();
-                if (Interlocked.Exchange(ref networkDirty, 0) != 0) Revalidate();
-                else if ((DateTime.UtcNow - lastRefresh).TotalSeconds >= 30) Refresh(false);
+                if (Interlocked.Exchange(ref networkDirty, 0) != 0) RefreshAutomatic(RefreshSource.NetworkChange);
+                else if ((DateTime.UtcNow - lastRefresh).TotalSeconds >= 30) RefreshAutomatic(RefreshSource.Timer);
             }
             catch (ObjectDisposedException) { }
             catch (Exception e) { Report("网络维护失败：" + e.Message); }

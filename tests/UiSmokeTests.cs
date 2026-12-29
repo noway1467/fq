@@ -1824,9 +1824,30 @@ namespace FeiqLight.Tests
                     return fields.Length==2&&DateTime.TryParseExact(fields[0],"O",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.RoundtripKind,out time)&&time.Kind==DateTimeKind.Utc&&fields[1]==DiagnosticEvent.FileStatus.ToString();
                 }),"诊断包含时间和固定事件码之外的信息");
                 log.Clear();Check(Directory.GetFiles(Path.Combine(folder,"diagnostics")).Length==0&&File.Exists(Path.Combine(folder,"settings.json")),"清除误删设置");
+                string export = Path.Combine(folder, "report.txt");
+                Check(log.BeginRefresh(RefreshSource.Manual) == null && !log.Export(export) && !File.Exists(export),
+                    "默认关闭时启动了计时或导出了空文件");
+                settings.DiagnosticsEnabled = true;
+                var pending = log.BeginRefresh(RefreshSource.Manual);
+                var background = log.BeginRefresh(RefreshSource.NetworkChange);
+                pending.Step(RefreshPhase.Scan);
+                pending.Error(new IOException("私人路径 " + folder));
+                Check(log.Export(export) && File.ReadAllText(export).Contains("errorAt=Scan code=") &&
+                    !File.ReadAllText(export).Contains(folder), "诊断未提供错误位置或包含异常正文");
+                string original = File.ReadAllText(export);
+                bool refused = false;
+                try { log.Export(export); }
+                catch (IOException) { refused = true; }
+                Check(refused && File.ReadAllText(export) == original, "导出覆盖了已有文件");
+                log.Clear();
+                pending.Finish();
+                background.Finish();
+                Check(!log.Read().Contains("Refresh"), "清除后在途记录重新出现");
+                settings.DiagnosticsEnabled = false;
                 settings.ReceiveFolder=Path.Combine(folder,"received");
                 using(SettingsDialog dialog=new SettingsDialog(settings,folder,2425)) {
                     dialog.Show();Application.DoEvents();SettingsTab(dialog,"诊断");ToggleSwitch toggle=Find<ToggleSwitch>(dialog,"记录故障诊断");Check(!toggle.Checked,"诊断开关默认不符");toggle.Checked=true;
+                    Check(Button(dialog, "导出诊断记录").Visible, "未显示诊断导出入口");
                     Panel scroll=(Panel)typeof(SettingsDialog).GetField("body",BindingFlags.Instance|BindingFlags.NonPublic).GetValue(dialog);scroll.ScrollControlIntoView(Button(dialog,"清除诊断记录"));Application.DoEvents();Render(dialog,"preview-diagnostics-settings");
                     Button(dialog,"保存").PerformClick();Check(dialog.Value!=null&&dialog.Value.DiagnosticsEnabled,"设置页面未保存诊断开关");dialog.Close();
                 }

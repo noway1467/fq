@@ -374,17 +374,27 @@ namespace FeiqLight
             }
         }
 
-        private async void RefreshNetwork()
+        private void RefreshNetwork() { RunRefresh(RefreshSource.Manual); }
+
+        private async void RunRefresh(RefreshSource source)
         {
             if (!started || exiting || !refresh.Enabled) return;
+            RefreshTiming timing = diagnostics.BeginRefresh(source);
             // 网卡扫描和探测可能等待系统网络；所有入口共用一次后台操作，连点不排队。
             refresh.Enabled = false;
             status.Text = I18n.T("正在刷新");
             try
             {
-                await Task.Run(() => network.Revalidate());
+                if (timing != null) timing.Step(RefreshPhase.Queue);
+                await Task.Run(() =>
+                {
+                    network.RevalidateWithTiming(timing);
+                    if (timing != null) timing.Step(RefreshPhase.UiWait);
+                });
                 if (IsDisposed || Disposing || exiting) return;
+                if (timing != null) timing.Step(RefreshPhase.RefreshPeers);
                 RefreshPeers();
+                if (timing != null) timing.Step(RefreshPhase.Status);
                 // 联系人快照未变时也结束刷新提示，但保留期间出现的实际错误。
                 if (status.Text == I18n.T("正在刷新"))
                 {
@@ -395,11 +405,13 @@ namespace FeiqLight
             }
             catch (Exception e)
             {
+                if (timing != null) timing.Error(e);
                 if (!IsDisposed && !Disposing && !exiting) status.Text = I18n.Dynamic("刷新失败：" + e.Message);
             }
             finally
             {
                 if (!IsDisposed && !Disposing) refresh.Enabled = true;
+                if (timing != null) timing.Finish();
             }
         }
 
@@ -509,7 +521,7 @@ namespace FeiqLight
                 owner =>
                 {
                     using (var cleanup = new HistoryCleanupDialog(store, network, this)) cleanup.ShowDialog(owner);
-                }))
+                }, diagnostics))
             {
                 if (dialog.ShowDialog(this) != DialogResult.OK)
                 {
@@ -575,7 +587,7 @@ namespace FeiqLight
                 if (appearanceChanged || avatarChanged) foreach (ChatForm chat in chats.Values) chat.ApplyAppearance();
                 if (languageChanged) ApplyLanguage();
                 RefreshFilters();
-                if (profileChanged) RefreshNetwork();
+                if (profileChanged) RunRefresh(RefreshSource.Profile);
                 ReceiveAutomatically();
                 if (next.AutoRetryTransfers && !previous.AutoRetryTransfers)
                 {

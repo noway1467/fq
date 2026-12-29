@@ -237,6 +237,8 @@ namespace FeiqLight.Tests
                     Task blocker = Task.Run(() => { lock (Field(pair.Receiver, "sendGate")) { held.Set(); release.Wait(4000); } });
                     Check(held.Wait(2000), "测试发送锁没有就绪");
                     var button = (Button)Field(pair.Main, "refresh");
+                    var journal = (Diagnostics)Field(pair.Main, "diagnostics");
+                    int epoch = pair.Receiver.TransportEpoch;
                     MethodInfo refresh = typeof(MainForm).GetMethod("RefreshNetwork", BindingFlags.Instance | BindingFlags.NonPublic);
                     TimeSpan before = (TimeSpan)Field(pair.Receiver, "verifyFrom");
                     try
@@ -250,16 +252,36 @@ namespace FeiqLight.Tests
                         bool responded = false; pair.Main.BeginInvoke((MethodInvoker)(() => responded = true));
                         Pump(() => responded, "刷新期间 UI 消息无法处理");
                         Check(!button.Enabled && (TimeSpan)Field(pair.Receiver, "verifyFrom") == first, "重复点击排入了新的刷新");
+                        Pump(() => journal.Read().Contains("current=SendWait"), "在途诊断未定位到发送锁");
+                        string snapshot = Path.Combine(previews, "refresh-running.txt");
+                        Check(journal.Export(snapshot) && File.ReadAllText(snapshot).Contains("source=Manual result=Running"),
+                            "刷新过程中无法导出当前阶段");
                         Console.WriteLine("METRIC 刷新点击返回 " + elapsed.ElapsedMilliseconds + "ms；30 次连续调用未新增刷新；UI 回调已执行");
                         Render(pair, "refresh-pending");
                     }
                     finally { release.Set(); Check(blocker.Wait(2000), "测试发送锁未释放"); }
                     Pump(() => button.Enabled, "刷新完成后按钮未恢复");
                     Check(pair.Status.Text == "1 人在线 · 1 个会话", "刷新结束仍残留错误：" + pair.Status.Text);
+                    string report = Path.Combine(previews, "refresh-complete.txt");
+                    Check(journal.Export(report), "没有导出刷新记录");
+                    string text = File.ReadAllText(report);
+                    string entry = File.ReadAllLines(report).Single(line => line.Contains(" Refresh source=Manual "));
+                    Check(entry.Contains("result=OK") && entry.Contains("peers=1 online=1") && entry.Contains("unicasts=1") &&
+                        entry.Contains("QueueMs=") && entry.Contains("UiWaitMs=") && entry.Contains("RefreshPeersMs=") &&
+                        !text.Contains("Running") && !text.Contains("127.0.0.1") && !text.Contains(pair.Store.Root) &&
+                        !text.Contains(pair.Back.Nickname) && !text.Contains(pair.Receiver.Settings.DeviceId), "刷新记录不完整或未脱敏");
+                    Func<string, double> ms = name => double.Parse(entry.Split(' ').Single(value =>
+                        value.StartsWith(name + "=")).Split('=')[1], System.Globalization.CultureInfo.InvariantCulture);
+                    Check(ms("SendWaitMs") > 0 && ms("totalMs") >= ms("SendWaitMs"), "发送锁耗时未计入按钮等待");
+                    Check(epoch == pair.Receiver.TransportEpoch && pair.Back.Online &&
+                        pair.Receiver.Security.IsTrusted(pair.Back.DeviceId, pair.Back.Fingerprint), "记录诊断导致连接或信任丢失");
+                    Console.WriteLine("METRIC " + entry);
                     Render(pair, "refresh-complete");
                     // 完成后允许下一次刷新，避免节流把入口永久锁死。
+                    pair.Receiver.Settings.DiagnosticsEnabled = false;
                     before = (TimeSpan)Field(pair.Receiver, "verifyFrom"); button.PerformClick();
                     Pump(() => button.Enabled && (TimeSpan)Field(pair.Receiver, "verifyFrom") > before, "完成后不能再次刷新");
+                    Check(journal.Read() == text, "关闭诊断后继续记录刷新");
                 }
             });
             Run("慢刷新期间切换搜索仍展示进度，新的错误不会被联系人计数抢占", () => {
