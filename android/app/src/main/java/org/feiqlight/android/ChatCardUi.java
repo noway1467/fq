@@ -137,6 +137,15 @@ final class ChatCardUi {
         return card;
     }
 
+    private TextView fileTitle(String name, int size, int color) {
+        TextView title = a.text(name, size, color);
+        // 先关闭单行模式的横向滚动，再限制行数，短文件名按实际高度显示。
+        title.setSingleLine(false);
+        title.setMaxLines(2);
+        title.setEllipsize(TextUtils.TruncateAt.END);
+        return title;
+    }
+
     FrameLayout addMediaPreview(
             LinearLayout bubble,
             LanNode.Message m,
@@ -189,9 +198,7 @@ final class ChatCardUi {
         bubble.addView(frame, layout);
         addMediaStatus(frame, m, f, conversation);
         if (!solo) {
-            TextView caption = a.text(f.name, 12, m.outgoing ? a.outgoingMeta() : a.MUTED);
-            caption.setMaxLines(2);
-            caption.setEllipsize(TextUtils.TruncateAt.END);
+            TextView caption = fileTitle(f.name, 12, m.outgoing ? a.outgoingMeta() : a.MUTED);
             caption.setMinHeight(a.dp(26));
             caption.setGravity(Gravity.CENTER_VERTICAL);
             caption.setContentDescription(f.name + "，" + I18n.t("文件操作"));
@@ -230,10 +237,8 @@ final class ChatCardUi {
         LinearLayout.LayoutParams textLayout = a.weight();
         textLayout.leftMargin = a.dp(10);
         card.addView(words, textLayout);
-        TextView name = a.text(file.name, 15, a.INK);
+        TextView name = fileTitle(file.name, 15, a.INK);
         name.setTypeface(null, Typeface.BOLD);
-        name.setMaxLines(2);
-        name.setEllipsize(TextUtils.TruncateAt.END);
         words.addView(name);
         TextView label = a.text("", 12, message.outgoing ? a.outgoingMeta() : a.MUTED);
         // 停流时会追加等待提示，窄屏下仍要显示末尾的文件大小。

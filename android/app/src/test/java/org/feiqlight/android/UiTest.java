@@ -336,7 +336,13 @@ public final class UiTest extends UiTestSupport {
             String tooLong = "Project-".repeat(10) + "报告.pdf";
             sent.files.add(new Protocol.Attachment(0, twoLines, 1073741824, 0));
             sent.files.add(new Protocol.Attachment(1, tooLong, 2048, 0));
-            LanNode.Message received=new LanNode.Message();received.number=88;received.time=sent.time;received.state="已收到";received.text="";received.files.add(new Protocol.Attachment(0,"接收文件.mp4",1073741824,0));
+            String apkName = "Bangumi-Android-v1.21.apk";
+            LanNode.Message received = new LanNode.Message();
+            received.number = 88;
+            received.time = sent.time;
+            received.state = "已收到";
+            received.text = "";
+            received.files.add(new Protocol.Attachment(0, apkName, 14 * 1024 * 1024, 0));
             service.incoming(peer,sent,false);service.incoming(peer,received,false);settle(service);invoke(activity,"open",String.class,peer.id());settle(service);service.remove(activity);
             Method progress=ChatService.class.getDeclaredMethod("fileProgress",String.class,long.class,long.class,boolean.class,int.class,String.class,LanNode.Transfer.class);progress.setAccessible(true);
             progress.invoke(service,peer.id(),88L,0L,true,47,"发送中",null);progress.invoke(service,peer.id(),88L,1L,true,0,"等待对方接收",null);
@@ -348,13 +354,14 @@ public final class UiTest extends UiTestSupport {
             LinearLayout messages=(LinearLayout)field(activity,"messages");List<FileBadge> bars=new ArrayList<>();for(View v:descendants(messages))if(v instanceof FileBadge)bars.add((FileBadge)v);
             assertEquals(3,bars.size());assertEquals(47,bars.get(0).getProgress());assertEquals(0,bars.get(1).getProgress());assertEquals(26,bars.get(2).getProgress());
             assertEquals(FileBadge.SENDING,bars.get(0).mode());assertEquals("ZIP",bars.get(0).extension());assertEquals(FileBadge.FILE,bars.get(1).mode());assertEquals("PDF",bars.get(1).extension());assertEquals(FileBadge.RECEIVING,bars.get(2).mode());
-            for (String name : new String[]{twoLines, tooLong}) {
+            for (String name : new String[]{twoLines, tooLong, apkName}) {
                 TextView title = (TextView) descendants(messages).stream()
                         .filter(v -> v instanceof TextView && name.contentEquals(((TextView) v).getText()))
                         .findFirst().orElseThrow();
                 assertEquals(name, 2, title.getLineCount());
                 assertEquals(name, name.equals(tooLong), title.getLayout().getEllipsisCount(1) > 0);
                 assertEquals(name, 0, title.getLayout().getEllipsisCount(0));
+                assertTrue(name, title.getLayout().getLineBottom(1) <= title.getHeight() - title.getTotalPaddingTop());
             }
             screenshot(activity,"android-file-progress");
             List<View> bubbles=new ArrayList<>();for(View v:descendants(messages))if(v.getBackground() instanceof BubbleDrawable)bubbles.add(v);
