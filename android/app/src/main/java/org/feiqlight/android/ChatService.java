@@ -573,7 +573,7 @@ public final class ChatService extends Service {
     ChatPage resolveChatPage(
             String peer, List<LanNode.Message> rows,
             Map<String, FileProgress> progress, BooleanSupplier current) {
-        return chatPages.resolve(store, storage, peer, rows, progress, current);
+        return chatPages.resolve(store, storage, peer, rows, progress, current, true);
     }
     void chatPage(
             String peer, LanNode.Message anchor, BooleanSupplier current,
@@ -726,8 +726,11 @@ public final class ChatService extends Service {
         try {
             String raw = peer + "/" + packet + "/" + file.id + "/" + file.name + "/" + file.size;
             byte[] digest = MessageDigest.getInstance("SHA-256").digest(raw.getBytes(StandardCharsets.UTF_8));
-            StringBuilder key = new StringBuilder();
-            for (byte b : digest) key.append(String.format(Locale.ROOT, "%02x", b & 255));
+            StringBuilder key = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                key.append(Character.forDigit((b & 255) >>> 4, 16));
+                key.append(Character.forDigit(b & 15, 16));
+            }
             return new File(new File(getFilesDir(), "received"), key.toString());
         } catch (Exception error) {
             throw new IllegalStateException(error);

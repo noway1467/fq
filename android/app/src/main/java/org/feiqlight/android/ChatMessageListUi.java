@@ -14,7 +14,6 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewTreeObserver;
 import android.widget.Button;
-import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -160,11 +159,15 @@ final class ChatMessageListUi {
         float density = a.getResources().getDisplayMetrics().density;
         final String cardPeer = a.selected;
         final int cardGeneration = a.editorGeneration;
+        SimpleDateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd", Locale.CHINA);
+        String date = rows.isEmpty() ? "" : dayKey(rows.get(0).time, dateFormat);
+        int screenHeight = a.getResources().getDisplayMetrics().heightPixels;
+        int initialMediaRows = screenHeight / a.dp(100) + 1;
 
         for (int index = 0; index < rows.size(); index++) {
             final LanNode.Message m = rows.get(index);
             LanNode.Message next = index + 1 < rows.size() ? rows.get(index + 1) : null;
-            String date = dayKey(m.time);
+            String nextDate = next == null ? "" : dayKey(next.time, dateFormat);
             boolean newDay = !date.isEmpty() && !date.equals(lastDate);
             if (newDay) {
                 children.add(buildDateChip(dates, date, m.time, lastDate.isEmpty()));
@@ -172,7 +175,8 @@ final class ChatMessageListUi {
             }
             // 与 Windows 一致：同侧且相隔 5 分钟内的消息成组，组内间距收紧，只有组尾带尾巴。
             boolean groupFirst = newDay || index == 0 || !continues(rows.get(index - 1), m);
-            boolean groupLast = next == null || !continues(m, next) || !dayKey(next.time).equals(date);
+            boolean groupLast = next == null || !continues(m, next) || !nextDate.equals(date);
+            date = nextDate;
             String key = MainActivity.messageKey(m);
             String rowSignature = rowSignatures.get(key) + "\0" + maxWidth + "/" + groupFirst + "/" + groupLast;
             ChatRow cached = a.chatRows.get(key);
@@ -186,7 +190,7 @@ final class ChatMessageListUi {
             }
             ChatRow built = buildMessageRow(
                     m, conversation, rowSignature, maxWidth, avatarGap,
-                    groupFirst, groupLast, density, cardPeer, cardGeneration);
+                    groupFirst, groupLast, density, cardPeer, cardGeneration, index < rows.size() - initialMediaRows);
             children.add(built.row);
             nextRows.put(key, built);
         }
@@ -300,7 +304,8 @@ final class ChatMessageListUi {
             boolean groupLast,
             float density,
             final String cardPeer,
-            final int cardGeneration) {
+            final int cardGeneration,
+            boolean deferMediaLabels) {
         ChatRow built = new ChatRow();
         built.signature = rowSignature;
         int firstProgress = a.fileProgressViews.size();
@@ -363,7 +368,7 @@ final class ChatMessageListUi {
             messageText[0] = addMessageText(bubble, m, messageSource, maxWidth, cardPeer, cardGeneration);
         }
 
-        FrameLayout soloFrame = null;
+        MediaPreview.Thumbnail soloFrame = null;
         for (int fileIndex = 0; fileIndex < m.files.size(); fileIndex++) {
             Protocol.Attachment f = m.files.get(fileIndex);
             String fileKey = ChatService.fileKey(cardPeer, m.number, f.id, m.outgoing);
@@ -386,7 +391,7 @@ final class ChatMessageListUi {
             if (uri != null
                     && (m.outgoing || conversation != null)
                     && MediaPreview.supported(f.name)) {
-                FrameLayout frame = a.cardUi.addMediaPreview(
+                MediaPreview.Thumbnail frame = a.cardUi.addMediaPreview(
                         bubble, m, f, conversation, uri, fileKey, solo, groupFirst,
                         maxWidth, mediaInset, tail, gap, density, actions, longActions);
                 if (solo) soloFrame = frame;
@@ -400,9 +405,7 @@ final class ChatMessageListUi {
         if (m.files.size() > 1) a.cardUi.addMultiFileTotal(bubble, m, conversation, maxWidth, cardPeer);
         if (retryRow) a.cardUi.addRetryRow(bubble, m, conversation);
 
-        TextView stamp = a.cardUi.addTimestampRow(bubble, m, solo, soloFrame, maxWidth);
-        menuStamp[0] = stamp;
-        final LanNode.Peer source = conversation == null ? null : conversation.peer;
+        final LanNode.Peer source = messageSource;
         bubble.setOnLongClickListener(v -> {
             if (cardPeer.equals(a.selected) && cardGeneration == a.editorGeneration) {
                 if (a.selectingMessages) {
@@ -425,17 +428,29 @@ final class ChatMessageListUi {
             }
             return true;
         });
-        stamp.append(stamp.length() == 0 ? "···" : "  ···");
-        stamp.setContentDescription(I18n.t("消息操作：复制、转发、引用、删除、删除文件、多选"));
-        stamp.setMinHeight(a.dp(solo ? 36 : m.files.isEmpty() ? 40 : 32));
-        stamp.setOnClickListener(v -> {
-            if (source != null) a.messageActionsUi.messageActions(m, source);
-        });
-
         built.row = messageRow;
         built.bubble = bubble;
         built.portrait = portrait;
         built.progress.addAll(a.fileProgressViews.subList(firstProgress, a.fileProgressViews.size()));
+        // 单图的高度已由原图比例和标签预留带确定。旧图首次进入视口时再创建标签，避免整页同时排版。
+        MediaPreview.Thumbnail frame = soloFrame;
+        Runnable labels = () -> {
+            if (frame != null) {
+                ChatCardUi.ProgressBinding binding = a.cardUi.addMediaStatus(frame, m, m.files.get(0), conversation);
+                built.progress.add(binding);
+                a.fileProgressViews.add(binding);
+            }
+            TextView stamp = a.cardUi.addTimestampRow(bubble, m, frame != null, frame, maxWidth);
+            menuStamp[0] = stamp;
+            stamp.append(stamp.length() == 0 ? "···" : "  ···");
+            stamp.setContentDescription(I18n.t("消息操作：复制、转发、引用、删除、删除文件、多选"));
+            stamp.setMinHeight(a.dp(frame != null ? 36 : m.files.isEmpty() ? 40 : 32));
+            stamp.setOnClickListener(v -> {
+                if (source != null) a.messageActionsUi.messageActions(m, source);
+            });
+        };
+        if (frame != null && deferMediaLabels) frame.onFirstVisible(labels);
+        else labels.run();
         return built;
     }
 
@@ -610,7 +625,11 @@ final class ChatMessageListUi {
     }
 
     static String dayKey(long time) {
-        return time <= 0 ? "" : new SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(new Date(time));
+        return dayKey(time, new SimpleDateFormat("yyyy-MM-dd", Locale.CHINA));
+    }
+
+    private static String dayKey(long time, SimpleDateFormat format) {
+        return time <= 0 ? "" : format.format(new Date(time));
     }
 
     // 日期胶囊文案与 Windows 相同：今天、昨天，其余显示月日，跨年时带年份；缺失时间不展示假日期。

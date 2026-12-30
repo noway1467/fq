@@ -249,6 +249,7 @@ namespace FeiqLight
             m.Solo = r.ReplyPacket == 0 && display.Length == 0 && paths.Length == 1 && paths[0] != null;
             m.ReplyHeight = r.ReplyPacket > 0 ? Theme.Small.Height * 2 + Dp(16) : 0;
             int inset = m.Solo ? Dp(3) : PadX;
+            m.MediaPaths = paths;
             m.Media = paths.Select(p => p == null ? Size.Empty : MediaSize(p, maxBubble - inset * 2, m.Solo)).ToArray();
             if (display.Length > 0)
             {
@@ -430,9 +431,13 @@ namespace FeiqLight
 
         private const int MinimumLayoutWidth = 50;
         private int layoutWidth = MinimumLayoutWidth;
+        private int layoutDpi;
 
         private void Arrange(bool resizing = false)
         {
+            // 跨显示器时，即使气泡宽度相同，也要按新的 DPI 重新测量文字和图片。
+            if (layoutDpi != DeviceDpi) resizing = false;
+            layoutDpi = DeviceDpi;
             // 最小化时聊天区可能只有 1 像素。沿用上次可用宽度，收信和裁剪后仍逐条更新布局。
             if (ClientSize.Width >= MinimumLayoutWidth) layoutWidth = ClientSize.Width;
             int width = layoutWidth;

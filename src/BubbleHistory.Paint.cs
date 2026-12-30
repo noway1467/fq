@@ -580,7 +580,7 @@ namespace FeiqLight
                     int h = (int)Math.Ceiling(bitmap.Height * ratio);
                     GraphicsState state = g.Save();
                     g.SetClip(shape, CombineMode.Intersect);
-                    g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                    g.InterpolationMode = ScrollAnimating ? InterpolationMode.Bilinear : InterpolationMode.HighQualityBicubic;
                     g.DrawImage(
                         bitmap,
                         new Rectangle(preview.X + (preview.Width - w) / 2, preview.Y + (preview.Height - h) / 2, w, h));

@@ -43,7 +43,7 @@ namespace FeiqLight
                 Guid iid = typeof(ImageFactory).GUID;
                 if (SHCreateItemFromParsingName(Path.GetFullPath(path), IntPtr.Zero, ref iid, out factory) != 0)
                     return null;
-                // 任务行只保留显示尺寸。聊天和历史沿用 BIGGERSIZEOK 的较大缓存。
+                // 聊天、历史网格和任务行按显示尺寸缓存，避免每帧重新缩放系统返回的大图。
                 int flags = compact ? 8 : 9;
                 if (factory.GetImage(new NativeSize { Width = width, Height = height }, flags, out handle) != 0
                     || handle == IntPtr.Zero) return null;

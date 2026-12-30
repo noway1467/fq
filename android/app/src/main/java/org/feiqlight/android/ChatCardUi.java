@@ -146,7 +146,7 @@ final class ChatCardUi {
         return title;
     }
 
-    FrameLayout addMediaPreview(
+    MediaPreview.Thumbnail addMediaPreview(
             LinearLayout bubble,
             LanNode.Message m,
             Protocol.Attachment f,
@@ -196,8 +196,8 @@ final class ChatCardUi {
         LinearLayout.LayoutParams layout = new LinearLayout.LayoutParams(box[0], box[1]);
         layout.topMargin = gap;
         bubble.addView(frame, layout);
-        addMediaStatus(frame, m, f, conversation);
         if (!solo) {
+            a.fileProgressViews.add(addMediaStatus(frame, m, f, conversation));
             TextView caption = fileTitle(f.name, 12, m.outgoing ? a.outgoingMeta() : a.MUTED);
             caption.setMinHeight(a.dp(26));
             caption.setGravity(Gravity.CENTER_VERTICAL);
@@ -409,7 +409,7 @@ final class ChatCardUi {
         return stamp;
     }
 
-    private void addMediaStatus(
+    ProgressBinding addMediaStatus(
             MediaPreview.Thumbnail frame,
             LanNode.Message message,
             Protocol.Attachment file,
@@ -441,8 +441,8 @@ final class ChatCardUi {
             }
             frame.setProgress(shownPercent);
         };
-        a.fileProgressViews.add(new ProgressBinding(frame, update));
         update.run();
+        return new ProgressBinding(frame, update);
     }
 
     static int[] mediaBox(

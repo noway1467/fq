@@ -73,10 +73,13 @@ final class HistoryQueryCoordinator {
             Consumer<ChatService.BrowsePage> ready, Consumer<String> error, String query) {
         Map<String, ChatService.FileProgress> progress = progressSnapshot();
         service.archive.execute(() -> {
+            if (service.stopped || !current.getAsBoolean()) return;
             try (ChatStore reader = new ChatStore(service)) {
                 ChatStore.HistoryPage found = reader.search(peer, query, page, null, current, category);
-                ChatService.ChatPage snapshot = service.chatPages.resolve(
-                        reader, service.storage, peer, found.rows, progress, current);
+                if (service.stopped || !current.getAsBoolean()) return;
+                ChatService.ChatPage snapshot = category == 3
+                        ? new ChatService.ChatPage(found.rows, progress)
+                        : service.chatPages.resolve(reader, service.storage, peer, found.rows, progress, current, false);
                 service.main.post(() -> {
                     if (!service.stopped && current.getAsBoolean()) {
                         ready.accept(new ChatService.BrowsePage(found, snapshot));

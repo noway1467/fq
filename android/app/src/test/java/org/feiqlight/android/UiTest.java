@@ -390,7 +390,15 @@ public final class UiTest extends UiTestSupport {
             invoke(activity,"open",String.class,peer.id());settle(service);service.remove(activity);
             ReceivedFileProvider provider=new ReceivedFileProvider();android.content.pm.ProviderInfo info=new android.content.pm.ProviderInfo();info.authority=activity.getPackageName()+".received";info.grantUriPermissions=true;provider.attachInfo(activity,info);org.robolectric.shadows.ShadowContentResolver.registerProviderInternal(info.authority,provider);
             android.net.Uri uri=ReceivedFileProvider.uri(activity,image,image.getName());Bitmap decoded=MediaPreview.image(activity,uri,480);assertEquals(120,decoded.getWidth());decoded.recycle();
+            List<ChatService.BrowsePage> pages = new ArrayList<>();
+            service.browseHistory(peer.id(), 1, 1, () -> true, pages::add, error -> fail(error));
+            settle(service);
+            assertEquals(1, pages.size());
+            ChatService.ChatPage grid = pages.get(0).snapshot;
+            assertNotNull(grid.files.get(ChatService.fileKey(peer.id(), message.number, 0, true)));
+            assertTrue("固定网格不应为整页预读图片尺寸", grid.media.isEmpty());
             renderResolvedMessages(activity,service,persisted);View root=(View)field(activity,"root");measure(root,786,1704,true);
+            assertArrayEquals(new int[]{120, 80}, activity.chatMedia.get(ChatService.fileKey(peer.id(), message.number, 0, true)));
             LinearLayout messages=(LinearLayout)field(activity,"messages");assertEquals(1,descendants(messages).stream().filter(v->v.getContentDescription()!=null&&v.getContentDescription().toString().endsWith("，媒体预览")).count());
             ImageView picture=(ImageView)descendants(messages).stream().filter(v->v instanceof ImageView).findFirst().get();for(int i=0;i<60&&picture.getDrawable()==null;i++){Thread.sleep(20);shadowOf(Looper.getMainLooper()).idle();}assertNotNull("发出的图片没有解码预览",picture.getDrawable());
             assertEquals(1,descendants(messages).stream().filter(v->v.getBackground() instanceof BubbleDrawable).count());screenshot(activity,"android-sent-image-preview");

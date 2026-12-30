@@ -25,7 +25,7 @@ final class ChatPageResolver {
     }
     ChatPage resolve(
             ChatStore store, ReceivedStorage storage, String peer, List<LanNode.Message> rows,
-            Map<String, FileProgress> progress, java.util.function.BooleanSupplier current) {
+            Map<String, FileProgress> progress, java.util.function.BooleanSupplier current, boolean measureMedia) {
         ChatPage page = new ChatPage(rows, progress);
         if (!current.getAsBoolean()) return page;
         // 批量补齐被内存缓存淘汰的状态与已提交入站取消，数据库读取始终留在后台。
@@ -49,8 +49,8 @@ final class ChatPageResolver {
                     if (uri == null && storage.saved(local) != null) page.unavailable.add(key);
                 }
                 page.files.put(key, uri);
-                // 尺寸随后台快照准备好，绑定和解码完成时均不读 SAF，也不改变气泡高度。
-                if (uri != null && MediaPreview.supported(file.name) && !MediaPreview.video(file.name)) {
+                // 只有聊天气泡需要按原图比例预排版，历史分类的固定网格由可见项自行解码。
+                if (measureMedia && uri != null && MediaPreview.supported(file.name) && !MediaPreview.video(file.name)) {
                     int[] size = mediaSize(uri);
                     if (size != null) page.media.put(key, size);
                 }

@@ -148,6 +148,10 @@ public final class ChatScrollAndHighlightTest {
                 layout(a.root, 786, 1704);
                 ThreadPoolExecutor worker = (ThreadPoolExecutor) UiTestSupport.field(a.media, "worker");
                 assertEquals("定位前抢先解码了顶部旧图", 0, worker.getTaskCount());
+                ChatRow oldest = a.chatRows.get("1:true");
+                int rowHeight = oldest.row.getHeight();
+                assertTrue("离屏单图提前创建了状态和时间标签", oldest.progress.isEmpty());
+                assertFalse(descendants(oldest.bubble).stream().anyMatch(view -> view instanceof TextView));
                 a.scroll.getViewTreeObserver().dispatchOnPreDraw();
                 int bottom = a.messages.getHeight() - a.scroll.getHeight();
                 assertTrue(bottom > 0);
@@ -159,6 +163,13 @@ public final class ChatScrollAndHighlightTest {
                     shadowOf(Looper.getMainLooper()).idle();
                     layout(a.root, 786, 1704);
                     assertEquals(offset, a.scroll.getScrollY());
+                    assertEquals("首次显示标签改变了图片行高", rowHeight, oldest.row.getHeight());
+                    if (offset == 0) {
+                        assertEquals(1, oldest.progress.size());
+                        assertTrue(a.fileProgressViews.contains(oldest.progress.get(0)));
+                        assertTrue(descendants(oldest.bubble).stream().anyMatch(view ->
+                                "消息操作：复制、转发、引用、删除、删除文件、多选".equals(view.getContentDescription())));
+                    }
                     assertEquals("旧图占满额度后新图片退成文件卡", 27, descendants(a.messages).stream()
                             .filter(v -> v instanceof MediaPreview.Picture).count());
                     assertTrue(descendants(a.messages).stream().filter(v -> v instanceof MediaPreview.Picture

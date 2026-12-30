@@ -20,6 +20,7 @@ namespace FeiqLight
             internal MessageLayout Layout;
             internal Size TextSize;
             internal Size[] Media;
+            internal string[] MediaPaths;
             internal bool Solo;
             internal int TextMax, ContentWidth, Width, Height, ReplyHeight;
             internal int StampWidth;

@@ -286,6 +286,11 @@ final class MediaPreview {
         while (recent.size() > spare) recent.iterator().next().discard();
         recent.addAll(visible);
         for (Thumbnail frame : visible) {
+            if (frame.firstVisible != null) {
+                Runnable bind = frame.firstVisible;
+                frame.firstVisible = null;
+                bind.run();
+            }
             if (frame.request == null) pending.add(frame);
         }
         dispatchPending();
@@ -310,8 +315,9 @@ final class MediaPreview {
         private final String name;
         private final Look look;
         private final Picture picture;
-        private final TextView status;
+        private TextView status;
         private Runnable request;
+        private Runnable firstVisible;
 
         private Thumbnail(Uri uri, String name, Look look, Runnable openFile, Runnable actions) {
             super(activity);
@@ -320,14 +326,6 @@ final class MediaPreview {
             this.look = look;
             picture = new Picture(activity, look);
             addView(picture, new LayoutParams(-1, -1));
-            int pad = Math.round(8 * getResources().getDisplayMetrics().density);
-            status = new TextView(activity);
-            status.setText(I18n.t("正在生成预览…"));
-            status.setTextSize(12);
-            status.setTextColor(look.ink);
-            status.setGravity(Gravity.CENTER);
-            status.setPadding(pad, pad, pad, pad);
-            addView(status, new LayoutParams(-1, -1));
             setContentDescription(I18n.tf("{0}，媒体预览", name));
             setLayoutParams(new LinearLayout.LayoutParams(look.width, look.height));
             setOnClickListener(v -> openFile.run());
@@ -338,6 +336,8 @@ final class MediaPreview {
         }
 
         void reserveBadges(int band) { picture.reserveBadges(band); }
+
+        void onFirstVisible(Runnable bind) { firstVisible = bind; }
 
         void setPictureTag(Object tag) { picture.setTag(tag); }
 
@@ -352,6 +352,16 @@ final class MediaPreview {
 
         private void load() {
             if (closed || request != null) return;
+            if (status == null) {
+                int pad = Math.round(8 * getResources().getDisplayMetrics().density);
+                status = new TextView(activity);
+                status.setTextSize(12);
+                status.setTextColor(look.ink);
+                status.setGravity(Gravity.CENTER);
+                status.setPadding(pad, pad, pad, pad);
+                // 始终位于图片上方、可交互的进度与时间标签下方。
+                addView(status, 1, new LayoutParams(-1, -1));
+            }
             request = new Runnable() {
                 @Override public void run() { decode(this); }
             };
@@ -404,7 +414,7 @@ final class MediaPreview {
             if (request != null) worker.remove(request);
             request = null;
             picture.setImageBitmap(null);
-            status.setText(I18n.t("正在生成预览…"));
+            if (status != null) status.setText(I18n.t("正在生成预览…"));
         }
 
         @Override protected void onDetachedFromWindow() {

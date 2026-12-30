@@ -304,6 +304,8 @@ function Get-VerificationPlan([string[]]$Files) {
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/ChatRow\.java$'
             AndroidTests = @("${android}PerformanceExperienceTest.p3CoalescesDuplicateProgressAndRefreshesOnlyVisibleCardsAndTerminal",
                 "${android}SettingsMessageTest.transferSpeedUpdatesCardAndClearsOnCompletionWithoutScrolling") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(HistoryQueryCoordinator|ChatPageResolver|ChatService)[.]java$'
+            AndroidTests = @("${android}UiTest.sentImagePreviewPersistsAndMissingCacheKeepsFileActions") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/HistoryQueryCoordinator\.java$'
             AndroidTests = @("${android}HistoryArchiveTest", "${android}PerformanceExperienceTest") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/TransferFailureFeedback\.java$'

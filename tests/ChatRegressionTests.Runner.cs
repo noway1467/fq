@@ -114,13 +114,25 @@ namespace FeiqLight.Tests
                     using(Bitmap image=Render(host))image.Save(Path.Combine(output,"windows-media-polish-"+(dark?"dark":"light")+".png"),ImageFormat.Png);
                     // 加载新照片时，读旧消息的位置不能因上方图片的高度改变而跳走。
                     for(int n=0;n<30;n++)rows.Add(new ChatRecord {Packet=100+n,Text="旧消息阅读位置 "+n,Time=DateTime.Now,State="已收到"});
+                    string offscreen = Path.Combine(folder, "末尾文件.txt");
+                    rows.Last().Transfers = new[] { new FileTransferState
+                    {
+                        Name = Path.GetFileName(offscreen), LocalPath = offscreen, Status = "已保存"
+                    } };
                     history.SetRecords(rows);history.AutoScrollPosition=new Point(0,400);history.Refresh();
                     MethodInfo top=typeof(BubbleHistory).GetMethod("TopAnchor",BindingFlags.Instance|BindingFlags.NonPublic);var before=(Tuple<ChatRecord,int>)top.Invoke(history,null);
                     string extra=Path.Combine(folder,"异步.png");using(Bitmap image=new Bitmap(180,480))image.Save(extra,ImageFormat.Png);
                     rows[0].Transfers[0].LocalPath=extra;history.Delivery(rows[0]);history.Refresh();
+                    int unrelatedChecks = 0;
+                    history.IsPathMissing = path =>
+                    {
+                        if (path == offscreen) unrelatedChecks++;
+                        return false;
+                    };
                     typeof(BubbleHistory).GetMethod("LoadPreview",BindingFlags.Instance|BindingFlags.NonPublic).Invoke(history,new object[]{extra});limit=DateTime.UtcNow.AddSeconds(10);
                     while(!previews.ContainsKey(extra)&&DateTime.UtcNow<limit){Application.DoEvents();System.Threading.Thread.Sleep(10);history.Refresh();}
                     Check(previews.ContainsKey(extra)&&previews[extra]!=null,"异步缩略图没有完成");
+                    Check(unrelatedChecks == 0, "一张缩略图完成后重复核验了离屏文件");
                     var after=(Tuple<ChatRecord,int>)top.Invoke(history,null);Check(before.Item1==after.Item1&&Math.Abs(before.Item2-after.Item2)<=1,"异步图片重排丢失阅读锚点："+before.Item1.Packet+"/"+before.Item2+" → "+after.Item1.Packet+"/"+after.Item2);host.Close();
                 }
                 Theme.Change(false,"blue");

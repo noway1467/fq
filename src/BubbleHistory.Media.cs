@@ -116,7 +116,6 @@ namespace FeiqLight
                 foreach (Bitmap previous in previews.Values) if (previous != null) previous.Dispose();
                 previews.Clear();
                 previewOrder.Clear();
-                measures.Clear();
             }
             if (previews.ContainsKey(path))
             {
@@ -126,7 +125,7 @@ namespace FeiqLight
             }
             if (pending.Contains(path) || pending.Count >= 8) return;
             pending.Add(path);
-            System.Threading.Tasks.Task.Run(() => MediaPreview.Thumbnail(path, edge, edge)).ContinueWith(task =>
+            System.Threading.Tasks.Task.Run(() => MediaPreview.Thumbnail(path, edge, edge, true)).ContinueWith(task =>
             {
                 Bitmap bitmap = task.Status == System.Threading.Tasks.TaskStatus.RanToCompletion ? task.Result : null;
                 if (IsDisposed || !IsHandleCreated)
@@ -156,18 +155,35 @@ namespace FeiqLight
                         previews[path] = bitmap;
                         previewOrder.Remove(path);
                         previewOrder.Add(path);
-                        if (bitmap != null)
+                        Size previousSize;
+                        if (bitmap == null || MediaPreview.Video(path)
+                            || (previewSizes.TryGetValue(path, out previousSize) && previousSize == bitmap.Size))
                         {
-                            // 淘汰位图不改变已测得的比例，避免旧消息在新预览就绪时突然变高。
-                            if (previewSizes.Count >= 512 && !previewSizes.ContainsKey(path))
-                                previewSizes.Remove(previewSizes.Keys.First(key => !previews.ContainsKey(key)));
-                            previewSizes[path] = bitmap.Size;
+                            Invalidate();
+                            return;
                         }
-                        // 缩略图就绪后按比例重排，仍保留正在阅读的消息和相对位置。
+                        // 淘汰位图不改变已测得的比例，避免旧消息在新预览就绪时突然变高。
+                        if (previewSizes.Count >= 512 && !previewSizes.ContainsKey(path))
+                            previewSizes.Remove(previewSizes.Keys.First(key => !previews.ContainsKey(key)));
+                        previewSizes[path] = bitmap.Size;
+                        // 同一路径可能出现在多条消息中。仅让这些气泡重新测量，其余沿用当前宽度下的布局。
+                        bool changed = false;
+                        foreach (ChatRecord record in records)
+                        {
+                            Measure cached;
+                            if (!measures.TryGetValue(record, out cached) || Array.IndexOf(cached.MediaPaths, path) < 0) continue;
+                            measures.Remove(record);
+                            changed = true;
+                        }
+                        if (!changed)
+                        {
+                            Invalidate();
+                            return;
+                        }
                         bool bottom = AtBottom(Dp(55));
                         Tuple<ChatRecord, int> anchor = bottom ? null : TopAnchor();
-                        Arrange();
-                        if (bottom) JumpTo(AutoScrollMinSize.Height);
+                        Arrange(true);
+                        if (bottom) OffsetScroll(MaxScroll + AutoScrollPosition.Y);
                         else Restore(anchor);
                         Invalidate();
                     });
