@@ -241,6 +241,7 @@ namespace FeiqLight
                 foreach (PendingDownload pd in pendingDownloads) { pd.Ready.Set(); pd.Done.Set(); }
                 pendingDownloads.Clear();
                 CancelReverseRequests();
+                ClearUnicasts();
                 pendingTcpTargets.Clear();
                 offers.Clear();
                 RemoveReleases(item=>true);

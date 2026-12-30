@@ -54,30 +54,67 @@ namespace FeiqLight
         }
         private void CancelReverseRequests(){CloseFileBatches(null);transportEpoch++;foreach(ReverseRequest request in reverseRequests.Values)request.Ready.Set();reverseRequests.Clear();}
 
+        internal Func<UdpClient, byte[], IPEndPoint, Task<int>> SendDatagram =
+            (socket, bytes, target) => socket.SendAsync(bytes, bytes.Length, target);
+        private int postingDatagrams, postingInterface;
+
         private void Send(byte[] bytes, IPEndPoint endpoint, RefreshTiming timing = null, bool broadcast = false)
+        {
+            StartDatagram(bytes, endpoint, timing, broadcast, TransportEpoch).GetAwaiter().GetResult();
+        }
+
+        private Task<int> StartDatagram(byte[] bytes, IPEndPoint endpoint, RefreshTiming timing, bool broadcast, int epoch)
         {
             if (timing != null) timing.Step(RefreshPhase.SendWait);
             lock (sendGate)
             {
-                if (timing != null) timing.Step(RefreshPhase.Route);
-                ConfigureDatagramRoute(endpoint);
-                if (timing != null) timing.Step(broadcast ? RefreshPhase.BroadcastUdp : RefreshPhase.UnicastUdp);
-                udp.Send(bytes, bytes.Length, endpoint);
+                while (true)
+                {
+                    if (epoch != TransportEpoch) throw new TransportUnavailableException("网络已切换，连接已中断。");
+                    int index = DatagramInterface(endpoint);
+                    if (postingDatagrams == 0)
+                    {
+                        if (timing != null) timing.Step(RefreshPhase.Route);
+                        SelectDatagramInterface(index);
+                        postingInterface = index;
+                    }
+                    if (postingInterface == index) break;
+                    Monitor.Wait(sendGate);
+                }
+                postingDatagrams++;
+            }
+            try
+            {
+                // 驱动也可能在返回 Task 前阻塞。同一网卡可以并发提交，切换共用套接字的接口须等提交退出。
+                if (timing != null && broadcast) timing.Step(RefreshPhase.BroadcastUdp);
+                return SendDatagram(udp, bytes, endpoint);
+            }
+            finally
+            {
+                lock (sendGate)
+                {
+                    postingDatagrams--;
+                    if (postingDatagrams == 0) Monitor.PulseAll(sendGate);
+                }
             }
         }
 
-        private void ConfigureDatagramRoute(IPEndPoint endpoint)
+        private int DatagramInterface(IPEndPoint endpoint)
         {
             if (disposed) throw new ObjectDisposedException("LanService");
             if (LoopbackOnly && !IPAddress.IsLoopback(endpoint.Address))
                 throw new InvalidOperationException("回环测试模式不能连接局域网。");
+            if (LoopbackOnly) return 0;
+            LanNetwork.Link route = LanNetwork.Route(links, endpoint.Address);
+            if (route == null) throw new IOException("目标不在当前物理局域网内，请重新发现设备。");
+            return route.Index;
+        }
+
+        private void SelectDatagramInterface(int index)
+        {
+            // 只约束本应用的发送接口，VPN 开启时仍优先使用物理局域网。
             if (!LoopbackOnly)
-            {
-                LanNetwork.Link route = LanNetwork.Route(links, endpoint.Address);
-                if (route == null) throw new IOException("目标不在当前物理局域网内，请重新发现设备。");
-                // 只约束本应用的发送接口，VPN 开启时仍优先使用物理局域网。
-                udp.Client.SetSocketOption(SocketOptionLevel.IP, (SocketOptionName)31, IPAddress.HostToNetworkOrder(route.Index));
-            }
+                udp.Client.SetSocketOption(SocketOptionLevel.IP, (SocketOptionName)31, IPAddress.HostToNetworkOrder(index));
         }
 
         private void SendExitNotifications()
@@ -85,6 +122,7 @@ namespace FeiqLight
             if (udp == null || !Monitor.TryEnter(sendGate)) return;
             try
             {
+                if (postingDatagrams != 0) return;
                 List<Peer> known;
                 if (!Monitor.TryEnter(gate)) return;
                 try { known = peers.Values.ToList(); }
@@ -94,7 +132,7 @@ namespace FeiqLight
                 {
                     try
                     {
-                        ConfigureDatagramRoute(peer.Endpoint);
+                        SelectDatagramInterface(DatagramInterface(peer.Endpoint));
                         byte[] bytes = Encode(Protocol.Exit, Settings.Nickname, null);
                         sender.BeginSend(bytes, bytes.Length, peer.Endpoint, result => {
                             try { sender.EndSend(result); }

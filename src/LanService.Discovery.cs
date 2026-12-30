@@ -32,42 +32,45 @@ namespace FeiqLight
         private sealed class ProbeCooldown { internal int Failures;internal TimeSpan Next; }
         private readonly Dictionary<IPEndPoint,ProbeCooldown> probeCooldowns=new Dictionary<IPEndPoint,ProbeCooldown>();
         private readonly SemaphoreSlim coldProbeSlots=new SemaphoreSlim(2,2);
-        public void Probe(IPEndPoint endpoint) { Probe(endpoint, false, true); }
-        private void Probe(IPEndPoint endpoint, bool broadcast, bool urgent = false, RefreshTiming timing = null)
+        private readonly object refreshGate = new object();
+        private int maintenanceRunning;
+
+        private byte[] DiscoveryPacket()
+        {
+            return Encode(Protocol.Entry | Protocol.CapUtf8 | Protocol.FileAttach,
+                Protocol.Field(Settings.Nickname), Protocol.Field(Settings.Group));
+        }
+
+        private bool CanProbe(List<LanNetwork.Link> routes, IPEndPoint endpoint)
+        {
+            return LoopbackOnly ? IPAddress.IsLoopback(endpoint.Address) : LanNetwork.Route(routes, endpoint.Address) != null;
+        }
+
+        public void Probe(IPEndPoint endpoint)
         {
             if (endpoint.Address.AddressFamily != AddressFamily.InterNetwork) throw new ArgumentException("目前仅支持 IPv4。");
-            bool allowed = LoopbackOnly ? IPAddress.IsLoopback(endpoint.Address) : LanNetwork.Route(links, endpoint.Address) != null;
-            bool schedule = !broadcast && tcp != null && !disposed && HeartbeatRetry >= TimeSpan.FromSeconds(1) && allowed;
-            try
-            {
-                if (timing != null)
-                {
-                    if (broadcast) timing.Broadcasts++;
-                    else timing.Unicasts++;
-                }
-                byte[] packet = Encode(Protocol.Entry | Protocol.CapUtf8 | Protocol.FileAttach,
-                    Protocol.Field(Settings.Nickname), Protocol.Field(Settings.Group));
-                Send(packet, endpoint, timing, broadcast);
-            }
-            catch (SocketException e)
-            {
-                if (timing != null) timing.Error(e);
-                throw;
-            }
+            int epoch = TransportEpoch;
+            bool allowed = CanProbe(links, endpoint);
+            try { Send(DiscoveryPacket(), endpoint); }
             finally
             {
-                if (schedule)
-                {
-                    if (timing != null) timing.Step(RefreshPhase.ScheduleTcp);
-                    lock (gate) {
-                        if(urgent)probeCooldowns.Remove(endpoint);
-                        ProbeCooldown cooldown;
-                        if(pendingTcpTargets.Count<256&&(!probeCooldowns.TryGetValue(endpoint,out cooldown)||clock.Elapsed>=cooldown.Next))pendingTcpTargets.Add(endpoint);
-                    }
-                    ScheduleTcpFallback();
-                }
-                if (timing != null) timing.Step(broadcast ? RefreshPhase.Broadcast : RefreshPhase.Unicast);
+                if (allowed) QueueTcpProbe(endpoint, true, epoch);
             }
+        }
+
+        private void QueueTcpProbe(IPEndPoint endpoint, bool urgent, int epoch)
+        {
+            if (tcp == null || HeartbeatRetry < TimeSpan.FromSeconds(1)) return;
+            lock (gate)
+            {
+                if (disposed || epoch != transportEpoch) return;
+                if (urgent) probeCooldowns.Remove(endpoint);
+                ProbeCooldown cooldown;
+                if (pendingTcpTargets.Count >= 256) return;
+                if (probeCooldowns.TryGetValue(endpoint, out cooldown) && clock.Elapsed < cooldown.Next) return;
+                pendingTcpTargets.Add(endpoint);
+            }
+            ScheduleTcpFallback();
         }
 
         private void RefreshAutomatic(RefreshSource source)
@@ -92,6 +95,14 @@ namespace FeiqLight
         public void Refresh() { Refresh(true, null); }
         private void Refresh(bool urgent, RefreshTiming timing)
         {
+            lock (refreshGate)
+            {
+                if (!disposed) RefreshLinksAndPeers(urgent, timing);
+            }
+        }
+
+        private void RefreshLinksAndPeers(bool urgent, RefreshTiming timing)
+        {
             // 切换网络后本机地址会变，先更新自身过滤再广播，避免把自己的新地址当成联系人。
             lastRefresh = DateTime.UtcNow;
             if (!LoopbackOnly)
@@ -107,6 +118,7 @@ namespace FeiqLight
                 }
                 lock (sendGate)
                 {
+                    if (disposed) return;
                     if (timing != null) timing.Step(RefreshPhase.ApplyLinks);
                     links = next;
                     networkKey = key;
@@ -121,13 +133,29 @@ namespace FeiqLight
                 if (timing != null) timing.Step(RefreshPhase.Broadcast);
                 foreach (IPAddress address in next.Select(l=>l.Broadcast).Distinct())
                 {
-                    try { Probe(new IPEndPoint(address, Port), true, false, timing); }
-                    catch (SocketException e) { Report("广播失败：" + e.Message); }
+                    if (timing != null) timing.Broadcasts++;
+                    try { Send(DiscoveryPacket(), new IPEndPoint(address, Port), timing, true); }
+                    catch (SocketException e)
+                    {
+                        if (timing != null) timing.Error(e);
+                        Report("广播失败：" + e.Message);
+                    }
+                    if (timing != null) timing.Step(RefreshPhase.Broadcast);
                 }
             }
             // 单播补充广播；只有收到真实报文才置为在线，不把历史地址伪装成在线联系人。
+            int epoch;
+            List<LanNetwork.Link> routes;
+            if (timing != null) timing.Step(RefreshPhase.SendWait);
+            lock (sendGate)
+            {
+                if (disposed) return;
+                routes = links;
+                epoch = TransportEpoch;
+            }
             if (timing != null) timing.Step(RefreshPhase.Targets);
             List<Peer> known = Peers;
+            var online = new HashSet<IPEndPoint>(known.Where(p => p.Online).Select(p => p.Endpoint));
             if (timing != null)
             {
                 timing.Peers = known.Count;
@@ -135,13 +163,12 @@ namespace FeiqLight
             }
             IEnumerable<IPEndPoint> targets = known.Select(p => p.Endpoint)
                 .Concat(AppSettings.NormalizeKnownPeers(Settings.KnownPeers).Select(AppSettings.ParseKnownPeer)).Distinct();
-            if (timing != null) timing.Step(RefreshPhase.Unicast);
+            if (timing != null) timing.Step(RefreshPhase.UnicastUdp);
             foreach (IPEndPoint target in targets)
             {
-                if (LoopbackOnly && !IPAddress.IsLoopback(target.Address)) continue;
-                if(!LoopbackOnly&&LanNetwork.Route(links,target.Address)==null)continue;
-                try { Probe(target, false, urgent, timing); }
-                catch (SocketException e) { Report("刷新联系人失败：" + e.Message); }
+                if (!CanProbe(routes, target)) continue;
+                if (timing != null) timing.Unicasts++;
+                QueueUnicast(target, epoch, online.Contains(target), urgent, null);
             }
         }
         private void ResetNetwork()
@@ -156,6 +183,7 @@ namespace FeiqLight
                 foreach(TcpClient client in connections.ToArray()){client.Close();ReleaseConnection(client);}
                 foreach(PendingDownload pd in pendingDownloads){pd.Ready.Set();pd.Done.Set();}pendingDownloads.Clear();
                 CancelReverseRequests();
+                ClearUnicasts();
                 pendingTcpTargets.Clear();
                 probeCooldowns.Clear();
             }}
@@ -248,7 +276,8 @@ namespace FeiqLight
 
         private void Tick(object ignored)
         {
-            if (disposed) return;
+            // 周期计时器允许回调重入。上一轮未结束时跳过本拍，切网标记保留到实际处理。
+            if (disposed || Interlocked.CompareExchange(ref maintenanceRunning, 1, 0) != 0) return;
             try
             {
                 TimeSpan maintenance=clock.Elapsed;
@@ -258,7 +287,7 @@ namespace FeiqLight
                 }
                 lastMaintenance=maintenance;
                 List<Pending> failed = new List<Pending>();
-                List<IPEndPoint> probes = new List<IPEndPoint>();
+                List<Peer> probes = new List<Peer>();
                 List<Peer> syncTargets = new List<Peer>();
                 List<Peer> idleTargets = new List<Peer>();
                 var expired=new List<Tuple<Offer,long,int>>();
@@ -287,7 +316,7 @@ namespace FeiqLight
                     {
                         if (!peer.Online)
                         {
-                            if (elapsed - peer.Probed >= HeartbeatRetry) { peer.Probed = elapsed; probes.Add(peer.Endpoint); }
+                            if (elapsed - peer.Probed >= HeartbeatRetry) probes.Add(peer);
                             continue;
                         }
                         if (Security != null && HeartbeatRetry >= TimeSpan.FromSeconds(1) && peer.DeviceId != null && peer.Fingerprint != null
@@ -299,22 +328,32 @@ namespace FeiqLight
                         bool verify = peer.Seen < verifyFrom;
                         if ((!verify && elapsed - peer.Seen < HeartbeatIdle) || elapsed - peer.Probed < HeartbeatRetry) continue;
                         if (peer.Misses >= (verify ? VerifyMisses : IdleMisses)) { peer.Online = false; peer.Misses = 0; changed = true; }
-                        else { peer.Probed = elapsed; peer.Misses++; probes.Add(peer.Endpoint); }
+                        else probes.Add(peer);
                     }
                 }
                 foreach(var entry in expired)Transfer(entry.Item1,entry.Item2,entry.Item3,"邀请已过期，请重新发送");
                 SchedulePending();
-                foreach (IPEndPoint target in probes) try { Probe(target,false); } catch (SocketException) { } catch(IOException) { }
+                foreach (Peer peer in probes)
+                {
+                    IPEndPoint target = peer.Endpoint;
+                    if (CanProbe(links, target)) QueueUnicast(target, epoch, peer.Online, false, peer);
+                }
                 foreach (Peer target in syncTargets) ScheduleSyncInEpoch(target, epoch);
                 foreach (Peer target in idleTargets) ScheduleSyncInEpoch(target, epoch, false, true);
                 RetryReleases();
                 foreach (Pending item in failed) NotifyDelivery(item.Record);
                 if (changed) Changed();
-                if (Interlocked.Exchange(ref networkDirty, 0) != 0) RefreshAutomatic(RefreshSource.NetworkChange);
-                else if ((DateTime.UtcNow - lastRefresh).TotalSeconds >= 30) RefreshAutomatic(RefreshSource.Timer);
+                if (!Monitor.TryEnter(refreshGate)) return;
+                try
+                {
+                    if (Interlocked.Exchange(ref networkDirty, 0) != 0) RefreshAutomatic(RefreshSource.NetworkChange);
+                    else if ((DateTime.UtcNow - lastRefresh).TotalSeconds >= 30) RefreshAutomatic(RefreshSource.Timer);
+                }
+                finally { Monitor.Exit(refreshGate); }
             }
             catch (ObjectDisposedException) { }
             catch (Exception e) { Report("网络维护失败：" + e.Message); }
+            finally { Volatile.Write(ref maintenanceRunning, 0); }
         }
         internal static bool IdleSyncDue(Peer peer,TimeSpan now) {
             if(!peer.NextSync.HasValue)peer.NextSync=now+TimeSpan.FromSeconds((peer.DeviceId.GetHashCode()&Int32.MaxValue)%3);

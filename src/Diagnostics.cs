@@ -1,4 +1,5 @@
 using System;
+using System.Globalization;
 using System.IO;
 using System.Text;
 
@@ -20,7 +21,7 @@ namespace FeiqLight
         public void Record(DiagnosticEvent code)
         {
             if(!enabled()||!Enum.IsDefined(typeof(DiagnosticEvent),code))return;
-            lock (Gate) Append(DateTime.UtcNow.ToString("O") + " " + code);
+            lock (Gate) Append(RefreshTiming.LocalTimestamp(DateTime.Now) + " " + code);
         }
 
         internal RefreshTiming BeginRefresh(RefreshSource source)
@@ -68,16 +69,27 @@ namespace FeiqLight
             return Header + Entries();
         }
 
-        private static readonly string Header = "飞Q " + typeof(Diagnostics).Assembly.GetName().Version + " / Windows / UTC\r\n";
+        private static readonly string Header = "飞Q " + typeof(Diagnostics).Assembly.GetName().Version + " / Windows / 本机时间\r\n";
 
         private string Entries()
         {
             lock (Gate)
             {
                 var text = new StringBuilder();
-                foreach(string file in new[]{Previous,Current}) if(File.Exists(file)) {
-                    if(new FileInfo(file).Length>Limit)throw new IOException("诊断文件超过读取限额");
-                    text.Append(File.ReadAllText(file,Encoding.UTF8));
+                foreach (string file in new[] { Previous, Current })
+                {
+                    if (!File.Exists(file)) continue;
+                    if (new FileInfo(file).Length > Limit) throw new IOException("诊断文件超过读取限额");
+                    foreach (string line in File.ReadLines(file, Encoding.UTF8))
+                    {
+                        // 同版覆盖后旧日志仍用 UTC，查看和导出时统一为当地时间。
+                        DateTime utc;
+                        if (line.Length > 28 && line[27] == 'Z' && line[28] == ' ' &&
+                            DateTime.TryParseExact(line.Substring(0, 28), "O", CultureInfo.InvariantCulture,
+                                DateTimeStyles.RoundtripKind, out utc))
+                            text.Append(RefreshTiming.LocalTimestamp(utc)).AppendLine(line.Substring(28));
+                        else text.AppendLine(line);
+                    }
                 }
                 if (active != null && enabled()) text.AppendLine(active.Snapshot());
                 return text.ToString();

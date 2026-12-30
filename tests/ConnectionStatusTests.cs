@@ -35,6 +35,10 @@ namespace FeiqLight.Tests
         {
             return LoopbackPorts.Chat();
         }
+        private static bool UnicastsIdle(LanService node)
+        {
+            lock (Field(node, "gate")) return ((System.Collections.IDictionary)Field(node, "unicasts")).Count == 0;
+        }
         private static LanService Node(string folder, string name)
         {
             var settings = new AppSettings { Nickname = name, Notifications = false, DiagnosticsEnabled = true, ReceiveFolder = Path.Combine(folder, "received") };
@@ -228,6 +232,218 @@ namespace FeiqLight.Tests
                     Render(pair, "handshake-eof");
                 }
             });
+            Run("慢刷新：离线单播满载时合并定时与手动刷新，在线联系人仍能应答", () => {
+                using (Pair pair = new Pair("refresh-overlap"))
+                using (var promoted = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
+                {
+                    LanService node = pair.Receiver;
+                    ((System.Threading.Timer)Field(node, "timer")).Dispose();
+                    var blocked = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var counts = new ConcurrentDictionary<IPEndPoint, int>();
+                    var originalSend = node.SendDatagram;
+                    var late = (IPEndPoint)promoted.Client.LocalEndPoint;
+                    int stalled = 0;
+                    node.SendDatagram = (socket, bytes, target) => {
+                        if (target.Equals(pair.Back.Endpoint)) return originalSend(socket, bytes, target);
+                        counts.AddOrUpdate(target, 1, (key, previous) => previous + 1);
+                        // 一路在返回 Task 之前卡住，其余在返回 Task 后挂起。
+                        if (Interlocked.Exchange(ref stalled, 1) == 0 && !blocked.Task.Wait(8000))
+                            throw new TimeoutException("驱动同步入口未释放");
+                        return blocked.Task;
+                    };
+                    string[] history = Enumerable.Range(2, 23).Select(i => "127.0.0." + i + ":2425").Append(late.ToString()).ToArray();
+                    node.Settings.KnownPeers = history;
+                    node.RestoreHistoryContacts(new[] { new SavedConversation { Endpoint = history[0], Login = "offline" } });
+                    var tick = typeof(LanService).GetMethod("Tick", BindingFlags.Instance | BindingFlags.NonPublic);
+                    var last = typeof(LanService).GetField("lastRefresh", BindingFlags.Instance | BindingFlags.NonPublic);
+                    var button = (Button)Field(pair.Main, "refresh");
+                    try
+                    {
+                        Check(Task.Run(() => node.Refresh()).Wait(2000), "首次刷新等待了离线地址的发送结果");
+                        Pump(() => counts.Count == 8, "同步阻塞占住了共用发送锁，其他地址无法提交");
+                        int active = counts.Count;
+                        Check(active > 0 && active < history.Length, "离线探测没有限制并发");
+                        for (int i = 0; i < 20; i++)
+                        {
+                            last.SetValue(node, DateTime.MinValue);
+                            tick.Invoke(node, new object[] { null });
+                        }
+                        TimeSpan seen = pair.Back.Seen;
+                        Stopwatch elapsed = Stopwatch.StartNew();
+                        button.PerformClick();
+                        Pump(() => button.Enabled, "离线单播阻塞了手动刷新");
+                        elapsed.Stop();
+                        Check(elapsed.ElapsedMilliseconds < 1000 && !blocked.Task.IsCompleted, "手动刷新仍等待慢单播");
+                        Pump(() => pair.Back.Seen > seen, "离线单播挤掉了在线联系人的真实应答");
+                        Check(counts.Count == active && counts.Values.All(n => n == 1), "慢单播重复占用发送名额");
+                        byte[] answer = Protocol.Encode(1, "promoted", "test", Protocol.AnswerEntry | Protocol.Utf8, "新上线", null);
+                        promoted.Send(answer, answer.Length, new IPEndPoint(IPAddress.Loopback, node.Port));
+                        Pump(() => node.Peers.Any(p => p.Online && p.Endpoint.Equals(late)), "排队联系人未通过回环上线");
+                        node.Refresh();
+                        Pump(() => counts.ContainsKey(late), "排队地址上线后仍被离线队列阻挡");
+                        Console.WriteLine("METRIC 20 轮定时刷新，离线在途 " + active + "，手动刷新 " + elapsed.ElapsedMilliseconds + "ms");
+                    }
+                    finally { blocked.TrySetResult(1); }
+                    Pump(() => UnicastsIdle(node), "单播名额释放后未排空");
+                    Check(counts.Count == history.Length && counts.Values.All(n => n == 1), "有历史地址遗漏或重放积压探测");
+                    Check(pair.Back.Online && pair.Errors.IsEmpty, "离线单播导致可信联系人掉线或报错");
+                }
+            });
+            Run("慢刷新：心跳在途不误判离线，切网丢弃旧地址与迟到结果", () => {
+                using (LanService node = Node(Path.Combine(root, "refresh-epoch"), "探测端"))
+                using (var remote = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
+                {
+                    ((System.Threading.Timer)Field(node, "timer")).Dispose();
+                    var errors = new ConcurrentQueue<string>();
+                    node.Error += errors.Enqueue;
+                    byte[] answer = Protocol.Encode(1, "old", "host", Protocol.AnswerEntry | Protocol.Utf8, "在线设备", null);
+                    var local = new IPEndPoint(IPAddress.Loopback, node.Port);
+                    remote.Send(answer, answer.Length, local);
+                    Pump(() => node.Peers.Count == 1, "未收到回环在线证据");
+                    Peer peer = node.Peers.Single();
+                    var tick = typeof(LanService).GetMethod("Tick", BindingFlags.Instance | BindingFlags.NonPublic);
+                    var reset = typeof(LanService).GetMethod("ResetNetwork", BindingFlags.Instance | BindingFlags.NonPublic);
+                    var pending = new TaskCompletionSource<int>();
+                    int attempts = 0;
+                    node.SendDatagram = (socket, bytes, target) => {
+                        Interlocked.Increment(ref attempts);
+                        return pending.Task;
+                    };
+                    node.Revalidate();
+                    Pump(() => Volatile.Read(ref attempts) == 1, "心跳发送没有启动");
+                    for (int i = 0; i < 20; i++) tick.Invoke(node, new object[] { null });
+                    Check(peer.Online && peer.Misses == 0 && attempts == 1, "未发完的心跳被重复计为失联");
+                    TimeSpan seen = peer.Seen;
+                    remote.Send(answer, answer.Length, local);
+                    Pump(() => peer.Seen > seen, "未接收在途期间的应答");
+                    pending.SetResult(1);
+                    Pump(() => UnicastsIdle(node), "应答后的发送未结束");
+                    Check(peer.Misses == 0 && peer.Online, "迟到完成覆盖了新应答");
+                    pending = new TaskCompletionSource<int>();
+                    node.Settings.KnownPeers = Enumerable.Range(2, 20).Select(i => "127.0.0." + i + ":2425").ToArray();
+                    node.Revalidate();
+                    tick.Invoke(node, new object[] { null });
+                    Pump(() => Volatile.Read(ref attempts) == 10, "旧网队列未达到预期并发");
+                    int beforeReset = attempts;
+                    reset.Invoke(node, null);
+                    node.Settings.KnownPeers = new string[0];
+                    var current = new TaskCompletionSource<int>();
+                    node.SendDatagram = (socket, bytes, target) => {
+                        Interlocked.Increment(ref attempts);
+                        return current.Task;
+                    };
+                    node.Refresh();
+                    Pump(() => Volatile.Read(ref attempts) == beforeReset + 1, "切网后的探测未启动");
+                    pending.SetException(new SocketException((int)SocketError.NetworkDown));
+                    node.Refresh();
+                    Check(attempts == beforeReset + 1 && errors.IsEmpty && !peer.Online && peer.Misses == 0,
+                        "旧网络回调重发、误报错误或移除了新网络探测");
+                    current.SetResult(1);
+                    Pump(() => UnicastsIdle(node), "切网后的首次探测未结束");
+                    node.Refresh();
+                    Pump(() => Volatile.Read(ref attempts) == beforeReset + 2 && UnicastsIdle(node), "新网络复核未恢复");
+                    Check(errors.IsEmpty, "旧代次的发送失败被报告到新网络");
+                }
+            });
+            Run("慢刷新：持续发送异常的主机仍按真实尝试判离线，收到应答后恢复", () => {
+                using (LanService node = Node(Path.Combine(root, "refresh-unreachable"), "回环"))
+                using (var remote = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
+                {
+                    ((System.Threading.Timer)Field(node, "timer")).Dispose();
+                    var tick = typeof(LanService).GetMethod("Tick", BindingFlags.Instance | BindingFlags.NonPublic);
+                    byte[] answer = Protocol.Encode(1, "missing", "host", Protocol.AnswerEntry | Protocol.Utf8, "失联测试", null);
+                    var local = new IPEndPoint(IPAddress.Loopback, node.Port);
+                    remote.Send(answer, answer.Length, local);
+                    Pump(() => node.Peers.Count == 1, "回环联系人未上线");
+                    Peer peer = node.Peers.Single();
+                    int attempts = 0;
+                    node.SendDatagram = (socket, bytes, target) => {
+                        var error = new SocketException((int)SocketError.HostUnreachable);
+                        if (Interlocked.Increment(ref attempts) == 1) throw error;
+                        return Task.FromException<int>(error);
+                    };
+                    node.HeartbeatIdle = TimeSpan.Zero;
+                    for (int i = 0; i <= node.IdleMisses; i++)
+                    {
+                        peer.Probed = TimeSpan.FromDays(-1);
+                        tick.Invoke(node, new object[] { null });
+                        Pump(() => UnicastsIdle(node), "失败的发送未释放名额");
+                        if (i < node.IdleMisses) Check(peer.Online && peer.Misses == i + 1, "复核次数与实际失败次数不一致");
+                    }
+                    Check(!peer.Online && attempts == node.IdleMisses, "主机持续不可达时仍显示在线");
+                    remote.Send(answer, answer.Length, local);
+                    Pump(() => peer.Online && peer.Misses == 0, "主机恢复回应后未上线");
+                }
+            });
+            Run("慢刷新：异步失败释放名额，资料变更只补发最终值", () => {
+                using (LanService node = Node(Path.Combine(root, "refresh-profile"), "旧昵称"))
+                using (var remote = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
+                {
+                    ((System.Threading.Timer)Field(node, "timer")).Dispose();
+                    string address = remote.Client.LocalEndPoint.ToString();
+                    node.Settings.KnownPeers = new[] { address };
+                    var errors = new ConcurrentQueue<string>();
+                    node.Error += errors.Enqueue;
+                    var pending = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var send = node.SendDatagram;
+                    int attempts = 0;
+                    node.SendDatagram = (socket, bytes, target) => {
+                        if (Interlocked.Increment(ref attempts) == 1) return pending.Task;
+                        return send(socket, bytes, target);
+                    };
+                    node.Refresh();
+                    Pump(() => Volatile.Read(ref attempts) == 1, "旧资料尚未开始发送");
+                    node.Settings.Nickname = "第一次改名";
+                    node.Revalidate();
+                    node.Settings.Nickname = "最终昵称";
+                    node.Revalidate();
+                    Check(attempts == 1, "旧发送未结束就并行发出了多份资料");
+                    pending.SetException(new SocketException((int)SocketError.NoBufferSpaceAvailable));
+                    Pump(() => UnicastsIdle(node) && remote.Available > 0 && errors.Count == 1,
+                        "失败后没有报告错误或补发最新资料");
+                    Packet packet;
+                    var source = new IPEndPoint(IPAddress.Any, 0);
+                    Check(Protocol.TryParse(remote.Receive(ref source), out packet) && packet.Mode == Protocol.Entry &&
+                        packet.Body == "最终昵称" && source.Port == node.Port && attempts == 2, "合并刷新丢失最新资料或源端口");
+                }
+            });
+            Run("慢刷新：维护回调不重入，忙时收到的切网信号下一拍处理", () => {
+                using (LanService node = Node(Path.Combine(root, "refresh-timer"), "回环"))
+                using (var entered = new ManualResetEventSlim())
+                using (var release = new ManualResetEventSlim())
+                {
+                    ((System.Threading.Timer)Field(node, "timer")).Dispose();
+                    var flags = BindingFlags.Instance | BindingFlags.NonPublic;
+                    var tick = typeof(LanService).GetMethod("Tick", flags);
+                    typeof(LanService).GetField("lastRefresh", flags).SetValue(node, DateTime.MinValue);
+                    int timers = 0, changes = 0;
+                    node.BeginRefreshTiming = source => {
+                        if (source == RefreshSource.Timer && Interlocked.Increment(ref timers) == 1)
+                        {
+                            entered.Set();
+                            release.Wait(4000);
+                        }
+                        if (source == RefreshSource.NetworkChange) Interlocked.Increment(ref changes);
+                        return null;
+                    };
+                    Task first = Task.Run(() => tick.Invoke(node, new object[] { null }));
+                    try
+                    {
+                        Check(entered.Wait(2000), "定时刷新未进入");
+                        typeof(LanService).GetMethod("OnNetworkChanged", flags).Invoke(node, new object[] { null, EventArgs.Empty });
+                        for (int i = 0; i < 20; i++) tick.Invoke(node, new object[] { null });
+                        Check(!first.IsCompleted && timers == 1 && changes == 0, "维护回调重入");
+                    }
+                    finally
+                    {
+                        release.Set();
+                        Check(first.Wait(2000), "定时刷新未退出");
+                    }
+                    tick.Invoke(node, new object[] { null });
+                    tick.Invoke(node, new object[] { null });
+                    Check(timers == 1 && changes == 1, "切网请求丢失或重复执行");
+                }
+            });
             Run("慢刷新不阻塞界面，连续点击和菜单入口共用一次请求", () => {
                 using (Pair pair = new Pair("refresh-responsive"))
                 using (var held = new ManualResetEventSlim())
@@ -252,12 +468,14 @@ namespace FeiqLight.Tests
                         bool responded = false; pair.Main.BeginInvoke((MethodInvoker)(() => responded = true));
                         Pump(() => responded, "刷新期间 UI 消息无法处理");
                         Check(!button.Enabled && (TimeSpan)Field(pair.Receiver, "verifyFrom") == first, "重复点击排入了新的刷新");
-                        Pump(() => journal.Read().Contains("current=SendWait"), "在途诊断未定位到发送锁");
+                        Pump(() => journal.Read().Contains("当前步骤 等待发送锁"), "在途诊断未定位到发送锁");
+                        Stopwatch holdTime = Stopwatch.StartNew();
                         string snapshot = Path.Combine(previews, "refresh-running.txt");
-                        Check(journal.Export(snapshot) && File.ReadAllText(snapshot).Contains("source=Manual result=Running"),
+                        Check(journal.Export(snapshot) && File.ReadAllText(snapshot).Contains("[手动刷新] 已耗时 "),
                             "刷新过程中无法导出当前阶段");
                         Console.WriteLine("METRIC 刷新点击返回 " + elapsed.ElapsedMilliseconds + "ms；30 次连续调用未新增刷新；UI 回调已执行");
                         Render(pair, "refresh-pending");
+                        Pump(() => holdTime.ElapsedMilliseconds >= 500, "未覆盖慢刷新详细记录阈值");
                     }
                     finally { release.Set(); Check(blocker.Wait(2000), "测试发送锁未释放"); }
                     Pump(() => button.Enabled, "刷新完成后按钮未恢复");
@@ -265,14 +483,14 @@ namespace FeiqLight.Tests
                     string report = Path.Combine(previews, "refresh-complete.txt");
                     Check(journal.Export(report), "没有导出刷新记录");
                     string text = File.ReadAllText(report);
-                    string entry = File.ReadAllLines(report).Single(line => line.Contains(" Refresh source=Manual "));
-                    Check(entry.Contains("result=OK") && entry.Contains("peers=1 online=1") && entry.Contains("unicasts=1") &&
-                        entry.Contains("QueueMs=") && entry.Contains("UiWaitMs=") && entry.Contains("RefreshPeersMs=") &&
-                        !text.Contains("Running") && !text.Contains("127.0.0.1") && !text.Contains(pair.Store.Root) &&
+                    string entry = File.ReadAllLines(report).Single(line => line.Contains(" [手动刷新] "));
+                    Check(entry.Contains("正常完成") && entry.Contains("联系人 1 | 在线 1") && entry.Contains("单播 1") &&
+                        !entry.Contains(" 0ms") && !entry.Contains("错误码") && !entry.Contains("当前步骤") &&
+                        !text.Contains("127.0.0.1") && !text.Contains(pair.Store.Root) &&
                         !text.Contains(pair.Back.Nickname) && !text.Contains(pair.Receiver.Settings.DeviceId), "刷新记录不完整或未脱敏");
-                    Func<string, double> ms = name => double.Parse(entry.Split(' ').Single(value =>
-                        value.StartsWith(name + "=")).Split('=')[1], System.Globalization.CultureInfo.InvariantCulture);
-                    Check(ms("SendWaitMs") > 0 && ms("totalMs") >= ms("SendWaitMs"), "发送锁耗时未计入按钮等待");
+                    Func<string, long> ms = name => long.Parse(System.Text.RegularExpressions.Regex.Match(
+                        entry, name + " ([0-9]+)ms").Groups[1].Value);
+                    Check(ms("等待发送锁") >= 500 && ms("总耗时") >= ms("等待发送锁"), "发送锁耗时未计入按钮等待");
                     Check(epoch == pair.Receiver.TransportEpoch && pair.Back.Online &&
                         pair.Receiver.Security.IsTrusted(pair.Back.DeviceId, pair.Back.Fingerprint), "记录诊断导致连接或信任丢失");
                     Console.WriteLine("METRIC " + entry);
@@ -319,8 +537,10 @@ namespace FeiqLight.Tests
                         Check(pair.Errors.IsEmpty, "临时中断进入全局错误通道");
                         string diagnostics = new Diagnostics(pair.Store.Root, () => true).Read();
                         Check(diagnostics.Contains("ConnectionInterrupted"), "诊断没有记录连接中断");
+                        TimeSpan seen = pair.Back.Seen;
                         pair.Receiver.Probe(new IPEndPoint(IPAddress.Loopback, pair.Sender.Port));
-                        Pump(() => pair.Idle() && pair.Status.Text == "1 人在线 · 1 个会话", "探测后在线状态未保持");
+                        Pump(() => pair.Back.Seen > seen && pair.Idle() && pair.Status.Text == "1 人在线 · 1 个会话",
+                            "探测后未收到新的在线证据或连接未释放");
                         Check(pair.Received == 0, "测试意外依赖业务消息恢复状态");
                         ChatRecord sent = pair.Sender.SendMessage(pair.Target, "中断后正常发送 中文 / English", null);
                         Pump(() => sent.State == "已送达" && pair.Received == 1, "中断后正常消息无法送达");

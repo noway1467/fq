@@ -1854,22 +1854,35 @@ namespace FeiqLight.Tests
                 string[] files=Directory.GetFiles(Path.Combine(folder,"diagnostics"));Check(files.Length==2&&files.All(f=>new FileInfo(f).Length<=Diagnostics.Limit),"诊断轮转超限");
                 string text=log.Read();settings.DiagnosticsEnabled=false;log.Record(DiagnosticEvent.NetworkError);Check(text==log.Read(),"关闭后仍在写入");
                 string[] lines=text.Split(new[]{'\r','\n'},StringSplitOptions.RemoveEmptyEntries);
-                Check(lines[0]=="飞Q "+typeof(Diagnostics).Assembly.GetName().Version+" / Windows / UTC"&&!text.Contains(folder),"诊断头部含额外信息或路径");
+                Check(lines[0] == "飞Q " + typeof(Diagnostics).Assembly.GetName().Version + " / Windows / 本机时间" &&
+                    !text.Contains(folder), "诊断头部含额外信息或路径");
                 // 用户名可能与版本号或时间片段相同；逐字段校验才能准确判断是否写入身份。
                 Check(lines.Skip(1).All(line=>{
                     string[] fields=line.Split(' ');DateTime time;
-                    return fields.Length==2&&DateTime.TryParseExact(fields[0],"O",System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.RoundtripKind,out time)&&time.Kind==DateTimeKind.Utc&&fields[1]==DiagnosticEvent.FileStatus.ToString();
+                    return fields.Length == 3 && DateTime.TryParseExact(fields[0] + " " + fields[1],
+                        "yyyy-MM-dd HH:mm:ss.fff", System.Globalization.CultureInfo.InvariantCulture,
+                        System.Globalization.DateTimeStyles.None, out time) && fields[2] == DiagnosticEvent.FileStatus.ToString();
                 }),"诊断包含时间和固定事件码之外的信息");
                 log.Clear();Check(Directory.GetFiles(Path.Combine(folder,"diagnostics")).Length==0&&File.Exists(Path.Combine(folder,"settings.json")),"清除误删设置");
                 string export = Path.Combine(folder, "report.txt");
                 Check(log.BeginRefresh(RefreshSource.Manual) == null && !log.Export(export) && !File.Exists(export),
                     "默认关闭时启动了计时或导出了空文件");
                 settings.DiagnosticsEnabled = true;
+                var oldTime = new DateTime(2026, 12, 29, 15, 55, 28, 83, DateTimeKind.Utc);
+                File.WriteAllText(Path.Combine(folder, "diagnostics", "previous.log"), oldTime.ToString("O") + " Started");
+                var fast = log.BeginRefresh(RefreshSource.Manual);
+                fast.Finish();
+                log.BeginRefresh(RefreshSource.Timer).Finish();
+                var culture = System.Globalization.CultureInfo.InvariantCulture;
+                string brief = log.Read();
+                Check(brief.Contains(oldTime.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss.fff", culture) + " Started") &&
+                    brief.Contains(fast.Started.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss.fff", culture) + " [手动刷新] 总耗时 ") &&
+                    brief.Contains("正常完成") && !brief.Contains("网卡") && !brief.Contains("定时刷新"), "本机时间或简记格式错误");
                 var pending = log.BeginRefresh(RefreshSource.Manual);
                 var background = log.BeginRefresh(RefreshSource.NetworkChange);
                 pending.Step(RefreshPhase.Scan);
                 pending.Error(new IOException("私人路径 " + folder));
-                Check(log.Export(export) && File.ReadAllText(export).Contains("errorAt=Scan code=") &&
+                Check(log.Export(export) && File.ReadAllText(export).Contains("出错步骤 网卡扫描 错误码 ") &&
                     !File.ReadAllText(export).Contains(folder), "诊断未提供错误位置或包含异常正文");
                 string original = File.ReadAllText(export);
                 bool refused = false;
@@ -1879,7 +1892,7 @@ namespace FeiqLight.Tests
                 log.Clear();
                 pending.Finish();
                 background.Finish();
-                Check(!log.Read().Contains("Refresh"), "清除后在途记录重新出现");
+                Check(log.Read() == lines[0] + Environment.NewLine, "清除后在途记录重新出现");
                 settings.DiagnosticsEnabled = false;
                 settings.ReceiveFolder=Path.Combine(folder,"received");
                 using(SettingsDialog dialog=new SettingsDialog(settings,folder,2425)) {
