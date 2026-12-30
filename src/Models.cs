@@ -685,6 +685,10 @@ namespace FeiqLight
         {
             // 已保存回执仍按原状态持久化，聊天和任务列表只缩短展示文字。
             if (stage == "对方已校验保存") return "对方已保存";
+            if (stage == "传输中断或保存确认未送达") return DisplayPercent >= 100 ? "待对方确认" : "传输中断";
+            if (stage == AwaitingSave) return "等待对方保存";
+            if (stage == ReplayAwaitingSave) return "重发待确认";
+            if (stage == ReplayInterrupted) return "重发中断";
             return waitingForData && MovingBytes(stage) ? stage + " · 等待数据" : stage;
         }
         public string Error { get; set; }

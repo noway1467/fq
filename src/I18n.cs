@@ -476,7 +476,8 @@ namespace FeiqLight
         public static bool DestructiveMenu(string text)
         {
             if (String.IsNullOrEmpty(text)) return false;
-            return text == "Quit" || text == "Disconnect" || text.StartsWith("Delete", StringComparison.Ordinal) ||
+            return text == "Quit" || text == "Disconnect" || text == "Del Files" ||
+                text.StartsWith("Delete", StringComparison.Ordinal) ||
                 text.StartsWith("Clear Chat", StringComparison.Ordinal) ||
                 text.StartsWith("Decline", StringComparison.Ordinal) ||
                 text.StartsWith("Remove Contact", StringComparison.Ordinal) ||
@@ -494,9 +495,12 @@ namespace FeiqLight
             if (text == "Cut") return "cut";
             if (text == "Paste") return "paste";
             if (text == "Undo") return "undo";
-            if (text == "Select All" || text == "Select" || text.StartsWith("Select Message", StringComparison.Ordinal))
-                return "select";
-            if (text == "Delete" || text.StartsWith("Delete ", StringComparison.Ordinal)) return "trash";
+            if (text == "Select" || text == "Select Messages") return "multi-select";
+            if (text.StartsWith("Select All", StringComparison.Ordinal)) return "select";
+            if (text == "Exit Select") return "close";
+            if (text.StartsWith("Pause", StringComparison.Ordinal)) return "pause";
+            if (text.StartsWith("Resume", StringComparison.Ordinal)) return "play";
+            if (text == "Delete" || text == "Del Files" || text.StartsWith("Delete ", StringComparison.Ordinal)) return "trash";
             if (text.StartsWith("View Full", StringComparison.Ordinal) || text == "Full Text") return "doc";
             if (text.IndexOf("Transfer", StringComparison.OrdinalIgnoreCase) >= 0) return "transfer";
             if (text.IndexOf("Web Drop", StringComparison.OrdinalIgnoreCase) >= 0) return "link";
@@ -512,7 +516,7 @@ namespace FeiqLight
             if (text.StartsWith("Check Updates", StringComparison.Ordinal) || text == "Refresh" ||
                 text.StartsWith("Resend", StringComparison.Ordinal)) return "refresh";
             if (text == "Send File") return "clip";
-            if (text.StartsWith("Receive", StringComparison.Ordinal) || text == "Resume") return "download";
+            if (text.StartsWith("Receive", StringComparison.Ordinal)) return "download";
             if (text.IndexOf("Alias", StringComparison.OrdinalIgnoreCase) >= 0) return "edit";
             if (text.IndexOf("Hidden", StringComparison.OrdinalIgnoreCase) >= 0) return "people";
             if (text.IndexOf("Add Contact", StringComparison.OrdinalIgnoreCase) >= 0) return "user-plus";

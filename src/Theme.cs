@@ -308,8 +308,13 @@ namespace FeiqLight
             if(text=="剪切") return "cut";
             if(text=="粘贴") return "paste";
             if(text=="撤销") return "undo";
-            if(text=="全选") return "select";
-            if(text=="删除") return "trash";
+            if (text == "多选" || text == "选择多条消息") return "multi-select";
+            if (text == "查看所在会话") return "chat";
+            if (text.StartsWith("暂停", StringComparison.Ordinal)) return "pause";
+            if (text.StartsWith("继续", StringComparison.Ordinal)) return "play";
+            if (text.StartsWith("全选", StringComparison.Ordinal)) return "select";
+            if (text == "退出多选") return "close";
+            if (text.StartsWith("删除", StringComparison.Ordinal)) return "trash";
             if(text.StartsWith("查看全文")) return "doc";
             if(text.Contains("传输任务")) return "transfer";
             if(text.Contains("临时浏览器")) return "link";
@@ -339,7 +344,8 @@ namespace FeiqLight
             if(text=="关于") return "info";
             if(text=="退出") return "power";
             if(text.Contains("添加")) return "plus";
-            if(text.StartsWith("取消") || text.StartsWith("停止") || text.Contains("关闭") || DestructiveMenu(text)) return "close";
+            if (text.StartsWith("取消") || text.StartsWith("停止") || text.Contains("关闭")) return "close";
+            if (text == "断开" || text == "撤销设备信任" || text.StartsWith("拒绝", StringComparison.Ordinal)) return "close";
             if(text.Contains("记录") || text == "关联旧会话") return "history";
             // 数值和未知菜单项不使用省略号冒充语义图标。
             return I18n.MenuGlyph(text);

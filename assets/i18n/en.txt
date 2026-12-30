@@ -1512,3 +1512,28 @@ Wi-Fi / 以太网	Wi-Fi / Ethernet
 重试失败 ({0})	Retry Failed ({0})
 正在搜索…	Searching…
 仅下载	Download Only
+对方已暂停	Paused by peer
+传输中断	Transfer interrupted
+待对方确认	Awaiting peer confirmation
+等待对方保存	Waiting for peer to save
+重发待确认	Resent · Awaiting confirmation
+重发中断	Resend interrupted
+接收中 · 等待数据	Receiving · Waiting for data
+作用于当前筛选范围	Applies to current filter scope
+继续全部接收	Resume All Receives
+暂停全部接收	Pause All Receives
+管理失败项	Manage Failed Items
+管理失败项 ({0})	Manage Failed Items ({0})
+取消未完成任务	Cancel Pending Tasks
+当前筛选范围内没有可批量处理的任务	No batch actions available in current scope
+暂停所选接收 ({0})	Pause Selected Receives ({0})
+继续所选接收 ({0})	Resume Selected Receives ({0})
+删除所选文件 ({0})	Delete Selected Files ({0})
+删除所选记录 ({0})	Delete Selected Records ({0})
+全选当前列表	Select All Listed
+选择删除方式	Choose Delete Action
+原文件已删除或读取授权已失效	Original file deleted or read permission expired
+将同时停止未完成的发送邀请，仅删除本机记录并从聊天中移除，本机原文件与已保存文件均保留，无法撤销。	Stops unfinished outgoing offers and deletes local records from tasks and chat. Original and saved files stay. Cannot be undone.
+仅删除本机记录并从本机聊天中移除，本机原文件与已保存文件均保留，无法撤销。	Deletes local records from tasks and chat only. Original and saved files stay. Cannot be undone.
+删除所选记录？	Delete selected records?
+已删除 {0} 项，跳过 {1} 项已变更的记录。	Deleted {0} records; skipped {1} changed.

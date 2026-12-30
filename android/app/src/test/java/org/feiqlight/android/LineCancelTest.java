@@ -235,6 +235,18 @@ public final class LineCancelTest {
             assertEquals("15:27  ● 已取消发送", s.activity.messageMeta("15:27", media, true, true).toString());
 
             media.text="附带说明";media.state="已送达";
+            assertEquals("15:27", s.activity.messageMeta("15:27", media, true, false).toString());
+            media.files.add(new Protocol.Attachment(1, "说明.txt", 10, 1));
+            String first = ChatService.fileKey(s.activity.selected, media.number, 0, true);
+            String second = ChatService.fileKey(s.activity.selected, media.number, 1, true);
+            s.activity.chatFileProgress.put(first, new ChatService.FileProgress(100, "对方已校验保存", null));
+            for (String state : new String[]{"等待对方接收", "发送中", "对方已暂停", "传输中断或保存确认未送达", "已取消发送", "对方已拒绝"}) {
+                s.service.fileProgress.put(second, new ChatService.FileProgress(100, state, null));
+                assertEquals(state, "15:27", s.activity.messageMeta("15:27", media, true).toString());
+            }
+            s.service.fileProgress.put(second, new ChatService.FileProgress(100, "对方已校验保存", null));
+            assertEquals("15:27  ✓", s.activity.messageMeta("15:27", media, true).toString());
+            media.files.clear();
             assertEquals("15:27  已送达", s.activity.messageMeta("15:27", media, true, false).toString());
         }
     }

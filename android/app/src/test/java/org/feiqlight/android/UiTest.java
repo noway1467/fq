@@ -446,8 +446,12 @@ public final class UiTest extends UiTestSupport {
                     activity.transfersChanged();shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400));measure(root,786,1704,true);
                     final String prefix=percents[phase]+"% · ";
                     TextView badge=(TextView)descendants(frame).stream().filter(v->v instanceof TextView&&((TextView)v).getText().toString().startsWith(prefix)).findFirst().orElseThrow(()->new AssertionError("媒体卡没有百分比："+prefix));
-                    String label = "对方已校验保存".equals(phases[phase]) ? "对方已保存" : phases[phase];
+                    String label = new String[]{"等待对方接收", "发送中", "等待对方保存", "对方已保存",
+                            "重新发送中", "重发待确认", "对方已保存"}[phase];
                     assertTrue(badge.getText().toString().contains(label));
+                    TextView time = (TextView) descendants(frame).stream().filter(v -> v instanceof TextView
+                            && ((TextView) v).getText().toString().endsWith("···")).findFirst().orElseThrow();
+                    assertEquals(phase == 3 || phase == 6, time.getText().toString().contains("✓"));
                     assertEquals(phase == 1, badge.getText().toString().contains("/s"));
                     assertEquals(rings[phase], picture.progress());
                     if(phase==2)snapshotView(root,"android-progress-"+(dark?"dark":"light"));

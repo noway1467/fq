@@ -77,14 +77,21 @@ namespace FeiqLight
                 CancelPress();
                 int index = e.Button == MouseButtons.Left ? list.PressIndex : list.IndexFromPoint(e.Location);
                 if (index < 0 || index >= list.Items.Count || batchOperationPending || taskOperationPending) return;
-                if (e.Button == MouseButtons.Right && marked.Count == 0)
+                Item item = (Item)list.Items[index];
+                if (e.Button == MouseButtons.Right)
                 {
                     list.SelectedIndex = index;
+                    if (marked.Count > 0)
+                    {
+                        if (!marked.Contains(item.Key)) ToggleTask(item);
+                        ShowSelectionActions(e.Location);
+                        return;
+                    }
                     contextPoint = e.Location;
                     ShowActions();
+                    return;
                 }
                 if (e.Button != MouseButtons.Left || e.Clicks > 1) return;
-                Item item = (Item)list.Items[index];
                 selectionClick = marked.Count > 0 || (ModifierKeys & Keys.Control) != 0;
                 if (selectionClick)
                 {
@@ -173,6 +180,16 @@ namespace FeiqLight
             return list.Items.Cast<Item>().Where(item => marked.Contains(item.Key)).ToArray();
         }
 
+        private void SelectAllTasks()
+        {
+            if (batchOperationPending || taskOperationPending) return;
+            CancelPress();
+            marked.UnionWith(list.Items.Cast<Item>().Select(item => item.Key));
+            batchGeneration++;
+            UpdateActions();
+            list.Invalidate();
+        }
+
         private void ClearTaskMenu()
         {
             foreach (ToolStripItem entry in menu.Items.Cast<ToolStripItem>().ToArray()) entry.Dispose();
@@ -202,6 +219,26 @@ namespace FeiqLight
             Theme.StyleMenu(menu);
             menu.PerformLayout();
             menu.Show(deleteSelected, new Point(deleteSelected.Width, 0), ToolStripDropDownDirection.AboveLeft);
+        }
+
+        private void ShowSelectionActions(Point location)
+        {
+            ClearTaskMenu();
+            Item[] items = SelectedTasks();
+            int pause = items.Count(item => CanChangeReceive(item, true));
+            int resume = items.Count(item => CanChangeReceive(item, false));
+            if (pause > 0)
+                menu.Items.Add(I18n.Tf("暂停所选接收 ({0})", pause), null, delegate { ChangeSelectedReceives(true); });
+            if (resume > 0)
+                menu.Items.Add(I18n.Tf("继续所选接收 ({0})", resume), null, delegate { ChangeSelectedReceives(false); });
+            AddDeleteChoices(items);
+            if (menu.Items.Count > 0) menu.Items.Add(new ToolStripSeparator());
+            if (marked.Count < list.Items.Count)
+                menu.Items.Add(I18n.T("全选当前列表"), null, delegate { SelectAllTasks(); });
+            menu.Items.Add(I18n.T("退出多选"), null, delegate { EndSelection(); });
+            Theme.StyleMenu(menu);
+            menu.PerformLayout();
+            menu.Show(list, location);
         }
 
         private bool CanDeleteTask(Item item)

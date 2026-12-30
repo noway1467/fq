@@ -1,5 +1,9 @@
 package org.feiqlight.android;
 
+import android.app.Dialog;
+import android.view.Gravity;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -63,6 +67,47 @@ final class TransferBatchActions {
                 && !"已拒绝".equals(state)
                 && !"对方已取消发送".equals(state)
                 && !"本机文件已删除".equals(state);
+    }
+
+    private boolean canCancelOutgoing(ChatStore.FileTask item, String state) {
+        return item.guestFile == null && item.message.outgoing && !TransferTasksUi.taskEnded(state)
+                && a.service.canCancelOutgoingFile(item.peer, item.message.number, item.file.id);
+    }
+
+    void fillQueueMenu(LinearLayout options, Dialog menu, List<ChatStore.FileTask> rows, int failed, boolean loading) {
+        ChatService source = a.service;
+        boolean resume = false, pause = false, cancel = false;
+        for (ChatStore.FileTask item : rows) {
+            String state = ui.taskState(item);
+            if (!resume) resume = ui.resumeContact(item, state) != null;
+            if (!pause) pause = canPauseReceive(item, state);
+            if (!cancel) cancel = isCancelableIncoming(item, state) || canCancelOutgoing(item, state);
+            if (resume && pause && cancel) break;
+        }
+        options.removeAllViews();
+        TextView subtitle = a.text(I18n.t("作用于当前筛选范围"), 12, a.MUTED);
+        subtitle.setPaddingRelative(a.dp(12), 0, a.dp(12), a.dp(6));
+        options.addView(subtitle);
+        if (resume) a.fileActionsUi.fileAction(options, menu, "继续全部接收", ui::continueCurrentReceives);
+        if (pause) a.fileActionsUi.fileAction(options, menu, "暂停全部接收", this::pauseCurrentScope);
+        if (failed > 0) a.fileActionsUi.fileAction(options, menu, "管理失败项",
+                I18n.tf("管理失败项 ({0})", failed), ui::showFailedRetrySheet);
+        if (cancel) a.fileActionsUi.fileAction(options, menu, "取消未完成任务", () -> cancelCurrentScope(true));
+        int queued = source.queuedTransfers();
+        if (queued > 0) {
+            a.fileActionsUi.fileAction(options, menu, "取消排队发送任务", () -> a.fileActionsUi.confirm(
+                    "取消排队发送任务？",
+                    I18n.tf("取消尚未开始的 {0} 项发送任务？正在传输和已保存的文件不受影响。", queued),
+                    "取消排队", () -> {
+                        if (a.service == source) source.cancelQueuedTransfers();
+                    }));
+        }
+        if (options.getChildCount() == 1) {
+            TextView empty = a.text(I18n.t(loading ? "正在读取…" : "当前筛选范围内没有可批量处理的任务"), 14, a.MUTED);
+            empty.setGravity(Gravity.CENTER);
+            empty.setPadding(0, a.dp(16), 0, a.dp(16));
+            options.addView(empty);
+        }
     }
 
     void pauseCurrentScope() {
@@ -282,11 +327,7 @@ final class TransferBatchActions {
                 String state = ui.taskState(item);
                 if (isCancelableIncoming(item, state)) {
                     incomingTargets.add(item);
-                } else if (item.guestFile == null
-                        && item.message.outgoing
-                        && !TransferTasksUi.taskEnded(state)
-                        && !TransferTasksUi.taskComplete(state)
-                        && source.canCancelOutgoingFile(item.peer, item.message.number, item.file.id)) {
+                } else if (canCancelOutgoing(item, state)) {
                     outgoingTargets.add(item);
                 }
             }

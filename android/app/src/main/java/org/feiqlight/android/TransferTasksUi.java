@@ -224,25 +224,20 @@ final class TransferTasksUi {
     }
 
     private void showQueueMenu() {
-        if (a.service == null) return;
+        TaskAdapter adapter = a.taskAdapter;
+        if (a.service == null || adapter == null) return;
         ChatService source = a.service;
         LinearLayout options = a.column();
         Dialog menu = a.sheet("传输任务操作", options, null, null);
-        a.fileActionsUi.fileAction(options, menu, "继续当前列表中的接收", this::continueCurrentReceives);
-        a.fileActionsUi.fileAction(options, menu, "暂停当前列表中的接收", batchActions::pauseCurrentScope);
-        a.fileActionsUi.fileAction(options, menu, "查看待重试失败项", this::showFailedRetrySheet);
-        a.fileActionsUi.fileAction(options, menu, "只重试当前列表中的失败项", batchActions::retryFailedCurrentScope);
-        a.fileActionsUi.fileAction(options, menu, "取消当前列表中的未完成任务",
-                () -> batchActions.cancelCurrentScope(true));
-        int queued = source.queuedTransfers();
-        if (queued > 0) {
-            a.fileActionsUi.fileAction(options, menu, "取消排队发送任务", () -> a.fileActionsUi.confirm(
-                    "取消排队发送任务？",
-                    I18n.tf("取消尚未开始的 {0} 项发送任务？正在传输和已保存的文件不受影响。", queued),
-                    "取消排队",
-                    () -> {
-                        if (a.service == source) source.cancelQueuedTransfers();
-                    }));
+        adapter.refreshForBatch();
+        boolean loading = !adapter.completeCatalog || a.loadingTasks;
+        batchActions.fillQueueMenu(options, menu, adapter.items, adapter.failedCount(adapter.items, false), loading);
+        if (loading) {
+            currentScopeTasks(rows -> {
+                if (menu.isShowing() && a.resumed && a.service == source) {
+                    batchActions.fillQueueMenu(options, menu, rows, adapter.failedCount(rows, true), false);
+                }
+            }, menu::dismiss);
         }
     }
 
@@ -408,7 +403,9 @@ final class TransferTasksUi {
     String taskLabel(ChatStore.FileTask item, String state, ChatService.FileProgress progress) {
         if (state.equals("本机文件已删除")) return I18n.t("本机已删除");
         int percent = taskComplete(state) ? 100 : progress == null ? 0 : progress.percent;
-        String stage = I18n.dynamic(progress == null ? state : progress.displayStage(state));
+        String display = progress == null ? state : progress.displayStage(state);
+        if (!item.message.outgoing && taskActive(state)) display = display.replace(" · 点击取消", "");
+        String stage = I18n.dynamic(display);
         String label = TransferStage.showsPercent(state, percent) ? percent + "% · " + stage : stage;
         if (item.message.outgoing && taskComplete(state)) {
             if (item.sourceState == ReceivedStorage.SourceState.MISSING) return I18n.t("本机已删除") + " · " + label;
@@ -506,21 +503,6 @@ final class TransferTasksUi {
     int taskButtonInk(boolean danger) {
         return danger ? (a.isDarkTheme() ? 0xffffa0a5 : 0xffb42330)
                 : MainActivity.blendColor(a.BLUE, a.INK, a.isDarkTheme() ? .64f : .74f);
-    }
-
-    Button taskButton(LinearLayout row) {
-        Button button = a.button("", false);
-        button.setTextSize(12);
-        button.setSingleLine(true);
-        button.setPadding(a.dp(10), a.dp(4), a.dp(10), a.dp(4));
-        button.setMinWidth(0);
-        button.setMinimumWidth(0);
-        button.setMinimumHeight(0);
-        button.setMinHeight(a.dp(32));
-        button.setFocusable(false);
-        button.setFocusableInTouchMode(false);
-        row.addView(button, new LinearLayout.LayoutParams(-2, -2));
-        return button;
     }
 
     void requestCancelFile(ChatStore.FileTask item) {
@@ -712,7 +694,7 @@ final class TransferTasksUi {
             a.fileActionsUi.fileAction(content, actions, "分享文件", () -> a.openFile(uri, item.file.name, true));
             a.fileActionsUi.fileAction(content, actions, "查看保存位置",
                     () -> a.fileActionsUi.showFileLocation(local, item.file));
-            a.fileActionsUi.fileAction(content, actions, "删除文件", () -> a.fileActionsUi.confirmFile(
+            if (contact != null) a.fileActionsUi.fileAction(content, actions, "删除文件", () -> a.fileActionsUi.confirmFile(
                     "删除这个文件？", item.file.name,
                     "将删除已保存的文件，聊天记录与对方文件保留。此操作无法撤销。",
                     "删除文件",

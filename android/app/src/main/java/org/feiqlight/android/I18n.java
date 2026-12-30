@@ -11,6 +11,7 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.Map;
+import org.feiqlight.android.core.TransferStage;
 
 /** 轻量双语界面文案转换（简体中文 / English），共享 assets/i18n/en.txt 词表。 */
 final class I18n {
@@ -87,8 +88,20 @@ final class I18n {
         return text;
     }
 
+    static String shortStage(String state, int percent) {
+        if (state == null) return null;
+        return switch (state) {
+            case "对方已校验保存" -> "对方已保存";
+            case "传输中断或保存确认未送达" -> percent >= 100 ? "待对方确认" : "传输中断";
+            case TransferStage.AWAITING_SAVE -> "等待对方保存";
+            case TransferStage.REPLAY_AWAITING_SAVE -> "重发待确认";
+            case TransferStage.REPLAY_INTERRUPTED -> "重发中断";
+            default -> state;
+        };
+    }
+
     static String dynamic(String text) {
-        if ("对方已校验保存".equals(text)) return t("对方已保存");
+        text = shortStage(text, 0);
         if (!isEnglish() || text == null || text.isEmpty()) return text;
         Map<String, String> map = ensureLoaded();
         String exact = map.get(text);

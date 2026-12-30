@@ -440,9 +440,8 @@ final class ChatMessageListUi {
                 built.progress.add(binding);
                 a.fileProgressViews.add(binding);
             }
-            TextView stamp = a.cardUi.addTimestampRow(bubble, m, frame != null, frame, maxWidth);
+            TextView stamp = a.cardUi.addTimestampRow(bubble, m, frame != null, frame, maxWidth, built);
             menuStamp[0] = stamp;
-            stamp.append(stamp.length() == 0 ? "···" : "  ···");
             stamp.setContentDescription(I18n.t("消息操作：复制、转发、引用、删除、删除文件、多选"));
             stamp.setMinHeight(a.dp(frame != null ? 36 : m.files.isEmpty() ? 40 : 32));
             stamp.setOnClickListener(v -> {

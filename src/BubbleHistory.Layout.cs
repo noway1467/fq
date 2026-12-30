@@ -133,19 +133,12 @@ namespace FeiqLight
             return r.Outgoing && (r.State ?? "").Contains("取消") ? I18n.T("已取消发送") : "";
         }
 
-        private static bool AllAttachmentsCanceledOrRefused(ChatRecord r)
+        private static bool AllAttachmentsSaved(ChatRecord r)
         {
-            if (r == null || r.Transfers == null || r.Transfers.Length == 0) return false;
-            if (!String.IsNullOrWhiteSpace(r.DisplayText())) return false;
-            for (int i = 0; i < r.Transfers.Length; i++)
-            {
-                string s = r.Transfers[i].DisplayStatus() ?? "";
-                if (s != "已取消发送" && s != "对方已拒绝") return false;
-            }
-            return true;
+            return r.Transfers == null || r.Transfers.All(file => file.DisplayStatus() == "对方已校验保存");
         }
 
-        // 可重发消息在气泡外已有感叹号入口，时间旁只画其余状态。单勾表示对方程序已收到。
+        // 纯文本以送达为准，附件邀请的 ACK 不能替代逐件保存回执。
         private static string StatusGlyph(ChatRecord r)
         {
             if (!r.Outgoing) return "";
@@ -153,13 +146,9 @@ namespace FeiqLight
             if (state == ChatRecord.WaitingText) return "clock";
             if (StatusLabel(r).Length > 0) return "canceled";
             if (Failed(r)) return "";
-            if (state.Contains("失败") || state.Contains("未确认送达")) return "error";
+            if (state.Contains("失败") || state.Contains("未确认")) return "error";
             if (state == "等待确认") return "clock";
-            if (state.Contains("送达"))
-            {
-                if (AllAttachmentsCanceledOrRefused(r)) return "";
-                return "check";
-            }
+            if (state.Contains("送达") && AllAttachmentsSaved(r)) return "check";
             return "";
         }
 
@@ -168,9 +157,11 @@ namespace FeiqLight
             string state = r.State ?? "";
             if (!r.Outgoing) return I18n.Dynamic(state);
             if (state == "等待确认") return I18n.T("等待对方确认");
-            if (state.Contains("送达") && !state.Contains("未确认"))
+            if (state.Contains("送达") && !state.Contains("未确认") && !state.Contains("失败"))
             {
-                if (AllAttachmentsCanceledOrRefused(r)) return "";
+                if (!AllAttachmentsSaved(r)) return "";
+                if (r.Transfers != null && r.Transfers.Length > 0)
+                    return I18n.Tf("对方已保存 {0} / {1}", r.Transfers.Length, r.Transfers.Length);
                 return I18n.Dynamic(state) + I18n.T("（对方程序已收到，不代表已读）");
             }
             return I18n.Dynamic(state);

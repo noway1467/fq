@@ -16,7 +16,7 @@ final class MenuIcon extends android.graphics.drawable.Drawable {
     }
     MenuIcon(MainActivity host, String label, int color, int sizeDp) {
         this.host=host;
-        this.label=label;
+        this.label = iconFor(label);
         this.sizeDp = sizeDp;
         paint.setColor(color);
         paint.setStyle(Paint.Style.STROKE);
@@ -24,6 +24,21 @@ final class MenuIcon extends android.graphics.drawable.Drawable {
         paint.setStrokeCap(Paint.Cap.ROUND);
         paint.setStrokeJoin(Paint.Join.ROUND);
     }
+    static String iconFor(String label) {
+        if (label.startsWith("管理失败项") || label.equals("查看待重试失败项")) return "alert";
+        if (label.startsWith("拒绝") || label.equals("停止重试")) return "close";
+        return switch (label) {
+            case "继续全部接收", "继续接收", "接收文件", "继续当前列表中的接收", "接收", "重新接收" -> "play";
+            case "暂停全部接收", "暂停排队", "暂停并保留断点", "暂停当前列表中的接收", "暂停" -> "pause";
+            case "取消未完成任务", "取消当前列表中的未完成任务", "取消排队发送任务", "取消接收并清理断点",
+                    "取消此文件", "取消发送", "取消剩余", "取消" -> "close";
+            case "打开文件", "打开" -> "open";
+            case "打开方式" -> "apps";
+            case "查看所在会话" -> "chat";
+            default -> label;
+        };
+    }
+
     @Override public int getIntrinsicWidth() { return host.dp(sizeDp); }
     @Override public int getIntrinsicHeight() { return host.dp(sizeDp); }
     @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
@@ -35,7 +50,30 @@ final class MenuIcon extends android.graphics.drawable.Drawable {
         c.translate(b.left,b.top);
         c.scale(b.width()/24f,b.height()/24f);
         Path p=new Path();
-        if (label.equals("chevron-down")) {
+        if (label.equals("play") || label.equals("pause") || label.equals("open")) {
+            IconButton.drawTransferIcon(c, p, paint, label);
+        } else if (label.equals("alert")) {
+            c.drawCircle(12, 12, 9, paint);
+            c.drawLine(12, 7, 12, 13, paint);
+            c.drawPoint(12, 17, paint);
+        } else if (label.equals("apps")) {
+            for (int x : new int[]{3, 14}) {
+                for (int y : new int[]{3, 14}) c.drawRoundRect(x, y, x + 7, y + 7, 1.5f, 1.5f, paint);
+            }
+        } else if (label.equals("chat")) {
+            p.moveTo(6, 4);
+            p.lineTo(18, 4);
+            p.quadTo(21, 4, 21, 7);
+            p.lineTo(21, 15);
+            p.quadTo(21, 18, 18, 18);
+            p.lineTo(11, 18);
+            p.lineTo(5, 21);
+            p.lineTo(5, 18);
+            p.quadTo(3, 17, 3, 15);
+            p.lineTo(3, 7);
+            p.quadTo(3, 4, 6, 4);
+            c.drawPath(p, paint);
+        } else if (label.equals("chevron-down")) {
             p.moveTo(6, 9);
             p.lineTo(12, 15);
             p.lineTo(18, 9);
@@ -135,8 +173,8 @@ final class MenuIcon extends android.graphics.drawable.Drawable {
             c.drawLine(12,17,12,21,paint);
             c.drawLine(8,21,16,21,paint);
         }
-        else if (!label.equals("停止重试")
-                && (label.contains("刷新") || label.contains("重试") || label.equals("重新发送") || label.equals("继续剩余"))) {
+        else if (label.equals("refresh") || label.contains("刷新") || label.contains("重试")
+                || label.equals("重新发送") || label.equals("继续剩余")) {
             c.drawArc(4.5f, 4.5f, 19.5f, 19.5f, 35f, 285f, false, paint);
             p.moveTo(19.6f, 4.4f);
             p.lineTo(19.4f, 8.9f);
@@ -197,8 +235,7 @@ final class MenuIcon extends android.graphics.drawable.Drawable {
             c.drawArc(4,4,20,20,-50,280,false,paint);
             c.drawLine(12,2,12,12,paint);
         }
-        else if (label.equals("取消") || label.equals("取消发送") || label.equals("取消剩余")
-                || label.equals("停止重试") || label.startsWith("拒绝")) {
+        else if (label.equals("close")) {
             c.drawLine(5,5,19,19,paint);
             c.drawLine(5,19,19,5,paint);
         }

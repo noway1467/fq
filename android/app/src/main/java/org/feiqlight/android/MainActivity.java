@@ -256,13 +256,15 @@ public final class MainActivity extends Activity implements ChatService.Observer
     CharSequence messageMeta(String prefix, LanNode.Message message, boolean includeDelivery, boolean onScrim) {
         boolean canceled = message.outgoing && message.state.contains("取消");
         if (!message.outgoing || (!includeDelivery && !canceled)) return prefix;
-        // 纯附件/纯媒体气泡的文件卡片已展示实时传输、保存、取消或拒收状态，底层邀请包 ACK 不再重复印出「已送达」。
-        boolean pureAttachment = !message.files.isEmpty()
-                && (message.text == null || message.text.trim().isEmpty());
-        if (!canceled && pureAttachment && "已送达".equals(message.state)) {
-            return prefix;
-        }
         String sep = prefix.isEmpty() ? "" : "  ";
+        if (!message.files.isEmpty() && "已送达".equals(message.state)) {
+            for (Protocol.Attachment file : message.files) {
+                ChatService.FileProgress progress = cardUi.chatProgress(message, file);
+                if (message.canceledFileIds.contains(file.id) || progress == null
+                        || !"对方已校验保存".equals(progress.state)) return prefix;
+            }
+            return prefix + sep + "✓";
+        }
         if (!canceled) return prefix + sep + I18n.dynamic(message.state);
         SpannableStringBuilder value = new SpannableStringBuilder(prefix).append(sep);
         int start = value.length();
@@ -770,7 +772,6 @@ public final class MainActivity extends Activity implements ChatService.Observer
     }
     Drawable taskButtonBackground(boolean danger) { return transferTasksUi.taskButtonBackground(danger); }
     int taskButtonInk(boolean danger) { return transferTasksUi.taskButtonInk(danger); }
-    Button taskButton(LinearLayout row) { return transferTasksUi.taskButton(row); }
     void requestCancelFile(ChatStore.FileTask item) { transferTasksUi.requestCancelFile(item); }
     void requestRejectFiles(LanNode.Peer peer, long packet) { transferTasksUi.requestRejectFiles(peer, packet); }
     void requestRejectFile(LanNode.Peer peer, long packet, Protocol.Attachment file) {

@@ -4,6 +4,7 @@ import android.app.Dialog;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.InsetDrawable;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
@@ -384,14 +385,19 @@ final class TaskAdapter extends BaseAdapter {
         if(rowsChanged)notifyDataSetChanged();
     }
 
+    int failedCount(List<ChatStore.FileTask> rows, boolean allPages) {
+        Set<String> others = allPages ? Collections.emptySet() : otherPageFailures;
+        Set<String> failures = new HashSet<>();
+        for (ChatStore.FileTask item : rows) {
+            String key = TransferBatchActions.failedKey(item, host.taskProgress(item));
+            if (key != null && !others.contains(key)) failures.add(key);
+        }
+        return failures.size() + others.size();
+    }
+
     void updateQuickRetryBadge() {
         if (quickRetryFailed == null) return;
-        Set<String> visible = new HashSet<>();
-        for (ChatStore.FileTask item : items) {
-            String key = TransferBatchActions.failedKey(item, host.taskProgress(item));
-            if (key != null && !otherPageFailures.contains(key)) visible.add(key);
-        }
-        int failedCount = otherPageFailures.size() + visible.size();
+        int failedCount = failedCount(items, false);
         boolean show = failedCount > 0 && !selected.active();
         quickRetryFailed.setVisibility(show ? View.VISIBLE : View.GONE);
         if (show) {
@@ -430,7 +436,8 @@ final class TaskAdapter extends BaseAdapter {
             status.setTag("task-status");
             status.setPadding(0, host.dp(3), 0, 0);
             info.addView(status,new LinearLayout.LayoutParams(-1,-2));
-            LinearLayout actions=host.column();actions.setTag("task-actions");
+            LinearLayout actions = host.row();
+            actions.setTag("task-actions");
             actions.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
             LinearLayout.LayoutParams ap=new LinearLayout.LayoutParams(-2,-2);ap.leftMargin=host.dp(8);
             mainRow.addView(actions,ap);
@@ -480,20 +487,35 @@ final class TaskAdapter extends BaseAdapter {
         LinearLayout actions=box.findViewWithTag("task-actions");ChatService source=host.service;
         List<String> labels = selected.active() ? Collections.emptyList() : host.taskQuickActions(item, state, p, contact);
         String key = TaskPageQuery.taskKey(item);
-        // 两个按钮上下右对齐，窄屏和大字号时也为文件信息保留宽度；闲置按钮留在复用池。
-        for(int index=labels.size();index<actions.getChildCount();index++)actions.getChildAt(index).setVisibility(View.GONE);
-        for(int index=0;index<labels.size();index++) {
-            String action=labels.get(index);
-            Button button=index<actions.getChildCount()?(Button)actions.getChildAt(index):host.taskButton(actions);
+        for (int index = labels.size(); index < actions.getChildCount(); index++) {
+            View unused = actions.getChildAt(index);
+            unused.setVisibility(View.GONE);
+            unused.setTag(null);
+            unused.setOnClickListener(null);
+        }
+        for (int index = 0; index < labels.size(); index++) {
+            String action = labels.get(index);
+            String kind = MenuIcon.iconFor(action);
+            boolean danger = "close".equals(kind);
+            int ink = host.taskButtonInk(danger);
+            IconButton button;
+            if (index < actions.getChildCount()) {
+                button = (IconButton) actions.getChildAt(index);
+                button.setIcon(kind, ink);
+            } else {
+                button = new IconButton(host, kind, action, ink);
+                button.setFocusable(false);
+                button.setFocusableInTouchMode(false);
+                LinearLayout.LayoutParams place = new LinearLayout.LayoutParams(host.dp(40), host.dp(40));
+                if (index > 0) place.setMarginStart(host.dp(6));
+                actions.addView(button, place);
+            }
             button.setVisibility(View.VISIBLE);
             button.setTag(key);
-            LinearLayout.LayoutParams spacing=(LinearLayout.LayoutParams)button.getLayoutParams();
-            spacing.topMargin=index==0?0:host.dp(4);button.setLayoutParams(spacing);
             String displayAction = I18n.t(action);
-            if(!displayAction.contentEquals(button.getText()))button.setText(displayAction);
-            boolean danger=action.equals("拒绝")||action.startsWith("取消");
-            button.setTextColor(host.taskButtonInk(danger));
-            button.setBackground(host.taskButtonBackground(danger));
+            button.setContentDescription(displayAction);
+            button.setTooltipText(displayAction);
+            button.setBackground(new InsetDrawable(host.taskButtonBackground(danger), host.dp(3)));
             button.setOnClickListener(v->{
                 if (host.service != source || selected.active()) return;
                 int request=++openRequest;
@@ -511,7 +533,8 @@ final class TaskAdapter extends BaseAdapter {
         selected.bind(box, key, item.file.name + "，" + label);
         return box;
     }
-    private void openFileAsync(ChatStore.FileTask item,ChatService source,Button button,String key,int request) {
+    private void openFileAsync(ChatStore.FileTask item, ChatService source, IconButton button,
+            String key, int request) {
         CompletableFuture.supplyAsync(()->{
             File local=item.guestFile!=null?item.guestFile:source.receivedFile(item.peer,item.message.number,item.file);
             if(local.isFile())return ReceivedFileProvider.uri(host,local,item.file.name);
@@ -522,7 +545,7 @@ final class TaskAdapter extends BaseAdapter {
         }).whenComplete((uri,error)->host.runOnUiThread(()->{
             if(openRequest!=request||host.service!=source||host.taskAdapter!=this||!host.resumed||!dialog.isShowing()||host.isDestroyed())return;
             if (selected.active() || !button.isShown() || !key.equals(button.getTag())
-                    || !I18n.t("打开").contentEquals(button.getText())) return;
+                    || !I18n.t("打开").contentEquals(button.getContentDescription())) return;
             if(error!=null){
                 Throwable cause=error.getCause()==null?error:error.getCause();
                 host.loadTaskRows();

@@ -381,7 +381,7 @@ final class ChatCardUi {
     }
 
     TextView addTimestampRow(
-            LinearLayout bubble, LanNode.Message m, boolean solo, FrameLayout soloFrame, int maxWidth) {
+            LinearLayout bubble, LanNode.Message m, boolean solo, FrameLayout soloFrame, int maxWidth, ChatRow row) {
         // 时间行保留整行点击高度并延伸到气泡底边，文字在行内垂直居中，气泡底部不再空出一截。
         TextView stamp = a.text("", 10, solo ? Color.WHITE : m.outgoing ? a.outgoingMeta() : a.MUTED);
         String timeText = m.time > 0
@@ -390,6 +390,19 @@ final class ChatCardUi {
         stamp.setText(LanNode.Message.WAITING_TEXT.equals(m.state)
                 ? (timeText.isEmpty() ? I18n.t(m.state) : timeText + " · " + I18n.t(m.state))
                 : a.messageMeta(timeText, m, true, solo));
+        stamp.append(stamp.length() == 0 ? "···" : "  ···");
+        if (m.outgoing && !m.files.isEmpty() && "已送达".equals(m.state)) {
+            String peer = a.selected;
+            ChatService source = a.service;
+            ProgressBinding binding = new ProgressBinding(stamp, () -> {
+                if (a.service != source || !peer.equals(a.selected)) return;
+                CharSequence meta = a.messageMeta(timeText, m, true, solo);
+                String display = meta.length() == 0 ? "···" : meta + "  ···";
+                if (!display.contentEquals(stamp.getText())) stamp.setText(display);
+            });
+            row.progress.add(binding);
+            a.fileProgressViews.add(binding);
+        }
         stamp.setMaxWidth(maxWidth - a.dp(35));
         if (soloFrame != null) {
             int near = a.dp(6);

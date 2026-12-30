@@ -165,8 +165,8 @@ public final class ChatScrollAndHighlightTest {
                     assertEquals(offset, a.scroll.getScrollY());
                     assertEquals("首次显示标签改变了图片行高", rowHeight, oldest.row.getHeight());
                     if (offset == 0) {
-                        assertEquals(1, oldest.progress.size());
-                        assertTrue(a.fileProgressViews.contains(oldest.progress.get(0)));
+                        assertEquals("单图进度与保存勾选各绑定一次", 2, oldest.progress.size());
+                        assertTrue(a.fileProgressViews.containsAll(oldest.progress));
                         assertTrue(descendants(oldest.bubble).stream().anyMatch(view ->
                                 "消息操作：复制、转发、引用、删除、删除文件、多选".equals(view.getContentDescription())));
                     }

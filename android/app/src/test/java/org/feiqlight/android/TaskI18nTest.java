@@ -48,6 +48,30 @@ public final class TaskI18nTest {
         assertFalse(new TaskPageQuery("", "", 1, 0).matchesState("连接中断 · 点击重试"));
     }
 
+    @Test public void displayLabelsPreserveStoredStageAndKeepPausePending() throws Exception {
+        try (TaskSourceTest.Fixture f = new TaskSourceTest.Fixture()) {
+            ChatStore.FileTask row = TaskSourceTest.file("device:label", 88, "中文 English.txt", 100);
+            for (String phase : new String[]{"连接中", "接收中", "保存中"}) {
+                String state = phase + " · 点击取消";
+                ChatService.FileProgress progress = new ChatService.FileProgress(30, state, new LanNode.Transfer());
+                assertEquals("30% · " + phase, f.activity.taskLabel(row, state, progress));
+                assertEquals(state, progress.displayStage(state));
+            }
+            row.message.outgoing = true;
+            String[] raw = {"传输中断或保存确认未送达", "传输中断或保存确认未送达", "已发送，等待校验保存",
+                    "重新发送完毕，等待校验保存", "重新发送中断，保留上次结果", "对方已暂停"};
+            String[] labels = {"传输中断", "待对方确认", "等待对方保存", "重发待确认", "重发中断", "对方已暂停"};
+            for (int index = 0; index < raw.length; index++) {
+                int percent = index == 0 ? 99 : 100;
+                ChatService.FileProgress p = new ChatService.FileProgress(percent, raw[index], null);
+                assertEquals(percent + "% · " + labels[index], f.activity.taskLabel(row, p.state, p));
+                assertEquals(raw[index], p.state);
+            }
+            assertTrue(new TaskPageQuery("", "", 2, 0).matchesState("对方已暂停"));
+            assertFalse(TransferBatchActions.isFailedRetryableOutgoing(row, "对方已暂停"));
+        }
+    }
+
     @Test public void englishTaskMetaWrapsAndMatchesLocalizedSourceSearch() throws Exception {
         TimeZone previous = TimeZone.getDefault();
         TimeZone.setDefault(TimeZone.getTimeZone("Asia/Shanghai"));
@@ -87,6 +111,7 @@ public final class TaskI18nTest {
                 TextView waiting = f.taskRow(2).findViewWithTag("task-status");
                 waiting.setText(f.activity.taskLabel(removed, moving.state, moving));
                 assertTrue(waiting.getText().toString().contains("Waiting for data"));
+                assertFalse(waiting.getText().toString().contains("Click to cancel"));
                 assertFullyVisible(waiting, f.activity.dp(96));
 
                 f.state(removed, 100, "正在校验 45%", null);

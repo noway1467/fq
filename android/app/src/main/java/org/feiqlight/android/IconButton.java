@@ -13,7 +13,9 @@ import android.graphics.drawable.RippleDrawable;
 import android.view.View;
 
 final class IconButton extends View {
-    private final String kind; private final Paint p=new Paint(3); private final Path path=new Path();
+    private String kind;
+    private final Paint p = new Paint(3);
+    private final Path path = new Path();
     private final MainActivity host;
     IconButton(MainActivity host,String kind,String description,int color) {
         super(host);
@@ -34,6 +36,11 @@ final class IconButton extends View {
     void setColor(int color) {
         p.setColor(color);
         invalidate();
+    }
+
+    void setIcon(String kind, int color) {
+        this.kind = kind;
+        setColor(color);
     }
 
     void updateThemeMode(boolean selected) {
@@ -105,19 +112,8 @@ final class IconButton extends View {
             path.lineTo(15.0f, 8.6f);
             canvas.drawPath(path, p);
         }
-        else if (kind.equals("pause")) {
-            p.setStyle(Paint.Style.FILL);
-            canvas.drawRoundRect(5.5f, 4.5f, 10, 19.5f, 1.5f, 1.5f, p);
-            canvas.drawRoundRect(14, 4.5f, 18.5f, 19.5f, 1.5f, 1.5f, p);
-            p.setStyle(Paint.Style.STROKE);
-        } else if (kind.equals("play")) {
-            path.moveTo(7, 5);
-            path.lineTo(18, 12);
-            path.lineTo(7, 19);
-            path.close();
-            p.setStyle(Paint.Style.FILL_AND_STROKE);
-            canvas.drawPath(path, p);
-            p.setStyle(Paint.Style.STROKE);
+        else if (kind.equals("pause") || kind.equals("play") || kind.equals("open")) {
+            drawTransferIcon(canvas, path, p, kind);
         } else if (kind.equals("trash")) {
             canvas.drawLine(4, 6, 20, 6, p);
             path.moveTo(9, 6);
@@ -208,6 +204,38 @@ final class IconButton extends View {
         }
         canvas.restore();
     }
+    static void drawTransferIcon(Canvas canvas, Path path, Paint p, String kind) {
+        if (kind.equals("pause")) {
+            p.setStyle(Paint.Style.FILL);
+            canvas.drawRoundRect(5.5f, 4.5f, 10, 19.5f, 1.5f, 1.5f, p);
+            canvas.drawRoundRect(14, 4.5f, 18.5f, 19.5f, 1.5f, 1.5f, p);
+            p.setStyle(Paint.Style.STROKE);
+        } else if (kind.equals("play")) {
+            path.moveTo(7, 5);
+            path.lineTo(18, 12);
+            path.lineTo(7, 19);
+            path.close();
+            p.setStyle(Paint.Style.FILL_AND_STROKE);
+            canvas.drawPath(path, p);
+            p.setStyle(Paint.Style.STROKE);
+        } else {
+            path.moveTo(11, 5);
+            path.lineTo(5, 5);
+            path.quadTo(3, 5, 3, 7);
+            path.lineTo(3, 19);
+            path.quadTo(3, 21, 5, 21);
+            path.lineTo(17, 21);
+            path.quadTo(19, 21, 19, 19);
+            path.lineTo(19, 13);
+            path.moveTo(14, 3);
+            path.lineTo(21, 3);
+            path.lineTo(21, 10);
+            path.moveTo(21, 3);
+            path.lineTo(10, 14);
+            canvas.drawPath(path, p);
+        }
+    }
+
     @Override public boolean performClick() { super.performClick(); return true; }
     @Override public CharSequence getAccessibilityClassName() { return android.widget.Button.class.getName(); }
 }

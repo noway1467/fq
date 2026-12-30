@@ -549,7 +549,7 @@ namespace FeiqLight.Tests
                     host.Close();
                 }
             });
-            Run("纯附件取消或拒收后隐藏底栏送达对勾，带正文或已保存保留", () => {
+            Run("纯文本送达打勾，带附件仅在全部校验保存后打勾", () => {
                 var glyph = typeof(BubbleHistory).GetMethod("StatusGlyph", BindingFlags.Static | BindingFlags.NonPublic);
                 var desc = typeof(BubbleHistory).GetMethod("StateDescription", BindingFlags.Static | BindingFlags.NonPublic);
                 var pureCanceled = new ChatRecord
@@ -570,13 +570,33 @@ namespace FeiqLight.Tests
                     Outgoing = true, State = "已送达", Text = "看下视频\n[文件] clip.mp4", HasAttachments = true,
                     Transfers = new[] { new FileTransferState { Id = 0, Name = "clip.mp4", Status = "已取消发送" } }
                 };
-                Check((string)glyph.Invoke(null, new object[] { withCaption }) == "check", "带正文配文的附件不应隐藏送达对勾");
+                Check((string)glyph.Invoke(null, new object[] { withCaption }) == "", "配文绕过了附件保存要求");
+                var text = new ChatRecord { Outgoing = true, State = "已送达", Text = "文字" };
+                Check((string)glyph.Invoke(null, new object[] { text }) == "check", "纯文本已送达缺少对勾");
+                text.Transfers = new FileTransferState[0];
+                Check((string)glyph.Invoke(null, new object[] { text }) == "check", "空附件列表影响文本送达");
                 var saved = new ChatRecord
                 {
                     Outgoing = true, State = "已送达", Text = "[文件] clip.mp4", HasAttachments = true,
                     Transfers = new[] { new FileTransferState { Id = 0, Name = "clip.mp4", Status = "对方已校验保存" } }
                 };
                 Check((string)glyph.Invoke(null, new object[] { saved }) == "check", "已保存附件不应隐藏送达对勾");
+                var second = new FileTransferState { Id = 1, Name = "second.png" };
+                saved.Transfers = new[] { saved.Transfers[0], second };
+                foreach (string status in new[] { "等待对方接收", "发送中", "对方已暂停", "传输中断或保存确认未送达",
+                    FileTransferState.AwaitingSave, "已取消发送", "对方已拒绝" })
+                {
+                    second.Status = status;
+                    Check((string)glyph.Invoke(null, new object[] { saved }) == ""
+                        && (string)desc.Invoke(null, new object[] { saved }) == "", "部分保存误报完成：" + status);
+                }
+                second.Status = "对方已校验保存";
+                Check((string)glyph.Invoke(null, new object[] { saved }) == "check"
+                    && (string)desc.Invoke(null, new object[] { saved }) == "对方已保存 2 / 2", "完整保存缺少对勾或提示");
+                saved.State = "等待确认";
+                Check((string)glyph.Invoke(null, new object[] { saved }) == "clock", "确认中缺少时钟");
+                saved.State = "已取消发送";
+                Check((string)glyph.Invoke(null, new object[] { saved }) == "canceled", "取消消息丢失取消标记");
             });
             Run("内置表情面板：单页展示全部表情零子控件、小屏平滑滚动、键盘导航与明暗主题渲染", () => {
                 try

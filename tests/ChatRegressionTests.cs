@@ -191,7 +191,10 @@ namespace FeiqLight.Tests
                 Check(BubbleHistory.FileProgressLabel(waiting).StartsWith("0% · 等待对方接收") && RingPixels(history,first,null)==0,"ACK 或等待状态覆盖了实际进度");
                 Check(BubbleHistory.FileProgressLabel(current).StartsWith("42% · 1.5 MB/s") && RingPixels(history,second,null)>10,"传输中的百分比、速率或进度环消失");
                 current.SetOutgoingProgress(100,"已发送，等待校验保存",0);history.Delivery(record);history.Refresh();
-                Check(BubbleHistory.FileProgressLabel(current).StartsWith("100% · 已发送，等待校验保存") && !BubbleHistory.FileProgressLabel(current).Contains("/s") && RingPixels(history,second,"progress-"+(dark?"dark":"light"))>35,"100% 等待确认时错画播放按钮、大小或假速度");
+                Check(BubbleHistory.FileProgressLabel(current).StartsWith("100% · 等待对方保存")
+                    && !BubbleHistory.FileProgressLabel(current).Contains("/s")
+                    && RingPixels(history, second, "progress-" + (dark ? "dark" : "light")) > 35,
+                    "100% 等待确认时错画播放按钮、大小或假速度");
                 current.SetOutgoingProgress(100,"对方已校验保存",0);history.Delivery(record);history.Refresh();
                 Check(BubbleHistory.FileProgressLabel(current).StartsWith("100% · 对方已保存") && RingPixels(history,second,null)==0,"已确认保存仍在转圈或丢失最终进度");
                 Check(!current.SetOutgoingProgress(27,"重新发送中",2048) && current.DisplayPercent==27 && current.Percent==100,"重收瞬时进度改写了原保存确认");

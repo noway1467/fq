@@ -40,22 +40,22 @@ namespace FeiqLight
             }
             internal int DisplayPercent { get { return State == "本机文件已删除" || State == "文件已删除或不可用" ? 0 : File.DisplayPercent; } }
             internal bool Complete { get { return State == "已保存" || State == "对方已校验保存"; } }
-            internal bool Ended
+            internal bool Ended { get { return FileTransferState.TaskEnded(State); } }
+            internal bool Active { get { return FileTransferState.ActiveStage(State) && !Ended; } }
+            internal bool Queued { get { return !Record.Outgoing && State == "排队中"; } }
+            internal string StageLabel
             {
                 get
                 {
-                    string state = State;
-                    return Complete || state.Contains("已拒绝") || state.Contains("已取消发送") || state == "原附件已改变" ||
-                        state == "本机文件已删除" || state == "文件已删除或不可用" || state == "已导入记录";
+                    string stage = File.ProgressStage(State);
+                    return Record.Outgoing ? stage : stage.Replace(" · 点击取消", "");
                 }
             }
-            internal bool Active { get { return FileTransferState.ActiveStage(State) && !Ended; } }
-            internal bool Queued { get { return !Record.Outgoing && State == "排队中"; } }
             internal string StatusText
             {
                 get
                 {
-                    string state = File.ProgressStage(State);
+                    string state = StageLabel;
                     if (State == IncomingBatchState.Deleted) return "本机已删除";
                     if (Record.Outgoing && LocalMissing && State == "对方已校验保存")
                         return "本机已删除 · 100% · " + state;
@@ -247,6 +247,11 @@ namespace FeiqLight
         }
         protected override bool ProcessCmdKey(ref Message message, Keys keyData)
         {
+            if (keyData == (Keys.Control | Keys.A) && !query.Focused && list.Items.Count > 0)
+            {
+                SelectAllTasks();
+                return true;
+            }
             if (keyData == (Keys.Control | Keys.F)) { query.Focus(); return true; }
             if (keyData == Keys.Escape && marked.Count > 0) { EndSelection(); return true; }
             if (keyData == Keys.Escape && query.TextLength > 0) { query.Clear(); return true; }
@@ -661,7 +666,7 @@ namespace FeiqLight
                     bool enabled=!taskOperationPending;if(secondary.Enabled!=enabled)secondary.Enabled=enabled;
                 }
                 detailText = local ? item.File.LocalPath : I18n.Dynamic(String.IsNullOrEmpty(item.File.Error)
-                    ? item.File.ProgressStage(item.State) : item.File.Error);
+                    ? item.StageLabel : item.File.Error);
                 if (!local && !item.Record.Outgoing && !String.IsNullOrEmpty(item.File.LocalPath) && (item.RawState == "已保存" || item.RawState.StartsWith("已接收", StringComparison.Ordinal))) detailText = I18n.Dynamic("本机文件已移动或删除：" + item.File.LocalPath);
                 if (!local && item.Record.Outgoing && !String.IsNullOrEmpty(item.File.LocalPath)) detailText = I18n.Dynamic((item.RawState == "对方已校验保存" ? "本机原文件已移动或删除：" : "文件已删除或不可用：") + item.File.LocalPath);
             }
@@ -738,7 +743,9 @@ namespace FeiqLight
         private void ShowActions()
         {
             if (marked.Count > 0 || batchOperationPending) return;
-            foreach(ToolStripItem entry in menu.Items.Cast<ToolStripItem>().ToArray())entry.Dispose();menu.Items.Clear();Item item=list.SelectedItem as Item;if(item==null)return;
+            ClearTaskMenu();
+            Item item = list.SelectedItem as Item;
+            if (item == null) return;
             bool local=!String.IsNullOrEmpty(item.File.LocalPath)&&File.Exists(item.File.LocalPath);
             if (!FileTransferState.ActiveStage(item.RawState) || local) main.ReportMissingLocalFile(item.Record, item.File.LocalPath);
             item.LocalMissing = main.IsLocalFileMissing(item.File.LocalPath);

@@ -89,7 +89,7 @@ public final class TaskSelectionTest extends UiTestSupport {
             var pending = f.service.archive.submit(() -> release.await(5, TimeUnit.SECONDS));
             try {
                 f.menu();
-                clickDialogButton("暂停当前列表中的接收");
+                clickDialogButton("暂停全部接收");
                 select(tasks, 0);
                 assertTrue(tasks.selected.exit());
                 select(tasks, 0);
@@ -170,11 +170,11 @@ public final class TaskSelectionTest extends UiTestSupport {
             select(tasks, 0);
             actionState(tasks, "暂停接收", false);
             actionState(tasks, "继续接收", false);
-            actionState(tasks, "删除文件", false).performClick();
+            actionState(tasks, "删除记录", true);
             select(tasks, 1);
             actionState(tasks, "暂停接收", false);
             actionState(tasks, "继续接收", false).performClick();
-            actionState(tasks, "删除文件", true);
+            actionState(tasks, "选择删除方式", true);
             select(tasks, 0);
             actionState(tasks, "暂停接收", false);
             actionState(tasks, "继续接收", false);
@@ -279,12 +279,14 @@ public final class TaskSelectionTest extends UiTestSupport {
             TaskAdapter tasks = f.activity.taskAdapter;
             assertEquals(6, tasks.getCount());
             for (int i = 0; i < tasks.getCount(); i++) if (tasks.items.get(i).file.id != 1) select(tasks, i);
-            action(tasks, "删除文件");
+            action(tasks, "选择删除方式");
+            clickDialogButton("删除所选文件 (4)");
             settle(f.service);
             clickDialogButton("取消");
             assertTrue(tasks.selected.active());
             assertTrue(received.get(0).exists());
-            action(tasks, "删除文件");
+            action(tasks, "选择删除方式");
+            clickDialogButton("删除所选文件 (4)");
             settle(f.service);
             Dialog confirmation = ShadowDialog.getLatestDialog();
             Button confirm = (Button) text(confirmation, "删除文件");
@@ -351,7 +353,8 @@ public final class TaskSelectionTest extends UiTestSupport {
             db.execSQL("DROP TRIGGER deny_task");
             select(tasks, 0);
             select(tasks, 1);
-            action(tasks, "删除文件");
+            action(tasks, "选择删除方式");
+            clickDialogButton("删除所选文件 (1)");
             settle(f.service);
             clickDialogButton("删除文件");
             settle(f.service);
@@ -379,14 +382,66 @@ public final class TaskSelectionTest extends UiTestSupport {
             settle(f.service);
             assertEquals("已保存", f.activity.taskState(before));
             assertEquals(saved.openUri, f.activity.taskUri(before));
-            assertTrue(descendants(f.taskRow(0)).stream().anyMatch(view -> view instanceof Button
-                    && "打开".contentEquals(((Button) view).getText()) && view.getVisibility() == View.VISIBLE));
+            assertTrue(descendants(f.taskRow(0)).stream().anyMatch(view -> view instanceof IconButton
+                    && "打开".contentEquals(view.getContentDescription()) && view.getVisibility() == View.VISIBLE));
             Files.delete(local.toPath());
             f.activity.transferTasksUi.taskActions(before);
             UiTest.awaitFileQuery(f.activity);
             assertEquals("本机文件已删除", f.activity.taskState(before));
             assertNull(f.activity.taskUri(before));
             assertNotNull(text(ShadowDialog.getLatestDialog(), "重新接收"));
+        }
+    }
+
+    @Test public void mixedDeletionKeepsOriginalAndReceivedCopyAndChatDeletesOneFile() throws Exception {
+        try (Fixture f = new Fixture()) {
+            LanNode.Peer contact = peer("mix", "手机");
+            f.contacts(contact);
+            LanNode.Message sent = file(contact.id(), 88, "原件.txt", 200).message;
+            sent.outgoing = true;
+            sent.state = "已送达";
+            sent.files.add(new Protocol.Attachment(1, "同批.txt", 3, 1));
+            File original = new File(f.service.getFilesDir(), "原件.txt");
+            Files.write(original.toPath(), new byte[]{3, 2, 1});
+            sent.localPaths.add(original.getAbsolutePath());
+            sent.localPaths.add(original.getAbsolutePath());
+            LanNode.Message saved = file(contact.id(), 89, "已保存.txt", 100).message;
+            saved.state = "已保存";
+            File local = f.service.receivedFile(contact, saved.number, saved.files.get(0));
+            Files.write(local.toPath(), new byte[]{5});
+            f.io.submit(() -> {
+                f.store.message(contact, sent, false, false);
+                f.store.message(contact, saved, false, false);
+                f.store.transfer(ChatService.fileKey(contact.id(), 89, 0, false), contact.id(), 89, 100, "已保存");
+            }).get(5, TimeUnit.SECONDS);
+            f.show();
+            TaskAdapter tasks = f.activity.taskAdapter;
+            select(tasks, 0);
+            select(tasks, 2);
+            action(tasks, "选择删除方式");
+            assertNotNull(text(ShadowDialog.getLatestDialog(), "删除所选文件 (1)"));
+            clickDialogButton("删除所选记录 (2)");
+            assertTrue(descendants(decor(ShadowDialog.getLatestDialog())).stream().anyMatch(v -> v instanceof TextView
+                    && ((TextView) v).getText().toString().contains("将同时停止未完成的发送邀请")));
+            clickDialogButton("删除记录");
+            settle(f.service);
+            f.awaitPages();
+            assertArrayEquals(new byte[]{5}, Files.readAllBytes(local.toPath()));
+            assertTrue(f.store.findMessage(contact.id(), 89, false).files.isEmpty());
+            LanNode.Message remaining = f.store.findMessage(contact.id(), 88, true);
+            assertEquals(1, remaining.files.size());
+            assertEquals(1, remaining.files.get(0).id);
+            tasks.dialog.dismiss();
+            f.activity.open(contact.id());
+            settle(f.service);
+            f.activity.fileActionsUi.sentFileActions(null, "同批.txt", remaining, contact, 1);
+            assertNotNull(text(ShadowDialog.getLatestDialog(), "原文件已删除或读取授权已失效"));
+            clickDialogButton("删除记录");
+            assertNotNull(text(ShadowDialog.getLatestDialog(), "删除此附件记录？"));
+            clickDialogButton("删除记录");
+            settle(f.service);
+            assertTrue(f.store.findMessage(contact.id(), 88, true).files.isEmpty());
+            assertArrayEquals(new byte[]{3, 2, 1}, Files.readAllBytes(original.toPath()));
         }
     }
 
@@ -410,8 +465,8 @@ public final class TaskSelectionTest extends UiTestSupport {
             TaskAdapter tasks = f.activity.taskAdapter;
             View row = f.taskRow(0);
             tasks.dialog.addContentView(row, new android.view.ViewGroup.LayoutParams(-1, -2));
-            Button open = (Button) descendants(row).stream().filter(v -> v instanceof Button
-                    && "打开".contentEquals(((Button) v).getText())).findFirst().orElseThrow();
+            View open = descendants(row).stream().filter(v -> v instanceof IconButton
+                    && "打开".contentEquals(v.getContentDescription())).findFirst().orElseThrow();
             Files.delete(media.files.get(saved).toPath());
             assertTrue(open.performClick());
             assertTrue(java.util.concurrent.ForkJoinPool.commonPool().awaitQuiescence(5, TimeUnit.SECONDS));
@@ -440,32 +495,23 @@ public final class TaskSelectionTest extends UiTestSupport {
             assertTrue(f.service.receivedFileOperations.isEmpty());
             assertNotNull(f.store.findMessage(sender.id(), message.number, false));
             db.execSQL("DROP TRIGGER deny_record");
-            for (boolean restore : new boolean[]{true, false}) {
-                assertTrue(tasks.rows.performItemClick(f.taskRow(0), 0, 0));
-                UiTest.awaitFileQuery(f.activity);
-                assertNotNull(text(ShadowDialog.getLatestDialog(), "重新接收"));
-                clickDialogButton("删除记录");
-                assertNotNull(text(ShadowDialog.getLatestDialog(), "删除 1 条附件记录？"));
-                if (restore) Files.write(local.toPath(), new byte[]{42});
-                clickDialogButton("删除记录");
-                settle(f.service);
-                f.awaitPages();
-                if (restore) {
-                    assertArrayEquals(new byte[]{42}, Files.readAllBytes(local.toPath()));
-                    assertNotNull(f.store.findMessage(sender.id(), message.number, false));
-                    Files.delete(local.toPath());
-                    f.activity.loadTaskRows();
-                    f.awaitPages();
-                    settle(f.service);
-                }
-            }
+            assertTrue(tasks.rows.performItemClick(f.taskRow(0), 0, 0));
+            UiTest.awaitFileQuery(f.activity);
+            assertNotNull(text(ShadowDialog.getLatestDialog(), "重新接收"));
+            clickDialogButton("删除记录");
+            assertNotNull(text(ShadowDialog.getLatestDialog(), "删除 1 条附件记录？"));
+            Files.write(local.toPath(), new byte[]{42});
+            clickDialogButton("删除记录");
+            settle(f.service);
+            f.awaitPages();
+            assertArrayEquals(new byte[]{42}, Files.readAllBytes(local.toPath()));
             assertNull(f.store.findMessage(sender.id(), message.number, false));
             assertFalse(f.service.receivedBefore.contains(key));
             assertEquals(0, tasks.getCount());
         }
     }
 
-    @Test public void mixedRecordSelectionUsesOnlyMissingAttachmentsAcrossPages() throws Exception {
+    @Test public void mixedRecordSelectionCountsSavedAndMissingAttachmentsAcrossPages() throws Exception {
         RuntimeEnvironment.getApplication().getSharedPreferences("settings", 0).edit()
                 .putBoolean("follow_system_theme", false).putBoolean("dark_mode", true).commit();
         try (Fixture f = new Fixture()) {
@@ -492,7 +538,7 @@ public final class TaskSelectionTest extends UiTestSupport {
             select(tasks, 0);
             View trash = actionState(tasks, "删除记录", true);
             select(tasks, 1);
-            assertSame(trash, actionState(tasks, "删除文件", true));
+            assertSame(trash, actionState(tasks, "选择删除方式", true));
             select(tasks, 2);
             assertTrue(tasks.next.performClick());
             f.awaitPages();
@@ -500,7 +546,7 @@ public final class TaskSelectionTest extends UiTestSupport {
             select(tasks, 1);
             View root = decor(tasks.dialog);
             measure(root, 640, 1400, true);
-            assertSame(trash, actionState(tasks, "删除文件", true));
+            assertSame(trash, actionState(tasks, "选择删除方式", true));
             assertSame(trash.getParent(), actionState(tasks, "退出多选", true).getParent());
             actionState(tasks, "暂停接收", false);
             actionState(tasks, "继续接收", true);
@@ -508,7 +554,9 @@ public final class TaskSelectionTest extends UiTestSupport {
                     && "删除记录".contentEquals(((Button) v).getText())));
             assertEquals(0, text(tasks.dialog, "已选 5 项").getLayout().getEllipsisCount(0));
             snapshotView(root, "transfer-record-mixed-narrow");
-            action(tasks, "删除文件");
+            action(tasks, "选择删除方式");
+            assertNotNull(text(ShadowDialog.getLatestDialog(), "删除所选记录 (4)"));
+            clickDialogButton("删除所选文件 (1)");
             settle(f.service);
             Dialog fileConfirm = ShadowDialog.getLatestDialog();
             assertNotNull(text(fileConfirm, "删除所选文件？"));
@@ -583,7 +631,7 @@ public final class TaskSelectionTest extends UiTestSupport {
             TaskAdapter tasks = f.activity.taskAdapter;
             text(tasks.dialog, "已完成").performClick();
             assertEquals(3, tasks.getCount());
-            String receipt = "100% · 对方已校验保存";
+            String receipt = "100% · 对方已保存";
             assertEquals(receipt, ((TextView) f.taskRow(0).findViewWithTag("task-status")).getText());
             Files.delete(local.toPath());
             docs.deny = true;
@@ -613,7 +661,7 @@ public final class TaskSelectionTest extends UiTestSupport {
             snapshotView(root, "transfer-deleted-source");
             assertEquals("对方已校验保存", f.store.transfer(ChatService.fileKey(target.id(), 102, 2, true)).state);
             select(tasks, 0);
-            actionState(tasks, "删除文件", false);
+            actionState(tasks, "删除记录", true);
             actionState(tasks, "暂停接收", false);
             actionState(tasks, "继续接收", false);
             select(tasks, 1);
@@ -624,15 +672,15 @@ public final class TaskSelectionTest extends UiTestSupport {
             assertEquals(0, text(tasks.dialog, "已选 3 项").getLayout().getEllipsisCount(0));
             snapshotView(root, "transfer-record-sent-narrow");
             action(tasks, "删除记录");
-            assertNotNull(text(ShadowDialog.getLatestDialog(), "删除 2 条附件记录？"));
+            assertNotNull(text(ShadowDialog.getLatestDialog(), "删除 3 条附件记录？"));
             f.service.getContentResolver().releasePersistableUriPermission(document, Intent.FLAG_GRANT_READ_URI_PERMISSION);
             clickDialogButton("删除记录");
             settle(f.service);
             f.awaitPages();
             LanNode.Message remaining = f.store.findMessage(target.id(), 102, true);
-            assertEquals(2, remaining.files.size());
-            assertEquals(0, remaining.files.get(0).id);
-            assertEquals(3, remaining.files.get(1).id);
+            assertTrue(remaining.files.isEmpty());
+            assertEquals(sent.text, remaining.text);
+            assertTrue(remaining.localPaths.isEmpty());
             assertArrayEquals(new byte[]{1}, Files.readAllBytes(local.toPath()));
         }
     }

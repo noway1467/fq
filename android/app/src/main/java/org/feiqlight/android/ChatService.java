@@ -91,7 +91,8 @@ public final class ChatService extends Service {
         double bytesPerSecond;
         boolean waitingForData;
         String displayStage(String stage) {
-            return waitingForData && TransferStage.movingBytes(stage) ? stage + " · 等待数据" : stage;
+            if (waitingForData && TransferStage.movingBytes(stage)) return stage + " · 等待数据";
+            return I18n.shortStage(stage, percent);
         }
         final boolean live;
         FileProgress(int percent, String state, LanNode.Transfer task) { this(percent, state, 0, task, false, ReceiveRetry.legacy(state)); }
