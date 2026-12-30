@@ -239,17 +239,6 @@ final class TransferCoordinator {
         });
     }
 
-    void publishOutgoingStop(ChatStore.OutgoingStopCommit committed, String state) {
-        service.main.post(() -> {
-            if (service.stopped) return;
-            for (String key : committed.writtenKeys) {
-                service.replayProgress.remove(key);
-                restoreProgress(new ChatStore.TransferState(key, 0, state));
-            }
-        });
-        service.publish();
-    }
-
     void stopOutgoingRetry(String peer, LanNode.Message message, Consumer<Boolean> done) {
         service.queue(() -> {
             try {
@@ -257,28 +246,11 @@ final class TransferCoordinator {
                     cancelOutgoing(peer, message, done);
                     return;
                 }
-                String key = peer + "/" + message.number;
-                ChatStore.OutgoingStopCommit committed = service.store.stopOutgoingRetry(peer, message.number);
-                if (!committed.committed) {
-                    service.main.post(() -> {
-                        if (!service.stopped && done != null) done.accept(false);
-                    });
-                    return;
-                }
-                service.retrying.remove(key);
-                synchronized (service.autoRetriedSends) {
-                    service.autoRetriedSends.remove(key);
-                }
-                LanNode current = service.node;
-                try {
-                    if (current != null) current.cancelOutgoing(peer, message.number, message.state, true);
-                } finally {
-                    publishOutgoingStop(committed, "已取消发送");
-                }
+                boolean committed = service.autoRetry.stopOutgoingRetry(peer, message.number, null);
                 service.main.post(() -> {
-                    if (!service.stopped && done != null) done.accept(true);
+                    if (!service.stopped && done != null) done.accept(committed);
                 });
-            } catch (Exception error) {
+            } catch (IOException | RuntimeException error) {
                 service.fail(error);
                 service.main.post(() -> {
                     if (!service.stopped && done != null) done.accept(false);

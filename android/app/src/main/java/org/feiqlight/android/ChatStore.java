@@ -43,6 +43,7 @@ final class ChatStore extends SQLiteOpenHelper {
     }
     private static String displayBase(String name,String note) {return note==null||note.trim().isEmpty()?(name==null?"":name):note;}
     final FileTaskIndex taskIndex = new FileTaskIndex(this);
+    private final OutgoingRetryStore outgoingRetries = new OutgoingRetryStore(this);
     ChatStore(Context context) { super(context,"chat.db",null,16); }
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE peers (id TEXT PRIMARY KEY, endpoint TEXT, login TEXT, host TEXT, name TEXT, grp TEXT, preview TEXT DEFAULT '', time INTEGER DEFAULT 0, unread INTEGER DEFAULT 0, utf8 INTEGER DEFAULT 0, note TEXT DEFAULT '', pinned INTEGER DEFAULT 0, hidden INTEGER DEFAULT 0, conversation_number INTEGER NOT NULL DEFAULT 0)");
@@ -170,7 +171,8 @@ final class ChatStore extends SQLiteOpenHelper {
             return written;
         } finally { db.endTransaction(); }
     }
-    private boolean writeTransfer(
+    // 停止重试与逐件更新必须在调用方的同一事务中提交。
+    boolean writeTransfer(
             SQLiteDatabase db, String key, String peer, long packet, int percent, String state, boolean redownload, ReceiveRetry policy) {
         boolean outgoing = key.endsWith("/true");
         String prior = null;
@@ -286,10 +288,9 @@ final class ChatStore extends SQLiteOpenHelper {
         String state;
         if ("已导入记录".equals(messageState)) state = messageState;
         else if (outgoing) {
-            if (!"已取消发送".equals(messageState) || saved != null && IncomingOfferCompletion.outgoingTerminal(saved.state)) {
-                return saved;
-            }
-            state = messageState;
+            boolean stopped = "已取消发送".equals(messageState) || LanNode.Message.SOURCE_CHANGED.equals(messageState);
+            if (!stopped || saved != null && IncomingOfferCompletion.outgoingTerminal(saved.state)) return saved;
+            state = "已取消发送";
         } else {
             state = IncomingOfferCompletion.resolveIncomingState(saved, canceled, messageState);
         }
@@ -354,7 +355,7 @@ final class ChatStore extends SQLiteOpenHelper {
                 // 网络线程传来的是状态快照；取消落库后，旧失败或 ACK 快照不能覆盖这个本机终态。
                 if (!inserted && m.outgoing) {
                     String prior = existing.getString(1);
-                    if ("已取消发送".equals(prior) || "原附件已改变，请作为新附件发送".equals(prior) || m.textRecipient != null &&
+                    if ("已取消发送".equals(prior) || LanNode.Message.SOURCE_CHANGED.equals(prior) || m.textRecipient != null &&
                             (LanNode.Message.STOPPED_TEXT.equals(prior) || "设备信任已撤销，已停止发送".equals(prior)
                                     || "已送达".equals(prior))) {
                         v.put("state", prior);
@@ -639,45 +640,14 @@ final class ChatStore extends SQLiteOpenHelper {
 
     List<OutgoingCandidate> unconfirmedOutgoingPage(
             String peer, OutgoingCursor after, int limit, boolean recoverLegacyIdentityFailure) {
-        if (limit < 1) throw new IllegalArgumentException("limit");
-        List<OutgoingCandidate> messages = new ArrayList<>();
-        String codes = Integer.toString(SendRetry.RETRYABLE.code);
-        if (recoverLegacyIdentityFailure) codes += "," + SendRetry.LEGACY_IDENTITY.code;
-        List<String> args = new ArrayList<>();
-        args.add(peer);
-        String sql = "SELECT " + MESSAGE_COLUMNS + " FROM messages WHERE peer=? AND outgoing=1 AND send_retry IN ("
-                + codes + ")";
-        if (after != null) {
-            sql += " AND (time>? OR (time=? AND id>?))";
-            String t = Long.toString(after.time);
-            args.add(t);
-            args.add(t);
-            args.add(Long.toString(after.rowId));
-        }
-        sql += " ORDER BY time,id LIMIT ?";
-        args.add(Integer.toString(limit));
-        try (Cursor cursor = getReadableDatabase().rawQuery(sql, args.toArray(new String[0]))) {
-            while (cursor.moveToNext()) {
-                messages.add(new OutgoingCandidate(cursor.getLong(7), messageAt(cursor)));
-            }
-        }
-        return messages;
+        return outgoingRetries.page(peer, after, limit, recoverLegacyIdentityFailure);
     }
 
-    List<LanNode.Message> unconfirmedOutgoingMessages(String peer,int limit,java.util.function.Predicate<LanNode.Message> eligible,boolean recoverLegacyIdentityFailure) {
-        List<LanNode.Message> messages=new ArrayList<>();
-        // 额度约束可执行任务，不能让已耗尽重试次数的旧记录占满首批并堵住后续消息。
-        String codes = Integer.toString(SendRetry.RETRYABLE.code);
-        if (recoverLegacyIdentityFailure) codes += "," + SendRetry.LEGACY_IDENTITY.code;
-        String sql = "SELECT " + MESSAGE_COLUMNS + " FROM messages WHERE peer=? AND outgoing=1 AND send_retry IN ("
-                + codes + ") ORDER BY time,id";
-        try (Cursor cursor = getReadableDatabase().rawQuery(sql, new String[]{peer})) {
-            while(messages.size()<limit&&cursor.moveToNext()){
-                LanNode.Message message=messageAt(cursor);if(eligible.test(message))messages.add(message);
-            }
-        }
-        return messages;
+    List<LanNode.Message> unconfirmedOutgoingMessages(String peer, int limit,
+            java.util.function.Predicate<LanNode.Message> eligible, boolean recoverLegacyIdentityFailure) {
+        return outgoingRetries.eligible(peer, limit, eligible, recoverLegacyIdentityFailure);
     }
+
     void stopWaitingTexts(String peer, String state) {
         SendRetry policy = LanNode.Message.STOPPED_TEXT.equals(state) ? SendRetry.MANUAL : SendRetry.STOPPED;
         String sql = "UPDATE messages SET state=?,send_retry=" + policy.code
@@ -699,74 +669,33 @@ final class ChatStore extends SQLiteOpenHelper {
     }
     static final class OutgoingStopCommit {
         final boolean committed;
-        final List<String> writtenKeys;
+        final List<TransferState> written;
+        final Set<Integer> changed;
 
-        OutgoingStopCommit(boolean committed, List<String> writtenKeys) {
+        OutgoingStopCommit(boolean committed, List<TransferState> written, Set<Integer> changed) {
             this.committed = committed;
-            this.writtenKeys = writtenKeys;
+            this.written = written;
+            this.changed = changed;
         }
     }
 
     OutgoingStopCommit markRetrySourceChanged(String peer, LanNode.Message record, int[] changedFileIds) {
-        if (changedFileIds == null || changedFileIds.length == 0) {
-            return new OutgoingStopCommit(false, Collections.emptyList());
-        }
-        SQLiteDatabase db = getWritableDatabase();
-        List<String> written = new ArrayList<>();
-        db.beginTransactionNonExclusive();
-        try {
-            LanNode.Message latest = findMessage(peer, record.number, true);
-            if (latest == null || !latest.canRetry()) return new OutgoingStopCommit(false, Collections.emptyList());
-            boolean matchedAny = false;
-            for (int fileId : changedFileIds) {
-                if (latest.files.stream().noneMatch(file -> file.id == fileId)) continue;
-                matchedAny = true;
-                String key = ChatService.fileKey(peer, record.number, fileId, true);
-                if (writeTransfer(db, key, peer, record.number, 0, "原附件已改变", false, ReceiveRetry.STOPPED)) {
-                    written.add(key);
-                }
-            }
-            if (!matchedAny) return new OutgoingStopCommit(false, Collections.emptyList());
-            ContentValues values = new ContentValues();
-            values.put("state", "原附件已改变，请作为新附件发送");
-            values.put("send_retry", SendRetry.STOPPED.code);
-            int updated = db.update("messages", values, "peer=? AND packet=? AND outgoing=1",
-                    new String[]{peer, Long.toString(record.number)});
-            if (updated != 1) return new OutgoingStopCommit(false, Collections.emptyList());
-            db.setTransactionSuccessful();
-            return new OutgoingStopCommit(true, written);
-        } finally {
-            db.endTransaction();
-        }
+        int[] ids = changedFileIds == null ? new int[0] : changedFileIds;
+        return commitOutgoingStop(peer, record.number, ids, Collections.emptyMap());
     }
 
     OutgoingStopCommit stopOutgoingRetry(String peer, long packet) {
-        SQLiteDatabase db = getWritableDatabase();
-        List<String> written = new ArrayList<>();
-        db.beginTransactionNonExclusive();
-        try {
-            LanNode.Message latest = findMessage(peer, packet, true);
-            if (latest == null || !latest.canRetry() || latest.files.isEmpty()) {
-                return new OutgoingStopCommit(false, Collections.emptyList());
-            }
-            for (Protocol.Attachment file : latest.files) {
-                String key = ChatService.fileKey(peer, packet, file.id, true);
-                if (writeTransfer(db, key, peer, packet, 0, "已取消发送", false, ReceiveRetry.STOPPED)) {
-                    written.add(key);
-                }
-            }
-            ContentValues values = new ContentValues();
-            values.put("state", "已取消发送");
-            values.put("send_retry", SendRetry.STOPPED.code);
-            int updated = db.update("messages", values, "peer=? AND packet=? AND outgoing=1",
-                    new String[]{peer, Long.toString(packet)});
-            if (updated != 1) return new OutgoingStopCommit(false, Collections.emptyList());
-            db.setTransactionSuccessful();
-            return new OutgoingStopCommit(true, written);
-        } finally {
-            db.endTransaction();
-        }
+        return commitOutgoingStop(peer, packet, null, Collections.emptyMap());
     }
+
+    OutgoingStopCommit commitOutgoingStop(String peer, long packet, int[] changedIds, Map<Integer, String> confirmed) {
+        return outgoingRetries.commitStop(peer, packet, changedIds, confirmed);
+    }
+
+    Map<String, String> outgoingOfferStates() {
+        return outgoingRetries.offerStates();
+    }
+
     List<LanNode.Message> historyAround(String peer,LanNode.Message target) {
         SQLiteDatabase database=getReadableDatabase();long time,rowId;
         try(Cursor cursor=database.rawQuery("SELECT time,id FROM messages WHERE peer=? AND packet=? AND outgoing=?",new String[]{peer,Long.toString(target.number),target.outgoing?"1":"0"})) {

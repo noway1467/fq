@@ -1,6 +1,6 @@
 package org.feiqlight.android.core;
 
-import org.feiqlight.android.core.StoredOffers.StoredOfferState;
+import org.feiqlight.android.core.StoredOffers.SnapshotRow;
 import java.io.*;
 import java.net.*;
 import java.nio.file.Files;
@@ -16,6 +16,7 @@ import org.feiqlight.android.core.LanNode.*;
 final class LanOfferStore {
     private final LanNode node;
     private final Map<String,Offer> canceledOffers=new HashMap<>();
+    private int flushRetryDelay;
 
     LanOfferStore(LanNode node) { this.node=node; }
 
@@ -49,7 +50,9 @@ final class LanOfferStore {
 
     boolean cancelOutgoing(String peerId,long packet)throws IOException{return cancelOutgoing(peerId,packet,null,true);}
 
-    boolean cancelOutgoing(String peerId,long packet,String knownState,boolean notify)throws IOException{return cancelOutgoingInternal(peerId,packet,knownState,notify,false);}
+    boolean cancelOutgoing(String peerId, long packet, String knownState, boolean notify) throws IOException {
+        return cancelOutgoingInternal(peerId, packet, knownState, notify, false, null);
+    }
 
     boolean canCancelOutgoingFile(String peerId,long packet,int fileId) {
         synchronized(node.gate) {
@@ -99,73 +102,115 @@ final class LanOfferStore {
         return true;
     }
 
-    boolean cancelUndeliveredOutgoing(String peerId,long packet,String state,boolean notify)throws IOException{return cancelOutgoingInternal(peerId,packet,state,notify,true);}
+    boolean cancelUndeliveredOutgoing(String peerId, long packet, String state, boolean notify) throws IOException {
+        return cancelOutgoingInternal(peerId, packet, state, notify, true, null);
+    }
 
-    boolean cancelOutgoingInternal(String peerId,long packet,String knownState,boolean notify,boolean onlyUndelivered)throws IOException {
-        Pending item=null;
-        List<Map.Entry<String,Offer>> selected=new ArrayList<>();
-        List<Socket> sockets=new ArrayList<>();
-        Socket connecting=null;
-        Message stateMessage=null;
-        Peer notifyPeer=null;
-        boolean wasPending=false,updateState=false;
-        Peer cancelPeer=null;
-        List<Runnable> notices=new ArrayList<>();
-        synchronized(StoredOffers.writer){Map<String,Offer> next;String state;
-        synchronized(node.gate){Pending candidate=node.pending.get(packet);if(candidate!=null&&candidate.peer.id().equals(peerId)&&!candidate.canceled&&!candidate.delivered)item=candidate;
-            for(Map.Entry<String,Offer> entry:node.offers.entrySet()){
-                Offer offer=entry.getValue();
-                if(offer.peer.id().equals(peerId)&&offer.packet==packet&&!offer.canceled&&!isOfferCompleted(offer))selected.add(entry);
+    boolean cancelOutgoingInternal(String peerId, long packet, String knownState, boolean notify, boolean onlyUndelivered,
+            java.util.function.Function<Map<Integer, String>, Set<Integer>> commit) throws IOException {
+        Pending item = null;
+        List<Map.Entry<String, Offer>> selected = new ArrayList<>();
+        List<Socket> sockets = new ArrayList<>();
+        Message stateMessage = null;
+        Peer notifyPeer = null;
+        boolean updateState;
+        Peer cancelPeer = null;
+        List<Runnable> notices = new ArrayList<>();
+        synchronized (StoredOffers.writer) {
+            // 确认日志与拒收快照可能早于 UI 的逐件写入，合入历史后才允许撤销其余授权。
+            Set<Integer> changed = null;
+            if (commit != null) {
+                changed = commit.apply(StoredOffers.confirmedResults(node, canceledOffers, peerId, packet));
+                if (changed == null) return false;
             }
-            boolean active=selected.stream().anyMatch(entry->!entry.getValue().activeSockets.isEmpty());
-            String actualState=item!=null?item.message.state:selected.stream().map(entry->entry.getValue().message==null
-                ?entry.getValue().storedMessageState:entry.getValue().message.state).filter(Objects::nonNull).findFirst().orElse(null);
-            state=item!=null?actualState:"已送达".equals(actualState)?actualState:(knownState!=null&&!knownState.isEmpty()?knownState:actualState);
-            if(onlyUndelivered&&"已送达".equals(knownState))return false;if(onlyUndelivered&&item==null&&(!isUnconfirmedState(state)||active))return false;if(item==null&&selected.isEmpty())return false;
-            if(notify&&!onlyUndelivered&&!selected.isEmpty()&&(active||"已送达".equals(state)||selected.stream().anyMatch(entry->entry.getValue().percent>0)
-                ||item!=null&&(item.transmitting.get()||item.attempts>0)||isUnconfirmedState(state))) {
-                Peer target=item!=null?item.peer:selected.get(0).getValue().peer;
-                Offer grant=selected.get(0).getValue();
-                cancelPeer=new Peer(target.endpoint,target.login,target.host,target.name,target.group);
-                cancelPeer.deviceId=grant.deviceId;
-                cancelPeer.fingerprint=grant.fingerprint;
-                if(!Objects.equals(target.deviceId,grant.deviceId)||!Objects.equals(target.fingerprint,grant.fingerprint))cancelPeer.endpoint=null;
-                cancelPeer.conversationId=target.id();
+            String state;
+            synchronized (node.gate) {
+                Pending candidate = node.pending.get(packet);
+                if (candidate != null && candidate.peer.id().equals(peerId) && !candidate.canceled
+                        && !candidate.delivered) item = candidate;
+                for (Map.Entry<String, Offer> entry : node.offers.entrySet()) {
+                    Offer offer = entry.getValue();
+                    if (offer.packet == packet && offer.peer.id().equals(peerId) && !offer.canceled
+                            && (commit == null ? !isOfferCompleted(offer) : !offer.stored)) selected.add(entry);
+                }
+                if (item == null && selected.isEmpty()) return commit != null;
+                boolean active = selected.stream().anyMatch(entry -> !entry.getValue().activeSockets.isEmpty());
+                state = item != null ? item.message.state : selected.stream().map(Map.Entry::getValue)
+                        .map(offer -> offer.message == null ? offer.storedMessageState : offer.message.state)
+                        .filter(Objects::nonNull).findFirst().orElse(null);
+                if (item == null && !"已送达".equals(state) && knownState != null && !knownState.isEmpty()) state = knownState;
+                if (onlyUndelivered && "已送达".equals(knownState)) return false;
+                if (onlyUndelivered && item == null && (!isUnconfirmedState(state) || active)) return false;
+                if (notify && !onlyUndelivered && !selected.isEmpty() && (commit != null || active
+                        || "已送达".equals(state) || selected.stream().anyMatch(entry -> entry.getValue().percent > 0)
+                        || item != null && (item.transmitting.get() || item.attempts > 0) || isUnconfirmedState(state))) {
+                    Offer grant = selected.get(0).getValue();
+                    Peer target = item != null ? item.peer : grant.peer;
+                    cancelPeer = new Peer(target.endpoint, target.login, target.host, target.name, target.group);
+                    cancelPeer.deviceId = grant.deviceId;
+                    cancelPeer.fingerprint = grant.fingerprint;
+                    if (!Objects.equals(target.deviceId, grant.deviceId)
+                            || !Objects.equals(target.fingerprint, grant.fingerprint)) cancelPeer.endpoint = null;
+                    cancelPeer.conversationId = target.id();
+                }
             }
-            next=new HashMap<>(node.offers);
-            for(Map.Entry<String,Offer> entry:selected)next.remove(entry.getKey());
-        }
-        if (!selected.isEmpty()) {
-            // 整批撤销与单项撤销共用持久终态，旧重发不能重新建立已取消的邀请。
-            Map<String, Offer> cancellations;
-            synchronized (node.gate) { cancellations = new HashMap<>(canceledOffers); }
-            for (Map.Entry<String, Offer> entry : selected) cancellations.put(entry.getKey(), entry.getValue());
-            saveOffers(next, cancellations);
-        }
-        synchronized(node.gate){
-            if(item!=null){item.canceled=true;node.pending.remove(packet);connecting=item.connectingSocket;item.connectingSocket=null;stateMessage=item.message;wasPending=true;}
-            for(Map.Entry<String,Offer> entry:selected){
-                Offer offer=entry.getValue();
-                offer.canceled=true;
-                node.offers.remove(entry.getKey());
-                sockets.addAll(offer.activeSockets);
-                offer.activeSockets.clear();
-                offer.progressVersion++;
-                offer.state="已取消发送";
-                int percent=offer.percent;if(notify)notices.add(()->node.listener.fileProgress(offer.peer,offer.packet,offer.id,percent,"已取消发送",0));
-                if(stateMessage==null&&offer.message!=null)stateMessage=offer.message;
-                if(notifyPeer==null)notifyPeer=offer.peer;
+            if (commit == null && !selected.isEmpty()) {
+                Map<String, Offer> next;
+                Map<String, Offer> cancellations;
+                synchronized (node.gate) {
+                    next = new HashMap<>(node.offers);
+                    cancellations = new HashMap<>(canceledOffers);
+                }
+                for (Map.Entry<String, Offer> entry : selected) {
+                    next.remove(entry.getKey());
+                    cancellations.put(entry.getKey(), entry.getValue());
+                }
+                saveOffers(next, cancellations);
             }
-            updateState = wasPending || isUnconfirmedState(state) && !"已送达".equals(state);
-            if (updateState && stateMessage != null) SendRetry.STOPPED.set(stateMessage, "已取消发送");
-        }}
-        if(connecting!=null)LanNode.closeSocket(connecting);
-        for(Socket socket:sockets)LanNode.closeSocket(socket);
-        if(!node.closed)for(Runnable notice:notices)notice.run();
-        if(notify&&updateState&&stateMessage!=null)node.listener.message(item!=null?item.peer:notifyPeer,stateMessage.copy(),true);
-        if(cancelPeer!=null) {
-            node.releaseQueue.queueRelease(cancelPeer,"cancel:"+packet);
+            synchronized (node.gate) {
+                if (item != null) {
+                    item.canceled = true;
+                    node.pending.remove(packet);
+                    if (item.connectingSocket != null) sockets.add(item.connectingSocket);
+                    item.connectingSocket = null;
+                    stateMessage = item.message;
+                }
+                for (Map.Entry<String, Offer> entry : selected) {
+                    Offer offer = entry.getValue();
+                    offer.canceled = true;
+                    node.offers.remove(entry.getKey());
+                    sockets.addAll(offer.activeSockets);
+                    offer.activeSockets.clear();
+                    offer.activeStreams.clear();
+                    offer.progressVersion++;
+                    offer.state = "已取消发送";
+                    if (changed != null) {
+                        if (changed.contains((int) offer.id)) offer.state = "原附件已改变";
+                        offer.storedMessageState = changed.isEmpty() ? "已取消发送" : Message.SOURCE_CHANGED;
+                        offer.message = null;
+                        canceledOffers.put(entry.getKey(), offer);
+                    } else if (notify) {
+                        int percent = offer.percent;
+                        notices.add(() -> node.listener.fileProgress(offer.peer, offer.packet, offer.id,
+                                percent, "已取消发送", 0));
+                    }
+                    if (stateMessage == null) stateMessage = offer.message;
+                    if (notifyPeer == null) notifyPeer = offer.peer;
+                }
+                updateState = commit == null && (item != null || isUnconfirmedState(state));
+                if (updateState && stateMessage != null) SendRetry.STOPPED.set(stateMessage, "已取消发送");
+            }
+            if (commit != null && !selected.isEmpty()) {
+                node.deliveryDirty = true;
+                flushOfferCompletions();
+            }
         }
+        for (Socket socket : sockets) LanNode.closeSocket(socket);
+        if (!node.closed) for (Runnable notice : notices) notice.run();
+        if (notify && updateState && stateMessage != null) {
+            node.listener.message(item != null ? item.peer : notifyPeer, stateMessage.copy(), true);
+        }
+        if (cancelPeer != null) node.releaseQueue.queueRelease(cancelPeer, "cancel:" + packet);
         return true;
     }
 
@@ -222,15 +267,37 @@ final class LanOfferStore {
     }
 
     void scheduleDeliverySnapshot() {
-        synchronized(StoredOffers.writer){if(node.closed||node.offersPersistingClosed||node.deliveryDirty)return;node.deliveryDirty=true;
-            if(node.offerFlush==null)node.offerFlush=node.timer.schedule(this::flushOfferCompletions,LanNode.COMPLETED_OFFER_FLUSH_DELAY,TimeUnit.MILLISECONDS);
+        synchronized (StoredOffers.writer) {
+            if (node.closed || node.offersPersistingClosed) return;
+            node.deliveryDirty = true;
+            scheduleFlush(LanNode.COMPLETED_OFFER_FLUSH_DELAY);
+        }
+    }
+
+    private void scheduleFlush(long delay) {
+        if (node.closed || node.offersPersistingClosed || node.offerFlush != null) return;
+        try {
+            node.offerFlush = node.timer.schedule(this::flushOfferCompletions, delay, TimeUnit.MILLISECONDS);
+        } catch (RejectedExecutionException closing) {
+            // 关闭线程会同步刷盘，已写确认日志的进度仍须发布。
+            if (!node.timer.isShutdown()) throw closing;
         }
     }
 
     void flushOfferCompletions() {
-        synchronized(StoredOffers.writer) {
-            if(node.offersPersistingClosed||node.unflushedOfferCompletions==0&&!node.completionJournalCleanupPending&&!node.deliveryDirty)return;
-            try{saveOffers();}catch(IOException error){node.listener.error("文件完成快照保存失败，确认日志已保留："+error.getMessage());}
+        synchronized (StoredOffers.writer) {
+            if (node.offersPersistingClosed || node.unflushedOfferCompletions == 0
+                    && !node.completionJournalCleanupPending && !node.deliveryDirty) return;
+            try {
+                saveOffers();
+            } catch (IOException | SecurityException error) {
+                if (node.offerFlush != null) node.offerFlush.cancel(false);
+                node.offerFlush = null;
+                boolean firstFailure = flushRetryDelay == 0;
+                flushRetryDelay = firstFailure ? 2000 : Math.min(60000, flushRetryDelay * 2);
+                scheduleFlush(flushRetryDelay);
+                if (firstFailure) node.listener.error("文件完成快照保存失败，确认日志已保留：" + error.getMessage());
+            }
         }
     }
 
@@ -241,8 +308,9 @@ final class LanOfferStore {
                 if(new File(node.dataRoot,"transfer-offer-completions.log").length()+256>StoredOffers.COMPLETION_JOURNAL_LIMIT)saveOffers();
                 StoredOffers.appendCompletion(node.dataRoot,offer.packet,(int)offer.id,offer.sha256,
                     System.currentTimeMillis()+TimeUnit.NANOSECONDS.toMillis(offer.expires-System.nanoTime()),offer.deviceId,offer.fingerprint);
-                synchronized(node.gate){offer.stored=true;}node.unflushedOfferCompletions++;
-                if(node.unflushedOfferCompletions==1&&node.offerFlush==null)node.offerFlush=node.timer.schedule(this::flushOfferCompletions,LanNode.COMPLETED_OFFER_FLUSH_DELAY,TimeUnit.MILLISECONDS);
+                synchronized (node.gate) { offer.stored = true; }
+                node.unflushedOfferCompletions++;
+                scheduleFlush(LanNode.COMPLETED_OFFER_FLUSH_DELAY);
             }
             boolean allCompleted;long completedVersion;
             synchronized(node.gate){offer.percent=100;offer.state="对方已校验保存";completedVersion=++offer.progressVersion;allCompleted=node.offers.values().stream().allMatch(LanOfferStore::isOfferCompleted);}
@@ -268,63 +336,39 @@ final class LanOfferStore {
     }
     private void saveOffers(Map<String,Offer> snapshot,Map<String,Offer> cancellations,Set<String> rejections)throws IOException {
         if(node.dataRoot==null)return;
-        synchronized(StoredOffers.writer){long coveredLength=new File(node.dataRoot,"transfer-offer-completions.log").length();
-        if(node.offersPersistingClosed)return;
-        List<SnapshotRow> rows;Map<String,Offer> retainedCancellations=new HashMap<>();long wall=System.currentTimeMillis(),monotonic=System.nanoTime();
-        synchronized(node.gate){
-            (cancellations==null?canceledOffers:cancellations).entrySet().stream().filter(entry->entry.getValue().expires>monotonic)
-                .sorted(Comparator.<Map.Entry<String,Offer>,Boolean>comparing(entry->entry.getValue().canceled)
-                    .thenComparing((first,second)->Long.compare(second.getValue().expires,first.getValue().expires))).limit(StoredOffers.CANCELED_OFFER_CACHE)
-                .forEach(entry->retainedCancellations.put(entry.getKey(),entry.getValue()));
-            rows=new ArrayList<>(snapshot.size()+retainedCancellations.size());
-            for(Offer offer:snapshot.values())rows.add(new SnapshotRow(offer,wall,monotonic,null));
-            // 取消标记与剩余邀请原子提交，恢复时先剔除取消项，再解析文件来源。
-            for(Map.Entry<String,Offer> entry:retainedCancellations.entrySet()) {
-                String state=rejections.contains(entry.getKey())||"对方已拒绝".equals(entry.getValue().state)?"对方已拒绝":"已取消发送";
-                rows.add(new SnapshotRow(entry.getValue(),wall,monotonic,state));
+        synchronized (StoredOffers.writer) {
+            long coveredLength = new File(node.dataRoot, "transfer-offer-completions.log").length();
+            if (node.offersPersistingClosed) return;
+            List<SnapshotRow> rows;
+            Map<String, Offer> retainedCancellations = new HashMap<>();
+            synchronized (node.gate) {
+                rows = StoredOffers.snapshot(snapshot, cancellations == null ? canceledOffers : cancellations,
+                        rejections, retainedCancellations);
             }
-        }
-        ByteArrayOutputStream buffer=new ByteArrayOutputStream();try(DataOutputStream out=new DataOutputStream(buffer)) {
-            out.writeInt(2);out.writeInt(rows.size());
-            for(SnapshotRow row:rows){
-                out.writeLong(row.packet);out.writeInt(row.id);out.writeUTF(row.origin);out.writeLong(row.size);out.writeLong(row.modified);out.writeLong(row.expires);
-                out.writeUTF(row.device);out.writeUTF(row.fingerprint);out.writeUTF(row.sha);out.writeUTF(row.address);out.writeUTF(row.login);
-                out.writeUTF(row.host);out.writeUTF(row.name);out.writeUTF(row.group);out.writeUTF(row.peer);
-            }
-            out.writeInt(StoredOffers.OFFER_STATES_MARKER);out.writeInt(rows.size());
-            for(SnapshotRow row:rows){
-                out.writeLong(row.packet);out.writeInt(row.id);out.writeUTF(row.state==null?"":row.state);out.writeInt(row.percent);
-                out.writeUTF(row.messageState==null?"":row.messageState);
-            }
-        }if(buffer.size()>64*1024*1024)throw new IOException("文件邀请记录过大，请先处理待发送文件");
+            ByteArrayOutputStream buffer = StoredOffers.encodeSnapshot(rows);
             IOException cleanupError=StoredOffers.write(new File(node.dataRoot,"transfer-offers.dat"),buffer.toByteArray(),coveredLength);
-            synchronized(node.gate){canceledOffers.clear();canceledOffers.putAll(retainedCancellations);}
-            node.completionJournalCleanupPending=cleanupError!=null;
-            node.deliveryDirty=false;
-            node.unflushedOfferCompletions=0;if(node.offerFlush!=null){node.offerFlush.cancel(false);node.offerFlush=null;}
+            synchronized (node.gate) {
+                canceledOffers.clear();
+                canceledOffers.putAll(retainedCancellations);
+            }
+            node.completionJournalCleanupPending = cleanupError != null;
+            node.deliveryDirty = false;
+            node.unflushedOfferCompletions = 0;
+            flushRetryDelay = 0;
+            if (node.offerFlush != null) {
+                node.offerFlush.cancel(false);
+                node.offerFlush = null;
+            }
             if(cleanupError!=null)node.listener.error("文件快照已保存，确认日志待下次清理："+cleanupError.getMessage());
         }
     }
 
-    void restoreOutgoingStates(Map<String,String> states)throws IOException {
-        boolean restored=false;
-        synchronized(StoredOffers.writer){synchronized(node.gate){
-            Iterator<Offer> offers=node.offers.values().iterator();
-            while(offers.hasNext()){
-                Offer offer=offers.next();
-                String state=states.get(offer.peer.id()+"/"+offer.packet+"/"+offer.id+"/true");
-                if(("已取消发送".equals(state)||"对方已拒绝".equals(state))&&!isOfferCompleted(offer)){
-                    offers.remove();offer.canceled=true;offer.state=state;
-                    canceledOffers.put(offer.packet+":"+offer.id,offer);restored=true;continue;
-                }
-                if((offer.state==null||offer.state.isEmpty())&&state!=null){
-                    offer.state=state;
-                    if(StoredOffers.isCompletedState(state))offer.percent=100;
-                    offer.stored="对方已校验保存".equals(state);
-                    restored=true;
-                }
+    void restoreOutgoingStates(Map<String, String> states) throws IOException {
+        synchronized (StoredOffers.writer) {
+            if (StoredOffers.reconcileHistory(node, canceledOffers, states)) {
+                node.deliveryDirty = true;
+                flushOfferCompletions();
             }
-            }if(restored)saveOffers();
         }
     }
 
@@ -334,62 +378,7 @@ final class LanOfferStore {
     }
 
     void restoreOffers()throws IOException {
-        byte[] bytes=StoredOffers.read(new File(node.dataRoot,"transfer-offers.dat"));
-        if(bytes==null)return;
-        Map<String,StoredOffers.Completion> completed=StoredOffers.readCompletions(node.dataRoot);
-        try(DataInputStream in=new DataInputStream(new ByteArrayInputStream(bytes))){
-            int format=in.readInt();
-            if(format!=1&&format!=2)throw new IOException("文件任务版本不支持");
-            int count=in.readInt();
-            if(count<0||count>StoredOffers.MAX_STORED_OFFERS)throw new IOException("文件任务数量无效");
-            for(int i=0;i<count;i++){
-                Offer o=new Offer();
-                o.packet=in.readLong();
-                o.id=in.readInt();
-                String origin=in.readUTF();o.storedOrigin=origin;
-                o.size=in.readLong();
-                o.modified=in.readLong();
-                long until=in.readLong();
-                o.deviceId=in.readUTF();
-                o.fingerprint=in.readUTF();
-                o.sha256=in.readUTF();
-                StoredOffers.Completion completion=completed.get(o.packet+":"+o.id);
-                if(completion!=null&&o.sha256.equals(completion.sha256)&&o.deviceId.equals(completion.deviceId)&&o.fingerprint.equals(completion.fingerprint))until=Math.max(until,completion.expires);
-                o.peer=new Peer(LanNode.endpoint(in.readUTF()),in.readUTF(),in.readUTF(),in.readUTF(),in.readUTF());
-                o.peer.conversationId=in.readUTF();
-                o.peer.deviceId=o.deviceId;
-                o.peer.fingerprint=o.fingerprint;
-                if(until<=System.currentTimeMillis()||!node.security.isTrusted(o.deviceId,o.fingerprint)||!SecureIdentity.validFingerprint(o.sha256))continue;
-                if(format==1||!origin.startsWith("uri:"))o.file=new File(origin);
-                o.expires=System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(Math.min(TimeUnit.DAYS.toMillis(7),until-System.currentTimeMillis()));
-                node.offers.put(o.packet+":"+o.id,o);
-            }
-            Map<String,StoredOfferState> states=StoredOffers.readOfferStates(in);
-            for(Map.Entry<String,StoredOfferState> entry:states.entrySet()){
-                Offer offer=node.offers.get(entry.getKey());
-                if(offer!=null){
-                    StoredOfferState state=entry.getValue();
-                    offer.state=state.state;
-                    offer.percent=state.percent;
-                    offer.stored="对方已校验保存".equals(state.state);
-                    offer.storedMessageState=state.messageState;
-                }
-            }
-        }
-        Iterator<Offer> restoredCancellations=node.offers.values().iterator();
-        while(restoredCancellations.hasNext()){
-            Offer offer=restoredCancellations.next();
-            if("已取消发送".equals(offer.state)||"对方已拒绝".equals(offer.state)){
-                restoredCancellations.remove();offer.canceled=true;canceledOffers.put(offer.packet+":"+offer.id,offer);
-            }
-        }
-        for(Map.Entry<String,StoredOffers.Completion> entry:completed.entrySet()) {
-            Offer offer=node.offers.get(entry.getKey());StoredOffers.Completion completion=entry.getValue();
-            if(offer==null||!offer.sha256.equals(completion.sha256)||!offer.deviceId.equals(completion.deviceId)||!offer.fingerprint.equals(completion.fingerprint))continue;
-            offer.stored=true;offer.state="对方已校验保存";offer.percent=100;
-            long remaining=Math.min(TimeUnit.DAYS.toMillis(7),completion.expires-System.currentTimeMillis());
-            if(remaining>0)offer.expires=Math.max(offer.expires,System.nanoTime()+TimeUnit.MILLISECONDS.toNanos(remaining));
-        }
+        if (!StoredOffers.readSnapshot(node, canceledOffers)) return;
         Iterator<Offer> restored=node.offers.values().iterator();
         while(restored.hasNext()) {
             Offer offer=restored.next();
@@ -709,35 +698,6 @@ final class LanOfferStore {
 
     boolean isOffered(File file) {
         synchronized(node.gate) { for(Offer offer:node.offers.values()) if(file.equals(offer.file)&&offer.expires>=System.nanoTime()) return true; return false; }
-    }
-
-    static final class SnapshotRow {
-        final long packet, size, modified, expires;
-        final int id, percent;
-        final String origin, device, fingerprint, sha, address, login, host, name, group, peer;
-        final String state, messageState;
-
-        SnapshotRow(Offer offer, long wall, long monotonic, String terminalState) {
-            packet = offer.packet;
-            id = (int) offer.id;
-            origin = offer.storedOrigin;
-            size = offer.size;
-            modified = offer.modified;
-            expires = wall + TimeUnit.NANOSECONDS.toMillis(offer.expires - monotonic);
-            device = offer.deviceId;
-            fingerprint = offer.fingerprint;
-            sha = offer.sha256;
-            InetSocketAddress endpoint = offer.peer.endpoint;
-            address = endpoint.getAddress().getHostAddress() + ":" + endpoint.getPort();
-            login = offer.peer.login;
-            host = offer.peer.host;
-            name = offer.peer.name;
-            group = offer.peer.group;
-            peer = offer.peer.id();
-            state = terminalState != null ? terminalState : offer.stored ? "对方已校验保存" : offer.state;
-            percent = offer.stored ? 100 : offer.percent;
-            messageState = offer.message == null ? offer.storedMessageState : offer.message.state;
-        }
     }
 
     void handleRelease(Protocol.Packet p) throws IOException {

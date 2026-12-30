@@ -21,7 +21,8 @@ namespace FeiqLight
                 string key = RecordKey(row);
                 if (row.Deleted) Deleted.Add(key);
                 bool keep = row.Transfers != null && row.Transfers.Length != 0 || row.Outgoing &&
-                    (AllOutgoing || row.DeliveryPolicy == SendRetry.AwaitingAck || row.CanAutoRetrySend(true));
+                    (AllOutgoing || row.DeliveryPolicy == SendRetry.AwaitingAck || row.CanAutoRetrySend(true) ||
+                        row.State == ChatRecord.SourceChanged || row.HasAttachments && row.State == "已取消发送");
                 if (keep && !Deleted.Contains(key)) Rows[key] = row;
                 else Rows.Remove(key);
             }
@@ -153,6 +154,23 @@ namespace FeiqLight
             internal readonly List<ChatRecord> Records = new List<ChatRecord>();
             internal RetryPageCursor NextCursor;
             internal bool HasMore;
+        }
+
+        // 旧记录可能只有消息级终态。按本次邀请取最新行，避免把整段文字历史保留在附件索引里。
+        internal IEnumerable<ChatRecord> OutgoingOfferHistory(string peer, IEnumerable<ChatRecord> offers)
+        {
+            lock (gate)
+            {
+                var result = new List<ChatRecord>();
+                AttachmentIndex index = GetAttachmentIndex(peer, false);
+                if (index == null) return result;
+                foreach (ChatRecord offer in offers)
+                {
+                    ChatRecord row;
+                    if (index.Rows.TryGetValue(RecordKey(offer), out row) && row.Outgoing) result.Add(row.Snapshot());
+                }
+                return result;
+            }
         }
 
         internal List<ChatRecord> RetryHistory(string peer)

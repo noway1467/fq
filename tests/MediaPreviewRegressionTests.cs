@@ -32,6 +32,8 @@ namespace FeiqLight.Tests
             };
             Run("WebP 有损、透明、动画首帧和损坏文件", WebpImages);
             Run("高 DPI 气泡缓存重建和实际缩略图像素", BubbleDpi);
+            Run("解码中销毁句柄可重新加载，单图回执复用布局", BubbleHandle);
+            Run("网格解码异常释放名额并继续绘制", GridFailure);
             Run("媒体网格尺寸变更与离屏释放", GridResize);
             Run("聊天预览容量用完后仍可加载新图片", CacheCapacity);
             Run("只换背景不重置网络在线复核", BackgroundSave);
@@ -168,6 +170,101 @@ namespace FeiqLight.Tests
                     }
                 }
                 finally { cachedDpi.SetValue(null, originalDpi); }
+            }
+        }
+
+        private static void BubbleHandle()
+        {
+            const BindingFlags instance = BindingFlags.Instance | BindingFlags.NonPublic;
+            string path = Path.Combine(directory, "recreate.webp");
+            File.WriteAllBytes(path, Convert.FromBase64String("UklGRh4AAABXRUJQVlA4TBEAAAAvH8ADEAdQm64Xon+BiOh/AAA="));
+            using (var form = new Form { StartPosition = FormStartPosition.Manual, Location = new Point(-3200, -3200) })
+            using (var history = new BubbleHistory { Dock = DockStyle.Fill })
+            {
+                form.Controls.Add(history);
+                form.Show();
+                var type = typeof(BubbleHistory);
+                var pending = (HashSet<string>)type.GetField("pending", instance).GetValue(history);
+                var previews = (Dictionary<string, Bitmap>)type.GetField("previews", instance).GetValue(history);
+                object gate = typeof(WebpPreview).GetField("gate", BindingFlags.Static | BindingFlags.NonPublic).GetValue(null);
+                var load = type.GetMethod("LoadPreview", instance);
+                lock (gate)
+                {
+                    load.Invoke(history, new object[] { path });
+                    Check(pending.Contains(path), "未登记正在解码的预览");
+                    typeof(Control).GetMethod("DestroyHandle", instance).Invoke(history, null);
+                }
+                Pump(() => pending.Count == 0);
+                Check(!history.IsHandleCreated && !previews.ContainsKey(path), "句柄缺失时仍回填了旧位图");
+                Check(history.Handle != IntPtr.Zero && history.IsHandleCreated, "未重建气泡窗口句柄");
+                Console.WriteLine("HANDLE 句柄缺失时已释放解码名额，重新请求同一路径");
+                var row = new ChatRecord
+                {
+                    PeerId = "media", Packet = 10, Time = DateTime.Now, Text = "", State = "已收到",
+                    LocalFiles = new[] { path }, HasAttachments = true
+                };
+                history.SetRecords(new[] { row });
+                load.Invoke(history, new object[] { path });
+                Pump(() => previews.ContainsKey(path));
+                Check(previews[path] != null && pending.Count == 0, "重建后无法再次解码同一路径");
+                var measures = (System.Collections.IDictionary)type.GetField("measures", instance).GetValue(history);
+                object measure = measures[row];
+                Check(measure != null && (bool)measure.GetType().GetField("Solo", instance).GetValue(measure), "未走单图布局");
+                string signature = (string)measure.GetType().GetField("RenderSignature", instance).GetValue(measure);
+                Check(signature == (string)type.GetMethod("BuildRenderSignature", instance).Invoke(history, new object[] { row }),
+                    "单图首次测量缺少绘制签名");
+                history.Deliveries(new[] { row.Snapshot() });
+                Check(ReferenceEquals(measures[row], measure), "重复回执重建了未变的单图布局");
+            }
+        }
+
+        private static void GridFailure()
+        {
+            string path = Picture();
+            const BindingFlags instance = BindingFlags.Instance | BindingFlags.NonPublic;
+            using (var form = new Form { StartPosition = FormStartPosition.Manual, Location = new Point(-3200, -3200),
+                ClientSize = new Size(900, 480) })
+            using (var grid = new MediaBrowserGrid())
+            {
+                form.Controls.Add(grid);
+                form.Show();
+                int failures = 0;
+                grid.DecodeThumbnail = (file, width, height, compact) =>
+                {
+                    if (file == path) return MediaPreview.Thumbnail(file, width, height, compact);
+                    Interlocked.Increment(ref failures);
+                    throw new IOException("注入缩略图提供程序异常");
+                };
+                grid.SetRecords(Enumerable.Range(0, 3).Select(index => new ChatRecord
+                {
+                    Packet = index + 1,
+                    Transfers = new[] { new FileTransferState { LocalPath = index == 0 ? path : path + index,
+                        Name = index == 0 ? "中文 English 很长很长的文件名截图.png" : "decode-" + index + ".png" } }
+                }));
+                var tiles = (Array)typeof(MediaBrowserGrid).GetField("tiles", instance).GetValue(grid);
+                var count = typeof(MediaBrowserGrid).GetField("inFlight", instance);
+                using (var firstFrame = new Bitmap(grid.Width, grid.Height))
+                    grid.DrawToBitmap(firstFrame, grid.ClientRectangle);
+                Check((int)count.GetValue(grid) > 0 || failures > 0, "网格首帧未提交解码");
+                Pump(() => failures >= 2 && (int)count.GetValue(grid) == 0);
+                foreach (object tile in tiles)
+                    Check(!(bool)tile.GetType().GetField("Loading", instance).GetValue(tile), "解码异常后卡片仍在加载");
+                Check(failures == 2, "解码失败项反复占用名额");
+                foreach (bool dark in new[] { false, true })
+                {
+                    Theme.Configure(dark, "blue");
+                    I18n.Configure(dark ? I18n.En : I18n.Zh);
+                    using (var bitmap = new Bitmap(grid.Width, grid.Height))
+                    {
+                        grid.DrawToBitmap(bitmap, grid.ClientRectangle);
+                        Rectangle preview = grid.PreviewBounds(2);
+                        Color center = bitmap.GetPixel(preview.Left + preview.Width / 2, preview.Top + preview.Height / 2);
+                        Check(center.G > center.R + 40, "两个异常项后的正常图片未继续绘制");
+                        bitmap.Save(Path.Combine(directory, "grid-error-" + dark + ".png"), ImageFormat.Png);
+                    }
+                }
+                I18n.Configure(I18n.Zh);
+                Theme.Configure(false, "blue");
             }
         }
 

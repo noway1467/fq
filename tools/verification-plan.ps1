@@ -21,6 +21,32 @@ function Get-VerificationPlan([string[]]$Files) {
     $rules = @(
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/Clipboard(Inbox|Sync)[.]java$'
             AndroidTests = @("${android}ClipboardTextRetryTest", "${android}ClipboardImageTest", "${android}CollaborationTest") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/ClipboardInbox[.]java$'
+            AndroidTests = @("${android}CollaborationReviewTest.staleClipboardIntentCannotDiscardNewerNotification") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/core/LanReleaseQueue[.]java$'
+            AndroidTests = @("${android}core.NetworkRecoveryTest.releaseConfirmationKeepsReplacedCallbackAndIgnoresDuplicateAck",
+                "${android}RejectionOutboxTest") },
+        @{ Pattern = ('^android/app/src/main/java/org/feiqlight/android/' +
+                '(core/(LanOfferStore|StoredOffers|LanNode)|AutoRetryCoordinator|TransferCoordinator|' +
+                'ChatStore|OutgoingRetryStore|ServiceConnectionHost)[.]java$')
+            AndroidTests = @("${android}core.WholeOfferCancelTest",
+                "${android}core.NetworkRecoveryTest.failedSnapshotRearmsAndClosingTimerKeepsCompletion",
+                "${android}core.NetworkRecoveryTest.committedStopClosesActiveOfferEvenWhenSnapshotIsBlocked",
+                "${android}FileFeaturesTest.autoRetryResumesHistoricalPartsAndReplaysOriginalAttachmentsWithoutPairing",
+                "${android}SettingsMessageTest.offlineRetryStopRevokesDeliveredSnapshotAndReconcilesOlderHistory",
+                "${android}SettingsMessageTest.legacyCompletionMigrates") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/OutgoingRetryStore[.]java$'
+            AndroidTests = @("${android}PerformanceExperienceTest.p2BoundedRetryPaginationSkipsStoppedAndNeverStarvesTail",
+                "${android}FileTaskIndexTest.upgrade12FindsOldInvitationsAndKeepsRetryCodesAcrossReopen",
+                "${android}TransferMilestoneTest.failureAfterOnlineScanRetriesTextAndFileWithoutAnotherPresenceEvent") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/core/(LanNode|LanConnectionPool)[.]java$'
+            AndroidTests = @("${android}core.NetworkRecoveryTest.shutdownDuringUdpBindingReleasesPortsBeforeBackgroundCleanup") },
+        @{ Pattern = '^src/(LanService[.](Offers|Messages)|MainForm[.]AutoRetry)[.]cs$'
+            WindowsPerformance = @('U2') },
+        @{ Pattern = ('^(src/LanService[.](Messages|Offers)[.]cs|' +
+                'tests/(WholeOfferCancelTests[.]cs|whole-offer-cancel[.]ps1))$')
+            WindowsWholeOfferCancel = $true },
+        @{ Pattern = '^src/BubbleHistory[.](Media|Layout)[.]cs$'; WindowsMedia = $true },
         @{ Pattern = '^(src/(LanService[.]Clipboard|ClipboardSync)|tests/UiSmokeTests[.]ClipboardHistory)[.]cs$|^tests/clipboard-sync[.]ps1$'
             WindowsClipboard = $true; WindowsTransfer = @('settings-cleanup'); Interop = $true },
         @{ Pattern = '^(src/StorageProbe|tests/SettingsCleanupTests)[.]cs$'
@@ -364,6 +390,7 @@ function Get-VerificationPlan([string[]]$Files) {
         Interop = $false; WindowsShare = $false; WindowsTools = @(); DesktopInput = $false
         GuestQueue = $false; GuestBrowser = $false; WindowsGuest = $false
         WindowsFileSync = $false; WindowsMedia = $false; WindowsClipboard = $false
+        WindowsWholeOfferCancel = $false
         PlanCheck = $false; ProtocolVectors = $false; WindowsTransfer = @(); Unmapped = @(); Documentation = @(); Reasons = @()
     }
     $listKeys = @('WindowsReview', 'WindowsRecheck', 'WindowsSend', 'WindowsConnection', 'WindowsPerformance',
@@ -387,6 +414,7 @@ function Get-VerificationPlan([string[]]$Files) {
             if ($rule.Interop) { $plan.Interop = $true }
             if ($rule.WindowsShare) { $plan.WindowsShare = $true }
             if ($rule.WindowsFileSync) { $plan.WindowsFileSync = $true }
+            if ($rule.WindowsWholeOfferCancel) { $plan.WindowsWholeOfferCancel = $true }
             if ($rule.WindowsMedia) { $plan.WindowsMedia = $true }
             if ($rule.WindowsClipboard) { $plan.WindowsClipboard = $true }
             if ($rule.DesktopInput) { $plan.DesktopInput = $true }

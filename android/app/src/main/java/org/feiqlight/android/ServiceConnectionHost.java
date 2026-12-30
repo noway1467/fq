@@ -271,12 +271,9 @@ final class ServiceConnectionHost {
                     AppIdentity.get(service),
                     (name, code) -> service.securityConfirmation != null
                             && service.securityConfirmation.confirm(name, code));
+            // 旧快照可能仍引用已在 SQLite 终止的邀请，清理暂存前先核对授权。
+            next.restoreOutgoingStates(service.store.outgoingOfferStates());
             service.storageMaintenance.cleanStaging(next);
-            Map<String, String> savedStates = new HashMap<>();
-            for (ChatStore.TransferState state : service.store.transfers()) {
-                savedStates.put(state.key, state.state);
-            }
-            next.restoreOutgoingStates(savedStates);
             next.replayCompletedOutgoingStates();
             next.rememberPeers(
                     service.store.conversations().stream().map(c -> c.peer).collect(Collectors.toList()));

@@ -55,6 +55,30 @@ public class RejectionOutboxTest {
         }
     }
 
+    @Test public void failedConfirmationKeepsNoticeUntilDatabaseRecovers() throws Exception {
+        try (SendPreparationRecoveryTest.Fixture fixture = new SendPreparationRecoveryTest.Fixture()) {
+            fixture.online();
+            SendPreparationRecoveryTest.waitFor(fixture.service, () -> !fixture.remote.peers().isEmpty());
+            LanNode.Peer recipient = fixture.remote.peers().get(0);
+            LanNode.Peer sender = fixture.local.peers().get(0);
+            File file = new File(fixture.service.getFilesDir(), "refusal.txt");
+            Files.write(file.toPath(), new byte[]{1});
+            LanNode.Message sent = fixture.remote.sendMessage(recipient, "", java.util.Collections.singletonList(file));
+            SendPreparationRecoveryTest.waitFor(fixture.service, () -> fixture.service.waiting.size() == 1);
+            SQLiteDatabase db = fixture.service.store.getWritableDatabase();
+            db.execSQL("CREATE TRIGGER deny_confirmation BEFORE DELETE ON pending_rejections "
+                    + "WHEN OLD.packet=" + sent.number + " BEGIN SELECT RAISE(ABORT,'通知清理失败'); END");
+            fixture.errors.clear();
+            fixture.service.reject(sender, sent.number);
+            SendPreparationRecoveryTest.waitFor(fixture.service, () -> !fixture.errors.isEmpty()
+                    && !fixture.remote.offering(recipient.id(), sent.number, 0));
+            assertEquals(1, DatabaseUtils.queryNumEntries(db, "pending_rejections"));
+            db.execSQL("DROP TRIGGER deny_confirmation");
+            SendPreparationRecoveryTest.waitFor(fixture.service,
+                    () -> DatabaseUtils.queryNumEntries(db, "pending_rejections") == 0);
+        }
+    }
+
     @Test public void forgettingTrustCommitsReviewAndReadyNoticesTogether() throws Exception {
         ServiceController<ChatService> controller = Robolectric.buildService(ChatService.class).create();
         try {

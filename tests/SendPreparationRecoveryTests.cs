@@ -56,6 +56,7 @@ internal static partial class SendPreparationRecoveryTests
             Remote = new LanService(new AppSettings { DeviceId = new string('2', 32), Nickname = "同一联系人 English",
                 ReceiveFolder = Path.Combine(root, "remote-received"),
                 AutoReceiveFiles = false, Notifications = false }, FeiqLight.Tests.LoopbackPorts.Chat(), true, "remote");
+            Local.OutgoingHistory = Store.OutgoingOfferHistory;
             Local.ConfigureSecurity(Path.Combine(root, "a"), (name, code) => true);
             Remote.ConfigureSecurity(Path.Combine(root, "b"), (name, code) => true);
             Target = new Peer { DeviceId = Remote.Settings.DeviceId, Fingerprint = Remote.Security.Fingerprint,

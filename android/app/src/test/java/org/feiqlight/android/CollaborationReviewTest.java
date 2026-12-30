@@ -103,6 +103,37 @@ public class CollaborationReviewTest {
             row=adapter.getView(0,row,parent);assertEquals(1,((FrameLayout)((LinearLayout)row).getChildAt(0)).getChildCount());assertEquals(1,((Set<?>)get(browser,"previewOwners")).size());
         }finally{((MediaPreview)get(browser,"media")).close();ac.destroy();sc.destroy();}
     }
+    @Test public void staleClipboardIntentCannotDiscardNewerNotification() throws Exception {
+        ServiceController<ChatService> controller = Robolectric.buildService(ChatService.class).create();
+        ChatService service = controller.get();
+        try {
+            shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(android.Manifest.permission.POST_NOTIFICATIONS);
+            NotificationManager manager = service.getSystemService(NotificationManager.class);
+            manager.createNotificationChannel(new NotificationChannel("messages", "消息", NotificationManager.IMPORTANCE_DEFAULT));
+            ClipboardInbox inbox = service.clipboardInbox;
+            Method notify = ClipboardInbox.class.getDeclaredMethod("notifyPending", LanNode.Peer.class,
+                    String.class, java.util.function.BooleanSupplier.class);
+            notify.setAccessible(true);
+            java.util.function.BooleanSupplier allowed = () -> true;
+            assertEquals(true, notify.invoke(inbox, peer(), "上次推送", allowed));
+            String old = (String) get(inbox, "pendingToken");
+            assertEquals(true, notify.invoke(inbox, peer(), "新内容 English", allowed));
+            String current = (String) get(inbox, "pendingToken");
+            assertNotEquals(old, current);
+            inbox.copyPending(new Intent(ClipboardInbox.COPY).putExtra("clipboard_token", old));
+            inbox.copyPending(new Intent(ClipboardInbox.COPY));
+            assertEquals(current, get(inbox, "pendingToken"));
+            assertNotNull(shadowOf(manager).getNotification(43));
+            inbox.copyPending(new Intent(ClipboardInbox.COPY).putExtra("clipboard_token", current));
+            ClipboardManager clipboard = service.getSystemService(ClipboardManager.class);
+            assertEquals("新内容 English", clipboard.getPrimaryClip().getItemAt(0).getText().toString());
+            assertNull(get(inbox, "pendingToken"));
+            assertNull(shadowOf(manager).getNotification(43));
+        } finally {
+            controller.destroy();
+        }
+    }
+
     @Test public void blockedMessageChannelRejectsClipboardNotification()throws Exception {
         ServiceController<ChatService> sc=Robolectric.buildService(ChatService.class).create();ChatService service=sc.get();
         try {

@@ -11,6 +11,126 @@ import java.util.function.BooleanSupplier;
 import static org.junit.Assert.*;
 
 public final class NetworkRecoveryTest {
+    @Test public void failedSnapshotRearmsAndClosingTimerKeepsCompletion() throws Exception {
+        Events events = new Events();
+        try (LanNode node = new LanNode(port(), true, "offers", "host", "发送", "", events)) {
+            TlsFilePeer.enable(node);
+            // 不启动发现维护线程。只允许单次定时器完成失败后的补写。
+            Path blocked = Files.createDirectory(node.dataRoot.toPath().resolve("transfer-offers.dat.new"));
+            node.offerStore.scheduleDeliverySnapshot();
+            await(() -> events.errors.stream().anyMatch(text -> text.contains("文件完成快照保存失败")));
+            Files.delete(blocked);
+            await(() -> {
+                synchronized (StoredOffers.writer) {
+                    return !node.deliveryDirty && node.offerFlush == null;
+                }
+            });
+            assertTrue(new File(node.dataRoot, "transfer-offers.dat").isFile());
+            LanNode.Offer first = offer(node, 0);
+            offer(node, 1);
+            node.timer.shutdown();
+            node.offerStore.storeOfferCompletion(first);
+            assertEquals(Collections.singletonList("对方已校验保存"), events.progress);
+            assertTrue(StoredOffers.readCompletions(node.dataRoot).containsKey("42:0"));
+            node.offerStore.flushOfferCompletions();
+            assertTrue(StoredOffers.readCompletions(node.dataRoot).isEmpty());
+        }
+    }
+
+    private static LanNode.Offer offer(LanNode node, int id) throws Exception {
+        LanNode.Peer peer = new LanNode.Peer(LanNode.endpoint("127.0.0.1:" + port()), "peer", "host", "接收", "");
+        peer.deviceId = "2".repeat(32);
+        peer.fingerprint = "b".repeat(64);
+        node.security().ensureTrusted(peer.deviceId, peer.fingerprint, peer.name);
+        File source = new File(node.dataRoot, "file-" + id);
+        Files.write(source.toPath(), new byte[]{1, 2, 3});
+        LanNode.Offer offer = new LanNode.Offer();
+        offer.packet = 42;
+        offer.id = id;
+        offer.peer = peer;
+        offer.deviceId = peer.deviceId;
+        offer.fingerprint = peer.fingerprint;
+        offer.sha256 = SecureIdentity.hashFile(source);
+        offer.file = source;
+        offer.storedOrigin = source.getCanonicalPath();
+        offer.modified = source.lastModified();
+        offer.size = source.length();
+        offer.expires = System.nanoTime() + TimeUnit.DAYS.toNanos(1);
+        offer.storedMessageState = "已送达";
+        node.offers.put("42:" + id, offer);
+        return offer;
+    }
+
+    @Test public void committedStopClosesActiveOfferEvenWhenSnapshotIsBlocked() throws Exception {
+        Events events = new Events();
+        File root;
+        String peer;
+        try (LanNode node = new LanNode(port(), true, "offers", "host", "发送", "", events);
+             Socket active = new Socket()) {
+            TlsFilePeer.enable(node);
+            root = node.dataRoot;
+            LanNode.Offer changed = offer(node, 0);
+            LanNode.Offer other = offer(node, 1);
+            other.state = "已发送（非保存确认）";
+            LanNode.Offer stored = offer(node, 2);
+            stored.stored = true;
+            peer = changed.peer.id();
+            other.activeSockets.add(active);
+            node.offerStore.saveOffers();
+            Path blocked = Files.createDirectory(root.toPath().resolve("transfer-offers.dat.new"));
+            assertFalse(node.commitStoppedRetry(peer, 42, results -> null));
+            assertFalse(active.isClosed());
+            assertTrue(node.offering(peer, 42, 0));
+            assertTrue(node.commitStoppedRetry(peer, 42, results -> {
+                assertFalse(Thread.holdsLock(node.gate));
+                assertEquals(Collections.singletonMap(2, "对方已校验保存"), results);
+                return Collections.singleton(0);
+            }));
+            assertTrue(active.isClosed());
+            assertFalse(node.canCancelOutgoing(peer, 42));
+            assertTrue(node.offering(peer, 42, 2));
+            assertFalse(node.offering(peer, 42, 1));
+            assertEquals("原附件已改变", changed.state);
+            assertEquals("已取消发送", other.state);
+            assertTrue(events.progress.isEmpty());
+            assertTrue(events.errors.stream().anyMatch(text -> text.contains("文件完成快照保存失败")));
+            synchronized (node.gate) {
+                assertTrue(node.pendingReleases.values().stream().anyMatch(item -> "cancel:42".equals(item.body)));
+            }
+            Files.delete(blocked);
+            node.offerStore.flushOfferCompletions();
+        }
+        try (LanNode node = new LanNode(port(), true, "offers", "host", "发送", "", events)) {
+            node.configureSecurity(root, (name, code) -> true);
+            assertFalse(node.canCancelOutgoing(peer, 42));
+            assertFalse(node.offering(peer, 42, 0));
+            assertFalse(node.offering(peer, 42, 1));
+            assertTrue(node.offering(peer, 42, 2));
+        }
+    }
+
+    @Test public void releaseConfirmationKeepsReplacedCallbackAndIgnoresDuplicateAck() throws Exception {
+        try (LanNode node = new LanNode(port(), true, "release", "host", "发送", "", new Events())) {
+            LanReleaseQueue.PendingRelease item = new LanReleaseQueue.PendingRelease();
+            item.key = "release";
+            node.pendingReleases.put(item.key, item);
+            Method confirm = LanReleaseQueue.class.getDeclaredMethod("confirm", LanReleaseQueue.PendingRelease.class);
+            confirm.setAccessible(true);
+            List<String> calls = new ArrayList<>();
+            item.confirmed = () -> {
+                assertFalse(Thread.holdsLock(node.gate));
+                calls.add("first");
+                synchronized (node.gate) { item.confirmed = () -> calls.add("replacement"); }
+            };
+            confirm.invoke(node.releaseQueue, item);
+            assertSame(item, node.pendingReleases.get(item.key));
+            confirm.invoke(node.releaseQueue, item);
+            confirm.invoke(node.releaseQueue, item);
+            assertTrue(node.pendingReleases.isEmpty());
+            assertEquals(Arrays.asList("first", "replacement"), calls);
+        }
+    }
+
     @Test public void rejectedRouteExhaustsPendingTextAttempts() throws Exception {
         Events events = new Events();
         try (LanNode local = new LanNode(port(), false, "local", "host", "手机", "", events)) {
@@ -134,6 +254,10 @@ public final class NetworkRecoveryTest {
     }
     private static final class Events implements LanNode.Listener {
         final List<String> errors=new CopyOnWriteArrayList<>(),updates=new CopyOnWriteArrayList<>();
+        final List<String> progress = new CopyOnWriteArrayList<>();
+        public void fileProgress(LanNode.Peer peer, long packet, long file, int percent, String state) {
+            progress.add(state);
+        }
         final List<LanNode.Message> incoming=new CopyOnWriteArrayList<>();
         public void peersChanged() { }
         public void message(LanNode.Peer peer,LanNode.Message message,boolean update){if(update)updates.add(message.state);if(!message.outgoing)incoming.add(message);}

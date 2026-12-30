@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import org.feiqlight.android.core.*;
 import org.feiqlight.android.ChatService.AutoRetryAttempt;
 
@@ -635,20 +636,50 @@ final class AutoRetryCoordinator {
 
     private void markRetrySourceChanged(String peerId, LanNode.Message record,
                                         LanNode.SourceChangedException changed, boolean manual) {
-        ChatStore.OutgoingStopCommit committed;
         try {
-            committed = service.store.markRetrySourceChanged(peerId, record, changed.fileIds);
-        } catch (RuntimeException error) {
+            if (!stopOutgoingRetry(peerId, record.number, changed.fileIds)) return;
+        } catch (IOException | RuntimeException error) {
             service.diagnostics.record(Diagnostics.Event.TaskFailed);
             if (manual) service.failWithLabel(retryLabel(record, changed.fileIds), error);
             return;
         }
-        if (!committed.committed) return;
-        synchronized (service.autoRetriedSends) {
-            service.autoRetriedSends.remove(peerId + "/" + record.number);
-        }
-        service.transfers.publishOutgoingStop(committed, "原附件已改变");
         if (manual) service.failWithLabel(retryLabel(record, changed.fileIds), changed);
+    }
+
+    boolean stopOutgoingRetry(String peer, long packet, int[] changedIds) throws IOException {
+        String key = peer + "/" + packet;
+        List<ChatStore.TransferState> written = new ArrayList<>();
+        Function<Map<Integer, String>, Set<Integer>> commit = confirmed -> {
+            ChatStore.OutgoingStopCommit result = service.store.commitOutgoingStop(peer, packet, changedIds, confirmed);
+            if (!result.committed) return null;
+            service.retrying.remove(key);
+            written.addAll(result.written);
+            return result.changed;
+        };
+        LanNode current = service.node;
+        if (current != null) {
+            if (!current.commitStoppedRetry(peer, packet, commit)) return false;
+        } else {
+            if (commit.apply(Collections.emptyMap()) == null) return false;
+            try {
+                LanNode.cancelStoredOffers(new File(service.getFilesDir(), "security"), peer, packet);
+            } catch (IOException | SecurityException error) {
+                // SQLite 已提交，启动监听前还会按数据库终态核对残留的旧邀请。
+                service.fail(error);
+            }
+        }
+        synchronized (service.autoRetriedSends) {
+            service.autoRetriedSends.remove(key);
+        }
+        service.main.post(() -> {
+            if (service.stopped) return;
+            for (ChatStore.TransferState state : written) {
+                service.replayProgress.remove(state.key);
+                service.transfers.restoreProgress(state);
+            }
+        });
+        service.publish();
+        return true;
     }
 
     synchronized void close() {

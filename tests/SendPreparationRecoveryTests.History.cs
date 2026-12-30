@@ -318,7 +318,9 @@ internal static partial class SendPreparationRecoveryTests
         {
             var history = (BubbleHistory)Field(f.Chat, "history");
             ChatRecord shown = history.Records.Single();
-            Check(ReferenceEquals(f.Local.OutgoingRecord(f.Target.Id, shown.Packet), shown) &&
+            Check(f.Local.OutgoingRecord(f.Target.Id, shown.Packet) == null &&
+                !f.Local.CanCancelOutgoing(f.Target.Id, shown.Packet) &&
+                !f.Local.CanCancelOutgoingFile(f.Target.Id, shown.Packet, 0) &&
                 !shown.CanRetryManually && shown.State == ChatRecord.SourceChanged &&
                 shown.Transfers[0].Status == "原附件已改变", "旧邀请快照覆盖了原附件已改变终态");
         }

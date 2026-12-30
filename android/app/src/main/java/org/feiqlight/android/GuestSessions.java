@@ -96,6 +96,7 @@ final class GuestSessions {
     private final Set<GuestTransfer> pending = new HashSet<>();
     private final Map<String, Integer> idRevisions = new HashMap<>();
     private final Map<String, RestoreRun> singleRuns = new HashMap<>();
+    private boolean restorePending;
     private final List<Runnable> observers = new java.util.concurrent.CopyOnWriteArrayList<>();
     private RestoreRun activeRun;
     private long generation;
@@ -120,7 +121,9 @@ final class GuestSessions {
         });
     }
 
-    synchronized boolean isRestoring() { return activeRun != null || !singleRuns.isEmpty(); }
+    synchronized boolean isRestoring() {
+        return activeRun != null || restorePending || !singleRuns.isEmpty();
+    }
 
     synchronized boolean isRetrying(String id) {
         return activeRun != null || (id != null && singleRuns.containsKey(id));
@@ -263,6 +266,7 @@ final class GuestSessions {
 
     synchronized void requestStop() {
         generation++;
+        restorePending = false;
         if (activeRun != null) activeRun.task.close();
         for (RestoreRun run : singleRuns.values()) run.task.close();
         for (GuestTransfer server : opened.keySet()) server.requestStop(GuestTransfer.StopReason.NETWORK);
@@ -307,6 +311,11 @@ final class GuestSessions {
     }
 
     private boolean startRestore(String id, Consumer<WifiConfirmation> prompt, WifiConfirmation approved) {
+        return startRestore(id, prompt, approved, null);
+    }
+
+    private boolean startRestore(String id, Consumer<WifiConfirmation> prompt, WifiConfirmation approved,
+                                 RestoreRun resumed) {
         LanNode node = service.node;
         if (node == null) return false;
         // 切网回调持有节点锁再进入本对象，恢复侧不能反向嵌套这两把锁。
@@ -317,8 +326,14 @@ final class GuestSessions {
         synchronized (this) {
             if (!service.online() || service.stopped || node != service.node || activeRun != null) return false;
             if (approved != null && approved.generation != generation) return false;
+            if (resumed != null && (resumed.generation != generation || resumed.node != node
+                    || resumed.epoch != epoch || resumed.route != service.lanNetwork())) return false;
             if (id == null) {
-                if (!singleRuns.isEmpty()) return false;
+                if (!singleRuns.isEmpty()) {
+                    if (approved == null && prompt == null) restorePending = true;
+                    return false;
+                }
+                restorePending = false;
                 ids = new HashSet<>(GuestLink.index(service).getAll().keySet());
                 if (approved != null) ids.retainAll(approved.origins.keySet());
                 for (GuestLink link : opened.values()) ids.remove(link.id);
@@ -328,7 +343,7 @@ final class GuestSessions {
                     notifyChanged();
                     return false;
                 }
-                generation++;
+                if (resumed == null) generation++;
             } else {
                 if (singleRuns.containsKey(id) || hasOpenedIdLocked(id)) return false;
                 ids = Collections.singleton(id);
@@ -546,6 +561,7 @@ final class GuestSessions {
     private void finishRun(RestoreRun run, boolean postToMain) {
         Runnable done = () -> {
             boolean changed = false;
+            boolean resume = false;
             WifiConfirmation requested = null;
             synchronized (this) {
                 run.task.close();
@@ -559,6 +575,9 @@ final class GuestSessions {
                 } else {
                     if (singleRuns.get(run.singleId) == run) {
                         singleRuns.remove(run.singleId);
+                        resume = singleRuns.isEmpty() && restorePending && run.generation == generation;
+                        // 锁外补跑可能因离线直接返回，不能把本次请求留给下次手动重试。
+                        if (resume) restorePending = false;
                         pruneStaleSuspendedLocked();
                         refreshNoticeLocked();
                         changed = true;
@@ -569,6 +588,7 @@ final class GuestSessions {
                     if (run.requested.count() > 0) requested = run.requested;
                 }
             }
+            if (resume) startRestore(null, null, null, run);
             if (changed) notifyChanged();
             if (requested != null) run.prompt.accept(requested);
         };

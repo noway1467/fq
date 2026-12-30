@@ -48,8 +48,13 @@ namespace FeiqLight.Tests
                 using (var receiver = Node(Path.Combine(root, "receiver"), new string('b', 32)))
                 {
                     var inbox = new LocalStore(Path.Combine(root, "receiver-history"));
+                    var canceled = new ConcurrentQueue<long>();
                     receiver.MessageReceived += message => inbox.AppendIncoming(message.Record);
-                    receiver.OfferCanceled += (peer, packet) => inbox.CommitIncomingCancellation(peer.Id, packet, null);
+                    receiver.OfferCanceled += (peer, packet) =>
+                    {
+                        inbox.CommitIncomingCancellation(peer.Id, packet, null);
+                        canceled.Enqueue(packet);
+                    };
                     using (var sender = Node(Path.Combine(root, "sender"), new string('a', 32)))
                     using (var hashing = new ManualResetEventSlim())
                     using (var resume = new ManualResetEventSlim())
@@ -58,6 +63,21 @@ namespace FeiqLight.Tests
                         Wait(() => sender.Peers.Any(peer => peer.DeviceId == receiver.Settings.DeviceId));
                         target = sender.Peers.Single(peer => peer.DeviceId == receiver.Settings.DeviceId);
                         sender.VerifyPeer(target);
+                        var history = new LocalStore(Path.Combine(root, "sender-history"));
+                        var delivered = sender.SendMessage(target, "配文", new[] { source });
+                        Wait(() => delivered.State == "已送达");
+                        var stopped = delivered.Snapshot();
+                        stopped.StopOutgoingRetry(ChatRecord.SourceChanged, new System.Collections.Generic.HashSet<int> { 0 });
+                        Check(sender.CommitStoppedRetry(stopped, () =>
+                        {
+                            history.Append(stopped);
+                            return true;
+                        }), "原件变化未能撤销已送达的邀请");
+                        Wait(() => canceled.Contains(stopped.Packet));
+                        Check(!sender.CanCancelOutgoing(target.Id, stopped.Packet) &&
+                            new LocalStore(history.Root).History(target.Id, 1).Single().Transfers[0].Status == "原附件已改变",
+                            "取消通知覆盖了已提交的原件改变原因");
+                        Console.WriteLine("PASS 终止重试后回环对端收到整批取消，发送方保留原件改变原因");
                         ChatRecord original = sender.SendMessage(target, "", new[] { source });
                         Wait(() => original.State == "已送达");
                         stale = original.Snapshot();

@@ -104,6 +104,27 @@ namespace FeiqLight
             State = label;
             SendRetryCode = (int)policy;
         }
+        internal bool StoppedOutgoingRetry
+        {
+            get
+            {
+                return Outgoing && (State == SourceChanged || State == "已取消发送" ||
+                    Transfers != null && Transfers.Any(file => file.Status == "原附件已改变"));
+            }
+        }
+
+        internal void StopOutgoingRetry(string reason, HashSet<int> changed = null)
+        {
+            SetDelivery(reason, SendRetry.Stopped);
+            foreach (FileTransferState file in Transfers ?? new FileTransferState[0])
+            {
+                if (IncomingBatchState.OutgoingTerminal(file.Status)) continue;
+                bool sourceChanged = changed != null && changed.Contains(file.Id);
+                file.SetOutgoingProgress(0, sourceChanged ? "原附件已改变" : "已取消发送", 0);
+                file.Error = null;
+            }
+        }
+
         internal volatile bool RetryInvalidated = false;
         internal bool RetrySubmitted;
         internal bool CanRetryManually

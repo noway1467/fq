@@ -153,8 +153,14 @@ final class LanReleaseQueue {
     }
 
     private void confirm(PendingRelease item) {
-        removeReleases(value -> value == item);
-        if (item.confirmed != null) item.confirmed.run();
+        Runnable confirmed;
+        synchronized (node.gate) {
+            if (item.done) return;
+            confirmed = item.confirmed;
+        }
+        // 回调可能写盘或重新入队，失败或被替换时保留下一次确认机会。
+        if (confirmed != null) confirmed.run();
+        removeReleases(value -> value == item && value.confirmed == confirmed);
     }
 
     void syncReleases(SSLSocket socket,String deviceId,String fingerprint)throws IOException {

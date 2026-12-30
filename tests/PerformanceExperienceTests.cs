@@ -556,8 +556,148 @@ namespace FeiqLight
             Pass("U1 Windows 五类失败分类与下一步、连接详情脱敏展示及切网清除");
         }
 
+        private static void TestStoppedOffers(string root)
+        {
+            string directory = NewDir(root, "u2-grants");
+            var store = new LocalStore(directory);
+            var settings = store.LoadSettings();
+            settings.CloseToTray = false;
+            settings.AutoCheckUpdates = false;
+            Peer peer = MakePeer("u2-grants", "取消回执", LoopbackPorts.Chat());
+            string path = Path.Combine(directory, "source.txt");
+            File.WriteAllText(path, "original");
+            string sha = SecureIdentity.HashFile(path);
+            var rows = Enumerable.Range(601, 4).Select(packet => new ChatRecord
+            {
+                Packet = packet, PeerId = peer.Id, Outgoing = true, HasAttachments = true, Time = DateTime.Now,
+                Text = "配文", Transfers = Enumerable.Range(0, 4).Select(id => new FileTransferState
+                {
+                    Id = id, Name = Path.GetFileName(path), LocalPath = path, Size = 8,
+                    Sha256 = sha, Status = "等待对方接收"
+                }).ToArray()
+            }).ToArray();
+            var grants = new List<LanService.StoredOffer>();
+            foreach (ChatRecord row in rows)
+            {
+                row.SetDelivery("发送失败", SendRetry.Retryable);
+                var snapshot = row.Snapshot();
+                snapshot.SetDelivery("已送达", SendRetry.Stopped);
+                foreach (FileTransferState file in row.Transfers)
+                {
+                    grants.Add(new LanService.StoredOffer
+                    {
+                        Key = row.Packet + ":" + file.Id, FileId = file.Id, Record = file.Id == 0 ? snapshot : null,
+                        Path = path, Size = file.Size, ModifiedTicks = File.GetLastWriteTimeUtc(path).Ticks,
+                        ExpiresTicks = DateTime.UtcNow.AddDays(1).Ticks, DeviceId = peer.DeviceId,
+                        Fingerprint = peer.Fingerprint, Sha256 = sha, TransferState = file.Status
+                    });
+                }
+            }
+            rows[2].SetDelivery("已取消发送", SendRetry.Stopped);
+            rows[2].Transfers = null;
+            rows[3].Transfers[3].Status = "原附件已改变";
+            foreach (var row in rows) store.Append(row);
+            using (var identity = new SecureIdentity(directory))
+            {
+                identity.ConfirmPeer = (name, code) => true;
+                Check(identity.EnsureTrusted(peer.DeviceId, peer.Fingerprint, peer.DisplayName), "U2: 未建立文件信任");
+            }
+            var json = new System.Web.Script.Serialization.JavaScriptSerializer();
+            string offers = Path.Combine(directory, "transfer-offers.json");
+            File.WriteAllText(offers, json.Serialize(grants));
+            string history = Directory.GetFiles(directory, "history-*.jsonl").Single();
+            string journal = Path.Combine(directory, "transfer-offer-completions.log");
+            using (var node = new LanService(settings, LoopbackPorts.Chat(), true, "u2-grants"))
+            using (var main = new MainForm(node, store))
+            using (var failed = new ManualResetEventSlim())
+            {
+                // 刻意不启动维护线程，只有单次刷盘定时器能补写快照。
+                node.ConfigureSecurity(directory, (name, code) => true);
+                Check(!node.CanCancelOutgoing(peer.Id, 603) && !node.CanCancelOutgoing(peer.Id, 604),
+                    "U2: 仅消息头或仅逐件终态的旧记录复活了授权");
+                Check(node.CanCancelOutgoing(peer.Id, 601) && node.CanCancelOutgoing(peer.Id, 602), "U2: 活跃授权夹具无效");
+                var legacy = store.AttachmentHistory(peer.Id, 604).Single();
+                Check(!legacy.CanRetryManually && legacy.State == ChatRecord.SourceChanged &&
+                    legacy.Transfers[0].Status == "已取消发送" && legacy.Transfers[3].Status == "原附件已改变",
+                    "U2: 仅逐件写入的原件改变未阻止历史重试");
+                node.Error += message =>
+                {
+                    if (message.Contains("文件完成快照保存失败")) failed.Set();
+                };
+                var handle = typeof(LanService).GetMethod("Handle", BindingFlags.NonPublic | BindingFlags.Instance);
+                Action<string> receipt = body => handle.Invoke(node, new object[]
+                {
+                    new Packet { Command = Protocol.ReleaseFiles, Body = body, DeviceId = peer.DeviceId,
+                        Fingerprint = peer.Fingerprint }, peer.Endpoint, true
+                });
+                using (File.Open(offers, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    receipt("stored:601:0:" + sha);
+                    Check(failed.Wait(5000) && new FileInfo(journal).Length > 0, "U2: 单次刷盘未失败或丢失确认日志");
+                }
+                Check(WaitUntil(() => new FileInfo(journal).Length == 0, 8000), "U2: 无新事件时单次刷盘未自动补写");
+                Check(json.Deserialize<LanService.StoredOffer[]>(File.ReadAllText(offers))
+                    .Single(item => item.Key == "601:0").TransferState == "对方已校验保存", "U2: 快照未保存完成确认");
+                Pass("U2 单次完成快照失败保留日志，解除占用后无新事件自动刷盘");
+                failed.Reset();
+                receipt("reject:601:1");
+                main.TrackTransfer(rows[0]);
+                main.TrackTransfer(rows[1]);
+                using (File.Open(history, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    Check(!main.MarkRetrySourceChanged(rows[0], main.BeginRetry(rows[0]), new[] { 2 }) &&
+                        node.CanCancelOutgoingFile(peer.Id, 601, 2) && rows[0].CanRetryManually,
+                        "U2: 历史写入失败提前撤销了授权");
+                }
+                Check(main.MarkRetrySourceChanged(rows[0], main.BeginRetry(rows[0]), new[] { 2 }), "U2: 未提交原件改变终态");
+                Check(!node.CanCancelOutgoing(peer.Id, 601) && !node.CanCancelOutgoingFile(peer.Id, 601, 3),
+                    "U2: 同批未改变项仍提供下载");
+                var expected = new[] { "对方已校验保存", "对方已拒绝", "原附件已改变", "已取消发送" };
+                Check(rows[0].Transfers.Select(file => file.Status).SequenceEqual(expected), "U2: 终止覆盖了未回调的逐件结果");
+                var pending = GetField<System.Collections.IDictionary>(node, "pendingReleases");
+                Check(pending.Keys.Cast<string>().Any(key => key.EndsWith(":cancel:601")), "U2: 原件改变漏发取消通知");
+                var active = GetField<System.Collections.IDictionary>(node, "offers")["602:0"];
+                using (var client = new TcpClient())
+                using (File.Open(offers, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    var socket = client.Client;
+                    GetField<HashSet<TcpClient>>(active, "ActiveClients").Add(client);
+                    Check(node.HasActiveOutgoingTransfer(peer.Id, 602), "U2: 未建立在途连接");
+                    Check(main.StopOutgoingRetryAsync(rows[1]).Result && !node.HasActiveOutgoingTransfer(peer.Id, 602) &&
+                        !node.CanCancelOutgoing(peer.Id, 602) && pending.Keys.Cast<string>().Any(key => key.EndsWith(":cancel:602")),
+                        "U2: 停止发送未撤销活跃邀请并通知对端");
+                    bool closed = false;
+                    try { socket.Poll(0, SelectMode.SelectRead); }
+                    catch (ObjectDisposedException) { closed = true; }
+                    Check(closed && failed.Wait(5000), "U2: 连接未关闭或锁定快照未触发失败");
+                }
+                object writer = GetField<object>(node, "offerWriter");
+                Check(WaitUntil(() =>
+                {
+                    lock (writer) return !GetField<bool>(node, "deliveryDirty");
+                }, 8000), "U2: 已提交停止快照未自动补写");
+                var saved = json.Deserialize<LanService.StoredOffer[]>(File.ReadAllText(offers));
+                Check(saved.Where(item => item.Key.StartsWith("601:")).OrderBy(item => item.FileId)
+                    .Select(item => item.TransferState).SequenceEqual(expected) &&
+                    saved.Single(item => item.Key == "601:0").Record.State == ChatRecord.SourceChanged &&
+                    saved.Count(item => item.Key.StartsWith("602:") && item.TransferState == "已取消发送") == 4,
+                    "U2: 快照实际逐件结果错误");
+                Check(new LocalStore(directory).AttachmentHistory(peer.Id, 601).Single().Transfers
+                    .Select(file => file.Status).SequenceEqual(expected), "U2: 历史逐件结果读回不一致");
+                main.ExitApplication();
+            }
+            using (var reopened = new LanService(settings, LoopbackPorts.Chat(), true, "u2-reopen"))
+            {
+                reopened.ConfigureSecurity(directory, (name, code) => true);
+                Check(rows.All(row => !reopened.CanCancelOutgoing(peer.Id, row.Packet)) &&
+                    reopened.CompletedOutgoingRecords().Single().Packet == 601, "U2: 重启复活授权或丢失同批已保存件");
+            }
+            Pass("U2 已提交历史优先，重启拦截旧邀请，源变更及停止撤销活跃授权并保留逐件结果");
+        }
+
         private static void TestU2BatchScopeActions(string root)
         {
+            TestStoppedOffers(root);
             string dataDir = NewDir(root, "u2");
             var store = new LocalStore(dataDir);
             var settings = store.LoadSettings();

@@ -61,6 +61,7 @@ public final class LanNode implements AutoCloseable {
     public static final class Message {
         public static final String WAITING_TEXT = "等待上线自动发送";
         public static final String STOPPED_TEXT = "已停止自动发送，未确认送达";
+        public static final String SOURCE_CHANGED = "原附件已改变，请作为新附件发送";
         public String textRecipient;
 
         public boolean canRetry() {
@@ -428,7 +429,6 @@ public final class LanNode implements AutoCloseable {
     Object networkKey;
     volatile ServerSocket tcp;
     volatile boolean closed, started, networkAvailable;
-    private final AtomicBoolean transportStopped = new AtomicBoolean();
     private boolean cleanupStarted;
     final Map<String, PendingRelease> pendingReleases = new LinkedHashMap<>();
     static final Set<String> receivingPaths = new HashSet<>();
@@ -650,6 +650,11 @@ public final class LanNode implements AutoCloseable {
     public boolean cancelOutgoing(String peerId, long packet, String state, boolean notify) throws IOException {
         return offerStore.cancelOutgoing(peerId, packet, state, notify);
     }
+    /** 在邀请写锁内提交历史，返回改变的文件编号集合。返回 null 表示历史已失效，保留原授权。 */
+    public boolean commitStoppedRetry(String peerId, long packet,
+                                      Function<Map<Integer, String>, Set<Integer>> commit) throws IOException {
+        return offerStore.cancelOutgoingInternal(peerId, packet, null, true, false, commit);
+    }
     public boolean cancelUndeliveredOutgoing(String peerId, long packet, String state, boolean notify) throws IOException {
         return offerStore.cancelUndeliveredOutgoing(peerId, packet, state, notify);
     }
@@ -660,7 +665,10 @@ public final class LanNode implements AutoCloseable {
     public void awaitSendSlot(Transfer task) throws IOException { offerStore.awaitSendSlot(task); }
     public void checkOfferCapacity(int count) throws IOException { offerStore.checkOfferCapacity(count); }
     public static void cancelStoredOffers(File root, String peerId, Collection<Long> packets) throws IOException {
-        StoredOffers.cancel(root, peerId, packets);
+        StoredOffers.cancel(root, peerId, packets, true);
+    }
+    public static void cancelStoredOffers(File root, String peerId, long packet) throws IOException {
+        StoredOffers.cancel(root, peerId, Collections.singleton(packet), false);
     }
     public void restoreOutgoingStates(Map<String, String> states) throws IOException { offerStore.restoreOutgoingStates(states); }
     public void replayCompletedOutgoingStates() { offerStore.replayCompletedOutgoingStates(); }
@@ -742,19 +750,7 @@ public final class LanNode implements AutoCloseable {
 
     /** 先终止网络与未确认配对，数据库及任务清理仍可在后台队列完成。 */
     public void stopListening() {
-        if (!transportStopped.compareAndSet(false, true)) return;
-        closed = true;
-        if (security != null) security.cancelConfirmations();
-        DatagramSocket receiver = udp;
-        if (receiver != null) receiver.close();
-        ServerSocket server = tcp;
-        if (server != null) {
-            try {
-                server.close();
-            } catch (IOException ignored) { }
-        }
-        for (Socket socket : connections) closeSocket(socket);
-        for (Socket socket : probeSockets) closeSocket(socket);
+        if (!pool.stopListening()) return;
         try {
             timer.execute(offerStore::flushOfferCompletions);
         } catch (RejectedExecutionException ignored) {
@@ -779,23 +775,7 @@ public final class LanNode implements AutoCloseable {
                     }
                 }
                 stopListening();
-                for (Socket socket : connections) closeSocket(socket);
-                for (Socket socket : probeSockets) closeSocket(socket);
-                for (PendingDownload download : pendingDownloads) {
-                    download.ready.countDown();
-                    download.done.countDown();
-                }
-                pendingDownloads.clear();
-                pool.cancelReverseRequests();
-                connections.clear();
-                connectionClasses.clear();
-                outboundControls.clear();
-                controlActive = 0;
-                dataActive = 0;
-                toolActive = 0;
-                connectionFingerprints.clear();
-                probeSockets.clear();
-                discovery.pendingTcpTargets.clear();
+                pool.releaseAllLocked();
                 offers.clear();
                 releaseQueue.removeReleases(item -> true);
                 for (Pending item : pending.values()) {

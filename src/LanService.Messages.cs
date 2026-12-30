@@ -265,71 +265,122 @@ namespace FeiqLight
             }
             NotifyDelivery(record);
         }
-        private bool CancelOutgoingCore(string peerId,long packet,string knownState,bool notify,bool onlyUndelivered)
+        internal bool CommitStoppedRetry(ChatRecord stopped, Func<bool> commit)
         {
-            Pending item=null;
-            List<KeyValuePair<string,Offer>> selected;
-            List<TcpClient> socketsToClose=new List<TcpClient>();
-            List<Tuple<Offer,long,int>> notifiedTransfers=new List<Tuple<Offer,long,int>>();
-            TcpClient connectingToClose=null;
-            ChatRecord stateRecord=null;
-            bool wasPending=false,updateRecordState=false;
+            return CancelOutgoingCore(stopped.PeerId, stopped.Packet, stopped.State, true, false, stopped, commit);
+        }
+
+        private bool CancelOutgoingCore(string peerId, long packet, string knownState, bool notify,
+            bool onlyUndelivered, ChatRecord stopped = null, Func<bool> commit = null)
+        {
+            Pending item = null;
+            var socketsToClose = new List<TcpClient>();
+            var notifiedTransfers = new List<Tuple<Offer, long, int>>();
+            ChatRecord stateRecord = null;
+            bool updateRecordState;
             Peer cancelPeer = null;
-            lock(offerWriter){
-            Dictionary<string,Offer> nextOffers;string effectiveState;
-            lock(gate) {
-                Pending candidate;
-                if(pending.TryGetValue(packet,out candidate)&&candidate.Record.PeerId==peerId&&!candidate.Canceled&&!candidate.Delivered)item=candidate;
-                selected=offers.Where(o=>o.Value.Record.PeerId==peerId&&o.Value.Record.Packet==packet&&!o.Value.Canceled&&!IsOfferCompleted(o.Value)).ToList();
-                bool active=selected.Any(o=>o.Value.ActiveClients.Count>0);
-                string offerState=selected.Select(o=>o.Value.Record.State).FirstOrDefault();
-                effectiveState=item!=null?item.Record.State:offerState=="已送达"?offerState:(!String.IsNullOrEmpty(knownState)?knownState:offerState);
-                if(onlyUndelivered&&knownState=="已送达")return false;
-                if(onlyUndelivered&&item==null&&(!IsUnconfirmedState(effectiveState)||active))return false;
-                if(item==null&&selected.Count==0)return false;
-                if (notify && !onlyUndelivered && selected.Count > 0 && (active || effectiveState == "已送达" || selected.Any(o => o.Value.Percent > 0)
-                    || item != null && (item.Transmitting != 0||item.Attempts>0)||IsUnconfirmedState(effectiveState)))
+            lock (offerWriter)
+            {
+                if (stopped != null)
                 {
-                    Peer target = item != null ? item.Peer : peers.Values.FirstOrDefault(p => p.Id == peerId);
-                    Offer grant=selected[0].Value;
-                    cancelPeer = new Peer { DeviceId=grant.DeviceId,Fingerprint=grant.Fingerprint };
-                    if(target!=null&&target.DeviceId==grant.DeviceId&&target.Fingerprint==grant.Fingerprint&&target.Endpoint!=null) {
-                        cancelPeer.Endpoint=new IPEndPoint(target.Endpoint.Address,target.Endpoint.Port);
-                        cancelPeer.Login=target.Login;cancelPeer.Nickname=target.DisplayName;
-                    } else cancelPeer.Endpoint=null;
+                    lock (gate) MergeOfferResults(stopped);
+                    if (!commit()) return false;
                 }
-                nextOffers=new Dictionary<string,Offer>(offers);
-                foreach(KeyValuePair<string,Offer> entry in selected)nextOffers.Remove(entry.Key);
+                List<KeyValuePair<string, Offer>> selected;
+                string effectiveState;
+                lock (gate)
+                {
+                    Pending candidate;
+                    if (pending.TryGetValue(packet, out candidate) && candidate.Record.PeerId == peerId &&
+                        !candidate.Canceled && !candidate.Delivered) item = candidate;
+                    if (stopped != null) BindStoppedOffers(stopped);
+                    selected = offers.Where(entry => entry.Value.Record.PeerId == peerId &&
+                        entry.Value.Record.Packet == packet && !entry.Value.Canceled &&
+                        (stopped == null ? !IsOfferCompleted(entry.Value) : !entry.Value.Stored)).ToList();
+                    if (item == null && selected.Count == 0) return stopped != null;
+                    bool active = selected.Any(entry => entry.Value.ActiveClients.Count > 0);
+                    string offerState = selected.Select(entry => entry.Value.Record.State).FirstOrDefault();
+                    effectiveState = item != null ? item.Record.State : offerState;
+                    if (item == null && offerState != "已送达" && !String.IsNullOrEmpty(knownState))
+                        effectiveState = knownState;
+                    if (onlyUndelivered && knownState == "已送达") return false;
+                    if (onlyUndelivered && item == null && (!IsUnconfirmedState(effectiveState) || active)) return false;
+                    if (notify && !onlyUndelivered && selected.Count > 0 && (stopped != null || active ||
+                        effectiveState == "已送达" || selected.Any(entry => entry.Value.Percent > 0) ||
+                        item != null && (item.Transmitting != 0 || item.Attempts > 0) || IsUnconfirmedState(effectiveState)))
+                    {
+                        Peer target = item != null ? item.Peer : peers.Values.FirstOrDefault(peer => peer.Id == peerId);
+                        Offer grant = selected[0].Value;
+                        cancelPeer = new Peer { DeviceId = grant.DeviceId, Fingerprint = grant.Fingerprint, Endpoint = null };
+                        if (target != null && target.DeviceId == grant.DeviceId &&
+                            target.Fingerprint == grant.Fingerprint && target.Endpoint != null)
+                        {
+                            cancelPeer.Endpoint = new IPEndPoint(target.Endpoint.Address, target.Endpoint.Port);
+                            cancelPeer.Login = target.Login;
+                            cancelPeer.Nickname = target.DisplayName;
+                        }
+                    }
+                }
+                if (selected.Count != 0 && stopped == null)
+                {
+                    // 普通取消仍以邀请快照为提交点，写失败时保留原授权与连接。
+                    Dictionary<string, Offer> remaining, cancellations;
+                    lock (gate)
+                    {
+                        remaining = new Dictionary<string, Offer>(offers);
+                        cancellations = new Dictionary<string, Offer>(canceledOffers);
+                    }
+                    foreach (var entry in selected)
+                    {
+                        remaining.Remove(entry.Key);
+                        cancellations[entry.Key] = entry.Value;
+                    }
+                    SaveOffers(remaining, cancellations);
+                }
+                lock (gate)
+                {
+                    if (item != null)
+                    {
+                        item.Canceled = true;
+                        pending.Remove(packet);
+                        if (item.ConnectingClient != null) socketsToClose.Add(item.ConnectingClient);
+                        item.ConnectingClient = null;
+                        stateRecord = item.Record;
+                    }
+                    foreach (var entry in selected)
+                    {
+                        Offer offer = entry.Value;
+                        offer.Canceled = true;
+                        offers.Remove(entry.Key);
+                        socketsToClose.AddRange(offer.ActiveClients);
+                        offer.ActiveClients.Clear();
+                        offer.ActiveStreams.Clear();
+                        long version = ++offer.ProgressVersion;
+                        offer.TransferState = "已取消发送";
+                        if (stopped != null)
+                        {
+                            var file = (stopped.Transfers ?? new FileTransferState[0]).FirstOrDefault(f => f.Id == offer.FileId);
+                            if (file != null) offer.TransferState = CancellationState(file.Status);
+                            offer.Record = stopped;
+                            canceledOffers[entry.Key] = offer;
+                        }
+                        else if (notify) notifiedTransfers.Add(Tuple.Create(offer, version, offer.Percent));
+                        if (stateRecord == null) stateRecord = offer.Record;
+                    }
+                    updateRecordState = stopped == null && (item != null || IsUnconfirmedState(effectiveState));
+                    if (updateRecordState && stateRecord != null) stateRecord.SetDelivery("已取消发送", SendRetry.Stopped);
+                }
+                // 历史已提交的停止操作直接关闭授权，派生快照交给可重试的合并刷盘。
+                if (stopped != null && selected.Count != 0) ScheduleDeliverySnapshot();
             }
-            if (selected.Count != 0)
+            foreach (TcpClient client in socketsToClose)
             {
-                // 整批撤销也要保留逐项终态，拦住锁外哈希中的旧重发及重启后的旧快照。
-                Dictionary<string, Offer> cancellations;
-                lock (gate) cancellations = new Dictionary<string, Offer>(canceledOffers);
-                foreach (var entry in selected) cancellations[entry.Key] = entry.Value;
-                SaveOffers(nextOffers, cancellations);
+                try { client.Close(); }
+                catch (SocketException error) { Report("关闭文件连接失败：" + error.Message); }
             }
-            lock(gate){
-                if(item!=null) {
-                    wasPending=true;item.Canceled=true;pending.Remove(packet);connectingToClose=item.ConnectingClient;item.ConnectingClient=null;stateRecord=item.Record;
-                }
-                foreach(KeyValuePair<string,Offer> entry in selected) {
-                    Offer offer=entry.Value;offer.Canceled=true;offers.Remove(entry.Key);socketsToClose.AddRange(offer.ActiveClients);offer.ActiveClients.Clear();
-                    long version=++offer.ProgressVersion;offer.TransferState="已取消发送";
-                    if(notify)notifiedTransfers.Add(Tuple.Create(offer,version,offer.Percent));
-                    if(stateRecord==null)stateRecord=offer.Record;
-                }
-                updateRecordState=wasPending||(IsUnconfirmedState(effectiveState)&&effectiveState!="已送达");
-                if (updateRecordState && stateRecord != null) stateRecord.SetDelivery("已取消发送", SendRetry.Stopped);
-            }}
-            if(connectingToClose!=null)try{connectingToClose.Close();}catch{}
-            foreach(TcpClient client in socketsToClose)try{client.Close();}catch{}
-            foreach(Tuple<Offer,long,int> entry in notifiedTransfers)Transfer(entry.Item1,entry.Item2,entry.Item3,"已取消发送");
-            if(notify&&updateRecordState&&stateRecord!=null)NotifyDelivery(stateRecord);
-            if (cancelPeer != null)
-            {
-                QueueRelease(cancelPeer,"cancel:"+packet.ToString(CultureInfo.InvariantCulture));
-            }
+            foreach (var entry in notifiedTransfers) Transfer(entry.Item1, entry.Item2, entry.Item3, "已取消发送");
+            if (notify && updateRecordState && stateRecord != null) NotifyDelivery(stateRecord);
+            if (cancelPeer != null) QueueRelease(cancelPeer, "cancel:" + packet.ToString(CultureInfo.InvariantCulture));
             return true;
         }
         public bool CancelOutgoing(string peerId,long packet,string knownState=null,bool notify=true) { return CancelOutgoingCore(peerId,packet,knownState,notify,false); }
@@ -492,7 +543,8 @@ namespace FeiqLight
         {
             lock (gate)
             {
-                if (!original.CanRetryManually || original.PeerId != peer.Id || pending.ContainsKey(original.Packet))
+                if (!original.CanRetryManually || original.StoppedOutgoingRetry || original.PeerId != peer.Id ||
+                    pending.ContainsKey(original.Packet))
                     throw new InvalidOperationException("此消息正在发送或已送达。");
                 if (original.TextRecipient != null && original.TextRecipient != peer.DeviceId + "/" + peer.Fingerprint)
                     throw new SecureIdentity.TrustException("原消息的目标设备身份已变化。");
@@ -530,7 +582,11 @@ namespace FeiqLight
             if (original != null) lock (gate) {
                 foreach (FileTransferState file in original.Transfers ?? new FileTransferState[0]) {
                     Offer canceled;
-                    if (file.Status == "已取消发送" || file.Status=="对方已拒绝" || canceledOffers.TryGetValue(number + ":" + file.Id, out canceled) && canceled.Record.PeerId == original.PeerId)
+                    bool revoked = canceledOffers.TryGetValue(number + ":" + file.Id, out canceled) &&
+                        canceled.Record.PeerId == original.PeerId;
+                    if (revoked && canceled.Record.StoppedOutgoingRetry)
+                        throw new InvalidOperationException("此消息正在发送、已取消或已送达。");
+                    if (file.Status == "已取消发送" || file.Status == "对方已拒绝" || revoked)
                         canceledFileIds.Add(file.Id);
                 }
             }
@@ -651,7 +707,9 @@ namespace FeiqLight
                     if (fresh != null) return fresh;
                     Offer ended;string state=old.Status;
                     lock(gate)if(canceledOffers.TryGetValue(number+":"+old.Id,out ended))state=ended.TransferState;
-                    FileTransferState canceled = old.Copy(); canceled.SetOutgoingProgress(old.Percent,state=="对方已拒绝"?state:"已取消发送",0); return canceled;
+                    FileTransferState canceled = old.Copy();
+                    canceled.SetOutgoingProgress(old.Percent, CancellationState(state), 0);
+                    return canceled;
                 }).ToArray();
                 record = original;
             }

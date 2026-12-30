@@ -442,6 +442,29 @@ namespace FeiqLight.Tests
             store.Append(original);
             string registry = Path.Combine(store.Root, "received-files.json");
             string history = Directory.GetFiles(store.Root, "history-*.jsonl").Single();
+            var unlinked = make(8, new string[0]);
+            unlinked.Transfers = new[]
+            {
+                new FileTransferState { Id = 0, Name = "旧附件.txt", Status = "已保存", Percent = 100 },
+                new FileTransferState { Id = 1, Name = "refused.txt", Status = "已拒绝" }
+            };
+            store.Append(unlinked);
+            var preview = store.DeleteReceivedFiles(new[] { unlinked }, false);
+            Check(preview.SkippedDeletedCount == 1 && unlinked.State == "已保存" && unlinked.Transfers[0].Status == "已保存",
+                "预览提前修改无路径的已保存附件");
+            using (File.Open(history, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                bool refused = false;
+                try { store.DeleteReceivedFiles(new[] { unlinked }); }
+                catch (IOException) { refused = true; }
+                Check(refused && unlinked.State == "已保存" && unlinked.Transfers[0].Status == "已保存",
+                    "订正写失败时提前发布了删除状态");
+            }
+            store.DeleteReceivedFiles(new[] { unlinked });
+            var reread = new LocalStore(store.Root).History(unlinked.PeerId, 10).Single(item => item.Packet == unlinked.Packet);
+            const string summary = "已接收 1 / 2 · 本机已删除 1 · 已拒绝 1";
+            Check(unlinked.State == summary && reread.State == summary && reread.Transfers[0].Status == "本机文件已删除" &&
+                reread.Transfers[1].Status == "已拒绝", "无路径订正后消息汇总或同批拒绝结果未写回");
             foreach (string lockedMetadata in new[] { registry, history })
             {
                 using (new FileStream(lockedMetadata, FileMode.Open, FileAccess.Read, FileShare.Read))

@@ -48,6 +48,12 @@ Case '拒收持久化及重启补发登记双端定向入口' {
     Check ($windows.WindowsSend -contains '拒收确认期间切网') '遗漏切网后拒收确认的在线状态回归'
     $sync = Get-VerificationPlan @('tests/SmallFileTransferTests.cs')
     Check ($sync.WindowsFileSync -and !$sync.Unmapped.Count) '遗漏小文件同步回归'
+    $whole = Get-VerificationPlan @('tests/WholeOfferCancelTests.cs')
+    Check ($whole.WindowsWholeOfferCancel -and !$whole.Unmapped.Count) '遗漏 Windows 整批取消回归'
+    $offers = Get-VerificationPlan @('android/app/src/main/java/org/feiqlight/android/core/StoredOffers.java')
+    Check ($offers.AndroidTests -contains 'org.feiqlight.android.core.WholeOfferCancelTest') '遗漏 Android 邀请恢复回归'
+    $retry = Get-VerificationPlan @('android/app/src/main/java/org/feiqlight/android/OutgoingRetryStore.java')
+    Check (!$retry.Unmapped.Count -and ($retry.AndroidTests -match 'p2BoundedRetryPagination')) '遗漏重试分页回归'
     $android = Get-VerificationPlan @('android/app/src/main/java/org/feiqlight/android/RejectionOutbox.java')
     Check (!$android.Unmapped.Count -and $android.AndroidTests.Count -eq 3) 'Android 拒收入口遗漏'
 }
@@ -102,7 +108,11 @@ Case '设备夹具变化明确要求设备验证' {
 Case '双端网络改动只安排一次真实互通，保留两端恢复测试' {
     $plan = Get-VerificationPlan @('src/LanService.Transport.cs',
         'android/app/src/main/java/org/feiqlight/android/core/LanConnectionPool.java')
-    Check ($plan.Interop -and $plan.WindowsSend.Count -eq 1 -and $plan.AndroidTests.Count -eq 3) '双端覆盖遗漏'
+    Check ($plan.Interop -and $plan.WindowsSend.Count -eq 1 -and $plan.AndroidTests.Count -eq 4) '双端覆盖遗漏'
+    $shutdown = 'org.feiqlight.android.core.NetworkRecoveryTest.shutdownDuringUdpBindingReleasesPortsBeforeBackgroundCleanup'
+    Check ($plan.AndroidTests -contains $shutdown) '遗漏绑定期间关闭监听的回归'
+    Check ($plan.AndroidTests -contains 'org.feiqlight.android.core.ConnectionCleanupTest') '遗漏连接清理回归'
+    Check ($plan.AndroidTests -contains 'org.feiqlight.android.SendPreparationRecoveryTest') '遗漏发送恢复回归'
     $route = 'org.feiqlight.android.core.NetworkRecoveryTest.rejectedRouteExhaustsPendingTextAttempts'
     Check ($plan.AndroidTests -contains $route) '遗漏拨号前路由拒绝的重试上限'
 }

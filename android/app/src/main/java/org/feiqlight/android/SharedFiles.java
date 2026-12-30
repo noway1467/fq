@@ -389,6 +389,19 @@ final class SharedFiles implements AutoCloseable {
         }
         response.json(result.toString(),"");
     }
+    private synchronized void scheduleDeadline(TimerTask task, long delay, boolean repeat) throws ToolsHttp.Failure {
+        if (closed) throw new ToolsHttp.Failure(401, "共享已关闭");
+        if (repeat) deadlines.schedule(task, delay, delay);
+        else deadlines.schedule(task, delay);
+    }
+
+    private Cursor queryDirectory(Uri children, CancellationSignal signal, TimerTask deadline, long left)
+            throws ToolsHttp.Failure {
+        if (left <= 0) throw new ToolsHttp.Failure(409, "目录遍历超过预算，请分目录下载");
+        scheduleDeadline(deadline, left, false);
+        return context.getContentResolver().query(children, DOCUMENT_COLUMNS, (Bundle) null, signal);
+    }
+
     private void scanDirectory(Snapshot snapshot,Session session,ToolsHttp.Response response,boolean paging)throws Exception {
         Entry parent=snapshot.parent;
         if(parent.uri==null) {
@@ -400,11 +413,10 @@ final class SharedFiles implements AutoCloseable {
         CancellationSignal signal=new CancellationSignal();
         synchronized(this){checkListing(session,snapshot);session.listSignal=signal;}
         TimerTask deadline=new TimerTask(){@Override public void run(){signal.cancel();}};
-        deadlines.schedule(deadline,LIST_SCAN_MILLISECONDS);
         long started=System.nanoTime();int characters=0;Set<String> documents=new HashSet<>();
         documents.add(DocumentsContract.getDocumentId(parent.uri));
         // 不向任意 SAF provider 传排序或分页参数；在本机有界快照中统一排序。
-        try(Cursor cursor=context.getContentResolver().query(children,DOCUMENT_COLUMNS,(Bundle)null,signal)) {
+        try (Cursor cursor = queryDirectory(children, signal, deadline, LIST_SCAN_MILLISECONDS)) {
             if(cursor==null)throw new ToolsHttp.Failure(403,"无法读取目录，请在手机上重新授权");
             while(cursor.moveToNext()) {
                 checkListing(session,snapshot);response.processing();
@@ -524,13 +536,14 @@ final class SharedFiles implements AutoCloseable {
         int directories=1,scanned=0;long started=System.nanoTime();
         while(!pending.isEmpty()) {
             ArchiveDirectory directory=pending.removeFirst();checkArchive(archive);
-            CancellationSignal signal=beginArchiveQuery(archive);
-            TimerTask deadline=new TimerTask(){@Override public void run(){signal.cancel();}};
-            long left=5000-(System.nanoTime()-started)/1000000L;
-            if(left<=0)throw new ToolsHttp.Failure(409,"目录遍历超过预算，请分目录下载");
-            deadlines.schedule(deadline,left);
-            Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(directory.entry.tree,DocumentsContract.getDocumentId(directory.entry.uri));
-            try(Cursor cursor=context.getContentResolver().query(children,DOCUMENT_COLUMNS,(Bundle)null,signal)) {
+            Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(
+                    directory.entry.tree, DocumentsContract.getDocumentId(directory.entry.uri));
+            CancellationSignal signal = beginArchiveQuery(archive);
+            TimerTask deadline = new TimerTask() {
+                @Override public void run() { signal.cancel(); }
+            };
+            long left = 5000 - (System.nanoTime() - started) / 1000000L;
+            try (Cursor cursor = queryDirectory(children, signal, deadline, left)) {
                 synchronized(this){if(archive.cancelled)throw new ToolsHttp.Failure(401,"共享目录已移除");archive.cursor=cursor;}
                 if(cursor==null)throw new ToolsHttp.Failure(403,"无法读取目录，请在手机上重新授权");
                 while(cursor.moveToNext()) {
@@ -569,8 +582,8 @@ final class SharedFiles implements AutoCloseable {
             try{response.checkConnection();}
             catch(IOException error){synchronized(SharedFiles.this){cancelArchives(item->item==lease);}}
         }};
-        deadlines.schedule(cancellationWatch,100,100);
         try {
+            scheduleDeadline(cancellationWatch, 100, true);
             lease.observer=new android.database.ContentObserver(null){@Override public void onChange(boolean selfChange){synchronized(SharedFiles.this){cancelArchives(item->item==lease);}}};
             context.getContentResolver().registerContentObserver(target.tree,true,lease.observer);
             StoreZipWriter writer;
@@ -589,9 +602,17 @@ final class SharedFiles implements AutoCloseable {
             response.begin(200,"application/zip",writer.contentLength(),"Accept-Ranges: none\r\nContent-Disposition: attachment; filename*=UTF-8''"+encoded+"\r\n");
             if(!request.method.equals("HEAD"))writer.write((bytes,length)->{checkArchive(lease);response.write(bytes,length);},()->checkArchive(lease));
         }finally {
-            cancellationWatch.cancel();deadlines.purge();
-            if(lease.observer!=null)context.getContentResolver().unregisterContentObserver(lease.observer);
-            synchronized(this){archives.remove(lease);if(lease.input!=null)lease.input.close();lease.input=null;}
+            cancellationWatch.cancel();
+            deadlines.purge();
+            try {
+                if (lease.observer != null) context.getContentResolver().unregisterContentObserver(lease.observer);
+            } finally {
+                synchronized (this) {
+                    archives.remove(lease);
+                    if (lease.input != null) lease.input.close();
+                    lease.input = null;
+                }
+            }
         }
     }
     static String previewMime(String name){
@@ -602,5 +623,19 @@ final class SharedFiles implements AutoCloseable {
         String mime=ReceivedStorage.mime(name);
         return mime.startsWith("video/")||mime.startsWith("audio/")||mime.startsWith("image/")?mime:"application/octet-stream";
     }
-    @Override public void close(){synchronized(this){if(closed)return;closed=true;cancelArchives(archive->true);invalidateListings();sessions.clear();entries.clear();entryIds.clear();roots.clear();}if(security!=null)security.removeRevocationObserver(revoked);deadlines.cancel();http.close();}
+    @Override public void close() {
+        synchronized (this) {
+            if (closed) return;
+            closed = true;
+            deadlines.cancel();
+            cancelArchives(archive -> true);
+            invalidateListings();
+            sessions.clear();
+            entries.clear();
+            entryIds.clear();
+            roots.clear();
+        }
+        if (security != null) security.removeRevocationObserver(revoked);
+        http.close();
+    }
 }

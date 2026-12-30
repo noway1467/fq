@@ -21,6 +21,8 @@ namespace FeiqLight
         private readonly Dictionary<string, Offer> canceledOffers = new Dictionary<string, Offer>();
         private bool completionJournalCleanupPending,deliveryDirty;
         private Timer offerFlushTimer;
+        private int offerFlushRetryDelay;
+        internal Func<string, IEnumerable<ChatRecord>, IEnumerable<ChatRecord>> OutgoingHistory = null;
         private sealed class StoredCompletion
         {
             internal string Sha256, DeviceId, Fingerprint;
@@ -33,16 +35,33 @@ namespace FeiqLight
             {
                 if (unflushedOfferCompletions == 0 && !completionJournalCleanupPending && !deliveryDirty || disposed) return;
                 try { SaveOffers(); }
-                catch (IOException error) { Report("文件完成快照保存失败，确认日志已保留：" + error.Message); }
-                catch (UnauthorizedAccessException error) { Report("文件完成快照保存失败，确认日志已保留：" + error.Message); }
+                catch (IOException error) { RetryOfferFlush(error); }
+                catch (UnauthorizedAccessException error) { RetryOfferFlush(error); }
             }
         }
-        private void ScheduleDeliverySnapshot() {
-            lock(offerWriter) {
-                if(disposed||deliveryDirty)return;
-                deliveryDirty=true;
-                if(offerFlushTimer==null)offerFlushTimer=new Timer(_=>FlushOfferCompletions(),null,Timeout.Infinite,Timeout.Infinite);
-                offerFlushTimer.Change(CompletedOfferFlushDelay,Timeout.Infinite);
+
+        private void RetryOfferFlush(Exception error)
+        {
+            bool firstFailure = offerFlushRetryDelay == 0;
+            offerFlushRetryDelay = firstFailure ? 2000 : Math.Min(60000, offerFlushRetryDelay * 2);
+            ScheduleOfferFlush(offerFlushRetryDelay);
+            if (firstFailure) Report("文件完成快照保存失败，确认日志已保留：" + error.Message);
+        }
+
+        private void ScheduleOfferFlush(int delay)
+        {
+            if (offerFlushTimer == null)
+                offerFlushTimer = new Timer(_ => FlushOfferCompletions(), null, Timeout.Infinite, Timeout.Infinite);
+            offerFlushTimer.Change(delay, Timeout.Infinite);
+        }
+
+        private void ScheduleDeliverySnapshot()
+        {
+            lock (offerWriter)
+            {
+                if (disposed || deliveryDirty) return;
+                deliveryDirty = true;
+                ScheduleOfferFlush(CompletedOfferFlushDelay);
             }
         }
 
@@ -79,8 +98,7 @@ namespace FeiqLight
                     }
                     lock(gate)offer.Stored = true;
                     unflushedOfferCompletions++;
-                    if (offerFlushTimer == null) offerFlushTimer = new Timer(_ => FlushOfferCompletions(), null, Timeout.Infinite, Timeout.Infinite);
-                    if (unflushedOfferCompletions == 1) offerFlushTimer.Change(CompletedOfferFlushDelay, Timeout.Infinite);
+                    if (unflushedOfferCompletions == 1) ScheduleOfferFlush(CompletedOfferFlushDelay);
                 }
                 long completedVersion;bool allCompleted;
                 lock(gate){offer.Percent=100; offer.TransferState="对方已校验保存";completedVersion=++offer.ProgressVersion;allCompleted=offers.Values.All(IsOfferCompleted);}
@@ -130,14 +148,19 @@ namespace FeiqLight
                         Key=o.Key,Path=o.Value.Path,DeviceId=o.Value.DeviceId,Fingerprint=o.Value.Fingerprint,Sha256=o.Value.Sha256,Size=o.Value.Size,
                         ModifiedTicks=o.Value.Modified.Ticks,ExpiresTicks=o.Value.Expires.Ticks,FileId=o.Value.FileId,
                         Record=records.Add(o.Value.Record.Packet)?o.Value.Record.Snapshot():null,
-                        TransferState=retainedCancellations.ContainsKey(o.Key)?(o.Value.TransferState=="对方已拒绝"||rejections!=null&&rejections.Contains(o.Key)?"对方已拒绝":"已取消发送"):o.Value.Stored?"对方已校验保存":o.Value.TransferState,Percent=o.Value.Stored?100:o.Value.Percent
+                        TransferState = retainedCancellations.ContainsKey(o.Key)
+                            ? CancellationState(o.Value.TransferState, rejections != null && rejections.Contains(o.Key))
+                            : o.Value.Stored ? "对方已校验保存" : o.Value.TransferState,
+                        Percent = o.Value.Stored ? 100 : o.Value.Percent
                     }).ToArray();
                     // 取消标记和剩余邀请同一次提交，崩溃或迟到历史回调都不能恢复该授权。
                     foreach (ChatRecord record in saved.Where(item => item.Record != null).Select(item => item.Record))
                         foreach (FileTransferState file in record.Transfers ?? new FileTransferState[0])
                             if (retainedCancellations.ContainsKey(record.Packet + ":" + file.Id)) {
                                 string key=record.Packet+":"+file.Id;
-                                file.SetOutgoingProgress(file.Percent,retainedCancellations[key].TransferState=="对方已拒绝"||rejections!=null&&rejections.Contains(key)?"对方已拒绝":"已取消发送",0);
+                                string state = CancellationState(retainedCancellations[key].TransferState,
+                                    rejections != null && rejections.Contains(key));
+                                file.SetOutgoingProgress(file.Percent, state, 0);
                             }
                 }
                 byte[] bytes=System.Text.Encoding.UTF8.GetBytes(new System.Web.Script.Serialization.JavaScriptSerializer{MaxJsonLength=OfferJsonLimit}.Serialize(saved));
@@ -165,11 +188,78 @@ namespace FeiqLight
                 }
                 catch(IOException error){completionJournalCleanupPending=true;Report("文件快照已保存，确认日志待下次清理："+error.Message);}
                 catch(UnauthorizedAccessException error){completionJournalCleanupPending=true;Report("文件快照已保存，确认日志待下次清理："+error.Message);}
-                unflushedOfferCompletions=0;
-                deliveryDirty=false;
-                if(offerFlushTimer!=null)offerFlushTimer.Change(Timeout.Infinite,Timeout.Infinite);
+                unflushedOfferCompletions = 0;
+                deliveryDirty = false;
+                offerFlushRetryDelay = 0;
+                if (offerFlushTimer != null) offerFlushTimer.Change(Timeout.Infinite, Timeout.Infinite);
             }
         }
+        // 保存确认日志、拒收快照可能早于对应的 UI 回调。持有邀请写锁时合入，避免停止操作覆盖它们。
+        private void MergeOfferResults(ChatRecord stopped)
+        {
+            foreach (FileTransferState file in stopped.Transfers ?? new FileTransferState[0])
+            {
+                string key = stopped.Packet + ":" + file.Id;
+                Offer offer;
+                if (offers.TryGetValue(key, out offer) && offer.Record.PeerId == stopped.PeerId && offer.Stored)
+                    file.SetOutgoingProgress(100, "对方已校验保存", 0);
+                else if (canceledOffers.TryGetValue(key, out offer) && offer.Record.PeerId == stopped.PeerId &&
+                    file.Status != "对方已校验保存")
+                    file.SetOutgoingProgress(offer.Percent, CancellationState(offer.TransferState), 0);
+            }
+        }
+
+        // 混合批次的快照只存一份消息，第一件可能是保留的已保存项。
+        private void BindStoppedOffers(ChatRecord stopped)
+        {
+            foreach (FileTransferState file in stopped.Transfers ?? new FileTransferState[0])
+            {
+                string key = stopped.Packet + ":" + file.Id;
+                Offer grant;
+                if (!offers.TryGetValue(key, out grant) || grant.Record.PeerId != stopped.PeerId) continue;
+                grant.Record = stopped;
+                if (file.Status != "对方已校验保存" || file.Sha256 != grant.Sha256 || file.Size != grant.Size) continue;
+                grant.Stored = true;
+                grant.TransferState = file.Status;
+                grant.Percent = 100;
+            }
+        }
+
+        private static string CancellationState(string state, bool rejected = false)
+        {
+            if (rejected || state == "对方已拒绝") return "对方已拒绝";
+            return state == "原附件已改变" ? state : "已取消发送";
+        }
+
+        private Dictionary<long, ChatRecord> StoppedOfferRecords(StoredOffer[] saved)
+        {
+            var records = saved.Where(item => item != null && item.Record != null)
+                .GroupBy(item => item.Record.Packet).ToDictionary(group => group.Key, group => group.First().Record);
+            var stopped = records.Values.Where(record => record.StoppedOutgoingRetry).ToDictionary(record => record.Packet);
+            foreach (StoredOffer item in saved)
+            {
+                if (item == null) continue;
+                if (item.Record == null)
+                {
+                    long packet;
+                    string[] key = (item.Key ?? "").Split(':');
+                    ChatRecord record;
+                    if (key.Length != 2 || !Int64.TryParse(key[0], out packet) || !records.TryGetValue(packet, out record))
+                        continue;
+                    item.Record = record;
+                }
+                // 旧快照可能只在逐件字段上写了改变原因，先找齐该批次再处理顺序靠前的兄弟项。
+                if (item.TransferState == "原附件已改变") stopped[item.Record.Packet] = item.Record;
+            }
+            if (OutgoingHistory != null)
+            {
+                foreach (var group in records.Values.GroupBy(row => row.PeerId))
+                    foreach (ChatRecord row in OutgoingHistory(group.Key, group))
+                        if (row.StoppedOutgoingRetry) stopped[row.Packet] = row;
+            }
+            return stopped;
+        }
+
         private void RestoreOffers()
         {
             string path=Path.Combine(dataRoot,"transfer-offers.json");if(!File.Exists(path))return;
@@ -177,14 +267,9 @@ namespace FeiqLight
             var saved=new System.Web.Script.Serialization.JavaScriptSerializer{MaxJsonLength=OfferJsonLimit}.Deserialize<StoredOffer[]>(File.ReadAllText(path,System.Text.Encoding.UTF8));
             if(saved==null||saved.Length>MaxStoredOffers)throw new IOException("文件任务记录损坏。");
             Dictionary<string,StoredCompletion> completed=ReadOfferCompletions();
-            var records=saved.Where(item=>item!=null&&item.Record!=null).GroupBy(item=>item.Record.Packet).ToDictionary(group=>group.Key,group=>group.First().Record);
+            var stopped = StoppedOfferRecords(saved);
+            bool reconciled = false;
             foreach(StoredOffer item in saved) {
-                if(item!=null&&item.Record==null){
-                    long packet;
-                    string[] key=(item.Key??"").Split(':');
-                    ChatRecord record;
-                    if(key.Length==2&&Int64.TryParse(key[0],out packet)&&records.TryGetValue(packet,out record))item.Record=record;
-                }
                 if(item==null||item.Record==null)continue;
                 item.Record.RestoreLocalTime();
                 StoredCompletion completion;
@@ -197,7 +282,21 @@ namespace FeiqLight
                 FileTransferState previous=(item.Record.Transfers??new FileTransferState[0]).FirstOrDefault(transfer=>transfer.Id==item.FileId);
                 string transferState=item.TransferState??(previous==null?null:previous.Status);
                 int percent=item.TransferState==null?(previous==null?0:previous.Percent):item.Percent;
-                if (transferState == "已取消发送"||transferState=="对方已拒绝") {
+                ChatRecord terminal;
+                if (stopped.TryGetValue(item.Record.Packet, out terminal))
+                {
+                    string reason = terminal.State == "已取消发送" ? terminal.State : ChatRecord.SourceChanged;
+                    if (item.Record.State != reason || item.Record.DeliveryPolicy != SendRetry.Stopped) reconciled = true;
+                    item.Record.SetDelivery(reason, SendRetry.Stopped);
+                    var result = (terminal.Transfers ?? new FileTransferState[0]).FirstOrDefault(f => f.Id == item.FileId);
+                    string status = result == null ? null : result.Status;
+                    if (stored || transferState == "对方已校验保存" || status == "对方已校验保存")
+                        transferState = "对方已校验保存";
+                    else if (transferState != "对方已拒绝" && transferState != "原附件已改变")
+                        transferState = CancellationState(status);
+                    if (transferState != item.TransferState) reconciled = true;
+                }
+                if (transferState == "已取消发送" || transferState == "对方已拒绝" || transferState == "原附件已改变") {
                     canceledOffers[item.Key] = new Offer { Record=item.Record, FileId=item.FileId, Path=item.Path, Size=item.Size,
                         Modified=new DateTime(item.ModifiedTicks,DateTimeKind.Utc), Expires=new DateTime(item.ExpiresTicks,DateTimeKind.Utc),
                         DeviceId=item.DeviceId, Fingerprint=item.Fingerprint, Sha256=item.Sha256, TransferState=transferState, Percent=percent, Canceled=true };
@@ -218,7 +317,12 @@ namespace FeiqLight
             }
             string journal=Path.Combine(dataRoot,"transfer-offer-completions.log");
             // 只忽略崩溃截断的最后半条；完整但损坏的记录必须报错。先写新快照，再清日志。
-            if(File.Exists(journal)&&new FileInfo(journal).Length>0)SaveOffers();
+            if (reconciled)
+            {
+                deliveryDirty = true;
+                FlushOfferCompletions();
+            }
+            else if (File.Exists(journal) && new FileInfo(journal).Length > 0) SaveOffers();
         }
 
         public ChatRecord OutgoingRecord(string peer, long packet) {

@@ -4,6 +4,7 @@ import java.io.DataInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Proxy;
@@ -21,12 +22,14 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /** 管理 TCP 监听、连接配额、建连重试、回连协调与信任撤销时的连接清理。 */
 final class LanConnectionPool {
     private final LanNode node;
+    private final AtomicBoolean transportStopped = new AtomicBoolean();
 
     LanConnectionPool(LanNode node) {
         this.node = node;
@@ -139,6 +142,47 @@ final class LanConnectionPool {
             node.connectionFingerprints.remove(socket);
             node.probeSockets.remove(socket);
         }
+    }
+
+    // 系统绑定可能仍持有 gate。先独立停止监听，稍后由 close 在锁内归还连接配额。
+    boolean stopListening() {
+        if (!transportStopped.compareAndSet(false, true)) return false;
+        node.closed = true;
+        if (node.security != null) node.security.cancelConfirmations();
+        DatagramSocket receiver = node.udp;
+        if (receiver != null) receiver.close();
+        ServerSocket server = node.tcp;
+        if (server != null) {
+            try {
+                server.close();
+            } catch (IOException ignored) { }
+        }
+        closeSockets();
+        return true;
+    }
+
+    private void closeSockets() {
+        for (Socket socket : node.connections) LanNode.closeSocket(socket);
+        for (Socket socket : node.probeSockets) LanNode.closeSocket(socket);
+    }
+
+    void releaseAllLocked() {
+        closeSockets();
+        for (LanNode.PendingDownload download : node.pendingDownloads) {
+            download.ready.countDown();
+            download.done.countDown();
+        }
+        node.pendingDownloads.clear();
+        cancelReverseRequests();
+        node.connections.clear();
+        node.connectionClasses.clear();
+        node.outboundControls.clear();
+        node.controlActive = 0;
+        node.dataActive = 0;
+        node.toolActive = 0;
+        node.connectionFingerprints.clear();
+        node.probeSockets.clear();
+        node.discovery.pendingTcpTargets.clear();
     }
 
     void cancelReverseRequests() {

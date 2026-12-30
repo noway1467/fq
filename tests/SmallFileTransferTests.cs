@@ -720,6 +720,8 @@ namespace FeiqLight.Tests
         {
             using(var pair=new Pair(root))
             using(var reverse=new BlockingCollection<IncomingMessage>()) {
+                var inbox = new LocalStore(Path.Combine(root, "cancel-history"));
+                pair.B.OfferCanceled += (peer, packet) => inbox.CommitIncomingCancellation(peer.Id, packet, null);
                 pair.A.MessageReceived+=reverse.Add;
                 var forward=pair.Send(2);var cancel=pair.Send(1)[0];
                 pair.B.SendMessage(pair.Back,"",new[]{pair.Source,pair.Source});IncomingMessage incoming;
@@ -740,6 +742,8 @@ namespace FeiqLight.Tests
                 Console.WriteLine("DETAIL 反向复用前原连接闲置 ms="+(elapsed.Elapsed-(TimeSpan)Field(backChannel,"IdleSince")).TotalMilliseconds);
                 pair.A.ReceiveFileAsync(pair.Target,incoming.Record.Packet,incoming.Files[1],Path.Combine(root,"back2.bin"),null,CancellationToken.None).GetAwaiter().GetResult();
                 Check(Object.ReferenceEquals(backClient,Field(Idle(pair.A),"Client")),"取消出站甲误关反向接收连接");
+                Check(new LocalStore(inbox.Root).IncomingOfferCanceled(pair.Back.Id, cancel.Item1),
+                    "接收端未先保存指定邀请的取消再确认");
                 Check(File.ReadAllBytes(Path.Combine(root,"forward2.bin")).SequenceEqual(File.ReadAllBytes(pair.Source))&&File.ReadAllBytes(Path.Combine(root,"back2.bin")).SequenceEqual(File.ReadAllBytes(pair.Source)),"正反向内容不符");
                 pair.A.MessageReceived-=reverse.Add;
             }

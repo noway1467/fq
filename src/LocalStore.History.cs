@@ -244,6 +244,10 @@ namespace FeiqLight
                             next.LocalFiles = new string[0];
                             next.State = IncomingBatchState.Deleted;
                         }
+                        else
+                        {
+                            next.State = ChatRecord.ReceivedBatchStatus(next.Transfers);
+                        }
                         if (!next.Deleted) Append(next);
                         foreach (var file in corrections) MarkFileDeleted(file);
                         record.LocalFiles = next.LocalFiles;
@@ -266,6 +270,12 @@ namespace FeiqLight
         {
             record.RestoreLocalTime();
             ApplyIncomingCancellations(record, canceled);
+            // 旧版可能只在一件附件上记下改变原因，重开历史时整批与网络授权必须一起终止。
+            if (record.StoppedOutgoingRetry)
+            {
+                record.StopOutgoingRetry(record.State == "已取消发送" ? record.State : ChatRecord.SourceChanged);
+                return false;
+            }
             if (!record.Outgoing || record.DeliveryPolicy != SendRetry.AwaitingAck) return false;
             string key = record.PeerId + "/" + record.Packet;
             if (pending != null ? pending.Contains(key) : activePending.ContainsKey(key)) return false;

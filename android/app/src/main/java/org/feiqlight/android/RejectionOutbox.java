@@ -172,7 +172,12 @@ final class RejectionOutbox {
                 while (rows.moveToNext()) {
                     long id = rows.getLong(0);
                     int file = rows.getInt(2);
-                    current.reject(peer, rows.getLong(1), file < 0 ? null : file, () -> service.queue(() -> confirmed(id)));
+                    long epoch = service.connectionEpoch();
+                    current.reject(peer, rows.getLong(1), file < 0 ? null : file,
+                            () -> CommitPublish.commitBlocking(service, epoch,
+                                    () -> service.store.getWritableDatabase().delete("pending_rejections", "id=?",
+                                            new String[]{Long.toString(id)}),
+                                    deleted -> refill()));
                     lastId = id;
                 }
             } catch (IOException error) {
@@ -180,8 +185,7 @@ final class RejectionOutbox {
             }
         }
 
-        void confirmed(long id) {
-            service.store.getWritableDatabase().delete("pending_rejections", "id=?", new String[]{Long.toString(id)});
+        void refill() {
             // 每确认一条补一个空位，任意一条迟到都不会阻塞下一页。
             if (more && online.get(peer.id()) == this && transport == current.transportEpoch()) deliver(null);
         }

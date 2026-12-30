@@ -346,6 +346,7 @@ namespace FeiqLight
             network.OfferFileCanceled += OnOfferFileCanceled;
             network.DeliveryChanged += OnDelivery;
             network.CommitOutgoing = store.Append;
+            network.OutgoingHistory = store.OutgoingOfferHistory;
             network.CommitReceivedFile = (sender, packet, file, path) =>
                 store.CommitReceivedFile(sender.Id, packet, file.Id, path);
             network.Error += OnError;

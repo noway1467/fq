@@ -69,6 +69,7 @@ namespace FeiqLight
             new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private int revision;
         private bool batchRestoring;
+        private bool restorePending;
         private bool disposed;
         private string directoryError;
         private string cleanupError;
@@ -78,7 +79,10 @@ namespace FeiqLight
 
         internal string DirectoryError { get { lock (gate) return directoryError; } }
         internal string CleanupError { get { lock (gate) return cleanupError; } }
-        internal bool IsRestoring { get { lock (gate) return batchRestoring || retryingPaths.Count > 0; } }
+        internal bool IsRestoring
+        {
+            get { lock (gate) return batchRestoring || restorePending || retryingPaths.Count > 0; }
+        }
         internal bool IsBatchRestoring { get { lock (gate) return batchRestoring; } }
         internal string Notice
         {
@@ -304,11 +308,14 @@ namespace FeiqLight
                 }
                 finally
                 {
+                    bool resume;
                     lock (gate)
                     {
                         if (revision == expected) retryingPaths.Remove(norm);
+                        resume = !disposed && revision == expected && retryingPaths.Count == 0 && restorePending;
                     }
-                    main.Ui(Notify);
+                    if (resume) RestoreIfCurrent(expected);
+                    else main.Ui(Notify);
                 }
             });
         }
@@ -321,10 +328,21 @@ namespace FeiqLight
 
         internal void Restore()
         {
+            RestoreIfCurrent(null);
+        }
+
+        private void RestoreIfCurrent(int? requestedRevision)
+        {
             int expected;
             lock (gate)
             {
-                if (disposed || batchRestoring || retryingPaths.Count > 0) return;
+                if (disposed || batchRestoring || requestedRevision.HasValue && requestedRevision != revision) return;
+                if (retryingPaths.Count > 0)
+                {
+                    restorePending = true;
+                    return;
+                }
+                restorePending = false;
                 batchRestoring = true;
                 expected = ++revision;
             }
@@ -566,6 +584,7 @@ namespace FeiqLight
             {
                 expected = ++revision;
                 batchRestoring = false;
+                restorePending = false;
                 retryingPaths.Clear();
                 previous = opened.ToArray();
                 opened.Clear();
@@ -579,7 +598,7 @@ namespace FeiqLight
                 {
                     lock (gate) if (disposed || expected != revision) return;
                     Notify();
-                    Restore();
+                    RestoreIfCurrent(expected);
                 });
             });
         }
@@ -592,6 +611,7 @@ namespace FeiqLight
             {
                 disposed = true;
                 batchRestoring = false;
+                restorePending = false;
                 retryingPaths.Clear();
                 previous = opened.ToArray();
                 opened.Clear();

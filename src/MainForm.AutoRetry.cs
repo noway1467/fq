@@ -636,77 +636,50 @@ namespace FeiqLight
             if (basis == null || basis.Deleted || !basis.CanRetryManually) return false;
             if (changedFileIds == null || changedFileIds.Length == 0) return false;
             var changedSet = new HashSet<int>(changedFileIds);
-            ChatRecord updated = basis.Snapshot();
-            FileTransferState[] transfers = updated.Transfers ?? new FileTransferState[0];
-            if (!transfers.Any(file => changedSet.Contains(file.Id))) return false;
-            updated.SetDelivery(ChatRecord.SourceChanged, SendRetry.Stopped);
-            foreach (FileTransferState file in transfers)
-            {
-                if (!changedSet.Contains(file.Id) || IncomingBatchState.OutgoingTerminal(file.Status)) continue;
-                file.SetOutgoingProgress(0, "原附件已改变", 0);
-                file.Error = null;
-            }
-            try
-            {
-                CommitRecord(updated);
-            }
-            catch (Exception error)
-            {
-                status.Text = I18n.Dynamic("记录保存失败：" + error.Message);
-                return false;
-            }
-            ApplyTerminalOutgoingState(source, updated);
-            if (!Object.ReferenceEquals(basis, source)) ApplyTerminalOutgoingState(basis, updated);
-            ForgetFinishedAttempts(basis);
-            TrackTransfer(basis);
-            if (transferWindow != null && !transferWindow.IsDisposed && transferWindow.Visible)
-                transferWindow.RefreshLocalFiles();
-            ChatForm chat;
-            if (chats.TryGetValue(basis.PeerId, out chat) && !chat.IsDisposed) chat.Delivery(basis);
-            return true;
+            if (basis.Transfers == null || !basis.Transfers.Any(file => changedSet.Contains(file.Id))) return false;
+            return StopRetry(source, basis, changedSet);
         }
 
-        internal async Task<bool> StopOutgoingRetryAsync(ChatRecord source)
+        internal Task<bool> StopOutgoingRetryAsync(ChatRecord source)
         {
-            if (source == null || !source.Outgoing || source.Deleted) return false;
+            if (source == null || !source.Outgoing || source.Deleted) return Task.FromResult(false);
             ChatRecord basis = CurrentTransferRecord(source);
-            if (basis == null || basis.Deleted || !basis.CanRetryManually) return false;
+            if (basis == null || basis.Deleted || !basis.CanRetryManually) return Task.FromResult(false);
             if (!basis.HasAttachments && basis.TextRecipient != null)
-            {
-                return StopText(basis, "已取消发送");
-            }
-            string previousState = basis.State;
+                return Task.FromResult(StopText(basis, "已取消发送"));
+            return Task.FromResult(StopRetry(source, basis, null));
+        }
+
+        private bool StopRetry(ChatRecord source, ChatRecord basis, HashSet<int> changed)
+        {
             ChatRecord updated = basis.Snapshot();
-            updated.SetDelivery("已取消发送", SendRetry.Stopped);
-            foreach (FileTransferState file in updated.Transfers ?? new FileTransferState[0])
+            updated.StopOutgoingRetry(changed == null ? "已取消发送" : ChatRecord.SourceChanged, changed);
+            bool committed = network.CommitStoppedRetry(updated, () =>
             {
-                if (IncomingBatchState.OutgoingTerminal(file.Status)) continue;
-                file.SetOutgoingProgress(0, "已取消发送", 0);
-                file.Error = null;
-            }
-            try
-            {
-                CommitRecord(updated);
-            }
-            catch (Exception error)
-            {
-                status.Text = I18n.Dynamic("记录保存失败：" + error.Message);
-                return false;
-            }
-            InvalidateRetry(basis);
+                try
+                {
+                    CommitRecord(updated);
+                }
+                catch (Exception error)
+                {
+                    status.Text = I18n.Dynamic("记录保存失败：" + error.Message);
+                    return false;
+                }
+                InvalidateRetry(basis);
+                return true;
+            });
+            if (!committed) return false;
             ApplyTerminalOutgoingState(source, updated);
             if (!Object.ReferenceEquals(basis, source)) ApplyTerminalOutgoingState(basis, updated);
-            ForgetFinishedAttempts(basis);
             TrackTransfer(basis);
             if (transferWindow != null && !transferWindow.IsDisposed && transferWindow.Visible)
                 transferWindow.RefreshLocalFiles();
             ChatForm chat;
             if (chats.TryGetValue(basis.PeerId, out chat) && !chat.IsDisposed)
             {
-                chat.CancelRetrySend(basis.Packet);
+                if (changed == null) chat.CancelRetrySend(basis.Packet);
                 chat.Delivery(basis);
             }
-            await Task.Run(() => network.CancelUndeliveredOutgoing(basis.PeerId, basis.Packet, previousState, true));
             return true;
         }
 

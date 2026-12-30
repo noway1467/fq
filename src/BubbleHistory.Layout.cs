@@ -246,6 +246,7 @@ namespace FeiqLight
             MessageLayout previous = m != null && m.ContentKey == contentKey ? m.Layout : null;
             m = new Measure { Key = key, ContentKey = contentKey, TextMax = Math.Max(Dp(40), maxBubble - PadX * 2) };
             m.StampWidth = stamp;
+            m.RenderSignature = BuildRenderSignature(r);
             m.Solo = r.ReplyPacket == 0 && display.Length == 0 && paths.Length == 1 && paths[0] != null;
             m.ReplyHeight = r.ReplyPacket > 0 ? Theme.Small.Height * 2 + Dp(16) : 0;
             int inset = m.Solo ? Dp(3) : PadX;
@@ -302,7 +303,6 @@ namespace FeiqLight
             height += Dp(4) + StampHeight;
             m.Height = height + PadBottom;
             m.Width = m.ContentWidth + PadX * 2;
-            m.RenderSignature = BuildRenderSignature(r);
             return m;
         }
 

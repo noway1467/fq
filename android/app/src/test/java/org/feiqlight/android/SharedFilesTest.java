@@ -45,6 +45,7 @@ public final class SharedFilesTest {
         volatile long queryMilliseconds;
         volatile int delay;
         volatile Runnable afterOpen;
+        volatile Runnable beforeQuery;
         volatile String triggerDocument="";
         volatile int triggerOpen;
         @Override public boolean onCreate(){return true;}
@@ -69,6 +70,7 @@ public final class SharedFilesTest {
         @Override public Cursor queryChildDocuments(String parent,String[] columns,String sort){
             if(denied)throw new SecurityException("权限已撤销");sortOrder=sort;
             long started=System.nanoTime();
+            if (beforeQuery != null) beforeQuery.run();
             if(parent.equals(slowParent))try{Thread.sleep(delay);}catch(InterruptedException error){Thread.currentThread().interrupt();throw new OperationCanceledException();}
             MatrixCursor result=new MatrixCursor(columns);
             List<String> selected=children.getOrDefault(parent,parent.equals("root")?Arrays.asList("video","folder"):Collections.emptyList());
@@ -171,8 +173,122 @@ public final class SharedFilesTest {
     @Test public void closesListenerAndDoesNotPersistGrantOrCode()throws Exception{
         SharedFiles server=new SharedFiles(context,TREE,0,true);int port=server.port();login(server);server.close();
         assertTrue(context.getContentResolver().getPersistedUriPermissions().isEmpty());
+        java.lang.reflect.Method schedule = SharedFiles.class.getDeclaredMethod(
+                "scheduleDeadline", TimerTask.class, long.class, boolean.class);
+        schedule.setAccessible(true);
+        for (boolean repeat : new boolean[]{false, true}) {
+            TimerTask task = new TimerTask() { @Override public void run() { fail("关闭后仍调度"); } };
+            java.lang.reflect.InvocationTargetException error = assertThrows(java.lang.reflect.InvocationTargetException.class,
+                    () -> schedule.invoke(server, task, 100L, repeat));
+            assertEquals(401, ((ToolsHttp.Failure) error.getCause()).code);
+        }
         try(Socket ignored=new Socket("127.0.0.1",port)){fail("关闭后仍接受连接");}catch(ConnectException expected){}
     }
+    @Test public void closingDuringArchiveWatchRegistrationCannotLeakLease() throws Exception {
+        try (SharedFiles server = new SharedFiles(context, TREE, 0, true)) {
+            String cookie = login(server);
+            String id = get(server, "/api/list?limit=10", cookie).json().getString("id");
+            Thread closer = new Thread(server::close, "close-shared-test");
+            CompletableFuture<Void> scheduled = new CompletableFuture<>();
+            // 在真实请求登记租约后、Timer 接收监视任务前抢占关闭。等到关闭完成或被实例锁挡住。
+            Timer timer = new Timer(true) {
+                @Override public void schedule(TimerTask task, long delay, long period) {
+                    closer.start();
+                    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                    while (closer.isAlive() && closer.getState() != Thread.State.BLOCKED && System.nanoTime() < end) {
+                        java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
+                    }
+                    try {
+                        super.schedule(task, delay, period);
+                        scheduled.complete(null);
+                    } catch (RuntimeException error) {
+                        scheduled.completeExceptionally(error);
+                        throw error;
+                    }
+                }
+            };
+            ((Timer) field(server, "deadlines")).cancel();
+            setField(server, "deadlines", timer);
+            try (Socket client = new Socket("127.0.0.1", server.port())) {
+                String headers = "GET /file?id=" + id + "&archive=store HTTP/1.1\r\nHost: 127.0.0.1:"
+                        + server.port() + "\r\nCookie: " + cookie + "\r\nConnection: close\r\n\r\n";
+                client.getOutputStream().write(headers.getBytes(StandardCharsets.US_ASCII));
+                scheduled.get(8, TimeUnit.SECONDS);
+                closer.join(5000);
+                assertFalse(closer.isAlive());
+                List<?> archives = (List<?>) field(server, "archives");
+                long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                do {
+                    synchronized (server) {
+                        if (archives.isEmpty()) return;
+                    }
+                    Thread.sleep(10);
+                } while (System.nanoTime() < end);
+                fail("定时器关闭后遗留了归档租约");
+            } finally {
+                timer.cancel();
+            }
+        }
+    }
+
+    @Test public void closeDuringArchiveQueryReleasesSignalAndLease() throws Exception {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        ExecutorService worker = Executors.newSingleThreadExecutor();
+        try (SharedFiles server = new SharedFiles(context, TREE, 0, true)) {
+            String cookie = login(server);
+            String id = get(server, "/api/list?limit=10", cookie).json().getString("id");
+            docs.beforeQuery = () -> {
+                started.countDown();
+                try {
+                    assertTrue(release.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new OperationCanceledException();
+                }
+            };
+            Future<Integer> response = worker.submit(() -> {
+                try (Socket socket = new Socket("127.0.0.1", server.port())) {
+                    socket.setSoTimeout(5000);
+                    String headers = "GET /file?id=" + id + "&archive=store HTTP/1.1\r\nHost: 127.0.0.1:"
+                            + server.port() + "\r\nCookie: " + cookie + "\r\nConnection: close\r\n\r\n";
+                    socket.getOutputStream().write(headers.getBytes(StandardCharsets.US_ASCII));
+                    return socket.getInputStream().read();
+                } catch (SocketException disconnected) {
+                    return -1;
+                }
+            });
+            assertTrue(started.await(5, TimeUnit.SECONDS));
+            List<?> archives = (List<?>) field(server, "archives");
+            Object lease;
+            CancellationSignal signal;
+            synchronized (server) {
+                lease = archives.get(0);
+                signal = (CancellationSignal) field(lease, "signal");
+            }
+            server.close();
+            release.countDown();
+            assertTrue(signal.isCanceled());
+            assertEquals(-1, (int) response.get(5, TimeUnit.SECONDS));
+            long until = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (System.nanoTime() < until) {
+                synchronized (server) {
+                    if (archives.isEmpty()) break;
+                }
+                Thread.sleep(10);
+            }
+            synchronized (server) {
+                assertTrue(archives.isEmpty());
+                assertNull(field(lease, "signal"));
+                assertNull(field(lease, "cursor"));
+            }
+        } finally {
+            release.countDown();
+            worker.shutdownNow();
+            assertTrue(worker.awaitTermination(5, TimeUnit.SECONDS));
+        }
+    }
+
     @Test public void sixDigitCodeAndRememberedDeviceSurviveServerRestartButNotRevocation()throws Exception{
         String pair;int port;
         try(SharedFiles server=new SharedFiles(context,TREE,0,true)){

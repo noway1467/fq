@@ -31,6 +31,69 @@ namespace FeiqLight.Tests
             return FindButton(root, text) != null;
         }
 
+        private static void CheckPendingRestore(LocalStore store, AppSettings settings, string first, string second)
+        {
+            using (var node = new LanService(settings, FreePort(), true, "rec-pending"))
+            using (var main = new MainForm(node, store))
+            using (var entered = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            {
+                main.Show();
+                main.PrepareNetworkCallbacks();
+                node.Start();
+                GuestShares shares = main.GuestShares;
+                int secondOpened = 0;
+                shares.BeforePublishHook = path =>
+                {
+                    if (path == second) Interlocked.Increment(ref secondOpened);
+                    if (path != first) return;
+                    entered.Set();
+                    if (!release.Wait(10000)) throw new TimeoutException("单条分享发布等待超时");
+                };
+                var suspend = typeof(GuestShares).GetMethod("Suspend", BindingFlags.Instance | BindingFlags.NonPublic);
+                try
+                {
+                    shares.Retry(first);
+                    Check(entered.Wait(5000), "单条分享未进入发布屏障");
+                    shares.Restore();
+                    shares.Restore();
+                    Check(shares.IsRetrying(first) && !shares.IsBatchRestoring, "单条未结束就启动了全量恢复");
+                    release.Set();
+                    WaitUntil(() => !shares.IsRestoring && shares.Active().Length == 2, "全量恢复丢失，另一条分享未开放");
+                    Check(secondOpened == 1 && shares.Active().Any(link => link.StoragePath == second), "补跑重复开放或漏开第二条");
+
+                    GuestNetwork.OverrideLookup = _ => new Dictionary<string, string>();
+                    suspend.Invoke(shares, null);
+                    WaitUntil(() => !shares.IsRestoring && shares.Suspended().Length == 2, "切网未暂停原分享");
+                    entered.Reset();
+                    release.Reset();
+                    GuestNetwork.OverrideLookup = null;
+                    shares.Retry(first);
+                    Check(entered.Wait(5000), "切网前重试未进入发布屏障");
+                    shares.Restore();
+                    int scans = 0;
+                    GuestNetwork.OverrideLookup = _ =>
+                    {
+                        Interlocked.Increment(ref scans);
+                        return new Dictionary<string, string>();
+                    };
+                    suspend.Invoke(shares, null);
+                    Check(!Field<bool>(shares, "restorePending"), "切网继承了旧的补跑请求");
+                    release.Set();
+                    WaitUntil(() => Volatile.Read(ref scans) > 0 && !shares.IsRestoring, "新一代全量恢复没有结束");
+                    Check(scans == 1 && shares.Active().Length == 0 && shares.Suspended().Length == 2,
+                        "旧代重试跨网络发布或重复触发补跑");
+                    Console.WriteLine("G05 单条重试后合并补跑一次，切网丢弃旧代请求");
+                }
+                finally
+                {
+                    release.Set();
+                    GuestNetwork.OverrideLookup = null;
+                    main.ExitApplication();
+                }
+            }
+        }
+
         private static void CheckRecoveryAndPendingList(string root, string output)
         {
             var store = new LocalStore(Path.Combine(root, "recovery-suite"));
@@ -78,6 +141,7 @@ namespace FeiqLight.Tests
                 main.ExitApplication();
             }
 
+            CheckPendingRestore(store, settings, pathA, pathB);
             // 2. G02 + U01：独立占用 B 原端口再重启，默认列表仅 A，待恢复仅 B，释放后按原链接恢复一次
             var blocker = new TcpListener(IPAddress.Loopback, portB);
             blocker.Start();

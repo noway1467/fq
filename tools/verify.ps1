@@ -127,6 +127,14 @@ function Invoke-SelectedRegressions($selection) {
         Invoke-Script 'windows-file-sync' 'tests/small-file-transfer.ps1' @(
             '-Case', 'sync', '-WindowsOnly', '-TemporaryDirectory', "$work/fs"
         ) $noCompiler
+        Invoke-Script 'windows-file-phase2' 'tests/small-file-transfer.ps1' @(
+            '-Case', 'phase2', '-WindowsOnly', '-TemporaryDirectory', "$work/fs-phase2"
+        ) $noCompiler
+    }
+    if ($selection.WindowsWholeOfferCancel) {
+        Invoke-Script 'whole-offer-cancel' 'tests/whole-offer-cancel.ps1' @(
+            '-TemporaryDirectory', "$work/whole-offer-cancel"
+        ) $noCompiler
     }
     foreach ($case in $selection.WindowsTransfer) {
         Invoke-Script $case 'tests/transfer-features.ps1' @(

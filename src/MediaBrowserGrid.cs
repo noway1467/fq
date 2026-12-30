@@ -37,6 +37,7 @@ namespace FeiqLight
         private int columnWidth;
         private Size previewSize;
         private Tile pressed;
+        internal Func<string, int, int, bool, Bitmap> DecodeThumbnail = MediaPreview.Thumbnail;
         internal event Action<ChatRecord> RecordActivated;
 
         internal MediaBrowserGrid()
@@ -172,21 +173,35 @@ namespace FeiqLight
                 SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
             tile.Loading = true;
             inFlight++;
-            Bitmap image = await Task.Run(() => MediaPreview.Thumbnail(tile.Path, size.Width, size.Height, true));
-            inFlight--;
-            tile.Loading = false;
-            if (IsDisposed || Disposing || size != previewSize || !InView(tile))
+            Bitmap image = null;
+            try
             {
-                if (image != null) image.Dispose();
-            }
-            else
-            {
+                image = await Task.Run(() => DecodeThumbnail(tile.Path, size.Width, size.Height, true));
+                if (IsDisposed || Disposing || size != previewSize || !InView(tile)) return;
                 tile.Image = image;
+                image = null;
                 tile.Loaded = true;
                 recent.Add(tile);
                 Invalidate(PreviewBounds(Array.IndexOf(tiles, tile)));
             }
-            if (!IsDisposed && !Disposing) ScheduleVisible();
+            catch (Exception error)
+            {
+                System.Diagnostics.Trace.TraceWarning("历史媒体预览失败：{0}", error.GetType().Name);
+                // 可见的坏图保留文件占位，避免空出的名额立刻反复解码同一项。
+                if (!tile.Loaded && !IsDisposed && !Disposing && size == previewSize && InView(tile))
+                {
+                    tile.Loaded = true;
+                    recent.Add(tile);
+                    Invalidate(PreviewBounds(Array.IndexOf(tiles, tile)));
+                }
+            }
+            finally
+            {
+                inFlight--;
+                tile.Loading = false;
+                if (image != null) image.Dispose();
+                if (!IsDisposed && !Disposing) ScheduleVisible();
+            }
         }
 
         protected override void OnVisibleChanged(EventArgs e)

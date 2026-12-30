@@ -195,7 +195,7 @@ final class ClipboardInbox implements LanClipboard.Receiver {
         } catch (RuntimeException unavailable) {
             Toast.makeText(service, I18n.t("剪贴板不可用，请稍后重新推送"), Toast.LENGTH_SHORT).show();
         } finally {
-            clear();
+            if (token != null && token.equals(pendingToken)) clear();
         }
     }
 

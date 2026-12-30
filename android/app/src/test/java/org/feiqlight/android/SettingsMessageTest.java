@@ -523,7 +523,13 @@ public final class SettingsMessageTest {
             output.writeInt(2);output.writeInt(3);
             for(int index=0;index<3;index++){
                 LanNode.Peer peer=index==2?other:target;
-                output.writeLong(10+index);output.writeInt(0);output.writeUTF(original.getCanonicalPath());output.writeLong(original.length());output.writeLong(original.lastModified());output.writeLong(System.currentTimeMillis()+86400000);
+                output.writeLong(10 + index);
+                output.writeInt(0);
+                // 保留 Robolectric 临时目录的短路径，和清理时 listFiles() 得到的路径一致。
+                output.writeUTF(original.getAbsolutePath());
+                output.writeLong(original.length());
+                output.writeLong(original.lastModified());
+                output.writeLong(System.currentTimeMillis() + TimeUnit.DAYS.toMillis(1));
                 output.writeUTF(peer.deviceId);output.writeUTF(peer.fingerprint);output.writeUTF(SecureIdentity.hashFile(original));output.writeUTF(peer.endpoint.getAddress().getHostAddress()+":"+peer.endpoint.getPort());
                 output.writeUTF(peer.login);output.writeUTF(peer.host);output.writeUTF(peer.name);output.writeUTF(peer.group);output.writeUTF(peer.id());
             }
@@ -568,6 +574,111 @@ public final class SettingsMessageTest {
             } finally {controller.destroy();}
         }
     }
+    @Test public void offlineRetryStopRevokesDeliveredSnapshotAndReconcilesOlderHistory() throws Exception {
+        ServiceController<ChatService> controller = Robolectric.buildService(ChatService.class).create();
+        ChatService service = controller.get();
+        try {
+            settle(service);
+            assertNull(service.node);
+            File root = new File(service.getFilesDir(), "security");
+            File batch = service.directory("offers/stale-batch");
+            File original = new File(batch, "stale.bin");
+            java.nio.file.Files.write(original.toPath(), new byte[]{1, 2, 3});
+            LanNode.Peer peer = new LanNode.Peer(LanNode.endpoint("127.0.0.1:34251"), "target", "host", "target", "");
+            peer.deviceId = "1".repeat(32);
+            peer.fingerprint = "a".repeat(64);
+            writeLegacyOffers(root, original, peer, peer);
+            File saved = new File(root, "transfer-offers.dat");
+            try (DataOutputStream out = new DataOutputStream(new FileOutputStream(saved, true))) {
+                out.writeInt(0x46515331);
+                out.writeInt(1);
+                out.writeLong(10);
+                out.writeInt(0);
+                out.writeUTF("等待对方接收");
+                out.writeInt(0);
+                out.writeUTF("已送达");
+            }
+            LanNode.Message message = new LanNode.Message();
+            message.number = 10;
+            message.time = 1;
+            message.outgoing = true;
+            message.text = "离线停止";
+            message.files.add(new Protocol.Attachment(0, original.getName(), 3, 0));
+            SendRetry.RETRYABLE.set(message, "未确认送达，请检查网络后重发");
+            service.io.submit(() -> service.store.message(peer, message, false, false)).get();
+            List<Boolean> result = new ArrayList<>();
+            service.transfers.stopOutgoingRetry(peer.id(), message, result::add);
+            settle(service);
+            assertEquals(Collections.singletonList(true), result);
+            assertEquals(Arrays.asList(11L, 12L), storedPackets(root));
+            assertEquals("已取消发送", service.store.findMessage(peer.id(), 10, true).state);
+            // 离线快照被占用时，以 SQLite 提交为准。下一次开放监听前还要隔离残留的授权。
+            LanNode.Message blocked = message.copy();
+            blocked.number = 12;
+            service.io.submit(() -> service.store.message(peer, blocked, false, false)).get();
+            File blocker = new File(root, "transfer-offers.dat.new");
+            assertTrue(blocker.mkdir());
+            List<String> errors = new ArrayList<>();
+            service.observe(new ChatService.Observer() {
+                public void changed() { }
+                public void error(String text) { errors.add(text); }
+            });
+            result.clear();
+            service.transfers.stopOutgoingRetry(peer.id(), blocked, result::add);
+            settle(service);
+            assertEquals(Collections.singletonList(true), result);
+            assertFalse(errors.isEmpty());
+            assertEquals("已取消发送", service.store.findMessage(peer.id(), 12, true).state);
+            assertEquals("已取消发送", service.progress(peer.id(), 12, 0, true).state);
+            assertEquals(Arrays.asList(11L, 12L), storedPackets(root));
+            byte[] staleSnapshot = java.nio.file.Files.readAllBytes(saved.toPath());
+            errors.clear();
+            LanNode.Message changed = message.copy();
+            changed.number = 11;
+            SendRetry.STOPPED.set(changed, LanNode.Message.SOURCE_CHANGED);
+            service.io.submit(() -> service.store.message(peer, changed, false, false)).get();
+            SecureIdentity identity = AppIdentity.get(service);
+            identity.confirmation = (name, code) -> true;
+            identity.ensureTrusted(peer.deviceId, peer.fingerprint, peer.name);
+            LanNode.Listener events = new LanNode.Listener() {
+                public void peersChanged() { }
+                public void error(String text) { errors.add(text); }
+                public void message(LanNode.Peer target, LanNode.Message value, boolean update) { }
+            };
+            try (LanNode node = new LanNode(TestPorts.chat(), true, "restored", "host", "恢复", "", events)) {
+                node.configureSecurity(root, identity, (name, code) -> true);
+                assertTrue(node.isOffered(original));
+                assertTrue(node.canCancelOutgoing(peer.id(), 11));
+                assertTrue(node.canCancelOutgoing(peer.id(), 12));
+                node.restoreOutgoingStates(service.io.submit(service.store::outgoingOfferStates).get());
+                assertFalse(node.canCancelOutgoing(peer.id(), 11));
+                assertFalse(node.canCancelOutgoing(peer.id(), 12));
+                assertFalse(node.offering(peer.id(), 12, 0));
+                assertTrue(errors.stream().anyMatch(text -> text.contains("快照保存失败")));
+                assertTrue(blocker.delete());
+            }
+            try (LanNode reopened = new LanNode(TestPorts.chat(), true, "reopened", "host", "重开", "", events)) {
+                reopened.configureSecurity(root, identity, (name, code) -> true);
+                assertFalse(reopened.offering(peer.id(), 11, 0));
+                assertFalse(reopened.offering(peer.id(), 12, 0));
+            }
+            assertTrue(original.isFile());
+            // 重放快照补写成功前的磁盘状态，首次连接就应按 SQLite 终态回收暂存目录。
+            java.nio.file.Files.write(saved.toPath(), staleSnapshot);
+            assertTrue(batch.setLastModified(System.currentTimeMillis() - TimeUnit.DAYS.toMillis(8)));
+            int port = TestPorts.chat();
+            service.connectionFactory = (prefs, listener) -> new LanNode(port, true, "app", "h", "启动", "", listener);
+            service.networkFactory = manager -> new LanNetwork(manager, Collections::emptyList);
+            service.onStartCommand(new Intent(), 0, 1);
+            settle(service);
+            assertNotNull(service.node);
+            assertFalse(service.node.isOffered(original));
+            assertFalse("首次启动应回收旧邀请占用的过期暂存目录", batch.exists());
+        } finally {
+            controller.destroy();
+        }
+    }
+
     @Test public void canceledOfferStatesAreFiltered()throws Exception {
         Context context=RuntimeEnvironment.getApplication();File root=new File(context.getFilesDir(),"filtered-offers");File original=new File(context.getFilesDir(),"状态尾段.bin");java.nio.file.Files.write(original.toPath(),new byte[]{1,2,3});
         LanNode.Peer target=new LanNode.Peer(LanNode.endpoint("127.0.0.1:34251"),"target","host","target","");target.deviceId="1".repeat(32);target.fingerprint="a".repeat(64);

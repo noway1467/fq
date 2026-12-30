@@ -116,6 +116,10 @@ public final class FileFeaturesTest {
             ChatStore.TransferState changedState = store.transfer(outgoingKey);
             assertNotNull(changedState);
             assertEquals("原附件已改变", changedState.state);
+            assertFalse(receiver.canCancelOutgoing(peer.id(), outbound.number));
+            assertFalse(receiver.canCancelOutgoingFile(peer.id(), outbound.number, 0));
+            assertFalse(receiver.offering(peer.id(), outbound.number, 0));
+            assertEquals("原附件已改变", service.progress(peer.id(), outbound.number, 0, true).state);
             ChatStore.FileTask task = new ChatStore.FileTask(peer.id(), stopped, stopped.files.get(0));
             assertFalse(TransferBatchActions.isFailedRetryableOutgoing(task, changedState.state));
             assertEquals(errors.toString(), 1, errors.size());
@@ -139,6 +143,24 @@ public final class FileFeaturesTest {
             assertTrue(revokedCommit.committed);
             assertFalse(store.findMessage(peer.id(), revokedOut.number, true).canRetry());
             assertEquals("原附件已改变", store.transfer(revokedKey).state);
+
+            LanNode.Message mixed = outbound.copy();
+            mixed.number = outbound.number + 13;
+            mixed.files.add(new Protocol.Attachment(1, "unchanged.txt", 4, 1));
+            mixed.files.add(new Protocol.Attachment(2, "refused.txt", 4, 1));
+            SendRetry.RETRYABLE.set(mixed, "未确认送达，请检查网络后重发");
+            String otherKey = ChatService.fileKey(peer.id(), mixed.number, 1, true);
+            String refusedKey = ChatService.fileKey(peer.id(), mixed.number, 2, true);
+            io.submit(() -> {
+                store.message(peer, mixed, false, false);
+                store.transfer(refusedKey, peer.id(), mixed.number, 0, "对方已拒绝");
+                assertTrue(service.autoRetry.stopOutgoingRetry(peer.id(), mixed.number, new int[]{0}));
+                return null;
+            }).get();
+            settle(service);
+            assertEquals("已取消发送", store.transfer(otherKey).state);
+            assertEquals("对方已拒绝", store.transfer(refusedKey).state);
+            assertEquals("已取消发送", service.progress(peer.id(), mixed.number, 1, true).state);
 
             // 单项移出重试列表：提交已取消发送与 STOPPED，同时保留同批已保存项
             LanNode.Message stopOut = outbound.copy();

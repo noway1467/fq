@@ -614,6 +614,40 @@ public final class GuestRecoveryTest {
             assertEquals(originalUrl, sessions.active().get(0).url("127.0.0.1"));
             assertTrue("最新实例原端口应可读", new JSONObject(httpGetGuest(sessions.active().get(0))).getBoolean("upload"));
 
+            // 单条重试已经绑定但尚未发布时，全量恢复必须合并并补跑其余分享。
+            String firstId = GuestLink.index(app).getAll().keySet().iterator().next();
+            service.startGuest(Collections.emptyList(), true, false, ok -> assertTrue(ok));
+            settleShares(service);
+            assertEquals(2, sessions.active().size());
+            sessions.suspend();
+            CountDownLatch bound = new CountDownLatch(1);
+            CountDownLatch resume = new CountDownLatch(1);
+            sessions.beforeMainPublishHook = () -> {
+                bound.countDown();
+                try {
+                    assertTrue(resume.await(5, TimeUnit.SECONDS));
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(interrupted);
+                }
+            };
+            try {
+                sessions.retry(firstId);
+                assertTrue(bound.await(5, TimeUnit.SECONDS));
+                sessions.restore();
+                sessions.restore();
+            } finally {
+                sessions.beforeMainPublishHook = null;
+                resume.countDown();
+            }
+            settleShares(service);
+            assertFalse(sessions.isRestoring());
+            assertEquals(2, sessions.active().size());
+            GuestTransfer other = sessions.active().stream().filter(item -> item.port() != originalPort).findFirst().get();
+            assertTrue(new JSONObject(httpGetGuest(other)).getBoolean("upload"));
+            assertTrue(sessions.end(other));
+            settleShares(service);
+
             // 3. G05：绑定后发布前主线程撤销目标项，放行后不得复活且原端口释放
             String targetId = GuestLink.index(app).getAll().keySet().iterator().next();
             CountDownLatch g05Entered = new CountDownLatch(1);
@@ -640,6 +674,42 @@ public final class GuestRecoveryTest {
             service.node = null;
         } finally {
             sc.destroy();
+            assertTrue(service.guestCleanup.awaitTermination(5, TimeUnit.SECONDS));
+        }
+    }
+
+    @Test public void offlineMergedRestoreDoesNotLeakIntoNextSingleRetry() throws Exception {
+        ServiceController<ChatService> controller = Robolectric.buildService(ChatService.class).create();
+        ChatService service = controller.get();
+        GuestSessions sessions = service.guestHost.sessions;
+        try {
+            service.node = new LanNode(TestPorts.chat(), true, "guest", "host", "测试", "", quietListener());
+            org.robolectric.util.ReflectionHelpers.setField(service.node, "networkAvailable", true);
+            try (GuestTransfer first = new GuestTransfer(service, List.of(), true, true);
+                 GuestTransfer second = new GuestTransfer(service, List.of(), true, true)) {
+                GuestLink.prepare(service, first, null, List.of()).publish(service, List.of());
+                GuestLink.prepare(service, second, null, List.of()).publish(service, List.of());
+                service.connections.updateNetworkStatus(true, "");
+                settleShares(service);
+            }
+            List<GuestSessions.SuspendedShare> paused = sessions.suspended();
+            assertEquals(2, paused.size());
+            sessions.retry(paused.get(0).id);
+            sessions.restore();
+            org.robolectric.util.ReflectionHelpers.setField(service.node, "networkAvailable", false);
+            service.connections.updateNetworkStatus(false, "等待局域网");
+            settleShares(service);
+            assertTrue(sessions.active().isEmpty());
+            org.robolectric.util.ReflectionHelpers.setField(service.node, "networkAvailable", true);
+            service.networkReady = true;
+            assertFalse(sessions.isRestoring());
+            sessions.retry(paused.get(0).id);
+            settleShares(service);
+            assertEquals(1, sessions.active().size());
+            assertEquals(paused.get(0).port, sessions.active().get(0).port());
+            assertEquals(paused.get(1).id, sessions.suspended().get(0).id);
+        } finally {
+            controller.destroy();
             assertTrue(service.guestCleanup.awaitTermination(5, TimeUnit.SECONDS));
         }
     }
