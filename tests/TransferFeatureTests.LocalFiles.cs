@@ -195,6 +195,12 @@ namespace FeiqLight.Tests
                     Check(disk.Transfers[0].LocalPath == null && disk.Transfers[0].SavedBefore &&
                         disk.Transfers[0].Percent == 0, "重收订正未落盘");
                     Check(history.Records.Single().Transfers[0].LocalPath == null, "传输记录与聊天副本未同步");
+                    Application.DoEvents();
+                    ClickFileCard(history, 0);
+                    Check(!chat.ReceiveScheduled(record.Packet, 0) && record.Transfers[0].Status == "本机文件已删除",
+                        "点击排队重收的叉号未取消，或丢失了原来的已删除状态");
+                    ClickFileCard(history, 0);
+                    Check(chat.HasQueuedFile && record.Transfers[0].SavedBefore, "取消排队后无法立即重新接收");
                     main.ExitApplication();
                 }
             }

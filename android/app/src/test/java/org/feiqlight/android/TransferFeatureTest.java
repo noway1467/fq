@@ -922,6 +922,24 @@ public final class TransferFeatureTest {
                 assertEquals("排队中",
                         service.progress(peer.id(), queued.message.number, queued.file.id, false).state);
                 assertNotNull(findButton(taskRow(activity, queued), "暂停排队"));
+                activity.tasksDialog.dismiss();
+                settle(service);
+                invokeOpen(activity, peer.id());
+                settle(service);
+                View bubble = activity.messageViews.get(MainActivity.messageKey(queued.message));
+                FileBadge badge = find(bubble, FileBadge.class);
+                assertNotNull(badge);
+                assertEquals(FileBadge.RECEIVING, badge.mode());
+                assertTrue(badge.performClick());
+                settle(service);
+                assertTrue("点击聊天卡片的叉号未撤出排队文件", service.waiting.isEmpty());
+                assertEquals("已取消 · 点击重试", service.progress(peer.id(), queued.message.number, queued.file.id, false).state);
+                assertTrue("误停正在接收的另一项", service.busy() && part.length() > 0);
+                showTasks(activity);
+                settle(service);
+                findButton(taskRow(activity, queued), "继续接收").performClick();
+                settle(service);
+                assertEquals("排队中", service.progress(peer.id(), queued.message.number, queued.file.id, false).state);
                 findDescription(((Dialog)field(activity,"tasksDialog")).getWindow().getDecorView(),"传输任务操作").performClick();menu=ShadowDialog.getLatestDialog().getWindow().getDecorView();assertNotNull(findButton(menu,"继续当前列表中的接收"));assertNotNull(findButton(menu,"暂停当前列表中的接收"));assertNull(findButton(menu,"取消排队发送任务"));findButton(menu,"暂停当前列表中的接收").performClick();
                 waitUntil(service,()->!service.busy()&&"已暂停".equals(service.progress(peer.id(),slow.message.number,slow.file.id,false).state));assertEquals("已暂停",service.progress(peer.id(),queued.message.number,queued.file.id,false).state);assertTrue(((Map<?,?>)field(service,"waiting")).isEmpty());assertTrue(part.isFile());
                 findDescription(((Dialog)field(activity,"tasksDialog")).getWindow().getDecorView(),"传输任务操作").performClick();findButton(ShadowDialog.getLatestDialog().getWindow().getDecorView(),"继续当前列表中的接收").performClick();

@@ -125,6 +125,7 @@ namespace FeiqLight
             history.CancelSendRequested += CancelSendMessage;
             history.CanCancelFile=(record,id)=>record.Outgoing&&network.CanCancelOutgoingFile(peer.Id,record.Packet,id);
             history.CancelFileRequested+=(record,id)=>main.CancelTransfer(record,id);
+            history.CancelReceiveRequested += CancelReceiveFromCard;
             history.QuoteRequested+=SetReply;
             history.ReplyLocationRequested+=async record=>{await LocateMessageAsync(new ChatRecord{PeerId=peer.Id,Packet=record.ReplyPacket,Outgoing=record.ReplyOutgoing});};
             history.IsPathMissing = main.IsLocalFileMissing;
@@ -148,8 +149,7 @@ namespace FeiqLight
                     }
                     if (TaskReceiving(item.Packet,item.File.Id))
                     {
-                        // 事件处理器没有上层调用者；断点清理失败必须在此收口，不能成为未处理异常。
-                        await CancelReceiveTask(record, id);
+                        CancelReceiveFromCard(record, id);
                         return;
                     }
                     await ReceiveAsync(item, false);

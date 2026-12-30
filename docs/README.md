@@ -13,6 +13,7 @@
 | 构建、测试与交付 | [开发与验证](开发与验证.md) · [离线图文设备验证](开发与验证.md#离线图文设备验证) |
 | 缺陷审查、验收判据与场景 | [审查与验收标准](审查与验收标准.md) · [重点验收场景](审查与验收标准.md#重点验收场景) |
 | 按改动选测与控制成本 | [控制回归成本](开发与验证.md#控制回归成本) · [验证入口](../tools/verify.ps1) · [用例映射](../tools/verification-plan.ps1) |
+| 聊天卡片排队取消与重试 | [Windows 本机文件与重收](../tests/TransferFeatureTests.LocalFiles.cs) · [Android 聊天与传输任务联动](../android/app/src/test/java/org/feiqlight/android/TransferFeatureTest.java) |
 | 通信格式与兼容 | [协议](协议.md) · [协议向量](../tests/protocol-vectors.json) · [批次状态向量](../tests/incoming-batch-vectors.json) |
 | 版本变化与文档维护 | [变更记录](变更记录.md) · [文档维护规范](文档维护规范.md) |
 | 小文件性能基准 | [基准说明](../tests/small-file-bench.md) |

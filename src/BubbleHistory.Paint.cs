@@ -475,11 +475,16 @@ namespace FeiqLight
                     status.Contains("点击接收"));
         }
 
+        private Rectangle FileBadgeBounds(Rectangle area)
+        {
+            int circle = Dp(44);
+            return new Rectangle(area.X, area.Y + (area.Height - circle) / 2, circle, circle);
+        }
+
         private void DrawFileCard(
             Graphics g, Rectangle area, ChatRecord record, FileTransferState file, Color meta, Color back)
         {
-            int circle = Dp(44);
-            var icon = new Rectangle(area.X, area.Y + (area.Height - circle) / 2, circle, circle);
+            Rectangle icon = FileBadgeBounds(area);
             string status = EffectiveStatus(record, file);
             bool active = FileTransferState.ActiveStage(status);
             bool ended = status == "本机文件已删除" ||

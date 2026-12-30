@@ -159,6 +159,7 @@ namespace FeiqLight
         public event Action<ChatRecord> CancelSendRequested;
         public Func<ChatRecord,int,bool> CanCancelFile;
         public event Action<ChatRecord,int> CancelFileRequested;
+        internal event Action<ChatRecord, int> CancelReceiveRequested;
         public event Action<bool> AvatarClicked;
         public event Action<ChatRecord> RecordActivated;
         public event Action<ChatRecord> ForwardRequested;
@@ -676,6 +677,15 @@ namespace FeiqLight
             var fileHit=fileHits.FirstOrDefault(item=>item.Item1.Contains(e.Location));
             if(fileHit!=null) {
                 FileTransferState file=fileHit.Item2.Transfers.FirstOrDefault(f=>f.Id==fileHit.Item3);if(file==null)return;
+                // 按下时记住叉号的含义，松开前即使排队结束也不能变成打开或重收。
+                if (!fileHit.Item2.Outgoing && CancelReceiveRequested != null
+                    && FileBadgeBounds(fileHit.Item1).Contains(e.Location)
+                    && FileTransferState.ActiveStage(EffectiveStatus(fileHit.Item2, file)))
+                {
+                    pressedAction = () => CancelReceiveRequested(fileHit.Item2, file.Id);
+                    Capture = true;
+                    return;
+                }
                 dragFilePath=ValidDragPath(file.LocalPath);
                 pressedAction=delegate {
                     if(!String.IsNullOrEmpty(file.LocalPath))

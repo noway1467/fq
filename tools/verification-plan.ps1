@@ -93,6 +93,8 @@ function Get-VerificationPlan([string[]]$Files) {
                 "${android}core.IncomingBatchVectorTest") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(FileActionsUi|TaskAdapter|I18n)[.]java$'
             AndroidTests = @("${android}TaskI18nTest") },
+        @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/ChatCardUi[.]java$'
+            AndroidTests = @("${android}TransferFeatureTest.taskButtonsReceivePauseCancelRejectOpenAndReReceive") },
         @{ Pattern = '^android/app/src/main/java/org/feiqlight/android/(ChatStore|TaskPageQuery|TransferTasksUi)[.]java$'
             AndroidTests = @("${android}TransferFeatureTest.taskButtonsReceivePauseCancelRejectOpenAndReReceive",
                 "${android}TaskSelectionTest.savedProgressSupersedesOldRowUntilNextStorageCheck") },
@@ -102,7 +104,8 @@ function Get-VerificationPlan([string[]]$Files) {
             WindowsSend = @('取消发送等待写盘', '接收历史保存失败', '附件取消回执') },
         @{ Pattern = '^src/(MainForm\.(Messages|Transfers)|IncomingCancellationStore|LocalStore(\.History)?)\.cs$'
             WindowsSend = @('接收历史保存失败', '附件取消回执', '单一读出口') },
-        @{ Pattern = '^src/(MainForm\.LocalFiles|LocalStore(\.History)?)\.cs$'; WindowsTransfer = @('local-files') },
+        @{ Pattern = '^src/(MainForm\.LocalFiles|LocalStore(\.History)?|ChatForm(\.Receive)?|BubbleHistory(\.Paint)?)\.cs$'
+            WindowsTransfer = @('local-files') },
         @{ Pattern = '^src/ChatForm\.Receive\.cs$'; WindowsSend = @('附件取消回执') },
         @{ Pattern = '^(src/TransferWindow|tests/TransferSourceTests)\.cs$'; WindowsTransfer = @('sources') },
         @{ Pattern = '^src/(LanService\.Receive|Models|MainForm\.Transfers|ChatForm\.Receive|TransferWindow|BubbleHistory(\.(Paint|Media))?)\.cs$'

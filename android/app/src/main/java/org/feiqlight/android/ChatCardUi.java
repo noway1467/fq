@@ -255,11 +255,14 @@ final class ChatCardUi {
         // 取消接收只放在叉号和状态文字上，点击文件名仍打开操作面板，避免误触清除断点。
         View.OnClickListener control = v -> {
             if (a.service != source || source == null || !a.selected.equals(peer)) return;
-            ChatService.FileProgress p = source.progress(peer, message.number, file.id, false);
-            if (!message.outgoing && p != null && p.task != null) {
-                source.cancelFile(peer, message.number, file.id);
-            } else {
+            if (badge.mode() != FileBadge.RECEIVING) {
                 card.performClick();
+                return;
+            }
+            // 排队时还没有下载任务，点击前复核当前进度，避免把已结束的接收重新排队。
+            ChatService.FileProgress p = chatProgress(message, file);
+            if (p != null && MainActivity.taskActive(p.state)) {
+                source.cancelFile(peer, message.number, file.id);
             }
         };
         badge.setOnClickListener(control);

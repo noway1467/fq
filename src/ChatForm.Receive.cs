@@ -254,6 +254,23 @@ namespace FeiqLight
                 }
             }
         }
+        private async void CancelReceiveFromCard(ChatRecord record, int fileId)
+        {
+            ReceivedFile item = FindReceived(record.Packet, fileId);
+            if (item == null) return;
+            bool queued = item.AutomaticPending && item.Status == "排队中";
+            if (!queued && item.Cancellation == null) return;
+            try
+            {
+                await CancelReceiveTask(record, fileId);
+            }
+            catch (Exception error)
+            {
+                if (IsDisposed) main.FileReceiveStatus("接收文件未完成：" + error.Message);
+                else Error("接收文件未完成", error.Message);
+            }
+        }
+
         private void FinishReceiveCancellation(ReceivedFile item)
         {
             // 等待下载退出期间可能已经保存成功，按当前附件复核，不能覆盖正式文件。
