@@ -23,6 +23,12 @@ final class LanReleaseQueue {
         boolean done;
         final AtomicBoolean sending = new AtomicBoolean();
         final AtomicBoolean transmitting = new AtomicBoolean();
+
+        boolean pause() { return body != null && body.startsWith("pause:"); }
+
+        boolean expired() {
+            return key != null && System.nanoTime() - createdAt >= TimeUnit.SECONDS.toNanos(pause() ? 60 : 600);
+        }
     }
 
     private final LanNode node;
@@ -53,24 +59,52 @@ final class LanReleaseQueue {
         queueRelease(peer, body, null);
     }
 
+    void cancelPendingPause(String deviceId, String fingerprint, long packet, int fileId) {
+        String key = deviceId + ":" + fingerprint + ":pause:" + packet + ":" + fileId;
+        synchronized (node.gate) {
+            PendingRelease removed = node.pendingReleases.remove(key);
+            if (removed != null) removed.done = true;
+        }
+    }
+
+    void cancelBatchPauses(String deviceId, String fingerprint, long packet) {
+        String prefix = deviceId + ":" + fingerprint + ":pause:" + packet + ":";
+        removeReleases(item -> item.key.startsWith(prefix));
+    }
+
+    private boolean makeRoom(String body) {
+        boolean pause = body.startsWith("pause:");
+        Collection<PendingRelease> queued = node.pendingReleases.values();
+        if (queued.size() < 1024 && (!pause || queued.stream().filter(PendingRelease::pause).count() < 64)) {
+            return true;
+        }
+        PendingRelease oldest = queued.stream().filter(PendingRelease::pause).findFirst().orElse(null);
+        if (oldest == null) {
+            if (pause) return false;
+            oldest = queued.stream().filter(item -> item.body != null && item.body.startsWith("stored:"))
+                    .findFirst().orElse(null);
+            if (oldest == null && body.startsWith("stored:")) return false;
+            if (oldest == null) oldest = queued.iterator().next();
+        }
+        node.pendingReleases.remove(oldest.key);
+        oldest.done = true;
+        return true;
+    }
+
     void queueRelease(Peer peer, String body, Runnable confirmed) {
         PendingRelease item;
         Peer target;
         int epoch;
         synchronized(node.gate) {
             if(node.closed||node.security==null||!node.security.isTrusted(peer.deviceId,peer.fingerprint))return;
-            removeReleases(value->System.nanoTime()-value.createdAt>=TimeUnit.MINUTES.toNanos(10));
+            removeReleases(PendingRelease::expired);
             String key=peer.deviceId+":"+peer.fingerprint+":"+body;
             PendingRelease pending = node.pendingReleases.get(key);
             if (pending != null) {
                 if (confirmed != null) pending.confirmed = confirmed;
                 return;
             }
-            if(node.pendingReleases.size()>=1024) {
-                PendingRelease stored=node.pendingReleases.values().stream().filter(value->value.body.startsWith("stored:")).findFirst().orElse(null);
-                if(stored==null&&body.startsWith("stored:"))return;
-                PendingRelease oldest=stored!=null?stored:node.pendingReleases.values().iterator().next();removeReleases(value->value==oldest);
-            }
+            if (!makeRoom(body)) return;
             item=new PendingRelease();item.key=key;item.deviceId=peer.deviceId;item.fingerprint=peer.fingerprint;item.body=body;item.createdAt=System.nanoTime();
             if(peer.endpoint!=null)item.peerHint=new Peer(peer.endpoint,peer.login,peer.host,peer.name,peer.group);
             item.confirmed = confirmed;
@@ -92,9 +126,10 @@ final class LanReleaseQueue {
 
     void retryReleases() {
         synchronized(node.gate) {
-            removeReleases(item->System.nanoTime()-item.createdAt>=TimeUnit.MINUTES.toNanos(10)||!node.security.isTrusted(item.deviceId,item.fingerprint));
+            removeReleases(item -> item.expired() || !node.security.isTrusted(item.deviceId, item.fingerprint));
             for(PendingRelease item:new ArrayList<>(node.pendingReleases.values())) {
-                if(item.done||item.sending.get()||item.attempts>=5||item.attempts>0&&System.nanoTime()-item.lastAttempt<
+                if (item.done || item.sending.get() || item.attempts >= (item.pause() ? 2 : 5)
+                        || item.attempts > 0 && System.nanoTime() - item.lastAttempt <
                     TimeUnit.SECONDS.toNanos(LanNode.RELEASE_RETRY_SECONDS[item.attempts-1]))continue;
                 Peer target = releaseTarget(item, false);
                 if (target != null) attemptRelease(item, target, node.transportEpoch);
@@ -123,7 +158,7 @@ final class LanReleaseQueue {
         node.sessions.requireSecurePeer(peer);
         synchronized (node.gate) {
             if (node.closed || epoch != node.transportEpoch || !node.security.isTrusted(peer.deviceId, peer.fingerprint)
-                    || item != null && item.done) return;
+                    || item != null && (item.done || item.expired())) return;
         }
         Socket raw=null;boolean claimed=false;
         java.util.concurrent.atomic.AtomicReference<ScheduledFuture<?>> deadline=new java.util.concurrent.atomic.AtomicReference<>();
@@ -137,7 +172,10 @@ final class LanReleaseQueue {
             try(SSLSocket tls=node.sessions.authenticatedClient(raw,peer.fingerprint)) {
                 Protocol.Packet remote=node.sessions.authenticateSecureClient(tls,peer.deviceId,peer.fingerprint,peer.name);
                 synchronized(node.gate) {
-                    if(node.closed||!node.security.isTrusted(peer.deviceId,peer.fingerprint)||item!=null&&(item.done||!item.transmitting.compareAndSet(false,true)))return;
+                    if (node.closed || epoch != node.transportEpoch
+                            || !node.security.isTrusted(peer.deviceId, peer.fingerprint)
+                            || item != null && (item.done || item.expired()
+                                    || !item.transmitting.compareAndSet(false, true))) return;
                     claimed=item!=null;
                 }
                 SecureIdentity.writeText(tls.getOutputStream(),"M\n"+node.port);SecureIdentity.writeFrame(tls.getOutputStream(),node.encode(Protocol.RELEASE,body,null));
@@ -166,11 +204,14 @@ final class LanReleaseQueue {
     void syncReleases(SSLSocket socket,String deviceId,String fingerprint)throws IOException {
         List<PendingRelease> due=new ArrayList<>();
         synchronized(node.gate) {
-            removeReleases(item->System.nanoTime()-item.createdAt>=TimeUnit.MINUTES.toNanos(10));
+            removeReleases(PendingRelease::expired);
             for(PendingRelease item:node.pendingReleases.values())if(deviceId.equals(item.deviceId)&&fingerprint.equals(item.fingerprint))due.add(item);
         }
         for(PendingRelease item:due) {
-            synchronized(node.gate){if(item.done||!node.security.isTrusted(deviceId,fingerprint)||!item.transmitting.compareAndSet(false,true))continue;}
+            synchronized (node.gate) {
+                if (item.done || item.expired() || !node.security.isTrusted(deviceId, fingerprint)
+                        || !item.transmitting.compareAndSet(false, true)) continue;
+            }
             try {
                 SecureIdentity.writeText(socket.getOutputStream(),"M");SecureIdentity.writeFrame(socket.getOutputStream(),node.encode(Protocol.RELEASE,item.body,null));
                 if(!"OK".equals(SecureIdentity.readText(socket.getInputStream(),16)))throw new IOException("文件通知同步未确认");

@@ -67,9 +67,8 @@ final class TaskSelection {
             button.setVisibility(View.GONE);
             button.setOnClickListener(v -> {
                 if (!v.isEnabled()) return;
-                if (action == Action.DELETE && files.isEmpty()) {
-                    reviewRecords(new LinkedHashSet<>(records), keys.size(), null);
-                } else start(action);
+                if (action == Action.DELETE) chooseDeletion();
+                else start(action);
             });
             actions.add(button);
             header.addView(button, new LinearLayout.LayoutParams(size, size));
@@ -207,13 +206,40 @@ final class TaskSelection {
                 pause |= host.transferTasksUi.batchActions.canPauseReceive(item, state);
                 resume |= host.transferTasksUi.resumeContact(item, state) != null;
                 if (TaskFileDeletion.candidate(service, item) != null) files.add(entry.getKey());
-                else if (TaskRecordDeletion.available(service, item, state)) records.add(entry.getKey());
+                if (TaskRecordDeletion.available(service, item, state)) records.add(entry.getKey());
             }
         }
         showAction(Action.PAUSE, pause, Action.PAUSE.label);
         showAction(Action.RESUME, resume, Action.RESUME.label);
-        boolean recordsOnly = files.isEmpty() && !records.isEmpty();
-        showAction(Action.DELETE, recordsOnly || !files.isEmpty(), recordsOnly ? "删除记录" : Action.DELETE.label);
+        String label = Action.DELETE.label;
+        if (!records.isEmpty() && files.isEmpty()) label = "删除记录";
+        else if (!files.containsAll(records)) label = "选择删除方式";
+        showAction(Action.DELETE, !records.isEmpty() || !files.isEmpty(), label);
+    }
+
+    private void chooseDeletion() {
+        if (loading || sheet != null && sheet.isShowing()) return;
+        Set<String> chosen = new LinkedHashSet<>(records);
+        if (files.isEmpty()) {
+            reviewRecords(chosen, keys.size(), null);
+        } else if (files.containsAll(chosen)) {
+            start(Action.DELETE);
+        } else {
+            ChatService source = host.service;
+            long version = generation;
+            long scope = adapter.selectionGeneration;
+            Set<String> chosenFiles = new LinkedHashSet<>(files);
+            LinearLayout options = host.column();
+            sheet = host.sheet("选择删除方式", options, null, null);
+            host.fileActionsUi.fileAction(options, sheet, "删除所选文件", I18n.tf("删除所选文件 ({0})", files.size()), () -> {
+                if (current(source, version) && scope == adapter.selectionGeneration) start(Action.DELETE, chosenFiles);
+            });
+            host.fileActionsUi.fileAction(options, sheet, "删除所选记录", I18n.tf("删除所选记录 ({0})", chosen.size()), () -> {
+                if (current(source, version) && scope == adapter.selectionGeneration) {
+                    reviewRecords(chosen, keys.size(), null);
+                }
+            });
+        }
     }
 
     private void showAction(Action action, boolean enabled, String label) {
@@ -232,11 +258,14 @@ final class TaskSelection {
     }
 
     private void start(Action action) {
+        start(action, new HashSet<>(action == Action.DELETE ? files : keys));
+    }
+
+    private void start(Action action, Set<String> chosen) {
         ChatService service = host.service;
         if (!active() || loading || service == null || !current(service, generation)
                 || sheet != null && sheet.isShowing()) return;
         // 固定点击时的删除范围，读取期间失效的文件不能转成删除记录或替换为新保存的文件。
-        Set<String> chosen = new HashSet<>(action == Action.DELETE ? files : keys);
         if (chosen.isEmpty()) return;
         long version = ++generation;
         setLoading(true);
@@ -274,18 +303,18 @@ final class TaskSelection {
     }
 
     void addRecordAction(LinearLayout content, Dialog menu, ChatStore.FileTask item) {
-        if (!TaskRecordDeletion.eligible(item, host.taskState(item))) return;
         ChatService service = host.service;
+        if (service == null || !TaskRecordDeletion.available(service, item, host.taskState(item))) return;
         long version = generation;
         long scope = adapter.selectionGeneration;
         host.fileActionsUi.fileAction(content, menu, "删除记录", () -> {
             if (current(service, version) && scope == adapter.selectionGeneration) {
-                reviewRecords(Collections.singleton(TaskPageQuery.taskKey(item)), 1, item.file.name);
+                reviewRecords(Collections.singleton(TaskPageQuery.taskKey(item)), 1, item);
             }
         });
     }
 
-    private void reviewRecords(Set<String> chosen, int selected, String name) {
+    private void reviewRecords(Set<String> chosen, int count, ChatStore.FileTask single) {
         ChatService service = host.service;
         if (chosen.isEmpty() || loading || service == null || !current(service, generation)
                 || sheet != null && sheet.isShowing()) return;
@@ -294,12 +323,17 @@ final class TaskSelection {
         TaskPageQuery query = new TaskPageQuery(adapter.selection(), chosen);
         TaskRecordDeletion deletion = new TaskRecordDeletion(service);
         String title = I18n.tf("删除 {0} 条附件记录？", chosen.size());
-        String summary = name == null ? "" : name + "\n";
-        if (selected > chosen.size()) {
-            summary = I18n.tf("已选 {0} 项，跳过 {1} 项。", selected, selected - chosen.size()) + "\n";
+        String summary = single == null ? "" : single.file.name + "\n";
+        if (count > chosen.size()) {
+            summary = I18n.tf("已选 {0} 项，跳过 {1} 项。", count, count - chosen.size()) + "\n";
         }
         boolean guestOnly = chosen.stream().allMatch(key -> key.startsWith("guest:"));
-        String detail = summary + I18n.t(guestOnly ? "仅删除本机记录，无法撤销。" : "同时从本机聊天中移除，无法撤销。");
+        boolean pending = chosen.stream().map(key -> single == null ? selected.get(key) : single)
+                .anyMatch(row -> row != null && row.message.outgoing
+                        && !TransferTasksUi.taskEnded(host.taskState(row)));
+        String detail = summary + I18n.t(guestOnly ? "仅删除本机记录，无法撤销。" : pending
+                ? "将同时停止未完成的发送邀请，仅删除本机记录并从聊天中移除，本机原文件与已保存文件均保留，无法撤销。"
+                : "仅删除本机记录并从本机聊天中移除，本机原文件与已保存文件均保留，无法撤销。");
         sheet = host.fileActionsUi.confirm(title, detail, "删除记录", () -> {
             if (!current(service, version) || loading || scope != adapter.selectionGeneration
                     || !query.sameFilter(adapter.selection())) return;

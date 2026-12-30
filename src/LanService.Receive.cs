@@ -138,12 +138,14 @@ namespace FeiqLight
                 Nickname = peer.DisplayName
             };
             RequireSecurePeer(snapshot.DeviceId,snapshot.Fingerprint);
+            CancelPendingPause(snapshot, packet, fileId);
             QueueRelease(snapshot, body, confirmed, noticeKey);
         }
         public Task<string> ReceiveFileAsync(Peer peer, long packet, Attachment file, string destination, IProgress<int> progress, CancellationToken cancel,
             bool renameOnCollision = false, IProgress<TransferProgress> details = null, Func<bool> keepPartial = null, bool requireTrust = false)
         {
             RequireSecurePeer(peer.DeviceId,peer.Fingerprint);
+            CancelPendingPause(peer, packet, file.Id);
             return Task.Factory.StartNew(()=>ReceiveSecureFile(peer,packet,file,destination,progress,cancel,renameOnCollision,details,keepPartial,requireTrust),cancel,TaskCreationOptions.LongRunning,TaskScheduler.Default);
         }
         public static string PartialPath(Peer peer, long packet, Attachment file, string destination)
@@ -355,6 +357,7 @@ namespace FeiqLight
                     }
                 }
                 if (CommitReceivedFile != null) CommitReceivedFile(peer, packet, file, path);
+                CancelPendingPause(peer, packet, file.Id);
                 SslStream finalStream=directStream??pd.PushedStream;
                 // 正式文件移动成功后，本地保存不可被远端确认失败改写；异常连接不再复用。
                 try {

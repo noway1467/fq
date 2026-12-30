@@ -47,6 +47,7 @@ final class TransferBatchActions {
 
     static boolean isFailedRetryableOutgoing(ChatStore.FileTask item, String state) {
         if (item == null || item.guestFile != null || !item.message.outgoing) return false;
+        if ("对方已暂停".equals(state)) return false;
         if (TransferTasksUi.taskEnded(state) || TransferTasksUi.taskComplete(state)
                 || TransferTasksUi.taskActive(state)) {
             return false;

@@ -11,6 +11,166 @@ import java.util.function.BooleanSupplier;
 import static org.junit.Assert.*;
 
 public final class NetworkRecoveryTest {
+    @Test public void pauseAndResumeOverLoopbackTlsKeepTheOriginalOfferAndBytes() throws Exception {
+        Events sent = new Events(), received = new Events();
+        try (LanNode sender = new LanNode(port(), true, "sender", "test", "发送", "", sent);
+             LanNode receiver = new LanNode(port(), true, "receiver", "test", "接收", "", received)) {
+            TlsFilePeer.enable(sender);
+            TlsFilePeer.enable(receiver);
+            sender.security().ensureTrusted(receiver.deviceId, receiver.security().fingerprint, "接收");
+            receiver.security().ensureTrusted(sender.deviceId, sender.security().fingerprint, "发送");
+            sender.start();
+            receiver.start();
+            LanNode.Peer target = new LanNode.Peer(LanNode.endpoint("127.0.0.1:" + receiver.port()),
+                    "receiver", "test", "接收", "");
+            target.deviceId = receiver.deviceId;
+            target.fingerprint = receiver.security().fingerprint;
+            byte[] payload = new byte[2 * 1024 * 1024];
+            new Random(29).nextBytes(payload);
+            File source = new File(sender.dataRoot, "暂停.bin");
+            File saved = new File(receiver.dataRoot, "续传.bin");
+            Files.write(source.toPath(), payload);
+            LanNode.Message message = sender.sendMessage(target, "", Collections.singletonList(source));
+            await(() -> !received.incoming.isEmpty() && !receiver.peers().isEmpty());
+            LanNode.Peer peer = receiver.peers().get(0);
+            Protocol.Attachment file = message.files.get(0);
+            receiver.setDownloadLimitKiB(512);
+            try (LanNode.Transfer transfer = new LanNode.Transfer()) {
+                try {
+                    receiver.receiveFile(peer, message.number, file, saved, transfer, percent -> {
+                        if (percent > 0 && percent < 100) transfer.pause();
+                    });
+                    fail("暂停后不能提交文件");
+                } catch (IOException stopped) {
+                    assertTrue(stopped.toString(), transfer.isPaused());
+                }
+            }
+            long offset = LanNode.partialLength(peer, message.number, file, saved);
+            assertTrue(offset > 0 && offset < payload.length);
+            receiver.notifyReceivePaused(peer, message.number, file.id);
+            await(() -> sent.progress.contains("对方已暂停"));
+            assertTrue(sender.canCancelOutgoingFile(target.id(), message.number, file.id));
+            receiver.setDownloadLimitKiB(0);
+            List<Integer> progress = new ArrayList<>();
+            try (LanNode.Transfer transfer = new LanNode.Transfer()) {
+                receiver.receiveFile(peer, message.number, file, saved, transfer, progress::add);
+            }
+            assertEquals((int) (offset * 100.0 / payload.length), progress.get(0).intValue());
+            await(() -> sent.progress.contains("对方已校验保存"));
+            assertArrayEquals(payload, Files.readAllBytes(saved.toPath()));
+            assertArrayEquals(payload, Files.readAllBytes(source.toPath()));
+        }
+    }
+
+    @Test public void pauseQueueIsBoundedTransientAndNeverReplacesReliableReleases() throws Exception {
+        try (LanNode node = new LanNode(port(), true, "local", "test", "接收", "", new Events())) {
+            TlsFilePeer.enable(node);
+            LanNode.Peer peer = offer(node, 1).peer;
+            peer.endpoint = null;
+            node.releaseQueue.queueRelease(peer, "cancel:12:1");
+            node.releaseQueue.queueRelease(peer, "reject:12:2");
+            node.releaseQueue.queueRelease(peer, "stored:12:3:" + "a".repeat(64));
+            for (int id = 0; id < 65; id++) node.notifyReceivePaused(peer, 13, id);
+            assertEquals(67, node.pendingReleases.size());
+            assertFalse(node.pendingReleases.values().stream().anyMatch(item -> "pause:13:0".equals(item.body)));
+            LanReleaseQueue.PendingRelease pause = node.pendingReleases.values().stream()
+                    .filter(item -> "pause:13:1".equals(item.body)).findFirst().orElseThrow();
+            node.cancelPendingPause(peer, 13, 1);
+            assertTrue(pause.done);
+            assertEquals(66, node.pendingReleases.size());
+            for (LanReleaseQueue.PendingRelease item : node.pendingReleases.values()) {
+                item.createdAt -= TimeUnit.SECONDS.toNanos(61);
+            }
+            node.releaseQueue.retryReleases();
+            assertEquals(3, node.pendingReleases.size());
+            node.notifyReceivePaused(peer, 14, 0);
+            synchronized (node.gate) { node.pool.cancelReverseRequests(); }
+            assertEquals(3, node.pendingReleases.size());
+            // 满队列且无 pause 时，pause 绝不顶掉可靠通知，cancel 仍能淘汰最旧 stored 进入队列。
+            for (int id = 10; node.pendingReleases.size() < 1024; id++) {
+                node.releaseQueue.queueRelease(peer, "stored:15:" + id + ":" + "b".repeat(64));
+            }
+            assertEquals(1024, node.pendingReleases.size());
+            node.notifyReceivePaused(peer, 16, 0);
+            assertFalse(node.pendingReleases.values().stream().anyMatch(LanReleaseQueue.PendingRelease::pause));
+            node.releaseQueue.queueRelease(peer, "cancel:16:1");
+            assertEquals(1024, node.pendingReleases.size());
+            assertTrue(node.pendingReleases.values().stream().anyMatch(item -> "cancel:16:1".equals(item.body)));
+            assertFalse(node.pendingReleases.values().stream()
+                    .anyMatch(item -> ("stored:12:3:" + "a".repeat(64)).equals(item.body)));
+        }
+    }
+
+    @Test public void pauseBelongsToOneStreamAndRecordDeletionCannotInterruptIt() throws Exception {
+        Events events = new Events();
+        try (LanNode node = new LanNode(port(), true, "local", "test", "发送", "", events);
+             Socket old = new Socket(); Socket next = new Socket()) {
+            TlsFilePeer.enable(node);
+            LanNode.Offer offer = offer(node, 1);
+            LanNode.Offer sibling = offer(node, 2);
+            LanNode.Offer[] selected = new LanNode.Offer[1];
+            long[] version = new long[1];
+            Protocol.Packet pause = new Protocol.Packet();
+            pause.deviceId = offer.deviceId;
+            pause.fingerprint = offer.fingerprint;
+            pause.body = "pause:42:1";
+            assertTrue(node.fileTransfer.tryBeginOfferStream("42:1", item -> true, old, version, selected));
+            long previous = version[0];
+            assertTrue(node.hasActiveOutgoingFile(offer.peer.id(), 42, 1));
+            assertFalse(node.hasActiveOutgoingFile(offer.peer.id(), 42, 2));
+            assertFalse(node.commitIdleFileDeletion(offer.peer.id(), 42, 1, "已送达", true, () -> true));
+            assertTrue(node.commitIdleFileDeletion(offer.peer.id(), 42, 2, "已送达", true, () -> true));
+            assertFalse(node.offering(offer.peer.id(), 42, 2));
+            assertTrue(sibling.file.isFile());
+            assertEquals(Collections.singletonList("已取消发送"), events.progress);
+            events.progress.clear();
+            node.offerStore.handleRelease(pause);
+            assertTrue(events.progress.isEmpty());
+            assertFalse(old.isClosed());
+            assertEquals(previous, offer.pausePendingForVersion);
+            assertTrue(node.fileTransfer.tryBeginOfferStream("42:1", item -> true, next, version, selected));
+            assertEquals(0, offer.pausePendingForVersion);
+            node.fileTransfer.interruptedOfferStream(offer, old, previous);
+            assertTrue(events.progress.isEmpty());
+            node.offerStore.handleRelease(pause);
+            node.fileTransfer.interruptedOfferStream(offer, next, version[0]);
+            assertEquals(Collections.singletonList("对方已暂停"), events.progress);
+            assertTrue(node.canCancelOutgoingFile(offer.peer.id(), 42, 1));
+        }
+    }
+
+    @Test public void offlineRecordRemovalRevokesOnlyTheSelectedInvitation() throws Exception {
+        Events events = new Events();
+        File root;
+        String peer;
+        try (LanNode node = new LanNode(port(), true, "local", "test", "发送", "", events)) {
+            TlsFilePeer.enable(node);
+            root = node.dataRoot;
+            peer = offer(node, 0).peer.id();
+            offer(node, 1);
+            offer(node, 2);
+            node.offerStore.saveOffers();
+        }
+        LanNode.cancelStoredOffer(root, peer, 42, 0);
+        File missing = new File(root, "file-2");
+        java.nio.file.attribute.FileTime modified = Files.getLastModifiedTime(missing.toPath());
+        Files.delete(missing.toPath());
+        try (LanNode loaded = new LanNode(port(), true, "local", "test", "发送", "", events)) {
+            loaded.configureSecurity(root, (name, code) -> true);
+            assertFalse(loaded.offering(peer, 42, 2));
+            assertTrue(loaded.commitIdleFileDeletion(peer, 42, 2, "已送达", true, () -> true));
+        }
+        Files.write(missing.toPath(), new byte[]{1, 2, 3});
+        Files.setLastModifiedTime(missing.toPath(), modified);
+        try (LanNode reopened = new LanNode(port(), true, "local", "test", "发送", "", events)) {
+            reopened.configureSecurity(root, (name, code) -> true);
+            assertFalse(reopened.offering(peer, 42, 0));
+            assertTrue(reopened.offering(peer, 42, 1));
+            assertFalse(reopened.offering(peer, 42, 2));
+            assertArrayEquals(new byte[]{1, 2, 3}, Files.readAllBytes(new File(root, "file-0").toPath()));
+        }
+    }
+
     @Test public void failedSnapshotRearmsAndClosingTimerKeepsCompletion() throws Exception {
         Events events = new Events();
         try (LanNode node = new LanNode(port(), true, "offers", "host", "发送", "", events)) {

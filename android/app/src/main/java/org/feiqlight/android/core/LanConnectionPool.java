@@ -188,6 +188,7 @@ final class LanConnectionPool {
     void cancelReverseRequests() {
         node.fileTransfer.closeFileBatches(null);
         node.transportEpoch++;
+        node.releaseQueue.removeReleases(LanReleaseQueue.PendingRelease::pause);
         for (LanNode.ReverseRequest request : node.reverseRequests.values()) {
             request.ready.countDown();
         }

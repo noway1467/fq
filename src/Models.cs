@@ -622,6 +622,7 @@ namespace FeiqLight
     public sealed class FileTransferState
     {
         internal const string AwaitingSave = "已发送，等待校验保存";
+        internal const string PeerPaused = "对方已暂停";
         internal const string ReplaySending = "重新发送中";
         internal const string ReplayAwaitingSave = "重新发送完毕，等待校验保存";
         internal const string ReplayInterrupted = "重新发送中断，保留上次结果";
@@ -736,6 +737,13 @@ namespace FeiqLight
         internal static bool ActiveStage(string state)
         {
             return MovingBytes(state) || Finishing(state) || state == "排队中" || Connecting(state);
+        }
+
+        internal static bool TaskEnded(string state)
+        {
+            return state != null && (IncomingBatchState.WasStored(state) || state == "对方已校验保存"
+                || state.Contains("已拒绝") || state.Contains("已取消发送") || state == "原附件已改变"
+                || state == "文件已删除或不可用" || state == IncomingBatchState.Imported);
         }
 
         internal static bool ShowsPercent(string state, int percent)

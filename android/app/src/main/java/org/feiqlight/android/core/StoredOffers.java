@@ -325,7 +325,27 @@ final class StoredOffers {
         return true;
     }
 
+    static boolean commitIdleFileDeletion(LanNode node, String peer, long packet, int fileId, String state,
+            boolean pendingOffer, java.util.function.BooleanSupplier commit) throws IOException {
+        // 与认领发送流、同号重试共用写锁，避免复核到删除之间出现新流。
+        synchronized (writer) {
+            if (node.closed || node.hasActiveOutgoingFile(peer, packet, fileId)) return false;
+            if (node.canCancelOutgoingFile(peer, packet, fileId)) {
+                if (!node.cancelOutgoingFile(peer, packet, fileId, state, true)) return false;
+            } else if (pendingOffer && node.dataRoot != null && !node.offering(peer, packet, fileId)) {
+                // 启动时原件暂不可读的邀请只从内存移除，仍须防止恢复授权后从快照重新发布。
+                LanNode.cancelStoredOffer(node.dataRoot, peer, packet, fileId);
+            }
+            return commit.getAsBoolean();
+        }
+    }
+
     static void cancel(File root, String peerId, Collection<Long> packets, boolean onlyUndelivered) throws IOException {
+        cancel(root, peerId, packets, onlyUndelivered, null);
+    }
+
+    static void cancel(File root, String peerId, Collection<Long> packets, boolean onlyUndelivered, Integer fileId)
+            throws IOException {
         if(packets.isEmpty())return;
         File saved=new File(root,"transfer-offers.dat");Set<Long> selectedPackets=new HashSet<>(packets);
         synchronized(writer){
@@ -343,6 +363,7 @@ final class StoredOffers {
                 metadataStart=bytes.length-input.available();states=readOfferStates(input);
             }
             spans.removeIf(span->{
+                if (fileId != null && span.file != fileId) return false;
                 StoredOfferState state=states.get(span.packet+":"+span.file);
                 Completion completion=completed.get(span.packet+":"+span.file);
                 boolean stored = completion != null && span.sha256.equals(completion.sha256)

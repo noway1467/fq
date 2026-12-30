@@ -118,6 +118,7 @@ final class LanFileTransfer {
             if(!node.closed&&offer!=null&&!offer.canceled&&!offer.sourceMissing&&offer.expires>=System.nanoTime()&&authorize.test(offer)){
                 offer.expires=System.nanoTime()+TimeUnit.DAYS.toNanos(7);
                 version[0]=++offer.progressVersion;
+                offer.pausePendingForVersion = 0;
                 offer.activeSockets.add(client);
                 offer.activeStreams.put(client,version[0]);
                 selected[0]=offer;
@@ -131,18 +132,41 @@ final class LanFileTransfer {
 
     void endOfferStream(Offer offer,Socket client){if(offer!=null&&client!=null)synchronized(node.gate){offer.activeSockets.remove(client);offer.activeStreams.remove(client);}}
 
+    void pauseOfferStream(Protocol.Packet sender, Protocol.Cancellation pause) {
+        Offer offer;
+        long version;
+        int percent;
+        synchronized (node.gate) {
+            offer = node.offers.get(pause.packet + ":" + pause.fileId);
+            if (offer == null || offer.canceled || LanOfferStore.isOfferCompleted(offer)
+                    || !Objects.equals(offer.deviceId, sender.deviceId)
+                    || !Objects.equals(offer.fingerprint, sender.fingerprint)) return;
+            if (!offer.activeStreams.isEmpty()) {
+                offer.pausePendingForVersion = offer.progressVersion;
+                return;
+            }
+            version = ++offer.progressVersion;
+            offer.state = "对方已暂停";
+            percent = offer.percent;
+        }
+        node.offerStore.progress(offer, version, percent, "对方已暂停");
+    }
+
     void interruptedOfferStream(Offer offer,Socket client,long version) {
         int percent;
+        boolean paused;
         synchronized(node.gate) {
             endOfferStream(offer,client);
             if(offer.canceled)return;
+            paused = offer.pausePendingForVersion == version;
+            if (paused) offer.pausePendingForVersion = 0;
             if(!offer.activeStreams.isEmpty()) {
                 if(offer.progressVersion==version)offer.progressVersion=Collections.max(offer.activeStreams.values());
                 return;
             }
             percent=offer.percent;
         }
-        node.offerStore.progress(offer,version,percent,"传输中断或保存确认未送达");
+        node.offerStore.progress(offer, version, percent, paused ? "对方已暂停" : "传输中断或保存确认未送达");
     }
 
     static int storedTimeoutMilliseconds(long size) {
@@ -213,7 +237,12 @@ final class LanFileTransfer {
                     if(lastWrite.get()-renewed>=TimeUnit.SECONDS.toNanos(5)) {
                         renewed=lastWrite.get();synchronized(node.gate){offer.expires=renewed+TimeUnit.DAYS.toNanos(7);}
                     }
-                    if(rate.update(sent,(System.nanoTime()-startedAt)/1000000.0))node.offerStore.progress(offer,version,(int)(sent*100.0/Math.max(1,offer.size)),"发送中",rate.bytesPerSecond());
+                    if(rate.update(sent,(System.nanoTime()-startedAt)/1000000.0)) {
+                        synchronized (node.gate) {
+                            if (offer.pausePendingForVersion == version) offer.pausePendingForVersion = 0;
+                        }
+                        node.offerStore.progress(offer,version,(int)(sent*100.0/Math.max(1,offer.size)),"发送中",rate.bytesPerSecond());
+                    }
                 }
             }
             socket.getOutputStream().flush();
@@ -376,6 +405,7 @@ final class LanFileTransfer {
                 if(!hash.toString().equals(file.sha256)){output.truncate(0);throw new IOException("文件校验失败，已清除错误断点");}
             }
             if(transfer.isCancelled())throw new IOException("已取消传输");Files.move(part.toPath(),destination.toPath());
+            node.cancelPendingPause(peer, packet, file.id);
             SSLSocket socket=directTls!=null?directTls:pd.pushedSocket;
             // 本地提交成功后仍要继续 SAF 导出；远端边界丢失只丢弃复用连接。
             try {
@@ -433,6 +463,7 @@ final class LanFileTransfer {
 
     void receiveFile(Peer peer,long packet,Protocol.Attachment file,File destination,Transfer transfer,Progress progress) throws IOException {
         node.sessions.requireSecurePeer(peer.deviceId,peer.fingerprint);
+        if (!transfer.isCancelled()) node.cancelPendingPause(peer, packet, file.id);
         String key=destination.getCanonicalPath();
         File part=partialFile(peer,packet,file,destination).getAbsoluteFile(),legacy=legacyPartial(peer,packet,file,destination).getAbsoluteFile();
         synchronized(LanNode.receivingPaths) { if(!LanNode.receivingPaths.add(key)) throw new IOException("同一目标正在接收，请等待当前任务完成");LanNode.activePartials.add(part);LanNode.activePartials.add(legacy); }

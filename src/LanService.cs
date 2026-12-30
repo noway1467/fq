@@ -49,6 +49,7 @@ namespace FeiqLight
             public bool Canceled, Stored, SourceMissing;
             public FileStamp? VerifiedSource;
             public long VerifiedChangeTime;
+            public long PausePendingForVersion;
             public readonly HashSet<TcpClient> ActiveClients = new HashSet<TcpClient>();
             public readonly Dictionary<TcpClient,long> ActiveStreams = new Dictionary<TcpClient,long>();
         }

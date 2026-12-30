@@ -76,6 +76,16 @@ namespace FeiqLight
             return text.Length != 0 && text.All(ch => ch >= '0' && ch <= '9' || hex &&
                 (ch >= 'a' && ch <= 'f' || ch >= 'A' && ch <= 'F'));
         }
+        public static bool TryParsePause(string body, out long packet, out int fileId)
+        {
+            packet = 0;
+            fileId = 0;
+            if (body == null || !body.StartsWith("pause:", StringComparison.Ordinal)) return false;
+            string[] fields = body.Substring(6).Split(':');
+            return fields.Length == 2 && AsciiNumber(fields[0], false) && AsciiNumber(fields[1], false)
+                && Int64.TryParse(fields[0], NumberStyles.None, CultureInfo.InvariantCulture, out packet) && packet > 0
+                && Int32.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out fileId);
+        }
         public static bool TryParseCancellation(string body, out long packet, out int? fileId)
         {
             packet = 0; fileId = null;

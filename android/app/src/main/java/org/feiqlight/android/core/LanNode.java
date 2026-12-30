@@ -247,6 +247,7 @@ public final class LanNode implements AutoCloseable {
     static final class Offer {
         File file;
         long size, modified, expires, packet, id, progressVersion;
+        long pausePendingForVersion;
         Source source;
         Peer peer;
         Message message;
@@ -640,6 +641,13 @@ public final class LanNode implements AutoCloseable {
     public boolean canCancelOutgoingFile(String peerId, long packet, int fileId) {
         return offerStore.canCancelOutgoingFile(peerId, packet, fileId);
     }
+    public boolean hasActiveOutgoingFile(String peerId, long packet, int fileId) {
+        return offerStore.hasActiveOutgoingFile(peerId, packet, fileId);
+    }
+    public boolean commitIdleFileDeletion(String peerId, long packet, int fileId, String state,
+            boolean pendingOffer, java.util.function.BooleanSupplier commit) throws IOException {
+        return StoredOffers.commitIdleFileDeletion(this, peerId, packet, fileId, state, pendingOffer, commit);
+    }
     public boolean cancelOutgoingFile(String peerId, long packet, int fileId, String state, boolean notify) throws IOException {
         return offerStore.cancelOutgoingFile(peerId, packet, fileId, state, notify);
     }
@@ -669,6 +677,9 @@ public final class LanNode implements AutoCloseable {
     }
     public static void cancelStoredOffers(File root, String peerId, long packet) throws IOException {
         StoredOffers.cancel(root, peerId, Collections.singleton(packet), false);
+    }
+    public static void cancelStoredOffer(File root, String peerId, long packet, int fileId) throws IOException {
+        StoredOffers.cancel(root, peerId, Collections.singleton(packet), false, fileId);
     }
     public void restoreOutgoingStates(Map<String, String> states) throws IOException { offerStore.restoreOutgoingStates(states); }
     public void replayCompletedOutgoingStates() { offerStore.replayCompletedOutgoingStates(); }
@@ -715,12 +726,20 @@ public final class LanNode implements AutoCloseable {
     private Peer releaseTarget(PendingRelease item, boolean allowHint) { return releaseQueue.releaseTarget(item, allowHint); }
     private void queueRelease(Peer peer, String body) { releaseQueue.queueRelease(peer, body); }
     private void retryReleases() { releaseQueue.retryReleases(); }
+    public void notifyReceivePaused(Peer peer, long packet, int fileId) {
+        if (packet > 0 && fileId >= 0) releaseQueue.queueRelease(peer, "pause:" + packet + ":" + fileId);
+    }
+    public void cancelPendingPause(Peer peer, long packet, Integer fileId) {
+        if (fileId == null) releaseQueue.cancelBatchPauses(peer.deviceId, peer.fingerprint, packet);
+        else releaseQueue.cancelPendingPause(peer.deviceId, peer.fingerprint, packet, fileId);
+    }
     public void reject(Peer peer, long packet) throws IOException { reject(peer, packet, null); }
     public void reject(Peer peer, long packet, Integer fileId) throws IOException {
         reject(peer, packet, fileId, null);
     }
     public void reject(Peer peer, long packet, Integer fileId, Runnable confirmed) throws IOException {
         if (fileId != null && fileId < 0) throw new IllegalArgumentException("附件编号无效");
+        cancelPendingPause(peer, packet, fileId);
         requireSecurePeer(peer);
         String body = fileId == null ? Long.toString(packet) : "reject:" + packet + ":" + fileId;
         releaseQueue.queueRelease(peer, body, confirmed);

@@ -150,6 +150,12 @@ namespace FeiqLight
                     return;
                 }
                 long messageId;
+                int pausedFileId;
+                if (Protocol.TryParsePause(packet.Body, out messageId, out pausedFileId))
+                {
+                    PauseOutgoingOffer(packet, messageId, pausedFileId, epoch);
+                    return;
+                }
                 if ((packet.Body ?? "").StartsWith("cancel:", StringComparison.Ordinal))
                 {
                     int? fileId;
@@ -388,7 +394,8 @@ namespace FeiqLight
         {
             lock (gate) { Offer offer; return offers.TryGetValue(packet + ":" + fileId, out offer) && offer.Record.PeerId == peerId && !offer.Canceled && !IsOfferCompleted(offer); }
         }
-        public bool CancelOutgoingFile(string peerId, long packet, int fileId, string knownState = null, bool notify = true)
+        public bool CancelOutgoingFile(string peerId, long packet, int fileId, string knownState = null,
+            bool notify = true, bool onlyIfIdle = false)
         {
             Offer selected; Pending delivery = null; TcpClient connecting = null; TcpClient[] clients; Peer target; long version; bool ended;
             lock (offerWriter)
@@ -397,7 +404,8 @@ namespace FeiqLight
                 string key = packet + ":" + fileId;
                 lock (gate)
                 {
-                    if (!offers.TryGetValue(key, out selected) || selected.Record.PeerId != peerId || selected.Canceled || IsOfferCompleted(selected)) return false;
+                    if (!offers.TryGetValue(key, out selected) || selected.Record.PeerId != peerId || selected.Canceled
+                        || IsOfferCompleted(selected) || onlyIfIdle && selected.ActiveClients.Count > 0) return false;
                     remaining = new Dictionary<string, Offer>(offers); remaining.Remove(key);
                     Pending candidate;
                     if (pending.TryGetValue(packet, out candidate) && candidate.Record.PeerId == peerId && !candidate.Canceled && !candidate.Delivered) delivery = candidate;

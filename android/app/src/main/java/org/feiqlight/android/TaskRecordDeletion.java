@@ -3,16 +3,14 @@ package org.feiqlight.android;
 import android.database.sqlite.SQLiteException;
 import java.io.File;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
-import org.feiqlight.android.core.IncomingBatchState;
 import org.feiqlight.android.core.LanNode;
 import org.feiqlight.android.core.Protocol;
 
-/** 仅移除已缺失的本机附件记录。确认后从选择索引取回当前项，写入前逐件复核。 */
+/** 仅移除本机附件记录。接收文件与发送原件始终保留，未结束的发送邀请须先撤销。 */
 final class TaskRecordDeletion {
     private record Target(ChatStore.FileTask row, File local, ChatService.FileProgress progress) { }
 
@@ -29,17 +27,14 @@ final class TaskRecordDeletion {
     }
 
     static boolean eligible(ChatStore.FileTask row, String state) {
-        if (row.message.outgoing) {
-            return "对方已校验保存".equals(state) && row.sourceState == ReceivedStorage.SourceState.MISSING;
-        }
-        return !row.stored && !row.unavailable && IncomingBatchState.DELETED.equals(state);
+        return row.message.outgoing ? !TransferTasksUi.taskActive(state) : TransferTasksUi.taskEnded(state);
     }
 
     static boolean available(ChatService service, ChatStore.FileTask row, String state) {
         if (!eligible(row, state)) return false;
         String key = TaskPageQuery.taskKey(row);
         if (service.replayProgress.containsKey(key)) return false;
-        if (row.message.outgoing) return true;
+        if (row.message.outgoing) return !service.hasActiveOutgoingFile(row.peer, row.message.number, row.file.id);
         File local = row.guestFile != null ? row.guestFile
                 : service.receivedFile(row.peer, row.message.number, row.file);
         return !service.activeReceives.containsKey(key) && !service.waiting.containsKey(local.getName())
@@ -94,29 +89,49 @@ final class TaskRecordDeletion {
 
     private boolean remove(Target target) throws IOException {
         ChatStore.FileTask row = target.row;
-        if (target.local != null && (!Files.notExists(target.local.toPath())
-                || service.storage.saved(target.local) != null)) return false;
         if (row.guestFile != null) return service.receivedFiles.removeGuestRecord(row, epoch);
         LanNode.Message latest = service.store.findMessage(row.peer, row.message.number, row.message.outgoing);
         if (latest == null || latest.time != row.message.time) return false;
         ChatStore.TransferState state = service.store.authoritativeTransfer(
                 row.peer, latest.number, row.file.id, latest.outgoing, latest.state);
-        // 外部删除不会改写保存回执；实际缺失已在上面复核，不要求数据库先迁移到删除态。
-        if (state == null || !(latest.outgoing ? "对方已校验保存".equals(state.state)
-                : IncomingBatchState.wasStored(state.state))) return false;
-        for (int i = 0; i < latest.files.size(); i++) {
-            Protocol.Attachment file = latest.files.get(i);
+        String current = state == null ? TransferTasksUi.taskState(row, null) : state.state;
+        if (!eligible(row, current)) return false;
+        for (Protocol.Attachment file : latest.files) {
             if (file.id != row.file.id) continue;
             if (file.size != row.file.size || !file.name.equals(row.file.name)
                     || !Objects.equals(file.sha256, row.file.sha256)) return false;
-            if (latest.outgoing && (latest.localPaths.size() != latest.files.size()
-                    || latest.localPaths.get(i).isEmpty()
-                    || service.storage.outgoingState(latest, i) != ReceivedStorage.SourceState.MISSING)) return false;
             if (!service.receiveCurrent(epoch)) return false;
-            service.store.deleteAttachmentRecord(row.peer, latest.number, latest.outgoing, file.id);
+            if (latest.outgoing) return removeOutgoing(row, latest, current);
+            // 主线程占用期间所有接收入口均禁止重新排队，后台只读并发状态。
+            if (!service.receivedFileOperations.contains(target.local)
+                    || service.activeReceives.containsKey(TaskPageQuery.taskKey(row))
+                    || service.receives.rejecting(row.peer, latest.number, file.id)) return false;
+            service.store.deleteAttachmentRecord(row.peer, latest.number, false, file.id);
             return true;
         }
         return false;
+    }
+
+    private boolean removeOutgoing(ChatStore.FileTask row, LanNode.Message latest, String state) throws IOException {
+        LanNode node = service.node;
+        boolean pending = !TransferTasksUi.taskEnded(state);
+        if (node != null) {
+            return node.commitIdleFileDeletion(row.peer, latest.number, row.file.id, latest.state, pending,
+                    () -> commitOutgoing(row));
+        }
+        if (service.connecting) return false;
+        if (pending) {
+            File root = new File(service.getFilesDir(), "security");
+            LanNode.cancelStoredOffer(root, row.peer, latest.number, row.file.id);
+        }
+        return commitOutgoing(row);
+    }
+
+    private boolean commitOutgoing(ChatStore.FileTask row) {
+        if (!service.receiveCurrent(epoch)) return false;
+        service.store.deleteAttachmentRecord(row.peer, row.message.number, true, row.file.id);
+        service.retrying.remove(row.peer + "/" + row.message.number);
+        return true;
     }
 
     private void finish(int count, Consumer<String> done) {
@@ -127,7 +142,8 @@ final class TaskRecordDeletion {
         for (Target target : deleted) {
             if (target.row.guestFile != null) continue;
             String key = TaskPageQuery.taskKey(target.row);
-            if (service.fileProgress.get(key) != target.progress || service.replayProgress.containsKey(key)
+            if (!target.row.message.outgoing && service.fileProgress.get(key) != target.progress
+                    || service.replayProgress.containsKey(key)
                     || service.activeReceives.containsKey(key)
                     || target.local != null && service.waiting.containsKey(target.local.getName())) continue;
             service.fileProgress.remove(key);

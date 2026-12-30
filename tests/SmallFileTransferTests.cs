@@ -143,6 +143,7 @@ namespace FeiqLight.Tests
             }
             if(selected=="all"||selected=="progress")Run("真实续传、再次拉取都从实际断点报告到保存确认",()=>ProgressStages(Path.Combine(root,"progress")));
             if(selected=="all"||selected=="progress"||selected=="sync") {
+                Run("暂停通知严格解析、真实 TLS 暂停与续传、迟到通知隔离", () => PauseAndResume(Path.Combine(root, "pause")));
                 Run("并发落败流不报中断且存活流保存确认必达",()=>ConcurrentStreams(Path.Combine(root,"streams")));
                 Run("取消拒收经S补发、撤信清队列及通知有界",()=>ReliableReleases(Path.Combine(root,"releases")));
                 Run("落盘后丢回执经S补确认且拒绝伪造摘要",()=>LostStored(Path.Combine(root,"lost-stored")));
@@ -460,6 +461,86 @@ namespace FeiqLight.Tests
             Check(SecureIdentity.ReadText(tls,256).StartsWith("OK\n",StringComparison.Ordinal),"文件请求未成功");
             SecureIdentity.ReadBytes(tls,(int)item.Item2.Size);return tls;
         }
+        private static void PauseAndResume(string root)
+        {
+            long packet;
+            int fileId;
+            Check(Protocol.TryParsePause("pause:9223372036854775807:2147483647", out packet, out fileId)
+                && packet == Int64.MaxValue && fileId == Int32.MaxValue, "暂停编号上限解析失败");
+            Check(Protocol.TryParsePause("pause:1:0", out packet, out fileId) && packet == 1 && fileId == 0,
+                "首个附件编号解析失败");
+            foreach (string bad in new[] { null, "", "pause:0:0", "pause:1:", "pause:1", "pause:1:2:3", "Pause:1:0",
+                "pause:+1:0", "pause:1:-1", "pause:１:0", "pause:1:０", "pause:1: 0", "pause:1:0\0",
+                "pause:9223372036854775808:0", "pause:1:2147483648" })
+                Check(!Protocol.TryParsePause(bad, out packet, out fileId), "接受非法暂停通知：" + bad);
+
+            using (var pair = new Pair(root))
+            {
+                var item = pair.Send(1).Single();
+                long number = item.Item1;
+                int id = item.Item2.Id;
+                var events = new ConcurrentQueue<string>();
+                pair.A.TransferChanged += (record, index, percent, stage, rate) => events.Enqueue(stage);
+                var offers = (IDictionary)Field(pair.A, "offers");
+                object offer = offers[number + ":" + id];
+                Func<bool> pending = () => {
+                    lock (Field(pair.A, "gate")) return (long)Field(offer, "PausePendingForVersion") > 0;
+                };
+                // 未识别的 ReleaseFiles 必须像旧端一样确认后忽略，不能当作整批拒收。
+                Invoke(pair.B, "SendReleaseFiles", pair.Back, "future-pause:" + number + ":" + id);
+                Check(Offers(pair.A) == 1 && events.IsEmpty, "未知通知改变了邀请");
+                TcpClient client;
+                using (SslStream stream = FileRequest(pair, item, out client))
+                using (client)
+                {
+                    pair.B.NotifyReceivePaused(pair.Back, number, id);
+                    Wait(pending, "活动流没有收到暂停通知");
+                    Check(pair.A.HasActiveOutgoingTransfer(pair.Target.Id, number, id)
+                        && !pair.A.CancelOutgoingFile(pair.Target.Id, number, id, "已送达", true, true), "删记录强杀活动流");
+                }
+                Wait(() => events.Contains("对方已暂停"), "暂停断流误报中断");
+                Check(!events.Contains("传输中断或保存确认未送达") && pair.A.CanCancelOutgoingFile(pair.Target.Id, number, id)
+                    && !pending(), "暂停丢失授权或残留旧代次");
+
+                using (SslStream stream = FileRequest(pair, item, out client))
+                using (client)
+                {
+                    Wait(() => events.LastOrDefault() == FileTransferState.AwaitingSave, "恢复后没有继续发送");
+                    Invoke(pair.B, "SendReleaseFiles", pair.Back, "pause:" + number + ":" + id);
+                    Check(pending(), "未标记活动流暂停");
+                    TcpClient newer;
+                    using (SslStream second = FileRequest(pair, item, out newer))
+                    using (newer)
+                        Check(!pending(), "续传沿用了旧连接的暂停");
+                }
+                Wait(() => events.LastOrDefault() == "传输中断或保存确认未送达", "旧暂停污染了新断流");
+                Invoke(pair.B, "SendReleaseFiles", pair.Back, "pause:" + number + ":" + id);
+                Check(events.Last() == "对方已暂停", "断流后收到暂停仍显示中断");
+                string target = Path.Combine(root, "resumed.bin");
+                File.WriteAllBytes(LanService.PartialPath(pair.Back, number, item.Item2, target), new byte[] { 3, 5 });
+                int before = events.Count;
+                Task<string> resumed;
+                lock (Field(pair.B, "gate"))
+                {
+                    var notices = (IDictionary)Field(pair.B, "pendingReleases");
+                    IPEndPoint endpoint = pair.Back.Endpoint;
+                    pair.Back.Online = false;
+                    pair.Back.Endpoint = new IPEndPoint(IPAddress.Parse("192.0.2.1"), pair.A.Port);
+                    pair.B.NotifyReceivePaused(pair.Back, number, id);
+                    Check(notices.Count == 1, "未能模拟暂停通知待发");
+                    pair.Back.Endpoint = endpoint;
+                    pair.Back.Online = true;
+                    resumed = pair.B.ReceiveFileAsync(pair.Back, number, item.Item2, target, null, CancellationToken.None);
+                    Check(notices.Count == 0, "立即续传仍保留待发暂停通知");
+                }
+                resumed.GetAwaiter().GetResult();
+                Wait(() => events.LastOrDefault() == "对方已校验保存", "续传没有保存回执");
+                Invoke(pair.B, "SendReleaseFiles", pair.Back, "pause:" + number + ":" + id);
+                Check(events.Skip(before).First() == "发送中" && events.Last() == "对方已校验保存"
+                    && File.ReadAllBytes(target).SequenceEqual(File.ReadAllBytes(pair.Source)), "续传字节错误或迟到暂停覆盖了保存");
+            }
+        }
+
         private static void ConcurrentStreams(string root)
         {
             using(var pair=new Pair(root)) {
@@ -499,8 +580,26 @@ namespace FeiqLight.Tests
                 pair.Target.Online=false;pair.Target.Endpoint=new IPEndPoint(IPAddress.Parse("192.0.2.1"),pair.B.Port);
                 ChatRecord silent=pair.A.SendMessage(pair.Target,"",new[]{pair.Source});pair.A.CancelOutgoing(pair.Target.Id,silent.Packet,"未确认送达",false);
                 lock(Field(pair.A,"gate"))Check(((IDictionary)Field(pair.A,"pendingReleases")).Count==0,"notify=false仍发送通知");
+                var notices = (IDictionary)Field(pair.A, "pendingReleases");
+                for (int i = 0; i < 65; i++) pair.A.NotifyReceivePaused(pair.Target, 31, i);
+                lock (Field(pair.A, "gate"))
+                {
+                    Check(notices.Count == 64 && notices.Values.Cast<object>().All(item => (string)Field(item, "Body") != "pause:31:0"),
+                        "暂停通知未限制在 64 项或未优先淘汰最旧项");
+                    pair.A.CancelPendingPause(pair.Target, 31, 1);
+                    Check(notices.Count == 63, "继续接收未取消待发暂停通知");
+                    foreach (object item in notices.Values)
+                        item.GetType().GetField("CreatedAt", BindingFlags.Instance | BindingFlags.NonPublic)
+                            .SetValue(item, TimeSpan.FromSeconds(-61));
+                    Invoke(pair.A, "RetryReleases");
+                    Check(notices.Count == 0, "过期暂停通知仍可补发");
+                }
                 for (int i = 0; i < 1030; i++)
                     Invoke(pair.A, "QueueRelease", pair.Target, "cancel:" + (200000 + i), null, null);
+                pair.A.NotifyReceivePaused(pair.Target, 32, 0);
+                lock (Field(pair.A, "gate"))
+                    Check(notices.Values.Cast<object>().All(item => ((string)Field(item, "Body")).StartsWith("cancel:")),
+                        "满额时暂停通知挤掉取消通知");
                 lock(Field(pair.A,"gate"))Check(((IDictionary)Field(pair.A,"pendingReleases")).Count==1024,"通知队列超上限");
                 pair.A.Security.Forget(BId);lock(Field(pair.A,"gate"))Check(((IDictionary)Field(pair.A,"pendingReleases")).Count==0,"撤信没有清通知");
             }

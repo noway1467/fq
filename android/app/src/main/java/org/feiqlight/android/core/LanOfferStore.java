@@ -60,6 +60,12 @@ final class LanOfferStore {
             return offer!=null&&offer.peer.id().equals(peerId)&&!offer.canceled&&!isOfferCompleted(offer);
         }
     }
+    boolean hasActiveOutgoingFile(String peerId, long packet, int fileId) {
+        synchronized (node.gate) {
+            Offer offer = node.offers.get(packet + ":" + fileId);
+            return offer != null && offer.peer.id().equals(peerId) && !offer.activeSockets.isEmpty();
+        }
+    }
     boolean cancelOutgoingFile(String peerId,long packet,int fileId,String knownState,boolean notify)throws IOException {
         Offer selected;Pending delivery;Peer target;Socket connecting=null;List<Socket> sockets;boolean ended;
         synchronized(StoredOffers.writer) {
@@ -703,6 +709,11 @@ final class LanOfferStore {
     void handleRelease(Protocol.Packet p) throws IOException {
         synchronized (StoredOffers.writer) {
             if (!node.security.isTrusted(p.deviceId, p.fingerprint)) return;
+            if (p.body.startsWith("pause:")) {
+                Protocol.Cancellation pause = Protocol.parsePause(p.body);
+                if (pause != null) node.fileTransfer.pauseOfferStream(p, pause);
+                return;
+            }
             if (p.body.startsWith("stored:")) {
                 String[] fields = p.body.substring(7).split(":", -1);
                 if (fields.length != 3 || !fields[0].matches("[0-9]+")

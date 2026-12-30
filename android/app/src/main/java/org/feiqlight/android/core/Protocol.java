@@ -84,7 +84,17 @@ public final class Protocol {
     }
     public static Cancellation parseCancellation(String body) {
         if(body==null||!body.startsWith("cancel:"))return null;
-        String[] fields=body.substring(7).split(":",-1);
+        return parseTarget(body.substring(7), false);
+    }
+
+    public static Cancellation parsePause(String body) {
+        if (body == null || !body.startsWith("pause:")) return null;
+        return parseTarget(body.substring(6), true);
+    }
+
+    private static Cancellation parseTarget(String value, boolean requireFile) {
+        String[] fields = value.split(":", -1);
+        if (requireFile && fields.length != 2) return null;
         if(fields.length<1||fields.length>2||!asciiNumber(fields[0],false))return null;
         try {
             long packet=Long.parseLong(fields[0]);if(packet<=0)return null;

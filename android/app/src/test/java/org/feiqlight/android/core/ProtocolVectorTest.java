@@ -15,6 +15,18 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk=35)
 public final class ProtocolVectorTest {
+    @Test public void pauseRequiresExactlyTwoUnsignedAsciiNumbers() {
+        Protocol.Cancellation max = Protocol.parsePause("pause:9223372036854775807:2147483647");
+        assertEquals(Long.MAX_VALUE, max.packet);
+        assertEquals(Integer.valueOf(Integer.MAX_VALUE), max.fileId);
+        assertEquals(Integer.valueOf(0), Protocol.parsePause("pause:1:0").fileId);
+        for (String invalid : new String[]{null, "pause:", "pause:1", "pause:1:", "pause:0:1", "pause:-1:0",
+                "pause:1:-1", "pause:1:1:", "pause:1:2:3", "pause:1:+1", "pause:１２:3", "pause:1:２", "pause:1:2 ",
+                "pause:9223372036854775808:0", "pause:1:2147483648", "cancel:1:0", "PAUSE:1:0"}) {
+            assertNull(invalid, Protocol.parsePause(invalid));
+        }
+    }
+
     private static String text(JSONObject value,String key) {return value.isNull(key)?null:value.optString(key,null);}
     private static void equal(Object expected,Object actual,String context)throws Exception {
         if(expected==JSONObject.NULL) {assertTrue(context,actual==null||actual==JSONObject.NULL);return;}
@@ -73,8 +85,10 @@ public final class ProtocolVectorTest {
                 ByteArrayOutputStream replyWire=new ByteArrayOutputStream();replyWire.write(Protocol.encode(1,"a","b",Protocol.MESSAGE|Protocol.UTF8,"正文",""));replyWire.write(input.getBytes(java.nio.charset.StandardCharsets.UTF_8));
                 Protocol.Packet reply=Protocol.parse(replyWire.toByteArray());
                 return new JSONObject().put("body",reply.body).put("deviceId",reply.replyDeviceId==null?JSONObject.NULL:reply.replyDeviceId).put("packet",reply.replyPacket);
+            case "pause":
             case "cancel":
-                Protocol.Cancellation canceled=Protocol.parseCancellation(input);
+                Protocol.Cancellation canceled = "pause".equals(test.getString("op"))
+                        ? Protocol.parsePause(input) : Protocol.parseCancellation(input);
                 return canceled==null?null:new JSONObject().put("packet",canceled.packet).put("fileId",canceled.fileId==null?JSONObject.NULL:canceled.fileId);
             case "pair":return SecureIdentity.pairCode(input,test.getString("second"));
             case "avatar":return Protocol.normalizeAvatar(input);

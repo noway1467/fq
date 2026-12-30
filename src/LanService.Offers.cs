@@ -340,12 +340,39 @@ namespace FeiqLight
         private static bool IsOfferCompleted(Offer offer) { return offer!=null&&(offer.Stored||offer.TransferState=="已发送（非保存确认）"||offer.TransferState=="对方已校验保存"); }
         private static bool IsUnconfirmedState(string state) { string s=state??"";return s=="等待确认"||s.Contains("未确认")||s.Contains("失败"); }
 
+        private void PauseOutgoingOffer(Packet packet, long messageId, int fileId, int epoch)
+        {
+            Offer offer;
+            long version;
+            int percent;
+            lock (gate)
+            {
+                if (disposed || epoch != transportEpoch || !Security.IsTrusted(packet.DeviceId, packet.Fingerprint)
+                    || !offers.TryGetValue(messageId + ":" + fileId, out offer) || offer.Canceled || IsOfferCompleted(offer)
+                    || offer.DeviceId != packet.DeviceId || offer.Fingerprint != packet.Fingerprint) return;
+                // 暂停通知和旧连接断流可任意先到，不能用迟到通知关闭新一轮续传。
+                if (offer.ActiveStreams.Count > 0)
+                {
+                    offer.PausePendingForVersion = offer.ProgressVersion;
+                    return;
+                }
+                version = ++offer.ProgressVersion;
+                percent = offer.Percent;
+                offer.TransferState = FileTransferState.PeerPaused;
+            }
+            Transfer(offer, version, percent, FileTransferState.PeerPaused);
+        }
+
         private bool TryBeginOfferStream(string key,Func<Offer,bool> authorize,TcpClient client,out Offer offer,out long version)
         {
             lock(offerWriter)lock(gate) {
                 if(!disposed&&offers.TryGetValue(key,out offer)&&!offer.Canceled&&!offer.SourceMissing&&offer.Expires>=DateTime.UtcNow&&authorize(offer)) {
                     offer.Expires=DateTime.UtcNow.AddDays(7);
-                    version=++offer.ProgressVersion;offer.ActiveClients.Add(client);offer.ActiveStreams[client]=version;return true;
+                    offer.PausePendingForVersion = 0;
+                    version = ++offer.ProgressVersion;
+                    offer.ActiveClients.Add(client);
+                    offer.ActiveStreams[client] = version;
+                    return true;
                 }
                 offer=null;version=0;return false;
             }
@@ -356,22 +383,40 @@ namespace FeiqLight
         private void InterruptedOfferStream(Offer offer,TcpClient client,long version)
         {
             int percent;
+            bool paused;
             lock(gate) {
                 EndOfferStream(offer,client);
                 if(offer.Canceled)return;
+                paused = offer.PausePendingForVersion == version;
+                if (paused) offer.PausePendingForVersion = 0;
                 if(offer.ActiveStreams.Count>0) {
                     if(offer.ProgressVersion==version)offer.ProgressVersion=offer.ActiveStreams.Values.Max();
                     return;
                 }
                 percent=offer.Percent;
             }
-            Transfer(offer,version,percent,"传输中断或保存确认未送达");
+            Transfer(offer, version, percent, paused ? FileTransferState.PeerPaused : "传输中断或保存确认未送达");
         }
         internal static int StoredTimeoutMilliseconds(long size)
         {
             return (int)(45000 + Math.Min(555,Math.Max(0,size)/(8L*1024*1024))*1000);
         }
 
+        internal void CommitTransferRecordDeletion(Action commit)
+        {
+            // 与开始新流、重新授权共用写锁。只持有到历史提交完成，进度与界面发布都在锁外。
+            lock (offerWriter) commit();
+        }
+
+        public bool HasActiveOutgoingTransfer(string peerId, long packet, int fileId)
+        {
+            lock (gate)
+            {
+                Offer offer;
+                return offers.TryGetValue(packet + ":" + fileId, out offer) && offer.Record.PeerId == peerId
+                    && !offer.Canceled && offer.ActiveClients.Count > 0;
+            }
+        }
         public bool HasActiveOutgoingTransfer(string peerId,long packet) {
             lock(gate)return offers.Any(item=>item.Value.Record.PeerId==peerId&&item.Value.Record.Packet==packet&&!item.Value.Canceled&&item.Value.ActiveClients.Count>0);
         }
@@ -448,7 +493,13 @@ namespace FeiqLight
                         stream.Write(buffer,0,count);
                         sent+=count;
                         if(timing.ElapsedMilliseconds-renewed>=5000){renewed=timing.ElapsedMilliseconds;lock(gate)offer.Expires=DateTime.UtcNow.AddDays(7);}
-                        if(rate.Update(sent,timing.Elapsed.TotalMilliseconds))Transfer(offer,version,(int)(sent*100.0/Math.Max(1,offer.Size)),"发送中",rate.BytesPerSecond);
+                        if (rate.Update(sent, timing.Elapsed.TotalMilliseconds))
+                        {
+                            lock (gate)
+                                if (offer.PausePendingForVersion == version) offer.PausePendingForVersion = 0;
+                            Transfer(offer, version, (int)(sent * 100.0 / Math.Max(1, offer.Size)),
+                                "发送中", rate.BytesPerSecond);
+                        }
                     }
                 }
                 stream.Flush();lock(gate)offer.Expires=DateTime.UtcNow.AddDays(7);Transfer(offer,version,100,FileTransferState.AwaitingSave);

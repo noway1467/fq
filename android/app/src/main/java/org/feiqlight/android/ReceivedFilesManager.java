@@ -189,23 +189,12 @@ final class ReceivedFilesManager {
             });
             return;
         }
-        service.queue(() -> {
-            try {
-                LanNode current = service.node;
-                ChatStore.TransferState progress = service.store.authoritativeTransfer(
-                        peer.id(), message.number, fileId, true, message.state);
-                if (current == null
-                        && (progress == null || !IncomingOfferCompletion.outgoingTerminal(progress.state))) {
-                    throw new IOException("请先连接，再停止此附件的发送并删除记录");
-                }
-                if (current != null) {
-                    current.cancelOutgoingFile(peer.id(), message.number, fileId, message.state, true);
-                }
-                remove.run();
-            } catch (Exception error) {
-                service.fail(error);
-            }
-        });
+        for (Protocol.Attachment file : message.files) {
+            if (file.id != fileId) continue;
+            ChatStore.FileTask row = new ChatStore.FileTask(peer.id(), message, file);
+            new TaskRecordDeletion(service).execute(Collections.singletonList(row), 1, service::showError);
+            return;
+        }
     }
 
     void deleteMessages(String peer, List<LanNode.Message> messages, Consumer<Boolean> done) {

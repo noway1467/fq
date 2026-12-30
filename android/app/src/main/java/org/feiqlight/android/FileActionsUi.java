@@ -345,9 +345,18 @@ final class FileActionsUi {
     }
 
     void fileAction(LinearLayout options, Dialog dialog, String label, Runnable action) {
-        boolean danger = label.equals("断开") || label.equals("取消发送") || label.startsWith("拒绝")
+        fileAction(options, dialog, label, I18n.t(label), action);
+    }
+
+    void fileAction(LinearLayout options, Dialog dialog, String label, String display, Runnable action) {
+        boolean cancel = switch (label) {
+            case "取消未完成任务", "取消当前列表中的未完成任务", "取消排队发送任务", "取消接收并清理断点",
+                    "取消此文件", "取消发送" -> true;
+            default -> false;
+        };
+        boolean danger = label.equals("断开") || cancel || label.startsWith("拒绝")
                 || label.startsWith("删除") || label.startsWith("清空") || label.startsWith("结束");
-        addAction(options, dialog, label, I18n.t(label), danger, action);
+        addAction(options, dialog, label, display, danger, action);
     }
 
     void contactAction(LinearLayout options, Dialog dialog, String name, Runnable action) {
@@ -406,9 +415,31 @@ final class FileActionsUi {
             fileAction(options, dialog, "打开方式", () -> openFileWith(uri, name, false, true));
             fileAction(options, dialog, "分享文件", () -> openFile(uri, name, true));
         } else {
-            options.addView(a.text(I18n.t("文件已删除或读取授权已失效，消息记录仍可删除。"), 14, a.MUTED));
+            options.addView(a.text(I18n.t("原文件已删除或读取授权已失效"), 14, a.MUTED));
         }
         fileAction(options, dialog, "复制文件名", () -> copyText("文件名", name));
+        ChatService current = a.service;
+        if (message != null && message.outgoing && peer != null && current != null) {
+            ChatService.FileProgress progress = a.cardUi.chatProgress(peer.id(), message.number, fileId, true);
+            if (progress != null && TransferTasksUi.taskActive(progress.state)
+                    || current.hasActiveOutgoingFile(peer.id(), message.number, fileId)) return;
+            fileAction(options, dialog, "删除记录", () -> {
+                if (current == a.service && generation == a.editorGeneration && a.selected.equals(peer.id())) {
+                    confirmRecordDeletion(peer, message, fileId, name);
+                }
+            });
+        }
+    }
+
+    void confirmRecordDeletion(LanNode.Peer peer, LanNode.Message message, int fileId, String name) {
+        ChatService current = a.service;
+        int generation = a.editorGeneration;
+        confirmFile("删除此附件记录？", name, "将停止此附件尚未完成的传输并移除记录。同批其他附件、正文和本机文件保留。",
+                "删除记录", () -> {
+                    if (a.service == current && a.selected.equals(peer.id()) && generation == a.editorGeneration) {
+                        current.deleteAttachmentRecord(peer, message, fileId);
+                    }
+                });
     }
 
     // 先说明删什么、留什么再确认；没有可清理的文件直接提示，完成后报告实际结果，不让按钮“点了没反应”。

@@ -100,6 +100,7 @@ namespace FeiqLight
             }
             selected.AutomaticPending = false;
             selected.Status = "排队中";
+            network.CancelPendingPause(peer, selected.Packet, selected.File.Id);
             selected.PauseRequested = false;
             selected.NetworkInterrupted = false;
             selected.NetworkEpoch = network.TransportEpoch;
@@ -173,6 +174,7 @@ namespace FeiqLight
                     && !selected.OfferCanceled && !selected.Rejected, selected.AutoRetry);
                 if (IsDisposed) return;
                 selected.Status = "已保存";
+                network.CancelPendingPause(peer, selected.Packet, selected.File.Id);
                 selected.Record.LocalFiles = selected.Record.GetLocalFiles().Concat(new[] { saved })
                     .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
                 FileState(selected, 100, "已保存", saved);
@@ -254,6 +256,40 @@ namespace FeiqLight
                 }
             }
         }
+        internal void PauseTask(ChatRecord record, int fileId)
+        {
+            if (record.Outgoing || record.PeerId != peer.Id) return;
+            ReceivedFile item = FindReceived(record.Packet, fileId);
+            record = main.CurrentTransferRecord(item != null ? item.Record : record);
+            if (item != null) item.Record = record;
+            var state = (record.Transfers ?? new FileTransferState[0]).FirstOrDefault(file => file.Id == fileId);
+            if (state == null || !String.IsNullOrEmpty(state.LocalPath) || FileTransferState.TaskEnded(state.Status)
+                || item != null && (item.Rejected || item.CancelRequested || item.OfferCanceled)) return;
+            if (item == null)
+            {
+                item = new ReceivedFile { Packet = record.Packet, Record = record, File = new Attachment {
+                    Id = state.Id, Name = state.Name, Size = state.Size, Modified = state.Modified,
+                    Sha256 = state.Sha256, RelativePath = state.RelativePath
+                } };
+                AddReceived(item);
+            }
+            item.AutomaticPending = false;
+            bool active = TaskReceiving(item.Packet, item.File.Id);
+            if (item.Cancellation != null)
+            {
+                item.PauseRequested = true;
+                item.Cancellation.Cancel();
+                main.Receives.CancelWaiting(ReceiveCoordinator.Key(peer.Id, item.Packet, item.File.Id));
+            }
+            if (!active)
+            {
+                item.Status = "已暂停";
+                FileState(item, null, "已暂停");
+                main.TrySave(item.Record);
+            }
+            network.NotifyReceivePaused(peer, record.Packet, fileId);
+        }
+
         private async void CancelReceiveFromCard(ChatRecord record, int fileId)
         {
             ReceivedFile item = FindReceived(record.Packet, fileId);
@@ -320,6 +356,7 @@ namespace FeiqLight
                 .Where(file => (!fileId.HasValue || file.Id == fileId.Value) && file.Status != IncomingBatchState.Refused)
                 .Select(file => file.Id));
             if (!store.CommitIncomingRejection(record, fileId, peer)) return;
+            network.CancelPendingPause(peer, record.Packet, fileId);
             EnsureChatContext();
             var finished = new List<Task>();
             foreach (ReceivedFile item in pending)
@@ -365,6 +402,7 @@ namespace FeiqLight
         }
         internal void OfferCanceled(long packet, int? fileId = null)
         {
+            network.CancelPendingPause(peer, packet, fileId);
             List<ReceivedFile> pending = files.Items.Cast<ReceivedFile>()
                 .Where(f => f.Packet == packet && (!fileId.HasValue || f.File.Id == fileId.Value)).ToList();
             bool active = pending.Any(item => TaskReceiving(item.Packet, item.File.Id));

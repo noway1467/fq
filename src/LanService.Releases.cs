@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Net;
@@ -20,9 +21,52 @@ namespace FeiqLight
             internal int Attempts, Sending, Transmitting;
             internal bool Done;
             internal Action Confirmed;
+            internal bool IsPause { get { return Body.StartsWith("pause:", StringComparison.Ordinal); } }
         }
         private readonly Dictionary<string,PendingRelease> pendingReleases=new Dictionary<string,PendingRelease>();
         private static readonly int[] releaseRetrySeconds={2,4,8,15};
+
+        private static string PausePrefix(long packet)
+        {
+            return "pause:" + packet.ToString(CultureInfo.InvariantCulture) + ":";
+        }
+
+        internal void NotifyReceivePaused(Peer peer, long packet, int fileId)
+        {
+            if (packet <= 0 || fileId < 0) return;
+            QueueRelease(peer, PausePrefix(packet) + fileId.ToString(CultureInfo.InvariantCulture));
+        }
+
+        internal void CancelPendingPause(Peer peer, long packet, int? fileId)
+        {
+            string prefix = PausePrefix(packet);
+            string body = fileId.HasValue ? prefix + fileId.Value.ToString(CultureInfo.InvariantCulture) : null;
+            RemoveReleases(item => item.DeviceId == peer.DeviceId && item.Fingerprint == peer.Fingerprint
+                && (body == null ? item.Body.StartsWith(prefix, StringComparison.Ordinal) : item.Body == body));
+        }
+
+        private bool ReleaseExpired(PendingRelease item)
+        {
+            return clock.Elapsed - item.CreatedAt >= TimeSpan.FromMinutes(item.IsPause ? 1 : 10);
+        }
+
+        private bool ReserveReleaseSlot(string body)
+        {
+            bool pause = body.StartsWith("pause:", StringComparison.Ordinal);
+            if (pendingReleases.Count < 1024 && (!pause || pendingReleases.Values.Count(item => item.IsPause) < 64))
+                return true;
+            var oldest = pendingReleases.Values.Where(item => item.IsPause).OrderBy(item => item.CreatedAt).FirstOrDefault();
+            if (oldest == null)
+            {
+                if (pause) return false;
+                oldest = pendingReleases.Values.Where(item => item.Body.StartsWith("stored:", StringComparison.Ordinal))
+                    .OrderBy(item => item.CreatedAt).FirstOrDefault();
+                if (oldest == null && body.StartsWith("stored:", StringComparison.Ordinal)) return false;
+                if (oldest == null) oldest = pendingReleases.Values.OrderBy(item => item.CreatedAt).First();
+            }
+            RemoveReleases(item => item == oldest);
+            return true;
+        }
 
         private void RemoveReleases(Func<PendingRelease,bool> remove)
         {
@@ -45,16 +89,10 @@ namespace FeiqLight
             int epoch;
             lock(gate) {
                 if(disposed||Security==null||!Security.IsTrusted(peer.DeviceId,peer.Fingerprint))return;
-                RemoveReleases(value=>clock.Elapsed-value.CreatedAt>=TimeSpan.FromMinutes(10));
+                RemoveReleases(ReleaseExpired);
                 string key = peer.DeviceId + ":" + peer.Fingerprint + ":" + body
                     + (noticeKey == null ? "" : ":" + noticeKey);
-                if(pendingReleases.ContainsKey(key))return;
-                if(pendingReleases.Count>=1024) {
-                    PendingRelease oldest=pendingReleases.Values.Where(value=>value.Body.StartsWith("stored:",StringComparison.Ordinal)).OrderBy(value=>value.CreatedAt).FirstOrDefault();
-                    if(oldest==null&&body.StartsWith("stored:",StringComparison.Ordinal))return;
-                    if(oldest==null)oldest=pendingReleases.Values.OrderBy(value=>value.CreatedAt).First();
-                    RemoveReleases(value=>value==oldest);
-                }
+                if (pendingReleases.ContainsKey(key) || !ReserveReleaseSlot(body)) return;
                 item=new PendingRelease {Key=key,DeviceId=peer.DeviceId,Fingerprint=peer.Fingerprint,Body=body,CreatedAt=clock.Elapsed,
                     PeerHint=peer.Endpoint==null?null:new Peer {Endpoint=new IPEndPoint(peer.Endpoint.Address,peer.Endpoint.Port),DeviceId=peer.DeviceId,Fingerprint=peer.Fingerprint,
                         Login=peer.Login,Nickname=peer.DisplayName}};
@@ -75,9 +113,9 @@ namespace FeiqLight
         private void RetryReleases()
         {
             lock(gate) {
-                RemoveReleases(item=>clock.Elapsed-item.CreatedAt>=TimeSpan.FromMinutes(10)||!Security.IsTrusted(item.DeviceId,item.Fingerprint));
+                RemoveReleases(item => ReleaseExpired(item) || !Security.IsTrusted(item.DeviceId, item.Fingerprint));
                 foreach(PendingRelease item in pendingReleases.Values.ToArray()) {
-                    if(item.Done||item.Sending!=0||item.Attempts>=5||item.Attempts>0&&
+                    if(item.Done||item.Sending!=0||item.Attempts >= (item.IsPause ? 2 : 5) || item.Attempts>0&&
                         clock.Elapsed-item.LastAttempt<TimeSpan.FromSeconds(releaseRetrySeconds[item.Attempts-1]))continue;
                     Peer target=ReleaseTarget(item,false);
                     if (target != null) AttemptRelease(item, target, transportEpoch);
@@ -118,7 +156,9 @@ namespace FeiqLight
                 using(SslStream stream=Security.Client(client,peer.Fingerprint)) {
                     Packet remote=AuthenticateSecureClient(stream,peer.DeviceId,peer.Fingerprint,peer.DisplayName);
                     lock(gate) {
-                        if(disposed||!Security.IsTrusted(peer.DeviceId,peer.Fingerprint)||item!=null&&(item.Done||Interlocked.CompareExchange(ref item.Transmitting,1,0)!=0))return;
+                        if (disposed || epoch != transportEpoch || !Security.IsTrusted(peer.DeviceId, peer.Fingerprint)
+                            || item != null && (item.Done || ReleaseExpired(item)
+                                || Interlocked.CompareExchange(ref item.Transmitting, 1, 0) != 0)) return;
                         claimed=item!=null;
                     }
                     SecureIdentity.WriteText(stream,"M\n"+Port);SecureIdentity.WriteFrame(stream,Encode(Protocol.ReleaseFiles,body,null));
@@ -136,11 +176,13 @@ namespace FeiqLight
         {
             PendingRelease[] due;
             lock(gate) {
-                RemoveReleases(item=>clock.Elapsed-item.CreatedAt>=TimeSpan.FromMinutes(10));
+                RemoveReleases(ReleaseExpired);
                 due=pendingReleases.Values.Where(item=>item.DeviceId==deviceId&&item.Fingerprint==fingerprint).OrderBy(item=>item.CreatedAt).ToArray();
             }
             foreach(PendingRelease item in due) {
-                lock(gate)if(item.Done||!Security.IsTrusted(deviceId,fingerprint)||Interlocked.CompareExchange(ref item.Transmitting,1,0)!=0)continue;
+                lock (gate)
+                    if (item.Done || ReleaseExpired(item) || !Security.IsTrusted(deviceId, fingerprint)
+                        || Interlocked.CompareExchange(ref item.Transmitting, 1, 0) != 0) continue;
                 try {
                     SecureIdentity.WriteText(stream,"M");SecureIdentity.WriteFrame(stream,Encode(Protocol.ReleaseFiles,item.Body,null));
                     if(SecureIdentity.ReadText(stream,16)!="OK")throw new IOException("文件通知同步未确认。");

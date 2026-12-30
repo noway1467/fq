@@ -52,7 +52,14 @@ namespace FeiqLight
                 return true;
             }
         }
-        private void CancelReverseRequests(){CloseFileBatches(null);transportEpoch++;foreach(ReverseRequest request in reverseRequests.Values)request.Ready.Set();reverseRequests.Clear();}
+        private void CancelReverseRequests()
+        {
+            CloseFileBatches(null);
+            transportEpoch++;
+            RemoveReleases(item => item.IsPause);
+            foreach (ReverseRequest request in reverseRequests.Values) request.Ready.Set();
+            reverseRequests.Clear();
+        }
 
         internal Func<UdpClient, byte[], IPEndPoint, Task<int>> SendDatagram =
             (socket, bytes, target) => socket.SendAsync(bytes, bytes.Length, target);

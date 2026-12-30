@@ -17,7 +17,7 @@ final class ReceiveScheduler {
     private interface ReceiveUpdate { void accept(int percent, String label, ReceiveRetry policy); }
     private final ChatService service;
     private final LinkedHashMap<String,ReceiveRequest> waiting;
-    private final Map<String, PendingRejection> rejections = new HashMap<>();
+    private final Map<String, PendingRejection> rejections = new java.util.concurrent.ConcurrentHashMap<>();
     final RejectionOutbox outbox;
 
     private static final class PendingRejection {
@@ -61,6 +61,8 @@ final class ReceiveScheduler {
         LanNode current=service.node;if(current!=null&&request!=null)current.discardFileBatch(request.task);
     }
     void cancelFile(String peer, long packet, long file) {
+        LanNode.Peer sender = sender(peer, packet, file);
+        if (sender != null) clearPause(sender, packet, (int) file);
         FileProgress p = service.progress(peer, packet, file, false);
         boolean queued = waiting.values().removeIf(r -> r.peer.id().equals(peer) && r.packet == packet && r.file.id == file);
         ReceiveRequest active = service.activeReceives.get(fileKey(peer, packet, file, false));
@@ -102,6 +104,7 @@ final class ReceiveScheduler {
                     service.showError("联系人已移除，请重新添加后操作");
                     return;
                 }
+                clearPause(source, packet, (int) file);
                 if (!service.receivedFileOperations.add(target)) return;
                 try {
                     String status = hadFile ? "本机文件已删除" : "已取消 · 点击重试";
@@ -123,12 +126,32 @@ final class ReceiveScheduler {
         });
         if (!accepted && done != null) done.run();
     }
+    private LanNode.Peer sender(String peer, long packet, long file) {
+        ReceiveRequest active = service.activeReceives.get(fileKey(peer, packet, file, false));
+        if (active != null) return active.peer;
+        for (ReceiveRequest queued : waiting.values()) {
+            if (queued.packet == packet && queued.file.id == file && queued.peer.id().equals(peer)) return queued.peer;
+        }
+        for (ChatStore.Conversation contact : service.conversations) {
+            if (contact.peer.id().equals(peer)) return contact.peer;
+        }
+        return null;
+    }
+
+    void clearPause(LanNode.Peer peer, long packet, Integer fileId) {
+        LanNode current = service.node;
+        if (current != null) current.cancelPendingPause(peer, packet, fileId);
+    }
+
     void pauseFile(String peer, long packet, long file) {
+        if (service.stopped || service.disconnecting || rejecting(peer, packet, (int) file)) return;
+        LanNode.Peer sender = sender(peer, packet, file);
         FileProgress p = service.progress(peer, packet, file, false);
         boolean wasQueued = waiting.values().removeIf(
                 r -> r.peer.id().equals(peer) && r.packet == packet && r.file.id == file);
         ReceiveRequest active = service.activeReceives.get(fileKey(peer, packet, file, false));
-        if (active != null && active.cancelRequested) return;
+        if (active != null && (active.cancelRequested || active.rejected || active.connectionInterrupted
+                || active.offerCanceled || active.task != null && active.task.isCancelled())) return;
         if (active != null && active.peer.id().equals(peer) && active.packet == packet && active.file.id == file) {
             LanNode.Transfer task = active.task;
             if (task != null) task.pause();
@@ -137,7 +160,9 @@ final class ReceiveScheduler {
             p.task.pause();
         } else if (wasQueued || (p != null && TransferStage.active(p.state))) {
             service.transfers.receiveProgress(peer, packet, file, p == null ? 0 : p.percent, "已暂停", 0, null, ReceiveRetry.STOPPED);
-        }
+        } else return;
+        LanNode current = service.node;
+        if (current != null && sender != null) current.notifyReceivePaused(sender, packet, (int) file);
     }
     void pauseAllReceives() {
         for(ReceiveRequest request:new ArrayList<>(waiting.values()))pauseFile(request.peer.id(),request.packet,request.file.id);
@@ -159,13 +184,16 @@ final class ReceiveScheduler {
         for (Protocol.Attachment file : message.files) {
             if (service.incomingOfferCanceled(peer.id(), message.number, file.id)) continue;
             if (service.activeReceives.containsKey(fileKey(peer.id(), message.number, file.id, false))) continue;
-            String key = service.receivedFile(peer, message.number, file).getName();
+            File local = service.receivedFile(peer, message.number, file);
+            if (service.receivedFileOperations.contains(local)) continue;
+            String key = local.getName();
             if (waiting.containsKey(key)) continue;
             if (waiting.size() >= SendFiles.limit(service.getSharedPreferences("settings", Context.MODE_PRIVATE),
                     "pending_file_limit", 10000)) {
                 service.showError("待接收文件已达设置上限，可调大上限后从传输任务继续");
                 break;
             }
+            clearPause(peer, message.number, file.id);
             waiting.put(key, new ReceiveRequest(peer, message.number, file));
         }
         drain();
@@ -260,6 +288,7 @@ final class ReceiveScheduler {
                 return;
             }
             ReceiveRequest queued = new ReceiveRequest(peer, packet, file);
+            clearPause(peer, packet, file.id);
             queued.autoRetry = autoRetry;
             queued.admission = Admission.CHECKING;
             // 先移走旧条目，避免 putAll 把用户刚接管的手动来源覆盖回自动重试。
@@ -300,6 +329,7 @@ final class ReceiveScheduler {
             return;
         }
         if(!service.receivedFileOperations.add(target)){service.showError("此文件正在处理，请完成后再接收");return;}
+        clearPause(peer, packet, file.id);
         waiting.remove(target.getName());
         if (before != null && wasStored(before.state)) service.rememberReceivedBefore(receiveKey, true);
         ReceiveRequest request=new ReceiveRequest(peer,packet,file);long epoch=service.receiveEpoch();
@@ -354,6 +384,7 @@ final class ReceiveScheduler {
             Uri openUri=exported!=null?exported:ReceivedFileProvider.uri(service,target,file.name);
             service.main.post(()->{
                 if(!service.receiveCurrent(epoch)||request.offerCanceled||request.rejected)return;
+                clearPause(peer, packet, file.id);
                 FileProgress saved = service.transfers.receiveProgress(peer.id(), packet, file.id,
                         100, "已保存", 0, null, ReceiveRetry.STOPPED);
                 if (saved != null) saved.openUri = openUri;
@@ -455,6 +486,7 @@ final class ReceiveScheduler {
         reject(peer,packet,fileId,null);
     }
     void reject(LanNode.Peer peer,long packet,Integer fileId,Runnable done) {
+        clearPause(peer, packet, fileId);
         String batchKey = peer.id() + ":" + packet;
         String scope = fileId == null ? batchKey : batchKey + ":" + fileId;
         if (joinRejection(peer.id(), packet, fileId, done)) return;
@@ -565,6 +597,7 @@ final class ReceiveScheduler {
 
     void offerCanceled(LanNode.Peer peer, long packet, Integer fileId, long epoch) {
         if (!service.currentConnection(epoch)) throw new IllegalStateException("取消通知所属连接已结束");
+        clearPause(peer, packet, fileId);
         String key = peer.id() + ":" + packet + (fileId == null ? "" : ":" + fileId);
         service.transfers.commitIncoming(epoch, () -> {
             Runnable finish = IncomingOfferCompletion.commit(service, peer, packet,

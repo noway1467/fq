@@ -259,7 +259,7 @@ namespace FeiqLight
         {
             if (item == null || !item.Record.Outgoing || item.Record.PeerId == "browser-guests") return false;
             // 附件流和邀请的投递状态相互独立，只有原邀请能重试时才计入按钮。
-            return !item.Ended && !item.Active && item.Record.CanRetryManually;
+            return !item.Ended && !item.Active && item.State != FileTransferState.PeerPaused && item.Record.CanRetryManually;
         }
 
         private bool IsCancelableIncoming(Item item)

@@ -15,6 +15,12 @@ public static class AndroidInteropHost
         public bool Observed;
         public void Report(TransferProgress value) { if(value.BytesPerSecond>0)Observed=true; Thread.Sleep(8); }
     }
+    private sealed class PauseAtProgress : IProgress<int>
+    {
+        private readonly CancellationTokenSource cancel;
+        public PauseAtProgress(CancellationTokenSource cancel) { this.cancel = cancel; }
+        public void Report(int percent) { if (percent > 0 && percent < 100) cancel.Cancel(); }
+    }
     private static readonly string UnicodeText=String.Concat(Enumerable.Repeat("𠮷 e\u0301 👩🏽‍💻 👨‍👩‍👧‍👦 🇨🇳 1️⃣ (๑•̀ㅂ•́)و✧\t\r\n",400));
     public static int Main(string[] args)
     {
@@ -34,6 +40,8 @@ public static class AndroidInteropHost
         }
         long size = Int64.Parse(args[2]); byte[] bytes = new byte[65536]; for (int i = 0; i < bytes.Length; i++) bytes[i] = (byte)(i * 17 + 3);
         string source = Path.Combine(args[1], "Windows资料😀.bin");
+        string pauseSource = Path.Combine(args[1], "Windows暂停互通.bin");
+        long pauseSize = 2L * 1024 * 1024 + 7;
         var historyBundle=new HistoryBackup.Bundle{contacts=new[]{new HistoryBackup.Contact{id="device:"+new string('3',32),name="历史 中文😀",avatar="builtin:5",messages=new[]{new HistoryBackup.Entry{packet=71,time=1700000000000L,text="跨端压缩加密\nEnglish 😀",files=new[]{new HistoryBackup.FileEntry{id=7,name="附件.txt",size=23}}}}}}};
         File.WriteAllBytes(Path.Combine(args[1],"windows-history.fqh"),HistoryBackup.Encode(historyBundle));
         const string passphrase = "跨端恢复🔑 test 42";
@@ -50,15 +58,22 @@ public static class AndroidInteropHost
             graphics.Clear(System.Drawing.Color.Coral);image.Save(encoded,System.Drawing.Imaging.ImageFormat.Jpeg);File.WriteAllBytes(Path.Combine(args[1],"avatar.jpg"),encoded.ToArray());avatarImage="image:"+Convert.ToBase64String(encoded.ToArray());
         }
         using (FileStream output = File.Create(source)) { for (long left = size; left > 0;) { int count = (int)Math.Min(left, bytes.Length); output.Write(bytes, 0, count); left -= count; } }
+        using (FileStream output = File.Create(pauseSource)) { for (long left = pauseSize; left > 0;) { int count = (int)Math.Min(left, bytes.Length); output.Write(bytes, 0, count); left -= count; } }
         Exception error = null; bool received = false; ManualResetEvent complete = new ManualResetEvent(false);
         using (LanService node = new LanService(new AppSettings { Avatar = "builtin:15", Nickname = "Windows 测试👩🏽‍💻", Group = "互通验证", ReceiveFolder = Path.Combine(args[1], "received") }, Int32.Parse(args[0]), true, "windows-test"))
         {
             int outgoingRate=0;node.TransferChanged+=(record,id,percent,state,rate)=>{if(rate>0)Interlocked.Exchange(ref outgoingRate,1);};
-            ChatRecord cancelControl=null,rejectControl=null;int savedConfirmation=0,unexpectedInterruption=0;
+            ChatRecord cancelControl=null,rejectControl=null,pauseFromAndroid=null;int savedConfirmation=0,unexpectedInterruption=0,pauseFromAndroidSeen=0,pauseFromAndroidSaved=0;
             node.TransferChanged+=(record,id,percent,state,rate)=>{
                 if(record.Text.StartsWith("Windows→安卓：",StringComparison.Ordinal)) {
                     if(state=="对方已校验保存")Interlocked.Exchange(ref savedConfirmation,1);
                     if(state=="传输中断或保存确认未送达")Interlocked.Exchange(ref unexpectedInterruption,1);
+                }
+                if(pauseFromAndroid!=null&&record.Packet==pauseFromAndroid.Packet&&id==0) {
+                    if(state=="对方已暂停"&&Interlocked.Exchange(ref pauseFromAndroidSeen,1)==0)
+                        File.WriteAllText(Path.Combine(args[1],"pause-from-android-ok"),"OK");
+                    if(state=="对方已校验保存"&&Interlocked.Exchange(ref pauseFromAndroidSaved,1)==0)
+                        File.WriteAllText(Path.Combine(args[1],"pause-from-android-saved"),"OK");
                 }
                 if(rejectControl!=null&&record.Packet==rejectControl.Packet&&state=="对方已拒绝") {
                     if(id!=1){error=new Exception("单件拒收误改同批附件");complete.Set();}
@@ -106,6 +121,37 @@ public static class AndroidInteropHost
                         await node.ReceiveFileAsync(message.Peer,message.Record.Packet,message.Files[1],kept,null,CancellationToken.None);
                         if(SecureIdentity.HashFile(kept)!=SecureIdentity.HashFile(source))throw new Exception("单件拒收后同批文件内容错误");
                         node.SendMessage(message.Peer,"SINGLE_REJECT_RETAINED",null);return;
+                    }
+                    if(message.Record.Text=="REQUEST_PAUSE_FROM_ANDROID") {
+                        pauseFromAndroid=node.SendMessage(message.Peer,"PAUSE_FROM_ANDROID",new[]{pauseSource});
+                        return;
+                    }
+                    if(message.Record.Text=="PAUSE_FROM_WINDOWS") {
+                        string pausedTarget=Path.Combine(args[1],"windows-paused-resumed.bin");
+                        node.Settings.DownloadLimitKiB=512;
+                        try {
+                            using(var cts=new CancellationTokenSource()) {
+                                try {
+                                    await node.ReceiveFileAsync(message.Peer,message.Record.Packet,message.Files[0],pausedTarget,
+                                        new PauseAtProgress(cts),cts.Token,false,null,()=>true);
+                                    throw new Exception("Windows 暂停后不应直接完成");
+                                } catch(OperationCanceledException) { }
+                            }
+                        } finally { node.Settings.DownloadLimitKiB=0; }
+                        string part=LanService.PartialPath(message.Peer,message.Record.Packet,message.Files[0],pausedTarget);
+                        if(!File.Exists(part)||new FileInfo(part).Length<=0||new FileInfo(part).Length>=pauseSize)
+                            throw new Exception("Windows 暂停断点长度异常");
+                        node.NotifyReceivePaused(message.Peer,message.Record.Packet,message.Files[0].Id);
+                        var wait=System.Diagnostics.Stopwatch.StartNew();
+                        while(!File.Exists(Path.Combine(args[1],"pause-from-windows-ok"))&&wait.ElapsedMilliseconds<8000)
+                            await System.Threading.Tasks.Task.Delay(20);
+                        if(!File.Exists(Path.Combine(args[1],"pause-from-windows-ok")))
+                            throw new Exception("Android 未收到 Windows 暂停通知");
+                        await node.ReceiveFileAsync(message.Peer,message.Record.Packet,message.Files[0],pausedTarget,null,CancellationToken.None);
+                        if(SecureIdentity.HashFile(pausedTarget)!=SecureIdentity.HashFile(pauseSource))
+                            throw new Exception("Windows 暂停续传后文件哈希不一致");
+                        node.SendMessage(message.Peer,"PAUSE_FROM_WINDOWS_RESUMED",null);
+                        return;
                     }
                     if (message.Record.Text == "0") { if(message.Peer.Avatar!="builtin:5")throw new Exception("Android 内置头像未同步");node.SendMessage(message.Peer, "IDLE_ECHO:0", null); return; }
                     if (message.Record.Text == "REQUEST_AVATAR_IMAGE") { node.Settings.Avatar=avatarImage;node.Refresh();node.SendMessage(message.Peer,"AVATAR_IMAGE_READY",null);return; }

@@ -495,6 +495,7 @@ final class AutoRetryCoordinator {
         ChatService.ReceiveRequest request = new ChatService.ReceiveRequest(
                 peer, task.message.number, task.file);
         request.autoRetry = true;
+        service.receives.clearPause(peer, task.message.number, task.file.id);
         service.waiting.put(target.getName(), request);
         if (latest == ReceiveRetry.INTERRUPTED) {
             request.admission = ReceiveScheduler.Admission.READY;

@@ -410,6 +410,10 @@ public final class ChatService extends Service {
         LanNode current = node;
         return current != null && current.canCancelOutgoingFile(peer, packet, fileId);
     }
+    boolean hasActiveOutgoingFile(String peer, long packet, int fileId) {
+        LanNode current = node;
+        return current != null && current.hasActiveOutgoingFile(peer, packet, fileId);
+    }
     void cancelOutgoingFile(String peer, LanNode.Message message, int fileId, Consumer<Boolean> done) {
         transfers.cancelOutgoingFile(peer, message, fileId, done);
     }

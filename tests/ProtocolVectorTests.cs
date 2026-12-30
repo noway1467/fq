@@ -85,6 +85,11 @@ namespace FeiqLight.Tests
                     Packet reply;
                     Protocol.TryParse(Protocol.Encode(1,"a","b",Protocol.SendMessage|Protocol.Utf8,"正文","").Concat(Encoding.UTF8.GetBytes((string)input)).ToArray(),out reply);
                     return new Dictionary<string,object>{{"body",reply.Body},{"deviceId",reply.ReplyDeviceId},{"packet",reply.ReplyPacket}};
+                case "pause":
+                    long pausedPacket;
+                    int pausedFile;
+                    if (!Protocol.TryParsePause((string)input, out pausedPacket, out pausedFile)) return null;
+                    return new Dictionary<string, object> { { "packet", pausedPacket }, { "fileId", pausedFile } };
                 case "cancel":
                     long canceledPacket;int? canceledFile;
                     return Protocol.TryParseCancellation((string)input,out canceledPacket,out canceledFile) ? new Dictionary<string,object>{{"packet",canceledPacket},{"fileId",canceledFile.HasValue?(object)canceledFile.Value:null}} : null;

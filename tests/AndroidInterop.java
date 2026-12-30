@@ -33,12 +33,24 @@ public final class AndroidInterop {
         }
         BlockingQueue<LanNode.Message> incoming=new LinkedBlockingQueue<>(), updates=new LinkedBlockingQueue<>();
         java.util.concurrent.atomic.AtomicBoolean outgoingRate=new java.util.concurrent.atomic.AtomicBoolean(),incomingRate=new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicLong pauseFromWindowsPacket=new java.util.concurrent.atomic.AtomicLong();
+        java.util.concurrent.atomic.AtomicBoolean pauseFromWindowsSaved=new java.util.concurrent.atomic.AtomicBoolean();
         LanNode.Listener listener=new LanNode.Listener() {
             public void peersChanged() { }
             public void offerCanceled(LanNode.Peer peer,long packet) {Runnable action=cancelAction.get();if(action!=null)action.run();}
             public void error(String text) { System.out.println("NOTICE "+text); }
             public void message(LanNode.Peer peer,LanNode.Message message,boolean update) { if(!message.outgoing) incoming.add(message); if(update) updates.add(message); }
-            public void fileProgress(LanNode.Peer peer,long packet,long file,int percent,String state,double rate) { if(rate>0)outgoingRate.set(true); }
+            public void fileProgress(LanNode.Peer peer,long packet,long file,int percent,String state,double rate) {
+                if(rate>0)outgoingRate.set(true);
+                if(packet==pauseFromWindowsPacket.get()&&file==0) {
+                    if("对方已暂停".equals(state)) {
+                        try { Files.writeString(root.resolve("pause-from-windows-ok"),"OK"); }
+                        catch(IOException ignored) { }
+                    } else if("对方已校验保存".equals(state)) {
+                        pauseFromWindowsSaved.set(true);
+                    }
+                }
+            }
         };
         try(LanNode node=new LanNode(port,true,"android-test","JVM-Android-Core","安卓测试😀","互通验证",listener)) {
             node.setDeviceId("0123456789abcdef0123456789abcdef");
@@ -155,6 +167,43 @@ public final class AndroidInterop {
             LanNode.Message kept=incoming.poll(10,TimeUnit.SECONDS);if(kept==null||!kept.text.equals("SINGLE_REJECT_RETAINED"))throw new AssertionError("Windows 单件拒收后同批文件下载失败");
             System.out.println("CONTROL_SYNC_INTEROP PASS: Windows取消、双向逐文件拒收经反方向S同步到达，其他附件继续下载且SHA-256一致");
             peer.endpoint=original;
+            long pauseSize=2L*1024*1024+7;
+            File pauseSource=root.resolve("安卓暂停互通.bin").toFile();
+            try(OutputStream out=new BufferedOutputStream(new FileOutputStream(pauseSource))) { for(long left=pauseSize;left>0;) { int count=(int)Math.min(left,bytes.length);out.write(bytes,0,count);left-=count; } }
+            node.sendMessage(peer,"REQUEST_PAUSE_FROM_ANDROID",Collections.emptyList());
+            LanNode.Message pauseFromAndroid=incoming.poll(8,TimeUnit.SECONDS);
+            if(pauseFromAndroid==null||!pauseFromAndroid.text.equals("PAUSE_FROM_ANDROID")||pauseFromAndroid.files.size()!=1)
+                throw new AssertionError("Android 暂停互通邀请未到达");
+            File androidPausedTarget=root.resolve("android-paused-resumed.bin").toFile();
+            node.setDownloadLimitKiB(512);
+            try {
+                try(LanNode.Transfer transfer=new LanNode.Transfer()) {
+                    try {
+                        node.receiveFile(peer,pauseFromAndroid.number,pauseFromAndroid.files.get(0),androidPausedTarget,transfer,percent->{
+                            if(percent>0&&percent<100)transfer.pause();
+                        });
+                        throw new AssertionError("Android 暂停后不应直接完成");
+                    } catch(IOException stopped) {
+                        if(!transfer.isPaused())throw stopped;
+                    }
+                }
+            } finally { node.setDownloadLimitKiB(0); }
+            long androidPausedBytes=LanNode.partialLength(peer,pauseFromAndroid.number,pauseFromAndroid.files.get(0),androidPausedTarget);
+            if(androidPausedBytes<=0||androidPausedBytes>=pauseSize)throw new AssertionError("Android 暂停断点长度异常："+androidPausedBytes);
+            node.notifyReceivePaused(peer,pauseFromAndroid.number,pauseFromAndroid.files.get(0).id);
+            waitFor(()->Files.exists(root.resolve("pause-from-android-ok")),"Windows 未收到 Android 暂停通知");
+            node.receiveFile(peer,pauseFromAndroid.number,pauseFromAndroid.files.get(0),androidPausedTarget,new LanNode.Transfer(),null);
+            if(androidPausedTarget.length()!=pauseSize||!Arrays.equals(hash(pauseSource),hash(androidPausedTarget)))
+                throw new AssertionError("Android 暂停续传后文件哈希不一致");
+            waitFor(()->Files.exists(root.resolve("pause-from-android-saved")),"Windows 未收到 Android 续传保存确认");
+            LanNode.Message pauseFromWin=node.sendMessage(peer,"PAUSE_FROM_WINDOWS",Collections.singletonList(pauseSource));
+            pauseFromWindowsPacket.set(pauseFromWin.number);
+            waitFor(()->Files.exists(root.resolve("pause-from-windows-ok")),"Android 未收到 Windows 暂停通知");
+            LanNode.Message winResumed=incoming.poll(15,TimeUnit.SECONDS);
+            if(winResumed==null||!winResumed.text.equals("PAUSE_FROM_WINDOWS_RESUMED"))
+                throw new AssertionError("Windows 暂停续传未完成");
+            waitFor(pauseFromWindowsSaved::get,"Android 未收到 Windows 续传保存确认");
+            System.out.println("PAUSE_NOTIFY_INTEROP PASS: Windows与Android双向暂停通知显示对方已暂停，续传后保存确认与SHA-256一致");
             node.sendMessage(peer,"ANDROID_COMPLETE",Collections.emptyList());
             LanNode.Message done=incoming.poll(10,TimeUnit.SECONDS); if(done==null||!done.text.equals("WINDOWS_COMPLETE")) throw new AssertionError("Android→Windows 文件验证未完成");
             System.out.println("INTEROP PASS: 发现、双向中文/表情/换行、ACK、Android 多附件同条邀请、双向 "+size+" 字节文件非零偏移续传，SHA-256 一致");

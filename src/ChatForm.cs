@@ -482,19 +482,6 @@ namespace FeiqLight
             finally { rejectingFiles = false; }
         }
         internal bool TaskReceiving(long packet, int fileId) { return main.Receives.IsActive(ReceiveCoordinator.Key(peer.Id,packet,fileId)); }
-        internal void PauseTask(ChatRecord record, int fileId)
-        {
-            if(record.Outgoing||record.PeerId!=peer.Id)return;
-            ReceivedFile item = FindReceived(record.Packet,fileId);
-            record = main.CurrentTransferRecord(item != null ? item.Record : record);
-            if(item!=null)item.Record=record;
-            FileTransferState state=(record.Transfers??new FileTransferState[0]).FirstOrDefault(f=>f.Id==fileId);
-            if(state==null||!String.IsNullOrEmpty(state.LocalPath)||new[]{"已拒绝","对方已取消发送","本机文件已删除","已保存"}.Contains(state.Status)||item!=null&&(item.Rejected||item.CancelRequested))return;
-            if(item==null){item=new ReceivedFile{Packet=record.Packet,Record=record,File=new Attachment{Id=state.Id,Name=state.Name,Size=state.Size,Modified=state.Modified,Sha256=state.Sha256,RelativePath=state.RelativePath}};AddReceived(item);}
-            item.AutomaticPending = false;
-            if (item.Cancellation != null) { bool active=TaskReceiving(item.Packet,item.File.Id);item.PauseRequested = true; item.Cancellation.Cancel(); main.Receives.CancelWaiting(ReceiveCoordinator.Key(peer.Id,item.Packet,item.File.Id));if(!active){item.Status="已暂停";FileState(item,null,"已暂停");main.TrySave(item.Record);} }
-            else { item.Status = "已暂停"; FileState(item, null, "已暂停"); main.TrySave(item.Record); }
-        }
         internal async Task CancelReceiveTask(ChatRecord record, int fileId)
         {
             if(record.Outgoing||record.PeerId!=peer.Id)return;
@@ -505,6 +492,7 @@ namespace FeiqLight
             if(state==null||!String.IsNullOrEmpty(state.LocalPath)||new[]{"已保存","本机文件已删除","已拒绝","对方已取消发送"}.Contains(state.Status))return;
             if(item==null){item=new ReceivedFile{Packet=record.Packet,Record=record,File=new Attachment{Id=state.Id,Name=state.Name,Size=state.Size,Modified=state.Modified,Sha256=state.Sha256,RelativePath=state.RelativePath}};AddReceived(item);}
             if(item.Rejected||item.CancelRequested)return;
+            network.CancelPendingPause(peer, record.Packet, fileId);
             item.AutomaticPending=false;item.CancelRequested=true;
             EnsureChatContext();
             try
@@ -545,6 +533,7 @@ namespace FeiqLight
                 AddReceived(item);
             }
             if(TaskReceiving(record.Packet,fileId))return;
+            network.CancelPendingPause(peer, record.Packet, fileId);
             if(state.Status=="本机文件已删除")state.SavedBefore=true;
             if (item.Cancellation != null)
             {

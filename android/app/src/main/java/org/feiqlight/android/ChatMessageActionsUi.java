@@ -261,18 +261,7 @@ final class ChatMessageActionsUi {
                     } else {
                         Protocol.Attachment file = message.files.stream()
                                 .filter(item -> item.id == fileId).findFirst().orElseThrow();
-                        ChatService current = a.service;
-                        a.fileActionsUi.confirmFile(
-                                "删除此附件记录？", file.name,
-                                "将停止此附件尚未完成的传输并移除记录。同批其他附件、正文和本机文件保留。",
-                                "删除记录",
-                                () -> {
-                                    if (a.service == current
-                                            && a.selected.equals(source.id())
-                                            && generation == a.editorGeneration) {
-                                        current.deleteAttachmentRecord(source, message, fileId);
-                                    }
-                                });
+                        a.fileActionsUi.confirmRecordDeletion(source, message, fileId, file.name);
                     }
                 }));
         boolean savedFiles = !message.outgoing && source != null && message.files.stream().anyMatch(

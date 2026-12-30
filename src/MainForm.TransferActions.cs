@@ -94,43 +94,86 @@ namespace FeiqLight
             return result;
         }
 
-        internal int DeleteMissingTransferRecords(Dictionary<ChatRecord, List<int>> targets)
+        internal bool HasActiveOutgoingFile(ChatRecord record, int fileId)
+        {
+            return network.HasActiveOutgoingTransfer(record.PeerId, record.Packet, fileId);
+        }
+
+        internal bool NeedsTransferWithdrawal(ChatRecord record, int fileId)
+        {
+            if (CanCancelTransfer(record, fileId)) return true;
+            // 整条待投递信封可能还有正文或同批其他附件，不能为删除一件而撤销其他内容。
+            return record.Transfers.Length == 1 && String.IsNullOrWhiteSpace(record.DisplayText())
+                && network.HasUndeliveredOutgoing(record.PeerId, record.Packet, record.State);
+        }
+
+        internal Task<bool> WithdrawTransferForDeletionAsync(ChatRecord record, int fileId)
+        {
+            InvalidateRetry(record);
+            if (CanCancelTransfer(record, fileId)) return CancelOutgoingTransferSilentAsync(record, fileId, true);
+            return Task.Run(() => network.CancelUndeliveredOutgoing(record.PeerId, record.Packet, record.State));
+        }
+
+        internal int DeleteTransferRecords(Dictionary<ChatRecord, List<int>> targets)
         {
             int deleted = 0;
             foreach (var group in targets.GroupBy(entry => entry.Key.PeerId))
             {
                 var committed = new HashSet<ChatRecord>();
-                var whole = new List<ChatRecord>();
                 try
                 {
-                    foreach (var entry in group)
-                    {
-                        ChatRecord record = entry.Key;
-                        if (entry.Value.Count == record.Transfers.Length && String.IsNullOrWhiteSpace(record.DisplayText()))
-                        {
-                            whole.Add(record);
-                            continue;
-                        }
-                        int removed = store.DeleteAttachmentRecords(record, entry.Value);
-                        if (removed > 0) committed.Add(record);
-                        deleted += removed;
-                    }
-                    // 整条删除需重写历史文件，同一会话合并为一次提交。
-                    if (whole.Count > 0)
-                    {
-                        store.DeleteRecords(group.Key, whole);
-                        foreach (ChatRecord record in whole)
-                        {
-                            record.Deleted = true;
-                            committed.Add(record);
-                            deleted += targets[record].Count;
-                        }
-                    }
+                    Action commit = () => deleted += DeletePeerTransferRecords(group, committed);
+                    if (group.Any(entry => entry.Key.Outgoing)) network.CommitTransferRecordDeletion(commit);
+                    else commit();
                 }
                 finally
                 {
                     if (committed.Count > 0) PublishAttachmentChanges(group.Key, committed);
                 }
+            }
+            return deleted;
+        }
+
+        private int DeletePeerTransferRecords(IGrouping<string, KeyValuePair<ChatRecord, List<int>>> group,
+            HashSet<ChatRecord> committed)
+        {
+            int deleted = 0;
+            var whole = new List<ChatRecord>();
+            foreach (var entry in group)
+            {
+                ChatRecord record;
+                if (!transferRecords.TryGetValue(TransferKey(entry.Key), out record) || record.Deleted) continue;
+                var ids = new List<int>();
+                foreach (var file in record.Transfers.Where(file => entry.Value.Contains(file.Id)))
+                {
+                    if (record.Outgoing)
+                    {
+                        if (FileTransferState.ActiveStage(file.DisplayStatus()) || HasActiveOutgoingFile(record, file.Id)
+                            || NeedsTransferWithdrawal(record, file.Id)) continue;
+                        InvalidateRetry(record);
+                    }
+                    else if (ReceivingTask(record, file.Id) || record.PeerId != "browser-guests"
+                        && !FileTransferState.TaskEnded(file.DisplayStatus())) continue;
+                    ids.Add(file.Id);
+                }
+                if (ids.Count == 0) continue;
+                if (ids.Count == record.Transfers.Length && String.IsNullOrWhiteSpace(record.DisplayText()))
+                {
+                    whole.Add(record);
+                    continue;
+                }
+                int removed = store.DeleteAttachmentRecords(record, ids);
+                if (removed > 0) committed.Add(record);
+                deleted += removed;
+            }
+            // 整条删除需重写历史文件，同一会话合并为一次提交。
+            if (whole.Count == 0) return deleted;
+            store.DeleteRecords(group.Key, whole);
+            foreach (ChatRecord record in whole)
+            {
+                record.Deleted = true;
+                committed.Add(record);
+                deleted += record.Transfers.Length;
             }
             return deleted;
         }
@@ -231,9 +274,10 @@ namespace FeiqLight
             return record.Outgoing && network.CanCancelOutgoingFile(record.PeerId, record.Packet, fileId);
         }
 
-        internal Task<bool> CancelOutgoingTransferSilentAsync(ChatRecord record, int fileId)
+        internal Task<bool> CancelOutgoingTransferSilentAsync(ChatRecord record, int fileId, bool onlyIfIdle = false)
         {
-            return Task.Run(() => network.CancelOutgoingFile(record.PeerId, record.Packet, fileId, record.State, true));
+            return Task.Run(() => network.CancelOutgoingFile(record.PeerId, record.Packet, fileId, record.State,
+                true, onlyIfIdle));
         }
 
         internal bool RetryOutgoingRecordFromTasks(ChatRecord record)
